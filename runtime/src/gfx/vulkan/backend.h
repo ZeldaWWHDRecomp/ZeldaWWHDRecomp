@@ -380,6 +380,9 @@ Surface* surface_from_color_buffer(uint32_t,uint32_t* firstSlice=nullptr,uint32_
 Surface* surface_from_depth_buffer(uint32_t,uint32_t* firstSlice=nullptr,uint32_t* numSlices=nullptr);
 // maxLevels: the mip levels the sampler can reach; a rendered picture's mip chain is built that far
 Surface* sampled_texture(const uint32_t*,bool,uint32_t maxLevels=16);
+// read-only check for console-grid shaders: true only when every cached surface at this texture
+// descriptor's address has exact whole k x k host texels per guest texel
+bool sampled_texture_whole_grid(const uint32_t*);
 void upload_surface(Surface*);
 void resample(Surface*,Surface*,uint32_t slices,float uMax=1,float vMax=1,uint32_t dstW=0,uint32_t dstH=0);
 // scaled depth copies: blitted where the device can, else drawn (surfaces.cpp, issue #72);

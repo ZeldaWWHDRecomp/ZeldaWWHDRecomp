@@ -135,6 +135,7 @@ static void log_view(const Surface* s,const char* kind) {
 }
 static void warm_dynamic_resolution();
 static void precreate_levels();
+static void update_fractional_grid();
 static void latch_dynamic_resolution() {
   draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
     g_dyn_frame = dynres::latch(R.frame, g_res_frame);
@@ -536,8 +537,7 @@ static Surface* with_mip_chain(Surface* s, const SurfaceDesc& d, uint32_t maxLev
     return c;
 }
 
-Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLevels) {
-  draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
+static bool decode_sampled_desc(const uint32_t* w, bool isDepthSampler, SurfaceDesc& d) {
     Latte::LATTE_SQ_TEX_RESOURCE_WORD0_N w0;
     Latte::LATTE_SQ_TEX_RESOURCE_WORD1_N w1;
     Latte::LATTE_SQ_TEX_RESOURCE_WORD4_N w4;
@@ -547,7 +547,7 @@ Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLev
     memcpy(&w4, &w[4], 4);
     memcpy(&w5, &w[5], 4);
     uint32_t addr = w[2] << 8, mipAddr = w[3] << 8;
-    if (!addr) return nullptr;
+    if (!addr) return false;
     auto dim = w0.get_DIM();
     uint32_t pitch = (w0.get_PITCH() + 1) << 3;
     uint32_t width = w0.get_WIDTH() + 1;
@@ -568,7 +568,7 @@ Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLev
         swizzle = addr & 0x700;
         addr &= ~0x700u;
     }
-    SurfaceDesc d;
+    d = {};
     d.addr = addr;
     d.mipAddr = mipAddr;
     d.width = width;
@@ -581,6 +581,32 @@ Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLev
     d.tileMode = (uint32_t)tileMode;
     d.swizzle = swizzle;
     d.isDepth = isDepthSampler;
+    return true;
+}
+
+bool sampled_texture_whole_grid(const uint32_t* w) {
+  draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
+    // Stereo replays eye 0's shader on eye 1 (shadersIn/shadersOut), while eye 0 and eye 1 can hold
+    // different extents on transitions (e.g. mono 3x -> HalfSBS seeds eye 1 halved before eye 0 redraws).
+    if (stereo::frame.mode != stereo::Off) return false;
+    SurfaceDesc d;
+    if (!decode_sampled_desc(w, false, d)) return false;
+    auto range = stereo_surface_cache(d).equal_range(d.addr);
+    if (range.first == range.second) return false;
+    bool any = false;
+    for (auto it = range.first; it != range.second; ++it) {
+        const Surface* s = it->second.get();
+        if (!s || !s->width || !s->height || !s->extent.width || !s->extent.height) return false;
+        if (s->extent.width % s->width != 0 || s->extent.height % s->height != 0) return false;
+        any = true;
+    }
+    return any;
+}
+
+Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLevels) {
+  draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
+    SurfaceDesc d;
+    if (!decode_sampled_desc(w, isDepthSampler, d)) return nullptr;
     // A shadow descriptor can spell the shared memory as RGBA8 although the GPU wrote depth.
     // Prefer that depth image before creating a converted colour comparison texture.
     if (isDepthSampler) {

@@ -15,19 +15,24 @@
 // a fine grid that the scene lighting showed around everything standing on the ground (issue #66).
 //
 // The taps go through the console-grid helper (as the bloom extract's, below), which reads what the
-// console's bilinear tap reads: the two guest texels around it, each the average of the pixels under
-// it. The first fix averaged one guest texel's worth of pixels around each tap instead (the area
-// helper). That keeps the taps' footprint but not their grid: per axis a one-texel box at +-1.36
-// texels, which passes about a third of the occlusion noise at a period near 2.7 guest texels (8
-// pixels at 3x) where the console's filter passes about 3%, so a fainter grid stayed in the AO. The
-// light buffer has one mip level, so its taps read level 0 directly (Fix::GuestTapsLevel0): the
-// explicit gradients the bloom extract's taps need made the blur about 0.3 ms slower at 3x. On one
-// level a sampler's LOD bias only picks the minification or the magnification filter, and the blur's
-// sampler has no bias and filters linearly both ways, so the level-0 reads leave it out. At scale 1
-// (or for buffers that are not scaled) the helper takes the one sample the game asked for, so the
-// native picture is unchanged. The console's grid is only exact when every guest texel covers k x k
-// whole host texels; otherwise (fractional scales, or a size rounded up from a scale just off a whole
-// number, where the grid would drift by texels across the screen) it falls back to the area helper.
+// console's bilinear tap reads: the two guest texels around it, each the average of the host pixels
+// covering its continuous interval [i * s, (i + 1) * s]. The first fix averaged one guest texel's
+// worth of pixels around each tap instead (an area box). That keeps the taps' footprint but not
+// their grid: per axis a one-texel box at +-1.36 texels, which passes about a third of the occlusion
+// noise at a period near 2.7 guest texels where the console's filter passes about 3%, so a fainter
+// grid stayed in the AO. Whole k x k grids (2x, 3x, 4x) take the integer-k paired loop directly;
+// fractional and rounded scales (1.5x / 1080p, dynamic resolution, non-16:9 aspects) integrate
+// exact host-texel overlaps with [i0 * s, (i0 + 1) * s] and [(i0 + 1) * s, (i0 + 2) * s] via the
+// piecewise-linear CDF with a uniform pair count (keeping GPUs free of per-pixel loop divergence
+// stacks) and pair adjacent host texels into hardware bilinear fetches (2x2 at 1.5x and 2x, 3x3 at
+// 2.25x and 3x). The light buffer has one mip level, so its taps read level 0 directly
+// (Fix::GuestTapsLevel0): the explicit gradients the bloom extract's taps need made the blur about
+// 0.3 ms slower at 3x. On one level a sampler's LOD bias only picks the minification or the
+// magnification filter, and the blur's sampler has no bias and filters linearly both ways, so the
+// level-0 reads leave it out. At 1x on 16:9 (or for buffers that are not scaled: scale <= 1.001 on
+// both axes) the helper takes the one sample the game asked for, so the native 16:9 picture is
+// unchanged; at 1x on non-16:9 aspects (16:10, 21:9, 4:3, 32:9) the stretched axis takes the
+// console-grid tap while the unstretched axis reduces to a single bilinear fetch.
 //
 // The bloom extract (PS 44F91200, issue #307) reads the scene with four bilinear taps on guest texel
 // corners, each the average of a 2x2 block, so together they cover the 4x4 block under an output
@@ -147,14 +152,86 @@ inline Program pixel_program(const void* bytes, uint32_t size) {
         if (known.size == size) return pixel_program_for(size, program_hash(bytes, size));
     return {};
 }
+// Hashes only console-grid tap programs (GuestTaps / GuestTapsLevel0) of a matching size.
+inline Program guest_taps_program(const void* bytes, uint32_t size) {
+    if (!bytes) return {};
+    for (const KnownProgram& known : kPrograms)
+        if (known.size == size && (known.program.fix == Fix::GuestTaps || known.program.fix == Fix::GuestTapsLevel0))
+            return pixel_program_for(size, program_hash(bytes, size));
+    return {};
+}
 
-// Whether an upscaled w x h texture, sx x sy host texels per guest texel, takes the console's grid:
-// k x k whole host texels under every guest texel, exactly. The same test is in the shader helpers
-// below; other sizes take the area helper, and scale 1 the game's own sample.
-inline bool on_console_grid(uint32_t w, uint32_t h, float sx, float sy) {
-    const float kx = std::floor(sx + 0.5f), ky = std::floor(sy + 0.5f);
-    if (kx <= 1.0f && ky <= 1.0f) return false;
-    return std::round(float(w) / sx) * kx == float(w) && std::round(float(h) / sy) * ky == float(h);
+// One axis of the console-grid bilinear tap (mirroring WWHD_GUEST_SAMPLE): evaluates the paired
+// bilinear fetches on a 1D host texel array of length `host` at `scale = host / guest` and `uv`,
+// with clamp-to-edge, and optionally reports the number of bilinear fetches performed.
+// fractional=false mirrors the integer-k whole-grid variant; fractional=true mirrors the general CDF
+// variant (including its cnt <= 2 unrolled fast path and cnt = k at exact whole scales).
+inline float console_grid_sample_1d(const float* texels, int host, float scale, float uv, int* fetches = nullptr,
+                                    float scOverride = 0.0f, bool fractional = true, bool applyRawGuard = true) {
+    if (fetches) *fetches = 0;
+    auto sample = [&](float p) {
+        float x = std::fmax(0.0f, std::fmin(float(host - 1), p - 0.5f));
+        int i = int(std::floor(x));
+        int j = i + 1 < host ? i + 1 : host - 1;
+        float t = x - float(i);
+        return texels[i] * (1.0f - t) + texels[j] * t;
+    };
+    if (applyRawGuard && scale <= 1.001f) {
+        if (fetches) *fetches = 1;
+        return sample(uv * float(host));
+    }
+    const float k = std::floor(scale + 0.5f);
+    if (!fractional) {
+        const float g = uv * (float(host) / k) - 0.5f;
+        const float i0 = std::floor(g);
+        const float f = g - i0;
+        float sum = 0.0f;
+        for (float n = 0.0f; n < k; n += 1.0f) {
+            const float wx0 = 2.0f * n < k ? 1.0f - f : f;
+            const float wx1 = 2.0f * n + 1.0f < k ? 1.0f - f : f;
+            const float w = wx0 + wx1;
+            if (fetches) ++(*fetches);
+            sum += w * sample(i0 * k + 2.0f * n + 0.5f + wx1 / std::fmax(w, 1e-6f));
+        }
+        return sum / k;
+    }
+    const float guest = std::fmax(std::round(float(host) / scale), 1.0f);
+    const bool exact = (scOverride <= 0.0f) && (guest * k == float(host));
+    const float s = scOverride > 0.0f ? scOverride : (exact ? k : float(host) / guest);
+    const int cnt = exact ? int(k) : int(std::ceil(s + 0.5f - 1e-5f));
+    const float g = uv * guest - 0.5f;
+    const float i0 = std::floor(g);
+    const float f = g - i0;
+    const float a = i0 * s;
+    const float j0 = std::floor(a);
+    const float u0 = j0 - a;
+    auto cdf = [&](float u) {
+        const float c0 = std::fmin(std::fmax(u, 0.0f), s);
+        const float c1 = std::fmin(std::fmax(u - s, 0.0f), s);
+        return c0 + (c1 - c0) * f;
+    };
+    if (cnt <= 2) {
+        const float ix1 = cdf(u0 + 1.0f), ix2 = cdf(u0 + 2.0f), ix3 = cdf(u0 + 3.0f), ix4 = cdf(u0 + 4.0f);
+        const float wx0 = ix2, wx1 = ix4 - ix2;
+        const float px0 = j0 + 0.5f + (ix2 - ix1) / std::fmax(wx0, 1e-6f);
+        const float px1 = j0 + 2.5f + (ix4 - ix3) / std::fmax(wx1, 1e-6f);
+        if (fetches) *fetches = cnt > 1 ? 2 : 1;
+        float sum = wx0 * sample(px0);
+        if (cnt > 1) sum += wx1 * sample(px1);
+        return sum / s;
+    }
+    float sum = 0.0f, iPrev = 0.0f;
+    for (int m = 0; m < cnt; ++m) {
+        const float x = j0 + 2.0f * float(m);
+        const float u = x - a;
+        const float i1 = cdf(u + 1.0f), i2 = cdf(u + 2.0f);
+        const float w = i2 - iPrev;
+        const float px = x + 0.5f + (i2 - i1) / std::fmax(w, 1e-6f);
+        iPrev = i2;
+        if (fetches) ++(*fetches);
+        sum += w * sample(px);
+    }
+    return sum / s;
 }
 
 // The texture units a decompiled pixel shader (MSL or Vulkan GLSL) gathers from (bit n = unit n).
@@ -196,9 +273,12 @@ inline Ray gather_ray(Ray centre, Ray ray, float scale_x, float scale_y) {
 
 // Rewrites the sample calls of `units` in a decompiled pixel shader (MSL or Vulkan GLSL) to the
 // console-grid helper (Fix::GuestTaps) or, with level0, its variant that reads level 0 directly
-// (Fix::GuestTapsLevel0), and inserts the helpers, the area helper among them as their fallback.
+// (Fix::GuestTapsLevel0), and inserts the helpers. fractional=false emits only the integer-k loop
+// for whole-grid frames (avoiding dual-path code-size/occupancy overhead on whole scales);
+// fractional=true emits the general CDF helper (fast separable 2x2 path for <= 2 pairs/axis and
+// uniform-bound CDF loop above that, exact at both fractional and whole scales).
 // Returns the number of calls rewritten (0: source left unchanged).
-inline int rewrite_area_taps(std::string& src, uint32_t units, bool msl, bool level0 = false) {
+inline int rewrite_area_taps(std::string& src, uint32_t units, bool msl, bool level0 = false, bool fractional = true) {
     const size_t entry = src.find(msl ? "fragment FragmentOut main0" : "void main(");
     if (!units || entry == std::string::npos) return 0;
     int count = 0;
@@ -224,62 +304,112 @@ inline int rewrite_area_taps(std::string& src, uint32_t units, bool msl, bool le
         count += calls;
     }
     if (!count) return 0;
-    static const char* const kMsl =
-        "// area-sampled tap for upscaled render targets (runtime/src/gfx/area_sample.h)\n"
-        "static float4 wwhd_area_sample(texture2d<float> t, sampler s, float2 scale, float2 uv) {\n"
-        "    float2 k = ceil(scale - 0.001);\n"
-        "    if (k.x <= 1.0 && k.y <= 1.0) return t.sample(s, uv);\n"
-        "    float2 step = scale / (float2(t.get_width(), t.get_height()) * k);\n"
-        "    float4 sum = float4(0.0);\n"
-        "    for (float j = 0.5; j < k.y; j += 1.0)\n"
-        "        for (float i = 0.5; i < k.x; i += 1.0) sum += t.sample(s, uv + (float2(i, j) - 0.5 * k) * step);\n"
-        "    return sum / (k.x * k.y);\n"
-        "}\n"
-        "// with the sampler's LOD bias (runtime/src/gfx/sampler_lod_bias.h)\n"
-        "static float4 wwhd_area_sample(texture2d<float> t, sampler s, float2 scale, float2 uv, float lodBias) {\n"
-        "    float2 k = ceil(scale - 0.001);\n"
-        "    if (k.x <= 1.0 && k.y <= 1.0) return t.sample(s, uv, bias(lodBias));\n"
-        "    float2 step = scale / (float2(t.get_width(), t.get_height()) * k);\n"
-        "    float4 sum = float4(0.0);\n"
-        "    for (float j = 0.5; j < k.y; j += 1.0)\n"
-        "        for (float i = 0.5; i < k.x; i += 1.0) sum += t.sample(s, uv + (float2(i, j) - 0.5 * k) * step, bias(lodBias));\n"
-        "    return sum / (k.x * k.y);\n"
-        "}\n"
-        "// a bilinear tap on the console's texel grid, read from a texture k (whole) times larger per axis:\n"
-        "// per axis the two console texels around uv cover 2k host texels weighted (1-f)/k and f/k, fetched\n"
-        "// in pairs with one bilinear sample each (runtime/src/gfx/area_sample.h)\n"
-        "#define WWHD_GUEST_SAMPLE(FETCH)                                                                        \\\n"
-        "    float2 k = floor(scale + 0.5);                                                                     \\\n"
-        "    float2 host = float2(t.get_width(), t.get_height());                                               \\\n"
-        "    float2 g = uv * host / k - 0.5;                                                                    \\\n"
-        "    float2 i0 = floor(g);                                                                              \\\n"
-        "    float2 f = g - i0;                                                                                 \\\n"
-        "    float4 sum = float4(0.0);                                                                          \\\n"
-        "    for (float m = 0.0; m < k.y; m += 1.0) {                                                           \\\n"
-        "        float2 wy = float2(2.0 * m < k.y ? 1.0 - f.y : f.y, 2.0 * m + 1.0 < k.y ? 1.0 - f.y : f.y);    \\\n"
-        "        float y = i0.y * k.y + 2.0 * m + 0.5 + wy.y / max(wy.x + wy.y, 1e-6);                         \\\n"
-        "        for (float n = 0.0; n < k.x; n += 1.0) {                                                       \\\n"
-        "            float2 wx = float2(2.0 * n < k.x ? 1.0 - f.x : f.x, 2.0 * n + 1.0 < k.x ? 1.0 - f.x : f.x);\\\n"
-        "            float x = i0.x * k.x + 2.0 * n + 0.5 + wx.y / max(wx.x + wx.y, 1e-6);                     \\\n"
-        "            sum += (wx.x + wx.y) * (wy.x + wy.y) * FETCH(float2(x, y) / host);                        \\\n"
-        "        }                                                                                              \\\n"
-        "    }                                                                                                  \\\n"
-        "    return sum / (k.x * k.y);\n"
+    static const char* const kMslMacros =
+        "#define WWHD_V2 float2\n"
+        "#define WWHD_V4 float4\n"
+        "#define WWHD_B2 bool2\n"
+        "#define WWHD_HOST float2(t.get_width(), t.get_height())\n"
+        "#define WWHD_EQ(a, b) ((a) == (b))\n"
+        "#define WWHD_SEL(a, b, c) select(a, b, c)\n";
+    static const char* const kGlslMacros =
+        "#define WWHD_V2 vec2\n"
+        "#define WWHD_V4 vec4\n"
+        "#define WWHD_B2 bvec2\n"
+        "#define WWHD_HOST vec2(textureSize(t, 0))\n"
+        "#define WWHD_EQ(a, b) equal(a, b)\n"
+        "#define WWHD_SEL(a, b, c) mix(a, b, c)\n";
+    static const char* const kWholeBody =
+        "// a bilinear tap on the console's texel grid for whole k x k host texels per guest texel:\n"
+        "// per axis the two console texels around uv cover 2k host texels weighted (1-f)/k and f/k,\n"
+        "// fetched in pairs with one bilinear sample each (runtime/src/gfx/area_sample.h)\n"
+        "#define WWHD_GUEST_SAMPLE(FETCH)                                                                             \\\n"
+        "    WWHD_V2 k = floor(scale + 0.5);                                                                          \\\n"
+        "    WWHD_V2 host = WWHD_HOST;                                                                                \\\n"
+        "    WWHD_V2 invHost = 1.0 / host;                                                                            \\\n"
+        "    WWHD_V2 g = uv * (host / k) - 0.5;                                                                       \\\n"
+        "    WWHD_V2 i0 = floor(g);                                                                                   \\\n"
+        "    WWHD_V2 f = g - i0;                                                                                      \\\n"
+        "    WWHD_V4 sum = WWHD_V4(0.0);                                                                              \\\n"
+        "    for (float m = 0.0; m < k.y; m += 1.0) {                                                                 \\\n"
+        "        WWHD_V2 wy = WWHD_V2(2.0 * m < k.y ? 1.0 - f.y : f.y, 2.0 * m + 1.0 < k.y ? 1.0 - f.y : f.y);        \\\n"
+        "        float wySum = wy.x + wy.y;                                                                           \\\n"
+        "        float py = (i0.y * k.y + 2.0 * m + 0.5 + wy.y / max(wySum, 1e-6)) * invHost.y;                       \\\n"
+        "        for (float n = 0.0; n < k.x; n += 1.0) {                                                             \\\n"
+        "            WWHD_V2 wx = WWHD_V2(2.0 * n < k.x ? 1.0 - f.x : f.x, 2.0 * n + 1.0 < k.x ? 1.0 - f.x : f.x);    \\\n"
+        "            float wxSum = wx.x + wx.y;                                                                       \\\n"
+        "            float px = (i0.x * k.x + 2.0 * n + 0.5 + wx.y / max(wxSum, 1e-6)) * invHost.x;                   \\\n"
+        "            sum += (wxSum * wySum) * FETCH(WWHD_V2(px, py));                                                 \\\n"
+        "        }                                                                                                    \\\n"
+        "    }                                                                                                        \\\n"
+        "    return sum / (k.x * k.y);\n";
+    static const char* const kFracBody =
+        "// a bilinear tap on the console's texel grid at any positive scale per axis: integrates exact\n"
+        "// host-texel overlaps with the two console texels around uv via their piecewise-linear CDF\n"
+        "// and pairs adjacent host texels into hardware bilinear fetches (runtime/src/gfx/area_sample.h)\n"
+        "#define WWHD_GUEST_SAMPLE(FETCH)                                                                             \\\n"
+        "    WWHD_V2 host = WWHD_HOST;                                                                                \\\n"
+        "    WWHD_V2 invHost = 1.0 / host;                                                                            \\\n"
+        "    WWHD_V2 guest = max(round(host / scale), WWHD_V2(1.0));                                                  \\\n"
+        "    WWHD_V2 k = floor(scale + 0.5);                                                                          \\\n"
+        "    WWHD_B2 exact = WWHD_EQ(guest * k, host);                                                                \\\n"
+        "    WWHD_V2 sc = WWHD_SEL(host / guest, k, exact);                                                           \\\n"
+        "    WWHD_V2 cnt = WWHD_SEL(ceil(sc + 0.5 - 1e-5), k, exact);                                                 \\\n"
+        "    WWHD_V2 g = uv * guest - 0.5;                                                                            \\\n"
+        "    WWHD_V2 i0 = floor(g);                                                                                   \\\n"
+        "    WWHD_V2 f = g - i0;                                                                                      \\\n"
+        "    WWHD_V2 a = i0 * sc;                                                                                     \\\n"
+        "    WWHD_V2 j0 = floor(a);                                                                                   \\\n"
+        "    WWHD_V2 u0 = j0 - a;                                                                                     \\\n"
+        "    if (cnt.x <= 2.0 && cnt.y <= 2.0) {                                                                      \\\n"
+        "        WWHD_V4 ux = WWHD_V4(u0.x) + WWHD_V4(1.0, 2.0, 3.0, 4.0);                                            \\\n"
+        "        WWHD_V4 ix = mix(clamp(ux, WWHD_V4(0.0), WWHD_V4(sc.x)),                                             \\\n"
+        "                         clamp(ux - sc.x, WWHD_V4(0.0), WWHD_V4(sc.x)), WWHD_V4(f.x));                       \\\n"
+        "        WWHD_V2 wx = WWHD_V2(ix.y, ix.w - ix.y);                                                             \\\n"
+        "        WWHD_V2 px = (WWHD_V2(j0.x + 0.5, j0.x + 2.5) + WWHD_V2(ix.y - ix.x, ix.w - ix.z) / max(wx, WWHD_V2(1e-6))) * invHost.x; \\\n"
+        "        WWHD_V4 uy = WWHD_V4(u0.y) + WWHD_V4(1.0, 2.0, 3.0, 4.0);                                            \\\n"
+        "        WWHD_V4 iy = mix(clamp(uy, WWHD_V4(0.0), WWHD_V4(sc.y)),                                             \\\n"
+        "                         clamp(uy - sc.y, WWHD_V4(0.0), WWHD_V4(sc.y)), WWHD_V4(f.y));                       \\\n"
+        "        WWHD_V2 wy = WWHD_V2(iy.y, iy.w - iy.y);                                                             \\\n"
+        "        WWHD_V2 py = (WWHD_V2(j0.y + 0.5, j0.y + 2.5) + WWHD_V2(iy.y - iy.x, iy.w - iy.z) / max(wy, WWHD_V2(1e-6))) * invHost.y; \\\n"
+        "        WWHD_V4 sum = (wx.x * wy.x) * FETCH(WWHD_V2(px.x, py.x));                                            \\\n"
+        "        if (cnt.x > 1.0) sum += (wx.y * wy.x) * FETCH(WWHD_V2(px.y, py.x));                                  \\\n"
+        "        if (cnt.y > 1.0) {                                                                                   \\\n"
+        "            sum += (wx.x * wy.y) * FETCH(WWHD_V2(px.x, py.y));                                               \\\n"
+        "            if (cnt.x > 1.0) sum += (wx.y * wy.y) * FETCH(WWHD_V2(px.y, py.y));                              \\\n"
+        "        }                                                                                                    \\\n"
+        "        return sum / (sc.x * sc.y);                                                                          \\\n"
+        "    }                                                                                                        \\\n"
+        "    WWHD_V4 sum = WWHD_V4(0.0);                                                                              \\\n"
+        "    float iy0 = 0.0;                                                                                         \\\n"
+        "    for (float m = 0.0; m < cnt.y; m += 1.0) {                                                               \\\n"
+        "        WWHD_V2 uy = WWHD_V2(u0.y + 2.0 * m) + WWHD_V2(1.0, 2.0);                                            \\\n"
+        "        WWHD_V2 iy = mix(clamp(uy, WWHD_V2(0.0), WWHD_V2(sc.y)),                                             \\\n"
+        "                         clamp(uy - sc.y, WWHD_V2(0.0), WWHD_V2(sc.y)), WWHD_V2(f.y));                       \\\n"
+        "        float wy = iy.y - iy0;                                                                               \\\n"
+        "        float py = (j0.y + 2.0 * m + 0.5 + (iy.y - iy.x) / max(wy, 1e-6)) * invHost.y;                       \\\n"
+        "        iy0 = iy.y;                                                                                          \\\n"
+        "        float ix0 = 0.0;                                                                                     \\\n"
+        "        for (float n = 0.0; n < cnt.x; n += 1.0) {                                                           \\\n"
+        "            WWHD_V2 ux = WWHD_V2(u0.x + 2.0 * n) + WWHD_V2(1.0, 2.0);                                        \\\n"
+        "            WWHD_V2 ix = mix(clamp(ux, WWHD_V2(0.0), WWHD_V2(sc.x)),                                         \\\n"
+        "                             clamp(ux - sc.x, WWHD_V2(0.0), WWHD_V2(sc.x)), WWHD_V2(f.x));                   \\\n"
+        "            float wx = ix.y - ix0;                                                                           \\\n"
+        "            float px = (j0.x + 2.0 * n + 0.5 + (ix.y - ix.x) / max(wx, 1e-6)) * invHost.x;                   \\\n"
+        "            ix0 = ix.y;                                                                                      \\\n"
+        "            sum += (wx * wy) * FETCH(WWHD_V2(px, py));                                                       \\\n"
+        "        }                                                                                                    \\\n"
+        "    }                                                                                                        \\\n"
+        "    return sum / (sc.x * sc.y);\n";
+    static const char* const kMslHelpers =
         "static float4 wwhd_guest_sample(texture2d<float> t, sampler s, float2 scale, float2 uv) {\n"
-        "    float2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return t.sample(s, uv);\n"
-        "    float2 size = float2(t.get_width(), t.get_height());  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return t.sample(s, uv);\n"
         "    float2 dx = dfdx(uv), dy = dfdy(uv);  // the tap's own footprint: the fetch positions jump between console texels\n"
         "#define WWHD_FETCH(p) t.sample(s, p, gradient2d(dx, dy))\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n"
         "static float4 wwhd_guest_sample(texture2d<float> t, sampler s, float2 scale, float2 uv, float lodBias) {\n"
-        "    float2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return t.sample(s, uv, bias(lodBias));\n"
-        "    float2 size = float2(t.get_width(), t.get_height());  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv, lodBias);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return t.sample(s, uv, bias(lodBias));\n"
         "    float2 dx = dfdx(uv) * exp2(lodBias), dy = dfdy(uv) * exp2(lodBias);\n"
         "#define WWHD_FETCH(p) t.sample(s, p, gradient2d(dx, dy))\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
@@ -288,79 +418,27 @@ inline int rewrite_area_taps(std::string& src, uint32_t units, bool msl, bool le
         "// the console-grid tap reading level 0 directly, for one-level textures with no LOD bias to apply\n"
         "// (runtime/src/gfx/area_sample.h)\n"
         "static float4 wwhd_guest_sample_level0(texture2d<float> t, sampler s, float2 scale, float2 uv) {\n"
-        "    float2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return t.sample(s, uv);\n"
-        "    float2 size = float2(t.get_width(), t.get_height());  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return t.sample(s, uv);\n"
         "#define WWHD_FETCH(p) t.sample(s, p, level(0.0))\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n"
         "static float4 wwhd_guest_sample_level0(texture2d<float> t, sampler s, float2 scale, float2 uv, float lodBias) {\n"
-        "    float2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return t.sample(s, uv, bias(lodBias));\n"
-        "    float2 size = float2(t.get_width(), t.get_height());  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv, lodBias);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return t.sample(s, uv, bias(lodBias));\n"
         "#define WWHD_FETCH(p) t.sample(s, p, level(0.0))\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n";
-    static const char* const kGlsl =
-        "// area-sampled tap for upscaled render targets (runtime/src/gfx/area_sample.h)\n"
-        "vec4 wwhdAreaSample(sampler2D t, vec2 scale, vec2 uv) {\n"
-        "    vec2 k = ceil(scale - 0.001);\n"
-        "    if (k.x <= 1.0 && k.y <= 1.0) return texture(t, uv);\n"
-        "    vec2 step = scale / (vec2(textureSize(t, 0)) * k);\n"
-        "    vec4 sum = vec4(0.0);\n"
-        "    for (float j = 0.5; j < k.y; j += 1.0)\n"
-        "        for (float i = 0.5; i < k.x; i += 1.0) sum += texture(t, uv + (vec2(i, j) - 0.5 * k) * step);\n"
-        "    return sum / (k.x * k.y);\n"
-        "}\n"
-        "// with the sampler's LOD bias (runtime/src/gfx/sampler_lod_bias.h)\n"
-        "vec4 wwhdAreaSample(sampler2D t, vec2 scale, vec2 uv, float lodBias) {\n"
-        "    vec2 k = ceil(scale - 0.001);\n"
-        "    if (k.x <= 1.0 && k.y <= 1.0) return texture(t, uv, lodBias);\n"
-        "    vec2 step = scale / (vec2(textureSize(t, 0)) * k);\n"
-        "    vec4 sum = vec4(0.0);\n"
-        "    for (float j = 0.5; j < k.y; j += 1.0)\n"
-        "        for (float i = 0.5; i < k.x; i += 1.0) sum += texture(t, uv + (vec2(i, j) - 0.5 * k) * step, lodBias);\n"
-        "    return sum / (k.x * k.y);\n"
-        "}\n"
-        "// a bilinear tap on the console's texel grid, read from a texture k (whole) times larger per axis:\n"
-        "// per axis the two console texels around uv cover 2k host texels weighted (1-f)/k and f/k, fetched\n"
-        "// in pairs with one bilinear sample each (runtime/src/gfx/area_sample.h)\n"
-        "#define WWHD_GUEST_SAMPLE(FETCH)                                                                        \\\n"
-        "    vec2 k = floor(scale + 0.5);                                                                       \\\n"
-        "    vec2 host = vec2(textureSize(t, 0));                                                               \\\n"
-        "    vec2 g = uv * host / k - 0.5;                                                                      \\\n"
-        "    vec2 i0 = floor(g);                                                                                \\\n"
-        "    vec2 f = g - i0;                                                                                   \\\n"
-        "    vec4 sum = vec4(0.0);                                                                              \\\n"
-        "    for (float m = 0.0; m < k.y; m += 1.0) {                                                           \\\n"
-        "        vec2 wy = vec2(2.0 * m < k.y ? 1.0 - f.y : f.y, 2.0 * m + 1.0 < k.y ? 1.0 - f.y : f.y);        \\\n"
-        "        float y = i0.y * k.y + 2.0 * m + 0.5 + wy.y / max(wy.x + wy.y, 1e-6);                         \\\n"
-        "        for (float n = 0.0; n < k.x; n += 1.0) {                                                       \\\n"
-        "            vec2 wx = vec2(2.0 * n < k.x ? 1.0 - f.x : f.x, 2.0 * n + 1.0 < k.x ? 1.0 - f.x : f.x);    \\\n"
-        "            float x = i0.x * k.x + 2.0 * n + 0.5 + wx.y / max(wx.x + wx.y, 1e-6);                     \\\n"
-        "            sum += (wx.x + wx.y) * (wy.x + wy.y) * FETCH(vec2(x, y) / host);                          \\\n"
-        "        }                                                                                              \\\n"
-        "    }                                                                                                  \\\n"
-        "    return sum / (k.x * k.y);\n"
+    static const char* const kGlslHelpers =
         "vec4 wwhdGuestSample(sampler2D t, vec2 scale, vec2 uv) {\n"
-        "    vec2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return texture(t, uv);\n"
-        "    vec2 size = vec2(textureSize(t, 0));  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return texture(t, uv);\n"
         "    vec2 dx = dFdx(uv), dy = dFdy(uv);  // the tap's own footprint: the fetch positions jump between console texels\n"
         "#define WWHD_FETCH(p) textureGrad(t, p, dx, dy)\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n"
         "vec4 wwhdGuestSample(sampler2D t, vec2 scale, vec2 uv, float lodBias) {\n"
-        "    vec2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return texture(t, uv, lodBias);\n"
-        "    vec2 size = vec2(textureSize(t, 0));  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv, lodBias);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return texture(t, uv, lodBias);\n"
         "    vec2 dx = dFdx(uv) * exp2(lodBias), dy = dFdy(uv) * exp2(lodBias);\n"
         "#define WWHD_FETCH(p) textureGrad(t, p, dx, dy)\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
@@ -369,24 +447,28 @@ inline int rewrite_area_taps(std::string& src, uint32_t units, bool msl, bool le
         "// the console-grid tap reading level 0 directly, for one-level textures with no LOD bias to apply\n"
         "// (runtime/src/gfx/area_sample.h)\n"
         "vec4 wwhdGuestSampleLevel0(sampler2D t, vec2 scale, vec2 uv) {\n"
-        "    vec2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return texture(t, uv);\n"
-        "    vec2 size = vec2(textureSize(t, 0));  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return texture(t, uv);\n"
         "#define WWHD_FETCH(p) textureLod(t, p, 0.0)\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n"
         "vec4 wwhdGuestSampleLevel0(sampler2D t, vec2 scale, vec2 uv, float lodBias) {\n"
-        "    vec2 r = floor(scale + 0.5);\n"
-        "    if (r.x <= 1.0 && r.y <= 1.0) return texture(t, uv, lodBias);\n"
-        "    vec2 size = vec2(textureSize(t, 0));  // k x k whole host texels per guest texel, exactly\n"
-        "    if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv, lodBias);\n"
+        "    if (scale.x <= 1.001 && scale.y <= 1.001) return texture(t, uv, lodBias);\n"
         "#define WWHD_FETCH(p) textureLod(t, p, 0.0)\n"
         "    WWHD_GUEST_SAMPLE(WWHD_FETCH)\n"
         "#undef WWHD_FETCH\n"
         "}\n";
-    src.insert(src.find(msl ? "fragment FragmentOut main0" : "void main("), msl ? kMsl : kGlsl);
+    static const char* const kUndefMacros =
+        "#undef WWHD_GUEST_SAMPLE\n"
+        "#undef WWHD_SEL\n"
+        "#undef WWHD_EQ\n"
+        "#undef WWHD_HOST\n"
+        "#undef WWHD_B2\n"
+        "#undef WWHD_V4\n"
+        "#undef WWHD_V2\n";
+    const std::string helpers = std::string(msl ? kMslMacros : kGlslMacros) + (fractional ? kFracBody : kWholeBody) +
+                                (msl ? kMslHelpers : kGlslHelpers) + kUndefMacros;
+    src.insert(src.find(msl ? "fragment FragmentOut main0" : "void main("), helpers);
     return count;
 }
 
@@ -565,7 +647,7 @@ inline bool shadow_key(std::string& src) {
 // weight (depth-aware, or no padding) the blur keeps to the pixel's own surface both ways and objects are
 // lit right up to their outline.
 inline int rewrite_edge_blur(std::string& src, bool msl) {
-    int count = rewrite_area_taps(src, 1u, msl, true);
+    int count = rewrite_area_taps(src, 1u, msl, true, true);
     if (!count || msl) return count;
     const std::string call = "wwhdGuestSampleLevel0(textureUnitPS0, uf_tex0Scale, ";
     const detail::ColourOutput out = detail::find_colour_output(src, "vec4(R0f.x, R0f.y, R0f.z, R0f.w)");
@@ -708,13 +790,14 @@ inline bool shadow_keyable(const std::string& glsl) {
 }
 
 // Applies the program's fix to its decompiled source (MSL or Vulkan GLSL). twin: the translation for the
-// shadow twins' draws (rewrite_gather_rays). Returns the number of places rewritten (0: source left unchanged).
-inline int rewrite(std::string& src, const Program& program, bool msl, bool twin = false) {
+// shadow twins' draws (rewrite_gather_rays). fractional: emit the general CDF tap (false: lean whole-k tap).
+// Returns the number of places rewritten (0: source left unchanged).
+inline int rewrite(std::string& src, const Program& program, bool msl, bool twin = false, bool fractional = true) {
     switch (program.fix) {
-    case Fix::GuestTaps: return rewrite_area_taps(src, program.units, msl);
+    case Fix::GuestTaps: return rewrite_area_taps(src, program.units, msl, false, fractional);
     // the game's own translation of the chain's Gaussian is the console-grid taps alone; the twins' adds the
-    // edge blur
-    case Fix::GuestTapsLevel0: return twin ? rewrite_edge_blur(src, msl) : rewrite_area_taps(src, program.units, msl, true);
+    // edge blur (always on the general fractional helper, since shadow twins scale at 0.75x)
+    case Fix::GuestTapsLevel0: return twin ? rewrite_edge_blur(src, msl) : rewrite_area_taps(src, program.units, msl, true, fractional);
     case Fix::GatherRays: return program.units & 1u ? rewrite_gather_rays(src, msl, twin) : 0;
     default: return 0;
     }

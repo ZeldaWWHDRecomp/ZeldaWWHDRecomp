@@ -500,6 +500,95 @@ void bloom_chain_size_check() {
  set_res_scale(1);latch_res_scale();
  fprintf(stderr,"[renderer smoke] bloom chain targets keep the console's size until the chain leaves them\n");
 }
+// Console-grid whole-vs-fractional shader selection: sampled_texture_whole_grid must reject near-integer
+// rounded extents (e.g. 2.0005x or 1.9992x), retained fractional surfaces after switching to a whole
+// scale before they are redrawn, HalfSBS halved surfaces, and unallocated addresses, and accept only
+// surfaces whose actual Vulkan extent is an exact integer multiple of guest dimensions.
+void fractional_grid_selection_check() {
+ const auto oldFrame=stereo::frame;
+ const int oldMode=stereo::requestedMode.load();
+ const float oldScale=res_scale();
+ auto texWords=[](uint32_t addr,uint32_t w,uint32_t h) {
+  std::array<uint32_t,7> words{};
+  words[0]=1u|(1u<<3)|((w-1u)<<19);  // DIM_2D, linear tile mode, width-1
+  words[1]=(h-1u)|(0x1au<<26);       // height-1, RGBA8
+  words[2]=addr>>8;
+  return words;
+ };
+ auto eraseAddr=[](uint32_t addr) {
+  for(auto it=R.surfaces.find(addr);it!=R.surfaces.end();it=R.surfaces.find(addr)) {
+   Surface* s=it->second.get();
+   std::erase(R.linearTargets,s);
+   destroy_surface_image(s);
+   R.surfaces.erase(it);
+  }
+  ++g_surface_epoch;
+ };
+ SurfaceDesc light;light.addr=mem::host_alloc(4096,256);light.width=light.pitch=960;light.height=540;light.format=0x1a;light.dim=1;light.slices=1;
+ const auto lightWords=texWords(light.addr,light.width,light.height);
+ require(!sampled_texture_whole_grid(lightWords.data()),"unallocated surface reported as whole-grid");
+
+ // Near-integer scale (2.0005x -> 1921x1081): rounded up off 1920x1080, must stay fractional.
+ set_frame_aspect(16.0f/9.0f);set_res_scale(2.0005f);latch_res_scale();
+ Surface* s=find_or_create_surface(light,true);
+ require(s&&s->extent.width==1921&&s->extent.height==1081,"2.0005x light buffer did not round to 1921x1081");
+ require(!sampled_texture_whole_grid(lightWords.data()),"near-integer 2.0005x surface reported as whole-grid");
+
+ // Near-integer stretched aspect (within 1e-3 of 2x on 1280x720 -> 2559x1440): must stay fractional.
+ SurfaceDesc scene=light;scene.addr=mem::host_alloc(4096,256);scene.width=scene.pitch=1280;scene.height=720;
+ const auto sceneWords=texWords(scene.addr,scene.width,scene.height);
+ set_res_scale(1.9992f);latch_res_scale();
+ Surface* sc=find_or_create_surface(scene,true);
+ require(sc&&sc->extent.width==2559,"near-integer 1.9992x scene buffer did not round to 2559");
+ require(!sampled_texture_whole_grid(sceneWords.data()),"near-integer 1.9992x surface reported as whole-grid");
+
+ // Fractional-to-whole transition with a retained image: switching latch to 3x must keep selecting
+ // fractional until the retained 1.5x surface is actually rescaled to 2880x1620.
+ set_res_scale(1.5f);latch_res_scale();
+ s=find_or_create_surface(light,true);
+ require(s&&s->extent.width==1440&&s->extent.height==810,"1.5x light buffer extent differs");
+ require(!sampled_texture_whole_grid(lightWords.data()),"1.5x surface reported as whole-grid");
+ set_res_scale(3.0f);latch_res_scale();
+ require(!sampled_texture_whole_grid(lightWords.data()),"retained 1.5x surface after 3x latch reported as whole-grid");
+ s=find_or_create_surface(light,true);
+ require(s&&s->extent.width==2880&&s->extent.height==1620,"rescaled 3x light buffer extent differs");
+ require(sampled_texture_whole_grid(lightWords.data()),"exact 3x surface was not recognized as whole-grid");
+
+ // HalfSBS at 1.5x (720x810 over 960x540): downscaled x axis must stay fractional.
+ stereo::set_mode(stereo::HalfSBS);stereo_latch();
+ set_res_scale(1.5f);latch_res_scale();
+ s=find_or_create_surface(light,true);
+ require(s&&s->extent.width==720&&s->extent.height==810,"1.5x HalfSBS light buffer extent differs");
+ require(!sampled_texture_whole_grid(lightWords.data()),"1.5x HalfSBS surface reported as whole-grid");
+
+ // Mono 3x -> HalfSBS transition: stereo_latch() seeds eye 1 halved (1440x1620) while eye 0 retains
+ // 2880x1620 until redraw. Both eyes must select fractional so eye 1 cannot reuse a whole-grid shader.
+ stereo::set_mode(stereo::Off);stereo_latch();
+ set_res_scale(3.0f);latch_res_scale();
+ s=find_or_create_surface(light,true);
+ mark_gpu_written(s);
+ require(s&&s->extent.width==2880&&s->extent.height==1620&&sampled_texture_whole_grid(lightWords.data()),
+         "mono 3x light buffer was not whole before stereo switch");
+ stereo::set_mode(stereo::HalfSBS);stereo_latch();
+ require(s->extent.width==2880&&s->extent.height==1620,"stereo_latch altered eye 0 retained 3x extent");
+ require(!sampled_texture_whole_grid(lightWords.data()),
+         "eye 0 selected whole-grid after mono 3x -> HalfSBS while eye 1 is halved");
+ stereo_select_eye(1);
+ Surface* right=find_or_create_surface(light,false);
+ require(right&&right->extent.width==1440&&right->extent.height==1620,"stereo_latch did not seed eye 1 halved");
+ require(!sampled_texture_whole_grid(lightWords.data()),
+         "eye 1 selected whole-grid on halved 1440x1620 surface");
+ stereo_select_eye(0);
+ stereo::set_mode(stereo::Off);stereo_latch();
+ require(sampled_texture_whole_grid(lightWords.data()),"mono 3x did not return to whole-grid after stereo off");
+
+ eraseAddr(light.addr);eraseAddr(scene.addr);
+ stereo::set_mode(oldFrame.mode);stereo_latch();
+ stereo::frame=oldFrame;stereo::requestedMode=oldMode;
+ set_frame_aspect(16.0f/9.0f);set_res_scale(oldScale);latch_res_scale();
+ flush();
+ fprintf(stderr,"[renderer smoke] fractional-grid surface selection (near-integer, retained transition, HalfSBS) PASS\n");
+}
 // Full-size torchlight: the point-light buffer's depth copy gets twice the internal resolution once the
 // lights claim it, keeps it while only its own pass draws it (no light on screen, the pause menu), and
 // returns to the internal resolution once only other passes draw it. A clear of the light buffer
@@ -1641,6 +1730,7 @@ int renderer_smoke_test() {
    require(R.tv.swapchain!=VK_NULL_HANDLE,"smoke presentation did not create a swapchain");LOG("[renderer smoke] scan-buffer swapchain presentation and PNG readback passed");
    volume_target_check();
    bloom_chain_size_check();
+   fractional_grid_selection_check();
    light_target_size_check();
    dynres_kept_views_check();
    completed_scan_retention_check();

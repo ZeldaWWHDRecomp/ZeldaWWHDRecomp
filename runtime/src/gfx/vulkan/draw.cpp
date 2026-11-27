@@ -4274,6 +4274,18 @@ bool replay_stage(const StageReplay& in, const uint32_t* r, vk::Shader* sh, floa
   for (uint32_t i = 0; i < in.textureCount; ++i) stereo_hold_texture(in.textures[i]);
   return true;
 }
+static bool fractional_grid_variant(const uint32_t* r, bool shadowTwin) {
+  if (shadowTwin) return false;  // shadow twins keep rewrite_edge_blur on the general helper unconditionally
+  const uint32_t address = r[mmSQ_PGM_START_PS] << 8, size = r[mmSQ_PGM_START_PS + 1] << 3;
+  if (!address || !size || size > 0x100000 || uint64_t(address) + size > 0x100000000ull) return false;
+  const auto prog = ::gfx::area_sample::guest_taps_program(ppc_ptr(address), size);
+  if (prog.fix == ::gfx::area_sample::Fix::None) return false;
+  for (uint32_t unit = 0; unit < 18; ++unit) {
+    if (!(prog.units & (1u << unit))) continue;
+    if (!sampled_texture_whole_grid(r + REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS + unit * 7)) return true;
+  }
+  return false;
+}
 // WWHD_VK_FASTPATH_VERIFY: the full resolution of a continued draw, compared with the reused state
 // (partial: of a partial continuation, compared with the state it recorded)
 // textures=false: shaders, topology, targets and pipeline only (a partial draw whose new stage cannot continue)
@@ -4286,7 +4298,7 @@ bool verify_continued(const uint32_t* r, uint32_t prim, bool partial = false, bo
   vk::Shader* vs = nullptr;
   vk::Shader* ps = nullptr;
   vk::g_fullShadowVariant = full_shadow_variant(r);
-  if (fs) vk::translate_stages(r, fs, fsKey, R.frame, g_shader_state_gen, vs, ps);
+  if (fs) vk::translate_stages(r, fs, fsKey, R.frame, g_shader_state_gen, vs, ps, false, fractional_grid_variant(r, false));
   vk::g_fullShadowVariant = 0;
   DrawTargets t;
   if (fs != c.fs || fsKey != c.fsKey) kind = 0;
@@ -5039,7 +5051,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       vk::Shader* checkedVs=nullptr;
       vk::Shader* checkedPs=nullptr;
       vk::g_fullShadowVariant=full_shadow_variant(r);
-      if(checkedFetch)vk::translate_stages(r,checkedFetch,checkedKey,R.frame,g_shader_state_gen,checkedVs,checkedPs);
+      if(checkedFetch)vk::translate_stages(r,checkedFetch,checkedKey,R.frame,g_shader_state_gen,checkedVs,checkedPs,false,fractional_grid_variant(r,false));
       vk::g_fullShadowVariant=0;
       if(fs!=checkedFetch||fsKey!=checkedKey||vs!=checkedVs||ps!=checkedPs)
         exception_report::raise("stereo shader reuse differs from independent second-eye resolution");
@@ -5052,7 +5064,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       exception_report::raise("missing Vulkan fetch shader");
     // a shadow twin's draw: the mask's twin translation, with the depth key (gfx/area_sample.h)
     vk::g_fullShadowVariant = full_shadow_variant(r);
-    vk::translate_stages(r, fs, fsKey, R.frame, g_shader_state_gen, vs, ps, shadowTwinReplay);
+    vk::translate_stages(r, fs, fsKey, R.frame, g_shader_state_gen, vs, ps, shadowTwinReplay,
+                         fractional_grid_variant(r, shadowTwinReplay));
     vk::g_fullShadowVariant = 0;
   }
   // a held run's instanced draw: its vertex shader's batched variant (batch_draw.h; batch_accept took this one)

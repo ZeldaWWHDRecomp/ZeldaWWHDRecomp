@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace gfx::area_sample;
 
@@ -151,23 +152,15 @@ void test_light_buffer_blur() {
     assert(biased.find("bias(supportBuffer.tex0LodBias)") == std::string::npos);
     assert(biased.find("wwhd_guest_sample_level0(texture2d<float> t, sampler s, float2 scale, float2 uv, float lodBias)") <
            biased.find("fragment FragmentOut main0"));
-    assert(biased.find("float2 uv, float lodBias)") < biased.find("static float4 wwhd_guest_sample_level0("));  // the area fallback's
     assert(biased.find("return t.sample(s, uv, bias(lodBias));") != std::string::npos);
     std::string glsl = "void main() {\nR1f = (texture(textureUnitPS0, vec2(R0f.w,R0f.x),uf_tex0LodBias));\n}\n";
     assert(rewrite(glsl, blur, false) == 1);
     assert(glsl.find("wwhdGuestSampleLevel0(textureUnitPS0, uf_tex0Scale, vec2(R0f.w,R0f.x),uf_tex0LodBias)") != std::string::npos);
     assert(glsl.find("vec4 wwhdGuestSampleLevel0(sampler2D t, vec2 scale, vec2 uv, float lodBias)") < glsl.find("void main("));
-    assert(glsl.find("vec4 wwhdAreaSample(sampler2D t, vec2 scale, vec2 uv, float lodBias)") < glsl.find("vec4 wwhdGuestSampleLevel0("));
     assert(glsl.find("#define WWHD_FETCH(p) textureLod(t, p, 0.0)") != std::string::npos);
-    // the console's grid only where every guest texel covers whole host texels
-    assert(glsl.find("if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv, lodBias);") !=
-           std::string::npos);
-    assert(biased.find("if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv, lodBias);") !=
-           std::string::npos);
 }
 
-// The bloom extract's taps (issue #307) go through the console-grid helper, on both of its units;
-// the area helper comes along as its fallback at fractional scales.
+// The bloom extract's taps (issue #307) go through the console-grid helper, on both of its units.
 void test_guest_taps_rewritten() {
     const Program extract{3u, Fix::GuestTaps};
     std::string glsl = "void main() {\nR2f = (texture(textureUnitPS0, vec2(R0f.x,R0f.y)));\n"
@@ -175,14 +168,12 @@ void test_guest_taps_rewritten() {
     assert(rewrite(glsl, extract, false) == 2);
     assert(glsl.find("wwhdGuestSample(textureUnitPS0, uf_tex0Scale, vec2(R0f.x,R0f.y))") != std::string::npos);
     assert(glsl.find("wwhdGuestSample(textureUnitPS1, uf_tex1Scale, vec2(R0f.x,R0f.y))") != std::string::npos);
-    assert(glsl.find("vec4 wwhdAreaSample(sampler2D t, vec2 scale, vec2 uv)") < glsl.find("vec4 wwhdGuestSample("));
     assert(glsl.find("vec4 wwhdGuestSample(sampler2D t, vec2 scale, vec2 uv, float lodBias)") < glsl.find("void main("));
     assert(glsl.find("textureGrad(t, p, dx, dy)") != std::string::npos);
     std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
                       "R2f = (tex0.sample(samplr0, float2(R0f.x,R0f.y)));\n}\n";
     assert(rewrite(msl, extract, true) == 1);
     assert(msl.find("wwhd_guest_sample(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.x,R0f.y))") != std::string::npos);
-    assert(msl.find("static float4 wwhd_area_sample(") < msl.find("static float4 wwhd_guest_sample("));
     assert(msl.find("static float4 wwhd_guest_sample(") < msl.find("fragment FragmentOut main0"));
     assert(msl.find("gradient2d(dx, dy)") != std::string::npos);
     // with the sampler's LOD bias both backends scale the gradients by 2^bias (gfx/sampler_lod_bias.h)
@@ -195,32 +186,176 @@ void test_guest_taps_rewritten() {
     assert(glsl.find("vec2 dx = dFdx(uv) * exp2(lodBias), dy = dFdy(uv) * exp2(lodBias);") != std::string::npos);
 }
 
-// Where the console-grid helpers take the console's grid: whole scales whose sizes are exact
-// multiples of the guest's. Fractional scales and sizes rounded up from a scale just off a whole
-// number take the area helper; scale 1 the game's own sample.
-void test_console_grid_fallback() {
-    assert(on_console_grid(1920, 1080, 2.0f, 2.0f));
-    assert(on_console_grid(2880, 1620, 3.0f, 3.0f));
-    assert(on_console_grid(16, 8, 2.0f, 2.0f));  // a small target
-    assert(!on_console_grid(960, 540, 1.0f, 1.0f));
-    assert(!on_console_grid(1440, 810, 1.5f, 1.5f));    // 1.5x
-    assert(!on_console_grid(2400, 1350, 2.5f, 2.5f));   // rounds to k = 3
-    assert(!on_console_grid(2160, 1215, 2.25f, 2.25f));  // dynamic resolution at 75% of 3x
-    assert(!on_console_grid(1925, 1083, 2.005f, 2.005f));  // 960 x 540 rounded up at 2.005
-    assert(!on_console_grid(1920, 1083, 2.0f, 2.005f));    // either axis
-    // the shaders test the same, in every console-grid helper of both languages
+// Console-grid bilinear tap math at whole and fractional scales (including mixed-axis <1x stereo and
+// 1x unstretched axis): matches exact continuous integration of the console texels' intervals [i*s, (i+1)*s],
+// keeps fetch counts minimal (at most 2 per axis at 0.75x..2x, 3 at 1.501x..3x), and cancels 4-texel
+// periodic AO noise to the console's level.
+void test_console_grid_fractional() {
+    struct Case { int host; int guest; int maxFetches; bool whole; bool mixedAxis; };
+    const Case cases[] = {
+        {720, 960, 2, false, true},   // 0.75x (HalfSBS 1.5x halved axis, when other axis > 1)
+        {960, 960, 1, true, false},   // 1x raw pass-through
+        {960, 960, 1, true, true},    // 1x unstretched axis in fractional CDF (stretched 1x aspect)
+        {1200, 960, 2, false, false}, // 1.25x
+        {1440, 960, 2, false, false}, // 1.5x (1080p)
+        {1441, 960, 3, false, false}, // 1.501x (rounded width just above 1.5x)
+        {1680, 960, 3, false, false}, // 1.75x (straddles 5 host texels)
+        {1920, 960, 2, true, false},  // 2x (1440p)
+        {1925, 960, 3, false, false}, // 2.005x (rounded width)
+        {2160, 960, 3, false, false}, // 2.25x (75% of 3x dynamic resolution)
+        {2400, 960, 3, false, false}, // 2.5x
+        {2880, 960, 3, true, false},  // 3x (4K)
+        {3840, 960, 4, true, false},  // 4x
+    };
+    for (const Case& c : cases) {
+        const float scale = float(c.host) / float(c.guest);
+        std::vector<float> hostTex(c.host);
+        for (int j = 0; j < c.host; ++j) hostTex[j] = std::sin(0.37f * float(j)) + 0.5f * std::cos(1.13f * float(j));
+        // exact guest texel average over [i*s, (i+1)*s]
+        auto guestAvg = [&](int i) {
+            const float lo = float(i) * scale, hi = float(i + 1) * scale;
+            const int j0 = int(std::floor(lo)), j1 = int(std::ceil(hi));
+            float acc = 0.0f;
+            for (int j = j0; j < j1; ++j) {
+                const float ov = std::fmax(0.0f, std::fmin(float(j + 1), hi) - std::fmax(float(j), lo));
+                const int jj = j < 0 ? 0 : (j >= c.host ? c.host - 1 : j);
+                acc += ov * hostTex[jj];
+            }
+            return acc / scale;
+        };
+        const bool applyRawGuard = !c.mixedAxis;
+        for (int k = 10; k < c.guest - 10; k += 17) {
+            for (float frac : {0.0f, 0.25f, 0.36f, 0.5f, 0.73f}) {
+                const float uv = (float(k) + 0.5f + frac) / float(c.guest);
+                const float want = guestAvg(k) * (1.0f - frac) + guestAvg(k + 1) * frac;
+                const float tol = c.host == 1925 ? 1e-2f : 1e-4f;
+                int fetches = 0;
+                const float gotFrac = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &fetches, 0.0f, true, applyRawGuard);
+                assert(std::fabs(gotFrac - want) < tol);
+                assert(fetches >= 1 && fetches <= c.maxFetches);
+                // whole scales must match both the fractional CDF path (Metal / fallback) and the integer-k whole path
+                if (c.whole && !c.mixedAxis) {
+                    int wholeFetches = 0;
+                    const float gotWhole = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &wholeFetches, 0.0f, false, true);
+                    assert(std::fabs(gotWhole - want) < 1e-4f);
+                    assert(wholeFetches >= 1 && wholeFetches <= c.maxFetches);
+                }
+            }
+        }
+        // GPU float division (Vulkan 2.5 ULP / Metal fast-math) can nudge sc a few ULPs off exact 1.25/1.5/2.25/2.5 at
+        // large texel indices: cnt = ceil(sc + 0.5 - 1e-5) with j0 = floor(a) keeps minimal fetch counts and accuracy
+        if (c.host > c.guest && c.host % c.guest != 0 && (c.host * 4) % c.guest == 0) {
+            for (int idx : {900, 901}) {
+                const float uv = (float(idx) + 0.5f + 0.36f) / float(c.guest);
+                const float want = guestAvg(idx) * 0.64f + guestAvg(idx + 1) * 0.36f;
+                for (int ulps : {-3, -1, 1, 3}) {
+                    float scPerturbed = scale;
+                    for (int u = 0; u < (ulps < 0 ? -ulps : ulps); ++u)
+                        scPerturbed = std::nextafter(scPerturbed, ulps < 0 ? 0.0f : 1e6f);
+                    int fetches = 0;
+                    const float got = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &fetches, scPerturbed, true);
+                    assert(fetches >= 1 && fetches <= c.maxFetches);
+                    assert(std::fabs(got - want) < 5e-3f);
+                }
+            }
+        }
+        // 2.72-guest-texel wave (the #631 frequency): fractional console-grid taps damp it strictly better than a
+        // 1-guest-texel area box at every upscaled resolution, including 1.5x (1080p) and 2.25x (dynamic res)
+        if (c.host > c.guest) {
+            for (int j = 0; j < c.host; ++j)
+                hostTex[j] = std::cos(2.0f * float(M_PI) * (float(j) + 0.5f) / (scale * 2.72f));
+            auto area1d = [&](float u) {
+                const int k = int(std::ceil(scale - 0.001f));
+                const float step = scale / (float(c.host) * float(k));
+                float s = 0.0f;
+                for (int i = 0; i < k; ++i) {
+                    const float uu = u + (float(i) + 0.5f - 0.5f * float(k)) * step;
+                    const float x = std::fmax(0.0f, std::fmin(float(c.host - 1), uu * float(c.host) - 0.5f));
+                    const int idx = int(std::floor(x));
+                    const int nxt = idx + 1 < c.host ? idx + 1 : c.host - 1;
+                    const float t = x - float(idx);
+                    s += hostTex[idx] * (1.0f - t) + hostTex[nxt] * t;
+                }
+                return s / float(k);
+            };
+            float gridSq = 0.0f, areaSq = 0.0f;
+            for (int j = 20; j < c.host - 20; ++j) {
+                const float u = (float(j) + 0.5f) / float(c.host);
+                const float du = 1.36f / float(c.guest);
+                const float vg = 0.29411766f * console_grid_sample_1d(hostTex.data(), c.host, scale, u) +
+                                 0.3529412f * console_grid_sample_1d(hostTex.data(), c.host, scale, u - du) +
+                                 0.3529412f * console_grid_sample_1d(hostTex.data(), c.host, scale, u + du);
+                const float va = 0.29411766f * area1d(u) + 0.3529412f * area1d(u - du) + 0.3529412f * area1d(u + du);
+                gridSq += vg * vg;
+                areaSq += va * va;
+            }
+            assert(gridSq < areaSq);
+        }
+    }
+    // Mixed-axis stereo (0.75x axis when the other axis > 1): guest texel 4 covers [3.0, 3.75], lying
+    // entirely in host texel 3 (must not clamp guest width to host width and bleed into host texel 2).
+    {
+        std::vector<float> halfAxis(720, 0.0f);
+        halfAxis[3] = 1.0f;
+        int fetches = 0;
+        const float got = console_grid_sample_1d(halfAxis.data(), 720, 0.75f, 4.5f / 960.0f, &fetches, 0.0f, true, false);
+        assert(std::fabs(got - 1.0f) < 1e-5f && fetches == 2);
+    }
+    // Boundary overlap impulse (1441 host over 960 guest): guest texel 479 starts at 718.998958...
+    // and guest texel 480 ends at 722.001041..., so impulses at host texel 718 and 722 must both
+    // contribute (not drop to 0) within float32 ULP at a ~ 719.
+    {
+        std::vector<float> imp(1441, 0.0f);
+        imp[718] = 1.0f;
+        int fetches = 0;
+        const float gotLeft = console_grid_sample_1d(imp.data(), 1441, 1441.0f / 960.0f, 479.5f / 960.0f, &fetches, 0.0f, true);
+        assert(std::fabs(gotLeft - 1.0f / 1441.0f) < 1e-5f && fetches == 3);
+        imp[718] = 0.0f;
+        imp[722] = 1.0f;
+        const float gotRight = console_grid_sample_1d(imp.data(), 1441, 1441.0f / 960.0f, 480.0f / 960.0f, &fetches, 0.0f, true);
+        assert(std::fabs(gotRight - 0.5f / 1441.0f) < 1e-5f && fetches == 3);
+    }
+    // every console-grid helper in both languages early-returns at scale <= 1 and runs the overlap loop above 1
     const Program both{1u, Fix::GuestTaps}, level0{1u, Fix::GuestTapsLevel0};
     for (bool msl : {false, true}) {
-        const std::string guard = msl ? "    if (any(round(size / scale) * r != size)) return wwhd_area_sample(t, s, scale, uv"
-                                      : "    if (any(notEqual(round(size / scale) * r, size))) return wwhdAreaSample(t, scale, uv";
+        const std::string guard = "    if (scale.x <= 1.001 && scale.y <= 1.001) return ";
         for (const Program& p : {both, level0}) {
             std::string src = msl ? "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\nR1f = (tex0.sample(samplr0, uv));\n}\n"
                                   : "void main() {\nR1f = (texture(textureUnitPS0, uv));\n}\n";
             assert(rewrite(src, p, msl) == 1);
             int guards = 0;
             for (size_t at = src.find(guard); at != std::string::npos; at = src.find(guard, at + 1)) guards++;
-            assert(guards == 4);  // two helpers with and two without the bias
+            assert(guards == 4);
         }
+    }
+    // MSL and GLSL share the single WWHD_GUEST_SAMPLE macro body verbatim for both whole and fractional variants,
+    // and clean up their language macro aliases before the shader entry point.
+    for (bool fractional : {false, true}) {
+        std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\nR1f = (tex0.sample(samplr0, uv));\n}\n";
+        std::string glsl = "void main() {\nR1f = (texture(textureUnitPS0, uv));\n}\n";
+        assert(rewrite(msl, both, true, false, fractional) == 1 && rewrite(glsl, both, false, false, fractional) == 1);
+        auto extract = [&](const std::string& s) {
+            const size_t a = s.find("#define WWHD_GUEST_SAMPLE(FETCH)");
+            const size_t b = s.find(fractional ? "return sum / (sc.x * sc.y);" : "return sum / (k.x * k.y);", a);
+            assert(a != std::string::npos && b != std::string::npos);
+            return s.substr(a, b - a);
+        };
+        assert(extract(msl) == extract(glsl));
+        assert(glsl.find("#undef WWHD_V2") < glsl.find("void main("));
+        assert(msl.find("#undef WWHD_V2") < msl.find("fragment FragmentOut main0"));
+        if (!fractional) assert(glsl.find("cnt.x <= 2.0") == std::string::npos);
+        else assert(glsl.find("cnt.x <= 2.0") != std::string::npos);
+    }
+    // Shadow-twin edge blur always keeps the general fractional helper even when whole is requested.
+    {
+        std::string twin =
+            "void main()\n{\nR0f = passParameterSem0;\n"
+            "R1f = (texture(textureUnitPS0, vec2(R0f.w,R0f.x)));\n"
+            "R2f = (texture(textureUnitPS0, vec2(R0f.y,R0f.x)));\n"
+            "R0f = (texture(textureUnitPS0, vec2(R0f.z,R0f.x)));\n"
+            "passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);\n}\n";
+        assert(rewrite(twin, level0, false, true, false) == 3);
+        assert(twin.find("cnt.x <= 2.0") != std::string::npos);
     }
 }
 
@@ -330,7 +465,7 @@ void test_shadow_edges() {
     // negated: the game's tap is not read, only its position kept for the edge blur
     assert(glsl.find("wwhdTapUv[i] = uv;\n    if (scale.x < 0.0) return vec4(0.0);\n    return wwhdGuestSampleLevel0(") !=
            std::string::npos);
-    assert(glsl.find("vec4 wwhdAreaSample(sampler2D t") < glsl.find("vec4 wwhdEdgeTap("));
+    assert(glsl.find("vec4 wwhdGuestSampleLevel0(sampler2D t") < glsl.find("vec4 wwhdEdgeTap("));
     assert(glsl.find("vec4 wwhdEdgeBlur(") < glsl.find("void main("));
     assert(glsl.find("min(abs(plain), abs(cont))") != std::string::npos && glsl.find("r.xw = own.xw;") != std::string::npos);
     assert(glsl.find("return v.w + v.x / 255.0;") != std::string::npos);  // the key at 16 bits
@@ -418,7 +553,7 @@ int main() {
     test_rewrite_gather_rays();
     test_light_buffer_blur();
     test_guest_taps_rewritten();
-    test_console_grid_fallback();
+    test_console_grid_fractional();
     test_gather_grid();
     test_shadow_edges();
     test_classification();

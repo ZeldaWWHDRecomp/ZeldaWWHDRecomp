@@ -113,6 +113,7 @@ struct LastShader {
     uint32_t primitive = 0;
     bool clip = false;  // translate's clipping variant (clipAllowed)
     bool shadowTwin = false;
+    bool fracGrid = false;
     Shader* shader = nullptr;
     uint32_t fullShadow = 0;
 };
@@ -722,7 +723,7 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
     shader.descriptorRanks = make_descriptor_rank_plan(shader.mapping, *shader.dec);
     shader.uniforms = output.uniformOffsetsVK;
     shader.glsl = shader.dec->strBuf_shaderSource->c_str();
-    if (options.areaSampledTextures && ::gfx::area_sample::rewrite(shader.glsl, fixes, false, shader.shadowTwin) <= 0)
+    if (options.areaSampledTextures && ::gfx::area_sample::rewrite(shader.glsl, fixes, false, shader.shadowTwin, shader.fracGrid) <= 0)
         fprintf(stderr, "[vulkan] pixel shader %08X: upscaling fix not applied\n", address);
     if (options.sharpTextTextures && ::gfx::sharp_text::rewrite(shader.glsl, options.sharpTextTextures, false) <= 0)
         fprintf(stderr, "[vulkan] pixel shader %08X: sharper text not applied\n", address);
@@ -944,10 +945,11 @@ void first_difference(const std::string& a, const std::string& b, std::string& l
 }
 void verify_key(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, uint64_t fsKey,
                 uint32_t address, uint32_t size, uint64_t base, uint64_t key, const Shader& shader,
-                const PsLink& link, bool clip) {
+                const PsLink& link, bool clip, bool fracGrid) {
     const uint32_t rate = key_verify_rate();
     if (!rate || !shader.dec) return;
-    uint64_t legacy = legacy_state_hash(regs, base, vertex, clip) ^ (vertex ? fsKey * 31 : 0);
+    uint64_t legacy = legacy_state_hash(regs, base, vertex, clip) ^ (vertex ? fsKey * 31 : 0) ^
+                      (fracGrid ? 0xF4AC61D000000000ull : 0);
     if (vertex && mods::cemu::has_shaders())
         legacy ^= uint64_t(regs[REGADDR::PA_CL_VTE_CNTL]) * 0x9E3779B97F4A7C15ull;
     auto [it, inserted] = verifiedKeys.emplace(legacy, key);
@@ -960,6 +962,7 @@ void verify_key(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, uint
     Shader reference;
     reference.vertex = vertex;
     reference.shadowTwin = shader.shadowTwin;
+    reference.fracGrid = fracGrid;
     reference.fullShadow = shader.fullShadow;
     bool built = translate_owned(reference, regs, vertex, fetch, address, size, base, false, link, ~uint64_t{0}, key, clip);
     ++stats.verifyChecks;
@@ -1154,13 +1157,15 @@ namespace { thread_local uint64_t lastVariantKey = 0; }
 uint64_t last_translated_variant_key() { return lastVariantKey; }
 uint32_t g_fullShadowVariant = 0;
 Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, uint64_t fsKey,
-                  uint64_t frame, uint64_t stateGeneration, const Shader* linkedVs, bool clipAllowed, bool shadowTwin) {
+                  uint64_t frame, uint64_t stateGeneration, const Shader* linkedVs, bool clipAllowed,
+                  bool shadowTwin, bool fracGridReq) {
   gfxvk::draw_locks::Guard locked(gfxvk::draw_locks::kShaders);  // (draw threads: a shared cache)
     lastVariantKey = 0;
     const bool clip = clipAllowed && clip_emulation_wanted_regs(regs);
     poll_shader_binaries(frame);
     ++stats.lookups;
     shadowTwin &= !vertex;
+    const bool wantFrac = !vertex && !shadowTwin && fracGridReq;
     const uint32_t fullShadow = vertex || shadowTwin ? 0 : g_fullShadowVariant;
     auto& last = lastShaders[vertex ? 0 : 1];
     uint32_t primitive = regs[REGADDR::VGT_PRIMITIVE_TYPE] & 0x3F;
@@ -1169,17 +1174,21 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     if (cacheLast && last.shader && last.regs == regs && last.frame == frame &&
         last.generation == stateGeneration && last.fsKey == fsKey &&
         last.fetch == fetch && last.primitive == primitive && last.clip == clip && last.shadowTwin == shadowTwin &&
-        last.fullShadow == fullShadow) {
+        last.fracGrid == wantFrac && last.fullShadow == fullShadow) {
         ++stats.lastHits;
         return last.shader;
     }
     auto remember = [&](Shader* shader) {
-        if (cacheLast) last = {regs, fetch, frame, stateGeneration, fsKey, primitive, clip, shadowTwin, shader, fullShadow};
+        if (cacheLast) last = {regs, fetch, frame, stateGeneration, fsKey, primitive, clip, shadowTwin, wantFrac, shader, fullShadow};
         return shader;
     };
     uint32_t start = vertex ? mmSQ_PGM_START_VS : mmSQ_PGM_START_PS;
     uint32_t address = regs[start] << 8, size = regs[start + 1] << 3;
     if (!address || !size || size > 0x100000 || uint64_t(address) + size > 0x100000000ull) return nullptr;
+    bool fracGrid = false;
+    if (wantFrac) {
+        fracGrid = ::gfx::area_sample::guest_taps_program(ppc_ptr(address), size).fix != ::gfx::area_sample::Fix::None;
+    }
     uint64_t base = program_hash(address, size, frame) ^ (vertex ? 0x1111 : 0x2222);
     // Level 1: program, fetch shader and linkage.
     std::array<uint32_t, kLinkageWords> words;
@@ -1188,6 +1197,7 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     // one the twin flag does not change aliases the game's shader below (same output)
     const uint64_t seed = base ^ (vertex ? (fsKey * 31) ^ R.vertexFormats.shader_salt() : 0) ^
                           R.vertexDiagnostics.shader_salt() ^ (shadowTwin ? 0x5AD0771300000000ull : 0) ^
+                          (fracGrid ? 0xF4AC61D000000000ull : 0) ^
                           (fullShadow ? uint64_t(fullShadow) * 0xF0115AD0C3A5C85Bull : 0);
     ++stats.stateHashLookups;
     static const bool memoEnabled = [] {
@@ -1211,7 +1221,7 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
         const uint64_t key = lastVariantKey = variant_hash(regs, vertex, use, linkage, link);
         if (Shader* found = find_variant(key)) {
             ++stats.variantHits;
-            verify_key(regs, vertex, fetch, fsKey, address, size, base, key, *found, link, clip);
+            verify_key(regs, vertex, fetch, fsKey, address, size, base, key, *found, link, clip, fracGrid);
             return remember(found);
         }
     }
@@ -1228,6 +1238,7 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     Shader* shader = owned.get();
     shader->vertex = vertex;
     shader->shadowTwin = shadowTwin;
+    shader->fracGrid = fracGrid;
     shader->fullShadow = fullShadow;
     shader->kind = gfx::program_kind(ppc_ptr(address), size, vertex);
     const bool decompiled = translate_owned(*shader, regs, vertex, fetch, address, size,
@@ -1283,7 +1294,8 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     stats.decompileNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now()-started).count();
     if (key_verify_rate()) {
-        uint64_t legacy = legacy_state_hash(regs, base, vertex, clip) ^ (vertex ? fsKey * 31 : 0);
+        uint64_t legacy = legacy_state_hash(regs, base, vertex, clip) ^ (vertex ? fsKey * 31 : 0) ^
+                          (fracGrid ? 0xF4AC61D000000000ull : 0);
         if (vertex && mods::cemu::has_shaders())
             legacy ^= uint64_t(regs[REGADDR::PA_CL_VTE_CNTL]) * 0x9E3779B97F4A7C15ull;
         verifiedKeys.emplace(legacy, key);
@@ -1621,9 +1633,9 @@ void reset_shader_memoization() {
 }
 
 bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fsKey, uint64_t frame,
-                      uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin) {
+                      uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin, bool fracGrid) {
     return clip_emulation::translate_stages<Shader>([&](bool vertex, bool clipAllowed, Shader* linkedVs) {
-        return translate(regs, vertex, fetch, fsKey, frame, stateGeneration, linkedVs, clipAllowed, shadowTwin);
+        return translate(regs, vertex, fetch, fsKey, frame, stateGeneration, linkedVs, clipAllowed, shadowTwin, fracGrid);
     }, vs, ps);
 }
 uint64_t vertex_program_hash(const uint32_t* regs, uint64_t frame) {
