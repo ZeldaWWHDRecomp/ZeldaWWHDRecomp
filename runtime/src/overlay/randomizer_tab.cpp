@@ -358,13 +358,14 @@ void draw_new_game() {
     }
 #ifndef __ANDROID__
     ImGui::SameLine();
-    if (!custom && ImGui::Button("Customize...")) {
+    // (one ID for both buttons: the controller / keyboard focus stays on it when it switches)
+    if (!custom && ImGui::Button("Customize...###customize")) {
         F.customize = true;
         if (!F.customized) rando_model::load();  // (the settings chosen last time, kept by the randomizer)
         F.customized = true;
         if (F.permalink[0]) rando_model::load_permalink(F.permalink), F.permalink[0] = 0;
         else if (F.seed[0]) rando_model::set_seed(F.seed);  // (the seed name typed already)
-    } else if (custom && ImGui::Button("Presets only")) {
+    } else if (custom && ImGui::Button("Presets only###customize")) {
         F.customize = false;
     }
     overlay::widgets::help(custom ? "Back to a preset and a seed name (the settings chosen here stay for next time)."
