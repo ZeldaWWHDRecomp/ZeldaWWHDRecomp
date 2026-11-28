@@ -364,7 +364,6 @@ std::string lower(std::string s) {
 }  // namespace
 
 uint16_t quest_key(const std::string& mod, const std::string& quest) { return story_mail::letter_key(mod, quest); }
-uint16_t mod_item_key(const std::string& mod, const std::string& item) { return story_items::item_key(mod, item); }
 
 bool quest_graph(const std::string& mod, const Value& m, const std::string& quest, Value& out) {
     const Value* q = find_quest(m, quest);
