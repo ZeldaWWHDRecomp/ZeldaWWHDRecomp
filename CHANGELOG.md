@@ -146,7 +146,8 @@ what is on `devel` and not released yet (also in the
   **Settings › Mods › Fix original game bugs** (on by default): Link's cutscene lookups take the animation from the
   other archive when the selected one has a different kind of file under that number, and the cutscene plays with
   Link's right animations. Normal play order is unchanged. With the setting off the game plays like the original,
-  including this crash.
+  including this crash. USA and EU games for now; the Japanese release gets it once its randomizer compatibility
+  profile is regenerated.
 - **PC-mode GameCube adapters work on the Mac with their real layout** (#556, thanks @zeldafan2000). macOS describes
   these adapters (Mayflash-style, USB ID 0079 1843/1844/1846, "GameCube Controller Adapter") only as a generic
   controller, and the game read that description: the C-stick ran backwards, the control stick moved Link at a crawl

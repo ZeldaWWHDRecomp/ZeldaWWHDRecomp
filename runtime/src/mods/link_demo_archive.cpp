@@ -14,6 +14,7 @@
 // kind. Ids that are the expected type in both archives stay with the selected one (the table cannot tell those apart).
 //
 // Part of "Fix original game bugs" (game_fixes.cpp; on by default), asked at each lookup so a change applies at once.
+// USA and EU builds only for now (hooks_link_demo_archive.txt); JP once its randomizer profile is regenerated.
 // Off, every lookup keeps the game's own answer, as the original game (crash included). WWHD_MOD_FIX_GAME_BUGS=0/1 for
 // a run.
 #include "mods/link_demo_archive.h"
@@ -28,7 +29,9 @@
 #include "mods/mods.h"
 #include "runtime.h"
 
-extern "C" void f_026067F4_orig(Cpu* c);  // dRes_control_c::getIDRes(control, archive SafeString*, id)
+// dRes_control_c::getIDRes(control, archive SafeString*, id). The hook is limited to the USA and EU builds
+// (tools/recomp/hooks_link_demo_archive.txt); on the JP build nothing calls hook_026067F4 and this stand-in links.
+extern "C" __attribute__((weak)) void f_026067F4_orig(Cpu*) { fatal("link_demo_archive: getIDRes 026067F4 is not hooked in this build"); }
 
 namespace mods::link_demo_archive {
 namespace {
