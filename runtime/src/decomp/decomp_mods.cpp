@@ -100,8 +100,6 @@ bool decide() {
     return g_all_recompiled;
 }
 
-bool all_recompiled() { return g_all_recompiled; }
-
 void late_hook(uint32_t addr, bool native) {
 #ifdef WWHD_DECOMP_FAST
     if (g_initialized && native && !g_all_recompiled && !listed(addr)) {

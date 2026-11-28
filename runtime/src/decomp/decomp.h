@@ -52,7 +52,6 @@ namespace mods {  // decomp_mods.cpp
 // at decomp::init, after the guest mods registered: true when a hooked function is missing from kGuestHooked (fast
 // mode; every game function then runs recompiled this start); WWHD_DECOMP_MOD_HOOKS_PROBE=FILE writes the hooks, exits
 bool decide();
-bool all_recompiled();
 // decomp_mod_hooked after init: a fast build stops when a natively entered function is hooked late
 void late_hook(uint32_t addr, bool native);
 // the seed the in-app randomizer plays now (randomizer/seeds.json), empty for the game as it is

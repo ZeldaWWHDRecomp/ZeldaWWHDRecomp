@@ -156,7 +156,6 @@ inline bool on_console_grid(uint32_t w, uint32_t h, float sx, float sy) {
     if (kx <= 1.0f && ky <= 1.0f) return false;
     return std::round(float(w) / sx) * kx == float(w) && std::round(float(h) / sy) * ky == float(h);
 }
-inline uint32_t units_for_pixel_shader(const void* bytes, uint32_t size) { return pixel_program(bytes, size).units; }
 
 // The texture units a decompiled pixel shader (MSL or Vulkan GLSL) gathers from (bit n = unit n).
 inline uint32_t gathered_units(const std::string& src, bool msl) {

@@ -131,15 +131,6 @@ bool is_rtl_mark(uint32_t cp) {
            cp == 0x06E8 || (cp >= 0x06EA && cp <= 0x06ED) || cp == 0xFB1E;
 }
 
-bool is_rtl_letter(uint32_t cp) {
-    if (hebrew_letter(cp)) return true;
-    if (cp >= 0xFB1D && cp <= 0xFB4F) return !is_rtl_mark(cp);
-    if ((cp >= 0x0620 && cp <= 0x064A) || (cp >= 0x066E && cp <= 0x06D3) || cp == 0x06D5 ||
-        (cp >= 0x06FA && cp <= 0x06FF))
-        return cp != 0x0640 && !is_rtl_mark(cp);
-    return (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFC);
-}
-
 Bidi bidi_class(uint32_t cp) {
     if (cp == 0x0A || cp == 0x0D || cp == 0x1C || cp == 0x1D || cp == 0x1E || cp == 0x85 || cp == 0x2029) return Bidi::B;
     if (cp == 0x09 || cp == 0x0B || cp == 0x1F) return Bidi::S;

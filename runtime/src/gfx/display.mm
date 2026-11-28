@@ -853,7 +853,6 @@ void display_detach() {
         g_layers[i] = nil;
     }
 }
-CAMetalLayer* display_layer(int i) { return g_layers[i]; }
 
 // the main thread's event loop, for either renderer
 void run_appkit_loop() {

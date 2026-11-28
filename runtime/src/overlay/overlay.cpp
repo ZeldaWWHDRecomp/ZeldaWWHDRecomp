@@ -307,8 +307,6 @@ struct Ui {
 };
 Ui U;
 
-bool controller_down(int p) { return U.values[p] > 0.5f; }
-bool controller_pressed(int p) { return U.values[p] > 0.5f && U.prev[p] <= 0.5f; }
 bool navigation_pressed(int p) { return U.cap_action < 0 && !U.capture_completed && U.gamepad_navigation.pressed(U.nav_values.data(), U.nav_prev.data(), p); }
 int shown_builtin() { return ext::builtin_tab(U.tab); }  // the open tab's Tab, -1 for an added one
 

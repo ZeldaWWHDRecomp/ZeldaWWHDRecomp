@@ -46,12 +46,6 @@ static const float kResScales[] = {1.0f, 1.5f, 2.0f, 3.0f};
 static float g_res_shown = 0;  // last value set from the UI (res_scale() lags a frame)
 static float current_res_scale() { return g_res_shown ? g_res_shown : render::res_scale(); }
 static void set_res(float f) { g_res_shown = f; render::set_res_scale(f); }
-static void cycle_res() {
-    float cur = current_res_scale();
-    size_t n = sizeof kResScales / sizeof *kResScales, i = 0;
-    while (i < n && kResScales[i] <= cur + 0.01f) i++;
-    set_res(kResScales[i % n]);
-}
 
 
 

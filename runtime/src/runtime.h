@@ -146,7 +146,6 @@ struct HleReg {
     HleReg(const char* l, const char* n, PpcFunc f);
 };
 PpcFunc hle_find(const char* lib, const char* name);  // null if not implemented
-PpcFunc hle_find_any(const char* name);
 
 struct GuestExit { uint32_t value; };
 #ifdef WWHD_WRITE_WATCH  // diagnostic build: a raw write made by an import is named by that import (guest_write_watch.cpp)

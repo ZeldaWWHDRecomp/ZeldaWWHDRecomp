@@ -1555,16 +1555,6 @@ HLE(coreinit, OSSleepThread) {
     q->waiters.push_back(t);
     park_wait(lk, q->cv, [&] { return t->woken; }, W_SLEEPQ, arg(c, 0));
 }
-void os_wakeup_thread_queue(uint32_t queue) {
-    HSleep* q = g_sleepq.get(queue);
-    {
-        std::lock_guard<std::mutex> lk(q->m);
-        q->gen++;
-        for (HostThread* t : q->waiters) t->woken = true;
-        q->waiters.clear();
-    }
-    q->cv.notify_all();
-}
 
 // OSRendezvous: one arrival flag per core (rendezvous.h). A waiter marks the core it runs on (the
 // core OSGetCoreId reports) and waits until every core in its mask has arrived. WWHD's sound
