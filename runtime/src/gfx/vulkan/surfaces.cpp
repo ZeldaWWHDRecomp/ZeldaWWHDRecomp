@@ -2360,8 +2360,11 @@ void copy_surface_impl(uint32_t srcAddr,uint32_t srcMip,uint32_t srcSlice,uint32
         write_back_linear_copy(dst,dstSlice,d,dbase,dstMip,dstSlice,cw,ch);
         return;
     }
-    auto sf=format_info(uint32_t(s->format.value()),bool(uint32_t(s->format.value())&0x800));
-    auto df=format_info(uint32_t(d->format.value()),bool(uint32_t(d->format.value())&0x800));
+    // depth from the surface's usage (GX2_SURFACE_USE_DEPTH_BUFFER, as gx2_surface_calc.cpp reads it), not
+    // from format bit 0x800: that is the float bit, set on float colour formats too (R32_FLOAT shares D32_FLOAT's code)
+    constexpr uint32_t kUseDepthBuffer=1u<<2;
+    auto sf=format_info(uint32_t(s->format.value()),(uint32_t(s->resFlag)&kUseDepthBuffer)!=0);
+    auto df=format_info(uint32_t(d->format.value()),(uint32_t(d->resFlag)&kUseDepthBuffer)!=0);
     if(sf.pixel==VK_FORMAT_UNDEFINED||df.pixel==VK_FORMAT_UNDEFINED||sf.bytesPerBlock!=df.bytesPerBlock||sf.compressed!=df.compressed)
         exception_report::raise("Unsupported CPU GX2CopySurface format layout");
     LatteAddrLib::AddrSurfaceInfo_OUT si{},di{};
