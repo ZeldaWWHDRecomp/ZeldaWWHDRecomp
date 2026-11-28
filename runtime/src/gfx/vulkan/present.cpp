@@ -425,19 +425,6 @@ void prepare_present_screen(Screen& screen,bool colorAttachmentSupported,bool ca
   }
  }catch(...){reset_present_screen(screen);throw;}
 }
-void reset_present_resources() {
- if(present_capture().buffer.buffer) { defer_buffer(present_capture().buffer);present_capture().buffer={}; }
- // Caller has drained the device; command/descriptor pools must not execute
- // references to these process-lifetime presentation objects afterwards.
- for(auto& [screen,state]:resources.screens) {
-  forget_framebuffers(state.views.data(),state.views.size(),false);
-  for(auto view:state.views)vkDestroyImageView(resources.device,view,nullptr);
-  if(state.hdrTarget.image)destroy_surface_image(&state.hdrTarget);
- }
- if(resources.diagnosticTarget.image)destroy_surface_image(&resources.diagnosticTarget);
- destroy_resources(resources);
- reset_overlay_resources();
-}
 // ---------------------------------------------------------------- composition
 namespace {
 const gfx::PresentPlan* currentPlan=nullptr;

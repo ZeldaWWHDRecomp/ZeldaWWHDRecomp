@@ -125,7 +125,6 @@ ShaderMemoryStats shader_memory_stats();
 // Disk cache retains SPIR-V only; decompiler metadata is always rebuilt safely.
 void checkpoint_shader_cache(uint64_t frame);
 bool shader_cache_dirty();
-uint64_t shader_cache_changed_frame();
 bool save_shader_cache();
 std::vector<uint32_t> compile_compute(const std::string& source, std::string* error = nullptr);
 std::vector<uint32_t> compile_glsl(const std::string& source, bool vertex, std::string* error = nullptr);
@@ -138,6 +137,4 @@ std::vector<uint8_t> pack_uniforms(const uint32_t* regs, const Shader& shader,
     float scaleX = 1.0f, float scaleY = 1.0f);
 // After guest memory replacement and render drain; compiled variants stay alive.
 void reset_shader_memoization();
-// Call only after draw code has discarded pipelines and references to Shader.
-void clear_shader_cache();
 } // namespace gfxvk::vk
