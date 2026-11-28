@@ -1010,7 +1010,6 @@ void x565(uint32_t v, int out[3]) {
     const int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
     out[0] = (r << 3) | (r >> 2), out[1] = (g << 2) | (g >> 4), out[2] = (b << 3) | (b >> 2);
 }
-int floordiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }  // Python's //
 void colour_block(const Px* px, const bool* transparent, uint8_t out[8]) {
     int use[16], n = 0;
     for (int i = 0; i < 16; i++)

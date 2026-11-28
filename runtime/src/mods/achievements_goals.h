@@ -247,10 +247,4 @@ inline const Unconfirmed kUnconfirmed[] = {
     {"puzzle_16", "that the count at info + 0x57 goes back to 0 after the 16th puzzle is not confirmed"},
 };
 
-inline unsigned total_points() {
-    unsigned p = 0;
-    for (const Goal& g : kAll) p += g.points;
-    return p;
-}
-
 }  // namespace achievements

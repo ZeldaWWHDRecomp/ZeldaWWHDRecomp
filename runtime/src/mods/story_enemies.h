@@ -102,7 +102,6 @@ void set_summon_provider(std::function<SummonRequest(Token,uint16_t,uint32_t)> r
 bool summon_create(Cpu*);
 void set_rider_provider(std::function<RiderRequest(Token)> request,std::function<void(Token,uint32_t)> created);
 bool install_routes(const std::function<std::string(uint32_t)>& owner,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
-uint32_t room_path_function();
 // World editor (--editor only, main game thread). editor_enable before install: the profiles install
 // even without declarations, so enemies placed while the game runs appear at once (live()).
 // editor_declare adds a declaration then (same checks as declare). editor_redeclare gives a declaration

@@ -642,7 +642,6 @@ bool register_flags(const std::string& mod,const std::vector<std::string>& flags
     g_flag_names=std::move(names);return true;
 }
 bool declared(){return !g_actors.empty();}
-bool mod_declared(){return std::any_of(g_actors.begin(),g_actors.end(),[](const Actor& a){return a.spec.kind=="mod";});}
 bool register_model(const std::string& mod,const std::string& model,const std::string& archive,int index,std::string& why,story_notebook::WorldPoint minimum,story_notebook::WorldPoint maximum,bool skinned,std::vector<std::string> clips,mod_actor::ModelRig rig){
     if(g_installed)return why="actor models must be registered before hooks are installed",false;
     if(mod.empty()||model.empty()||archive.empty()||archive.size()>63||index<0||index>16)return why="invalid prepared actor model resource",false;

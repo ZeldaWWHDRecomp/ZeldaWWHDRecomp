@@ -100,7 +100,6 @@ public:
     void data(size_t object, uint32_t frame, uint32_t id, const Bytes& payload);  // reserved paragraph 0x81
     void end(size_t object, uint32_t frame);  // the object's sequence ends at this frame
     void suspend(uint32_t frame);             // the demo waits here until the port resumes it
-    size_t function_count() const { return functions_.size(); }
     Bytes finish() const;
 
 private:

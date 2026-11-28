@@ -51,7 +51,6 @@ bool load(const std::string& mod,const std::vector<story_notebook::ManifestActor
 // Scene flags commit or roll back with the complete actor declaration batch.
 bool load(const std::string& mod,const std::vector<story_notebook::ManifestActor>& actors,std::string& why,const std::vector<std::string>& scene_flags);
 bool declared();
-bool mod_declared();
 // Prepared player-local model archive; register before install.
 bool register_model(const std::string& mod,const std::string& model,const std::string& archive,int resource_index,std::string& why,
                     story_notebook::WorldPoint minimum={-50,0,-50},story_notebook::WorldPoint maximum={50,200,50},
