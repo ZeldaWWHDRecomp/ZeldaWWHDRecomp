@@ -2061,7 +2061,7 @@ HLE(gx2, GX2SwapScanBuffers) {
         }
         LOG("%s", buf);
     }
-    gfx::display_read_gamepad_ui(); // read-only; no guest reads outside auto or a pending pause view
+    gfx::display_read_gamepad_ui(); // read-only; no guest reads outside auto, a pending pause view or the mouse hosts' menu watch
     float a = aspect::on_swap();  // aspect ratio of the next frame (game projections, render targets)
     uint32 ab;
     memcpy(&ab, &a, 4);

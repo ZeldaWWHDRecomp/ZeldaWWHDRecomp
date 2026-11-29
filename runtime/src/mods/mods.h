@@ -14,6 +14,7 @@
 
 #include "move_speed.h"  // MoveMode (the run/swim speed mod's public vocabulary)
 #include "fast_forward.h"
+#include "../menu_pointer.h"  // the pointer in the game's menus (issue #733)
 
 struct Cpu;
 namespace input { struct PadState; }
@@ -356,6 +357,12 @@ void mouse_button(int button, bool down);  // 0 left, 1 right
 bool mouse_captured();
 void mouse_init(void* tv_window);  // NSWindow* of the TV picture (menu.mm, main thread)
 void mouse_release();  // mouse.mm: release the pointer (also called when the mod is switched off)
+// Issue #733 (menu_pointer.h), both hosts (mouse.mm, platform/mouse_sdl.cpp):
+void mouse_suspend();      // release the pointer for the settings overlay: play captures it again after (any thread)
+bool mouse_bindings_on();  // mouse buttons bound to game buttons apply: captured, or released for a game menu
+menu_pointer::Cursor mouse_menu_cursor();  // kShow while a game menu keeps the pointer shown (the idle hide waits)
+void note_controller_input(bool active);   // the host's controller state each tick (a press names the device in use)
+void update_mouse();       // main thread, each input tick: the menus' release and capture, the mouse gyro's capture
 
 // ---- logic (interp.cpp: fpcEx_Handler) ----
 // after a normal logic step: runs extra steps while a door event or a scene change is in progress

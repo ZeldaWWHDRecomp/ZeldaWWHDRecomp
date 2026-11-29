@@ -74,6 +74,12 @@ static GamePadUiState gamepad_ui() {
     return {bool(bits & 1), bool(bits & 2), bool(bits & 4), bool(bits & 8), bool(bits & 16), bool(bits & 32)};
 }
 bool gamepad_ui_menu() { return gamepad_ui().touch_menu; }
+static std::atomic<bool> g_watch_menus{false};
+void display_watch_menus(bool on) { g_watch_menus.store(on, std::memory_order_relaxed); }
+bool gamepad_menu_clickable() {
+    const GamePadUiState state = gamepad_ui();
+    return state.touch_menu && (g_mode != kDrcOff || state.off_tv);
+}
 std::atomic<float> g_drc_aspect{854.0f / 480.0f};
 std::atomic<bool> g_has_drc_window{false};
 std::atomic<bool> g_startup_gamepad{false};
@@ -222,7 +228,9 @@ int display_saved_mode() {
 }
 bool display_gamepad_state_needed() {
     // One screen's Off-TV Play: its touches and clicks on the GamePad picture follow the game's menus (one_screen.h)
-    return g_mode == kDrcAuto || (g_pause_view && (g_plus_at >= 0 || g_pause_restore >= 0)) || g_one_screen_off_tv.load(std::memory_order_relaxed);
+    // The mouse hosts: the pointer in the game's menus (issue #733)
+    return g_mode == kDrcAuto || (g_pause_view && (g_plus_at >= 0 || g_pause_restore >= 0)) || g_one_screen_off_tv.load(std::memory_order_relaxed) ||
+           g_watch_menus.load(std::memory_order_relaxed);
 }
 void display_gamepad_ui(GamePadUiState state) {
     g_gamepad_ui = unsigned(state.available) | (unsigned(state.menu) << 1) |

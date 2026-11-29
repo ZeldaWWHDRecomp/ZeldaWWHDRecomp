@@ -159,6 +159,13 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **The mouse pointer now shows in the item menu with the mouse camera** (#733, thanks @flinterwood). With the mouse
+  camera holding the pointer, opening the item menu (or the map, the bottles, the other menus on the GamePad's touch
+  screen, and the item menu's settings page) left it hidden, so items could not be dragged with the mouse; only
+  opening and closing Settings (F1) showed it, and then it stayed shown in play. Now such a menu frees the pointer and
+  shows it while you play with the keyboard and mouse (with a controller it stays hidden until the mouse moves), and
+  play captures it again when the menu closes, as it does after closing Settings. Mouse buttons bound to game buttons
+  keep working in the menu, a click there no longer captures the pointer, and Esc still frees it for good.
 - **Randomizer: the game would not start after a randomized game's folder was deleted by hand** (reported on Discord,
   Windows). Deleting a seed's folder in Explorer (`randomizer/seeds/<id>`) while it was the one the game starts left
   only "Wind Waker HD: prepare this seed ... does not match the prepared executable" and **Quit**. Now the game starts

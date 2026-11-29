@@ -48,6 +48,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "../../build_info.h"
 #include "compile_journal.h"
 #include "../../tv_pointer.h"
+#include "../../platform/mouse_sdl.h"  // the pointer in the game's menus (issue #733)
 #include "../../one_screen.h"
 #include "deferred_commands.h"
 #include "record_worker.h"
@@ -6345,11 +6346,21 @@ void run_main_loop() {
             s->visible = gfx::hidden::mode().presents();  // Android shows its surface also in a hidden run
         }
     }
+#ifndef __ANDROID__
+    // issue #733 (menu_pointer.h): a game menu the mouse can use (the GamePad's touch screen where its picture
+    // shows, the item menu's settings page on the TV) frees the mouse camera's pointer (mouse_sdl.cpp)
+    gfx::display_watch_menus(true);
+    mods::set_mouse_menu(gfx::gamepad_menu_clickable() || tv_pointer::wanted(tv_pointer::kOwnerPage));
+#endif
     input::update();
 #ifndef __ANDROID__
     {
       const bool focused = R.tv.window && (SDL_GetWindowFlags(R.tv.window) & SDL_WINDOW_INPUT_FOCUS);
-      const bool keep = !focused || overlay::is_open() || mods::mouse_captured() || overlay::pointer_layer_active();
+      // ... and keeps it shown while the keyboard / mouse is in use there; a controller player's is hidden until
+      // the mouse moves
+      if (mods::take_mouse_menu_hide()) mouseUsed = std::chrono::steady_clock::now() - std::chrono::seconds(3);
+      const bool keep = !focused || overlay::is_open() || mods::mouse_captured() || overlay::pointer_layer_active() ||
+                        mods::mouse_menu_cursor() == menu_pointer::Cursor::kShow;
       // A hidden pointer shown again for the overlay (or focus loss) gets a fresh 2 s once that ends.
       if (keep && !pointerKept && pointerHidden) mouseUsed = std::chrono::steady_clock::now();
       pointerKept = keep;
