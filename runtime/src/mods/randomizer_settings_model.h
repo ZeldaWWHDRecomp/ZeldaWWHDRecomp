@@ -9,6 +9,7 @@
 // and state() is what the last one said, with the changes asked for since then already in it.
 #pragma once
 #include "../platform/process.h"
+#include "../randomizer_settings.h"
 
 #include <functional>
 #include <string>
@@ -29,6 +30,9 @@ struct State {
     bool busy = false;       // commands are waiting or running
     std::string error;       // the last refusal ("" none), e.g. a permalink it can't read
     std::vector<Setting> settings;
+    std::vector<rando_settings::GearItem> gear;           // the starting gear: every item it can hold
+    std::vector<rando_settings::Location> locations;      // the locations that can be excluded
+    std::vector<std::string> other_excluded;              // excluded ones no group offers (a permalink's)
     std::string seed, permalink;
     std::string preset;      // the preset the settings are ("" custom)
     const Setting* find(const std::string& name) const {
@@ -42,6 +46,10 @@ struct State {
 void load();
 void preset(const std::string& name);
 void set(const std::string& name, int value);
+void set_gear(const std::string& item, int count);
+void gear(const std::string& which);  // "default" (the randomizer's: sword, shield, ...) | "none"
+void exclude(const std::vector<std::string>& locations, bool excluded);
+void exclusions(const std::string& which);  // "default" | "none"
 void load_permalink(const std::string& link);
 void set_seed(const std::string& seed);
 void new_seed();
@@ -57,7 +65,7 @@ void set_runner(Runner runner);
 std::vector<std::string> command(const std::vector<std::string>& args, std::string& why);
 // the JSON line a command printed: {"ok": ...}; false and `error` when it refused or printed none
 bool parse_result(const std::string& output, std::string& json, std::string& error);
-// the settings command's answer into `s` (settings, seed, permalink, preset)
+// the settings command's answer into `s` (settings, starting gear, locations, seed, permalink, preset)
 bool parse_settings(const std::string& json, State& s, std::string& error);
 
 }  // namespace rando_model

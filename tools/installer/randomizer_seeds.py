@@ -230,6 +230,12 @@ def value_text(s):
     return str(v)
 
 
+def gear_text(gear):
+    """the starting gear (the settings command's starting_gear) in a few words, as randomizer_settings.h gear_text"""
+    out = [g["name"] + (" x%d" % g["count"] if g["count"] > 1 else "") for g in gear if g.get("count", 0) > 0]
+    return ", ".join(out) or "nothing"
+
+
 def describe_settings(setup, work, scratch):
     """the settings of the config.yaml in `work` (a seed's own folder: the settings it was made with) against the
     presets, as the randomizer itself reads them (its settings and preset commands, on copies in `scratch`):
@@ -243,18 +249,30 @@ def describe_settings(setup, work, scratch):
                 shutil.copyfile(Path(work) / f, w / f)
         if preset:
             call(setup, w, "preset", preset, log=False)
-        return call(setup, w, "settings", log=False)["settings"]
+        r = call(setup, w, "settings", log=False)
+        s = dict(r["settings"])
+        # the two lists (a randomizer before them: none), as one value each: "Starting Gear" its text,
+        # "Excluded Locations" how many
+        if "starting_gear" in r:
+            s["Starting Gear"] = {"text": gear_text(r["starting_gear"])}
+        if "locations" in r:
+            s["Excluded Locations"] = {"text": str(sum(1 for l in r["locations"] if l.get("excluded")) +
+                                                   len(r.get("other_excluded", []))),
+                                       "set": sorted([l["name"] for l in r["locations"] if l.get("excluded")] +
+                                                     list(r.get("other_excluded", [])))}
+        return s
+    same = lambda a, b: a.get("set", a.get("text", a.get("value"))) == b.get("set", b.get("text", b.get("value")))
     Path(scratch).mkdir(parents=True, exist_ok=True)
     now = settings()
     best = None
     for p in ("standard", "beginner", "everything"):  # (a tie: the first)
         ref = settings(p)
-        diff = [n for n in now if n in ref and ref[n].get("value") != now[n].get("value")]
+        diff = [n for n in now if n in ref and not same(ref[n], now[n])]
         if best is None or len(diff) < len(best[1]):
             best = (p, diff)
     return {"preset": "" if best[1] else best[0], "closest": best[0],
-            "changed": [[n, value_text(now[n])] for n in best[1]],
-            "values": {n: now[n].get("value", 0) for n in now}}
+            "changed": [[n, now[n]["text"] if "text" in now[n] else value_text(now[n])] for n in best[1]],
+            "values": {n: now[n].get("value", 0) for n in now if "text" not in now[n]}}
 
 
 def describe_missing(setup, data_dir):

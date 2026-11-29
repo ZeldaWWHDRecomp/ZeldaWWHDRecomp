@@ -32,9 +32,22 @@ def done(**k):
     print(json.dumps(dict(ok=True, **k))); sys.exit(0)
 def fail(e):
     print(json.dumps(dict(ok=False, error=e))); sys.exit(1)
-link = lambda: "LINK-%s-%s" % (st["preset"], st["seed"]) + ("-ent%d" % st["ent"] if st.get("ent") else "")
+st.setdefault("sword", 1); st.setdefault("excl", ["Mailbox - Gold"])
+link = lambda: ("LINK-%s-%s" % (st["preset"], st["seed"]) + ("-ent%d" % st["ent"] if st.get("ent") else "")
+                + ("-sword%d" % st["sword"] if st["sword"] != 1 else "") + ("-ex%d" % len(st["excl"]) if st["excl"] != ["Mailbox - Gold"] else ""))
 c = cmd[0]
-if c == "preset": st["preset"] = cmd[1]; st["mail"] = int(cmd[1] == "everything"); st["ent"] = 0; done(preset=cmd[1], permalink=link())
+if c == "preset": st["preset"] = cmd[1]; st["mail"] = int(cmd[1] == "everything"); st["ent"] = 0; st["sword"] = 1; st["excl"] = ["Mailbox - Gold"]; done(preset=cmd[1], permalink=link())
+if c == "set-gear":
+    if cmd[1] != "Progressive Sword": fail("no starting gear item named " + cmd[1])
+    if not 0 <= int(cmd[2]) <= 4: fail("not a count of Progressive Sword: " + cmd[2] + " (0..4)")
+    st["sword"] = int(cmd[2]); done(name=cmd[1], count=st["sword"], permalink=link())
+if c == "gear": st["sword"] = int(cmd[1] == "default"); done(permalink=link())
+if c == "exclude":
+    for n in cmd[2:]:
+        if n not in ("Mailbox - Gold", "Dragon Roost Cavern - First Room Chest"): fail("no location named " + n)
+        st["excl"] = sorted(set(st["excl"]) | {n}) if cmd[1] == "1" else [x for x in st["excl"] if x != n]
+    done(excluded=len(st["excl"]), permalink=link())
+if c == "exclusions": st["excl"] = ["Mailbox - Gold"] if cmd[1] == "default" else []; done(excluded=len(st["excl"]), permalink=link())
 if c == "set-seed": st["seed"] = cmd[1]; done(seed=cmd[1])
 if c == "new-seed": st["n"] = st.get("n", 0) + 1; st["seed"] = "Random%d" % st["n"]; done(seed=st["seed"])
 if c == "permalink": done(permalink=link())
@@ -47,12 +60,16 @@ if c == "settings":
     done(settings={"Progress Mail": {"value": st["mail"], "kind": "bool", "min": 0, "max": 1, "choices": []},
                    "Randomize Cave Entrances": {"value": st["ent"], "kind": "choice", "min": 0, "max": 2,
                                                 "choices": ["Off", "Caves", "Caves and fairy fountains"]}},
+         starting_gear=[{"name": "Progressive Sword", "group": "Equipment", "count": st["sword"], "max": 4},
+                        {"name": "Progressive Shield", "group": "Equipment", "count": 1, "max": 2}],
+         locations=[{"name": n, "group": n.split(" - ")[0], "excluded": n in st["excl"]}
+                    for n in ("Dragon Roost Cavern - First Room Chest", "Mailbox - Gold")], other_excluded=[],
          seed=st["seed"], permalink=link())
 if c == "set":
     key = {"Progress Mail": "mail", "Randomize Cave Entrances": "ent"}.get(cmd[1])
     if not key: fail("no plain setting named " + cmd[1])
     st[key] = int(cmd[2]); done(name=cmd[1], value=st[key])
-if c == "defaults": st["preset"] = "standard"; st["mail"] = 0; st["ent"] = 0; done(seed=st["seed"])
+if c == "defaults": st["preset"] = "standard"; st["mail"] = 0; st["ent"] = 0; st["sword"] = 1; st["excl"] = ["Mailbox - Gold"]; done(seed=st["seed"])
 if c == "generate":
     game, out = Path(cmd[cmd.index("--game") + 1]), Path(cmd[cmd.index("--out") + 1])
     for d in ("code", "content/Common", "meta"): (out / d).mkdir(parents=True, exist_ok=True)
@@ -162,6 +179,17 @@ class Seeds(Base):
         self.assertEqual(b["settings"]["closest"], "standard")
         self.assertEqual(b["settings"]["changed"], [["Randomize Cave Entrances", "Caves and fairy fountains"]])
         self.assertEqual(rs.find(self.data, b["id"])["settings"], b["settings"])
+        # the starting gear and the excluded locations count too (a game without the sword, one more place excluded)
+        rs.call(setup, rs.settings_dir(self.data), "preset", "standard")
+        rs.call(setup, rs.settings_dir(self.data), "set-gear", "Progressive Sword", 0)
+        rs.call(setup, rs.settings_dir(self.data), "exclude", 1, "Dragon Roost Cavern - First Room Chest")
+        c, _ = self.make(seed="Gamma")
+        self.assertEqual((c["settings"]["preset"], c["settings"]["closest"]), ("", "standard"))
+        self.assertEqual(c["settings"]["changed"], [["Starting Gear", "Progressive Shield"], ["Excluded Locations", "2"]])
+        self.assertNotIn("Starting Gear", c["settings"]["values"])
+        self.assertEqual(rs.gear_text([{"name": "Progressive Bow", "count": 2}, {"name": "Telescope", "count": 0}]),
+                         "Progressive Bow x2")
+        self.assertEqual(rs.gear_text([]), "nothing")
         self.assertFalse([p for p in rs.rando_dir(self.data).iterdir() if p.name.startswith(".describe")])
         # a seed made before the description existed gets one with the next seed (or the setup window's page)
         reg = rs.load(self.data)
@@ -171,7 +199,7 @@ class Seeds(Base):
         rs.describe_missing(setup, self.data)
         seeds = rs.load(self.data)["seeds"]
         self.assertEqual(seeds[0]["settings"]["preset"], "everything")
-        self.assertNotIn("settings", seeds[2])  # (imported: no settings of its own)
+        self.assertNotIn("settings", [x for x in seeds if x.get("imported")][0])  # (imported: no settings of its own)
         self.assertEqual(rs.value_text({"kind": "count", "value": 3}), "3")
         self.assertEqual(rs.value_text({"kind": "bool", "value": 0}), "off")
 
@@ -291,7 +319,13 @@ class GuiProtocol(Base):
                                 {"cmd": "rando_change", "permalink": "RACE-x"},
                                 {"cmd": "rando_make"},
                                 {"cmd": "rando_play", "seed": "vanilla"},
-                                {"cmd": "rando_change", "set": {"Starting Gear": 1}})
+                                {"cmd": "rando_change", "set": {"Starting Gear": 1}},
+                                {"cmd": "rando_change", "gear": {"Progressive Sword": 0},
+                                 "exclude": ["Dragon Roost Cavern - First Room Chest"]},
+                                {"cmd": "rando_change", "include": ["Dragon Roost Cavern - First Room Chest",
+                                                                    "Mailbox - Gold"]},
+                                {"cmd": "rando_change", "gear": {"Progressive Sword": 5}},
+                                {"cmd": "rando_change", "gear_reset": "default", "exclusions": "default"})
         self.assertTrue(r["rando_state1"]["ok"])
         self.assertEqual(r["rando_state1"]["settings"]["Progress Mail"]["value"], 0)
         self.assertEqual(r["rando_change2"]["settings"]["Progress Mail"]["value"], 1)
@@ -307,6 +341,19 @@ class GuiProtocol(Base):
         self.assertEqual(r["rando_play6"]["seeds"]["playing"], "vanilla")
         self.assertEqual(built[1], str(self.game))
         self.assertFalse(r["rando_change7"]["ok"])
+        # the starting gear and the excluded locations: in the page's state, and in the permalink
+        gear = r["rando_change8"]
+        self.assertTrue(gear["ok"], gear)
+        self.assertEqual([g["count"] for g in gear["starting_gear"] if g["name"] == "Progressive Sword"], [0])
+        self.assertEqual({l["name"] for l in gear["locations"] if l["excluded"]},
+                         {"Mailbox - Gold", "Dragon Roost Cavern - First Room Chest"})
+        self.assertIn("-sword0", gear["permalink"])
+        self.assertFalse([l for l in r["rando_change9"]["locations"] if l["excluded"]])
+        self.assertFalse(r["rando_change10"]["ok"])
+        self.assertIn("0..4", r["rando_change10"]["message"])
+        back = r["rando_change11"]
+        self.assertNotIn("-sword", back["permalink"])
+        self.assertNotIn("-ex", back["permalink"])
         r, _ = self.run_gui({"cmd": "rando_delete", "seed": made["made"]})
         self.assertEqual(r["rando_delete1"]["seeds"]["seeds"], [])
 

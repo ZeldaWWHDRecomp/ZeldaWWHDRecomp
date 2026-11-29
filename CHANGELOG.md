@@ -35,6 +35,17 @@ what is on `devel` and not released yet (also in the
   game from exactly those settings through the same background job as a pasted permalink. The release's randomizer
   keeps them (in the data folder's `randomizer/game-settings`, kept for the next start). Android keeps the presets
   and the pasted permalink.
+- **Randomizer: starting gear and excluded locations in Customize...** Settings › Randomizer › Customize... and the
+  setup window's New game have two more pages. **Starting gear** chooses what the game starts with, the starting
+  sword included: a checkbox per item and a count for progressive items and small keys (Progressive Sword 0 to 4,
+  bow, bombs, shield, sail, songs, pearls, dungeon items, ...), with **The randomizer's default** and **None**. Until
+  now the randomizer's default (the Hero's Sword, a shield, magic, the Swift Sail and two songs) always applied.
+  **Excluded locations** lists every location by place, with a search and exclude all / none per place. Both are in
+  the permalink exactly as in the PC randomizer 1.2.0, and the line above the pages sums them up. Swordless still
+  takes the sword out, and a permalink that is swordless with a starting sword is refused instead of breaking the
+  saved settings. The "Starting items" page is now **Hearts and spoils**. Excluding the few places a dungeon's first
+  small key can be in makes TWWHD Randomizer 1.2.0 search for ever (the official build too); the in-app randomizer
+  now stops after 3 minutes of filling and says why instead of leaving the job running.
 - **Automatic picture-in-picture: Song list while conducting: Show / Hide** (#694, thanks @Outlander87). With
   **Display › GamePad screen** set to Automatic, the Wind Waker's song list used to open picture-in-picture while
   Link conducts, which can cover the main picture at large sizes. The new option **Song list while conducting**

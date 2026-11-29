@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-// randomizer_settings.h: the six pages' table and the summary of a seed's settings the game's Settings > Randomizer
+// randomizer_settings.h: the six pages' table, the two list pages (starting gear, excluded locations) and the summary of a seed's settings the game's Settings > Randomizer
 // shows under its permalink (from setup's describe_settings in seeds.json).
 #include "randomizer_settings.h"
 #include <cassert>
 #include <set>
+#include <string>
+#include <vector>
 
 using namespace rando_settings;
 
@@ -15,6 +17,23 @@ int main() {
         for (size_t i = 0; i < p.count; i++, rows++) names.insert(p.rows[i].name);
     assert(std::size(kPages) == 6 && names.size() == rows);
     assert(label("Dungeon Small Keys") == "Small keys" && label("Unknown Thing") == "Unknown Thing");
+
+    // then the two list pages: starting gear, excluded locations
+    assert(kPageCount == 8 && std::string(page_title(0)) == "Where items can be" &&
+           std::string(page_title(4)) == "Hearts and spoils" && std::string(page_title(6)) == "Starting gear" &&
+           std::string(page_title(7)) == "Excluded locations");
+    assert(is_gear_page(6) && !is_gear_page(5) && is_excluded_page(7) && !is_excluded_page(6));
+    assert(label("Starting Gear") == "Starting gear" && label("Excluded Locations") == "Excluded locations");
+    std::vector<GearItem> gear = {{"Progressive Sword", "Equipment", 0, 4}, {"Progressive Shield", "Equipment", 1, 2},
+                                  {"Progressive Bow", "Items", 2, 3}, {"Ballad of Gales", "Songs", 1, 1}};
+    assert(gear_text(gear) == "Progressive Shield, Progressive Bow x2, Ballad of Gales");
+    assert(gear_text({}) == "nothing" && gear_text({{"Telescope", "Items", 0, 1}}) == "nothing");
+    assert((groups(gear) == std::vector<std::string>{"Equipment", "Items", "Songs"}));
+    std::vector<Location> locs = {{"Dragon Roost Cavern - First Room Chest", "Dragon Roost Cavern", false},
+                                  {"Windfall Island - Jail - Tingle", "Windfall Island", true},
+                                  {"Dragon Roost Cavern - Boarded Up Chest", "Dragon Roost Cavern", false}};
+    assert((groups(locs) == std::vector<std::string>{"Dragon Roost Cavern", "Windfall Island"}));
+    assert(matches("Windfall Island - Jail - Tingle", "tINGLE") && matches("x", "") && !matches("Windfall", "roost"));
 
     // entrances in a few words
     assert(entrances({}) == "not randomized");

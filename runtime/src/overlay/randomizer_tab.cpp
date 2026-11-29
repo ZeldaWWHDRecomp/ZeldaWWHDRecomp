@@ -92,8 +92,10 @@ struct Form {
     bool seen_ready = false;
     bool customize = false;  // every setting shown (desktop: rando_model)
     bool customized = false; // the model was loaded once (its settings are kept from one start to the next)
-    int page = 0;            // rando_settings::kPages
+    int page = 0;            // rando_settings::page_title (kPages, then starting gear and excluded locations)
     std::map<std::string, int> sliding;  // a slider being moved: sent when it is let go
+    char location_filter[96] = "";       // the excluded locations' search
+    std::string shown_filter;            // the search the groups were opened for
     std::string model_seed;              // the randomizer's seed name last shown in the seed field
 } F;
 // a start that was refused, a restart that failed: set on the main thread too (folder chooser, restart)
@@ -233,7 +235,117 @@ void setting_row(const rando_settings::Row& row, const rando_model::Setting& s) 
     ImGui::PopID();
 }
 
-// every setting of the next game, on the setup window's six pages
+// a page's choice on the line, or on the next one when the line is full (eight pages: narrow windows wrap them)
+bool page_radio(int i) {
+    const char* title = rando_settings::page_title(size_t(i));
+    if (i) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(title).x;
+        // (the cursor is at the start of the next line here: the line's right end)
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w <= right) ImGui::SameLine();
+    }
+    return overlay::widgets::radio(title, F.page == i);
+}
+
+// Starting gear: what every game starts with (the randomizer's default: the Hero's Sword, a shield, magic, the Swift
+// Sail, two songs), a checkbox per item or a count for the progressive ones and the small keys
+void draw_gear(const rando_model::State& m) {
+    // (the line above the pages says what it is now)
+    overlay::widgets::note("Every game also starts with the Wind Waker and Wind's Requiem. Progressive items count up "
+                           "(Progressive Sword 1: the Hero's Sword, 4: the full Master Sword). Hearts and spoils are on "
+                           "their own page.");
+    if (ImGui::Button("The randomizer's default")) rando_model::gear("default");
+    overlay::widgets::help("The Hero's Sword (none in a swordless game), a shield, magic, the Swift Sail, the Ballad of "
+                           "Gales and the Song of Passing.");
+    ImGui::SameLine();
+    if (ImGui::Button("None")) rando_model::gear("none");
+    const float width = ImGui::GetFontSize() * 10.0f;
+    for (const std::string& group : rando_settings::groups(m.gear)) {
+        ImGui::SeparatorText(group.c_str());
+        for (const auto& g : m.gear) {
+            if (g.group != group) continue;
+            ImGui::PushID(g.name.c_str());
+            if (g.max <= 1) {
+                bool v = g.count > 0;
+                bool out = v;
+                if (overlay::widgets::check(g.name.c_str(), v, &out, g.max > 0) && out != v) rando_model::set_gear(g.name, out ? 1 : 0);
+                if (g.max == 0) {
+                    ImGui::SameLine();
+                    overlay::widgets::note("(not in a swordless game)");
+                }
+            } else {
+                const std::string key = "gear:" + g.name;
+                auto it = F.sliding.find(key);
+                int v = it != F.sliding.end() ? it->second : g.count;
+                ImGui::SetNextItemWidth(width);
+                if (ImGui::SliderInt(g.name.c_str(), &v, 0, g.max, "%d", ImGuiSliderFlags_AlwaysClamp)) F.sliding[key] = v;
+                if (ImGui::IsItemDeactivated() && F.sliding.count(key)) {
+                    if (F.sliding[key] != g.count) rando_model::set_gear(g.name, F.sliding[key]);
+                    F.sliding.erase(key);
+                }
+            }
+            ImGui::PopID();
+        }
+    }
+}
+
+// Excluded locations: places that hold no item the game needs, by place, with a search and all of a place at once
+void draw_excluded(const rando_model::State& m) {
+    size_t excluded = m.other_excluded.size();
+    for (const auto& l : m.locations) excluded += l.excluded;
+    ImGui::Text("Excluded: %zu of %zu locations", excluded, m.locations.size());
+    overlay::widgets::note("An excluded location holds no item the game needs (a rupee, say), so it never has to be "
+                           "visited. Only locations that could hold one (the first page) make a difference. The "
+                           "randomizer's default excludes Beedle's membership rewards and the Orca's 500 hits. Excluding the "
+                           "first rooms of a dungeon can leave its first small key no place: the randomizer then stops "
+                           "after 3 minutes and says so.");
+    if (ImGui::Button("The randomizer's default###exdefault")) rando_model::exclusions("default");
+    ImGui::SameLine();
+    if (ImGui::Button("None###exnone")) rando_model::exclusions("none");
+    text_entry::field("Search", F.location_filter, sizeof F.location_filter, 0, "a place or a location");
+    const std::string filter = F.location_filter;
+    const bool refilter = filter != F.shown_filter;
+    F.shown_filter = filter;
+    bool any = false;
+    for (const std::string& group : rando_settings::groups(m.locations)) {
+        std::vector<const rando_settings::Location*> rows;
+        size_t out = 0;
+        for (const auto& l : m.locations)
+            if (l.group == group && (rando_settings::matches(l.name, filter))) rows.push_back(&l), out += l.excluded;
+        if (rows.empty()) continue;
+        any = true;
+        ImGui::PushID(group.c_str());
+        if (refilter) ImGui::SetNextItemOpen(!filter.empty());
+        const std::string head = group + "  (" + std::to_string(out) + " of " + std::to_string(rows.size()) + " excluded)###head";
+        if (ImGui::CollapsingHeader(head.c_str())) {
+            std::vector<std::string> names;
+            for (const auto* l : rows) names.push_back(l->name);
+            if (ImGui::Button(filter.empty() ? "Exclude all" : "Exclude these")) rando_model::exclude(names, true);
+            ImGui::SameLine();
+            if (ImGui::Button(filter.empty() ? "Exclude none" : "Exclude none of these")) rando_model::exclude(names, false);
+            for (const auto* l : rows) {
+                // (the place's name once, in the header)
+                const std::string shown = l->name.size() > group.size() + 3 && l->name.rfind(group + " - ", 0) == 0
+                                              ? l->name.substr(group.size() + 3) : l->name;
+                bool v = l->excluded;
+                ImGui::PushID(l->name.c_str());
+                if (ImGui::Checkbox(shown.c_str(), &v)) rando_model::exclude({l->name}, v);
+                ImGui::PopID();
+            }
+        }
+        ImGui::PopID();
+    }
+    if (!any) overlay::widgets::note("No location has \"%s\" in its name.", filter.c_str());
+    if (!m.other_excluded.empty()) {
+        std::string list;
+        for (const auto& n : m.other_excluded) list += (list.empty() ? "" : ", ") + n;
+        overlay::widgets::note("Also excluded (a permalink's; no place above offers them): %s", list.c_str());
+        if (ImGui::Button("Exclude none of them")) rando_model::exclude(m.other_excluded, false);
+    }
+}
+
+// every setting of the next game, on the setup window's pages
 void draw_customize(const rando_model::State& m) {
     if (!m.loaded) {
         overlay::widgets::note("%s", m.error.empty() ? "Reading the randomizer's settings..." : m.error.c_str());
@@ -248,14 +360,21 @@ void draw_customize(const rando_model::State& m) {
         for (const auto& x : m.settings) values[x.name] = x.value;
         return rando_settings::entrances(values);
     }().c_str());
-    for (int i = 0; i < int(std::size(rando_settings::kPages)); i++) {
-        if (i) ImGui::SameLine();
-        if (overlay::widgets::radio(rando_settings::kPages[i].title, F.page == i)) F.page = i;
+    {
+        size_t excluded = m.other_excluded.size();
+        for (const auto& l : m.locations) excluded += l.excluded;
+        ImGui::TextWrapped("Starting gear: %s. Excluded locations: %zu.", rando_settings::gear_text(m.gear).c_str(), excluded);
     }
+    for (int i = 0; i < int(rando_settings::kPageCount); i++)
+        if (page_radio(i)) F.page = i;
     ImGui::Separator();
-    const auto& page = rando_settings::kPages[F.page];
-    for (size_t i = 0; i < page.count; i++)
-        if (const rando_model::Setting* x = m.find(page.rows[i].name)) setting_row(page.rows[i], *x);
+    if (rando_settings::is_gear_page(size_t(F.page))) draw_gear(m);
+    else if (rando_settings::is_excluded_page(size_t(F.page))) draw_excluded(m);
+    else {
+        const auto& page = rando_settings::kPages[F.page];
+        for (size_t i = 0; i < page.count; i++)
+            if (const rando_model::Setting* x = m.find(page.rows[i].name)) setting_row(page.rows[i], *x);
+    }
     ImGui::Separator();
     ImGui::TextWrapped("Permalink of these settings: %s", m.permalink.c_str());
     if (ImGui::Button("Copy this permalink")) {
@@ -369,8 +488,9 @@ void draw_new_game() {
         F.customize = false;
     }
     overlay::widgets::help(custom ? "Back to a preset and a seed name (the settings chosen here stay for next time)."
-                                  : "Every setting, on the setup window's six pages: where items can be, dungeons, "
-                                    "entrances, hints, starting items, convenience.");
+                                  : "Every setting, on the setup window's pages: where items can be, dungeons, "
+                                    "entrances, hints, hearts and spoils, convenience, starting gear, excluded "
+                                    "locations.");
     if (custom) draw_customize(m);
 #endif
 #ifndef __ANDROID__
@@ -603,12 +723,12 @@ void draw() {
         // test aid: WWHD_TEST_RANDOMIZER_SPOILER=<square> opens this game's spoiler log on its map with that square
         // chosen (0: none), without the question
 #ifndef __ANDROID__
-        // test aid: WWHD_TEST_RANDOMIZER_CUSTOMIZE=<page 0-5>[:<permalink>] shows every setting on that page (with that
-        // permalink's settings)
+        // test aid: WWHD_TEST_RANDOMIZER_CUSTOMIZE=<page 0-7>[:<permalink>] shows every setting on that page (with that
+        // permalink's settings; 6 starting gear, 7 excluded locations)
         if (const char* t = std::getenv("WWHD_TEST_RANDOMIZER_CUSTOMIZE"); t && std::getenv("WWHD_NO_HOST_INPUT") && !F.customized) {
             const std::string spec = t;
             F.customize = F.customized = true;
-            F.page = std::clamp(std::atoi(spec.c_str()), 0, int(std::size(rando_settings::kPages)) - 1);
+            F.page = std::clamp(std::atoi(spec.c_str()), 0, int(rando_settings::kPageCount) - 1);
             rando_model::load();
             if (const auto colon = spec.find(':'); colon != std::string::npos) rando_model::load_permalink(spec.substr(colon + 1));
         }
