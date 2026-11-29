@@ -146,7 +146,8 @@ def fetch_source(s, data_dir, d):
     Older pins' copies are removed. Returns its folder; SetupError (FETCH_FAILED) otherwise.
     Setup's own file operations here use s.longpath (Windows extended-length paths; unchanged elsewhere): the
     source's tools\\verify\\units files are deeper than MAX_PATH below an ordinary data folder. What reads the source
-    later (gen.py, decl_lint.py, the compiler) uses ordinary paths: decomp_platform.windows_path_problem."""
+    later opens those through \\\\?\\ paths too (the decompilation's specfile.longpath, tools/decomp_build/longpaths.py);
+    the rest of it stays within MAX_PATH below an accepted data folder: decomp_platform.windows_path_problem."""
     lp = getattr(s, "longpath", lambda p: p)
     rev, want = d["revision"], d["tree_sha256"]
     root = cache_dir(data_dir, rev)
@@ -423,8 +424,8 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     if build_id is not None and not build_id.canonical:
         raise s.SetupError("the decomp version works with the USA game only (yours is the %s build)" % build_id.name)
     lp = getattr(s, "longpath", lambda p: p)
-    problem = decomp_platform.windows_path_problem(data_dir)
-    if problem:
+    problem = decomp_platform.windows_path_problem(data_dir, package=getattr(s, "PKG", None))
+    if problem:  # (setup.py's install checks this before its first step too)
         raise s.SetupError(problem)
     need = SPACE_NEEDED[mode]
     if s.free_space(data_dir) < need:
