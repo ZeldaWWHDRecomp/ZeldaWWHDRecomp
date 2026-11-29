@@ -31,6 +31,13 @@ what is on `devel` and not released yet (also in the
   frames a step do not fit it draws 60 until they fit again for about a second. `WWHD_INTERP_FPS=90` starts it
   (an old `WWHD_INTERP_FPS=100` now means 90, not 60).
 
+- **Automatic button prompts follow the keyboard and mouse** (#731, thanks @flinterwood for the request). With
+  **Controls › Prompts › Button prompts** on *Automatic* (the default), the HUD, the item buttons, the item menu
+  and the dialogue prompts show the keys and mouse buttons you bound (for example K, J, L, I, E, C, M1) as soon as
+  you play with the keyboard and mouse, and switch back to the controller's buttons on a controller press.
+  Rebinding updates them at once. Keys that are not game bindings, mouse camera movement and a drifting stick do not
+  switch, and using both at once does not flicker. *Keyboard / mouse* keeps the keycaps always; it is now also on
+  the item menu's settings page. Details in [docs/button-glyphs.md](docs/button-glyphs.md).
 - **Invert camera left/right** (#604). A new setting next to Invert camera up/down (Settings → Controls, the macOS
   Controls window and the item menu's Settings page) turns the camera the other way left and right: the follow
   camera, first person, every item aim, the rope-swing camera and the mouse and touch camera. Like up/down it is

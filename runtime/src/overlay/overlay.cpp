@@ -3408,7 +3408,7 @@ void controls_prompts_page(input_map::Mapping& m) {
     heading("In-game button prompts");
     using P = input_map::Mapping::Prompts;
     using N = input_map::Mapping::ShoulderNames;
-    const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family());
+    const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family(), input_map::input_device());
     ImGui::TextUnformatted("Button prompts");
     ImGui::PushID("prompts"); // "automatic" is also a face-buttons choice
     for (P p : {P::kAuto, P::kOriginal, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
@@ -3422,8 +3422,8 @@ void controls_prompts_page(input_map::Mapping& m) {
     help("Keyboard / mouse shows the first bound keyboard or mouse input; M1-M5 are mouse buttons, Wh+/Wh- are wheel "
          "directions, None means unbound. Xbox and PlayStation show the button bound to each Wii U action. GameCube "
          "uses the classic coloured face buttons. By position on Xbox, "
-         "roll shows B and sword shows A. Automatic follows the connected pad; Nintendo "
-         "keeps the game's look. By label keeps its existing automatic Xbox fallback. "
+         "roll shows B and sword shows A. Automatic follows what you play with: Keyboard / mouse after a bound key "
+         "or mouse button, else the connected pad; Nintendo keeps the game's look. By label keeps its existing automatic Xbox fallback. "
          "Original keeps the game's look. Custom bindings need four distinct face buttons; "
          "otherwise the original icons are used. A face button taken by Jump anywhere, the moon jump or "
          "Slow walk keeps the look; the moved action's prompt names the button that now carries it, and two "

@@ -1181,7 +1181,7 @@ static NSTextField* label(NSString* s) {
     pp.target = self;
     pp.action = @selector(promptsChanged:);
     pp.toolTip = @"Keyboard / mouse displays the first bound key or mouse button (M1-M5, Wh+/Wh-; None if unbound). How the game's button icons look, with any face-button setting. Xbox and PlayStation show the bound face button; GameCube uses the classic coloured face look. By position on Xbox: roll is B, sword is A. "
-                 @"Automatic follows the connected pad; recognized GameCube adapters use the GameCube look. By label keeps its "
+                 @"Automatic follows what you play with: Keyboard / mouse after a bound key or mouse button, else the connected pad; recognized GameCube adapters use the GameCube look. By label keeps its "
                  @"existing Xbox fallback. Original keeps the game's look. Custom bindings need four "
                  @"distinct face buttons; otherwise the original icons are used. A face button taken by Jump anywhere, "
                  @"the moon jump or Slow walk keeps the look; the moved action's prompt names the button that now "
@@ -1838,7 +1838,7 @@ static bool modifier_down(uint16_t code, NSEventModifierFlags f, bool* known) {
 // mouse; face colours also GameCube), with the reason in front of the tooltip. Their saved state is
 // kept. The PlayStation look with GameCube colours says that its shapes keep their own colours.
 - (void)syncPromptColours {
-    const auto look = prompt_style(_st.m, pad_family());
+    const auto look = prompt_style(_st.m, pad_family(), input_device());
     const bool icons = face_colours_apply(look), text = text_colours_apply(look);
     const char* note = !icons ? face_colours_note() : face_colours_shapes(_st.m, look) ? face_colours_shapes_note() : nullptr;
     self.faceColours.enabled = icons;

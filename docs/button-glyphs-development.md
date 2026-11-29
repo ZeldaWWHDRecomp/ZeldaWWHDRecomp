@@ -47,7 +47,7 @@ In the settings overlay's **Controls** tab (and the Controls window on macOS), s
 
 | Option | Choices | Default |
 |---|---|---|
-| **Button prompts** | Automatic, Original, Xbox, PlayStation, GameCube | Automatic: follows the connected pad; By label retains its Xbox fallback |
+| **Button prompts** | Automatic, Original, Xbox, PlayStation, GameCube, Keyboard / mouse | Automatic: follows the connected pad, or the keyboard and mouse while they are in use (#731); By label retains its Xbox fallback |
 | **Shoulder names** | Automatic, L / R / ZL / ZR, L1 / R1 / L2 / R2, LB / RB / LT / RT | Automatic: follows the button prompts |
 | **Face button colours** | Off, Xbox, GameCube | Xbox; GameCube: the Xbox letters and layout in the GameCube look's palette (green A, red B, grey X and Y), icons and action text; the PlayStation shapes keep their own colours; Off affects button icons only, leaving mapped action-text colours enabled |
 | **Coloured face button text** | on, off | on; off keeps the game's own text colours (white); no effect with Original prompts |
@@ -141,6 +141,22 @@ four faces in coloured/plain PS and Xbox/Original looks, and special A);
 (`button_prompts`, `shoulder_names`, `face_colours`: `"off"` / `"gamecube"`, written when not Xbox; the
 older `button_colours` bool still reads as Xbox (true) or Off (false), and Off also writes it for older builds). The EU build maps these hooks. After a change to the
 hook list, regenerate the game code (setup does this on update).
+## Automatic and the keyboard (#731)
+
+Both hosts' `input::read()` call `input_map::note_device_input(keys, pad)` once per game poll, with the
+keyboard / mouse bindings' state (`keyboard_state`: bound keys, bound mouse buttons and wheel, and
+`WWHD_KEYS` script keys) and the controller part (host pads plus `WWHD_PRESS` / `WWHD_STICK` script
+input) before they are merged. `input_map::DeviceTracker` turns that into the device in use: only a new
+press counts (buttons, kVirt* bits, a stick past 0.5), a simultaneous press of both keeps the device,
+and a switch back within `kDwellMs` (400 ms) is held as pending until the dwell ends unless the first
+device presses again. A switch bumps `input_map::generation()`, so `button_glyphs::style()` re-resolves
+and every cached text is rebuilt once, as for any look change. `prompt_style(m, family, device)`
+resolves Automatic with `InputDevice::kKeyboardMouse` to exactly the explicit Keyboard / mouse look.
+The Controls window and the overlay's "Using ..." note pass the device too; the controller drawings in
+Controls do not (they draw a controller). The log line `[input] Automatic prompts: keyboard / mouse`
+(or `controller`) marks each switch while Automatic is chosen. Covered by `test_input_device` in
+`runtime/tools/input_map_test.cpp` and the Automatic keycap case in `button_glyphs_test.cpp`.
+
 ## SDL adapter coverage
 
 No real controller/adapter was available. All hardware/mode entries below need a tester.
