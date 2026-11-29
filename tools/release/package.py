@@ -276,7 +276,7 @@ DECOMP_TOOLS = ["tools/decomp_build/gen.py", "tools/decomp_build/port_sites.py",
                 "tools/decomp_build/native_returns.py", "tools/decomp_build/native_rules.py",
                 "tools/decomp_build/native_cache.py", "tools/decomp_build/decl_table.py", "tools/decomp_build/decl_cache.py",
                 "tools/decomp_build/decl_lint_run.py", "tools/decomp_build/unit_ir.py", "tools/decomp_build/glue.cpp",
-                "tools/decomp_build/elf_localize.py",
+                "tools/decomp_build/elf_localize.py", "tools/decomp_build/longpaths.py",
                 "tools/decomp_build/decomp_mod_hooks_default.txt",
                 "tools/decomp_build/frames_vis.h",
                 # the capstone stand-in (Android; WWHD_DECOMP_CAPSTONE_SHIM=1 elsewhere): decomp_setup.fetch_capstone
