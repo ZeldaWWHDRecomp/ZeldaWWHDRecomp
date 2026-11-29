@@ -1347,7 +1347,7 @@ extern "C" void ppc_dispatch(Cpu* c) {
     constexpr uint32_t characters[] = {'L','R','1','2','B','T','A','3'};
     uint32_t index = 0;
     while (index < 8 && characters[index] != c->r[5]) index++;
-    if (input_map::current().prompts == input_map::Mapping::Prompts::kKeyboard) index = c->r[5] % 8;
+    if (input_map::active_prompt_style().face == input_map::FaceStyle::kKeyboard) index = c->r[5] % 8;
     assert(index < 8);
     const uint32_t record = c->r[4];
     font_records[index] = record;
@@ -1396,7 +1396,7 @@ extern "C" void f_028F7C7C_orig(Cpu* c) {
         hook_028F7C7C(&other);
         inside_build = false;
     }
-    if (input_map::current().prompts == input_map::Mapping::Prompts::kKeyboard) {
+    if (input_map::active_prompt_style().face == input_map::FaceStyle::kKeyboard) {  // explicit, or Automatic (#731)
         keycap_sheets.clear();
         for (uint32_t i=0;i<ld16(c->r[4]+4);++i) {
             const uint32_t quad=c->r[4]+0xA4+i*0x30;
@@ -2187,6 +2187,27 @@ int main() {
         c.r[4]=list; hook_028F7C7C(&c);
         assert(drawn_sheet==tab && keycap_u==tab_u && keycap_v==tab_v); // immutable cell reused after rebinding
         assert(ld32(first_quad+0x28)==stock_sheet);
+        // #731: Automatic with the keyboard / mouse in use draws the same keycaps, and a controller press
+        // takes them back (the explicit Keyboard / mouse choice ignores the device)
+        mapping.prompts=input_map::Mapping::Prompts::kAuto;
+        input_map::set_current(mapping,false);
+        input_map::set_input_device_for_test(input_map::InputDevice::kKeyboardMouse);
+        assert(input_map::active_prompt_style().face==input_map::FaceStyle::kKeyboard);
+        c.r[4]=list; hook_028F7C7C(&c);
+        assert(drawn_sheet==tab && keycap_u==tab_u && keycap_v==tab_v);
+        assert(ld32(first_quad+0x28)==stock_sheet);
+        {
+            input::PadState pad, none;
+            pad.buttons=input::kA;
+            input_map::set_input_device_for_test(input_map::InputDevice::kNone);
+            input_map::note_device_input(none,pad);
+            assert(input_map::input_device()==input_map::InputDevice::kController);
+            assert(input_map::active_prompt_style().face!=input_map::FaceStyle::kKeyboard);
+            mapping.prompts=input_map::Mapping::Prompts::kKeyboard;
+            input_map::set_current(mapping,false);
+            assert(input_map::active_prompt_style().face==input_map::FaceStyle::kKeyboard);
+        }
+        input_map::set_input_device_for_test(input_map::InputDevice::kNone);
         st32(list,24); st16(list+4,0);
         for (int i=0;i<int(std::size(button_glyphs::kInputCharacters));++i) {
             print(button_glyphs::kInputCharacters[i]);
