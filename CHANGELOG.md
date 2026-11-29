@@ -148,6 +148,17 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Randomizer: the game would not start after a randomized game's folder was deleted by hand** (reported on Discord,
+  Windows). Deleting a seed's folder in Explorer (`randomizer/seeds/<id>`) while it was the one the game starts left
+  only "Wind Waker HD: prepare this seed ... does not match the prepared executable" and **Quit**. Now the game starts
+  the normal game instead, with its own saves, and says once that the seed's files are missing (the normal game's
+  build when it is ready, else the installed game). A randomized game's build that finds its files gone offers
+  **Play the normal game** or Quit; the message for a seed with other files in its place now says what to choose in
+  setup. The setup window's Randomized games page and `setup --list-seeds` show such a seed as missing (`"missing":
+  true`), and **Delete...** / `--delete-seed` now forget it even when it was the one being played (the game as it is
+  is chosen first). The seed's own saves (`save-randomizer-<sha>`) and the normal saves stay. The decomp version no
+  longer says a seed is selected when its files are gone, and making the same seed again restores a folder whose
+  files were deleted.
 - **Decomp version on Linux and the Steam Deck: setup stopped at "Checking the decompiled calls against your game"**
   (#178, Steam Deck with Bazzite, the release on an SD card). `decl_table.py: decl_lint.py failed (exit 2)`, and
   `decl_lint.log` listed every one of the 2253 decompiled sources with `<source>:1:1: error: FileNotFound`. The cause

@@ -1365,6 +1365,7 @@ struct RandoSetting {
 struct RandoSeed {
     std::string id, hash, permalink, seed, created, spoiler_log;
     bool built = false, imported = false;  // imported: made with the official randomizer (no permalink or spoiler log)
+    bool files = true;  // its files are there (false: its folder was deleted by hand; it can only be deleted)
 };
 
 struct Rando {
@@ -1435,6 +1436,7 @@ static void rando_read(const J& ev) {
                 x.id = s.str("id"), x.hash = s.str("hash"), x.permalink = s.str("permalink"), x.seed = s.str("seed");
                 x.created = s.str("created"), x.spoiler_log = s.str("spoiler_log"), x.built = s.boolean("built");
                 x.imported = s.boolean("imported");
+                x.files = !s.boolean("missing");
                 R.seeds.push_back(x);
             }
     }
@@ -1493,13 +1495,15 @@ static void screen_randomizer() {
     if (ImGui::BeginTabBar("rando")) {
         if (ImGui::BeginTabItem("Games", nullptr, R.select_tab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
             ImGui::BeginChild("games", ImVec2(0, -ImGui::GetFrameHeight() - 24));
-            auto play_row = [](const std::string& id, const std::string& label, bool built) {
+            auto play_row = [](const std::string& id, const std::string& label, bool built, bool files = true) {
                 ImGui::PushID(id.c_str());
                 const bool now = R.playing == id;
-                mark(now ? 2 : 0);
+                mark(!files ? 3 : now ? 2 : 0);
                 ImGui::TextUnformatted(label.c_str());
                 ImGui::SameLine();
-                if (now) muted("(the game plays this)");
+                // a seed whose folder was deleted by hand: the game starts the normal game instead (Delete... forgets it)
+                if (!files) muted("(its files are missing: delete it, or make or import it again)");
+                else if (now) muted("(the game plays this)");
                 else if (button(built ? "Play this" : "Prepare and play this", ImVec2(0, 0), false, !busy()))
                     rando_send("rando_play", "\"seed\": " + jstr(id));
                 ImGui::PopID();
@@ -1508,7 +1512,8 @@ static void screen_randomizer() {
             for (const auto& s : R.seeds) {
                 ImGui::Separator();
                 play_row(s.id, s.imported ? "Imported seed " + s.id + "  (official randomizer, " + s.created + ")"
-                                          : "Randomized game " + s.hash + "  (seed " + s.seed + ", " + s.created + ")", s.built);
+                                          : "Randomized game " + s.hash + "  (seed " + s.seed + ", " + s.created + ")", s.built,
+                         s.files);
                 ImGui::PushID(s.id.c_str());
                 if (!s.permalink.empty()) {
                     if (button("Copy permalink", ImVec2(0, 0), false)) SDL_SetClipboardText(s.permalink.c_str()), show_toast("Permalink copied");
@@ -1516,7 +1521,7 @@ static void screen_randomizer() {
                 }
                 if (!s.spoiler_log.empty() && button("Spoiler log...", ImVec2(0, 0), false)) R.ask_spoiler = s.id;
                 ImGui::SameLine();
-                if (R.playing != s.id && button("Delete...", ImVec2(0, 0), false, !busy())) R.confirm_delete = s.id;
+                if ((R.playing != s.id || !s.files) && button("Delete...", ImVec2(0, 0), false, !busy())) R.confirm_delete = s.id;
                 if (R.ask_spoiler == s.id) {
                     ImGui::TextWrapped("The spoiler log shows where every item of this game is. Open it?");
                     if (button("Open", ImVec2(0, 0), true)) open_folder(s.spoiler_log), R.ask_spoiler.clear();
@@ -1524,8 +1529,13 @@ static void screen_randomizer() {
                     if (button("Cancel")) R.ask_spoiler.clear();
                 }
                 if (R.confirm_delete == s.id) {
-                    ImGui::TextWrapped("Delete randomized game %s? Its files go; its saves and save states stay.",
-                                       s.imported ? s.id.c_str() : s.hash.c_str());
+                    const std::string name = s.imported ? s.id : s.hash;
+                    if (s.files)
+                        ImGui::TextWrapped("Delete randomized game %s? Its files go; its saves and save states stay.", name.c_str());
+                    else
+                        ImGui::TextWrapped("Forget randomized game %s? Its files are gone already; its saves and save states "
+                                           "stay.%s", name.c_str(),
+                                           R.playing == s.id ? " The game as it is plays from the next start." : "");
                     if (button("Delete", ImVec2(0, 0), true, !busy())) rando_send("rando_delete", "\"seed\": " + jstr(s.id)), R.confirm_delete.clear();
                     ImGui::SameLine();
                     if (button("Keep it")) R.confirm_delete.clear();

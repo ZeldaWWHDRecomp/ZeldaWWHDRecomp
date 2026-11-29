@@ -159,7 +159,10 @@ python3 tools/installer/setup.py --delete-seed 2 --yes
 python3 tools/installer/setup.py --import-seed /path/to/official-output  # a seed from the official randomizer
 ```
 
-Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs.
+Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs. Delete them in setup (Randomized games,
+Delete..., or `--delete-seed`), not by hand: a seed whose folder was deleted anyway is listed as missing
+(`--list-seeds`: `"missing": true`), the game starts the normal game in its place, and Delete... / `--delete-seed`
+forget it (also when it was the one being played). Its saves stay.
 
 Maintainers: the compatibility profiles and how a new randomizer variant is reviewed are in
 [randomizer-maintainers.md](randomizer-maintainers.md).
