@@ -350,12 +350,6 @@ PortPlaces port_places(Cpu* c) {
     }
     return out;
 }
-uint32_t notebook_key(Cpu* c) { return port_places(c).notebook; }
-bool port_key(Cpu* c, uint32_t key) {
-    if (key < kFirstDeliveryKey || key >= kFirstDeliveryKey + kDeliveryPlaces) return false;
-    const PortPlaces p = port_places(c);
-    return key == p.notebook || key == p.letter;
-}
 // What a menu key of the Delivery Bag shows, for X/Y/R (story_item_buttons_core.h)
 story_item_buttons::MenuKey menu_key(Cpu* c, uint32_t key) {
     story_item_buttons::MenuKey k;

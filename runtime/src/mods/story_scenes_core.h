@@ -120,7 +120,6 @@ public:
     bool active() const { return active_; }
     size_t step() const { return index_; }
     unsigned elapsed() const { return elapsed_; }
-    StopReason last_reason() const { return last_; }
 private:
     std::vector<Timing> steps_;
     Driver* driver_ = nullptr;

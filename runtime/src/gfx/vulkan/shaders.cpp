@@ -306,7 +306,7 @@ std::unordered_map<uint64_t, ProgramUse> programUses;  // linkage key -> use
 std::unordered_map<uint64_t, Shader*> variants;         // full key -> shader (may be shared)
 // Direct-mapped front caches of the two lookups every draw makes (keys are hashes, so the low bits
 // index well): a hit skips the unordered_map's bucket division and node chase. The maps' nodes keep
-// their addresses until clear_shader_cache, which clears these too.
+// their addresses: entries are only ever added.
 struct UseSlot { uint64_t key; ProgramUse* use; };
 struct VariantSlot { uint64_t key; Shader* shader; };
 std::array<UseSlot, 256> useFront{};
@@ -1421,7 +1421,6 @@ bool finish_disk_save(bool wait) {
 }
 } // namespace
 bool shader_cache_dirty() { return diskDirty; }
-uint64_t shader_cache_changed_frame() { return diskChangedFrame; }
 bool save_shader_cache() {
     finish_shader_translation_worker();
     finish_shader_compiler();
@@ -1621,24 +1620,6 @@ void reset_shader_memoization() {
     lastShaders[0] = {}; lastShaders[1] = {};
 }
 
-void clear_shader_cache() {
-    finish_shader_translation_worker();
-    finish_shader_compiler();
-    for (auto& [key, shader] : shaders) free_decompiler(shader->dec);
-    pendingShaderRecords.clear();
-    pendingBinarySources.clear();
-    shaders.clear();
-    variants.clear();
-    programUses.clear();
-    useFront = {};
-    variantFront = {};
-    shadersByOutput.clear();
-    shadersByModule.clear();
-    verifiedKeys.clear();
-    reset_shader_memoization();
-    // Fetch parsing allocations have shared interior pointers and no owning
-    // destructor in the adapted Cemu parser. Keep its process-lifetime cache.
-}
 bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fsKey, uint64_t frame,
                       uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin) {
     return clip_emulation::translate_stages<Shader>([&](bool vertex, bool clipAllowed, Shader* linkedVs) {

@@ -1154,15 +1154,6 @@ const Effect& env_effect(const Env* e) {
     }
     return it->second;
 }
-// the ambient register classes (counters cAmbP0.. / cAmbD0..)
-uint32_t amb_class(uint32_t r) {
-    if (in(r, mmSQ_VTX_ATTRIBUTE_BLOCK_START, 16 * 7)) return 0;
-    if (block_reg(r)) return 2;
-    if (texture_reg(r) || in(r, 0xA400, 0x100)) return 1;  // (resources, samplers, border colours)
-    if (in(r, mmSQ_ALU_CONSTANT0_0, 0x800)) return 3;
-    if (in(r, mmSQ_VTX_SEMANTIC_0, 32) || r == mmSQ_VTX_SEMANTIC_CLEAR) return 4;
-    return 5;
-}
 // mismatch lines (capped)
 // (capped per kind: the first word of the text)
 std::unordered_map<std::string, uint32_t> g_said;

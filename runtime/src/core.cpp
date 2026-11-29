@@ -490,12 +490,6 @@ PpcFunc hle_find(const char* lib, const char* name) {
     return nullptr;
 }
 
-PpcFunc hle_find_any(const char* name) {
-    for (HleReg* r : hle_registry())
-        if (strcmp(name, r->name) == 0) return r->fn;
-    return nullptr;
-}
-
 extern "C" void hle_unimplemented(Cpu* c, const char* lib, const char* name) {
     static std::mutex m;
     static std::unordered_map<std::string, int> seen;

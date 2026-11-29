@@ -657,7 +657,6 @@ void proof(State* s, const ProofIn& p) {
 
 // ---------------------------------------------------------------- shadow-slice instancing
 bool g_instPending = false;
-bool inst_pending() { return !g_col.groups.empty(); }
 uint64_t inst_target() { return g_col.groups.empty() ? 0 : g_col.surface; }
 bool inst_wanted(const State* s) { return s && s->inst.pipe && inst_on(); }
 

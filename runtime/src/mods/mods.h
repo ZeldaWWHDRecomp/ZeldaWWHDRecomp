@@ -213,7 +213,6 @@ int item_ring_pace();            // item_ring::Pace: 0 normal, 1 slow motion (de
 void set_item_ring_pace(int pace);
 int item_button_names();         // item_ring::Names: 0 X Y R, 1 A1 A2 A3, 2 auto (default)
 void set_item_button_names(int names);
-const char* item_button_name(int button);  // as the names are now: "X" or "A1" ...
 bool item_names_on_hud();                  // A1 A2 A3 now: the HUD's X, Y and R show them (button_glyphs.cpp)
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
@@ -247,7 +246,6 @@ void guest_pad_filter(Cpu* c, input::PadState& p, bool repeat);
 void guest_gamepad_touch(input::PadState& p, bool repeat);
 // a finger on the TV picture (Finger::Kind: 0 down, 1 move, 2 up, 3 cancel), layout units (centre, +y up)
 void touch_talk_finger(int kind, float x, float y);
-bool touch_talk_claims();  // a finger landing on the picture is the talk's now
 bool touch_talk_claims_at(float x, float y);  // ... or a code mod's at this point (Android: nativeFreeTouch)
 bool guest_touch_claimed_at(float x, float y);
 bool touch_talk_mod_pinch(int phase, float scale, float x, float y);  // Android: two fingers, the first a code mod's  // a code mod's claim alone (Android: a finger the hidden controls pass on)

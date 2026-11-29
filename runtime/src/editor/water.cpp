@@ -261,33 +261,6 @@ std::vector<uint8_t> ground_texture(Colour c, uint32_t seed) {
         }
     return png(64, 64, px, false);
 }
-// foam: soft white patches, cut out (alpha 0 or 255): value noise on an 8-pixel lattice (wrapping, integer maths),
-// thick at the shore (v = 0, the top rows) and thinning out towards the water
-std::vector<uint8_t> foam_texture() {
-    auto corner = [](unsigned cx, unsigned cy) { return int(hash(0xF0A3u + (cy % 8) * 8 + (cx % 8)) % 256); };
-    std::vector<uint8_t> px;
-    for (unsigned y = 0; y < 64; y++)
-        for (unsigned x = 0; x < 64; x++) {
-            const unsigned cx = x / 8, cy = y / 8;
-            const int fx = int(x % 8), fy = int(y % 8);
-            const int n = (corner(cx, cy) * (8 - fx) * (8 - fy) + corner(cx + 1, cy) * fx * (8 - fy) + corner(cx, cy + 1) * (8 - fx) * fy + corner(cx + 1, cy + 1) * fx * fy) / 64;
-            const bool on = n + int(y) * 3 < 200;
-            const int g = 232 + int(hash(y * 64 + x) % 16);
-            px.push_back(clamp8(g)), px.push_back(clamp8(g + 4)), px.push_back(255), px.push_back(on ? 255 : 0);
-        }
-    return png(64, 64, px, true);
-}
-// the waterfall's rock (left half) and its splash pad (right half), 128 x 64
-std::vector<uint8_t> waterfall_texture(Colour c) {
-    std::vector<uint8_t> px;
-    for (unsigned y = 0; y < 64; y++)
-        for (unsigned x = 0; x < 128; x++) {
-            const int n = int(hash(0x5A11u + y * 128 + x) % 25) - 12;
-            if (x < 64) px.push_back(clamp8(c.r * 3 / 5 + n)), px.push_back(clamp8(c.g * 3 / 5 + n)), px.push_back(clamp8(c.b * 3 / 5 + n));
-            else px.push_back(clamp8(205 + n)), px.push_back(clamp8(222 + n)), px.push_back(clamp8(232 + n));
-        }
-    return png(128, 64, px, false);
-}
 // the surface model's placeholder (the game supplies the water)
 std::vector<uint8_t> placeholder_texture() {
     std::vector<uint8_t> px(64 * 8 * 3, 0);

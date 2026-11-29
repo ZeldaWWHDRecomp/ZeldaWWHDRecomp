@@ -169,11 +169,9 @@ void display_input_plan(const PresentPlan& plan); // publish the logical canvas 
 // mode), 0..1 of the TV window from the top left; false before the first layout (the settings
 // overlay's text prompt places itself on it)
 bool main_picture(float* x, float* y, float* w, float* h);
-// a point in the TV window (0..1 from the top left) on the TV picture -> 0..1 of that picture and its
-// width / height (tv_pointer.h); false off the picture (clamp_outside: a drag keeps its edge) or when
-// the window shows the GamePad picture alone
-bool tv_picture_hit(float nx, float ny, float* px, float* py, float* aspect, bool clamp_outside = false);
-// the same for the game's picture: the TV picture, or in One screen mode's Off-TV Play the GamePad picture
+// a point in the TV window (0..1 from the top left) on the game's picture (the TV picture, or in One screen mode's
+// Off-TV Play the GamePad picture) -> 0..1 of that picture and its width / height (tv_pointer.h); false off the
+// picture (clamp_outside: a drag keeps its edge)
 bool game_picture_hit(float nx, float ny, float* px, float* py, float* aspect, bool clamp_outside = false);
 // the mouse wheel at (nx, ny) of the TV window is over a code mod's touch claim (guest_live.h): its point on the
 // picture as game_picture_hit gives it (the hosts hand the wheel to tv_pointer::add_wheel then)

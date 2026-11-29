@@ -467,7 +467,6 @@ void next_room_path(Cpu*c){uint32_t out=0;if(next_path_provider&&next_path_provi
 void set_route_provider(std::function<uint32_t(Token)> route){route_provider=std::move(route);}
 void set_room_path_provider(std::function<uint32_t(Token,uint32_t,int)> provider){room_path_provider=std::move(provider);}
 void set_rider_provider(std::function<RiderRequest(Token)> request,std::function<void(Token,uint32_t)> created){rider_provider=std::move(request);rider_created=std::move(created);}
-uint32_t room_path_function(){return RoomPath;}
 bool install_routes(const std::function<std::string(uint32_t)>&owner,const std::function<void(uint32_t,void(*)(Cpu*))>&replace){if(routes_installed)return true;if(!original||!owner(RoomPath).empty()||!owner(NextRoomPath).empty())return false;replace(RoomPath,room_path);replace(NextRoomPath,next_room_path);routes_installed=true;return true;}
 void set_next_path_provider(std::function<bool(uint32_t,int,uint32_t&)> provider){next_path_provider=std::move(provider);}
 void set_summon_provider(std::function<SummonRequest(Token,uint16_t,uint32_t)> request,std::function<void(Token,uint32_t)> created,std::function<std::vector<Token>(Token)> pool){summon_provider=std::move(request);summon_created=std::move(created);summon_pool=std::move(pool);}

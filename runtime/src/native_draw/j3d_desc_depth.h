@@ -146,7 +146,6 @@ bool inst_wanted(const State* s);
 // draw's plain native binding (bind()); the flush then also draws this instance with it and with the instanced program
 // into private targets and compares them word for word (stats as inst:<family>)
 bool inst_collect(State* s, const Draw& d, const Geometry& g, const Target& t, const Binding* proof = nullptr);
-bool inst_pending();                  // something is collected
 uint64_t inst_target();               // the collected draws' cascade surface (0: none)
 void inst_flush(VkCommandBuffer cmd); // draws and clears the collection (no pass open; leaves none open)
 

@@ -38,9 +38,6 @@ inline void tag_layout(uint32_t start, const uint32_t* words) {
     layoutProjectionStart=start;
     std::memcpy(layoutProjection.data(),words,64);
 }
-inline bool is_layout(const uint32_t* regs) {
-    return layoutProjectionStart && !std::memcmp(regs+layoutProjectionStart,layoutProjection.data(),64);
-}
 inline void latch() { frame = {requestedMode.load(), requestedDepth.load(), requestedConvergence.load(), requestedSwap.load()}; }
 struct Rect { float x, y, w, h; };
 inline Rect pack(Rect r, float width, float height, int mode, int eye) {

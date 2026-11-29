@@ -1376,9 +1376,6 @@ static VkResult try_initialize_submission(Renderer::Submission& slot) {
   dp.maxSets=32768;dp.poolSizeCount=std::size(sizes);dp.pPoolSizes=sizes;
   return vkCreateDescriptorPool(R.device,&dp,nullptr,&slot.descriptorPool);
 }
-void initialize_submission(Renderer::Submission& slot) {
-  vk_check(try_initialize_submission(slot),"initialize submission slot");
-}
 static void wait_record_submission(Renderer::Submission& slot) {
   // A still-signaled old fence is not evidence for a queued worker submission.
   // Wait until the CPU worker actually ended/reset/submitted this exact slot.

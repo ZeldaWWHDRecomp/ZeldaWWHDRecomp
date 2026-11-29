@@ -181,17 +181,8 @@ void wear(Tex& t, uint32_t ftex, const Look& look) {
     if (trace()) LOG("[appearance] %s: %s (copy %08X)", m.texture.c_str(), to_text(look).c_str(), t.img[k]);
 }
 
-// all textures back to the game's own (the look cleared, Link.bfres gone or another model in it)
 bool g_worn_any = false;
 int g_wanted = 0;  // frames left that another part wants Link's textures found (want_textures)
-void put_all_back() {
-    const uint32_t base = g_base.load();
-    for (Tex& t : g_tex)
-        if (t.worn_img && base && ftex_ok(base + t.m->ftex, *t.m)) put_back(t, base + t.m->ftex);
-        else t.worn_img = t.worn_mip = 0, t.made = Look{};
-    if (g_worn_any) LOG("[appearance] Link's own colours");
-    g_worn_any = false;
-}
 
 void apply(const Look& look) {
     // nothing to show and nothing shown: nothing at all (the masks are not even made)
