@@ -850,7 +850,17 @@ The renderer records into a ring of submission slots (command buffer, fence, des
 upload memory each). When the render thread comes back round to a slot the GPU has not finished, it
 waits for it. `WWHD_VK_SUBMISSION_POOL=N` sets the number of slots at start, 4 to 16 (default 4);
 `WWHD_VK_SUBMISSION_POOL8=1` (8 slots) and `=0` (4) are accepted as an older name. The log names the
-active size (`[vulkan] submission pool 4 slots`) and so does the performance report header. With
+active size (`[vulkan] submission pool 4 slots`) and so does the performance report header.
+
+The count is the number of slots in rotation. With "Faster rendering (replays unchanged draws)" (decomp
+build, `WWHD_CHEAPIB_B1_SKIP=1`) the logic frame's slot stays held for the in-between frames that replay
+its commands, and the rotation passes it over. The renderer then creates one slot more for it, and the
+default rotates 5 slots instead of 4, since the cheap in-between frames let the render thread run further
+ahead of the GPU: 6 slots by default, `WWHD_VK_SUBMISSION_POOL=N` gives N in rotation (N + 1 in all), the
+phone and Steam Deck default 8 gives 9, at most 16. The log says so (`faster rendering: one held, the rest
+in rotation`). Before, the rotation had one slot fewer than chosen (issue #721; Mac, 240 fps, Outset: 0.31
+ms of slot waits per frame with 3 in rotation, 0.07-0.09 with 4, 0.005 with 5). With replays off nothing
+changes. With
 `WWHD_VK_STATS=1`, `[vulkan submission ring]` reports the waits for a free slot and the submissions
 and frames still in flight at each swap.
 

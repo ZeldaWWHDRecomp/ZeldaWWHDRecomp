@@ -111,6 +111,13 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Faster rendering no longer waits for the GPU once a step** (decomp version; #721, thanks @radialmonster). With
+  **Faster rendering (replays unchanged draws)** on, the render thread waited for the graphics card to finish almost
+  everything queued once per game step, when the previous step's frame was let go, and the in-between frames had one
+  submission slot fewer than chosen (the step's frame keeps its own). Now only the frames that still use the step's
+  frame are waited for, and while the setting is on the renderer keeps a slot for the step's frame and 5 in rotation
+  (6 in all by default; `WWHD_VK_SUBMISSION_POOL` counts the slots in rotation). With the setting off nothing
+  changes.
 - **Sharper text at higher resolutions** (#621). The game's letters come from small font pictures made for the Wii U's
   1280x720; at a higher internal resolution they were only scaled up, so dialogue, the HUD's counters and button words
   and the menus looked soft. Their edges are now drawn as crisp at 2x-4x as at 1x, with the same colours, outlines and
@@ -149,6 +156,14 @@ what is on `devel` and not released yet (also in the
   the GPU state, so the GamePad list drew with the wrong state and nothing showed. A replayed list now leaves all the
   GPU state it set. On a Mac (240 fps setting, Outset, 10,000 frames): 29 black flashes before, none in two runs after,
   and replays cost no extra time.
+- **Decomp version on Linux and the Steam Deck: setup stopped at "Checking the decompiled calls against your game"**
+  (#178, Steam Deck with Bazzite, the release on an SD card). `decl_table.py: decl_lint.py failed (exit 2)`, and
+  `decl_lint.log` listed every one of the 2253 decompiled sources with `<source>:1:1: error: FileNotFound`. The cause
+  was neither the SD card nor the spaces in the folder name: the declaration table checks each source with
+  `clang++ -fsyntax-only`, which on Linux is zig's `zig c++`, and zig 0.16 runs clang's check and then reports
+  `FileNotFound` for the object file such a check never writes, for every source and in every folder. The work
+  folder's `clang++` script now drops that one line and exits as clang did, so a real compile error still fails the
+  step. The decomp version's setup on Linux and the Steam Deck can now finish this step (from any drive or folder).
 - **Decomp version: a big stutter every few seconds** (reported on Discord, Windows 11). Every 300 frames (every 5 s at
   60 fps, 2.5 s at 120 fps, 10 s at 30 fps) the decomp version's native-draw path wrote a block of about 20 long
   statistics lines (`[native-draw] ... last 300 frames`, `[j3d-desc]`, `[native-pass]`, `[j3d-d1]`,

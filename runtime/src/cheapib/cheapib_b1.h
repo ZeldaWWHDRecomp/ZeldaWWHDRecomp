@@ -194,13 +194,20 @@ struct Cap {
 Cap g_cap;
 Seg* g_into = nullptr;  // the segment the notes go to: the captured one, or the checked call's (WWHD_CHEAPIB_B1_CHECK)
 Renderer::Submission* g_held = nullptr;  // the submission slot held for the replays (&R.submissions[g_cap.slot])
-// a held slot (a logic pass's) and the slots its replays were appended to (with lastSubmissionSerial at the replay:
-// the user's own sealing gives it a higher serial). back() is g_held's while g_held is set; older ones wait for their
-// release (their activation or retirement, after their users' retirement)
+// a slot a replay was appended to: MARK, lastSubmissionSerial at the replay (the user's own sealing gives it a higher
+// serial); ACTIVATION, the slot's activation then (Submission::activation): once the slot has been activated again, the
+// submission that carried the replay has retired (its fence was waited for), and the slot's newer submissions do not
+// use the hold unless a later replay added them again (issue #721)
+struct User {
+    Renderer::Submission* slot;
+    uint64_t mark, activation;
+};
+// a held slot (a logic pass's) and the slots its replays were appended to. back() is g_held's while g_held is set;
+// older ones wait for their release (their activation or retirement, after their users' retirement)
 struct Hold {
     Renderer::Submission* slot;
     uint64_t step;  // (b2: its secondaries' pool)
-    std::vector<std::pair<Renderer::Submission*, uint64_t>> users;
+    std::vector<User> users;
 };
 std::vector<Hold> g_holds;
 Tag g_tag;  // the current top-level call's
@@ -228,7 +235,7 @@ bool g_frame_replayed = false;
 struct Stats {
     uint64_t frames = 0, logicSegs = 0, badSegs = 0, replayed = 0, executed = 0, refused[8] = {}, recs = 0, refreshed = 0,
              fromLogic = 0, remapped = 0, unmapped = 0, ambiguous = 0, cmds = 0, skipped = 0, bytes = 0, replayFrames = 0, activations[8] = {}, badSub = 0, badExt = 0, badSlot = 0, released = 0,
-             refused2[4] = {}, srecs = 0, sentries = 0, rentries = 0, rdropped = 0, aluWords = 0, srefreshed = 0, skept = 0, sdropped = 0, irecs = 0, ientries = 0, irefreshed = 0, ikept = 0, iremapped = 0, vrecs = 0, vsegs = 0, vbytes = 0, vnoted = 0, fixups = 0, holdsReleased = 0, userWaits = 0, userRetired = 0, unsealedAtActivation = 0, keptForUser = 0, adoptedSlots = 0, adoptedObjects = 0, skips = 0, badImg = 0, swapped = 0;
+             refused2[4] = {}, srecs = 0, sentries = 0, rentries = 0, rdropped = 0, aluWords = 0, srefreshed = 0, skept = 0, sdropped = 0, irecs = 0, ientries = 0, irefreshed = 0, ikept = 0, iremapped = 0, vrecs = 0, vsegs = 0, vbytes = 0, vnoted = 0, fixups = 0, holdsReleased = 0, userWaits = 0, userRetired = 0, userDone = 0, unsealedAtActivation = 0, keptForUser = 0, adoptedSlots = 0, adoptedObjects = 0, skips = 0, badImg = 0, swapped = 0;
     double userWaitNs = 0;
     double ns = 0;
 } g_st;
@@ -411,9 +418,11 @@ void report() {
         (unsigned long long)g_st.badSub, (unsigned long long)g_st.badExt, (unsigned long long)g_st.badSlot, (unsigned long long)g_st.badImg, (unsigned long long)g_st.swapped,
         (unsigned long long)g_st.released);
     LOG("[cheapib] b1 hold: layout fix-ups %llu; holds released %llu (users retired %llu, of them waited > 0.1 ms %llu, %.3f ms in all; "
+        "users already retired %llu; "
         "unsealed user at activation %llu; kept for a recording user %llu); deferred objects given to a held slot %llu "
         "(from %llu slots); holds now %zu; held slot passed over %llu", (unsigned long long)g_st.fixups, (unsigned long long)g_st.holdsReleased,
         (unsigned long long)g_st.userRetired, (unsigned long long)g_st.userWaits, g_st.userWaitNs / 1e6,
+        (unsigned long long)g_st.userDone,
         (unsigned long long)g_st.unsealedAtActivation, (unsigned long long)g_st.keptForUser,
         (unsigned long long)g_st.adoptedObjects, (unsigned long long)g_st.adoptedSlots, g_holds.size(),
         (unsigned long long)g_st.skips);
@@ -930,7 +939,8 @@ bool replay(uint32_t list, uint32_t size) {
     {  // the slot the commands go to uses the held slot's sets and blocks until it is retired
         auto& users = g_holds.back().users;
         Renderer::Submission* u = &R.submissions[R.activeSubmission];
-        if (users.empty() || users.back().first != u) users.push_back({u, lastSubmissionSerial});
+        if (users.empty() || users.back().slot != u || users.back().activation != u->activation)
+            users.push_back({u, lastSubmissionSerial, u->activation});
     }
     const VkCommandBuffer cmd = command_buffer();
     if (inplace) {  // (cheapib_b2.h: slices refreshed in place, rendering instances as secondaries)
@@ -1501,8 +1511,8 @@ int hold_of(const void* slot) {
 // a user still recording (the active slot, not sealed since the replay)
 bool recording_user(const Hold& h) {
     const Renderer::Submission* active = &R.submissions[R.activeSubmission];
-    for (const auto& [u, mark] : h.users)
-        if (u == active && u->serial <= mark) return true;
+    for (const User& u : h.users)
+        if (u.slot == active && u.slot->activation == u.activation && u.slot->serial <= u.mark) return true;
     return false;
 }
 // the hold stays (not cleaned) at this retirement
@@ -1525,10 +1535,22 @@ bool b1_hold(const void* slot) {
     return false;
 #endif
 }
+namespace b1 {
+bool skip_requested() {
+    static const bool on = [] { const char* e = render_replay::env("WWHD_CHEAPIB_B1_SKIP"); return e && atoi(e); }();  // (render_replay.h)
+    return on;
+}
+}  // namespace b1
+bool b1_holds_slot() {
+#ifdef CHEAPIB_B1_RENDER
+    return b1_on() && b1::skip_requested();
+#else
+    return false;
+#endif
+}
 bool b1_skip(const void* slot) {
 #ifdef CHEAPIB_B1_RENDER
-    static const bool on = [] { const char* e = render_replay::env("WWHD_CHEAPIB_B1_SKIP"); return e && atoi(e); }();  // (render_replay.h)
-    if (!on || !slot || slot != b1::g_held || !b1::g_cap.valid) return false;
+    if (!b1::skip_requested() || !slot || slot != b1::g_held || !b1::g_cap.valid) return false;
     b1::g_st.skips++;
     return true;
 #else
@@ -1546,7 +1568,7 @@ bool b1_retire(void* slot, bool activating) {
         if (keep(hi, activating)) return true;
         // released: the submissions that replayed from it first (their commands bind its sets, blocks, objects)
         if (activating && recording_user(g_holds[size_t(hi)])) g_st.unsealedAtActivation++;
-        std::vector<std::pair<Renderer::Submission*, uint64_t>> users = std::move(g_holds[size_t(hi)].users);
+        std::vector<User> users = std::move(g_holds[size_t(hi)].users);
         if (b2_requested()) g_b2_free.push_back(g_holds[size_t(hi)].step);  // (its secondaries: after these retire)
         g_holds.erase(g_holds.begin() + hi);
         if (sub == g_held) {
@@ -1555,8 +1577,12 @@ bool b1_retire(void* slot, bool activating) {
             g_st.released++;
         }
         g_st.holdsReleased++;
-        for (auto& [u, mark] : users) {
-            if (u == sub || !u->pending || u->serial <= mark) continue;
+        for (const User& user : users) {
+            Renderer::Submission* u = user.slot;
+            if (u == sub || !u->pending || u->serial <= user.mark) continue;
+            // activated again since the replay: that submission retired then; the pending one is newer and does not
+            // use this hold (waiting for it drained the queue once a step: issue #721)
+            if (u->activation != user.activation) { g_st.userDone++; continue; }
             g_st.userRetired++;
             const uint64_t t0 = rprof::now_ns();  // (no fence query here: the emitter may still be submitting it)
             retire_submission(*u);

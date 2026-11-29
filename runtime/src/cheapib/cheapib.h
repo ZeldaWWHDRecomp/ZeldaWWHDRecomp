@@ -138,6 +138,9 @@ bool b1_retire(void* slot, bool activating);
 // backend.cpp next_submission_slot (WWHD_CHEAPIB_B1_SKIP=1): true passes SLOT over (the current logic pass's held slot,
 // its in-betweens still to replay), so the ring need not outlast a step
 bool b1_skip(const void* slot);
+// backend.cpp, the submission ring's size at start: b1 runs with WWHD_CHEAPIB_B1_SKIP, so one slot is held out of the
+// rotation (submission_pool.h with_held: one more slot is created)
+bool b1_holds_slot();
 // backend.cpp transition_image (render thread, while a logic pass's call is captured): the surface's layout and use
 // before the call changes them
 void b1_note_image(void* surface);
