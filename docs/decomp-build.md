@@ -235,7 +235,8 @@ On Linux and Windows setup uses the compiler it already downloads for the normal
   `zig ld.lld -r` and its hidden symbols are made local by `tools/decomp_build/elf_localize.py` (what
   `llvm-objcopy --localize-hidden` does; zig has no llvm-objcopy). Fast mode always links each unit on its own (zig has
   no tool for the whole-image link). The declaration table's `clang++` is a small script in the work folder that runs
-  `zig c++`.
+  `zig c++`; for its `-fsyntax-only` checks it drops the `<source>:1:1: error: FileNotFound` that zig 0.16 adds after
+  every such check (zig looks for an object file the check does not write; #178).
 - **Windows**: the pinned llvm-mingw. Windows object files have no relocatable link, so every game unit source is
   compiled to LLVM bitcode and each unit is linked and isolated in the IR (`tools/decomp_build/unit_ir.py --libllvm`,
   through llvm-mingw's own `libLLVM-23.dll`), then compiled to one object; each unit on its own (no whole-image link

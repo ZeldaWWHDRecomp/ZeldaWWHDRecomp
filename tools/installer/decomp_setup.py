@@ -489,6 +489,9 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
         decl = os.path.join(data_dir, "decomp-cache", "decl-%d" % bool(code_mods))
         # (Android: decl_lint.py's `clang++` is mapped to the app's compiler by decomp_android.py)
         cxx_dir = "" if android else decomp_platform.clangxx_dir(tc, work)  # (Linux: a script running zig c++)
+        # a failed run's working files go first: decl_lint.py keeps each source's compile result in them (sites.json,
+        # by the source's size and time), errors included, and would report them again (#178: zig's FileNotFound)
+        shutil.rmtree(lp(os.path.join(decl, "work")), ignore_errors=True)
         denv = dict(tc.env or os.environ, PYTHONPATH=os.pathsep.join(
             [capstone] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])),
             PATH=os.pathsep.join([cxx_dir, os.environ.get("PATH", "")]))

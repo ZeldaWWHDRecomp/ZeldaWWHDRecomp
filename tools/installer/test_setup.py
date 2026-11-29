@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -3127,7 +3129,10 @@ class DecompDesktop(unittest.TestCase):
             b = dp.clangxx_dir(zig, d)
             script = os.path.join(b, "clang++")
             with open(script) as f:
-                self.assertEqual(f.read(), '#!/bin/sh\nexec /z/zig c++ -target x86_64-linux-gnu.2.35 "$@"\n')
+                text = f.read()
+            self.assertTrue(text.startswith("#!/bin/sh\n"))
+            self.assertIn('exec /z/zig c++ -target x86_64-linux-gnu.2.35 "$@" ;;\n', text)
+            self.assertIn('err=$(/z/zig c++ -target x86_64-linux-gnu.2.35 "$@" 2>&1 >/dev/null)\n', text)
             if os.name != "nt":
                 self.assertTrue(os.access(script, os.X_OK))
             bin_ = os.path.join(d, "llvm-mingw", "bin")
@@ -3137,6 +3142,58 @@ class DecompDesktop(unittest.TestCase):
             mingw = setup.Toolchain(["c"], [os.path.join(bin_, "x86_64-w64-mingw32-clang++.exe")], ["ar"], kind="llvm-mingw")
             with mock.patch.object(dp, "EXE_SUFFIX", ".exe"):
                 self.assertEqual(dp.clangxx_dir(mingw, d), bin_)
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script (Linux)")
+    def test_clangxx_drops_zigs_file_not_found(self):
+        """#178: zig c++ -fsyntax-only ends every check with "<source>:1:1: error: FileNotFound" (it looks for the object
+        the check does not write); decl_lint.py took that for a compile error of every unit. The script drops it and
+        keeps clang's own diagnostics and result; the folders have spaces (a release in "Wind Waker HD" on an SD card)"""
+        with tempfile.TemporaryDirectory() as d:
+            rel = os.path.join(d, "SD card", "Wind Waker HD")
+            os.makedirs(os.path.join(rel, "tu"))
+            fake = os.path.join(rel, "fake zig")  # as zig 0.16: clang's output, then its own error, exit 1
+            with open(fake, "w") as f:
+                f.write('#!/bin/sh\nshift\nfor a; do src="$a"; done\necho "args: $*" >&2\n'
+                        'case "$src" in *bad*) echo "$src:1:9: error: use of undeclared identifier \'x\'" >&2;; esac\n'
+                        'echo "$src:1:2: warning: \'call<int>\' is deprecated: gabi-decl-audit" >&2\n'
+                        'echo "$src:1:1: error: FileNotFound" >&2\nexit 1\n')
+            os.chmod(fake, 0o755)
+            zig = setup.Toolchain([fake, "cc"], [fake, "c++", "-target", "x86_64-linux-gnu.2.35"], ["ar"], kind="zig")
+            clangxx = os.path.join(self.dp.clangxx_dir(zig, os.path.join(rel, "data", "work")), "clang++")
+            src = os.path.join(rel, "tu", "0a1b_d a.cpp")
+            r = subprocess.run([clangxx, "-std=c++20", "-fsyntax-only", src], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("FileNotFound", r.stderr)
+            self.assertIn("%s:1:2: warning: 'call<int>' is deprecated: gabi-decl-audit" % src, r.stderr)
+            self.assertIn("args: -target x86_64-linux-gnu.2.35 -std=c++20 -fsyntax-only %s" % src, r.stderr)
+            bad = os.path.join(rel, "tu", "bad.cpp")  # a real error still fails
+            r = subprocess.run([clangxx, "-fsyntax-only", bad], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("%s:1:9: error: use of undeclared identifier 'x'" % bad, r.stderr)
+            self.assertNotIn("FileNotFound", r.stderr)
+            r = subprocess.run([clangxx, "--version"], capture_output=True, text=True)  # other uses: zig as it is
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("error: FileNotFound", r.stderr)
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("zig"), "needs zig on PATH (POSIX)")
+    def test_clangxx_with_real_zig(self):
+        """the script with a real zig (when there is one): a -fsyntax-only check in a folder with spaces reports clang's
+        diagnostic and no error (before #178's fix: "error: FileNotFound" for every source)"""
+        with tempfile.TemporaryDirectory() as d:
+            rel = os.path.join(d, "Wind Waker HD")
+            os.makedirs(rel)
+            target = "%s-linux-gnu" % ("aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64")
+            zig = setup.Toolchain(["zig", "cc"], [shutil.which("zig"), "c++", "-target", target], ["ar"], kind="zig")
+            clangxx = os.path.join(self.dp.clangxx_dir(zig, os.path.join(rel, "work")), "clang++")
+            src = os.path.join(rel, "a unit.cpp")
+            with open(src, "w") as f:
+                f.write('[[deprecated("gabi-decl-audit")]] int g();\nint f() { return g(); }\n')
+            # (zig's own cache: the target's libc++, which zig builds for any C++ check, is made there once)
+            r = subprocess.run([clangxx, "-fsyntax-only", "-Wno-everything", "-Wdeprecated-declarations", src],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("%s:2:18: warning: 'g' is deprecated: gabi-decl-audit" % src, r.stderr)
+            self.assertNotIn(": error:", r.stderr)
 
     def test_total_memory(self):
         self.assertGreater(self.dp.total_memory(), 1 << 30)
