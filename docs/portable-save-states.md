@@ -71,12 +71,15 @@ slots 1–5 and Crash Recovery's automatic states are not touched.
 - **Auto save every** Off (default), 2, 5 or 10 minutes writes Auto save 1 to 3 in turn
   (`autosave/autosave1.wwstate` ...), the oldest first. During a cutscene or dialogue it tries
   again a few seconds later. Auto saves are quiet: no message on screen.
-- **At start**: *Intro as usual* (default), *Continue last session* or a slot. The state is loaded
-  as soon as you continue a Quest Log on the title screen, like any portable state. An empty slot
-  starts the game as usual.
+- **At start**: *Intro as usual* (default), *Continue last session* or a slot. A portable state is
+  loaded on the title screen itself: once the title has faded in, the game goes straight into the
+  saved place, in the Quest Log the state was made in (saving in game writes to that log), with no
+  file select or intro. A full state (`slotN.bin`) still waits until you continue a Quest Log. An
+  empty slot starts the game as usual.
 
 Test switches: `WWHD_LAST_SESSION=0|1` (scripted runs with `WWHD_NO_HOST_INPUT` take no last
-session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start.
+session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start, `WWHD_DIRECT_START=0`
+to load the at-start state the old way (once a Quest Log is being played).
 
 ## Bug reports
 
@@ -118,7 +121,8 @@ checksums, the size guard, unknown or repeated fields).
 ## Loading
 
 At the frame boundary on the game's main thread, once a Quest Log is being played (the title
-screen and file select wait):
+screen and file select wait; the at-start load is the exception, applied on the title screen,
+which then changes to the play scene with `fopScnM_ChangeReq` as the file select does):
 
 1. `dSv_info_c::card_to_memory` (025BA7B0) puts the save data into the game;
    `dSv_info_c::getSave` of the current stage makes the stage memory the loaded one (the stage
