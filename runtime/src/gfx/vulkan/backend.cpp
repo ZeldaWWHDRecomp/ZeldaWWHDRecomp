@@ -48,7 +48,6 @@ extern "C" int __llvm_profile_write_file(void);
 #include "../../build_info.h"
 #include "compile_journal.h"
 #include "../../tv_pointer.h"
-#include "../../platform/mouse_sdl.h"  // the pointer in the game's menus (issue #733)
 #include "../../one_screen.h"
 #include "deferred_commands.h"
 #include "record_worker.h"
@@ -91,6 +90,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "overlay/guest_hud.h"
 #ifdef WWHD_SDL_HOST
 #include "platform/input_sdl.h"
+#include "platform/mouse_sdl.h"  // the pointer in the game's menus (issue #733); SDL hosts only (it includes SDL3)
 #include "overlay/window_target.h"
 #include "platform/wayland_startup.h"
 #include <SDL3/SDL_vulkan.h>
