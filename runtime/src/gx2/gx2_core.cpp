@@ -274,7 +274,7 @@ static void apply_regs(uint32 first, const uint32* v, uint32 n) {
     if (first >= kNumRegs || n > kNumRegs - first) return;
 #ifdef WWHD_DECOMP_FAST
     static_assert(cheapib::kB1Alu0 == mmSQ_ALU_CONSTANT0_0, "cheapib b1: ALU constant base");
-    if (first < mmSQ_ALU_CONSTANT0_0 + 0x1000 && first + n > mmSQ_ALU_CONSTANT0_0) CHEAPIB_B1_ALU_WRITTEN(first, n)
+    CHEAPIB_B1_ALU_WRITTEN(first, n)  // (cheapib b1: every register a captured call writes, ALU constants included)
 #endif
     apply_regs_now(first, v, n);
     forward::note(first, &g_regs[first], n);
@@ -492,6 +492,11 @@ static submitted::Snapshot* submit_snapshot(uint32 list, uint32 size) {
 static auto ib_readable = [](uint32 a, uint32 n) { return snapshot_readable(a, n); };
 const submitted::Snapshot* active_snapshot() { return g_snap_active; }  // (render thread; cheapib b1)
 void apply_alu_regs(uint32_t first, const uint32_t* values, uint32_t count) { apply_regs(first, values, count); }
+void activate_context(uint32_t ctx) {
+    if (!ctx) { g_shadow = nullptr; return; }
+    auto it = g_contexts.find(ctx);
+    g_shadow = it == g_contexts.end() ? nullptr : it->second.data();
+}
 #endif
 static void set_active_snapshot(submitted::Snapshot* s) {  // render thread
     if (g_snap_active) {
@@ -904,6 +909,9 @@ void execute(const uint32* words, uint32 count) {
 }
 
 static void set_context(uint32 ctx) {
+#ifdef WWHD_DECOMP_FAST
+    CHEAPIB_B1_CONTEXT(ctx)  // (cheapib b1: a replay makes the call's last context active again)
+#endif
     if (!ctx) {
         g_shadow = nullptr;
         return;
@@ -922,7 +930,12 @@ static void set_context(uint32 ctx) {
     ensure_reg_tables();
     if (g_register_blocks.restore(g_regs, g_shadow, [](uint32 reg, uint32 old, uint32 value) {
         return !(g_reg_class[reg] & kRcShaderIrrelevant) && g_key_bits.changed(reg, old, value);
-    }, forward::note)) ++g_shader_state_gen;
+    }, [](uint32 first, const uint32* values, uint32 count) {
+        forward::note(first, values, count);
+#ifdef WWHD_DECOMP_FAST
+        CHEAPIB_B1_ALU_WRITTEN(first, count)  // (cheapib b1: and the other registers of the blocks it changed)
+#endif
+    })) ++g_shader_state_gen;
     note_full_state_change();
     rprof::g_reg_dirty |= 2;  // draw classifier: a context load counts as a full state change
 }

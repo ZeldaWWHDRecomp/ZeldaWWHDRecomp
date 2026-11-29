@@ -269,6 +269,68 @@ class Seeds(Base):
             with self.assertRaisesRegex(setup.SetupError, "no randomized game"):
                 rs.select(setup, self.ctx, "ffff", False)
 
+    def deleted_by_hand(self):
+        """a seed made and played, then its folder deleted by hand (Explorer): seeds.json still says it is played"""
+        a, _ = self.make(seed="Alpha")
+        (self.data / "code-mods-active.json").write_text(json.dumps({"state": "ready", "hooks": False, "fingerprint": "fp0"}))
+        built = []
+        rebuild = lambda setup_, c, hooks, *rest: built.append((c.game_dir, hooks)) or {"state": "ready", "cached": True,
+                                                                                         "fingerprint": "fp%d" % len(built)}
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.select(setup, self.ctx, a["id"], False)
+        saves = self.data / ("save-randomizer-" + a["rpx_sha256"])
+        saves.mkdir()
+        (self.data / "save").mkdir()
+        shutil.rmtree(rs.seed_dir(self.data, a["id"]))
+        return a, built, rebuild, saves
+
+    def test_played_seed_deleted_by_hand_is_listed_as_missing(self):
+        a, _, _, _ = self.deleted_by_hand()
+        listing = rs.listing(self.data)
+        self.assertEqual(listing["playing"], a["id"])
+        self.assertTrue(listing["playing_missing"])
+        entry = listing["seeds"][0]
+        self.assertFalse(entry["files"])
+        self.assertTrue(entry["missing"])
+        self.assertEqual(entry["spoiler_log"], "")  # (it went with the folder)
+        self.assertEqual(rs.playing(self.data), "vanilla")  # the game's start plays the normal game
+        ctx = SimpleNamespace(**vars(self.ctx), installed=lambda: True, state=lambda: {})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            setup.run_randomizer(SimpleNamespace(list_seeds=True), ctx)
+        self.assertTrue(json.loads(out.getvalue())["seeds"][0]["missing"])
+        with self.assertRaisesRegex(setup.SetupError, "files of randomized game .* are missing"):
+            rs.select(setup, self.ctx, a["id"], False)
+
+    def test_played_seed_deleted_by_hand_can_be_deleted(self):
+        a, built, rebuild, saves = self.deleted_by_hand()
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.delete(setup, self.ctx, a["id"], False)
+        self.assertEqual(built[-1], (str(self.game), False))  # the normal game is chosen first
+        reg = rs.load(self.data)
+        self.assertEqual(reg["playing"], "vanilla")
+        self.assertEqual(reg["seeds"], [])
+        self.assertEqual(reg["vanilla_builds"]["plain"], "fp2")
+        self.assertTrue(saves.is_dir())  # the seed's saves stay
+        self.assertTrue((self.data / "save").is_dir())  # and the normal game's
+
+    def test_played_seed_with_its_files_is_still_kept(self):
+        a, _ = self.make(seed="Alpha")
+        rebuild = lambda *_a, **_k: {"state": "ready", "cached": True, "fingerprint": "fp1"}
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.select(setup, self.ctx, a["id"], False)
+            with self.assertRaisesRegex(setup.SetupError, "the one the game starts"):
+                rs.delete(setup, self.ctx, a["id"], False)
+        self.assertEqual(rs.playing(self.data), a["id"])
+        self.assertFalse(rs.listing(self.data)["playing_missing"])
+
+    def test_seed_made_again_after_its_folder_was_emptied(self):
+        a, _ = self.make(seed="Alpha")
+        shutil.rmtree(rs.seed_dir(self.data, a["id"]) / "out")  # (only its changed files deleted by hand)
+        again, _ = self.make(seed="Alpha")
+        self.assertEqual(again["id"], a["id"])
+        self.assertTrue(rs.has_files(self.data, a["id"]))
+
     def test_setup_list_and_delete_need_yes(self):
         a, _ = self.make(seed="Alpha")
         ctx = SimpleNamespace(**vars(self.ctx), installed=lambda: True, state=lambda: {})
@@ -356,6 +418,16 @@ class GuiProtocol(Base):
         self.assertNotIn("-ex", back["permalink"])
         r, _ = self.run_gui({"cmd": "rando_delete", "seed": made["made"]})
         self.assertEqual(r["rando_delete1"]["seeds"]["seeds"], [])
+
+    def test_played_seed_deleted_by_hand_setup_window(self):
+        a, _, _, saves = Seeds.deleted_by_hand(self)
+        r, b = self.run_gui({"cmd": "rando_state"}, {"cmd": "rando_delete", "seed": a["id"]})
+        self.assertTrue(r["rando_state1"]["seeds"]["seeds"][0]["missing"])
+        self.assertTrue(r["rando_delete2"]["ok"], r["rando_delete2"])
+        self.assertEqual(r["rando_delete2"]["seeds"]["seeds"], [])
+        self.assertEqual(r["rando_delete2"]["seeds"]["playing"], "vanilla")
+        self.assertEqual(b, [str(self.game)])
+        self.assertTrue(saves.is_dir())
 
     def test_import_seed_button(self):
         out = self.official()

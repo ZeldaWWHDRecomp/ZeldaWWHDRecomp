@@ -310,7 +310,7 @@ def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None,
         call(setup, settings_dir(data_dir), "new-seed")
     link = configure(setup, data_dir, preset, permalink, settings_file, seed)
     for s in load(data_dir)["seeds"]:
-        if s.get("permalink") == link and seed_dir(data_dir, s["id"]).is_dir():
+        if s.get("permalink") == link and has_files(data_dir, s["id"]):
             say("  These settings and seed made %s already (%s)." % (s["id"], s.get("hash", "")))
             return s
     if setup.free_space(str(data_dir)) < OUTPUT_ROOM + (2 << 30):
@@ -334,10 +334,12 @@ def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None,
         final = seed_dir(data_dir, seed_id)
         # the port's compatibility check of the randomized code (randomizer_compat.py), before anything is built
         setup.check_game_version(str(tmp / "out"))
-        if final.exists():
+        if final.exists() and has_files(data_dir, seed_id):
             shutil.rmtree(setup.longpath(str(tmp)))  # (made by this run)
             tmp = None
         else:
+            if final.exists():  # what was left of it after its files were deleted by hand
+                shutil.rmtree(setup.longpath(str(final)))
             os.replace(tmp, final)
             tmp = None
         spoiler = res.get("spoiler_log") or ""
@@ -495,14 +497,44 @@ def select(setup, ctx, which, hooks, status_file=None, cancel_file=None):
     return result
 
 
-def delete(setup, ctx, which):
-    """removes a seed's files and its entry (its saves stay: they are the player's); not the one being played"""
+def has_files(data_dir, seed_id):
+    """a seed's files are there (out/code/cking.rpx); False for a folder deleted by hand or an id that is no seed's"""
+    try:
+        return (seed_dir(data_dir, seed_id) / "out" / "code" / "cking.rpx").is_file()
+    except (ValueError, OSError):
+        return False
+
+
+def playing(data_dir):
+    """the game the next start plays as setup chose it: "vanilla" or a seed id. A seed whose files are gone (its folder
+    deleted by hand) plays the normal game: the game's start switches to it (runtime/src/mods/randomizer_fallback.h)"""
+    try:
+        which = load(data_dir).get("playing", "vanilla") or "vanilla"
+    except ValueError:
+        return "vanilla"
+    return which if which == "vanilla" or has_files(data_dir, which) else "vanilla"
+
+
+def default_hooks(ctx):
+    try:
+        return bool(ctx.state().get("code_mods"))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def delete(setup, ctx, which, hooks=None):
+    """removes a seed's files and its entry (its saves stay: they are the player's); not the one being played. One whose
+    files are gone already (deleted by hand) can go even when it is the one being played: the normal game becomes the
+    one the game starts first (select "vanilla", with the install's code-mod support unless `hooks` says)."""
     s = find(ctx.data_dir, which)
     if not s:
         raise setup.SetupError("no randomized game %s" % which)
     reg = load(ctx.data_dir)
     if reg.get("playing") == s["id"]:
-        raise setup.SetupError("randomized game %s is the one the game starts; choose another one first" % s["id"])
+        if has_files(ctx.data_dir, s["id"]):
+            raise setup.SetupError("randomized game %s is the one the game starts; choose another one first" % s["id"])
+        select(setup, ctx, "vanilla", default_hooks(ctx) if hooks is None else hooks)
+        reg = load(ctx.data_dir)
     d = seed_dir(ctx.data_dir, s["id"])
     if d.exists():
         shutil.rmtree(setup.longpath(str(d)))
@@ -522,9 +554,18 @@ def listing(data_dir, hooks=None):
     reg = load(data_dir)
     out = []
     for i, s in enumerate(reg["seeds"], 1):
-        d = seed_dir(data_dir, s["id"])
-        out.append(dict(s, number=i, files=(d / "out" / "code" / "cking.rpx").is_file(),
+        # files: False when the seed's folder was deleted by hand ("missing"): it can only be deleted (or made / imported
+        # again); its spoiler log went with it
+        files = has_files(data_dir, s.get("id", ""))
+        try:
+            d = seed_dir(data_dir, s["id"])
+            log = d / s["spoiler_log"] if s.get("spoiler_log") else None
+        except (KeyError, ValueError, TypeError):
+            d = log = None
+        out.append(dict(s, number=i, files=files, missing=not files,
                         built=built(data_dir, s.get("builds"), hooks),
-                        spoiler_log=str(d / s["spoiler_log"]) if s.get("spoiler_log") else ""))
+                        spoiler_log=str(log) if log is not None and log.is_file() else ""))
     places = rando_dir(data_dir) / "places.tsv"
-    return {"seeds": out, "playing": reg.get("playing", "vanilla"), "places": str(places) if places.is_file() else ""}
+    which = reg.get("playing", "vanilla") or "vanilla"
+    return {"seeds": out, "playing": which, "playing_missing": which != "vanilla" and not has_files(data_dir, which),
+            "places": str(places) if places.is_file() else ""}
