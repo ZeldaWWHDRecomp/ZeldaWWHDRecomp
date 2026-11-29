@@ -10,6 +10,7 @@
 #include "../mods/code_mods.h"
 #include "../mods/code_mods_io.h"
 #include "../mods/mod_json.h"
+#include "../mods/randomizer_fallback.h"
 #include "../mods/randomizer_job.h"
 #include "../mods/randomizer_settings_model.h"
 #include "../randomizer_identity.h"
@@ -55,6 +56,7 @@ std::string read_file(const fs::path& p) {
 struct Seed {
     std::string id, hash, permalink, seed, created, spoiler_log;
     bool imported = false;  // made with the official randomizer (setup's Import seed...): no permalink or spoiler log
+    bool files = true;      // its files are there (deleted by hand: only the setup window's Delete... is left)
     std::map<std::string, std::string> builds;  // "plain" / "hooks" -> code-builds fingerprint
     rando_settings::Description settings;       // what its settings are (setup's describe_settings)
 };
@@ -133,6 +135,7 @@ void load() {
         x.imported = s.get("imported").boolean;
         for (const auto& [k, b] : s.get("builds").object) x.builds[k] = b.string();
         x.settings = describe(s.get("settings"));
+        x.files = randomizer_fallback::seed_files(install_dir(), x.id);
         if (x.id.size() == 16) S.seeds.push_back(x);
     }
     for (const auto& [k, b] : v.get("vanilla_builds").object) S.vanilla_builds[k] = b.string();
@@ -458,29 +461,7 @@ std::string build_of(const std::map<std::string, std::string>& builds) {
 
 // the next start plays that build: the selection setup writes (code_mods.py rebuild), atomically
 bool select_build(const std::string& fingerprint, std::string& why) {
-    const fs::path cache = install_dir() / "code-builds" / fingerprint.substr(0, 16);
-    const auto ready = mods::code::poll_build_json(cache / "ready.json");
-    if (!ready || ready->get("fingerprint").string() != fingerprint)
-        return why = "that build is incomplete; prepare it again in setup", false;
-    const bool hooks = ready->get("hooks").boolean;
-    fs::path exe;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(cache / "bin", ec))
-        if (e.path().filename().string().rfind("wwhd", 0) == 0) exe = e.path();
-    if (exe.empty()) return why = "that build has no game executable", false;
-    const char* user = std::getenv("WWHD_USER_DIR");
-    std::string text = "{\"state\": \"ready\", \"hooks\": " + std::string(hooks ? "true" : "false") + ", \"fingerprint\": " +
-                       json::quote(fingerprint) + ", \"exe\": " + json::quote(fs::absolute(exe, ec).string()) +
-                       ", \"user_dir\": " + json::quote(user ? user : "") + "}\n";
-    const fs::path active = install_dir() / "code-mods-active.json", tmp = install_dir() / "code-mods-active.json.tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << text;
-        if (!f) return why = "cannot write " + tmp.string(), false;
-    }
-    fs::rename(tmp, active, ec);
-    if (ec) return why = "cannot write " + active.string() + ": " + ec.message(), false;
-    return true;
+    return randomizer_fallback::select_build(install_dir(), fingerprint, why);
 }
 
 void load_spoilers(const Seed& s) {
@@ -660,12 +641,15 @@ void draw() {
                            "window (Randomized games).");
 #endif
     if (switchable) {
-    auto row = [&](const std::string& label, const std::map<std::string, std::string>& builds, bool current) {
+    auto row = [&](const std::string& label, const std::map<std::string, std::string>& builds, bool current,
+                   bool files = true) {
         ImGui::PushID(label.c_str());
         ImGui::TextUnformatted(label.c_str());
         ImGui::SameLine();
         if (current) {
             overlay::widgets::note("(playing now)");
+        } else if (!files) {
+            overlay::widgets::note("(its files are missing: delete it in the setup window, or make or import it again)");
         } else if (const std::string fp = build_of(builds); !fp.empty()) {
             if (ImGui::SmallButton("Play from the next start")) {
                 std::string why;
@@ -678,7 +662,8 @@ void draw() {
     };
     row("The game as it is", S.vanilla_builds, !randomizer::compiled_seed());
     for (const auto& s : S.seeds)
-        row(s.imported ? "Imported seed " + s.id : "Randomized game " + s.hash + " (" + s.id + ")", s.builds, me && me->id == s.id);
+        row(s.imported ? "Imported seed " + s.id : "Randomized game " + s.hash + " (" + s.id + ")", s.builds, me && me->id == s.id,
+            s.files);
     if (!S.message.empty()) overlay::widgets::note("%s", S.message.c_str());
     }
 

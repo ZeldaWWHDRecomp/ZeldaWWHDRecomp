@@ -17,6 +17,7 @@
 #include "guest_addr.h"
 #include "mods/guest_mods.h"
 #include "mods/code_mods.h"
+#include "mods/randomizer_fallback.h"
 #include "mods/mod_hash.h"
 #include "randomizer_identity.h"
 #include "platform/host.h"
@@ -735,13 +736,67 @@ int main(int argc, char** argv) {
         } catch (const std::exception& error) {
             LOG("[randomizer] cannot check %s: %s", rpx.c_str(), error.what());
         }
-        if (!matches) {
-            const std::string message = "This randomized game does not match the prepared executable. "
-                                        "Run setup again and select the complete output folder for this seed.";
+        const auto files = randomizer_fallback::seed_files_state(
+            matches, !randomizer::overlay_root().empty(), randomizer_fallback::randomized_game_folder(config::game_dir));
+        const std::string seed = std::string(g_guest_build_rpx_sha256).substr(0, 16);
+        if (files == randomizer_fallback::SeedFiles::Missing) {
+            // its seed folder was deleted (by hand: setup's Delete keeps the one being played): the normal game, with its
+            // own saves, or quit; this seed's saves stay either way
+#ifdef __ANDROID__
+            const std::string message = "The files of randomized game " + seed + " are missing. Its saves stay. To play "
+                                        "the game as it is, choose Randomized game... in the setup screen, then Play the "
+                                        "game as it is; to play this seed, make or import it again there.";
+            const std::vector<std::string> buttons{"Quit"};
+#else
+            const std::string message = "The files of randomized game " + seed + " are missing (its folder was deleted). "
+                                        "Its saves stay.\n\nPlay the normal game with its own saves, or quit and make "
+                                        "or import the seed again in setup (hold Shift while starting Wind Waker HD: "
+                                        "Randomized games).";
+            const std::vector<std::string> buttons{"Play the normal game", "Quit"};
+#endif
+            LOG("[randomizer] %s", message.c_str());
+            // (test aid: WWHD_NO_HOST_INPUT runs with WWHD_TEST_RANDOMIZER_PLAY_NORMAL=1 choose Play the normal game)
+            const bool test_normal = getenv("WWHD_NO_HOST_INPUT") && getenv("WWHD_TEST_RANDOMIZER_PLAY_NORMAL");
+            if (buttons.size() > 1 &&
+                (test_normal || ask_player("Wind Waker HD: randomized game not found", message, buttons) == 0)) {
+                std::string why;
+                mods::code::play_normal_game(why);  // (ends this process when it starts the normal game)
+                LOG("[randomizer] cannot start the normal game: %s", why.c_str());
+                ask_player("Wind Waker HD: randomized game not found", "The normal game could not be started: " + why +
+                           ".\n\nRun setup (hold Shift while starting Wind Waker HD), choose Randomized games, then "
+                           "Play this beside The game as it is.", {"Quit"});
+            } else if (buttons.size() == 1) {
+                ask_player("Wind Waker HD: randomized game not found", message, buttons);
+            }
+            return 1;
+        }
+        if (files == randomizer_fallback::SeedFiles::Mismatch) {
+#ifdef __ANDROID__
+            const std::string message = "The files of randomized game " + seed + " do not match its prepared game code "
+                                        "(another seed was made or installed in their place). In the setup screen, choose "
+                                        "Randomized game... and prepare the seed again.";
+#else
+            const std::string message = "The files of randomized game " + seed + " do not match its prepared game code "
+                                        "(another seed was made or installed in their place). Run setup again (hold "
+                                        "Shift while starting Wind Waker HD): under Randomized games choose Play this "
+                                        "(or Prepare and play this) for the game you want; a seed from the official "
+                                        "randomizer: Import seed... with its complete output folder.";
+#endif
             LOG("[randomizer] %s", message.c_str());
             ask_player("Wind Waker HD: prepare this seed", message, {"Quit"});
             return 1;
         }
+    } else if (const char* gone = getenv(randomizer_fallback::kNoticeEnv); gone && *gone) {
+        // the installed executable switched to the normal game: the selected seed's files were gone (code_mods.cpp)
+        const std::string hint = std::string("The files of randomized game ") + gone + " are missing (its folder was "
+                                 "deleted): the normal game plays, with its own saves. The seed's saves stay.";
+        LOG("[randomizer] %s", hint.c_str());
+        ss::notice(hint);
+#ifdef _WIN32
+        _putenv_s(randomizer_fallback::kNoticeEnv, "");
+#else
+        unsetenv(randomizer_fallback::kNoticeEnv);
+#endif
     }
     const std::string seed_namespace = randomizer::compiled_seed() ?
         std::string("randomizer-") + g_guest_build_rpx_sha256 : std::string();

@@ -2948,7 +2948,7 @@ class DecompChoice(unittest.TestCase):
                     mock.patch.object(setup, "IS_MAC", False):
                 setup.launch(st, d)
                 setup.launch(st, d, decomp=False)
-                with mock.patch("randomizer_seeds.load", return_value={"playing": "abcd"}):
+                with mock.patch("randomizer_seeds.playing", return_value="abcd"):
                     setup.launch(st, d)
             self.assertEqual(started, [dexe] * 3)
             self.assertTrue(any("recompiled version" in t for t in said))

@@ -2574,10 +2574,7 @@ def launch(state, data_dir, decomp=None, game_args=None):
         # only the decomp version is installed: it is "exe" (in the app on a Mac), and it plays the game as it is
         decomp = False
         import randomizer_seeds
-        try:
-            playing = randomizer_seeds.load(data_dir).get("playing", "vanilla")
-        except ValueError:
-            playing = "vanilla"
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
         if playing not in (None, "", "vanilla"):
             say("The randomized game %s is selected, but randomized games play in the recompiled version: the decomp "
                 "version plays the game as it is." % playing)
@@ -2587,10 +2584,7 @@ def launch(state, data_dir, decomp=None, game_args=None):
     if decomp and state.get("decomp_exe"):
         # the decomp version plays only the game as it is: a selected randomized game starts the normal game
         import randomizer_seeds
-        try:
-            playing = randomizer_seeds.load(data_dir).get("playing", "vanilla")
-        except ValueError:
-            playing = "vanilla"
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
         if playing not in (None, "", "vanilla"):
             say("The randomized game %s is selected: starting the normal game (the decomp version plays only the "
                 "game as it is)." % playing)
@@ -3889,7 +3883,7 @@ def randomizer_steps(args, ctx, progress, check_cancel, status_file, cancel_file
     if args.delete_seed:
         if not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE") == "1"):
             raise SetupError("--delete-seed removes that randomized game's files: add --yes to confirm (its saves stay)")
-        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed)
+        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed, hooks)
         say("Removed randomized game %s (%s). Its saves stay in the save-randomizer-%s folders." % (
             s["id"], s.get("hash", ""), s["rpx_sha256"]))
         return 0
@@ -4695,7 +4689,8 @@ def gui_main(args):
         """{seed}: a seed's files go (its saves stay); the window asked the player first"""
         import randomizer_seeds
         try:
-            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "")
+            # (one whose files were deleted by hand can go while it is played: the normal game is chosen first)
+            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "", bool(ctx.state().get("code_mods")))
         except SetupError as e:
             return fail(req, "refused", str(e))
         rando_reply(req)
