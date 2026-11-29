@@ -361,6 +361,47 @@ void stage_commands(const fs::path& root) {
     CHECK(ok(r) && r.get("result").get("added").get("style").string() == "updraft" && r.get("result").get("added").get("size").get("y").number == 800);
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "warp", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "after": "nothing"})"));
     CHECK(!ok(r) && error_of(r).find("names a chest") != std::string::npos);
+    // the Rime Observatory's enemies (docs/mod-stages.md "Enemies"): an Armos with its own fields, a Star Gyre (a
+    // guest mod's variant), the game's own switches in list_stages; a field of another kind is refused
+    host.where.stage = "Zkeep00", host.where.room = 0, host.where.position = {100, 0, 200}, host.where.angle = 0;
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "armos", "id": "am1", "wake_radius": 8, "wakes_on_switch": "r8-wake"})"));
+    CHECK(ok(r) && r.get("result").get("added").get("wakes_on_switch").string() == "r8-wake");
+    {  // nothing sets the switch it sleeps until: Check says so
+        bool unset = false;
+        const Value checked = s.run("check_stage", json(R"({"stage": "keep"})"));
+        for (const auto& pr : checked.get("result").get("problems").array)
+            unset |= pr.get("severity").string() == "error" && pr.get("message").string().find("r8-wake") != std::string::npos;
+        CHECK(unset);
+    }
+    CHECK(ok(s.run("undo")));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "armos", "id": "am1", "wake_radius": 8})"));
+    CHECK(ok(r) && r.get("result").get("added").get("wake_radius").number == 8 && r.get("result").get("added").get("actor").string() == "armos");
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "peahat", "variant": "star_gyre", "id": "gy1", "leash_m": 6})"));
+    CHECK(ok(r) && r.get("result").get("added").get("leash_m").number == 6);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "peahat", "id": "ph1", "leash_m": 6})"));
+    CHECK(!ok(r) && error_of(r).find("star_gyre") != std::string::npos);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "chuchu", "variant": "frost", "id": "c9"})"));
+    CHECK(!ok(r) && error_of(r).find("rime") != std::string::npos);
+    r = s.run("list_stages");
+    CHECK(ok(r));
+    {
+        const Value& keep_listed = r.get("result").get("stages").array[0];
+        const auto& gsw = keep_listed.get("game_switches").array;
+        CHECK(gsw.size() == 1 && gsw[0].get("switch").number == 127 && gsw[0].get("field").string() == "doors/0" &&
+              gsw[0].get("what").string().find("small-key door") != std::string::npos);
+    }
+    // an uppercase id: the message names the rule
+    r = s.run("set_stage_field", json(R"({"stage": "keep", "field": "rooms/0/actors/5/id", "value": "GY1"})"));
+    CHECK(!ok(r) && error_of(r).find("uppercase letters aren't allowed") != std::string::npos);
+    // add_stage's kit: a room number of the template, or {stage, room} of any stage (as add_room)
+    CHECK(ok(s.run("add_stage", json(R"({"id": "ice", "ground": "assets/room.glb", "template": "Siren", "kit": {"stage": "MiniHyo", "room": 0}})"))));
+    {
+        const Value& ice = s.manifest("dun")->get("stages").array.back();
+        CHECK(ice.get("id").string() == "ice" && ice.get("rooms").array[0].get("kit").get("stage").string() == "MiniHyo");
+    }
+    CHECK(ok(s.run("add_stage", json(R"({"id": "ice2", "ground": "assets/room.glb", "kit": 3})"))));
+    CHECK(s.manifest("dun")->get("stages").array.back().get("rooms").array[0].get("kit").number == 3);
+    CHECK(!ok(s.run("add_stage", json(R"({"id": "ice3", "ground": "assets/room.glb", "kit": "MiniHyo"})"))));
 }
 }  // namespace
 

@@ -62,7 +62,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 8
+VERSION = 9
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -299,14 +299,18 @@ def build_dzr(kit_dzr, room, recipe_room):
 # ---- room paths (RPAT, RPPN) ------------------------------------------------------------------------------------
 
 def actor_paths(actors):
-    """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads) gets the
-    room path of its own: its number goes into the parameter word's low 16 bits. Returns the actors (copies where
-    changed) and the paths in order"""
+    """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads; a Wizzrobe's
+    points) gets the room path of its own: its number goes into the parameter word's low 16 bits, or into the byte
+    `path_byte` names (3: a Wizzrobe's, d_a_wz). Returns the actors (copies where changed) and the paths in order"""
     out, paths = [], []
     for a in actors:
         if a.get('path'):
             a = dict(a)
-            a['params'] = (int(a['params']) & 0xFFFF0000) | len(paths)
+            if 'path_byte' in a:  # the number in one parameter byte (a Wizzrobe's byte 3)
+                shift = 8 * int(a['path_byte'])
+                a['params'] = (int(a['params']) & ~(0xFF << shift) & 0xFFFFFFFF) | (len(paths) << shift)
+            else:
+                a['params'] = (int(a['params']) & 0xFFFF0000) | len(paths)
             paths.append(a['path'])
         out.append(a)
     return out, paths
@@ -673,6 +677,40 @@ def collision_from(prims, exits):
             triangles.append((a, b, c, surface, exit_id))
     require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
     return vertices, triangles, taken
+
+
+# ---- the walls behind sealed doors --------------------------------------------------------------------------
+
+SEALED_SWITCH = 0xBF  # mod_stages_puzzle.h kNeverSwitch: the switch of a sealed door's bars (never on)
+DOOR_WALL = (320.0, 320.0)  # the invisible wall's width and height: the game's 3 x 3 m door and a margin
+
+
+def sealed(d):
+    """a sealed door: the knob door with stop bars on a switch that never comes on and no back bars"""
+    params = d.get('params', 0x0FFFF0FF)
+    return d.get('name', DOOR_MODEL) == 'door10' and (params >> 8) & 0xF == 0 and params & 0xFF == SEALED_SWITCH and (params >> 20) & 0xFF == 0xFF
+
+
+def door_walls(vertices, triangles, doors, room):
+    """an invisible wall, both faces collidable, in the plane of each sealed door of the room: Link at speed (sliding on
+    ice, running along the wall) slipped past the bars of a sealed door in play (dungeon-design slice A: c1, c2, f1,
+    f2); the wall stops him as the bars of a shutter or a key door stop a walk. Returns how many walls it added"""
+    added = 0
+    for d in doors:
+        if room not in d['rooms'] or not sealed(d):
+            continue
+        x, y, z = d['position']
+        a = math.radians(d.get('angle', 0))
+        rx, rz = math.cos(a), -math.sin(a)  # along the door (its facing is (sin a, cos a))
+        w, h = DOOR_WALL[0] / 2, DOOR_WALL[1]
+        corners = [(x - rx * w, y - 20, z - rz * w), (x + rx * w, y - 20, z + rz * w), (x + rx * w, y + h, z + rz * w), (x - rx * w, y + h, z - rz * w)]
+        base = len(vertices)
+        vertices.extend(struct.unpack('>3f', struct.pack('>3f', *c)) for c in corners)
+        wall = SURFACES.index('col_wall')
+        for t in ((0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)):  # both faces
+            triangles.append((base + t[0], base + t[1], base + t[2], wall, NO_EXIT))
+        added += 1
+    return added
 
 
 # ---- a kit room's own collision ------------------------------------------------------------------------------
@@ -1150,6 +1188,7 @@ def check_recipe(r):
             require(path is None or (isinstance(path, list) and 2 <= len(path) <= 255 and
                                      all(isinstance(q, list) and len(q) == 4 and all(isinstance(v, (int, float)) for v in q) for q in path)),
                     'room %d: invalid actor path' % x['room'])
+            require(a.get('path_byte') in (None, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
         for s in spawns:
@@ -1273,6 +1312,7 @@ def build(game, recipe_path, out_dir):
         require(len(kb) == 1, 'the kit room archive has no room model file')
         kit_embedded = embedded_files(base.Bfres(kit_files[kb[0]]))
         require('room.dzr' in kit_embedded and 'room.dzb' in kit_embedded, 'the kit room has no room.dzr or room.dzb')
+        walls = 0
         if r.get('kit_ground'):
             prims = []
             dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
@@ -1280,6 +1320,8 @@ def build(game, recipe_path, out_dir):
         else:
             prims = read_glb(r['ground'])
             vertices, triangles, taken = collision_from(prims, r.get('exits', []))
+            walls = door_walls(vertices, triangles, recipe.get('doors', []), r['room'])
+            require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
             dzb = build_dzb(vertices, triangles, r['room'])
         for k, n in enumerate(taken):
             require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
@@ -1289,7 +1331,7 @@ def build(game, recipe_path, out_dir):
         outputs['%s_Room%d.szs' % (name, r['room'])] = archive
         rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
                            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
-                           'spawn_notes': snapped})
+                           'spawn_notes': snapped, 'door_walls': walls})
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:

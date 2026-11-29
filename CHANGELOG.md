@@ -32,6 +32,14 @@ what is on `devel` and not released yet (also in the
   misspelt name), a switch nothing reads and enemies doors without enemies; the editor places every new piece
   (Stages tab, `place_in_stage`), `list_stages` lists the switches, and `set_stage_switch` turns one on while you
   test. The game's log names each switch as it changes. See docs/mod-stages.md, "Switches and puzzles".
+- **Mod stages: the Armos, the Peahat and the Wizzrobe, and enemy variants for guest mods.** A stage's rooms can
+  hold the game's Armos (`wake_radius`; `wakes_on_switch`: it sleeps until a switch), Peahat (`notice_m`,
+  `notice_height_m`) and red Wizzrobe (`appears_on_switch`; a `path` of points it blinks between), and an Armos
+  presses a light floor switch. Three variants are placed for a guest mod that changes the enemy: `chuchu` `rime`,
+  `wizzrobe` `astromancer` and `peahat` `star_gyre` (the game sees the green ChuChu, the red Wizzrobe and a Peahat);
+  the mod asks the port which actor of the manifest it is looking at with `wwhd_stage_actor_tag` (package, stage,
+  room, id, kind, variant and its switches). The editor places them (`place_in_stage`, the Stages tab). See
+  docs/mod-stages.md, "Enemies" and "Enemy variants for guest mods".
 - **90 fps** (frame interpolation). A new choice between 60 and 120 fps (Settings › Graphics › Frame rate, the
   item menu's Settings page and the macOS Graphics menu): 3 frames for every game step, 11.1 ms apart; the game
   keeps its 30 steps a second. It needs a display that shows every frame equally long: a 90 or 180 Hz one (the
@@ -152,6 +160,15 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
+  letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
+  `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the
+  switches the game sets itself (doors and enemies, by number), which `set_stage_switch` takes; `set_stage_switch`
+  answers at once from a script (it said "the game didn't answer" though the switch came on) and says "queued"
+  when the game is busy; `read_state` gives Link's hearts. Check warns about one-sided collision walls with floor
+  behind them, which Link walks through from behind; a sealed door gets an invisible wall in its plane, so Link at
+  speed (on ice) can't slip past its bars. The docs have water pools (the kit's sea layers with black vertex
+  colour), one-sided collision, the switch numbers the game sets, scripted play and the light's fog in big rooms.
 - **Toon clouds and cloud shadows: about 2× cheaper on the GPU, same picture** (PC, Android and Mac; Vulkan and
   Metal). The toon clouds now work out each cloud's shape (its nine puffs and colours) once per pixel instead of at
   every step of the ray, skip the rays that provably cannot hit a cloud, and the cloud shadows test four clouds at a

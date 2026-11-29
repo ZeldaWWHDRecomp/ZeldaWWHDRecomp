@@ -668,6 +668,188 @@ int main() {
             for (const auto& q : path) assert(std::fabs(q[0] - 10) <= sx / 2 && std::fabs(q[2] - 20) <= sz / 2 && q[1] == -315);
         }
     }
+    // the enemies of the Rime Observatory (dungeon-design DESIGN-v3 section 6): the Armos, the Peahat and the Wizzrobe as
+    // the decomp reads their words, and the three variants a guest mod makes (the game sees the base variant)
+    {
+        NativeActor n;
+        std::string w;
+        assert(native_actor("armos", "", "", 0, n, w) && n.name == "amos2" && n.params == 0xFF00FF00u && n.tag == "ACTR");  // SDK v3's proven word
+        PuzzleFields f;
+        f.wake_radius = 9.4;
+        f.wakes_on.number = 12, f.wakes_on.value = 12;
+        assert(native_actor("armos", "", "", 0, n, w, 0, 0, &f) && n.params == 0x0C010900u);  // sleeps until switch 12, wakes within 9 m
+        assert(!native_actor("armos", "knight", "", 0, n, w) && w.find("no variants") != std::string::npos);
+        assert(native_actor("peahat", "", "", 0, n, w) && n.name == "p_hat" && n.params == 0xFFFFFF00u);
+        assert(native_actor("peahat", "star_gyre", "", 0, n, w) && n.params == 0x47FFFF00u && (n.params >> 24) == kStarGyreMarker);
+        PuzzleFields ph;
+        ph.notice = 12, ph.notice_height = 3;
+        assert(native_actor("peahat", "peahat", "", 0, n, w, 0, 0, &ph) && n.params == 0xFF030C00u);
+        assert(!native_actor("peahat", "seahat", "", 0, n, w) && w.find("star_gyre") != std::string::npos);  // not over a mod stage's floor
+        assert(native_actor("wizzrobe", "", "", 0, n, w) && n.name == "wiz_r" && n.params == 0xFFFFFF00u && n.path.empty());
+        assert(native_actor("wizzrobe", "astromancer", "", 0, n, w) && n.params == 0xFFFFFF00u);
+        assert(!native_actor("wizzrobe", "summoner_keese", "", 0, n, w) && w.find("astromancer") != std::string::npos);
+        PuzzleFields wz;
+        wz.appears_on.name = "rime-awake", wz.appears_on.value = 42;
+        wz.path = {{100, 0, 0}, {0, 0, 100}};
+        assert(native_actor("wizzrobe", "astromancer", "", 0, n, w, 0, 0, &wz) && n.params == 0xFF2AFF00u && n.path.size() == 2 && n.path_byte == 3);
+        assert(native_actor("chuchu", "rime", "", 0, n, w) && n.name == "c_green" && n.params == 0xFF000000u);
+        assert(native_actor("chuchu", "red", "", 0, n, w) && n.name == "c_red");
+        assert(!native_actor("chuchu", "frost", "", 0, n, w) && w.find("rime") != std::string::npos && w.find("yellow") != std::string::npos);
+        assert(native_actor("bokoblin", "machete", "", 0, n, w) && n.params == 0xFFFFFF44u && native_actor("keese", "fire", "", 0, n, w) && n.name == "Fkeeth");
+        assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
+        assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
+
+        // in a manifest: the fields, their kinds and ranges; the switches they name; the recipe's words and path
+        const std::string m = R"({"stages": [{"id": "rime", "template": "Siren", "entrance": {"stage": "sea", "room": 44, "point": 0},
+          "rooms": [{"room": 0, "ground": "a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+            "actors": [
+              {"id": "am1", "actor": "armos", "position": {"x": 300, "y": 0, "z": 0}, "wake_radius": 8, "wakes_on_switch": "r8-wake"},
+              {"id": "gy1", "actor": "peahat", "variant": "star_gyre", "position": {"x": 0, "y": 400, "z": 500}, "leash_m": 6, "appears_on_switch": "rime-awake"},
+              {"id": "wz1", "actor": "wizzrobe", "variant": "astromancer", "position": {"x": -500, "y": 0, "z": 0},
+               "path": [{"x": -500, "y": 0, "z": 0}, {"x": -800, "y": 200, "z": 300}, {"x": -200, "y": 0, "z": 300}]},
+              {"id": "chu1", "actor": "chuchu", "variant": "rime", "position": {"x": 0, "y": 0, "z": -500}},
+              {"id": "c1", "actor": "crystal_switch", "sets": "rime-awake", "position": {"x": 0, "y": 0, "z": 900}},
+              {"id": "c2", "actor": "crystal_switch", "sets": "r8-wake", "position": {"x": 0, "y": 0, "z": 990}}]}],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 1500}, "rooms": [0], "lock": "sealed"}],
+          "warps": [{"id": "w1", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 100, "y": 100, "z": 100}}]}]})";
+        std::vector<Stage> st;
+        assert(parse(parse_json(m), st, w));
+        const Stage& s = st[0];
+        const unsigned awake = s.switches.at("rime-awake"), wake = s.switches.at("r8-wake");
+        const Value r = recipe(s, "Zabcdef", {}, [](const std::string& p) { return "/x/" + p; });
+        const auto& acts = r.get("rooms").array[0].get("actors").array;
+        assert(acts[0].get("name").string() == "amos2" && uint32_t(acts[0].get("params").number) == (wake << 24 | 0x00010800u));
+        assert(uint32_t(acts[1].get("params").number) == 0x47FFFF00u);  // the leash and the switch are the guest mod's (the tag), not the game's
+        assert(uint32_t(acts[2].get("params").number) == 0xFFFFFF00u && acts[2].get("path_byte").number == 3 && acts[2].get("path").array.size() == 3);
+        assert(acts[2].get("path").array[1].array[0].number == -800 && acts[2].get("path").array[1].array[1].number == 200);  // the points as given
+        assert(acts[3].get("name").string() == "c_green");
+        // the guest mods' tag finds a placed actor by its room and place
+        const RoomActor* found = placed_actor(s, 0, 0.5, 400, 499.2);
+        assert(found && found->id == "gy1" && found->puzzle.leash == 6 && found->puzzle.appears_on.value == awake);
+        assert(!placed_actor(s, 0, 0, 400, 520) && !placed_actor(s, 1, 0, 400, 500));
+        // the game's own switches: the sealed door's
+        const auto gs = game_switches(s);
+        assert(gs.size() == 1 && gs[0].number == kNeverSwitch && gs[0].owner == "doors/0" && gs[0].what.find("sealed") != std::string::npos);
+        // the fields' rules
+        auto refused = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string t = m;
+            const size_t at = t.find(from);
+            assert(at != std::string::npos);
+            t.replace(at, from.size(), to);
+            std::vector<Stage> o;
+            std::string why;
+            const bool ok = parse(parse_json(t), o, why);
+            if (ok || why.find(part) == std::string::npos) fprintf(stderr, "expected \"%s\" for %s, got %s\n", part.c_str(), to.c_str(), ok ? "success" : why.c_str());
+            return !ok && why.find(part) != std::string::npos;
+        };
+        assert(refused("\"wake_radius\": 8", "\"wake_radius\": 30", "\"wake_radius\" is 1 to 25"));
+        assert(refused("\"variant\": \"star_gyre\", ", "", "a star_gyre's"));  // a plain peahat has no leash
+        assert(refused("\"wake_radius\": 8", "\"notice_m\": 8", "\"notice_m\" is not a field of a armos"));
+        assert(refused("{\"x\": -800, \"y\": 200, \"z\": 300}, {\"x\": -200, \"y\": 0, \"z\": 300}", "{\"x\": -800}", "2 to 16 points"));
+        assert(refused("\"id\": \"am1\"", "\"id\": \"Am1\"", "actor id \"Am1\": lowercase letters, digits, - _ . (1 to 32); uppercase letters aren't allowed (\"am1\" is)"));
+        assert(refused("\"id\": \"w1\"", "\"id\": \"W2\"", "a warp id \"W2\": lowercase letters"));
+        assert(refused("\"id\": \"rime\"", "\"id\": \"Rime\"", "a stage id \"Rime\""));
+        assert(refused("\"leash_m\": 6", "\"leash\": 6", "actor gy1: unknown field \"leash\""));
+        assert(refused("\"wakes_on_switch\": \"r8-wake\"", "\"wakes_on_switch\": \"R8\"", "\"wakes_on_switch\" is a switch"));
+        // Check counts the new enemies for an enemies door, and the editor's list of switches the game sets
+        const std::string door = R"({"stages": [{"id": "g", "template": "Siren", "entrance": {"stage": "sea", "room": 44, "point": 0},
+          "rooms": [{"room": 0, "ground": "a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                     "actors": [{"id": "am", "actor": "armos", "position": {"x": 0, "y": 0, "z": 0}},
+                                {"id": "key", "actor": "chest", "item": "small_key", "appears_when_enemies_dead": true, "position": {"x": 0, "y": 0, "z": 50}}]},
+                    {"room": 1, "ground": "a.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": 0}}]},
+                    {"room": 2, "ground": "a.glb", "spawns": [{"point": 2, "position": {"x": 0, "y": 0, "z": 0}}]}],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 0}, "rooms": [0, 1], "lock": "enemies"},
+                    {"position": {"x": 0, "y": 0, "z": 0}, "rooms": [1, 2], "lock": "small_key"}]}]})";
+        const std::vector<uint8_t> none;
+        for (const auto& pr : check(parse_json(door), [&](const std::string&) { return none; }))
+            assert(pr.message.find("has none") == std::string::npos);  // the Armos is the room's enemy
+        std::vector<Stage> gst;
+        assert(parse(parse_json(door), gst, w));
+        const auto gsw = game_switches(gst[0]);
+        assert(gsw.size() == 3 && gsw[0].number == 127 && gsw[0].what.find("small-key") != std::string::npos);
+        assert(gsw[1].number == 126 && gsw[1].what.find("enemies door") != std::string::npos && gsw[2].number == 125 && gsw[2].owner == "rooms/0/actors/1");
+    }
+    // one-sided collision walls Link can reach from behind (Check's warning): a floor and walls as a GLB with its data
+    {
+        auto glb = [](const std::vector<float>& pos, const std::vector<uint32_t>& idx, const char* material = "col_stone") {
+            std::vector<uint8_t> bin;
+            auto put = [&](uint32_t v) { for (int k = 0; k < 4; ++k) bin.push_back(uint8_t(v >> (8 * k))); };
+            for (float f : pos) { uint32_t u; std::memcpy(&u, &f, 4); put(u); }
+            for (uint32_t i : idx) put(i);
+            char json[1024];
+            std::snprintf(json, sizeof json,
+                          R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"room_col"}],"meshes":[{"name":"room_col","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"materials":[{"name":"%s"}],"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3"},{"bufferView":1,"componentType":5125,"count":%zu,"type":"SCALAR"}]})",
+                          material, bin.size(), pos.size() * 4, pos.size() * 4, idx.size() * 4, pos.size() / 3, idx.size());
+            std::string j = json;
+            while (j.size() % 4) j += ' ';
+            std::vector<uint8_t> b = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+            auto put32 = [&](uint32_t v) { for (int k = 0; k < 4; ++k) b.push_back(uint8_t(v >> (8 * k))); };
+            put32(uint32_t(j.size()));
+            for (char c : std::string("JSON")) b.push_back(uint8_t(c));
+            b.insert(b.end(), j.begin(), j.end());
+            put32(uint32_t(bin.size()));
+            b.insert(b.end(), {'B', 'I', 'N', 0});
+            b.insert(b.end(), bin.begin(), bin.end());
+            const uint32_t total = uint32_t(b.size());
+            for (int k = 0; k < 4; ++k) b[8 + k] = uint8_t(total >> (8 * k));
+            return b;
+        };
+        // a floor 10 x 10 m (metres, y up), faces up
+        std::vector<float> pos = {-5, 0, -5, 5, 0, -5, 5, 0, 5, -5, 0, 5};
+        std::vector<uint32_t> floor = {0, 2, 1, 0, 3, 2};
+        // a 1 m parapet at z = 0 facing +z, one face: the floor goes on behind it
+        auto add_quad = [&](std::vector<float>& p, std::vector<uint32_t>& t, float x0, float x1, float y0, float y1, float z, bool towards_plus) {
+            const uint32_t b = uint32_t(p.size() / 3);
+            p.insert(p.end(), {x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z});
+            if (towards_plus) t.insert(t.end(), {b, b + 1, b + 2, b, b + 2, b + 3});
+            else t.insert(t.end(), {b, b + 2, b + 1, b, b + 3, b + 2});
+        };
+        GlbCollision c;
+        {
+            auto p = pos;
+            auto t = floor;
+            add_quad(p, t, -2, 2, 0, 1, 0, true);
+            assert(glb_collision(glb(p, t), c) && c.triangles.size() == 4 && c.surfaces[0] == "col_stone");
+            assert(std::fabs(c.vertices[1][0] - 500) < 1e-3);  // metres x 100
+            const auto flagged = one_sided_walls(c);
+            assert(flagged.size() == 2 && std::fabs(flagged[0][2]) < 1);
+            // in Check: a warning on the room's ground
+            const std::string one = R"({"stages": [{"id": "p", "template": "Siren", "entrance": {"stage": "sea", "room": 44, "point": 0},
+              "rooms": [{"room": 0, "ground": "a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}]}]}]})";
+            bool warned = false;
+            const auto bytes = glb(p, t);
+            for (const auto& pr : check(parse_json(one), [&](const std::string&) { return bytes; }))
+                warned |= pr.severity == "warning" && pr.message.find("one-sided") != std::string::npos && pr.message.find("Solidify") != std::string::npos;
+            assert(warned);
+            // its back face added: no warning
+            add_quad(p, t, -2, 2, 0, 1, -0.05f, false);
+            assert(glb_collision(glb(p, t), c) && one_sided_walls(c).empty());
+        }
+        {  // a closed box (a pillar) on the floor, and a stair's riser with its tread: no warning
+            auto p = pos;
+            auto t = floor;
+            add_quad(p, t, -1, 1, 0, 2, 1, true);    // the box's front (+z)
+            add_quad(p, t, -1, 1, 0, 2, -1, false);  // its back (-z)
+            const uint32_t b = uint32_t(p.size() / 3);
+            p.insert(p.end(), {1, 0, -1, 1, 0, 1, 1, 2, 1, 1, 2, -1, -1, 0, -1, -1, 0, 1, -1, 2, 1, -1, 2, -1});
+            t.insert(t.end(), {b, b + 2, b + 1, b, b + 3, b + 2, b + 4, b + 5, b + 6, b + 4, b + 6, b + 7});  // +x and -x sides
+            add_quad(p, t, 3, 4.5f, 0, 0.25f, 3, true);  // a riser facing +z at z = 3, 25 cm
+            const uint32_t q = uint32_t(p.size() / 3);
+            p.insert(p.end(), {3, 0.25f, 3, 4.5f, 0.25f, 3, 4.5f, 0.25f, 2, 3, 0.25f, 2});
+            t.insert(t.end(), {q, q + 1, q + 2, q, q + 2, q + 3});  // its tread (faces up)
+            assert(glb_collision(glb(p, t), c));
+            const auto flagged = one_sided_walls(c);
+            if (!flagged.empty()) fprintf(stderr, "unexpected one-sided wall at %g %g %g\n", flagged[0][0], flagged[0][1], flagged[0][2]);
+            assert(flagged.empty());
+        }
+        {  // a wall over water: nothing to walk on behind it (water is not a floor)
+            auto p = pos;
+            auto t = floor;
+            add_quad(p, t, -2, 2, 0, 1, 0, true);
+            assert(glb_collision(glb(p, t, "col_water"), c) && one_sided_walls(c).empty());
+        }
+        assert(!glb_collision(std::vector<uint8_t>{'g', 'l', 'T', 'F'}, c));
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

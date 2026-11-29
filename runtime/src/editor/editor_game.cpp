@@ -1090,6 +1090,7 @@ public:
         return true;
     }
     bool reset_stage_save(const std::string& mod, const std::string& group, std::string& why) override {
+        if (t_game) return ::mod_stages::reset_save(mod, group, why);  // a script's command: on the game thread already
         struct State {
             std::mutex m;
             std::condition_variable cv;
@@ -1110,6 +1111,11 @@ public:
         return state->done;
     }
     bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) override {
+        // the game thread: the working record is the game's. A script's command runs there already (it is done at once);
+        // from another thread (MCP) the job waits for the game's next step. A busy game (a door event, a load) can take
+        // longer than the wait: the switch is still set then, so the answer says so instead of failing (the slice
+        // playtests' "the game didn't answer", though the switch came on)
+        if (t_game) return ::mod_stages::set_switch(mod, no, on, why);
         struct State {
             std::mutex m;
             std::condition_variable cv;
@@ -1117,7 +1123,7 @@ public:
             std::string failure;
         };
         auto state = std::make_shared<State>();
-        post([state, mod, no, on](Cpu*) {  // the game thread: the working record is the game's
+        post([state, mod, no, on](Cpu*) {
             std::string failure;
             const bool done = ::mod_stages::set_switch(mod, no, on, failure);
             std::lock_guard l(state->m);
@@ -1125,7 +1131,10 @@ public:
             state->cv.notify_all();
         });
         std::unique_lock l(state->m);
-        if (!state->cv.wait_for(l, std::chrono::seconds(15), [&] { return state->finished; })) return why = "the game didn't answer", false;
+        if (!state->cv.wait_for(l, std::chrono::seconds(3), [&] { return state->finished; })) {
+            why = "queued: the game is busy (a scene, a load or a pause) and sets the switch at its next step; its log says \"switch N turned on by the editor\"";
+            return true;
+        }
         if (!state->done) why = state->failure;
         return state->done;
     }
@@ -1179,6 +1188,13 @@ public:
         out.position = {p.pos[0], p.pos[1], p.pos[2]};
         out.angle = p.angle;
         return out;
+    }
+    bool link_life(unsigned& life, unsigned& max) override {
+        // dSv_player_status_a_c at the save's + 0x20: max life u16, life u16, in quarter hearts (cheats.cpp kMaxLife, kLife)
+        const uint32_t save = ld32(GD(0x101F84DC));
+        if (!save) return life = max = 0, false;
+        max = ld16(save + 0x20), life = ld16(save + 0x22);
+        return max > 0 && max <= 80 && life <= max;
     }
     bool busy(std::string& why) override {
         // the fly camera holds Link in an event of its own: what needs him free waits for it to stop
