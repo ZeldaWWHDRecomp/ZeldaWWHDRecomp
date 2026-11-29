@@ -117,13 +117,17 @@ void b1_src_reg(const void* base, uint32_t dst, uint32_t reg, uint32_t words);
 // starts with it, so a replay rebuilds the entries of the packet's other blocks and inherited registers too
 void b1_src_keep(const void* from, const void* to);
 void b1_src_inherit(const void* key, const void* base);
-// gx2_core.cpp: ALU constants the executed call writes (FIRST..+N, register indices; all of them on a context load)
+// gx2_core.cpp: registers the executed call writes (FIRST..+N, register indices: every register, not only ALU constants;
+// on a context load all ALU constants and the blocks it changed). A replay applies them as they were after the call
+// (b1_reg_net.h, issue #720)
 void b1_alu_written(uint32_t first, uint32_t n);
+void b1_context(uint32_t ctx);  // (a context load: the context a replay leaves active)
 // (debug count) a captured call read a uniform block's bytes from guest memory at render time (not in its snapshot):
 // PATH 0 instance entries, 1 packet blocks, 2 pack_uniforms_into, 3 packet support, 4 J3D description support
 void b1_guest_read(int path, uint32_t addr, uint32_t size);
 #define CHEAPIB_B1_GUEST(path, addr, size) if (::cheapib::g_b1_capturing) ::cheapib::b1_guest_read(path, addr, size);
 #define CHEAPIB_B1_ALU_WRITTEN(first, n) if (::cheapib::g_b1_capturing) ::cheapib::b1_alu_written(first, n);
+#define CHEAPIB_B1_CONTEXT(ctx) if (::cheapib::g_b1_capturing) ::cheapib::b1_context(ctx);
 // backend.cpp peek_retire: true while SLOT (a logic pass's, held for its in-betweens) must stay as it is (not cleaned)
 bool b1_hold(const void* slot);
 // backend.cpp retire_submission, after SLOT's fence: true keeps it as it is (held). A held slot's release (its

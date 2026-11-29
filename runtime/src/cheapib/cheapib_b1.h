@@ -13,7 +13,8 @@
 //   snapshot (the patched model and camera blocks of this pass) into new slices of the logic slot's upload blocks (the
 //   logic pass's descriptor sets bind those buffers), and its commands are appended again: the command buffer is this
 //   frame's, the dynamic uniform offsets moved to the new slices; descriptor-set definitions (tokens of the logic
-//   slot, still defined) and timestamp queries are left out. The pass state is set to the logic pass's after it.
+//   slot, still defined) and timestamp queries are left out. The pass state is set to the logic pass's after it, and
+//   gx2's registers to the values the call left (every register it wrote: b1_reg_net.h, #720).
 // - anything else executes as today (counted): a segment that submitted, bound a pipeline future, or changed slot.
 // Game thread: cheapib::drop_call tags every top-level call (kind of pass, logic step, index in the painter window);
 // the render thread takes the tags in the same order.
@@ -21,6 +22,7 @@
 #pragma once
 #include "cheapib.h"
 #include "render_replay.h"
+#include "b1_reg_net.h"
 #include "../interp.h"
 #include "../runtime.h"
 #if defined(WWHD_HAS_VULKAN) && defined(WWHD_NATIVE_DRAW)
@@ -147,7 +149,9 @@ struct Seg {
     std::vector<uint32_t> vsrc;  // (offset in the slice, guest address, size) per segment
     std::vector<uint32_t> ssrc;  // (offset in the slice, block address, offset in the block) per host-packed entry
     std::vector<uint32_t> rsrc;  // (offset in the slice, register, words) per inherited register entry (host-packed)
-    std::vector<uint32_t> aluNet;  // the ALU constants the call wrote, as they were after it: runs (register, count, values)
+    std::vector<uint32_t> regNet;  // the registers the call wrote, as they were after it: runs (register, count, values)
+    bool ctxLoaded = false;  // the call loaded a context: ctx (its last) is left active by a replay
+    uint32_t ctx = 0;
     PassState end{};
     uint64_t draws = 0, passes = 0;
     const char* bad = nullptr;  // why it cannot be replayed
@@ -210,6 +214,9 @@ struct Armed {
 };
 std::array<Armed, 4> g_armed;
 std::bitset<kB1AluWords> g_aluWritten;
+WrittenRegs g_regsWritten;  // every register the captured call wrote (b1_reg_net.h), ALU constants included
+bool g_ctxLoaded = false;  // the captured call loaded a context (g_ctx, its last)
+uint32_t g_ctx = 0;
 struct Kept {
     std::vector<uint32_t> src, rsrc;
 };
@@ -347,11 +354,12 @@ void fill_sources(const Seg& s, const Rec& r, const gx2::submitted::Snapshot* sn
     g_st.srecs++;
     g_st.sentries += r.n;
 }
-// a replayed call's own ALU-constant writes (as they were after its logic execution), applied as executing it would
-void apply_alu_net(const Seg& s) {
-    for (size_t i = 0; i + 2 <= s.aluNet.size();) {
-        const uint32_t first = s.aluNet[i], n = s.aluNet[i + 1];
-        gx2::apply_alu_regs(first, s.aluNet.data() + i + 2, n);
+// a replayed call's own register writes (as they were after its logic execution), applied as executing it would
+void apply_reg_net(const Seg& s) {
+    if (s.ctxLoaded) gx2::activate_context(s.ctx);
+    for (size_t i = 0; i + 2 <= s.regNet.size();) {
+        const uint32_t first = s.regNet[i], n = s.regNet[i + 1];
+        gx2::apply_alu_regs(first, s.regNet.data() + i + 2, n);
         i += 2 + n;
         g_st.aluWords += n;
     }
@@ -385,7 +393,7 @@ void report() {
     if (g_st.srecs || g_st.sdropped || g_st.aluWords)
         LOG("[cheapib] b1 per 1200 frames: host-packed slices rebuilt %llu (%.1f entries each: from this pass's blocks %llu, "
             "the logic pass's bytes %llu); entries not noted (changed after the copy) %llu; inherited register entries %llu "
-            "(not noted %llu); ALU constant words applied after replayed calls %llu", (unsigned long long)g_st.srecs,
+            "(not noted %llu); register words applied after replayed calls %llu", (unsigned long long)g_st.srecs,
             g_st.srecs ? double(g_st.sentries) / double(g_st.srecs) : 0.0, (unsigned long long)g_st.srefreshed,
             (unsigned long long)g_st.skept, (unsigned long long)g_st.sdropped, (unsigned long long)g_st.rentries,
             (unsigned long long)g_st.rdropped, (unsigned long long)g_st.aluWords);
@@ -460,7 +468,7 @@ void emplace_seg() {
     take(n.vsrc, o.vsrc);
     take(n.ssrc, o.ssrc);
     take(n.rsrc, o.rsrc);
-    take(n.aluNet, o.aluNet);
+    take(n.regNet, o.regNet);
     take(n.written, o.written);
     take(n.allocs, o.allocs);
     take(n.abytes, o.abytes);
@@ -470,7 +478,7 @@ void emplace_seg() {
     g_segPool.pop_back();
     if (fast_verify())
         fv(n.imgs.empty() && n.cmds.empty() && n.recs.empty() && n.irecs.empty() && n.isrc.empty() && n.vrecs.empty() &&
-               n.vsrc.empty() && n.ssrc.empty() && n.rsrc.empty() && n.aluNet.empty() && n.written.empty() &&
+               n.vsrc.empty() && n.ssrc.empty() && n.rsrc.empty() && n.regNet.empty() && n.written.empty() &&
                n.allocs.empty() && n.abytes.empty() && n.gnotes.empty() && n.gsrc.empty() && n.subs.empty() &&
                n.ncmds == 0 && !n.bad && n.startInst == -1 && !n.moved && !n.renderPass,
            "recycled segment");
@@ -508,21 +516,16 @@ void capture_begin(uint32_t list, uint32_t size) {
     g_into = &s;
     g_vpend.clear();
     g_aluWritten.reset();
+    g_regsWritten.reset();
+    g_ctxLoaded = false;
     g_b1_capturing = true;
 }
-// the ALU constants the call wrote, with their values after it (gx2's register file at the call's end)
-void keep_alu_net(Seg& s) {
-    s.aluNet.clear();
-    const uint32_t* regs = gx2::regs();
-    for (uint32_t i = 0; i < kB1AluWords;) {
-        if (!g_aluWritten[i]) { i++; continue; }
-        uint32_t j = i;
-        while (j < kB1AluWords && g_aluWritten[j]) j++;
-        s.aluNet.push_back(kB1Alu0 + i);
-        s.aluNet.push_back(j - i);
-        s.aluNet.insert(s.aluNet.end(), regs + kB1Alu0 + i, regs + kB1Alu0 + j);
-        i = j;
-    }
+// the registers the call wrote, with their values after it (gx2's register file at the call's end)
+void keep_reg_net(Seg& s) {
+    s.ctxLoaded = g_ctxLoaded;
+    s.ctx = g_ctx;
+    s.regNet.clear();
+    g_regsWritten.append_runs(gx2::regs(), s.regNet);
 }
 void capture_end() {
     if (g_cap.cur < 0) return;
@@ -531,7 +534,7 @@ void capture_end() {
     g_b1_capturing = false;
     g_into = nullptr;
     Seg& s = g_cap.segs[g_cap.cur];
-    keep_alu_net(s);
+    keep_reg_net(s);
     if (check_on()) keep_alloc_bytes(s);
     s.end = pass_state();
     for (Img& m : s.imgs) {
@@ -684,6 +687,8 @@ void check_begin(const Seg& c) {
     ::native_draw::flush_batch();
     g_into = &k;
     g_aluWritten.reset();
+    g_regsWritten.reset();
+    g_ctxLoaded = false;
     g_b1_capturing = true;
 }
 void check_end() {
@@ -1124,7 +1129,7 @@ bool replay(uint32_t list, uint32_t size) {
     }
     }
 replayed:
-    apply_alu_net(s);  // (after the slices read the registers the call inherited)
+    apply_reg_net(s);  // (after the slices read the registers the call inherited)
     set_pass_state(s.end);
     for (Surface* w : s.written) mark_draw_target_written(w);  // (writeSeq; linear targets written back at draw done)
     for (const Img& m : s.imgs) {
@@ -1442,10 +1447,21 @@ void b1_alu_written(uint32_t first, uint32_t n) {
 #ifdef CHEAPIB_B1_RENDER
     using namespace b1;
     if (!g_into) return;
+    g_regsWritten.mark(first, n);
     const uint32_t lo = std::max(first, kB1Alu0), hi = std::min(first + n, kB1Alu0 + kB1AluWords);
     for (uint32_t r = lo; r < hi; r++) g_aluWritten.set(r - kB1Alu0);
 #else
     (void)first; (void)n;
+#endif
+}
+void b1_context(uint32_t ctx) {
+#ifdef CHEAPIB_B1_RENDER
+    using namespace b1;
+    if (!g_into) return;
+    g_ctxLoaded = true;
+    g_ctx = ctx;
+#else
+    (void)ctx;
 #endif
 }
 void b1_note_instances(uint64_t buffer, uint64_t offset, uint64_t sliceSize, const uint32_t* sources, size_t entries) {

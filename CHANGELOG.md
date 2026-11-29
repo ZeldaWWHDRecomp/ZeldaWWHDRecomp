@@ -141,6 +141,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Decomp version: the GamePad window no longer blinks black with "Faster rendering"** (#720, thanks
+  @radialmonster). With **Faster rendering (replays unchanged draws)** on, the GamePad picture went black for a 30 Hz
+  frame's in-between pictures every second or two (more often at high frame rates). It happened when the GPU work was
+  submitted in the middle of the GamePad's draw list. The in-between pictures then drew that list again in full after
+  replaying the TV's lists, but the replays had only restored the shader constants those lists set, not the rest of
+  the GPU state, so the GamePad list drew with the wrong state and nothing showed. A replayed list now leaves all the
+  GPU state it set. On a Mac (240 fps setting, Outset, 10,000 frames): 29 black flashes before, none in two runs after,
+  and replays cost no extra time.
 - **Decomp version: a big stutter every few seconds** (reported on Discord, Windows 11). Every 300 frames (every 5 s at
   60 fps, 2.5 s at 120 fps, 10 s at 30 fps) the decomp version's native-draw path wrote a block of about 20 long
   statistics lines (`[native-draw] ... last 300 frames`, `[j3d-desc]`, `[native-pass]`, `[j3d-d1]`,

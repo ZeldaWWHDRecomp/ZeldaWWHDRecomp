@@ -101,8 +101,10 @@ void set_regs(uint32_t first, const uint32_t* values, uint32_t count);
 
 // the live register file used for execution
 uint32_t* regs();
-// (decomp fast mode, cheapib b1: a replayed call's net ALU-constant writes, applied as its execution would)
+// (decomp fast mode, cheapib b1: a replayed call's net register writes, applied as its execution would; the context
+// it left active, without loading it: its loads' effects are among those writes)
 void apply_alu_regs(uint32_t first, const uint32_t* values, uint32_t count);
+void activate_context(uint32_t ctx);
 
 // execute a sequence of encoded commands
 void execute(const uint32_t* words, uint32_t count);
