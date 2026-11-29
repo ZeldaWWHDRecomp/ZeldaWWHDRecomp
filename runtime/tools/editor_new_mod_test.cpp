@@ -378,6 +378,9 @@ void stage_commands(const fs::path& root) {
     CHECK(ok(r) && r.get("result").get("added").get("wake_radius").number == 8 && r.get("result").get("added").get("actor").string() == "armos");
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "peahat", "variant": "star_gyre", "id": "gy1", "leash_m": 6})"));
     CHECK(ok(r) && r.get("result").get("added").get("leash_m").number == 6);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "wizzrobe", "variant": "astromancer", "id": "wz1",
+                                         "path_points": [{"x": 0, "y": 0, "z": 0}, {"x": 300, "y": 0, "z": 0}]})"));
+    CHECK(ok(r) && r.get("result").get("added").get("path").array.size() == 2);  // the manifest's "path"
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "peahat", "id": "ph1", "leash_m": 6})"));
     CHECK(!ok(r) && error_of(r).find("star_gyre") != std::string::npos);
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "chuchu", "variant": "frost", "id": "c9"})"));

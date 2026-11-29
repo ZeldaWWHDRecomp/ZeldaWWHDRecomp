@@ -220,9 +220,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["id"] = item_id;
                 a["actor"] = what == "enemy" ? (p.get("actor").type == Value::String ? p.get("actor").text : std::string("bokoblin")) : what;
                 if (p.get("variant").type == Value::String) a["variant"] = p.get("variant").text;
-                if (what == "enemy")  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
-                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch", "path"})
+                if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
+                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch"})
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                    if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
+                }
                 if (what == "chest") {
                     a["item"] = p.get("item").type == Value::String ? p.get("item").text : std::string("small_key");
                     for (const char* k : {"appears_on_switch", "locked_until_switch", "appears_when_enemies_dead"})

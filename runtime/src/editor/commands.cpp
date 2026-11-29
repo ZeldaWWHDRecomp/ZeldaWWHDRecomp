@@ -128,7 +128,7 @@ const std::vector<CommandInfo> kCommands = {
       {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
       {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut, armos, peahat or wizzrobe"}, {"variant", "string", "an enemy's (rime, star_gyre and astromancer: for a guest mod)"},
       {"wake_radius", "number", "an armos's, metres"}, {"wakes_on_switch", "any", "an armos sleeps until this switch"}, {"notice_m", "number", "a peahat's, metres across"},
-      {"notice_height_m", "number", "a peahat's, metres up or down"}, {"leash_m", "number", "a star_gyre's (its guest mod)"}, {"path", "array", "a wizzrobe's points {x, y, z}"}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
+      {"notice_height_m", "number", "a peahat's, metres up or down"}, {"leash_m", "number", "a star_gyre's (its guest mod)"}, {"path_points", "array", "a wizzrobe's path: points {x, y, z} (the manifest's \"path\")"}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
       {"style", "string", "an entry's: walk (default), updraft (the wind lifts Link first) or hole (Link falls in; the spawn is a fall spawn)"}, {"height", "number", "an updraft's lift in units (200..5000, default 1500)"}, {"after", "string", "a warp's: the chest (its id) that must be open first"}, {"angle", "number", ""}, {"mod", "string", ""}},
      true},
     {"notebook_page", "Opens (or closes) the Story Notebook's page over the game, as the player opens it from the Delivery Bag: the quests, their steps and where; take a screenshot to see it.",
