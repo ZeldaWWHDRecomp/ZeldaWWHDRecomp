@@ -117,9 +117,10 @@ void notice(const std::string& text);
 // `timeout_ms` passed; nothing happens outside gameplay or while the game cannot save (cutscene), and
 // the previous last session then stays. True once written.
 bool save_last_session(int timeout_ms);
-// At start: "intro" (default), "last" (the last session) or "slot1".."slot5". The state is loaded as
-// soon as a Quest Log is being played (a portable state needs one; the player picks it on the title
-// screen). Kept in the states folder.
+// At start: "intro" (default), "last" (the last session) or "slot1".."slot5". A portable state is
+// loaded on the title screen (straight into the saved place, in the state's own Quest Log; so is one
+// loaded there by hotkey or menu; off with WWHD_DIRECT_START=0); a full state once a Quest Log is
+// being played. Kept in the states folder.
 std::string at_start();
 void set_at_start(const std::string& choice);
 // Auto save every 2, 5 or 10 minutes (0: off, the default) into Auto save 1..3 (slots 111..113),

@@ -155,6 +155,14 @@ what is on `devel` and not released yet (also in the
   frame are waited for, and while the setting is on the renderer keeps a slot for the step's frame and 5 in rotation
   (6 in all by default; `WWHD_VK_SUBMISSION_POOL` counts the slots in rotation). With the setting off nothing
   changes.
+- **A portable state loads straight from the title screen** (#722). With Settings › Saves › **At start** set to a
+  slot or *Continue last session* (or `WWHD_AT_START`), or with a portable state loaded on the title screen by its
+  hotkey or the menu, the state used to wait until a Quest Log was continued, which on a new install meant the file
+  select, name entry and intro first. It is now loaded on the title screen as soon as the title has faded in: the
+  game goes straight into the saved place, in the Quest Log the state was made in (saving in game writes to that
+  log). Loading a state while a Quest Log is being played is unchanged: it goes into that Quest Log, with the notice
+  when the state is from another one. A full state (`slotN.bin`) still waits for a Quest Log. `WWHD_DIRECT_START=0`
+  keeps the old way.
 - **Sharper text at higher resolutions** (#621). The game's letters come from small font pictures made for the Wii U's
   1280x720; at a higher internal resolution they were only scaled up, so dialogue, the HUD's counters and button words
   and the menus looked soft. Their edges are now drawn as crisp at 2x-4x as at 1x, with the same colours, outlines and
