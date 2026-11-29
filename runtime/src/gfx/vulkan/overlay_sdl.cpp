@@ -257,6 +257,7 @@ void graphics_changed() {
     put("fpsGenerated", {"WWHD_FRAMEGEN"}, framegen::chosen() ? "1" : "0");  // 60 fps (generated, framegen.h)
     put("fps60Paced", {"WWHD_INTERP_PACED"}, interp::paced_interpolation_at(60) ? "1" : "0");
     put("fpsHighPaced", {"WWHD_INTERP_PACED"}, interp::paced_interpolation_at(120) ? "1" : "0");
+    put("displayVrr", {"WWHD_DISPLAY_VRR"}, interp::vrr_chosen() ? "1" : "0");  // 90 fps: FreeSync / G-Sync display
 #if WWHD_DECOMP
     put("t60Steps", {"WWHD_T60_STEPS"}, std::to_string(t60::requested_n()));  // true logic: steps per 30 Hz frame
 #endif
@@ -331,6 +332,7 @@ void load_saved_options() {
     if (saved("fpsGenerated", {"WWHD_FRAMEGEN"})) framegen::set_chosen(num("fpsGenerated") != 0);  // (after fps60: it clears it)
     if (saved("fps60Paced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(60, num("fps60Paced") != 0);
     if (saved("fpsHighPaced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(120, num("fpsHighPaced") != 0);
+    if (saved("displayVrr", {"WWHD_DISPLAY_VRR"})) interp::set_vrr_chosen(num("displayVrr") != 0);
 #if WWHD_DECOMP
     if (saved("t60Steps", {"WWHD_T60_STEPS"})) t60::load_saved_n((int)num("t60Steps"));  // (WWHD_T60_STEPS wins)
 #endif

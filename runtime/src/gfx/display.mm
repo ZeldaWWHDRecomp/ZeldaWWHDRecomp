@@ -369,10 +369,25 @@ static bool screen_visible(NSWindow* win) { return (win.occlusionState & NSWindo
 // The TV window's screen refresh rate for frame interpolation (interp::output_fps caps 120/240 fps to
 // it): NSScreen.maximumFramesPerSecond, 120 on ProMotion displays (whose CAMetalLayers present at up
 // to 120 Hz), 60 on most external ones. Main thread; again whenever the window changes screens.
+// Variable refresh (90 fps, interp::display_vrr) is not taken from the screen's refresh-interval range: on a ProMotion
+// MacBook Pro (M3 Max, macOS 26; 8.33-41.67 ms) every TV frame was shown on the 120 Hz grid (MTLDrawable presentedTime
+// always a multiple of 8.33 ms, windowed and in full screen, with plain, afterMinimumDuration and atTime presents), so
+// 90 fps there would be 1, 1 and 2 refreshes. The range is logged; a player with an external display that does
+// refresh when a frame comes says so in the settings (interp::set_vrr_chosen), as on Windows and Linux.
 static void report_refresh_rate(NSWindow* win) {
     NSScreen* sc = win.screen ?: NSScreen.mainScreen;
     int hz = 0;
-    if (@available(macOS 12.0, *)) hz = sc ? (int)sc.maximumFramesPerSecond : 0;
+    if (@available(macOS 12.0, *)) {
+        hz = sc ? (int)sc.maximumFramesPerSecond : 0;
+        const double lo = sc ? sc.minimumRefreshInterval : 0, hi = sc ? sc.maximumRefreshInterval : 0;
+        static double loggedLo = -1, loggedHi = -1;
+        if (sc && (lo != loggedLo || hi != loggedHi)) {
+            loggedLo = lo, loggedHi = hi;
+            LOG("[display] TV screen %s: up to %d Hz, refresh interval %.2f-%.2f ms (%s)", sc.localizedName.UTF8String, hz,
+                lo * 1e3, hi * 1e3, lo > 0 && hi > lo * 1.2 ? "adaptive (ProMotion / Adaptive-Sync), frames still on its refresh grid"
+                                                          : "fixed refresh");
+        }
+    }
     interp::set_display_hz(hz);
 }
 
@@ -1030,6 +1045,58 @@ static id<MTLTexture> offscreen(NSUInteger w, NSUInteger h, bool srgb) {
     return [R.device newTextureWithDescriptor:d];
 }
 
+// Even frame delivery on Metal (interp::frame_interval_ns, render::set_present_interval; 90 fps on every platform,
+// other rates with WWHD_INTERP_EVEN_PACING=1): the game flips 90 fps frames on the 120 fps virtual vsync (8.3, 8.3
+// and 16.7 ms apart); the TV drawable is presented at least the frame interval after the previous one
+// (presentDrawable:afterMinimumDuration:), so a variable-refresh screen (one the player says has it) shows them 11.1 ms
+// apart. On a fixed screen
+// faster than the frames (180 Hz) half a refresh less, so the present lands on the refresh at the interval; on one
+// at the frame rate (90 Hz) or slower its vsync paces them already. Render thread.
+static std::atomic<uint32_t> g_tv_present_interval{0};
+void set_present_interval(uint32_t ns, bool) { g_tv_present_interval.store(ns, std::memory_order_relaxed); }
+static double tv_minimum_duration() {
+    const uint32_t ns = g_tv_present_interval.load(std::memory_order_relaxed);
+    if (!ns || present_observer::enabled()) return 0;
+    const double interval = ns / 1e9;
+    if (interp::display_vrr()) return interval;
+    const int hz = interp::display_hz();
+    if (hz <= 0 || 1.0 / hz > interval * 0.9) return 0;
+    return interval - 0.5 / hz;
+}
+// WWHD_INTERP_PASS_STATS=1 / WWHD_LOG_FLIP_PACING=1: every 5 s the TV frames' intervals on screen (MTLDrawable
+// presentedTime): mean, spread and a histogram, for checking 90 fps on a ProMotion screen (11.1 ms each)
+static void note_tv_present(id<CAMetalDrawable> drawable, double minimum) {
+    static const bool on = getenv("WWHD_INTERP_PASS_STATS") || getenv("WWHD_LOG_FLIP_PACING");
+    if (!on) return;
+    [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+        static std::mutex mu;
+        static double last = 0, start = 0, sum = 0, sum2 = 0, lo = 1e9, hi = 0;
+        static unsigned n = 0, missed = 0, buckets[6] = {};  // <7, <10, <12.5, <15, <20, >=20 ms
+        const double t = d.presentedTime;
+        std::lock_guard<std::mutex> lk(mu);
+        if (t <= 0) {
+            missed++;
+            return;
+        }
+        if (last > 0 && t > last) {
+            const double ms = (t - last) * 1e3;
+            sum += ms, sum2 += ms * ms, lo = std::min(lo, ms), hi = std::max(hi, ms), n++;
+            buckets[ms < 7 ? 0 : ms < 10 ? 1 : ms < 12.5 ? 2 : ms < 15 ? 3 : ms < 20 ? 4 : 5]++;
+        }
+        last = t;
+        if (start <= 0) start = t;
+        if (t - start >= 5 && n) {
+            const double mean = sum / n, sd = std::sqrt(std::max(0.0, sum2 / n - mean * mean));
+            LOG("[display] TV presents on screen: %.1f/s, interval mean %.2f ms, sd %.2f, %.2f-%.2f ms; <7 %u, 7-10 %u, "
+                "10-12.5 %u, 12.5-15 %u, 15-20 %u, >=20 %u; not shown %u (minimum duration %.2f ms, %d Hz%s)",
+                n / (t - start), mean, sd, lo, hi, buckets[0], buckets[1], buckets[2], buckets[3], buckets[4], buckets[5], missed,
+                minimum * 1e3, interp::display_hz(), interp::display_vrr() ? ", VRR" : "");
+            start = t, sum = sum2 = 0, lo = 1e9, hi = 0, n = missed = 0;
+            for (unsigned& b : buckets) b = 0;
+        }
+    }];
+}
+
 static void present_to_layer(Screen& scr, void (^draw)(id<MTLTexture>)) {
     if (!scr.layer || !scr.tex) return;
     MTLPixelFormat want = scr.srgb ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
@@ -1044,7 +1111,18 @@ static void present_to_layer(Screen& scr, void (^draw)(id<MTLTexture>)) {
     id<CAMetalDrawable> drawable = scr.visible ? [scr.layer nextDrawable] : nil;
     if (!drawable) return;
     draw(drawable.texture);
-    [command_buffer() presentDrawable:drawable];
+    const double minimum = &scr == &R.tv && sync ? tv_minimum_duration() : 0;
+    if (&scr == &R.tv) note_tv_present(drawable, minimum);
+    // debug WWHD_METAL_EVEN_PRESENT=0 (plain presents), 1 (afterMinimumDuration, the default), 2 (atTime: the previous
+    // present + the interval)
+    static const int how = [] { const char* e = getenv("WWHD_METAL_EVEN_PRESENT"); return e && *e ? atoi(e) : 1; }();
+    static double lastAt = 0;
+    if (minimum > 0 && how == 2) {
+        const double now = CACurrentMediaTime(), at = std::max(now, lastAt + minimum);
+        lastAt = at;
+        [command_buffer() presentDrawable:drawable atTime:at];
+    } else if (minimum > 0 && how == 1) [command_buffer() presentDrawable:drawable afterMinimumDuration:minimum];
+    else [command_buffer() presentDrawable:drawable];
 }
 
 // Screenshot (screenshot.h): the picture at its own size, drawn as compose_tv draws it (FXAA, sRGB

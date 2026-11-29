@@ -18,7 +18,7 @@ void record_executed_step(); // game thread; includes built-in turbo passes
 uint64_t executed_steps();    // actual actor logic passes
 int mode();                 // 0 off (30 fps), 1 frame interpolation (at fps()); set_mode(2), the retired True 60, = 60 fps interpolation
 void set_mode(int m);
-int fps();                  // frame interpolation's chosen frame rate: 40, 60, 120 or 240
+int fps();                  // frame interpolation's chosen frame rate: 40, 60, 90, 120 or 240
 void set_fps(int f);
 void toggle_fps(int f);     // frame interpolation at f on, or off if it is on at f (menus, the 6 key)
 #if WWHD_DECOMP
@@ -27,12 +27,12 @@ void toggle_fps(int f);     // frame interpolation at f on, or off if it is on a
 // frame on. toggle_fps also returns to N 1 (true logic chosen: frame interpolation alone at f, not off)
 void set_true_logic(int n);
 #endif
-const char* mode_name();    // "30 fps", "40 fps", "60 fps", "120 fps", "240 fps"; "240 fps (120 shown)" when capped
+const char* mode_name();    // "30 fps", "40 fps", "60 fps", "90 fps", "120 fps", "240 fps"; "240 fps (120 shown)", "90 fps (60 shown)" when capped
 int output_fps();           // the rate frame interpolation draws: fps() capped to the display
-int frames_per_step();      // frames drawn per 30 Hz logic step: 1, 2, 4 or 8 (40 fps: at most 2; 4 per 3 steps)
+int frames_per_step();      // frames drawn per 30 Hz logic step: 1, 2, 3 (90 fps), 4 or 8 (40 fps: at most 2; 4 per 3 steps)
 
 // "Keep game speed": in-between frames that do not fit are skipped instead of slowing the game down;
-// one setting for 40/60 fps and one for 120/240 fps
+// one setting for 40/60 fps and one for 90/120/240 fps
 bool paced_interpolation();  // at the current rate
 bool paced_step_schedule();  // paced and frame interpolation on: the step schedule (gx2 step slots) is in use
 void set_paced_interpolation(bool on);
@@ -44,6 +44,16 @@ float paced_drawn_share();  // share of in-between frames drawn lately (paced an
 // the display (hosts and renderers): refresh rate of the TV window's screen (0: unknown), and
 // whether presenting waits for its vsync (Metal, Vulkan FIFO)
 void set_display_hz(int hz);
+// the display refreshes when a frame comes (VRR: Android adaptive refresh, FreeSync / G-Sync / Adaptive-Sync): 90 fps
+// is shown evenly on it at 90 Hz or more (else only on a 90 / 180 / 270 Hz display; pacing::cap_fps). Hosts report
+// what they detect (set_display_vrr: Android); what Vulkan and macOS cannot see, the player chooses
+// (set_vrr_chosen, saved as displayVrr). WWHD_DISPLAY_VRR=0/1 wins over both.
+void set_display_vrr(bool on);
+bool display_vrr();
+bool display_vrr_detected();
+bool display_vrr_overridden();
+bool vrr_chosen();
+void set_vrr_chosen(bool on);
 int display_hz();           // (WWHD_DISPLAY_HZ overrides the detected rate)
 bool display_hz_overridden(); // WWHD_DISPLAY_HZ is set
 // the lowest and highest refresh rate the host reported since start or reset_display_hz_seen() (the

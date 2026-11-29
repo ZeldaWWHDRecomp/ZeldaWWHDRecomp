@@ -1004,16 +1004,18 @@ void tab_graphics() {
     // 60 fps (generated, framegen.h): Vulkan only; one choice with the others (picking another clears it)
     const bool genShown = framegen::available(), gen = genShown && m == 0 && framegen::chosen(), genFixed = framegen::env_override();
     if (radio("30 fps (original)", m == 0 && !gen && tn <= 1)) post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(false); });
-    for (int r : {40, 60, 120, 240}) {
+    for (int r : {40, 60, 90, 120, 240}) {
         ImGui::SameLine();
         char label[16];
         snprintf(label, sizeof label, "%d fps", r);
         if (radio(label, m == 1 && f == r && tn <= 1))
             post_changed([r] { logic30(); framegen::set_chosen(false); interp::set_fps(r); interp::set_mode(1); });
     }
-    help("40, 60, 120 and 240 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
-         "frames in between are drawn blended (1 in-between frame per step at 60 fps, 3 at 120 fps,\n"
+    help("40, 60, 90, 120 and 240 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
+         "frames in between are drawn blended (1 in-between frame per step at 60 fps, 2 at 90 fps, 3 at 120 fps,\n"
          "7 at 240 fps). The display shows at most its refresh rate: higher choices draw that many.\n"
+         "90 fps needs a 90 or 180 Hz display, or one with variable refresh (Adaptive-Sync,\n"
+         "FreeSync, G-Sync; phones with an adaptive refresh rate) at 90 Hz or more; elsewhere 60 fps are drawn.\n"
          "40 fps draws 4 frames for every 3 steps (1 in-between frame per 3 steps), for 40, 80 and\n"
          "120 Hz screens (a Steam Deck set to 40 Hz or 80 Hz, phones with a 120 Hz panel).");
     if (genShown) {
@@ -1039,7 +1041,14 @@ void tab_graphics() {
     // the display's refresh rate, and what the chosen rate draws on it (interp::output_fps)
     if (const int hz = interp::display_hz(); hz > 0) {
         const int out = interp::output_fps();
-        if (m == 1 && f == 40 && !interp::pacing::even_on_display(40, hz))
+        if (m == 1 && f == 90 && out < f)
+            note("Your display: %d Hz%s. 90 fps needs a 90 or 180 Hz display or variable refresh (VRR) at\n"
+                 "90 Hz or more: here 90 fps would be shown unevenly, so an even 60 fps is drawn.", hz,
+                 interp::display_vrr() ? " (VRR, below 90 Hz)" : "");
+        else if (m == 1 && f == 90 && interp::display_vrr())
+            note("Your display: %d Hz with variable refresh (VRR%s): 90 fps are shown evenly.", hz,
+                 interp::display_vrr_overridden() ? ", WWHD_DISPLAY_VRR" : interp::display_vrr_detected() ? ", detected" : ", as you chose");
+        else if (m == 1 && f == 40 && !interp::pacing::even_on_display(40, hz))
             note("Your display: %d Hz. 40 fps needs a 40, 80 or 120 Hz screen: here each frame stays on\n"
                  "screen for 1 or 2 refreshes in turn (uneven motion). Choose 30 or 60 fps, or set the\n"
                  "screen to 40, 80 or 120 Hz.", hz);
@@ -1052,6 +1061,22 @@ void tab_graphics() {
     } else if (m == 1 && f > 60) {
         note("Display refresh rate unknown: %d fps are drawn; frames beyond the display's rate are not shown.", f);
     }
+    // 90 fps: FreeSync / G-Sync (Vulkan cannot see them) as the player says (saved: displayVrr); hosts that detect
+    // variable refresh (Android's adaptive refresh rate) need no choice
+#ifndef __ANDROID__  // (Android detects an adaptive refresh rate itself)
+    if (m == 1 && f == 90 && !interp::display_vrr_detected()) {
+        bool vrr;
+        if (check("My display has variable refresh (FreeSync / G-Sync / Adaptive-Sync)", interp::vrr_chosen(), &vrr,
+                  !interp::display_vrr_overridden()))
+            post_changed([vrr] { interp::set_vrr_chosen(vrr); });
+        help("Turn on only if variable refresh is on for this display (in its menu and the graphics driver)\n"
+             "and the game runs in full screen: the display then refreshes when a frame comes, and 90 fps\n"
+             "are shown evenly at any refresh rate of 90 Hz or more. Without it 90 fps would be shown for\n"
+             "1 and 2 refreshes in turn (uneven), so an even 60 fps is drawn instead. A Mac's ProMotion screen\n"
+             "does not count: it shows the frames on its 120 Hz grid.");
+        if (interp::display_vrr_overridden()) note("Set by WWHD_DISPLAY_VRR for this start.");
+    }
+#endif
     if (m == 1) {
         bool paced;
         if (check("Keep game speed (recommended)", interp::paced_interpolation(), &paced, !getenv("WWHD_INTERP_PACED")))
@@ -1061,7 +1086,7 @@ void tab_graphics() {
              "Off: every logic step waits for all of its frames, so if the frame target is not reached\n"
              "(e.g. 120/240 fps at a high internal resolution) the whole game runs in slow motion.\n"
              "Saved separately for 40/60 fps (off by default; on by default on Android and Windows on ARM)\n"
-             "and 120/240 fps (on by default).");
+             "and 90/120/240 fps (on by default).");
         if (!interp::paced_interpolation())
             note("Off: if this computer cannot reach %d fps, the whole game slows down (the performance\n"
                  "overlay then shows fewer than 30 logic steps/s). Turn it on to keep the game's speed.", interp::fps());

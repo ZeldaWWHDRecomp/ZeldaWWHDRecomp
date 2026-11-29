@@ -122,12 +122,13 @@ static void load_prefs() {
     if (saved(@"fxaa", {"WWHD_FXAA"})) render::set_fxaa([pref(@"fxaa") boolValue]);
     // frame rate: fps60 is the mode (0 30 fps, 1 frame interpolation; a saved 2, the retired True 60,
     // loads as 60 fps interpolation; the key predates
-    // 120/240 fps), interpFps the interpolation's rate; "keep game speed" for 60 and for 120/240 fps
+    // 120/240 fps), interpFps the interpolation's rate (40, 60, 90, 120, 240); "keep game speed" for 60 and for 90/120/240 fps
     if (saved(@"interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps([pref(@"interpFps") intValue]);
     if (saved(@"fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) interp::set_mode([pref(@"fps60") intValue]);
     if (saved(@"fpsGenerated", {"WWHD_FRAMEGEN"})) framegen::set_chosen([pref(@"fpsGenerated") boolValue]);  // 60 fps (generated)
     if (saved(@"fps60Paced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(60, [pref(@"fps60Paced") boolValue]);
     if (saved(@"fpsHighPaced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(120, [pref(@"fpsHighPaced") boolValue]);
+    if (saved(@"displayVrr", {"WWHD_DISPLAY_VRR"})) interp::set_vrr_chosen([pref(@"displayVrr") boolValue]);  // 90 fps (overlay)
 #if WWHD_DECOMP
     // true logic (decomp build): the steps per 30 Hz frame, 1 / 2 / 4 (WWHD_T60_STEPS wins and is not saved)
     if (saved(@"t60Steps", {"WWHD_T60_STEPS"})) t60::load_saved_n([pref(@"t60Steps") intValue]);
@@ -158,6 +159,7 @@ static void save_prefs() {
         set_pref(@"fps60Paced", @(interp::paced_interpolation_at(60)));
         set_pref(@"fpsHighPaced", @(interp::paced_interpolation_at(120)));
     }
+    if (!env_set({"WWHD_DISPLAY_VRR"})) set_pref(@"displayVrr", @(interp::vrr_chosen()));
 #if WWHD_DECOMP
     if (!env_set({"WWHD_T60_STEPS"})) set_pref(@"t60Steps", @(t60::requested_n()));
 #endif
@@ -561,6 +563,7 @@ void install_menu(NSWindow* tv) {
         @"The game's text and button words keep crisp edges above 1x resolution instead of being scaled up soft";
     add(g, @"40 fps: frame interpolation (for 40, 80 and 120 Hz screens)", @selector(toggleInterpFps:), @"", 40);
     add(g, @"60 fps: frame interpolation (6)", @selector(toggleInterpFps:), @"6", 60);
+    add(g, @"90 fps: frame interpolation (90 or 180 Hz and variable-refresh screens)", @selector(toggleInterpFps:), @"", 90);
     add(g, @"120 fps: frame interpolation", @selector(toggleInterpFps:), @"", 120);
     add(g, @"240 fps: frame interpolation", @selector(toggleInterpFps:), @"", 240);
 #if WWHD_DECOMP

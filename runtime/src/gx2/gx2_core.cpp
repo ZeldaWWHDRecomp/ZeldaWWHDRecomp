@@ -1439,7 +1439,7 @@ static int64_t vsync_clock_now() {  // ns since the epoch on the vsync's clock (
 static uint64_t vsync_index() {  // in ticks
     return kVsyncClock.index(vsync_clock_now(), g_vsync_shift.load(std::memory_order_relaxed));
 }
-static uint64_t vsync_granule() {  // ticks per vsync at the current rate: 4 (30/60 fps), 6 (40), 2 (120), 1 (240)
+static uint64_t vsync_granule() {  // ticks per vsync at the current rate: 4 (30/60 fps), 6 (40), 2 (90, 120), 1 (240)
     return interp::vsync_granule_ticks();
 }
 static std::chrono::steady_clock::time_point tick_time(uint64_t tick) {

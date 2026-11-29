@@ -21,14 +21,15 @@ inline int scale_choice(float scale) {
 // Frame rate: interp::mode() 0 (30 fps), 1 (frame interpolation at interp::fps()), and 60 fps (generated)
 // (framegen.h: mode 0 with frame generation chosen; offered on Vulkan only, as the Settings window offers
 // it: the last choice, left out of the list elsewhere)
-inline constexpr const char* kRateNames[] = {"30 fps (original)", "40 fps", "60 fps", "120 fps", "240 fps",
+// (90 fps at index 3: nothing saves these indices, the page maps them from interp::mode() / fps())
+inline constexpr const char* kRateNames[] = {"30 fps (original)", "40 fps", "60 fps", "90 fps", "120 fps", "240 fps",
                                              "60 fps (generated, experimental)"};
-inline constexpr int kRates[] = {30, 40, 60, 120, 240};  // the interpolated choices' fps (index 1..4)
-inline constexpr int kRateCount = 6, kGenerated = 5;
+inline constexpr int kRates[] = {30, 40, 60, 90, 120, 240};  // the interpolated choices' fps (index 1..5)
+inline constexpr int kRateCount = 7, kGenerated = 6;
 // generated: frame generation chosen and available (it runs at mode 0 only)
 inline int rate_choice(int mode, int fps, bool generated = false) {
     if (mode != 1) return generated ? kGenerated : 0;
-    for (int i = 1; i < 5; i++)
+    for (int i = 1; i < kGenerated; i++)
         if (kRates[i] == fps) return i;
     return 2;  // (an fps the menu doesn't offer: shown as 60)
 }

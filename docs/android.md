@@ -19,7 +19,7 @@ game; this project never provides game files.
 | **GPU recovery** | After a GPU device-lost error, the next start names the driver and offers the system driver, another installed driver, or the existing driver ZIP picker before starting Vulkan. Continuing keeps your current choice; an unfinished first-start probe still falls back to the system driver. |
 | **Saves** | Export and import your save files and keep them in Android's backup. Saves from a real Wii U (USA or Europe) work too. |
 
-Android requests a 60 Hz display mode for 30 fps and interpolated 60 fps, or the selected 120/240 Hz cadence for faster interpolation. For 40 fps it asks for 120 Hz (a multiple of 40), or 80 Hz if the screen has it. Android may choose another supported rate. The request is reapplied after returning to the game. To leave refresh-rate selection entirely to Android, set `WWHD_NO_60HZ=1` in a developer build (`0` keeps the request enabled).
+Android requests a 60 Hz display mode for 30 fps and interpolated 60 fps, or the selected 90/120/240 Hz cadence for faster interpolation (for 90 fps the phone's 90 Hz mode, else 180 Hz, else its next faster one). For 40 fps it asks for 120 Hz (a multiple of 40), or 80 Hz if the screen has it. Android may choose another supported rate. The request is reapplied after returning to the game. To leave refresh-rate selection entirely to Android, set `WWHD_NO_60HZ=1` in a developer build (`0` keeps the request enabled).
 
 With 60 fps or faster on, frames are spaced evenly: a frame that is ready early waits a few
 milliseconds so that each one stays on screen for the same time. This matters most with **Record graphics on a second
@@ -37,6 +37,16 @@ long. The game asks the phone for 120 Hz, but some phones decide the refresh rat
 (a Xiaomi 14 with HyperOS sometimes stayed at 60 Hz). If the screen stays at 60 Hz (or 90 or 144 Hz), the frames alternate between one and two refreshes,
 which looks like a slight judder. The game still runs it, but Settings shows a note under the frame
 rate. In that case choose 30 or 60 fps.
+
+### 90 fps
+
+**Settings → Graphics → Frame rate → 90 fps** draws 3 frames for every game step, 11.1 ms apart:
+smoother than 60 fps and lighter than 120 fps. Many phones have a 90 Hz mode (or 90 Hz screens),
+which the game asks for. Phones with an adaptive refresh rate (Android 16 and an LTPO panel) also show
+90 fps evenly when their screen stays at 120 Hz. On a phone whose screen runs at 60 Hz, or at a fixed
+120 Hz without adaptive refresh, 90 fps would be uneven (frames shown for 1 and 2 refreshes in turn),
+so an even 60 fps is drawn and Settings shows a note. Keep game speed for 90 fps is the setting for
+120/240 fps; when 3 frames a step do not fit, it draws 60 until they fit again for about a second.
 
 ### Dynamic resolution
 
