@@ -406,6 +406,13 @@ class Recipe(unittest.TestCase):
         r = recipe(1)
         r['entrance']['stage'] = 'Zabc123'
         bad.append(r)
+        for textures in ({'Txy koori': '/a.png'}, {'Txy_koori8': ''}, {'T%d' % k: '/a.png' for k in range(sb.MAX_TEXTURES + 1)}, ['Txy_koori8']):
+            r = recipe(1)
+            r['rooms'][0]['textures'] = textures
+            bad.append(r)
+        r = recipe(1)
+        r['rooms'][0]['textures'] = {'Txy_koori8': '/a.png', 'Txq_toudo.': '/b.png'}
+        sb.check_recipe(r)
         for r in bad:
             with self.assertRaises(sb.BuildError):
                 sb.check_recipe(r)
@@ -457,6 +464,64 @@ class FromGameFiles(unittest.TestCase):
                 dzs = sb.embedded_files(base.Bfres(stage[bf]))['stage.dzs']
                 sb.check_room_table(dzs, r['doors'])
                 self.assertTrue(sb.build(game, path, out)['cached'])  # unchanged inputs: the cache
+
+    def test_texture_override(self):
+        # Ice Ring Isle's cave (MiniHyo room 0) as the kit, its main ice texture replaced by a generated picture: the
+        # room's copy holds the picture as one linear RGBA8 sRGB level, the ground's material samples it; a texture
+        # the kit doesn't have, a picture of the wrong size and a non-colour texture are build errors
+        game = os.environ['WWHD_TEST_GAME']
+        w, h = 128, 256
+        rows = b''.join(b'\0' + bytes(v for x in range(w) for v in ((x * 2) & 255, y & 255, (x ^ y) & 255, 255)) for y in range(h))
+        rgba = b''.join(bytes(v for x in range(w) for v in ((x * 2) & 255, y & 255, (x ^ y) & 255, 255)) for y in range(h))
+        with tempfile.TemporaryDirectory() as d:
+            pic = os.path.join(d, 'ice.png')
+            with open(pic, 'wb') as f:
+                f.write(sb.png(w, h, rows))
+            r = recipe(1)
+            r['template'] = 'MiniHyo'  # its stage archive has no models: a template without doors is fine
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            pos, tris = box_room(-36, -10)
+            write_glb(room['ground'], [('room', 0, pos, tris)], ['ice'])
+            room['materials'] = {'ice': 'Y_keyitem_boots_dragon3_lambert108_v'}
+            room['textures'] = {'Txy_koori8': pic}
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path = os.path.join(d, 'recipe.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            out = os.path.join(d, 'out')
+            sb.build(game, path, out)
+            src = base.Bfres(archive(os.path.join(out, 'Zabc123_Room0.szs'))['Room0.bfres'])
+            textures = dict(src.dict(src.rel(0x24)))
+            t = textures['Txy_koori8']
+            surf = t + 4
+            self.assertEqual((src.u32(surf + 4), src.u32(surf + 8), src.u32(surf + 0x10), src.u32(surf + 0x14), src.u32(surf + 0x30)),
+                             (w, h, 1, base.FMT_RGBA8_SRGB, base.TILE_LINEAR_ALIGNED))
+            at = src.rel(t + 0xB0)
+            self.assertEqual(bytes(src.b[at:at + len(rgba)]), rgba)
+            other = textures['Txy_koori6']  # untouched: the kit's own BC1 picture
+            self.assertEqual((src.u32(other + 4 + 4), src.u32(other + 4 + 0x14)), (1024, 0x431))
+            # the ground's material samples the replaced texture
+            model = dict(src.dict(src.rel(0x20)))['model']
+            refs = []
+            for _, mat in src.dict(src.rel(model + 0x18)):
+                for k in range(src.b[mat + 0x10]):
+                    refs.append(src.rel(src.rel(mat + 0x28) + 8 * k + 4))
+            self.assertIn(t, refs)
+            # changing the picture changes the cache key
+            with open(pic, 'wb') as f:
+                f.write(sb.png(w, h, rows[:-1] + b'\x01'))
+            self.assertFalse(sb.build(game, path, out)['cached'])
+            for textures, size in (({'Txy_nothing': pic}, (w, h)), ({'Txy_koori8': pic}, (100, 64)), ({'R_02_grade_B': pic}, (w, h))):
+                with open(pic, 'wb') as f:
+                    f.write(sb.png(size[0], size[1], b''.join(b'\0' + bytes(4 * size[0]) for _ in range(size[1]))))
+                room['textures'] = textures
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                with self.assertRaises(sb.BuildError):
+                    sb.build(game, path, os.path.join(d, 'bad'))
 
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground

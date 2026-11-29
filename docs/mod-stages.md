@@ -134,6 +134,7 @@ A stage in the open reached from the sea (a hall under an island, a mountain top
 | `ground` | The room's model: a `.glb` file of the package (see [The ground model](#the-ground-model)), or `"kit"`: the kit room itself, its models and its collision, as the game has it. |
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
 | `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
+| `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | Up to 16 of the game's actors (see [Actors](#actors)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
@@ -330,7 +331,8 @@ one metre in the file is 100 game units. The room's coordinates are the stage's:
 want it around the origin, and make the spawns, exits and doors fit it.
 
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
-  (and vertex colours, when it has them) are used, its own textures are not. Up to 20000 visible triangles per
+  (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
+  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures)). Up to 20000 visible triangles per
   room, with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
@@ -411,6 +413,33 @@ Give the model **vertex colours** (glTF `COLOR_0`) to shade it as the game's roo
 multiply their texture by them, and the game's own rooms darken corners, the foot of cliffs and the
 undersides this way. Without vertex colours every surface is drawn at full brightness.
 
+### New pictures for kit textures
+
+A room can draw its kit materials with **new pictures**: `textures` names kit textures (the names
+`list_kit_materials` shows for each material) and the package's PNG that replaces each one:
+
+```json
+{"room": 0, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "assets/library.glb",
+ "materials": {"floor": "Y_keyitem_boots_dragon3_lambert108_v", "wall": "lambert5_v"},
+ "textures": {"Txy_koori8": "assets/ice_floor.png", "Txy_koori6": "assets/frost_wall.png"}}
+```
+
+- The picture goes into **this room's own copy** of the kit room's archive (in the stage cache, built on the
+  player's machine). The game's kit room, and every other room and stage, keep their pictures.
+- The texture keeps its name, so **every kit material that samples it** shows the new picture, with the
+  material's shader, its samplers (repeat or clamp) and its texture animations as they are. Your model's UVs
+  decide where the picture lands; the size of the kit's texture doesn't matter.
+- A picture is an 8-bit RGB or RGBA PNG, 64 to 1024 pixels wide (a multiple of 64) and 8 to 1024 high (a
+  multiple of 8), up to 8 MiB. It is stored as it is, one level without mipmaps (RGBA8, sRGB when the kit's
+  texture is), so a picture that repeats many times far away can shimmer: paint it soft, and don't make it
+  larger than the room needs (about 64 to 128 pixels per metre).
+- Only colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit). A material's other textures
+  (masks, the second layer of the sea's edge) stay the kit's.
+- Pick a kit material that behaves as the surface should: opaque, cut out or see-through is the material's,
+  not the picture's.
+- `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`
+  reports a missing picture or a size the builder refuses; the builder reports a name the kit room doesn't have.
+
 ## The dungeon map
 
 A stage with `map` has a dungeon map on the map screen (the GamePad's MAP, or the menu's MAP tab with the
@@ -487,7 +516,7 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   click on an item's round mark shows its move handle; letting go of the handle moves it (one undo step).
   **Rebuild** shows the change in the game.
 
-The same steps are commands, for scripts and MCP clients: `list_stages`, `import_ground`, `add_stage`,
+The same steps are commands, for scripts and MCP clients: `list_stages`, `import_ground`, `import_texture`, `add_stage`,
 `add_room`, `set_stage_field`, `place_in_stage`, `remove_stage`, `check_stage`, `rebuild_stage` and
 `reset_stage_save` ([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage loads it
 again where he stands. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a whole

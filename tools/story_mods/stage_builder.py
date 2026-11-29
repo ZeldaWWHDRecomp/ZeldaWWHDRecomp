@@ -21,6 +21,12 @@ archives all come from the player's game files at build time.
   materials and shader archive, and with a new room.dzb (collision) and room.dzr (room data: the kit
   room's file info, layer banks and light vector; the spawns and the room's exit list).
 
+  Texture overrides ("textures"): a kit texture's picture replaced, in the room's own copy of the kit archive
+  only, by a package PNG (8-bit RGB/RGBA, 64..1024 texels wide (a multiple of 64) and 8..1024 high (a multiple
+  of 8)). The texture keeps its name, so every kit material that samples it (and its texture animations)
+  shows the new picture; it is stored as one uncompressed level (RGBA8, sRGB when the kit's texture is), the
+  format the port's own model converters write. The game's own kit room is never changed.
+
   Collision (room.dzb): three group levels, as the game's rooms have them (the game takes a triangle's
   room from its group's grandparent): the room, its ground, and the triangles' groups (one for the
   ground, one for swimmable water with the game's water bit). An exit is a box: the floor triangles
@@ -33,6 +39,7 @@ The recipe (format 1; positions in game units, angles in degrees):
    "entrance": {"stage": "sea", "room": 34, "point": 1},
    "rooms": [{"room": 0, "kit": 0, "ground": "/abs/room.glb", "material": "<kit material>",
               "materials": {"<glb material>": "<kit material>"},
+              "textures": {"<kit texture>": "/abs/picture.png"},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}]}
@@ -55,7 +62,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 5
+VERSION = 6
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -65,6 +72,12 @@ MAX_DOORS = 16
 MAX_TRIANGLES = 20000      # per room, collision and visible model each
 MAX_VERTICES = 65535
 MAX_GLB = 16 * 1024 * 1024
+MAX_TEXTURES = 8           # texture overrides per room
+MAX_TEXTURE_SIDE = 1024
+MAX_PNG = 8 * 1024 * 1024
+# the kit colour formats a picture may replace (BC1, BC2, BC3, RGBA8; 0x4xx the sRGB forms) and the sRGB flag
+COLOUR_FORMATS = {0x31: False, 0x431: True, 0x32: False, 0x432: True, 0x33: False, 0x433: True, 0x1A: False, 0x41A: True}
+TEXTURE_NAME = re.compile(r'[A-Za-z0-9_.\-]{1,64}')
 MAX_EXTENT = 100000.0      # game units from the room origin
 SAVE_SLOT = 15             # the stage settings' save slot: only the game's test stages use it
 KINDS = {'cave': 4, 'dungeon': 1}  # STAG stage type
@@ -851,7 +864,60 @@ def embedded_files(src):
     return out
 
 
-def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr):
+def override_textures(out, overrides):
+    """Replace the pictures of kit textures in `out` (the room's copy of the kit BFRES) with PNGs: the FTEX header
+    is rewritten in place for one linear RGBA8 level appended at the end (as notebook_model does for its model's
+    texture), so the material texture references, the texture dictionary and the SRT animations stay valid.
+    overrides: {kit texture name: PNG bytes}. Returns [(name, width, height, format)]."""
+    textures = dict(out.dict(out.rel(0x24))) if out.rel(0x24) else {}
+    done = []
+    for name in sorted(overrides):
+        require(name in textures, 'the kit room has no texture "%s" (it has: %s)' % (name, ', '.join(sorted(textures))))
+        t = textures[name]
+        surf = t + 4
+        fmt = out.u32(surf + 0x14)
+        require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
+        try:
+            w, h, rgba = base.decode_png(overrides[name])
+        except (BuildError, struct.error, zlib.error, ValueError, IndexError, UnboundLocalError) as exc:
+            raise BuildError('the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name) from exc
+        require(64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0,
+                'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
+                % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
+        srgb = COLOUR_FORMATS[fmt]
+        at = out.append(rgba, 0x2000)
+        out.put('I', surf + 0x04, w)
+        out.put('I', surf + 0x08, h)
+        out.put('I', surf + 0x10, 1)                                   # mip levels
+        out.put('I', surf + 0x14, base.FMT_RGBA8_SRGB if srgb else 0x1A)
+        out.put('I', surf + 0x20, len(rgba))                           # image size
+        out.put('I', surf + 0x28, 0)                                   # mip size
+        out.put('I', surf + 0x30, base.TILE_LINEAR_ALIGNED)
+        out.put('I', surf + 0x34, 0)                                   # swizzle
+        out.put('I', surf + 0x38, 0x100)                               # alignment
+        out.put('I', surf + 0x3C, w)                                   # pitch (texels)
+        for k in range(13):
+            out.put('I', surf + 0x40 + 4 * k, 0)                       # mip offsets
+        out.put('I', t + 0x7C, 1)                                      # view: mip levels
+        for k in range(5):
+            out.put('I', t + 0x8C + 4 * k, 0)                          # registers: the game initialises them
+        out.set_rel(t + 0xB0, at)
+        out.put('i', t + 0xB4, 0)                                      # no mip data
+        done.append((name, w, h, 'RGBA8_SRGB' if srgb else 'RGBA8'))
+    return done
+
+
+def read_overrides(recipe_room):
+    out = {}
+    for name, path in sorted(recipe_room.get('textures', {}).items()):
+        with open(path, 'rb') as f:
+            body = f.read(MAX_PNG + 1)
+        require(len(body) <= MAX_PNG, 'the picture for texture "%s" is larger than 8 MiB' % name)
+        out[name] = body
+    return out
+
+
+def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None):
     bname = 'Room%d.bfres' % kit_room
     require(bname in kit_files, 'the kit room archive has no ' + bname)
     data = kit_files[bname]
@@ -859,6 +925,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr):
     if recipe_room.get('kit_ground'):
         # the kit room as it is: its models, their shader archives, its own collision (rewritten)
         out = base.Bfres(data)
+        override_textures(out, overrides or {})
         out.set_rel(0x14, append_string(out, 'Room%d' % room))
         out.append(b'', 0x1000)
         out.put('I', 0xC, len(out.b))
@@ -883,6 +950,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr):
     require(0 < tris <= MAX_TRIANGLES, 'the ground model has more than %d visible triangles' % MAX_TRIANGLES)
     require(len(by_model) <= 4, 'the ground model uses materials of more than four kit models')
     out = base.Bfres(data)
+    override_textures(out, overrides or {})
     w = gp.Writer(data, out)
     textures = dict(src.dict(src.rel(0x24)))
     models = []
@@ -937,6 +1005,10 @@ def check_recipe(r):
         require(isinstance(kit, dict) and isinstance(kit.get('stage'), str) and STAGE.fullmatch(kit['stage']) and isinstance(kit.get('room'), int) and
                 0 <= kit['room'] <= 63, 'room %d: invalid kit room' % x['room'])
         require(x.get('kit_ground') or (isinstance(x.get('ground'), str) and x['ground']), 'room %d: no ground model' % x['room'])
+        tex = x.get('textures', {})
+        require(isinstance(tex, dict) and len(tex) <= MAX_TEXTURES and all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v
+                                                                          for k, v in tex.items()),
+                'room %d: textures maps up to %d kit texture names to PNG files' % (x['room'], MAX_TEXTURES))
         actors = x.get('actors', [])
         require(isinstance(actors, list) and len(actors) <= 16, 'room %d: at most 16 actors' % x['room'])
         for a in actors:
@@ -1010,10 +1082,14 @@ def build(game, recipe_path, out_dir):
     for label, files in [('stage', stage_files), ('light', light_files)] + [('kit/%s/%d' % k, v) for k, v in sorted(kits.items())]:
         for n in sorted(files):
             digest.update(label.encode() + b'/' + n.encode() + b'\0' + hashlib.sha256(files[n]).digest())
+    overrides = {}
     for r in recipe['rooms']:
         if not r.get('kit_ground'):
             with open(r['ground'], 'rb') as f:
                 digest.update(hashlib.sha256(f.read()).digest())
+        overrides[r['room']] = read_overrides(r)
+        for n in sorted(overrides[r['room']]):
+            digest.update(b'texture/' + n.encode() + b'\0' + hashlib.sha256(overrides[r['room']][n]).digest())
     key = digest.hexdigest()
     meta_path = os.path.join(out_dir, 'stage.json')
     cached = cached_meta(out_dir, meta_path, key)
@@ -1025,7 +1101,7 @@ def build(game, recipe_path, out_dir):
     sb = base.Bfres(stage_files[stage_bfres[0]])
     stage_embedded = embedded_files(sb)
     require('stage.dzs' in stage_embedded, 'the template stage has no stage.dzs')
-    stage_models = dict(sb.dict(sb.rel(0x20)))
+    stage_models = dict(sb.dict(sb.rel(0x20))) if sb.rel(0x20) else {}  # a stage archive may have no models (Ice Ring Isle's cave)
     for d in recipe.get('doors', []):
         params = d.get('params', 0x0FFFF0FF)
         need = DOOR_MODELS[d.get('name', DOOR_MODEL)] + ([LOCK_MODELS[(params >> 8) & 0xF]] if d.get('name', DOOR_MODEL) == 'door10' and
@@ -1064,7 +1140,7 @@ def build(game, recipe_path, out_dir):
             require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
         snapped = snap_spawns(r, floor_triangles(dzb))
         dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
-        archive, tris = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr)
+        archive, tris = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']])
         outputs['%s_Room%d.szs' % (name, r['room'])] = archive
         rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
                            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],

@@ -192,9 +192,9 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
         fs::path p = package_dir;
         for (const auto& part : fs::path(path)) {
             p /= part;
-            if (fs::is_symlink(p)) ground_error = "the ground model's path uses a symlink";
+            if (fs::is_symlink(p)) ground_error = "the package file " + path + " uses a symlink";
         }
-        if (!fs::is_regular_file(p)) ground_error = "the ground model " + path + " is missing";
+        if (!fs::is_regular_file(p)) ground_error = (path.size() > 4 && path.substr(path.size() - 4) == ".png" ? "the texture picture " : "the ground model ") + path + " is missing";
         return p.string();
     };
     const Value recipe_value = recipe(s, name, names, ground);

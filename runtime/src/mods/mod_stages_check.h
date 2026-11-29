@@ -171,6 +171,26 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
         key_order_problems(s, out);
         for (size_t i = 0; i < s.rooms.size(); ++i) {
             const Room& r = s.rooms[i];
+            for (const auto& [tex, png] : r.textures) {  // the pictures that replace kit textures (stage_builder.py override_textures)
+                const auto pic = ground(png);
+                const std::string field = "rooms/" + std::to_string(i) + "/textures/" + tex;
+                const std::string at = "room " + std::to_string(r.room) + ": texture " + tex + ": ";
+                if (pic.empty()) {
+                    out.push_back({"error", s.id, field, at + "the picture " + png + " is missing"});
+                    continue;
+                }
+                auto be32 = [&](size_t o) { return (uint32_t(pic[o]) << 24) | (uint32_t(pic[o + 1]) << 16) | (uint32_t(pic[o + 2]) << 8) | pic[o + 3]; };
+                if (pic.size() < 33 || pic[0] != 0x89 || pic[1] != 'P' || pic[2] != 'N' || pic[3] != 'G' || pic[12] != 'I' || pic[13] != 'H' || pic[14] != 'D' || pic[15] != 'R') {
+                    out.push_back({"error", s.id, field, at + png + " is not a PNG file"});
+                    continue;
+                }
+                const uint32_t w = be32(16), h = be32(20);
+                if (pic[24] != 8 || (pic[25] != 2 && pic[25] != 6) || pic[28])
+                    out.push_back({"error", s.id, field, at + png + " must be an 8-bit RGB or RGBA PNG without interlacing"});
+                else if (w < 64 || w > 1024 || w % 64 || h < 8 || h > 1024 || h % 8)
+                    out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) +
+                                                         ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
+            }
             if (r.kit_ground) continue;
             const auto bytes = ground(r.ground);
             if (bytes.empty()) {

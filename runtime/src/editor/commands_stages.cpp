@@ -292,6 +292,48 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         ok = true;
         return r;
     }
+    if (command == "import_texture") {
+        // a picture for a room's "textures" (stage_builder.py override_textures): the size rules are the builder's
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        if (pkg->dir.empty()) return why = "the mod has no package folder", r;
+        const fs::path from = fs::u8path(text(p, "file"));
+        const auto bytes = read_bytes(from, 8u << 20);
+        static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+        if (bytes.size() < 33 || std::memcmp(bytes.data(), sig, 8) != 0 || std::memcmp(bytes.data() + 12, "IHDR", 4) != 0)
+            return why = "\"file\" is a .png file of up to 8 MiB", r;
+        auto be32 = [&](size_t o) { return (uint32_t(bytes[o]) << 24) | (uint32_t(bytes[o + 1]) << 16) | (uint32_t(bytes[o + 2]) << 8) | bytes[o + 3]; };
+        const uint32_t width = be32(16), height = be32(20);
+        const uint8_t depth = bytes[24], colour = bytes[25], interlace = bytes[28];
+        if (depth != 8 || (colour != 2 && colour != 6) || interlace) return why = "the picture must be an 8-bit RGB or RGBA PNG without interlacing", r;
+        if (width < 64 || width > 1024 || width % 64 || height < 8 || height > 1024 || height % 8)
+            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)", r;
+        std::string as = text(p, "as");
+        if (as.empty()) {
+            std::string stem;
+            for (char c : from.stem().string()) stem += (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') ? c : '-';
+            as = "assets/" + (stem.empty() ? std::string("texture") : stem.substr(0, 60)) + ".png";
+        }
+        if (!mod_stages::package_png(as)) return why = "\"as\" is a .png path in the package (assets/ice.png)", r;
+        const fs::path to = fs::u8path(pkg->dir) / fs::u8path(as);
+        std::error_code ec;
+        if (fs::exists(to, ec)) {
+            const auto old = read_bytes(to, 8u << 20);
+            if (old != bytes && !p.get("confirm").boolean) return why = "the package has a different " + as + ": \"confirm\": true replaces it", r;
+        }
+        fs::create_directories(to.parent_path(), ec);
+        {
+            std::ofstream out(to, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            if (!out) return why = "cannot write " + as + " into the package", r;
+        }
+        r["texture"] = as;
+        r["width"] = double(width);
+        r["height"] = double(height);
+        r["next"] = "set_stage_field rooms/<n>/textures {\"<kit texture>\": \"" + as + "\"} (list_kit_materials names a kit room's textures), then rebuild_stage";
+        ok = true;
+        return r;
+    }
     if (command == "notebook_page") {
         if (!host_) return why = "the game is not running", r;
         const bool open = p.get("open").type == Value::Bool ? p.get("open").boolean : true;
