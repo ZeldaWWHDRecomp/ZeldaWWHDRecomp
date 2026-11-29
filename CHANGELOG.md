@@ -148,6 +148,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Decomp version: the GamePad window no longer blinks black with "Faster rendering"** (#720, thanks
+  @radialmonster). With **Faster rendering (replays unchanged draws)** on, the GamePad picture went black for a 30 Hz
+  frame's in-between pictures every second or two (more often at high frame rates). It happened when the GPU work was
+  submitted in the middle of the GamePad's draw list. The in-between pictures then drew that list again in full after
+  replaying the TV's lists, but the replays had only restored the shader constants those lists set, not the rest of
+  the GPU state, so the GamePad list drew with the wrong state and nothing showed. A replayed list now leaves all the
+  GPU state it set. On a Mac (240 fps setting, Outset, 10,000 frames): 29 black flashes before, none in two runs after,
+  and replays cost no extra time.
 - **Windows: the decomp version from a long folder path** (v0.5.3 development build, the release unzipped by
   Extract All into Downloads: a folder inside a folder of the same name). Setup stopped at "Preparing the decompiled
   source" with `spec include not found: ...\data\decomp-src\78fc1fc0043b\tools\verify\units\lib2_agl_18\nulltrap_witness_000_...txt`
