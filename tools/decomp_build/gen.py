@@ -71,6 +71,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "recomp"))
 import builds as game_builds  # noqa: E402
 sys.path.insert(0, HERE)
 import native_returns  # noqa: E402
+from longpaths import longpath  # noqa: E402
 import port_sites  # noqa: E402
 
 
@@ -91,7 +92,7 @@ def unit_specs(src):
                 for name in specfile.gated_specs(udir)]
     out = []
     for f in sorted(glob.glob(os.path.join(vdir, "units", "*.txt"))):
-        with open(f, encoding="utf-8", errors="replace") as fh:
+        with open(longpath(f), encoding="utf-8", errors="replace") as fh:
             out.append((os.path.basename(f)[:-4], fh.read().splitlines()))
     return out
 
@@ -528,9 +529,12 @@ def inputs_stamp(argv, src, out, game):
     h.update((decomp_revision(src) + "\n").encode())
     files = []
     for top in (os.path.join(src, "wwhd_src"), os.path.join(src, "tools", "verify")):
-        for dp, ds, fs in os.walk(top):
+        lt = longpath(top)  # (walked with \\?\ on Windows; the names hashed stay below top as given)
+        for dp, ds, fs in os.walk(lt):
             ds[:] = sorted(d for d in ds if not hidden(d))
-            files += [os.path.join(dp, f) for f in sorted(fs) if not hidden(f)]
+            below = os.path.relpath(dp, lt)
+            files += [os.path.join(top, f) if below == "." else os.path.join(top, below, f)
+                      for f in sorted(fs) if not hidden(f)]
     for d in (HERE, os.path.join(ROOT, "tools", "recomp")):
         files += [os.path.join(d, f) for f in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d, f)) and not hidden(f)]
     files += [os.path.join(ROOT, "tools", "rpx.py")] + ([game] if game else [])
@@ -538,8 +542,8 @@ def inputs_stamp(argv, src, out, game):
         files.append(os.path.abspath(argv[argv.index("--guest-hooks") + 1]))
     for p in files:
         h.update(p.encode() + b"\0")
-        try:
-            with open(p, "rb") as fh:
+        try:  # (longpath: the decompilation's deepest unit specs exceed MAX_PATH below a deep Windows folder)
+            with open(longpath(p), "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
         except OSError:
@@ -838,6 +842,7 @@ def _main():
     deps.add(cmake_path(os.path.join(HERE, "native_returns.py")))
     deps.add(cmake_path(os.path.join(HERE, "fast_hooks.py")))
     deps.add(cmake_path(os.path.join(HERE, "port_sites.py")))
+    deps.add(cmake_path(os.path.join(HERE, "longpaths.py")))
     if n_glued:
         deps.update(cmake_path(os.path.join(src, "tools", "verify", f)) for f in ("autoglue.py", "assets.py", "assets.txt")
                     if os.path.isfile(os.path.join(src, "tools", "verify", f)))

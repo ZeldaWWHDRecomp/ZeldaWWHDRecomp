@@ -159,6 +159,24 @@ what is on `devel` and not released yet (also in the
   is chosen first). The seed's own saves (`save-randomizer-<sha>`) and the normal saves stay. The decomp version no
   longer says a seed is selected when its files are gone, and making the same seed again restores a folder whose
   files were deleted.
+- **Decomp version: the GamePad window no longer blinks black with "Faster rendering"** (#720, thanks
+  @radialmonster). With **Faster rendering (replays unchanged draws)** on, the GamePad picture went black for a 30 Hz
+  frame's in-between pictures every second or two (more often at high frame rates). It happened when the GPU work was
+  submitted in the middle of the GamePad's draw list. The in-between pictures then drew that list again in full after
+  replaying the TV's lists, but the replays had only restored the shader constants those lists set, not the rest of
+  the GPU state, so the GamePad list drew with the wrong state and nothing showed. A replayed list now leaves all the
+  GPU state it set. On a Mac (240 fps setting, Outset, 10,000 frames): 29 black flashes before, none in two runs after,
+  and replays cost no extra time.
+- **Windows: the decomp version from a long folder path** (v0.5.3 development build, the release unzipped by
+  Extract All into Downloads: a folder inside a folder of the same name). Setup stopped at "Preparing the decompiled
+  source" with `spec include not found: ...\data\decomp-src\78fc1fc0043b\tools\verify\units\lib2_agl_18\nulltrap_witness_000_...txt`
+  although the file was there: that path is 273 characters long, and Windows (without long paths enabled) reports
+  files beyond 260 characters as missing to programs that use ordinary paths. The decompilation's tools and the
+  decomp build now open its deepest files with Windows' extended-length paths, as setup's own unpacking already did,
+  so the decomp version builds from such a folder. A data folder that is still too deep for the build (more than 164
+  characters) stops setup before its first step with a clear message: move the Wind Waker HD folder to a shorter place
+  such as `C:\Games\WindWakerHD`, with its files directly inside (it also says when the folder is inside a folder of
+  the same name). With long paths enabled in Windows nothing is too deep; setup only reads that setting.
 - **Decomp version on Linux and the Steam Deck: setup stopped at "Checking the decompiled calls against your game"**
   (#178, Steam Deck with Bazzite, the release on an SD card). `decl_table.py: decl_lint.py failed (exit 2)`, and
   `decl_lint.log` listed every one of the 2253 decompiled sources with `<source>:1:1: error: FileNotFound`. The cause

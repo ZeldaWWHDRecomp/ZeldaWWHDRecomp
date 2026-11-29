@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import setup  # noqa: E402
@@ -3048,12 +3049,100 @@ class DecompDesktop(unittest.TestCase):
     def test_windows_path_limit(self):
         dp = self.dp
         most = setup.WINDOWS_MAX_PATH - 1 - dp.DEEPEST_DECOMP_PATH
+        self.assertEqual(most, 164)
         self.assertEqual(dp.WINDOWS_MAX_PATH, setup.WINDOWS_MAX_PATH)
-        self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * (most - 3), windows=True))
-        msg = dp.windows_path_problem("C:\\" + "x" * (most - 2), windows=True)
+        self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * (most - 3), windows=True, long_paths=False))
+        msg = dp.windows_path_problem("C:\\" + "x" * (most - 2), windows=True, long_paths=False)
         self.assertIn("too long", msg)
         self.assertIn("at most %d" % most, msg)
+        self.assertIn("C:\\Games\\WindWakerHD", msg)
+        # given as an extended-length path, or with a trailing separator: the same folder
+        self.assertIsNone(dp.windows_path_problem("\\\\?\\C:\\" + "x" * (most - 3) + "\\", windows=True, long_paths=False))
+        self.assertIsNotNone(dp.windows_path_problem("\\\\?\\UNC\\s\\h\\" + "x" * most, windows=True,
+                                                     long_paths=False))
+        # Windows with long paths enabled (LongPathsEnabled): nothing is too deep
+        self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True, long_paths=True))
+        with mock.patch.object(dp, "long_paths_enabled", return_value=True):
+            self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True))
+        with mock.patch.object(dp, "long_paths_enabled", return_value=False):
+            self.assertIsNotNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True))
         self.assertIsNone(dp.windows_path_problem("/" + "x" * 400, windows=False))
+
+    def test_long_paths_enabled(self):
+        # HKLM\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled, read only (a stand-in winreg)
+        dp = self.dp
+        opened = []
+
+        class Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(value=None, missing=False):
+            def open_key(root, path, *a):
+                opened.append((root, path, a))
+                if missing:
+                    raise FileNotFoundError(path)
+                return Key()
+            return SimpleNamespace(HKEY_LOCAL_MACHINE="HKLM", OpenKey=open_key,
+                                   QueryValueEx=lambda k, name: (value, 4) if name == "LongPathsEnabled" else None)
+        with mock.patch.object(dp, "IS_WIN", True):
+            for reg, want in ((fake(1), True), (fake(0), False), (fake(missing=True), False)):
+                with mock.patch.dict(sys.modules, {"winreg": reg}):
+                    self.assertIs(dp.long_paths_enabled(), want)
+        self.assertEqual({o[:2] for o in opened}, {("HKLM", "SYSTEM\\CurrentControlSet\\Control\\FileSystem")})
+        self.assertEqual({o[2] for o in opened}, {()})  # (the default access: KEY_READ)
+        with mock.patch.object(dp, "IS_WIN", False):
+            self.assertIs(dp.long_paths_enabled(), False)
+
+    def test_windows_path_reported_folder(self):
+        # the reported setup (v0.5.3-devel, 2026-11-29): the release unzipped by Extract All into Downloads, a folder of
+        # the same name inside one; gen.py stopped at a unit spec 273 characters deep ("spec include not found"). Its
+        # data folder is within the limit: with the specs read through \\?\ paths the build goes on there
+        dp = self.dp
+        name = "WindWakerHD-v0.5.3-devel.7f6854ca-windows-x86_64"
+        pkg = "C:\\Users\\player\\Downloads\\%s\\%s" % (name, name)
+        spec = (pkg + "\\data\\decomp-src\\78fc1fc0043b\\tools\\verify\\units\\lib2_agl_18\\nulltrap_witness_000_parameter_"
+                "spatial_frame_camera_colors_tilted_027CEB24_s1_i0_n1000.txt")
+        self.assertGreater(len(spec), setup.WINDOWS_MAX_PATH)
+        self.assertTrue(dp.nested_folder(pkg))
+        self.assertFalse(dp.nested_folder("C:\\Games\\WindWakerHD"))
+        self.assertFalse(dp.nested_folder("C:\\WindWakerHD"))  # (a drive root is no folder of that name)
+        self.assertIsNone(dp.windows_path_problem(pkg + "\\data", windows=True, package=pkg, long_paths=False))
+        # a longer account name: too long; the message names the release folder, the place to move it to and that
+        # it is a folder inside a folder of the same name
+        deeper = pkg.replace("player", "player" + "x" * 40)
+        msg = dp.windows_path_problem(deeper + "\\data", windows=True, package=deeper, long_paths=False)
+        self.assertIn("This folder's path is too long for building the decomp version on Windows (%d characters, at most "
+                      "%d work)" % (len(deeper), 164 - len("\\data")), msg)
+        self.assertIn("C:\\Games\\WindWakerHD", msg)
+        self.assertIn("not a folder inside a folder of the same name", msg)
+        self.assertIn("inside a folder of the same name (%s\\%s)" % (name, name), msg)
+        # unzipped once: no word of a nested folder
+        single = deeper.rsplit("\\", 1)[0] + "x" * 49
+        msg = dp.windows_path_problem(single + "\\data", windows=True, package=single, long_paths=False)
+        self.assertNotIn("It is now inside", msg)
+        # an install folder outside the release
+        msg = dp.windows_path_problem("D:\\" + "d" * 200, windows=True, package=pkg, long_paths=False)
+        self.assertIn("The data folder's path is too long for building the decomp version on Windows (203 characters, "
+                      "at most 164 work)", msg)
+
+    def test_decomp_path_checked_before_the_first_step(self):
+        # setup.install with the decomp version wanted stops before its first step (no download, no game extraction)
+        dp = self.dp
+        ctx = SimpleNamespace(args=SimpleNamespace(), manifest={}, data_dir="C:\\" + "d" * 200)
+        with mock.patch.object(setup, "setup_code_mods", return_value=False), \
+                mock.patch.object(setup, "model_sweep_wanted", return_value=False), \
+                mock.patch.object(setup, "desktop_entry_offered", return_value=False), \
+                mock.patch.object(setup, "game_version", return_value="decomp"), \
+                mock.patch.object(dp, "IS_WIN", True), mock.patch.object(dp, "long_paths_enabled", return_value=False), \
+                mock.patch.object(setup, "plan_steps", side_effect=AssertionError("a step was planned")), \
+                mock.patch.object(setup.LOG, "write"):
+            with self.assertRaises(setup.SetupError) as cm:
+                setup.install(ctx, ("image", "C:\\game.wud"))
+        self.assertIn("too long for building the decomp version", str(cm.exception))
 
     def test_deepest_decomp_path(self):
         # the constant against the decompilation in the submodule: its source below DATA\decomp-src\<12 hex>\ and the
@@ -3067,7 +3156,13 @@ class DecompDesktop(unittest.TestCase):
                 for fn in fns:
                     rel = os.path.relpath(os.path.join(dp_, fn), root)
                     deepest = max(deepest, len("decomp-src\\" + "0" * 12 + "\\" + rel),
-                                  len("decomp-work\\gen\\glued\\" + rel))
+                                  # (a glued source is written as NAME.tmp first: gen.py write_if_changed)
+                                  len("decomp-work\\gen\\glued\\" + rel) + (0 if fn.endswith(".h") else len(".tmp")),
+                                  # a unit's object (decomp_setup.build_once: units\<unit>\<k>_<source name>.o)
+                                  len("decomp-work\\units\\0000\\00_" + fn + ".o"))
+                    if top == "wwhd_src" and rel.startswith(os.path.join("wwhd_src", "include") + os.sep):
+                        # gen.py --hcall / --ptr-ic: the rewritten headers (OUT\hinc)
+                        deepest = max(deepest, len("decomp-work\\gen\\hinc\\" + rel[len("wwhd_src/include/"):]) + 4)
         self.assertLessEqual(deepest, self.dp.DEEPEST_DECOMP_PATH)
 
     def test_merge_commands(self):

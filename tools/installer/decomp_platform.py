@@ -95,25 +95,81 @@ def exe_path(data_dir, portable):
     return os.path.join(data_dir, "decomp", "bin", "wwhd" + EXE_SUFFIX)
 
 
-# Windows: gen.py, decl_lint.py and the compiler work with ordinary paths (no \\?\), so the deepest path the decomp step
-# reads or writes below the data folder must stay within MAX_PATH (setup.WINDOWS_MAX_PATH, 259). The deepest one, a
-# name of the decompilation's (test_setup.DecompWindowsPaths checks it against the submodule):
+# Windows: what the decomp step reads or writes below the data folder with ordinary paths (no \\?\) must stay within
+# MAX_PATH (setup.WINDOWS_MAX_PATH, 259), unless Windows has long paths enabled (long_paths_enabled). The deepest such
+# path is a name of the decompilation's (test_setup.DecompDesktop.test_deepest_decomp_path checks it against the
+# submodule):
 #   decomp-src\<12 hex>\wwhd_src\include\gc_api\PowerPC_EABI_Support\Runtime\Inc\CPlusLibPPC.h      (94)
-# setup's own steps (unpacking and checking the source, whose tools\verify\units files go deeper) use \\?\ paths.
+# The work folder's are shorter (decomp-work\gen\glued\wwhd_src\JSystem\...\object-ambientlight.cpp, 85; the unit
+# objects decomp-work\units\N\K_<source name>.o, 69). Deeper ones are opened with \\?\ paths: setup's own steps
+# (unpacking and checking the source), the decompilation's unit specs (tools\verify\units\lib2_agl_18\nulltrap_witness_
+# ..., up to 151 below the data folder), which gen.py and decl_lint.py read through the decompilation's
+# specfile.longpath and tools/decomp_build/longpaths.py, and decl_lint.py's scratch copies
+# (decomp-cache\decl-N\work\decl_lint\tu\<20 hex>_<source name>, 102), which it writes through specfile.longpath; the
+# compiler, the linker and llvm-mingw's LLVM library (unit_ir.py) open files through LLVM, which widens long paths
+# itself. The programs themselves start from below DATA\toolchain (setup.DEEPEST_DATA_PATH).
 DEEPEST_DECOMP_PATH = 94
 WINDOWS_MAX_PATH = 259
+LONG_PATHS_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 
 
-def windows_path_problem(data_dir, windows=None):
-    """None, or why the data folder is too deep for the decomp step on Windows"""
+def long_paths_enabled():
+    """Windows: LongPathsEnabled is 1 in HKLM\SYSTEM\CurrentControlSet\Control\FileSystem (read only; setup never
+    changes it). Python, the compiler and the linker then accept ordinary paths beyond MAX_PATH. False when it is
+    not set or cannot be read, and on the other OSes."""
+    if not IS_WIN:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, LONG_PATHS_KEY) as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except (ImportError, OSError, IndexError):
+        return False
+
+
+def _plain(p):
+    """p with backslashes, without a trailing one or an extended-length prefix (\\\\?\\, \\\\?\\UNC\\)"""
+    p = os.fspath(p).replace("/", "\\")
+    if p.startswith("\\\\?\\UNC\\"):
+        p = "\\\\" + p[8:]
+    elif p.startswith("\\\\?\\"):
+        p = p[4:]
+    return p.rstrip("\\")
+
+
+def nested_folder(package):
+    """True when the release folder is inside a folder of the same name (...\\NAME\\NAME, what Windows' Extract All
+    makes of NAME.zip)"""
+    parts = [x for x in _plain(package).split("\\") if x]
+    return len(parts) >= 3 and parts[-1].lower() == parts[-2].lower()
+
+
+def windows_path_problem(data_dir, windows=None, package=None, long_paths=None):
+    """None, or why the data folder is too deep for the decomp step on Windows (checked before the decomp source is
+    downloaded). package: the release folder; when the data folder is inside it (a portable release), the message
+    names that folder and, when it was unzipped into a folder of the same name, says so. long_paths: Windows has long
+    paths enabled (None: read it, long_paths_enabled), then nothing is too deep."""
     if not (IS_WIN if windows is None else windows):
         return None
     most = WINDOWS_MAX_PATH - 1 - DEEPEST_DECOMP_PATH
-    n = len(data_dir.rstrip("\\/"))
+    data_dir = _plain(data_dir)
+    n = len(data_dir)
     if n <= most:
         return None
-    return ("the data folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
-            "work): move the game's folder to a shorter path, e.g. C:\\Games\\WindWakerHD" % (n, most))
+    if long_paths_enabled() if long_paths is None else long_paths:
+        return None
+    pkg = _plain(package) if package else None
+    if pkg and data_dir.rsplit("\\", 1)[0].lower() == pkg.lower():
+        limit = most - (n - len(pkg))
+        msg = ("This folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
+               "work). Move the Wind Waker HD folder to a shorter place such as C:\\Games\\WindWakerHD (its files "
+               "directly inside, not a folder inside a folder of the same name) and start it again." % (len(pkg), limit))
+        if nested_folder(pkg):
+            msg += (" It is now inside a folder of the same name (%s), as Windows' Extract All unpacks it: move the inner "
+                    "folder." % "\\".join(pkg.split("\\")[-2:]))
+        return msg
+    return ("The data folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
+            "work). Choose a shorter place such as C:\\Games\\WindWakerHD and start it again." % (n, most))
 
 
 def toolchain_kind(tc):

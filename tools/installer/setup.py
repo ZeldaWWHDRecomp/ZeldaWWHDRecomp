@@ -3292,6 +3292,11 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
         if problem:
             raise SetupError(problem)
     want_decomp = version in ("decomp", "both")
+    if want_decomp:  # Windows: a data folder too deep for the decomp step stops before anything is downloaded
+        problem = decomp_setup.decomp_platform.windows_path_problem(data_dir, package=PKG)
+        if problem:
+            LOG.write("data folder %s: %s" % (data_dir, problem))
+            raise SetupError(problem)
     normal = version != "decomp"  # the recompiled version is built (False: only the decomp version)
     old_state = ctx.state()
     if update_from:
