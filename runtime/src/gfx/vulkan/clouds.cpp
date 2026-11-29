@@ -235,19 +235,34 @@ void main() {
     float t = (g.layer.x - wy) / max(L.y, 0.05);
     vec2 q = p.xz + L.xz * t;
     if (int(g.look.z + 0.5) == 13) { color = vec4(fract(q.x / 3000.0), fract(q.y / 3000.0), clamp(wy / 200.0, 0.0, 1.0), 1); return; }
+    // exact early out (not for debug 4, the coverage): k = 1 - look.x * shade * fade * sun.w with shade <= 1
+    // stays above the 0.999 of the discard below whenever look.x * fade * sun.w < 0.0009 (far ground, night)
+    float fade = 1.0 - smoothstep(12000.0, 22000.0, length(p.xz));
+    if (int(g.look.z + 0.5) != 4 && g.look.x * fade * g.sun.w < 0.0009) discard;
+    // the clouds in groups of 4 (shadows_now pads the list with clouds that never cover): a test without the
+    // division (a superset of r2 < 1: |q - c| < radius, 0.1 % of margin for the division's rounding) skips a
+    // group none of which is near; the others run the per-cloud code. cov is a max, so skipping clouds that
+    // add nothing leaves it bit for bit the same.
     float cov = 0.0;
-    for (int k = 0; k < int(g.layer.w); k++) {
-        vec4 c = cl.c[k];
-        vec2 dd = (q - c.xy) / c.z;
-        float r2 = dot(dd, dd);
-        if (r2 < 1.0) cov = max(cov, clamp(c.w * 1.3, 0.0, 1.0) * (1.0 - r2));
+    for (int k = 0; k < int(g.layer.w); k += 4) {
+        vec4 c0 = cl.c[k], c1 = cl.c[k + 1], c2 = cl.c[k + 2], c3 = cl.c[k + 3];
+        vec2 e0 = q - c0.xy, e1 = q - c1.xy, e2 = q - c2.xy, e3 = q - c3.xy;
+        bvec4 near = lessThan(vec4(dot(e0, e0), dot(e1, e1), dot(e2, e2), dot(e3, e3)),
+                              vec4(c0.z * c0.z, c1.z * c1.z, c2.z * c2.z, c3.z * c3.z) * 1.001);
+        if (any(near)) {
+            for (int j = 0; j < 4; j++) {
+                vec4 c = cl.c[k + j];
+                vec2 dd = (q - c.xy) / c.z;
+                float r2 = dot(dd, dd);
+                if (r2 < 1.0) cov = max(cov, clamp(c.w * 1.3, 0.0, 1.0) * (1.0 - r2));
+            }
+        }
     }
     float nz = vnoise(q * 0.0011) * 0.6 + vnoise(q * 0.0034) * 0.4;
     cov = clamp((cov - 0.18 - (0.55 - nz) * 0.45) * 3.0, 0.0, 1.0);
     if (int(g.look.z + 0.5) == 4) { color = vec4(1.0, 1.0 - 0.8 * cov, 1.0 - 0.8 * cov, 1.0); return; }  // debug: coverage
     float sw = g.look.y;
     float shade = 0.45 * smoothstep(0.25 - sw, 0.25 + sw, cov) + 0.55 * smoothstep(0.6 - sw, 0.6 + sw, cov);
-    float fade = 1.0 - smoothstep(12000.0, 22000.0, length(p.xz));
     float k = 1.0 - g.look.x * shade * fade * g.sun.w;
     if (k > 0.999) discard;
     color = vec4(k, k, k, 1.0);
@@ -391,9 +406,9 @@ void shadows_now() {
     static const float dark = envf("WWHD_CLOUD_SHADOW_DARKNESS", 0.35f), debug = envf("WWHD_CLOUD_SHADOWS_DEBUG", 0.0f);
     g.look[0] = dark * (1.0f - 0.7f * sf.lit[3]) * std::clamp(1.0f - 0.6f * s.strength, 0.3f, 1.0f);
     g.look[1] = 0.04f, g.look[2] = debug;
+    if (debug == 0.0f && !cloud_scene::shadows_visible(g.look[0], g.sun[3])) return;  // it cannot change a pixel
     UploadSlice clouds = allocate_upload(sizeof(float) * 4 * 100, 256);
-    std::memset(clouds.mapped, 0, sizeof(float) * 4 * 100);
-    std::memcpy(clouds.mapped, s.shadow, sizeof(float) * 4 * size_t(std::max(0, s.nShadow)));
+    cloud_scene::shadow_clouds(s, static_cast<float(*)[4]>(clouds.mapped));
     end_encoder();
     transition_image(depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     transition_image(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -472,6 +487,12 @@ void main() {
     vInst = gl_InstanceIndex;
 }
 )glsl";
+// The cloud fragment shader computes everything that depends only on the impostor, not on the pixel, once per
+// pixel before the march, with the same expressions (impostor()): the nine spheres of blobs() (centre, radius: 30
+// sin-hashes that used to be evaluated at every march step, normal tap and shadow step), the toon palette, the ray
+// origin, the per-impostor scalars and the early-out bounds; the march evaluates the same field. (Handing them
+// over from the vertex shader as 17 flat vec4 gives the same picture but was 1.05-1.5x slower on Apple GPUs, and
+// would need more varyings than the 64 components Vulkan guarantees.)
 const char* kCloudFragment = R"glsl(#version 450
 layout(set=0, binding=0) uniform Globals {
     vec4 view0, view1, view2, proj, sun, lit, sky, params, tune, extra;
@@ -479,16 +500,9 @@ layout(set=0, binding=0) uniform Globals {
 struct Inst { vec4 center, shape, base; };
 layout(set=0, binding=1) uniform Instances { Inst i[320]; } inst;
 layout(set=0, binding=2) uniform sampler3D noiseTex;
-layout(location=0) in vec3 vWorld;
-layout(location=1) flat in int vInst;
-layout(location=0) out vec4 outColor;
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate(vec3 x) { return clamp(x, 0.0, 1.0); }
 float hash1(float n) { return fract(sin(n) * 43758.5453); }
-float smin(float a, float b, float k) {
-    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
-}
 
 // ---- shared toon shading: 3 hard bands, warm lit / cool shadow with a height-gradient ambient
 // (sky above, sea bounce below: Cumulus' ambient idea), sun-side rim and a forward-scatter silver lining
@@ -519,6 +533,69 @@ Shade palette(vec3 base, float far) {
     s.lit = mix(s.lit, haze, f), s.mid = mix(s.mid, haze, f), s.shadow = mix(s.shadow, haze, f), s.rim = mix(s.rim, haze, f * 0.5);
     return s;
 }
+
+// The per-impostor values. K[0]: ray origin (impostor space), height/width; K[1]: seed, erosion, fringe alpha
+// scale, hit alpha; K[2..4]: the palette (lit, mid, shadow, rim packed); K[5..13]: blobs()' spheres (centre,
+// radius; base row 4, middle 3, crown 2); K[14..16]: the early out (below).
+void impostor(Inst c, out vec4 K[17]) {
+    float hs = c.shape.x, seed = c.shape.y;
+    vec3 ro = -c.center.xyz / c.center.w;
+    float ero = (1.0 - saturate(c.shape.z * 1.25)) * 0.55;  // the game's fade erodes the shape
+    K[0] = vec4(ro, hs);
+    K[1] = vec4(seed, ero, saturate(c.shape.z * 4.0), saturate(c.shape.z * 6.0));
+    Shade s = palette(c.base.rgb, c.shape.w);
+    K[2] = vec4(s.lit, s.mid.r), K[3] = vec4(s.mid.gb, s.shadow.rg), K[4] = vec4(s.shadow.b, s.rim);
+    for (int i = 0; i < 4; i++) {  // base row
+        float fi = float(i);
+        float x = -0.85 + fi * 0.57 + (hash1(seed + fi) - 0.5) * 0.25;
+        float r = 0.42 + hash1(seed + fi + 7.0) * 0.16;
+        float z = (hash1(seed + fi + 13.0) - 0.5) * 0.35;
+        K[5 + i] = vec4(x, r * 0.75 * hs, z, r);
+    }
+    for (int i = 0; i < 3; i++) {  // middle
+        float fi = float(i);
+        float x = -0.5 + fi * 0.5 + (hash1(seed + fi + 21.0) - 0.5) * 0.3;
+        float r = 0.36 + hash1(seed + fi + 29.0) * 0.18;
+        float y = (0.55 + hash1(seed + fi + 37.0) * 0.25) * hs;
+        K[9 + i] = vec4(x, y, (hash1(seed + fi + 41.0) - 0.5) * 0.3, r);
+    }
+    for (int i = 0; i < 2; i++) {  // crown
+        float fi = float(i);
+        float cx = (hash1(seed + 53.0 + fi) - 0.5) * 0.7;
+        K[12 + i] = vec4(cx, (0.95 + hash1(seed + 59.0 + fi) * 0.25) * hs, 0.0, 0.26 + hash1(seed + 61.0 + fi) * 0.12);
+    }
+    // The early out. A pixel is drawn only if some marched point has sdf <= max(eps, fw) (a hit: d < eps =
+    // 0.0015 * t_entry; the fringe: dmin <= fw). Everywhere
+    //   sdf >= min_i(|p - c_i| - r_i) - 0.215 + ero - |amp| / 2
+    // (blobs' 8 smin steps are each at most k/4 below the min of their inputs: 3 x 0.12 + 5 x 0.1; the noise
+    // term (0.5 - n) * amp has n in 0..1; where the noise is skipped sdf > 0.35 anyway), and
+    //   sdf >= 0.06 - p.y + ero - |amp| / 2  (blobs' flat base)
+    // so a ray that passes outside every sphere (c_i, r_i + 0.215 + slack), or whose marched segment stays below
+    // y = 0.06 - slack, ends in the discard after the march, whatever the march does. t_entry <= |ro - bc|;
+    // 0.02 of margin for rounding. K[14..16]: |ro - c_i|^2 - R_i^2 for the line tests b^2 >= |oc|^2 - R^2, the
+    // cut height, and 1 = on (off for impostors farther than 100 of their own sizes: rounding of |oc|^2).
+    vec3 bc = vec3(0, 0.6 * hs, 0);
+    float ocb = length(ro - bc);
+    float thr = max(0.0015 * (ocb + 0.01), g.tune.x);
+    float slack = 0.5 * abs(g.params.y) + thr - ero + 0.02;
+    float w[9];
+    for (int i = 0; i < 9; i++) {
+        vec3 oc = ro - K[5 + i].xyz;
+        float R = max(K[5 + i].w + 0.215 + slack, 0.0);
+        w[i] = dot(oc, oc) - R * R;
+    }
+    K[14] = vec4(w[0], w[1], w[2], w[3]), K[15] = vec4(w[4], w[5], w[6], w[7]);
+    K[16] = vec4(w[8], 0.06 - slack, ocb < 100.0 ? 1.0 : 0.0, 0.0);
+}
+layout(location=0) in vec3 vWorld;
+layout(location=1) flat in int vInst;
+layout(location=0) out vec4 outColor;
+float smin(float a, float b, float k) {
+    // = mix(b, a, h) - k * h * (1 - h), with one difference b - a for both
+    float ba = b - a;
+    float h = clamp(0.5 + 0.5 * ba / k, 0.0, 1.0);
+    return fma(h, -ba, b) - k * h * (1.0 - h);
+}
 vec3 toon(Shade c, vec3 n, vec3 nDetail, vec3 rd, float height, float shadowTerm) {
     vec3 L = g.sun.xyz;
     float ndl = dot(n, L) * 0.5 + 0.5;
@@ -540,44 +617,31 @@ vec3 toon(Shade c, vec3 n, vec3 nDetail, vec3 rd, float height, float shadowTerm
     return col;
 }
 
-// ---- C: one impostor per cloud, raymarched against smooth-unioned spheres
-float blobs(vec3 p, float hs, float seed) {
-    float d = 1e9;
-    for (int i = 0; i < 4; i++) {  // base row
-        float fi = float(i);
-        float x = -0.85 + fi * 0.57 + (hash1(seed + fi) - 0.5) * 0.25;
-        float r = 0.42 + hash1(seed + fi + 7.0) * 0.16;
-        float z = (hash1(seed + fi + 13.0) - 0.5) * 0.35;
-        d = smin(d, length(p - vec3(x, r * 0.75 * hs, z)) - r, 0.12);
-    }
-    for (int i = 0; i < 3; i++) {  // middle
-        float fi = float(i);
-        float x = -0.5 + fi * 0.5 + (hash1(seed + fi + 21.0) - 0.5) * 0.3;
-        float r = 0.36 + hash1(seed + fi + 29.0) * 0.18;
-        float y = (0.55 + hash1(seed + fi + 37.0) * 0.25) * hs;
-        d = smin(d, length(p - vec3(x, y, (hash1(seed + fi + 41.0) - 0.5) * 0.3)) - r, 0.1);
-    }
-    for (int i = 0; i < 2; i++) {  // crown
-        float fi = float(i);
-        float cx = (hash1(seed + 53.0 + fi) - 0.5) * 0.7;
-        d = smin(d, length(p - vec3(cx, (0.95 + hash1(seed + 59.0 + fi) * 0.25) * hs, 0.0)) -
-                    (0.26 + hash1(seed + 61.0 + fi) * 0.12), 0.1);
-    }
+// ---- C: one impostor per cloud, raymarched against smooth-unioned spheres (impostor(): centre, radius)
+vec4 S[9];
+float blobs(vec3 p) {
+    // (from d = 1e9, the first smin returns the first sphere's distance exactly: h = 0)
+    float d = length(p - S[0].xyz) - S[0].w;
+    for (int i = 1; i < 4; i++) d = smin(d, length(p - S[i].xyz) - S[i].w, 0.12);  // base row
+    for (int i = 4; i < 9; i++) d = smin(d, length(p - S[i].xyz) - S[i].w, 0.1);   // middle, crown
     return max(d, -(p.y - 0.06));  // flat base
 }
-float sdf(vec3 p, float hs, float seed, float amp, float ero) {
-    float d = blobs(p, hs, seed) + ero;
+float sdf(vec3 p, vec3 noff, float amp, float ero) {
+    float d = blobs(p) + ero;
     if (d > 0.35) return d;
-    vec3 np = p * 0.8 + vec3(seed * 0.37, 0.0, seed * 0.11);
+    vec3 np = p * 0.8 + noff;
     float n = texture(noiseTex, np).g * 0.6 + texture(noiseTex, np * 2.7).r * 0.4;
     return d + (0.5 - n) * amp;
 }
 void main() {
-    Inst c = inst.i[vInst];
-    float hs = c.shape.x, seed = c.shape.y, amp = g.params.y;
-    float ero = (1.0 - saturate(c.shape.z * 1.25)) * 0.55;  // the game's fade erodes the shape
+    vec4 K[17];
+    impostor(inst.i[vInst], K);
+    for (int i = 0; i < 9; i++) S[i] = K[5 + i];
+    float hs = K[0].w, seed = K[1].x, amp = g.params.y;
+    float ero = K[1].y;
+    vec3 noff = vec3(seed * 0.37, 0.0, seed * 0.11);
     vec3 rd = normalize(vWorld);
-    vec3 ro = -c.center.xyz / c.center.w;
+    vec3 ro = K[0].xyz;
     vec3 bc = vec3(0, 0.6 * hs, 0);
     float br = 1.5 * max(1.0, hs);
     vec3 oc = ro - bc;
@@ -585,57 +649,68 @@ void main() {
     if (h < 0.0) discard;
     h = sqrt(h);
     float t = max(-b - h, 0.0), t1 = -b + h;
+    // exact early out (impostor(): the bound and why it holds): the segment stays below the flat base's cut, or
+    // the ray passes outside every grown sphere; such a ray could only end in the discard after the march
+    if (K[16].z > 0.5) {
+        if (max(ro.y + rd.y * t, ro.y + rd.y * t1) < K[16].y) discard;
+        float w[9] = float[9](K[14].x, K[14].y, K[14].z, K[14].w, K[15].x, K[15].y, K[15].z, K[15].w, K[16].x);
+        bool near = false;
+        for (int i = 0; i < 9; i++) {
+            float bi = dot(ro - S[i].xyz, rd);
+            near = near || bi * bi >= w[i];
+        }
+        if (!near) discard;
+    }
     float dmin = 1e9, tmin = t;
     bool hit = false;
     vec3 p;
     float eps = 0.0015 * t;
     for (int i = 0; i < int(g.extra.x) && t < t1; i++) {
         p = ro + rd * t;
-        float d = sdf(p, hs, seed, amp, ero);
+        float d = sdf(p, noff, amp, ero);
         if (d < dmin) { dmin = d; tmin = t; }
         if (d < eps) { hit = true; break; }
         t += max(d * 0.8, 0.008);
     }
-    Shade pal = palette(c.base.rgb, c.shape.w);
-        if (!hit) {  // frayed fringe just outside the surface
+    Shade pal = Shade(K[2].xyz, vec3(K[2].w, K[3].xy), vec3(K[3].zw, K[4].x), K[4].yzw);
+    if (!hit) {  // frayed fringe just outside the surface
         float fw = g.tune.x;
         if (dmin > fw) discard;
         vec3 q = ro + rd * tmin;
         float n = texture(noiseTex, q * 1.9 + seed).g;
         float a = (1.0 - dmin / fw) * smoothstep(0.4, 0.7, n);
         if (a < 0.05) discard;
-        a = saturate(a * 2.0) * saturate(c.shape.z * 4.0);
+        a = saturate(a * 2.0) * K[1].z;
         vec3 col = mix(pal.mid, pal.lit, saturate(q.y / (1.2 * hs)));
         outColor = vec4(col * a, a);
         return;
     }
-    vec3 nb = normalize(vec3( 1, -1, -1) * blobs(p + vec3( 1, -1, -1) * 0.06, hs, seed) +
-                          vec3(-1, -1,  1) * blobs(p + vec3(-1, -1,  1) * 0.06, hs, seed) +
-                          vec3(-1,  1, -1) * blobs(p + vec3(-1,  1, -1) * 0.06, hs, seed) +
-                          vec3( 1,  1,  1) * blobs(p + vec3( 1,  1,  1) * 0.06, hs, seed));
+    vec3 nb = normalize(vec3( 1, -1, -1) * blobs(p + vec3( 1, -1, -1) * 0.06) +
+                          vec3(-1, -1,  1) * blobs(p + vec3(-1, -1,  1) * 0.06) +
+                          vec3(-1,  1, -1) * blobs(p + vec3(-1,  1, -1) * 0.06) +
+                          vec3( 1,  1,  1) * blobs(p + vec3( 1,  1,  1) * 0.06));
     vec3 nd = nb;
     if (g.extra.y < 0.5) {
         const float e = 0.01;
-        nd = normalize(vec3( 1, -1, -1) * sdf(p + vec3( 1, -1, -1) * e, hs, seed, amp, ero) +
-                       vec3(-1, -1,  1) * sdf(p + vec3(-1, -1,  1) * e, hs, seed, amp, ero) +
-                       vec3(-1,  1, -1) * sdf(p + vec3(-1,  1, -1) * e, hs, seed, amp, ero) +
-                       vec3( 1,  1,  1) * sdf(p + vec3( 1,  1,  1) * e, hs, seed, amp, ero));
+        nd = normalize(vec3( 1, -1, -1) * sdf(p + vec3( 1, -1, -1) * e, noff, amp, ero) +
+                       vec3(-1, -1,  1) * sdf(p + vec3(-1, -1,  1) * e, noff, amp, ero) +
+                       vec3(-1,  1, -1) * sdf(p + vec3(-1,  1, -1) * e, noff, amp, ero) +
+                       vec3( 1,  1,  1) * sdf(p + vec3( 1,  1,  1) * e, noff, amp, ero));
     }
     vec3 n = normalize(mix(nb, nd, 0.15));
     float sh = 1.0;
     if (g.params.w > 0.0) {  // self-shadow: soft-shadow march toward the light through the blob field
         float ts = 0.06;
         for (int i = 0; i < int(g.params.w); i++) {
-            float dd = blobs(p + g.sun.xyz * ts, hs, seed);
+            float dd = blobs(p + g.sun.xyz * ts);
             sh = min(sh, saturate(6.0 * dd / ts + 0.5));
             ts += max(dd, 0.08);
         }
     }
     vec3 col = toon(pal, n, nd, rd, saturate(p.y / (1.1 * hs)), sh);
-    float a = saturate(c.shape.z * 6.0);
+    float a = K[1].w;
     outColor = vec4(col * a, a);
 }
-
 )glsl";
 constexpr uint32_t kMaxInstances = 320;  // a 16 KiB uniform block
 struct CloudResources {

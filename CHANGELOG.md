@@ -140,6 +140,14 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Toon clouds and cloud shadows: about 2× cheaper on the GPU, same picture** (PC, Android and Mac; Vulkan and
+  Metal). The toon clouds now work out each cloud's shape (its nine puffs and colours) once per pixel instead of at
+  every step of the ray, skip the rays that provably cannot hit a cloud, and the cloud shadows test four clouds at a
+  time, skip the pixels they cannot darken and are not drawn at all at night. Measured at Outset on an M3 Max: Lite
+  1.6× (Metal) and 2.1× (Vulkan) cheaper, High 1.5× (Metal) and 4-5× (Vulkan), cloud shadows 2.7× (Metal). The
+  picture is the same (offline comparison over eight skies: at most a few dozen isolated knife-edge pixels differ,
+  fewer than when the old shader's clouds move by a hair; shadows bit-identical).
+  Settings, tiers and environment variables are unchanged.
 - **Faster rendering no longer waits for the GPU once a step** (decomp version; #721, thanks @radialmonster). With
   **Faster rendering (replays unchanged draws)** on, the render thread waited for the graphics card to finish almost
   everything queued once per game step, when the previous step's frame was let go, and the in-between frames had one
