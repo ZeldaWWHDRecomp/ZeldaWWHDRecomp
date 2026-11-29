@@ -1834,8 +1834,8 @@ static bool modifier_down(uint16_t code, NSEventModifierFlags f, bool* known) {
     [self syncPromptColours];
 }
 
-// The colour choices are dimmed where the resolved look ignores them (#584: Original, keyboard /
-// mouse; face colours also GameCube), with the reason in front of the tooltip. Their saved state is
+// The colour choices are dimmed where the resolved look ignores them (#584: Original, GameCube,
+// keyboard / mouse), with the reason in front of the tooltip. Their saved state is
 // kept. The PlayStation look with GameCube colours says that its shapes keep their own colours.
 - (void)syncPromptColours {
     const auto look = prompt_style(_st.m, pad_family(), input_device());
@@ -2053,7 +2053,7 @@ static int self_test() {
                current().face_colours == Mapping::FaceColours::kOff && !current().prompt_text_colours,
            "button prompts: GameCube, LB/RB/LT/RT, no colours");
     // #584: the colour checkboxes are dimmed where the look ignores them, their saved state kept
-    expect(!c.faceColours.enabled && c.promptTextColours.enabled, "GameCube: icon colours dimmed, text colours available");
+    expect(!c.faceColours.enabled && !c.promptTextColours.enabled, "GameCube: icon and text colours dimmed");
     [c.faceColours selectItemWithTag:(NSInteger)Mapping::FaceColours::kGameCube];
     [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kOriginal];
     [c promptsChanged:c.prompts];

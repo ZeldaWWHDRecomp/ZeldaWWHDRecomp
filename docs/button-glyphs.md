@@ -9,7 +9,7 @@ controller layout, other controller layouts and custom button bindings.
 | **Original** | The game's usual buttons and colours. |
 | **Xbox** | Xbox-style letters and colours. |
 | **PlayStation** | Cross, circle, square and triangle. |
-| **GameCube** | A large green A, small red B, grey X and Y, purple Z, grey L/R, yellow C-stick and a Start button. |
+| **GameCube** | A large teal A in a see-through ring, a small red-orange B, lavender X and Y, a purple Z bar, curved grey L/R, a yellow C-stick and a Start button. |
 | **Keyboard / mouse** | The assigned keyboard or mouse inputs on HUD, item-menu and dialog face/shoulder prompts. |
 
 **Face buttons** is a separate setting. It chooses which controller buttons perform the game's
@@ -21,24 +21,33 @@ that input. This holds while one face button carries one of them. When two game 
 the faces (each of those inputs has a face button of its own, or one of them moves to another face
 button), the original icons are used.
 
-The GameCube style arranges the HUD buttons like a GameCube controller: A is large and to the
-right, B is down-left, X is to the right of A, and Y is above A. An action, its item and its word
-stay together when they move. The GameCube artwork replaces the original button plates. A
-and B and the shoulder plates outside the item buttons are drawn in front of the cluster; the X,
-Y and Z (R item) buttons stay behind their item picture, as the original plates and the Xbox
-and PlayStation looks do, so an equipped item is never covered (#669). Messages and menu prompts use the
-same button style. The item menu's OK and Back prompts stay close together to fit its Wii U
-layout, and the item ring keeps its existing layout.
+The GameCube style arranges the HUD buttons like a GameCube controller and spaces them like the
+GameCube release's HUD: A is large, in a see-through ring, B is down-left, X is to the right of A, Y
+is above A, Z (the R item button) sits between Y and X just outside A's ring, and the R plate sits
+up and to the right with its action word across its left half. A keeps its ring where only A and B
+show (file select, menus) or A alone, as on the GameCube. X and Y are lavender beans on dark discs,
+with their letter on the side toward A. The letters come from the game's own HUD font, leaning like
+the GameCube's. An action, its item and its word stay together when they move. The GameCube artwork
+replaces the original button plates. A is drawn first, so the other buttons and their items lie over
+its ring; B, X, Y and Z (R item) stay behind their item picture, as the original plates and the Xbox
+and PlayStation looks do, so an equipped item is never covered (#669). The shoulder plate outside
+the item buttons is drawn in front of the cluster. Action words keep the game's white with a blue
+outline, as on the GameCube. Button icons inside message text use the GameCube's compact text badges
+instead, as that release did: a mint A, a red B, grey X and Y beans, grey L and R squares, a lilac
+Z, a yellow C-stick and a grey Start, each with a black outline and a black letter.
+Other prompts, including the item menu, use the HUD buttons; outside the gameplay cluster the Z bar
+lies level instead of tilted. The item menu's OK and Back prompts stay close together to fit its Wii
+U layout, and the item ring keeps its existing layout.
 
 **Face button colours** controls the button pictures: *Xbox* (green A, red B, blue X, yellow Y),
-*GameCube* (the Xbox letters and layout in the GameCube look's colours: green A, red B, grey X and Y)
+*GameCube* (the Xbox letters and layout in the GameCube controller's colours: green A, red B, grey X and Y)
 or *Off* (the game's white buttons, still at the Xbox positions). The choice is for the Xbox look:
 the PlayStation shapes keep their own colours with Xbox and GameCube (no pad has GameCube-coloured
 shapes, and the settings say so), and the GameCube look always has its own colours.
 **Coloured face button text** controls
-the colours of action words such as “Roll” and “Attack,” including GameCube shoulder actions
-such as “Defend.” Turn the text option off to keep the game's usual word colours. Original
-prompts always keep the game's usual colours.
+the colours of action words such as “Roll” and “Attack” with the Xbox and PlayStation looks.
+Turn the text option off to keep the game's usual word colours. Original and GameCube prompts
+always keep the game's usual colours.
 
 **Shoulder names** can follow the prompt style automatically or use Nintendo, numbered or Xbox
 labels. GameCube prompts use L, R and Z. Your choices are saved.
