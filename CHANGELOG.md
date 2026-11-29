@@ -141,6 +141,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Decomp version on Linux and the Steam Deck: setup stopped at "Checking the decompiled calls against your game"**
+  (#178, Steam Deck with Bazzite, the release on an SD card). `decl_table.py: decl_lint.py failed (exit 2)`, and
+  `decl_lint.log` listed every one of the 2253 decompiled sources with `<source>:1:1: error: FileNotFound`. The cause
+  was neither the SD card nor the spaces in the folder name: the declaration table checks each source with
+  `clang++ -fsyntax-only`, which on Linux is zig's `zig c++`, and zig 0.16 runs clang's check and then reports
+  `FileNotFound` for the object file such a check never writes, for every source and in every folder. The work
+  folder's `clang++` script now drops that one line and exits as clang did, so a real compile error still fails the
+  step. The decomp version's setup on Linux and the Steam Deck can now finish this step (from any drive or folder).
 - **Decomp version: a big stutter every few seconds** (reported on Discord, Windows 11). Every 300 frames (every 5 s at
   60 fps, 2.5 s at 120 fps, 10 s at 30 fps) the decomp version's native-draw path wrote a block of about 20 long
   statistics lines (`[native-draw] ... last 300 frames`, `[j3d-desc]`, `[native-pass]`, `[j3d-d1]`,

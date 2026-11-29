@@ -11,7 +11,7 @@ with the compiler setup already downloads for the normal game and nothing from t
            -flto=thin) is linked and isolated in the IR by tools/decomp_build/unit_ir.py through llvm-mingw's own
            LLVM library (bin/libLLVM-NN.dll, the LLVM C API) and compiled to one native object (--native).
 decl_lint.py (fast mode's declaration table) runs `clang++ -fsyntax-only`: the toolchain's own clang++ (Windows:
-llvm-mingw's bin; Linux: a two-line script in the work folder that runs zig c++ for the release's target)."""
+llvm-mingw's bin; Linux: a script in the work folder that runs zig c++ for the release's target, ZIG_CLANGXX)."""
 import glob
 import os
 import platform
@@ -158,10 +158,29 @@ def clangxx_dir(tc, work):
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, "clang++")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(sh_quote(a) for a in tc.cxx))
+            f.write(ZIG_CLANGXX % {"cxx": " ".join(sh_quote(a) for a in tc.cxx)})
         os.chmod(path, 0o755)
         return d
     return os.path.dirname(tool_path(tc, "clang++"))
+
+
+# decl_lint.py's clang++ on Linux. With -fsyntax-only (how decl_lint.py runs it) clang checks the source and prints its
+# diagnostics, the output decl_lint.py reads; then zig, which looks for the object file the check does not write, adds
+# "<source>:1:1: error: FileNotFound" (zig 0.16) for every source, which decl_lint.py takes for a compile error of each
+# unit (#178: every unit failed, exit 2). The script drops that one line and exits as clang did: 1 on a real error.
+ZIG_CLANGXX = """#!/bin/sh
+case " $* " in
+*" -fsyntax-only "*) ;;
+*) exec %(cxx)s "$@" ;;
+esac
+err=$(%(cxx)s "$@" 2>&1 >/dev/null)
+err=$(printf '%%s\\n' "$err" | grep -v ': error: FileNotFound$')
+[ -n "$err" ] && printf '%%s\\n' "$err" >&2
+case "$err" in
+*": error: "* | *": fatal error: "*) exit 1 ;;
+esac
+exit 0
+"""
 
 
 def sh_quote(a):
