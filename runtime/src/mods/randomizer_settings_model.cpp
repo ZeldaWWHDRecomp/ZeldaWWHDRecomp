@@ -176,6 +176,13 @@ bool parse_settings(const std::string& line, State& s, std::string& error) {
             x.in_permalink = d.get("in_permalink").type != json::Value::Bool || d.get("in_permalink").boolean;
             s.settings.push_back(std::move(x));
         }
+        s.gear.clear(), s.locations.clear(), s.other_excluded.clear();
+        for (const auto& g : v.get("starting_gear").array)
+            s.gear.push_back({g.get("name").string(), g.get("group").string(), int(g.get("count").number), int(g.get("max").number)});
+        for (const auto& l : v.get("locations").array)
+            s.locations.push_back({l.get("name").string(), l.get("group").string(),
+                                   l.get("excluded").type == json::Value::Bool && l.get("excluded").boolean});
+        for (const auto& n : v.get("other_excluded").array) s.other_excluded.push_back(n.string());
         s.seed = v.get("seed").string(), s.permalink = v.get("permalink").string(), s.preset = v.get("preset").string();
         return true;
     } catch (const std::exception& e) {
@@ -193,6 +200,28 @@ void set(const std::string& name, int value) {
     }
     command_job({"set", name, std::to_string(value)});
 }
+void set_gear(const std::string& item, int count) {
+    {
+        std::lock_guard lock(mutex);
+        for (auto& g : current.gear)
+            if (g.name == item) g.count = count;
+    }
+    command_job({"set-gear", item, std::to_string(count)});
+}
+void gear(const std::string& which) { command_job({"gear", which}); }
+void exclude(const std::vector<std::string>& locations, bool excluded) {
+    if (locations.empty()) return;
+    {
+        std::lock_guard lock(mutex);
+        for (auto& l : current.locations)
+            for (const auto& n : locations)
+                if (l.name == n) l.excluded = excluded;
+    }
+    std::vector<std::string> args = {"exclude", excluded ? "1" : "0"};
+    args.insert(args.end(), locations.begin(), locations.end());
+    command_job(std::move(args));
+}
+void exclusions(const std::string& which) { command_job({"exclusions", which}); }
 void load_permalink(const std::string& link) { command_job({"load-permalink", link}); }
 void set_seed(const std::string& seed) { command_job({"set-seed", seed}); }
 void new_seed() { command_job({"new-seed"}); }

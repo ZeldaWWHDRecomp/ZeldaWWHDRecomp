@@ -8,6 +8,7 @@
 #include "mods/code_mods.h"
 #include "mods/mod_json.h"
 #include "mods/randomizer_settings_model.h"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -53,7 +54,8 @@ static State settled() {
 struct Fake {
     std::mutex m;
     std::vector<std::vector<std::string>> calls;
-    int mail = 0, camera = 0;
+    int mail = 0, camera = 0, sword = 1;
+    std::vector<std::string> excluded = {"Mailbox - Gold"};
     std::string seed = "Seed0";
     bool slow = false;
     host::ProcessResult operator()(const std::vector<std::string>& a) {
@@ -72,18 +74,37 @@ struct Fake {
             r.output = "{\"ok\":false,\"error\":\"" + why + "\"}\n";
             return r;
         };
+        auto loc = [&](const std::string& n) {
+            const bool on = std::find(excluded.begin(), excluded.end(), n) != excluded.end();
+            return "{\"name\":\"" + n + "\",\"group\":\"" + n.substr(0, n.find(" - ")) + "\",\"excluded\":" +
+                   (on ? "true" : "false") + "}";
+        };
         const std::string link = "P-" + std::to_string(mail) + "-" + seed;
         if (a[0] == "settings")
             return answer(",\"settings\":{\"Progress Mail\":{\"value\":" + std::to_string(mail) +
                           ",\"kind\":\"bool\",\"min\":0,\"max\":1,\"choices\":[],\"in_permalink\":true},"
                           "\"Camera\":{\"value\":" + std::to_string(camera) +
                           ",\"kind\":\"choice\",\"min\":0,\"max\":1,\"choices\":[\"Standard\",\"Reverse left/right\"],"
-                          "\"in_permalink\":false}},\"seed\":\"" + seed + "\",\"permalink\":\"" + link +
+                          "\"in_permalink\":false}},\"starting_gear\":[{\"name\":\"Progressive Sword\",\"group\":\"Equipment\","
+                          "\"count\":" + std::to_string(sword) + ",\"max\":4},{\"name\":\"Telescope\",\"group\":\"Items\","
+                          "\"count\":0,\"max\":1}],\"locations\":[" + loc("Dragon Roost Cavern - First Room Chest") + "," +
+                          loc("Mailbox - Gold") + "],\"other_excluded\":[],\"seed\":\"" + seed + "\",\"permalink\":\"" + link +
                           "\",\"preset\":\"" + (mail ? "everything" : "standard") + "\"");
         if (a[0] == "preset") return mail = a[1] == "everything", answer("");
         if (a[0] == "set" && a[1] == "Progress Mail") return mail = std::stoi(a[2]), answer("");
         if (a[0] == "set" && a[1] == "Camera") return camera = std::stoi(a[2]), answer("");
         if (a[0] == "set") return refuse("no plain setting named " + a[1]);
+        if (a[0] == "set-gear" && a[1] == "Progressive Sword" && std::stoi(a[2]) <= 4) return sword = std::stoi(a[2]), answer("");
+        if (a[0] == "set-gear") return refuse("not a count of " + a[1]);
+        if (a[0] == "gear") return sword = a[1] == "default", answer("");
+        if (a[0] == "exclude") {
+            for (size_t n = 2; n < a.size(); n++) {
+                std::erase(excluded, a[n]);
+                if (a[1] == "1") excluded.push_back(a[n]);
+            }
+            return answer("");
+        }
+        if (a[0] == "exclusions") return excluded = a[1] == "default" ? std::vector<std::string>{"Mailbox - Gold"} : std::vector<std::string>{}, answer("");
         if (a[0] == "set-seed") return seed = a[1], answer("");
         if (a[0] == "new-seed") return seed = "Random", answer("");
         if (a[0] == "load-permalink") {
@@ -110,8 +131,22 @@ static void real(const fs::path& build) {
         {"Decouple Entrances", 1},          {"Dungeon Small Keys", 4},       {"Path Hints", 5},
         {"Required Boss Items", 1},         {"Pig Color", 1}};
     for (const auto& [n, v] : chosen) set(n, v);
+    // no sword at the start (the player's report), the Telescope instead; Dragon Roost Cavern excluded
+    set_gear("Progressive Sword", 0);
+    set_gear("Telescope", 1);
+    s = settled();
+    std::vector<std::string> drc;
+    for (const auto& l : s.locations)
+        if (l.group == "Dragon Roost Cavern") drc.push_back(l.name);
+    assert(drc.size() > 10);
+    exclude(drc, true);
     s = settled();
     assert(s.error.empty() && s.preset.empty());
+    for (const auto& g : s.gear)
+        assert(g.count == (g.name == "Telescope" || g.name == "Progressive Shield" || g.name == "Ballad of Gales" ||
+                           g.name == "Song of Passing" || g.name == "Progressive Magic Meter" || g.name == "Progressive Sail"));
+    for (const auto& l : s.locations) assert(l.excluded == (l.group == "Dragon Roost Cavern" || l.name.rfind("Mailbox - Beedle", 0) == 0 ||
+                                                            l.name == "Outset Island - Orca Hit 500 Times"));
     for (const auto& [n, v] : chosen) assert(s.find(n) && s.find(n)->value == v);
     assert(!s.find("Pig Color")->in_permalink && s.find("Mix Dungeons")->in_permalink);
     // the randomizer itself, in a folder of its own
@@ -127,6 +162,11 @@ static void real(const fs::path& build) {
     cli({"preset", "standard"});
     cli({"set-seed", "ModelTest"});
     for (const auto& [n, v] : chosen) cli({"set", n, std::to_string(v)});
+    cli({"set-gear", "Progressive Sword", "0"});
+    cli({"set-gear", "Telescope", "1"});
+    std::vector<std::string> ex = {"exclude", "1"};
+    ex.insert(ex.end(), drc.begin(), drc.end());
+    cli(ex);
     State theirs;
     std::string error;
     assert(parse_settings(cli({"settings"}), theirs, error));
@@ -137,6 +177,8 @@ static void real(const fs::path& build) {
     load_permalink(theirs.permalink);
     s = settled();
     assert(s.permalink == theirs.permalink && s.find("Randomize Cave Entrances")->value == 2);
+    for (const auto& g : s.gear)
+        if (g.name == "Progressive Sword") assert(g.count == 0);
     fs::remove_all(other);
 }
 
@@ -207,6 +249,34 @@ int main(int argc, char** argv) {
     assert(fake.calls.size() == 4 && fake.calls[0][0] == "set-seed" && fake.calls[1][0] == "settings" &&
            fake.calls[2][0] == "set" && fake.calls[3][0] == "settings");
     assert(s.seed == "Alpha" && s.find("Camera")->value == 1);
+
+    // the starting gear and the excluded locations: read, a change shown at once, refusals kept
+    s = settled();
+    assert(s.gear.size() == 2 && s.gear[0].name == "Progressive Sword" && s.gear[0].count == 1 && s.gear[0].max == 4 &&
+           s.gear[0].group == "Equipment");
+    assert(s.locations.size() == 2 && !s.locations[0].excluded && s.locations[1].excluded &&
+           s.locations[0].group == "Dragon Roost Cavern" && s.other_excluded.empty());
+    fake.slow = true;
+    set_gear("Progressive Sword", 0);
+    exclude({"Dragon Roost Cavern - First Room Chest", "Mailbox - Gold"}, true);
+    assert(state().gear[0].count == 0 && state().locations[0].excluded && state().busy);
+    s = settled();
+    fake.slow = false;
+    assert(s.gear[0].count == 0 && s.locations[0].excluded && s.locations[1].excluded && s.error.empty());
+    fake.calls.clear();
+    exclude({}, true);  // (nothing: no command)
+    exclude({"Mailbox - Gold"}, false);
+    s = settled();
+    assert(fake.calls.size() == 2 && fake.calls[0] == (std::vector<std::string>{"exclude", "0", "Mailbox - Gold"}));
+    assert(!s.locations[1].excluded);
+    set_gear("Progressive Sword", 9);
+    assert(settled().error.find("not a count") != std::string::npos);
+    gear("default");
+    exclusions("none");
+    s = settled();
+    assert(s.gear[0].count == 1 && !s.locations[0].excluded && !s.locations[1].excluded && s.error.empty());
+    exclusions("default");
+    settled();
 
     // a pasted permalink fills them; a refused one keeps them and says why
     load_permalink("P-1-Pasted");

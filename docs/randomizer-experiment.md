@@ -15,8 +15,9 @@ In the game, open **Settings > Randomizer** (Esc opens Settings on a computer):
   new game**: they apply to the game made next, not to the one you play), type a seed name (or leave
   it empty for a new random one), or paste a **Permalink** instead: it brings all its settings
   (entrance randomizer included) and its seed, and the preset is not used.
-- **Customize...** (on a computer) shows every setting, on the same six pages as the setup window
-  (where items can be, dungeons, entrances, hints, starting items, convenience): checkboxes, sliders
+- **Customize...** (on a computer) shows every setting, on the same eight pages as the setup window
+  (where items can be, dungeons, entrances, hints, hearts and spoils, convenience, starting gear,
+  excluded locations): checkboxes, sliders
   and lists, with the mouse, the keyboard or a controller. A preset fills them all; any change makes
   them "custom"; the entrance randomizer is summed up above the pages. **Permalink of these
   settings** is the randomizer's own permalink of them (**Copy this permalink**), and a permalink
@@ -24,7 +25,15 @@ In the game, open **Settings > Randomizer** (Esc opens Settings on a computer):
   new seed name. The settings are kept for the next start (in `randomizer/game-settings` of the data
   folder: the game's own, separate from the setup window's). Settings marked "yours: not in the
   permalink" (camera, HUD and the like) are your preferences: they don't change the game a permalink
-  makes. **Presets only** goes back to the presets. On Android the presets and a pasted permalink
+  makes. **Starting gear** is what every game starts with: a checkbox per item, a count for the
+  progressive items and the small keys (Progressive Sword 0 to 4, bow, bombs, shield, sail, songs,
+  pearls, Triforce shards, dungeon items...), with **The randomizer's default** (the Hero's Sword, a
+  shield, magic, the Swift Sail, the Ballad of Gales and the Song of Passing) and **None**. Every
+  game also starts with the Wind Waker and Wind's Requiem; Swordless takes the sword and the
+  Hurricane Spin out, and a swordless game can't start with them. **Excluded locations** lists every
+  location by place (dungeons first), with a search and **Exclude all** / **Exclude none** per
+  place: an excluded location holds no item the game needs. Both are part of the permalink, as in
+  the PC randomizer, and the line above the pages sums them up. **Presets only** goes back to the presets. On Android the presets and a pasted permalink
   stay the choices; the setup window has every setting too (see [In the setup window](#in-the-setup-window)).
 - **Make this game**: setup makes it from your installed game in the background while you keep
   playing, checks it and builds it. The page shows what it is doing; **Cancel** stops it (on a
@@ -58,7 +67,7 @@ Wind Waker HD (Windows, macOS) or start it with `--setup` (any computer, the way
 
 **Randomized games (TWWHD Randomizer)** has the same, and more:
 - **New game** has the presets, the seed name, the permalink (copy, or paste one), and every
-  setting on six pages. **Make this game** makes and builds it; the game plays it from its next
+  setting on eight pages, the starting gear and the excluded locations among them. **Make this game** makes and builds it; the game plays it from its next
   start.
 - **Games** lists the game as it is and every randomized game made or imported, each with
   **Play this**, **Copy permalink**, **Spoiler log...** (it asks first) and **Delete...** (asks

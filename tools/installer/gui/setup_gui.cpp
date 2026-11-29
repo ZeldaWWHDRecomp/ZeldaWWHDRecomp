@@ -1372,6 +1372,11 @@ struct Rando {
     bool loaded = false, available = false;
     std::string unavailable;  // why not (setup's message)
     std::vector<RandoSetting> settings;
+    std::vector<rando_settings::GearItem> gear;       // the starting gear (every item it can hold)
+    std::vector<rando_settings::Location> locations;  // the locations that can be excluded
+    std::vector<std::string> other_excluded;          // excluded ones no place offers (a permalink's)
+    char location_filter[96] = {};
+    std::string shown_filter;
     std::string seed, permalink;
     std::vector<RandoSeed> seeds;
     std::string playing = "vanilla";
@@ -1425,6 +1430,13 @@ static void rando_read(const J& ev) {
                 for (const auto& l : c->a) x.choices.push_back(l.s);
             R.settings.push_back(x);
         }
+    R.gear.clear(), R.locations.clear(), R.other_excluded.clear();
+    if (const J* g = ev.get("starting_gear"))
+        for (const auto& x : g->a) R.gear.push_back({x.str("name"), x.str("group"), (int)x.num("count"), (int)x.num("max")});
+    if (const J* l = ev.get("locations"))
+        for (const auto& x : l->a) R.locations.push_back({x.str("name"), x.str("group"), x.boolean("excluded")});
+    if (const J* o = ev.get("other_excluded"))
+        for (const auto& x : o->a) R.other_excluded.push_back(x.s);
     R.seed = ev.str("seed"), R.permalink = ev.str("permalink");
     snprintf(R.seed_edit, sizeof R.seed_edit, "%s", R.seed.c_str());
     R.seeds.clear();
@@ -1476,6 +1488,110 @@ static void rando_rows(const RandoRow* rows, size_t n) {
             rando_send("rando_change", "\"set\": {" + jstr(s->name) + ": " + std::to_string(v) + "}");
         }
         ImGui::PopID();
+    }
+}
+
+static std::string jlist(const std::vector<std::string>& names) {
+    std::string r = "[";
+    for (size_t i = 0; i < names.size(); i++) r += (i ? ", " : "") + jstr(names[i]);
+    return r + "]";
+}
+
+static size_t rando_excluded() {
+    size_t n = R.other_excluded.size();
+    for (const auto& l : R.locations) n += l.excluded;
+    return n;
+}
+
+// Starting gear (the randomizer's Starting Gear): a checkbox per item, a count for the progressive ones and the keys
+static void rando_gear_page() {
+    // (the line above the pages says what it is now)
+    muted("Every game also starts with the Wind Waker and Wind's Requiem. Progressive items count up (Progressive "
+          "Sword 1: the Hero's Sword, 4: the full Master Sword). Hearts and spoils are on their own page.");
+    if (button("The randomizer's default", ImVec2(0, 0), false, !busy())) rando_send("rando_change", "\"gear_reset\": \"default\"");
+    ImGui::SameLine();
+    if (button("None", ImVec2(0, 0), false, !busy())) rando_send("rando_change", "\"gear_reset\": \"none\"");
+    for (const std::string& group : rando_settings::groups(R.gear)) {
+        ImGui::SeparatorText(group.c_str());
+        for (auto& g : R.gear) {
+            if (g.group != group) continue;
+            ImGui::PushID(g.name.c_str());
+            int v = g.count;
+            bool changed = false;
+            if (g.max <= 1) {
+                bool b = v > 0;
+                if (g.max == 0) ImGui::BeginDisabled();
+                changed = checkbox(g.name.c_str(), &b);
+                if (g.max == 0) ImGui::EndDisabled(), ImGui::SameLine(), muted("(not in a swordless game)");
+                v = b;
+            } else {
+                ImGui::SetNextItemWidth(160);
+                changed = ImGui::SliderInt(g.name.c_str(), &v, 0, g.max);
+            }
+            if (changed && v != g.count && !busy()) {
+                g.count = v;
+                rando_send("rando_change", "\"gear\": {" + jstr(g.name) + ": " + std::to_string(v) + "}");
+            }
+            ImGui::PopID();
+        }
+    }
+}
+
+// Excluded locations (the randomizer's Excluded Locations): by place, with a search and all of a place at once
+static void rando_excluded_page() {
+    ImGui::Text("Excluded: %zu of %zu locations", rando_excluded(), R.locations.size());
+    muted("An excluded location holds no item the game needs (a rupee, say), so it never has to be visited. Only "
+          "locations that could hold one (Where items can be) make a difference. The randomizer's default excludes "
+          "Beedle's membership rewards and the Orca's 500 hits. Excluding the "
+                           "first rooms of a dungeon can leave its first small key no place: the randomizer then stops "
+                           "after 3 minutes and says so.");
+    if (button("The randomizer's default##ex", ImVec2(0, 0), false, !busy())) rando_send("rando_change", "\"exclusions\": \"default\"");
+    ImGui::SameLine();
+    if (button("None##ex", ImVec2(0, 0), false, !busy())) rando_send("rando_change", "\"exclusions\": \"none\"");
+    ImGui::SetNextItemWidth(320);
+    ImGui::InputTextWithHint("Search", "a place or a location", R.location_filter, sizeof R.location_filter);
+    const std::string filter = R.location_filter;
+    const bool refilter = filter != R.shown_filter;
+    R.shown_filter = filter;
+    bool any = false;
+    for (const std::string& group : rando_settings::groups(R.locations)) {
+        std::vector<rando_settings::Location*> rows;
+        size_t out = 0;
+        for (auto& l : R.locations)
+            if (l.group == group && rando_settings::matches(l.name, filter)) rows.push_back(&l), out += l.excluded;
+        if (rows.empty()) continue;
+        any = true;
+        ImGui::PushID(group.c_str());
+        if (refilter) ImGui::SetNextItemOpen(!filter.empty());
+        const std::string head = group + "  (" + std::to_string(out) + " of " + std::to_string(rows.size()) + " excluded)###head";
+        if (ImGui::CollapsingHeader(head.c_str())) {
+            std::vector<std::string> names;
+            for (const auto* l : rows) names.push_back(l->name);
+            if (button(filter.empty() ? "Exclude all" : "Exclude these", ImVec2(0, 0), false, !busy()))
+                rando_send("rando_change", "\"exclude\": " + jlist(names));
+            ImGui::SameLine();
+            if (button(filter.empty() ? "Exclude none" : "Exclude none of these", ImVec2(0, 0), false, !busy()))
+                rando_send("rando_change", "\"include\": " + jlist(names));
+            for (auto* l : rows) {
+                const std::string shown = l->name.size() > group.size() + 3 && l->name.rfind(group + " - ", 0) == 0
+                                              ? l->name.substr(group.size() + 3) : l->name;
+                bool v = l->excluded;
+                ImGui::PushID(l->name.c_str());
+                if (checkbox(shown.c_str(), &v) && !busy()) {
+                    l->excluded = v;
+                    rando_send("rando_change", std::string(v ? "\"exclude\": " : "\"include\": ") + jlist({l->name}));
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::PopID();
+    }
+    if (!any) muted("No location has \"" + filter + "\" in its name.");
+    if (!R.other_excluded.empty()) {
+        std::string list;
+        for (const auto& n : R.other_excluded) list += (list.empty() ? "" : ", ") + n;
+        muted("Also excluded (a permalink's; no place above offers them): " + list);
+        if (button("Exclude none of them", ImVec2(0, 0), false, !busy())) rando_send("rando_change", "\"include\": " + jlist(R.other_excluded));
     }
 }
 
@@ -1569,12 +1685,22 @@ static void screen_randomizer() {
             ImGui::SameLine();
             if (button("Use this permalink", ImVec2(0, 0), false, !busy() && R.permalink_edit[0]))
                 rando_send("rando_change", "\"permalink\": " + jstr(R.permalink_edit));
-            for (int i = 0; i < (int)std::size(rando_settings::kPages); i++) {
-                if (i) ImGui::SameLine();
-                if (ImGui::RadioButton(rando_settings::kPages[i].title, R.page == i)) R.page = i;
+            ImGui::TextWrapped("Starting gear: %s. Excluded locations: %zu.", rando_settings::gear_text(R.gear).c_str(), rando_excluded());
+            for (int i = 0; i < (int)rando_settings::kPageCount; i++) {
+                const char* title = rando_settings::page_title(i);
+                if (i) {  // (eight pages: a narrow window wraps them)
+                    const ImGuiStyle& st = ImGui::GetStyle();
+                    const float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(title).x;
+                    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;  // (line start)
+                    if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w <= right)
+                        ImGui::SameLine();
+                }
+                if (ImGui::RadioButton(title, R.page == i)) R.page = i;
             }
             ImGui::Separator();
-            rando_rows(rando_settings::kPages[R.page].rows, rando_settings::kPages[R.page].count);
+            if (rando_settings::is_gear_page(R.page)) rando_gear_page();
+            else if (rando_settings::is_excluded_page(R.page)) rando_excluded_page();
+            else rando_rows(rando_settings::kPages[R.page].rows, rando_settings::kPages[R.page].count);
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -2307,7 +2433,7 @@ static void automation_frame() {
             else if (k == "desktop_entry") A.desktop_entry = kv.second.t == J::Bool && kv.second.b;
             else if (k == "open_details") details_open = true;
             else if (k == "rando_tab") R.select_tab = v == "new" ? 1 : 0;  // the Randomizer page's Games / New game
-            else if (k == "rando_page") R.page = std::clamp(atoi(v.c_str()), 0, 5);
+            else if (k == "rando_page") R.page = std::clamp(atoi(v.c_str()), 0, int(rando_settings::kPageCount) - 1);
             else if (k == "rando_import") rando_import(v);  // as if chosen with Import seed...
         }
     }

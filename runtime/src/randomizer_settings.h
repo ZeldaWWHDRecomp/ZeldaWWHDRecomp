@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-// The randomizer's settings as the player sees them: the six pages of settings by the randomizer's own names
+// The randomizer's settings as the player sees them: the six pages of plain settings by the randomizer's own names
 // (tools/rando/twwhd_rando/options.cpp nameToSetting, the names wwhd-rando's settings command gives) with the port's
-// labels (every plain setting but No Spoiler Log: race mode, which the port refuses), shared by the setup window (tools/installer/gui/setup_gui.cpp, Randomized games > New game) and the game's
+// labels (every plain setting but No Spoiler Log: race mode, which the port refuses), then the two list pages (the
+// starting gear and the excluded locations: wwhd-rando's settings command gives them as lists), shared by the setup window (tools/installer/gui/setup_gui.cpp, Randomized games > New game) and the game's
 // Settings > Randomizer (overlay/randomizer_tab.cpp); and the short summary of a seed's settings that page shows,
 // from the description setup keeps per seed (tools/installer/randomizer_seeds.py describe_settings: the preset the
 // settings are, or the closest preset and what differs from it, and every setting's value).
 #pragma once
+#include <cctype>
 #include <cstddef>
 #include <iterator>
 #include <map>
@@ -78,11 +80,68 @@ struct Page {
 inline constexpr Page kPages[] = {
     {"Where items can be", kPlaces, std::size(kPlaces)}, {"Dungeons", kDungeons, std::size(kDungeons)},
     {"Entrances", kEntrances, std::size(kEntrances)},    {"Hints", kHints, std::size(kHints)},
-    {"Starting items", kStart, std::size(kStart)},       {"Convenience", kConvenience, std::size(kConvenience)},
+    {"Hearts and spoils", kStart, std::size(kStart)},    {"Convenience", kConvenience, std::size(kConvenience)},
 };
+
+// The two list pages after kPages: the randomizer's Starting Gear (the items every game starts with: sword, shield,
+// songs, ...; wwhd-rando set-gear / gear default|none) and Excluded Locations (places that hold no progress item:
+// exclude 1|0 / exclusions default|none). Both are in the permalink, as the PC randomizer's.
+inline constexpr const char* kGearPage = "Starting gear";
+inline constexpr const char* kExcludedPage = "Excluded locations";
+inline constexpr size_t kPageCount = std::size(kPages) + 2;
+inline const char* page_title(size_t page) {
+    return page < std::size(kPages) ? kPages[page].title : page == std::size(kPages) ? kGearPage : kExcludedPage;
+}
+inline bool is_gear_page(size_t page) { return page == std::size(kPages); }
+inline bool is_excluded_page(size_t page) { return page == std::size(kPages) + 1; }
+
+// one item the starting gear can hold (settings "starting_gear"): how many of it, at most `max` (0: none with these
+// settings, the sword of a swordless game)
+struct GearItem {
+    std::string name, group;
+    int count = 0, max = 0;
+};
+// one location that can be excluded (settings "locations"), by its place ("Dragon Roost Cavern", "Windfall Island")
+struct Location {
+    std::string name, group;
+    bool excluded = false;
+};
+
+// the starting gear in a few words: "Progressive Shield, Progressive Bow x2, Ballad of Gales" ("nothing": none)
+inline std::string gear_text(const std::vector<GearItem>& gear) {
+    std::string out;
+    for (const auto& g : gear)
+        if (g.count > 0) out += (out.empty() ? "" : ", ") + g.name + (g.count > 1 ? " x" + std::to_string(g.count) : "");
+    return out.empty() ? "nothing" : out;
+}
+
+// whether `text` has `filter` in it, case aside (the excluded locations' search field; "" everything)
+inline bool matches(const std::string& text, const std::string& filter) {
+    if (filter.empty()) return true;
+    auto low = [](std::string s) {
+        for (char& c : s) c = char(std::tolower((unsigned char)c));
+        return s;
+    };
+    return low(text).find(low(filter)) != std::string::npos;
+}
+
+// the groups of `items` (GearItem or Location) in the order they come
+template <class T>
+inline std::vector<std::string> groups(const std::vector<T>& items) {
+    std::vector<std::string> out;
+    for (const auto& i : items)
+        if (out.empty() || out.back() != i.group) {
+            bool seen = false;
+            for (const auto& g : out) seen = seen || g == i.group;
+            if (!seen) out.push_back(i.group);
+        }
+    return out;
+}
 
 // our label of a setting (the randomizer's name when it has none)
 inline std::string label(const std::string& name) {
+    if (name == "Starting Gear") return kGearPage;
+    if (name == "Excluded Locations") return kExcludedPage;
     for (const Page& p : kPages)
         for (size_t i = 0; i < p.count; i++)
             if (name == p.rows[i].name) return p.rows[i].label;

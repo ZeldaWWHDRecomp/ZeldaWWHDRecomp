@@ -4596,7 +4596,8 @@ def gui_main(args):
         import randomizer_seeds
         work = randomizer_seeds.settings_dir(ctx.data_dir)
         st = randomizer_seeds.call(sys.modules[__name__], work, "settings", log=False)
-        reply(req, settings=st["settings"], seed=st["seed"], permalink=st["permalink"],
+        reply(req, settings=st["settings"], starting_gear=st.get("starting_gear", []), locations=st.get("locations", []),
+              other_excluded=st.get("other_excluded", []), seed=st["seed"], permalink=st["permalink"],
               seeds=randomizer_seeds.listing(ctx.data_dir, bool(ctx.state().get("code_mods"))), **kw)
 
     def rando_guard(req):
@@ -4623,7 +4624,9 @@ def gui_main(args):
         rando_reply(req)
 
     def do_rando_change(req):
-        """{set: {name: index}} | {preset} | {seed} | {new_seed: true} | {permalink} | {defaults: true}"""
+        """{set: {name: index}} | {gear: {item: count}} | {gear_reset: "default"|"none"} | {exclude: [location, ...]}
+        | {include: [location, ...]} | {exclusions: "default"|"none"} | {preset} | {seed} | {new_seed: true} |
+        {permalink} | {defaults: true}"""
         import randomizer_seeds
         if rando_guard(req):
             return
@@ -4632,6 +4635,15 @@ def gui_main(args):
         try:
             for name, value in (req.get("set") or {}).items():
                 randomizer_seeds.call(me, work, "set", name, int(value))
+            if req.get("gear_reset"):
+                randomizer_seeds.call(me, work, "gear", str(req["gear_reset"]))
+            for name, count in (req.get("gear") or {}).items():
+                randomizer_seeds.call(me, work, "set-gear", name, int(count))
+            if req.get("exclusions"):
+                randomizer_seeds.call(me, work, "exclusions", str(req["exclusions"]))
+            for flag, key in (("0", "include"), ("1", "exclude")):
+                if req.get(key):
+                    randomizer_seeds.call(me, work, "exclude", flag, *[str(n) for n in req[key]])
             if req.get("defaults"):
                 randomizer_seeds.call(me, work, "defaults")
             if req.get("preset"):
