@@ -62,7 +62,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 6
+VERSION = 7
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -864,11 +864,105 @@ def embedded_files(src):
     return out
 
 
+# ---- mip chains for the replaced pictures (pure Python) ----------------------------------------------------
+
+_SRGB_TO_LINEAR = [round(65535 * ((v / 255) / 12.92 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4)) for v in range(256)]
+_LINEAR_TO_SRGB = None
+
+
+def _linear_to_srgb():
+    global _LINEAR_TO_SRGB
+    if _LINEAR_TO_SRGB is None:
+        out = bytearray(65536)
+        for v in range(65536):
+            x = v / 65535
+            out[v] = min(255, round(255 * (12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055)))
+        _LINEAR_TO_SRGB = bytes(out)
+    return _LINEAR_TO_SRGB
+
+
+def mip_count(w, h):
+    """A full chain down to 1 x 1, as GX2 counts it (and as the kit's own textures have it)."""
+    return max(w, h).bit_length()
+
+
+def _half(cur, sw, sh):
+    """One box-filtered level (each output texel the mean of the source texels it covers; 2 x 2 for even sides)."""
+    dw, dh = max(1, sw >> 1), max(1, sh >> 1)
+    out = []
+    if sw == 2 * dw and sh == 2 * dh:
+        stride = 4 * sw
+        for y in range(dh):
+            sums = list(map(int.__add__, cur[2 * y * stride:(2 * y + 1) * stride], cur[(2 * y + 1) * stride:(2 * y + 2) * stride]))
+            row = [0] * (4 * dw)
+            for c in range(4):
+                row[c::4] = [(a + b + 2) >> 2 for a, b in zip(sums[c::8], sums[4 + c::8])]
+            out += row
+        return out, dw, dh
+    for y in range(dh):
+        y0, y1 = y * sh // dh, (y + 1) * sh // dh
+        for x in range(dw):
+            x0, x1 = x * sw // dw, (x + 1) * sw // dw
+            n = (y1 - y0) * (x1 - x0)
+            for c in range(4):
+                t = sum(cur[(yy * sw + xx) * 4 + c] for yy in range(y0, y1) for xx in range(x0, x1))
+                out.append((t + n // 2) // n)
+    return out, dw, dh
+
+
+def mip_chain(w, h, rgba, srgb):
+    """[(width, height, RGBA8 bytes)] for levels 1.. of a w x h picture: box-filtered in linear light when the
+    texture is sRGB (16-bit working values, so the small levels don't drift), alpha linear."""
+    lut = _SRGB_TO_LINEAR if srgb else [v * 257 for v in range(256)]
+    cur = [lut[v] for v in rgba]
+    cur[3::4] = [v * 257 for v in rgba[3::4]]
+    back = _linear_to_srgb() if srgb else bytes((v + 128) // 257 for v in range(65536))
+    alpha = bytes((v + 128) // 257 for v in range(65536))
+    levels = []
+    sw, sh = w, h
+    for _ in range(1, mip_count(w, h)):
+        cur, sw, sh = _half(cur, sw, sh)
+        texels = bytearray(back[v] for v in cur)
+        texels[3::4] = bytes(alpha[v] for v in cur[3::4])
+        levels.append((sw, sh, bytes(texels)))
+    return levels
+
+
+def linear_aligned_level(w, h, level):
+    """(pitch, rows, size) of a level of a w x h linear-aligned RGBA8 surface (LatteAddrLib _ComputeSurfaceInfoLinear:
+    levels above 0 are padded to powers of two, the pitch to 64 texels; the base align is 256 bytes)."""
+    lw, lh = max(1, w >> level), max(1, h >> level)
+    if level:
+        lw, lh = 1 << (lw - 1).bit_length(), 1 << (lh - 1).bit_length()
+    pitch = -(-lw // 64) * 64
+    return pitch, lh, pitch * lh * 4
+
+
+def pack_mips(w, h, levels):
+    """The mip data block (level 1 first, every level padded to its pitch and rows, 256-aligned) and the GX2
+    mipOffset table (mipOffset[0]: level 1's offset from the image as GX2CalcSurfaceSizeAndAlignment gives it,
+    mipOffset[k]: level k + 1 from the mip pointer)."""
+    blob = bytearray()
+    offsets = [0] * 13
+    offsets[0] = linear_aligned_level(w, h, 0)[2]
+    for k, (lw, lh, texels) in enumerate(levels, start=1):
+        pitch, rows, size = linear_aligned_level(w, h, k)
+        blob += bytes(-len(blob) % 256)
+        if k >= 2:
+            offsets[k - 1] = len(blob)
+        level = bytearray(size)
+        for y in range(lh):
+            level[y * pitch * 4:y * pitch * 4 + lw * 4] = texels[y * lw * 4:(y + 1) * lw * 4]
+        blob += level
+    return bytes(blob), offsets
+
+
 def override_textures(out, overrides):
     """Replace the pictures of kit textures in `out` (the room's copy of the kit BFRES) with PNGs: the FTEX header
-    is rewritten in place for one linear RGBA8 level appended at the end (as notebook_model does for its model's
-    texture), so the material texture references, the texture dictionary and the SRT animations stay valid.
-    overrides: {kit texture name: PNG bytes}. Returns [(name, width, height, format)]."""
+    is rewritten in place for a linear RGBA8 picture with a full box-filtered mip chain, both appended at the end
+    (the base level as notebook_model does for its model's texture), so the material texture references, the
+    texture dictionary and the SRT animations stay valid.
+    overrides: {kit texture name: PNG bytes}. Returns [(name, width, height, format, mip levels)]."""
     textures = dict(out.dict(out.rel(0x24))) if out.rel(0x24) else {}
     done = []
     for name in sorted(overrides):
@@ -885,25 +979,30 @@ def override_textures(out, overrides):
                 'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
                 % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
         srgb = COLOUR_FORMATS[fmt]
+        levels = mip_chain(w, h, rgba, srgb)
+        mips, offsets = pack_mips(w, h, levels)
         at = out.append(rgba, 0x2000)
+        mip_at = out.append(mips, 0x2000)
+        count = 1 + len(levels)
         out.put('I', surf + 0x04, w)
         out.put('I', surf + 0x08, h)
-        out.put('I', surf + 0x10, 1)                                   # mip levels
+        out.put('I', surf + 0x10, count)                               # mip levels
         out.put('I', surf + 0x14, base.FMT_RGBA8_SRGB if srgb else 0x1A)
         out.put('I', surf + 0x20, len(rgba))                           # image size
-        out.put('I', surf + 0x28, 0)                                   # mip size
+        out.put('I', surf + 0x28, len(mips))                           # mip size
         out.put('I', surf + 0x30, base.TILE_LINEAR_ALIGNED)
         out.put('I', surf + 0x34, 0)                                   # swizzle
         out.put('I', surf + 0x38, 0x100)                               # alignment
         out.put('I', surf + 0x3C, w)                                   # pitch (texels)
         for k in range(13):
-            out.put('I', surf + 0x40 + 4 * k, 0)                       # mip offsets
-        out.put('I', t + 0x7C, 1)                                      # view: mip levels
+            out.put('I', surf + 0x40 + 4 * k, offsets[k])              # mip offsets
+        out.put('I', t + 0x78, 0)                                      # view: first mip
+        out.put('I', t + 0x7C, count)                                  # view: mip levels
         for k in range(5):
             out.put('I', t + 0x8C + 4 * k, 0)                          # registers: the game initialises them
         out.set_rel(t + 0xB0, at)
-        out.put('i', t + 0xB4, 0)                                      # no mip data
-        done.append((name, w, h, 'RGBA8_SRGB' if srgb else 'RGBA8'))
+        out.set_rel(t + 0xB4, mip_at)
+        done.append((name, w, h, 'RGBA8_SRGB' if srgb else 'RGBA8', count))
     return done
 
 

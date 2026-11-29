@@ -430,9 +430,10 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
   material's shader, its samplers (repeat or clamp) and its texture animations as they are. Your model's UVs
   decide where the picture lands; the size of the kit's texture doesn't matter.
 - A picture is an 8-bit RGB or RGBA PNG, 64 to 1024 pixels wide (a multiple of 64) and 8 to 1024 high (a
-  multiple of 8), up to 8 MiB. It is stored as it is, one level without mipmaps (RGBA8, sRGB when the kit's
-  texture is), so a picture that repeats many times far away can shimmer: paint it soft, and don't make it
-  larger than the room needs (about 64 to 128 pixels per metre).
+  multiple of 8), up to 8 MiB. It is stored as it is (RGBA8, sRGB when the kit's texture is) with a full
+  mip chain down to 1 x 1 that the builder makes for you (each level the mean of four texels, in linear
+  light for sRGB), like the kit's own textures, so a picture far away doesn't shimmer. Don't make it larger
+  than the room needs (about 64 to 128 pixels per metre): a 1024 x 1024 picture takes 5.3 MiB of the room.
 - Only colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit). A material's other textures
   (masks, the second layer of the sea's edge) stay the kit's.
 - Pick a kit material that behaves as the surface should: opaque, cut out or see-through is the material's,
