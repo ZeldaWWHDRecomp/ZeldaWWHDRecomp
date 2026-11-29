@@ -1109,6 +1109,26 @@ public:
         if (!state->done) why = state->failure;
         return state->done;
     }
+    bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) override {
+        struct State {
+            std::mutex m;
+            std::condition_variable cv;
+            bool finished = false, done = false;
+            std::string failure;
+        };
+        auto state = std::make_shared<State>();
+        post([state, mod, no, on](Cpu*) {  // the game thread: the working record is the game's
+            std::string failure;
+            const bool done = ::mod_stages::set_switch(mod, no, on, failure);
+            std::lock_guard l(state->m);
+            state->done = done, state->failure = failure, state->finished = true;
+            state->cv.notify_all();
+        });
+        std::unique_lock l(state->m);
+        if (!state->cv.wait_for(l, std::chrono::seconds(15), [&] { return state->finished; })) return why = "the game didn't answer", false;
+        if (!state->done) why = state->failure;
+        return state->done;
+    }
     std::vector<ModStage> mod_stages() override {
         std::vector<ModStage> out;
         for (const auto& s : ::mod_stages::stages()) {

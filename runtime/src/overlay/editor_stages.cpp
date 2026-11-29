@@ -33,10 +33,16 @@ struct StagesUi {
     Value built;         // the last rebuild's results
     int exit_target = 0, door_room = 1, door_lock = 0, chest_item = 0, enemy = 0;
     float lava_size[2] = {1000, 1000};
+    // the puzzle kit: the switch a piece sets or waits for (a name), an AND's inputs (names, comma-separated), a timer
+    char sw_name[33] = "door", and_inputs[200] = "", back_switch[33] = "";
+    float seconds = 0;
+    int chest_rule = 0, torch_style = 0;
     Value templates;  // list_stage_templates (asked once)
     bool templates_asked = false, sky_only = false, updraft = false;
 } U;
-const char* const kLocks[] = {"none", "small_key", "boss", "shutter"};
+const char* const kLocks[] = {"none", "small_key", "boss", "shutter", "enemies", "sealed"};
+const char* const kChestRules[] = {"normal", "appears on the switch", "appears when the enemies are defeated", "locked until the switch"};
+const char* const kTorchStyles[] = {"stand", "wooden", "wall"};
 const char* const kItems[] = {"small_key", "map", "compass", "boss_key", "heart_container"};
 const char* const kEnemies[] = {"bokoblin", "chuchu", "keese", "darknut"};
 // a template's facts for its line in the list: "GTower  (1 room, sky, doors: boss knob)"
@@ -264,21 +270,34 @@ void stages_area(const Value& m) {
     ImGui::InputInt("##door_room", &U.door_room);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120);
-    ImGui::Combo("##door_lock", &U.door_lock, kLocks, 4);
+    ImGui::Combo("##door_lock", &U.door_lock, kLocks, 6);
     ImGui::SameLine();
     if (ImGui::Button("Door here (to that room)")) {
         Value p;
         p["to_room"] = U.door_room;
         p["lock"] = kLocks[U.door_lock];
-        if (U.door_lock == 3) p["switch"] = 0;
+        if (U.door_lock == 3) p["switch"] = std::string(U.sw_name);
+        if (U.back_switch[0]) p["back_switch"] = std::string(U.back_switch);
         place("door", p);
     }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("shutter: bars until the switch below is on; enemies: bars on this room's side until its enemies are defeated;\n"
+                          "sealed (to this room's own number): bars for good. Back bars: the other side stays barred until that switch is on");
+    ImGui::SetNextItemWidth(140);
+    text_entry::field("Back bars switch", U.back_switch, sizeof U.back_switch, 0, "(none)");
     ImGui::SetNextItemWidth(120);
     ImGui::Combo("##chest_item", &U.chest_item, kItems, 5);
+    ImGui::SameLine();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(150);
+    ImGui::Combo("##chest_rule", &U.chest_rule, kChestRules, 4);
     ImGui::SameLine();
     if (ImGui::Button("Chest ahead")) {
         Value p;
         p["item"] = kItems[U.chest_item];
+        if (U.chest_rule == 1) p["appears_on_switch"] = std::string(U.sw_name);
+        if (U.chest_rule == 2) p["appears_when_enemies_dead"] = true;
+        if (U.chest_rule == 3) p["locked_until_switch"] = std::string(U.sw_name);
         place("chest", p);
     }
     ImGui::SameLine();
@@ -292,6 +311,61 @@ void stages_area(const Value& m) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Pot ahead")) place("pot", Value());
+    // the puzzle kit: switches set U.sw_name, an AND waits for the listed names and sets U.sw_name
+    ImGui::TextColored(kHead, "Switches and puzzles");
+    ImGui::SetNextItemWidth(140);
+    text_entry::field("Switch", U.sw_name, sizeof U.sw_name, 0, "a switch name");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The switch a piece sets (or a door, chest or fire waits for): a name; the port gives it a number");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    ImGui::DragFloat("Seconds", &U.seconds, 0.5f, 0, 84, "%.1f");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("0: stays on. A crystal switch or torch with seconds goes off again (unless the AND it feeds is done)");
+    auto piece = [&](const char* label, const char* what, bool sets) {
+        if (!ImGui::Button(label)) return;
+        Value p;
+        if (sets) p["sets"] = std::string(U.sw_name);
+        if (sets && U.seconds > 0 && (std::string(what) == "crystal_switch" || std::string(what) == "torch")) p["seconds"] = double(U.seconds);
+        if (std::string(what) == "torch") p["style"] = kTorchStyles[U.torch_style];
+        place(what, p);
+    };
+    piece("Crystal switch ahead", "crystal_switch", true);
+    ImGui::SameLine();
+    piece("Floor switch ahead", "floor_switch", true);
+    ImGui::SameLine();
+    piece("Area switch here", "area_switch", true);
+    ImGui::SetNextItemWidth(90);
+    ImGui::Combo("##torch_style", &U.torch_style, kTorchStyles, 3);
+    ImGui::SameLine();
+    piece("Torch ahead (sets the switch)", "torch", true);
+    ImGui::SameLine();
+    piece("Lit torch ahead", "torch", false);
+    ImGui::SetNextItemWidth(200);
+    text_entry::field("AND inputs", U.and_inputs, sizeof U.and_inputs, 0, "torch-a, crystal-b");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The switches the AND waits for, by name, comma-separated; it sets the Switch above");
+    ImGui::SameLine();
+    if (ImGui::Button("AND here")) {
+        Value p, in;
+        in.type = Value::Array;
+        std::string cur;
+        for (const char* c = U.and_inputs;; ++c) {
+            if (*c == ',' || *c == 0) {
+                if (!cur.empty()) in.array.push_back(Value(cur));
+                cur.clear();
+                if (!*c) break;
+            } else if (*c != ' ')
+                cur += *c;
+        }
+        p["inputs"] = in;
+        p["sets"] = std::string(U.sw_name);
+        place("and_switch", p);
+    }
+    ImGui::TextColored(kHead, "Decoration");
+    if (ImGui::Button("Fire ahead")) place("fire", Value());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's pedestal fire (it burns Link)");
+    ImGui::SameLine();
+    if (ImGui::Button("Lava flame ahead")) place("lava_flame", Value());
+    ImGui::SameLine();
+    if (ImGui::Button("Light here")) place("light", Value());
     // the game's lava floor at Link's feet (its size: the fields, or the corner handle in the picture) and its heat haze
     ImGui::SetNextItemWidth(160);
     ImGui::DragFloat2("Lava size (x, z)", U.lava_size, 10, 100, 25500, "%.0f");

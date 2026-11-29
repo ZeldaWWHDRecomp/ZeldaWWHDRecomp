@@ -6,9 +6,11 @@ the rooms' ground models; the port builds the stage on the player's machine from
 files when the game starts, and the game loads it like any of its own stages.
 
 Mod stages are experimental. A stage has rooms built from your models or taken from the game's rooms,
-spawn points, exits, doors (plain, small-key, boss and shutter doors), chests with small keys, the map, the
-compass and the boss key, enemies and pots, return warps, ways in from the game's rooms, save flags of its
-own and a dungeon map.
+spawn points, exits, doors (plain, small-key, boss, shutter, enemies and sealed doors, bars on the back side,
+doors out of the stage), chests with small keys, the map, the compass, the boss key and the game's items,
+chests that appear on a switch or when the enemies are defeated, enemies and pots, the puzzle kit (crystal
+switches, floor switches, torches, AND switches, area switches, wired by switch names), the game's fire, lava,
+lava flames and lights, return warps, ways in from the game's rooms, save flags of its own and a dungeon map.
 
 A larger example, a three-room dungeon with a locked door, a key in a chest and an enemy, is
 `examples/guest-mods/mod-stage-dungeon` in the repository.
@@ -90,6 +92,7 @@ A package with stages needs no other package: stages are not story content.
 | `warps` | Optional, up to 4: return warps (see [Return warps](#return-warps)). |
 | `shaders` | Optional: a shader template (`.wwht`) in the package, so the stage's shaders are prepared before play (see [Shaders](#shaders)). |
 | `map` | Optional: `{"title": "Hidden Keep"}` gives the stage a dungeon map (see [The dungeon map](#the-dungeon-map)); the title (up to 40 characters) shows above its floors. Without it the map screen shows the sea chart, as in the game's caves. |
+| `switches` | Optional: switch names given a number of their own, `{"library-door": 12}` (0 to 63; see [Switches and puzzles](#switches-and-puzzles)). Without it the port numbers the names. |
 
 Every room must be reachable: from where Link comes in (the entries' rooms, room 0 without entries) through
 doors, joins and exits. Check names a room that can't be reached.
@@ -161,14 +164,36 @@ stage than the template is lit by the template's first room's light.
 {"position": {"x": -1000, "y": 0, "z": 0}, "angle": 90, "rooms": [0, 1], "lock": "small_key"}
 ```
 
-A door stands at `position`, turned by `angle`, between the two `rooms` it joins. Leave an opening in both
-rooms' ground models where the door stands (the door is 3 m wide and 3 m high). The port lists each room's
-door neighbours in the stage's room table, which the door needs to open. `lock`:
+A door stands at `position`, turned by `angle`, between the two `rooms` it joins. Its front, the side `angle`
+faces, is the first room's side. Leave an opening in both rooms' ground models where the door stands (the door
+is 3 m wide and 3 m high). The port lists each room's door neighbours in the stage's room table, which the door
+needs to open. `lock`:
 
 - `none` (the default): the door opens when Link walks up to it and presses A.
 - `small_key`: the door is locked; a small key opens it for good (the key is used up).
 - `boss`: the boss door; the stage's boss key opens it.
-- `shutter`: bars close the door until switch `switch` (0 to 63) of the stage is on.
+- `shutter`: bars close the door until switch `switch` of the stage is on: a switch name or a number (see
+  [Switches and puzzles](#switches-and-puzzles)).
+- `enemies`: bars on the first room's side until that room's enemies are defeated, as the game's fight rooms
+  do: Link comes in from the second room (that side is open), the bars close behind him, and they open for good
+  when the last enemy falls. Put the enemies in the first room.
+- `sealed`: bars that never open: a doorway that is closed for good (a door to nowhere, for the look).
+
+`"back_switch": "shortcut"` puts bars on the second room's side until that switch is on, whatever the lock: a
+one-way shortcut. From the first room the door opens as usual; from the second it stays barred until the switch
+is on (an area switch on the first room's side, say, so the shortcut opens once Link has come round).
+
+**A door in one room** (`"rooms": [0]`), as the game's doors out of a stage are: the room's model goes on behind
+the door (a short passage). With an exit box on that passage's floor it is a door out: Link opens it, walks
+through, steps on the exit and leaves the stage. With `"lock": "sealed"` it is a closed doorway (so a room's way
+out doesn't end in the black fade of a tunnel). Its model shows the template's door (M_NewD2's stone door, say).
+
+```json
+"doors": [{"position": {"x": 0, "y": 0, "z": -500}, "angle": 270, "rooms": [1, 0], "lock": "enemies"},
+          {"position": {"x": 0, "y": 0, "z": 500}, "angle": 270, "rooms": [1, 0], "back_switch": "shortcut"},
+          {"position": {"x": 4250, "y": -100, "z": -3450}, "angle": 270, "rooms": [0]},
+          {"position": {"x": 2000, "y": 0, "z": 0}, "angle": 270, "rooms": [0], "lock": "sealed"}]
+```
 
 The template's stage must have the door's model: Cave01, M_NewD2, kindan and Siren have all four; a stage with a door its template lacks is left out with a message.
 A small-key door needs a small key in a chest of the stage's save group, and a boss door the boss key; Check
@@ -184,23 +209,92 @@ A room's `actors` are the game's own actors, created by the game when the room l
 
 | `actor` | |
 |---|---|
-| `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest). Link opens it from its front (the side `angle` faces). Each chest opens once per save. |
+| `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest), or one of [the game's items](#chest-items). Link opens it from its front (the side `angle` faces). Each chest opens once per save. With `appears_on_switch`, `appears_when_enemies_dead` or `locked_until_switch` it waits (see [Switches and puzzles](#switches-and-puzzles)). |
 | `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`. |
 | `bokoblin` | `variant` `stick` (default), `shield` or `machete`. |
 | `keese` | `variant` `normal` (default) or `fire`. |
 | `darknut` | `variant` `darknut` (default), `shield`, `helmet` or `mighty`. |
 | `pot`, `big_pot` | A pot Link can lift and throw. |
 | `tree` | The game's own trees, with their own collision, sway and cutting: `variant` `small` (default; one small tree), `small_3` or `small_5` (a group), `bushy`, `large` (the big leafy tree; `"scale"` 0.5 to 1.5 sizes it) or `palm`. |
-| `lava` | The game's lava: its glowing, moving surface, drawn at the actor's height over an area `size` (`{"x": ..., "z": ...}`, game units, 100 to 25500 each, centred on its position, turned by `angle`). It is only the picture: give the room's model a `col_lava` surface at the same height (see [Lava](#lava)). |
+| `lava` | The game's lava: its glowing, moving surface, drawn at the actor's height over an area `size` (`{"x": ..., "z": ...}`, game units, 100 to 25500 each, centred on its position, along the x and z axes: the game ignores `angle`). It is only the picture: give the room's model a `col_lava` surface at the same height (see [Lava](#lava)). |
 | `heat_shimmer` | The heat haze over the game's lava (Dragon Roost's): the picture shimmers while Link is in the room. One per room is enough. |
+| `crystal_switch` | The game's crystal switch (`SW_HIT0`): a sword, an arrow, the boomerang or a bomb turns it on. `sets`: its switch. `seconds` (0.5 to 127): it goes off again after that long; without it, it stays on. `hold`: a switch that keeps a timed one on for good (default: the switch of an `and_switch` it feeds). Without `sets` it is a crystal that does nothing (a boomerang target). |
+| `floor_switch` | The game's floor switch (Dragon Roost's, `Kbota_A`). `sets`: its switch. `weight`: `light` (default: Link, a pot) or `heavy` (Iron Boots or a heavy block). `stays_down`: `true` (default: it latches) or `false` (only while something stands on it: the switch goes off when it springs back up; light only). |
+| `torch` | The game's torch (`bonbori`). `style`: `stand` (default, Dragon Roost's iron stand), `wooden` (the Tower of the Gods' wooden one) or `wall` (the flame alone: put it on a sconce or brazier of your model). Without `sets` it burns for good (`"lit": false`: it starts unlit and Link can light it; nothing reads it). With `sets` it starts unlit, and lighting it (a burning stick, a fire arrow) sets the switch. `seconds` (0.4 to 84): it goes out again after that long, and its switch goes off; `hold` as for a crystal switch. |
+| `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. |
+| `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
+| `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
+| `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link, for good (a fire that goes out on a switch is not offered yet). |
+| `lava_flame` | The game's lava flame (`Yfire00`): a pillar of fire that bursts from the lava every few seconds and burns Link. `timing`: `a` (default) or `b` (the other beat: two flames side by side take turns) or `steady` (on its own clock, every four seconds or so). Place it on the lava's surface. |
 
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
 
+### Chest items
+
+Besides `small_key`, `map`, `compass`, `boss_key` and `heart_container`, a chest can hold these items of the game
+(the chest fits the item: rupees and small things in the small chest, equipment in the big one):
+
+- rupees: `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee`, `purple_rupee`, `orange_rupee`, `silver_rupee`;
+  `piece_of_heart`, `three_hearts`, `fairy`, `small_magic`, `large_magic`;
+- ammunition: `bombs_5`, `bombs_10`, `bombs_20`, `bombs_30`, `arrows_10`, `arrows_20`, `arrows_30`;
+- spoils and bait: `joy_pendant`, `skull_necklace`, `boko_baba_seed`, `golden_feather`, `knights_crest`,
+  `red_chu_jelly`, `green_chu_jelly`, `blue_chu_jelly`, `all_purpose_bait`, `hyoi_pear`;
+- equipment: `telescope`, `spoils_bag`, `grappling_hook`, `bow`, `power_bracelets`, `iron_boots`, `bait_bag`,
+  `boomerang`, `hookshot`, `bombs`, `skull_hammer`, `deku_leaf`, `empty_bottle`.
+
+Like the heart container, equipment and pieces of heart go into the player's real save file and stay when the
+mod is turned off: a Hookshot from your dungeon is the player's Hookshot. Say so in the package's description.
+The bow is the game's next bow (the Hero's Bow, then its upgrades); ammunition needs its bag or quiver.
+
 `id` names the actor in the manifest (unique in the room), `position` and `angle` (degrees about the vertical
 axis) place it. The chests are numbered in the order they appear in the manifest, per save group, and a save
 remembers them by number: when you change a released package, add new chests after the old ones.
+
+### Switches and puzzles
+
+A stage's puzzles are wired with **switches**: the game's stage switches, which a crystal switch, a floor
+switch, a torch, an area switch or an AND turns on (`sets`), and which a door, a chest, an AND or a timed
+switch waits for. Name a switch by what it does (`"library-door"`); the port gives every name of the save
+group a number of its own (0 to 63), the same each time the package is built, and the game's log names each
+switch as it goes on or off (`[mod-stages] kit-test/puzzle: switch 3 (chest-appears) on`). A number (0 to 63)
+works too, where a switch must keep a number of its own; the stage's `switches` pins names to numbers. The
+switches are kept in the save group's save, so a switch stays on across visits (a timed one goes off again).
+
+| Producer (sets a switch) | Consumer (waits for one) |
+|---|---|
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold` |
+
+A chest waits in one of three ways:
+
+- `"appears_on_switch": "x"`: it is not there until switch `x` is on; then it appears, with the game's own little
+  scene;
+- `"appears_when_enemies_dead": true`: it appears when the room's enemies are defeated (and stays);
+- `"locked_until_switch": "x"`: it is there but can't be opened until switch `x` is on.
+
+This room's chest appears when the crystal switch has been struck and the torch lit (the timed crystal stays on
+once the chest is there):
+
+```json
+"actors": [
+  {"id": "crystal", "actor": "crystal_switch", "sets": "crystal-on", "seconds": 10, "position": {"x": 700, "y": 0, "z": -800}},
+  {"id": "torch", "actor": "torch", "sets": "torch-lit", "position": {"x": 700, "y": 0, "z": 800}},
+  {"id": "both", "actor": "and_switch", "inputs": ["crystal-on", "torch-lit"], "sets": "chest-appears", "position": {"x": 1000, "y": 0, "z": 0}},
+  {"id": "prize", "actor": "chest", "item": "hookshot", "appears_on_switch": "chest-appears", "position": {"x": 1000, "y": 0, "z": 300}, "angle": 90}
+]
+```
+
+Check (`check_stage`) reports a switch something waits for that nothing in the save group sets (a misspelt name,
+say: it lists the names that are set), a switch set that nothing reads (a warning), one number under two names,
+an enemies door or enemies chest in a room without enemies, and more than eight lava floors. The manifest's own
+rules refuse a number out of range (0 to 63), two names pinned to one number, a field the kind doesn't take, a
+heavy floor switch that springs back, and an AND whose inputs can't be numbered in a row (the game reads an
+AND's inputs as consecutive switches: two ANDs can share an input only at the same place in their lists).
+
+The doors and chests that set a switch of their own (a small-key door, an enemies door, a chest that appears when
+the enemies are defeated, a darknut with `then`) take theirs from 64 to 127, so they never meet the package's.
+The editor's `set_stage_switch` turns a switch on or off while you test (test mode).
 
 ### Return warps
 
@@ -355,7 +449,11 @@ where things sink to. Keep that space free, and count lava's triangles twice tow
 
 The game draws its lava with an actor of its own, not with the room's model. Place a `lava` actor at the
 surface's height, as large as the pool (it may be larger: the room's floors and walls hide what reaches under
-them), and add `heat_shimmer` for the heat haze:
+them), and add `heat_shimmer` for the heat haze. The lava is the game's: the dark, moving crust and its bright
+yellow glow, the glowing domes that rise and sink through it all over the pool (the port gives each lava floor a
+room path over its area, which the game scatters them along, as Dragon Roost's lava rooms have). A lava floor
+lies along the x and z axes (the game doesn't turn it), and a stage has at most 8. `lava_flame` adds the pillars
+of fire that burst from it:
 
 ```json
 "actors": [
@@ -475,6 +573,13 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   copies the model into the mod, adds the stage, builds it and takes Link to its first spawn.
 - Each stage's rooms, **Add room** (another model), **Rebuild**, **Warp in** and **Check** (the problems, as
   a list).
+- **Switches and puzzles**: a **Switch** name (what the next piece sets, or a shutter or chest waits for),
+  **Seconds** (a timed one), then **Crystal switch ahead**, **Floor switch ahead**, **Area switch here**, **Torch ahead
+  (sets the switch)**, **Lit torch ahead** (with its style) and **AND here** (its inputs: names, comma-separated; it
+  sets the Switch). The door's lock list has `enemies` and `sealed` (a sealed door to the room's own number stands
+  in that room), and **Back bars switch** gives the next door back bars; the chest's list makes it appear on the
+  switch, appear when the enemies are defeated or wait locked for the switch.
+- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here**.
 - **Lava**: **Lava floor here** puts the game's lava floor at Link's feet (its size in the fields next to the
   button) and **Heat shimmer here** the heat haze. In the picture a lava floor shows as an orange outline with
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it
@@ -487,9 +592,10 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   click on an item's round mark shows its move handle; letting go of the handle moves it (one undo step).
   **Rebuild** shows the change in the game.
 
-The same steps are commands, for scripts and MCP clients: `list_stages`, `import_ground`, `add_stage`,
-`add_room`, `set_stage_field`, `place_in_stage`, `remove_stage`, `check_stage`, `rebuild_stage` and
-`reset_stage_save` ([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage loads it
+The same steps are commands, for scripts and MCP clients: `list_stages` (with each stage's switch names and
+numbers and its puzzle pieces), `import_ground`, `add_stage`, `add_room`, `set_stage_field`, `place_in_stage`,
+`remove_stage`, `check_stage`, `rebuild_stage`, `set_stage_switch` and `reset_stage_save`
+([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage loads it
 again where he stands. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a whole
 stage built this way, with Blender.
 
@@ -515,7 +621,10 @@ prepared yet.
 ## Limits
 
 - The dungeon map shows only the floor Link is on, and the map can't be zoomed or moved by touch.
-- Only the actors listed under [Actors](#actors); no boss actor yet, and no actors of a kit room's own.
+- Only the actors listed under [Actors](#actors); no boss actor yet, and no actors of a kit room's own. A mod's own
+  items (`item:<id>`) can't be in a stage's chest yet.
+- A torch is lit by the game's fire (a burning stick, a fire arrow): a stage whose torch puzzle needs a stick has
+  to give Link one the game's way (a Bokoblin's), or use a lit torch next to the unlit ones.
 - The stage's rooms are lit by the template (or by the stage `light` names); a sky only comes with a template that has one.
 - A return warp has no light of its own; mark its spot in the ground model.
 - Ballad of Gales and the blue warp don't lead to or from a mod stage.
