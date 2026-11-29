@@ -221,7 +221,8 @@ static void prepare_ao_neighbours(const Surface& dst, const Surface* like) {
     create_surface_image(&n, false, extent);
     // (not cleared ahead as the other images made ahead: this runs between draws, and a clear would end the pass)
     layer_view(&n, 0);  // the views the private image is used through, so its first use creates none
-    for (auto& [key, view] : dst.sampledViews) make_sampled_view(&n, key);
+    for (auto& [key, view] : dst.sampledViews)
+      if (texture_view_key(key)) make_sampled_view(&n, key);
     kept.push_back(n);
     madeFrame = R.frame;
     while (kept.size() > 8) { destroy_surface_image(&kept.front()); kept.erase(kept.begin()); }  // a safety bound
