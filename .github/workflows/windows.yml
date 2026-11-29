@@ -114,6 +114,12 @@ jobs:
         shell: pwsh
         run: python tools/installer/test_setup.py LongPaths CompilerUnpack
 
+      # The decomp version's reads of the decompilation's deepest unit specs (tools/decomp_build/longpaths.py; the
+      # deep-folder gen.py run needs the decomp submodule and is skipped without it)
+      - name: Decomp build long path unit tests (python.org Python)
+        shell: pwsh
+        run: python tools/decomp_build/test_gen.py LongPathsTest
+
       - name: Shader generation and console setup on local UNC share
         shell: pwsh
         env:

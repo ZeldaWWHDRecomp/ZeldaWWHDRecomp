@@ -356,7 +356,8 @@ function(wwhd_decomp_configure)
     message(STATUS "${out}")
     set(decl_args --decl "${WWHD_DECOMP_OUT}/decl/handoff.tsv")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/decomp_build/decl_table.py"
-                 "${CMAKE_SOURCE_DIR}/tools/decomp_build/decl_cache.py" "${CMAKE_SOURCE_DIR}/tools/decomp_build/decl_lint_run.py")
+                 "${CMAKE_SOURCE_DIR}/tools/decomp_build/decl_cache.py" "${CMAKE_SOURCE_DIR}/tools/decomp_build/decl_lint_run.py"
+                 "${CMAKE_SOURCE_DIR}/tools/decomp_build/longpaths.py")
   endif()
   set(fast_args)
   if(WWHD_DECOMP_FAST)
