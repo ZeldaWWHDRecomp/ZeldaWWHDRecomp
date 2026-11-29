@@ -159,6 +159,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Vulkan: crash in the NVIDIA driver with Dynamic resolution on** (#728, thanks @mobby45). With Dynamic resolution
+  set to "Down to 75%" (or 50%), the game could crash at start or when the setting was changed (`nvoglv64.dll`, right
+  after "render target images of the neighbouring levels made ahead"; reproduced with Cloud shadows on). The images kept for the
+  neighbouring resolution levels were given every view of their render target, also the cloud shadows' depth view
+  and the depth copy's source views, whose keys were then read as a view type the driver does not know. They now get
+  only the texture views; the others are made when first used. Other drivers (MoltenVK) only reported the invalid
+  view.
+
 - **Randomizer: the game would not start after a randomized game's folder was deleted by hand** (reported on Discord,
   Windows). Deleting a seed's folder in Explorer (`randomizer/seeds/<id>`) while it was the one the game starts left
   only "Wind Waker HD: prepare this seed ... does not match the prepared executable" and **Quit**. Now the game starts

@@ -25,6 +25,7 @@
 #include "gx2/gx2.h"
 #include "Cafe/HW/Latte/ISA/RegDefines.h"
 #include "runtime.h"
+#include "dynres.h"
 #include "Cafe/HW/Latte/LatteAddrLib/LatteAddrLib.h"
 #include "hidden_tv.h"
 #include "input.h"
@@ -531,6 +532,41 @@ void light_target_size_check() {
  require(find_or_create_surface(b,true)==buffer&&buffer->image==bufferImage,"the lights' draw after the clear resized the light buffer");
  render::set_full_light(fullLight);set_res_scale(1);latch_res_scale();
  fprintf(stderr,"[renderer smoke] the point-light depth copy keeps the light size while the lights claim it\n");
+}
+// Issue #728: a render target's sampledViews also holds views that are no texture views, under keys with high
+// bits set (the cloud shadows' depth view, the drawn depth copy's source views). Dynamic resolution gives the
+// images it keeps of the neighbouring levels the surface's views; it read such a key as a view type (0x9E000:
+// invalid VkImageViewCreateInfo, a crash in NVIDIA's vkCreateImageView). Only texture views are copied.
+void dynres_kept_views_check() {
+ const float oldMin=dynres::min_factor();
+ dynres::set_min(0.75f);set_res_scale(1);latch_res_scale();
+ SurfaceDesc d;d.addr=mem::host_alloc(64*36*8,256);d.width=64;d.height=36;d.pitch=64;d.format=0x11;d.isDepth=true;d.dim=1;d.slices=1;
+ Surface* target=find_or_create_surface(d,true);
+ require(target&&target->image&&(target->usage&VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT),"dynres depth target missing");
+ const uint32_t texture=uint32_t(VK_IMAGE_VIEW_TYPE_2D)<<12|0u|1u<<3|2u<<6|3u<<9;  // an identity 2D view, as sampled
+ require(make_sampled_view(target,texture)!=VK_NULL_HANDLE,"dynres depth target has no texture view");
+ for(uint32_t key:{0x9E000000u,0x80000000u}) {  // as clouds.cpp depth_view and depth_copy_source_view make them
+  VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};info.image=target->image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;
+  info.format=target->fmt.pixel;info.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+  VkImageView view=VK_NULL_HANDLE;require(vkCreateImageView(R.device,&info,nullptr,&view)==VK_SUCCESS,"create smoke special view");
+  target->sampledViews.emplace(key,view);
+  require(!texture_view_key(key),"a special view key counts as a texture view");
+  bool raised=false;
+  try { Surface probe=*target;probe.sampledViews.clear();make_sampled_view(&probe,key); } catch(const std::exception&) { raised=true; }
+  require(raised,"make_sampled_view accepted a key that is no texture view");
+ }
+ // the kept images are made over a few frames (dynres::kPrecreatePerFrame)
+ for(int i=0;i<16;++i) { ++R.frame;latch_res_scale(); }
+ require(find_or_create_surface(d,true)==target,"dynres depth target was replaced");
+ require(!target->spares.empty(),"dynamic resolution kept no image of the neighbouring level");
+ for(auto& k:target->spares) {
+  require(k->image!=VK_NULL_HANDLE,"kept image has no image");
+  for(auto& [key,view]:k->sampledViews) require(texture_view_key(key)&&view,"a kept image got a view that is no texture view");
+  require(k->sampledViews.count(texture),"a kept image lacks the surface's texture view");
+ }
+ dynres::set_min(oldMin);++R.frame;latch_res_scale();
+ require(target->spares.empty(),"kept images stayed after dynamic resolution was turned off");
+ fprintf(stderr,"[renderer smoke] dynamic resolution's kept images take only the texture views of their surface (#728)\n");
 }
 // Volume render targets (issue #53, the Picto Box): the game renders 8x8x8 colour-grading volumes
 // slice by slice (GX2 colour buffers of a 3D surface, the view selecting the slice) and samples them
@@ -1606,6 +1642,7 @@ int renderer_smoke_test() {
    volume_target_check();
    bloom_chain_size_check();
    light_target_size_check();
+   dynres_kept_views_check();
    completed_scan_retention_check();
   }
   // Ensure deferred objects left by readback and stack-owned images are actually reclaimed.

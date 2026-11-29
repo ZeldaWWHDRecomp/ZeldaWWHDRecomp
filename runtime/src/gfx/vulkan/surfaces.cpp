@@ -895,6 +895,7 @@ VkImageView sampled_texture_view(Surface* s,const uint32_t* texWords) {
 // the sampled view a key stands for (view type << 12 | four 3-bit component selectors); also used to give an
 // image kept for dynamic resolution the views its surface already uses (precreate_levels)
 VkImageView make_sampled_view(Surface* s,uint32_t key) {
+    if(!texture_view_key(key))exception_report::raise("Vulkan sampled view key "+std::to_string(key)+" is no texture view");
     static const VkComponentSwizzle mapping[8]={VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_G,VK_COMPONENT_SWIZZLE_B,VK_COMPONENT_SWIZZLE_A,VK_COMPONENT_SWIZZLE_ZERO,VK_COMPONENT_SWIZZLE_ONE,VK_COMPONENT_SWIZZLE_ZERO,VK_COMPONENT_SWIZZLE_ZERO};
     const VkImageViewType type=VkImageViewType(key>>12);
     const bool threeD=type==VK_IMAGE_VIEW_TYPE_3D;
@@ -1754,12 +1755,12 @@ static void precreate_levels() {
                 if(c->mips<=full) {
                     create_surface_image(c,false,k->extent);
                     touch_image(c);
-                    for(auto& [key,view]:sc->sampledViews) make_sampled_view(c,key);
+                    for(auto& [key,view]:sc->sampledViews) if(texture_view_key(key)) make_sampled_view(c,key);
                     k->mipChain=std::move(chain);k->mipChainLevels=0;++made;
                 }
             }
-            for(auto& [key,view]:s->sampledViews)
-                if(!k->sampledViews.count(key)) { make_sampled_view(k.get(),key);++made; }
+            for(auto& [key,view]:s->sampledViews)  // (other kinds of views: made at their first use)
+                if(texture_view_key(key)&&!k->sampledViews.count(key)) { make_sampled_view(k.get(),key);++made; }
             if(made>=dynres::kPrecreatePerFrame*4) { complete=false;dynres::note_precreated(made,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count());return; }
         }
     }

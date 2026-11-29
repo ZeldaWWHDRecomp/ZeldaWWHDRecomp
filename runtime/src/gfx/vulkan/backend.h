@@ -366,6 +366,11 @@ void release_texture_image(Surface* s);
 extern int g_texture_staging_override;
 VkImageView layer_view(Surface*,uint32_t slice);
 VkImageView make_sampled_view(Surface*,uint32_t key); // a sampled view by its key (surfaces.cpp sampled_texture_view)
+// whether a Surface::sampledViews key is one make_sampled_view stands for (view type << 12 | four 3-bit selectors).
+// The map also holds views of other kinds under keys with high bits set (depth_copy_source_view, the cloud
+// shadows' depth_view): copying a surface's views to another image (dynamic resolution's kept images) takes only
+// these; the others are made at their first use (issue #728: a cloud key read as a view type crashed NVIDIA)
+inline bool texture_view_key(uint32_t key) { return (key >> 12) <= uint32_t(VK_IMAGE_VIEW_TYPE_CUBE_ARRAY); }
 void touch_image(Surface*); // dynamic resolution: clear an image made ahead once (surfaces.cpp)
 VkImageView sampled_texture_view(Surface*,const uint32_t* texWords);
 Surface* find_or_create_surface(const SurfaceDesc&,bool forRendering);
