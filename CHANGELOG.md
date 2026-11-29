@@ -177,6 +177,13 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **The mouse pointer now shows in the item menu with the mouse camera** (#733, thanks @flinterwood). With the mouse
+  camera holding the pointer, opening the item menu (or the map, the bottles, the other menus on the GamePad's touch
+  screen, and the item menu's settings page) left it hidden, so items could not be dragged with the mouse; only
+  opening and closing Settings (F1) showed it, and then it stayed shown in play. Now such a menu frees the pointer and
+  shows it while you play with the keyboard and mouse (with a controller it stays hidden until the mouse moves), and
+  play captures it again when the menu closes, as it does after closing Settings. Mouse buttons bound to game buttons
+  keep working in the menu, a click there no longer captures the pointer, and Esc still frees it for good.
 - **Vulkan: crash in the NVIDIA driver with Dynamic resolution on** (#728, thanks @mobby45). With Dynamic resolution
   set to "Down to 75%" (or 50%), the game could crash at start or when the setting was changed (`nvoglv64.dll`, right
   after "render target images of the neighbouring levels made ahead"; reproduced with Cloud shadows on). The images kept for the

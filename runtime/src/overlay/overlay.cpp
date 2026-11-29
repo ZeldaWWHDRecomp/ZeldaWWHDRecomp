@@ -4227,7 +4227,7 @@ void set_open(bool open, OpenReason reason, KeyOrigin origin) {
         mods::fast_forward_reset();
         mods::lock_on_reset();
         mods::quick_use_reset();
-        mods::mouse_release();
+        mods::mouse_suspend();  // a captured mouse is captured again when play has the window back (issue #733)
         U.just_opened = true;
         U.slots_time = -1;
         g_binding_choice_due = true;  // Controls opens on the controller in use again

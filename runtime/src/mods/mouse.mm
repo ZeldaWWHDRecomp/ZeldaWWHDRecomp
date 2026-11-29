@@ -4,6 +4,8 @@
 // The mouse wheel (Mouse wheel: First person or Zoom, issue #696) works whenever the TV window is the key window.
 // WWHD_NO_HOST_INPUT ignores the real mouse (test runs; WWHD_TEST_MOUSE injects movement); with WWHD_TEST_POST_MOUSE
 // the clicks a test posts (gfx/overlay_appkit.mm) take this path, and a capture leaves the real pointer alone.
+// Issue #733 (menu_pointer.h): a game menu the mouse can use releases the capture and shows the pointer, play gets
+// the capture back; so does closing the settings overlay. update_mouse() runs it from the input timer.
 #import <AppKit/AppKit.h>
 #include "../overlay/overlay.h"
 #include <Carbon/Carbon.h>  // kVK_Escape
@@ -14,6 +16,9 @@
 #include "mods.h"
 #include "runtime.h"
 #include "../motion/motion.h"
+#include "../menu_pointer.h"
+#include "../tv_pointer.h"
+#include "../gfx/display_modes.h"
 
 namespace gfx {
 bool drc_overlay_hit(void* window, double x, double y);  // gfx/display.mm
@@ -25,6 +30,10 @@ namespace {
 NSWindow* __weak g_tv;
 std::atomic<bool> g_captured{false};
 bool g_test_only = false;  // a test run: only posted events, the real pointer untouched
+// issue #733: main thread only
+menu_pointer::Policy g_menu;
+menu_pointer::LastDevice g_device;
+std::atomic<int> g_cursor{int(menu_pointer::Cursor::kAuto)};
 
 bool in_tv(NSEvent* e) { return g_tv && e.window == g_tv; }
 
@@ -37,8 +46,10 @@ void capture() {
     }
     LOG("[mods] mouse captured (Esc releases; unbound middle click also releases)");
 }
-void release_now() {
+void release_now(bool resume = false) {
     if (!g_captured.exchange(false)) return;
+    if (resume) g_menu.suspended();  // the overlay or a menu: it comes back (menu_pointer.h)
+    else g_menu.cancel();
     if (!gyro_capture_active() && !g_test_only) {  // else the gyro's capture keeps the pointer until the aim ends
         CGAssociateMouseAndMouseCursorPosition(true);
         [NSCursor unhide];
@@ -46,7 +57,7 @@ void release_now() {
     input::release_mouse_bindings();
     mouse_button(0, false);
     mouse_button(1, false);
-    LOG("[mods] mouse released");
+    LOG(resume ? "[mods] mouse released (captured again back in play)" : "[mods] mouse released");
 }
 }  // namespace
 
@@ -80,8 +91,59 @@ void mouse_release() {
     if ([NSThread isMainThread]) release_now();
     else dispatch_async(dispatch_get_main_queue(), ^{ release_now(); });
 }
+void mouse_suspend() {
+    if ([NSThread isMainThread]) release_now(true);
+    else dispatch_async(dispatch_get_main_queue(), ^{ release_now(true); });
+}
+bool mouse_bindings_on() { return mouse_captured() || g_menu.bindings_on(); }
+menu_pointer::Cursor mouse_menu_cursor() { return menu_pointer::Cursor(g_cursor.load(std::memory_order_relaxed)); }
+void note_controller_input(bool active) { g_device.controller(active); }
+
+// issue #733: the game's menus and the pointer (menu_pointer.h), main thread, from the input timer (gfx/input.mm)
+static void update_menu_mouse() {
+    if (!g_tv) return;
+    if (getenv("WWHD_NO_HOST_INPUT") && !g_test_only) return;
+    gfx::display_watch_menus(true);  // the GamePad's menu state is read at every swap then
+    menu_pointer::In in;
+    in.mouse_camera = mouse_camera();
+    in.captured = mouse_captured();
+    in.menu = gfx::gamepad_menu_clickable() || tv_pointer::wanted(tv_pointer::kOwnerPage);
+    in.overlay = overlay::is_open() || overlay::pointer_layer_active();
+    in.focused = g_test_only || (g_tv.isKeyWindow && NSApp.isActive);
+    in.device = g_device.device;
+    static bool was_menu = false;
+    if (in.menu != was_menu) LOG("[mods] mouse: game menu %s", (was_menu = in.menu) ? "open" : "closed");
+    const menu_pointer::Out o = g_menu.step(in);
+    if (o.release) release_now(true);
+    if (o.capture) {
+        // the pointer is held where it is: put it on the game picture first if it is elsewhere (over the GamePad
+        // window after a drag there), so that the camera gets its movement (events go to the window under it)
+        if (!g_test_only) {
+            const NSRect r = [g_tv convertRectToScreen:g_tv.contentView.frame];
+            if (!NSMouseInRect(NSEvent.mouseLocation, r, NO) && NSScreen.screens.count) {
+                const CGFloat top = NSScreen.screens[0].frame.size.height;  // CG: from the main screen's top left
+                CGWarpMouseCursorPosition(CGPointMake(NSMidX(r), top - NSMidY(r)));
+            }
+        }
+        capture();
+        LOG("[mods] mouse: captured again for play");
+    }
+    const auto before = menu_pointer::Cursor(g_cursor.exchange(int(o.cursor == menu_pointer::Cursor::kShow ? o.cursor : menu_pointer::Cursor::kAuto)));
+    if (o.cursor == menu_pointer::Cursor::kHideIdle) {
+        if (!g_test_only) [NSCursor setHiddenUntilMouseMoves:YES];
+        LOG("[mods] mouse: pointer %s", menu_pointer::cursor_name(o.cursor));
+    } else if (o.cursor != before) {
+        if (o.cursor == menu_pointer::Cursor::kShow && !g_test_only) [NSCursor setHiddenUntilMouseMoves:NO];
+        LOG("[mods] mouse: pointer %s", menu_pointer::cursor_name(o.cursor));
+    }
+}
+void update_mouse() {
+    update_menu_mouse();
+    update_gyro_mouse();
+}
 
 bool host_key_down(uint16_t code) {
+    g_device.keyboard_mouse();  // a key in the game (main thread)
     if (code == kVK_Escape && mouse_captured()) {
         mouse_release();
         return true;
@@ -101,7 +163,9 @@ void mouse_init(void* tv_window) {
                        NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskScrollWheel;
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
         if (g_test_only && !gfx::posted_test_mouse(e)) return e;
-        const bool eligible = in_tv(e) && mouse_captured() && !overlay::captures() && !overlay::layer_takes_pointer() &&
+        g_device.keyboard_mouse();  // the mouse in use, in any of the game's windows (issue #733)
+        // a capture released for a game menu keeps the mouse buttons bound to game buttons (menu_pointer.h)
+        const bool eligible = in_tv(e) && mouse_bindings_on() && !overlay::captures() && !overlay::layer_takes_pointer() &&
             !gfx::drc_overlay_hit((__bridge void*)g_tv, e.locationInWindow.x, e.locationInWindow.y);
         if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeOtherMouseDown ||
             e.type == NSEventTypeLeftMouseUp || e.type == NSEventTypeRightMouseUp || e.type == NSEventTypeOtherMouseUp) {
@@ -132,8 +196,9 @@ void mouse_init(void* tv_window) {
         if (!mouse_camera()) return e;
         if (!mouse_captured()) {
             // a click into the game picture captures the pointer (the title bar stays usable)
-            // (except on the GamePad picture-in-picture, where a click is a touch)
-            if (e.type == NSEventTypeLeftMouseDown && in_tv(e) && NSPointInRect(e.locationInWindow, g_tv.contentView.frame) &&
+            // (except on the GamePad picture-in-picture, where a click is a touch, and in a game menu the mouse can
+            // use, where the pointer stays free for it: issue #733)
+            if (e.type == NSEventTypeLeftMouseDown && !g_menu.menu() && in_tv(e) && NSPointInRect(e.locationInWindow, g_tv.contentView.frame) &&
                 !gfx::drc_overlay_hit((__bridge void*)g_tv, e.locationInWindow.x, e.locationInWindow.y)) {
                 capture();
                 return nil;

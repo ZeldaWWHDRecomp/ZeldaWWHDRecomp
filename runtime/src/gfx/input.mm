@@ -59,7 +59,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #endif
 
 namespace gfx { void request_capture(); bool menu_hotkey(uint16_t keyCode); bool controls_window_is_key(); bool text_input_key(void* event); }
-namespace mods { void filter_pad(input::PadState& s); bool host_key_down(uint16_t code); void update_gyro_mouse(); }  // mods/
+namespace mods { void filter_pad(input::PadState& s); bool host_key_down(uint16_t code); void update_mouse(); void note_controller_input(bool active); }  // mods/
 
 namespace input {
 
@@ -117,7 +117,7 @@ static bool g_script_keys[256];
 static PadState keyboard_state(bool use_host) {
     bool keys[256];
     for (int i = 0; i < 256; i++) keys[i] = (use_host && g_keys[i]) || g_script_keys[i];
-    return g_mouse_bindings.read(input_map::current(), use_host && mods::mouse_captured() && !overlay::captures(), keys, screenshot::key_down, !mods::mouse_wheel_owned());
+    return g_mouse_bindings.read(input_map::current(), use_host && mods::mouse_bindings_on() && !overlay::captures(), keys, screenshot::key_down, !mods::mouse_wheel_owned());
 }
 
 static input_map::AppleFaceLayout controller_face_layout(GCController* c) {
@@ -1295,7 +1295,10 @@ void init() {
             motion::poll_recalibrate(game, keys);
             screenshot::poll_controller(game);  // a controller input bound to Screenshot
         }
-        mods::update_gyro_mouse();
+        // a controller press names the device in use (the pointer in the game's menus, issue #733)
+        mods::note_controller_input(s.buttons || std::fabs(s.lx) > 0.5f || std::fabs(s.ly) > 0.5f ||
+                                    std::fabs(s.rx) > 0.5f || std::fabs(s.ry) > 0.5f);
+        mods::update_mouse();  // the game's menus and the pointer, the mouse gyro's capture
         haptic_tick();  // controller motors, from rumble.h's requested strength
         // the iPhone GamePad's motor (remote_pad.h): the phone is played away from this window, so
         // window focus does not matter; the settings overlay holds the input, as for the motors above

@@ -95,7 +95,8 @@ static void set_dock_icon() {
     NSApp.applicationIconImage = image;
 }
 
-namespace mods { bool mouse_captured(); bool mouse_camera(); }
+#include "../menu_pointer.h"
+namespace mods { bool mouse_captured(); bool mouse_camera(); menu_pointer::Cursor mouse_menu_cursor(); }
 
 namespace gfx {
 // the picture's size at the full internal resolution (dynamic resolution renders it smaller; the layout stays)
@@ -609,7 +610,8 @@ static void create_windows() {
         dispatch_async(dispatch_get_main_queue(), ^{ if (!is_fullscreen(g_drc_window)) [g_drc_window toggleFullScreen:nil]; });
 
     // hide the pointer after 2 s without movement while the game window is active, in a window too
-    // (issue #109); not while the settings overlay is open or the mouse camera holds it
+    // (issue #109); not while the settings overlay is open or the mouse camera holds it, nor while a game menu
+    // keeps it shown for the mouse (issue #733, mods/mouse.mm)
     [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer*) {
         static NSPoint last = {-1, -1};
         static double moved = 0;
@@ -617,7 +619,7 @@ static void create_windows() {
         NSPoint p = [NSEvent mouseLocation];
         if (!NSEqualPoints(p, last)) { last = p; moved = display_now(); hidden = false; }
         if (!hidden && NSApp.active && g_tv_window.keyWindow && !mods::mouse_captured() && !overlay::is_open() && !overlay::pointer_layer_active() &&
-            display_now() - moved > 2.0) {
+            mods::mouse_menu_cursor() != menu_pointer::Cursor::kShow && display_now() - moved > 2.0) {
             [NSCursor setHiddenUntilMouseMoves:YES];
             hidden = true;
         }
