@@ -612,7 +612,7 @@ std::array<int, 4> hud_spots(const Mapping& m) {
     return spots;
 }
 
-PromptStyle prompt_style(const Mapping& m, PadFamily family) {
+PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device) {
     PromptStyle s;
     // A face set the game can describe keeps its buttons: a face taken by a virtual action (Jump
     // anywhere, the moon jump, Slow walk) is put back from the virtual action that holds it.
@@ -651,7 +651,9 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family) {
     case Mapping::ShoulderNames::kNumbered: s.shoulders = ShoulderStyle::kNumbered; break;
     case Mapping::ShoulderNames::kXbox: s.shoulders = ShoulderStyle::kXbox; break;
     }
-    if (m.prompts == Mapping::Prompts::kKeyboard) {
+    // Automatic follows the keyboard and mouse while they are in use (#731)
+    if (m.prompts == Mapping::Prompts::kKeyboard ||
+        (m.prompts == Mapping::Prompts::kAuto && device == InputDevice::kKeyboardMouse)) {
         s.face = FaceStyle::kKeyboard;
         s.buttons = s.spots = {0,1,2,3};
         s.positions = s.colours = s.gamecube_colours = s.text_colours = false;
@@ -1084,7 +1086,7 @@ Mapping active_view(const Mapping& m) {
     return guid.empty() && name.empty() ? m : view_for(m, profile_index(m, guid, name));
 }
 
-PromptStyle active_prompt_style() { return prompt_style(active_view(current()), pad_family()); }
+PromptStyle active_prompt_style() { return prompt_style(active_view(current()), pad_family(), input_device()); }
 
 void store_view(Mapping& m, const Mapping& view, int index) {
     if (index < 0 || index >= (int)m.controllers.size()) {
@@ -1846,6 +1848,63 @@ void adopt_legacy_jump_button(uint32_t vpad_bit) {
         fprintf(stderr, "[input] Jump anywhere: the old button choice (%04X) became the Jump binding\n", vpad_bit);
         set_current(m);
     }
+}
+
+bool DeviceTracker::update(bool keys, bool pad, uint64_t now_ms) {
+    const bool key_press = keys && !keys_held, pad_press = pad && !pad_held;
+    keys_held = keys;
+    pad_held = pad;
+    // a press of one device alone names it; both at once (or none) leave the choice as it is
+    if (key_press != pad_press) {
+        const InputDevice pressed = key_press ? InputDevice::kKeyboardMouse : InputDevice::kController;
+        pending = pressed == device ? InputDevice::kNone : pressed;  // the device in use again: stay
+    }
+    if (pending == InputDevice::kNone) return false;
+    if (device != InputDevice::kNone && now_ms - switched_ms < kDwellMs) return false;
+    device = pending;
+    pending = InputDevice::kNone;
+    switched_ms = now_ms;
+    return true;
+}
+
+bool device_input_active(const input::PadState& s) {
+    constexpr float kHalf = 0.5f;  // above stick drift and a thumb resting on the stick
+    return s.buttons || s.virt || std::fabs(s.lx) > kHalf || std::fabs(s.ly) > kHalf || std::fabs(s.rx) > kHalf ||
+           std::fabs(s.ry) > kHalf;
+}
+
+static std::mutex g_device_mu;
+static DeviceTracker g_device;
+static std::atomic<int> g_input_device{(int)InputDevice::kNone};
+
+void note_device_input(const input::PadState& keys, const input::PadState& pad) {
+    static const auto start = std::chrono::steady_clock::now();
+    const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - start).count();
+    const bool k = device_input_active(keys), p = device_input_active(pad);
+    InputDevice now_device;
+    {
+        std::lock_guard<std::mutex> lk(g_device_mu);
+        if (!g_device.update(k, p, now)) return;
+        now_device = g_device.device;
+    }
+    if (g_input_device.exchange((int)now_device, std::memory_order_relaxed) == (int)now_device) return;
+    // (only Automatic prompts read it; a switch rebuilds the cached text once, button_glyphs::style)
+    if (current().prompts == Mapping::Prompts::kAuto)
+        fprintf(stderr, "[input] Automatic prompts: %s\n",
+                now_device == InputDevice::kKeyboardMouse ? "keyboard / mouse" : "controller");
+    g_gen++;
+}
+
+InputDevice input_device() { return (InputDevice)g_input_device.load(std::memory_order_relaxed); }
+
+void set_input_device_for_test(InputDevice d) {
+    {
+        std::lock_guard<std::mutex> lk(g_device_mu);
+        g_device = DeviceTracker{};
+        g_device.device = d;
+    }
+    if (g_input_device.exchange((int)d, std::memory_order_relaxed) != (int)d) g_gen++;
 }
 
 void set_active_controller(const std::string& guid, const std::string& name, PadFamily family, bool gamecube) {

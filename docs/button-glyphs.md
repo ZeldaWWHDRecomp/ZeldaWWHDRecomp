@@ -5,7 +5,7 @@ controller layout, other controller layouts and custom button bindings.
 
 | Style | What you see |
 | --- | --- |
-| **Automatic** | Prompts that match the connected controller. A recognized GameCube adapter uses the GameCube style. |
+| **Automatic** | Prompts that match what you play with: the keyboard and mouse keycaps after you press a bound key or mouse button, the connected controller's style after a controller press. A recognized GameCube adapter uses the GameCube style. |
 | **Original** | The game's usual buttons and colours. |
 | **Xbox** | Xbox-style letters and colours. |
 | **PlayStation** | Cross, circle, square and triangle. |
@@ -54,8 +54,14 @@ Choose **Controls → Prompts → Button prompts → Keyboard / mouse** to repla
 L/R/ZL/ZR prompts in the HUD, item menu and dialog text with keycaps. Native
 Plus/Minus and individual D-pad/stick direction icons show their mapped keys too.
 Labelled left/right-stick and D-pad icons show the four directional keys in a cross.
-The unlabelled stick glyph retains its native artwork because it does not identify a stick. This is an
-explicit choice; Automatic continues to follow the controller. The first assigned
+The unlabelled stick glyph retains its native artwork because it does not identify a stick.
+**Automatic** shows the same keycaps while you play with the keyboard and mouse (#731): a press of a
+key or mouse button bound to a game action switches to them, a controller press (a button, a trigger,
+or a stick pushed past half way) switches back. Keys that are not game bindings (the settings key,
+screenshot, save states), mouse camera movement and a resting or drifting stick never switch. After a
+switch the other device needs a fresh press, at the earliest 0.4 s later, so using both at once does
+not make the prompts flicker. Before the first press the controller style is shown. Choose
+**Keyboard / mouse** to keep the keycaps whatever you press. The first assigned
 keyboard/mouse slot supplies the caption, with the second used if the first is empty.
 Bindings update immediately. `M1`–`M5` identify mouse buttons and `Wh+`/`Wh-` the wheel;
 `None` means the action has no keyboard or mouse binding. Key names use the same
