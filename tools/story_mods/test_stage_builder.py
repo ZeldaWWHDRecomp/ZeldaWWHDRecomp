@@ -538,6 +538,28 @@ class Enemies(unittest.TestCase):
             self.assertEqual(e, sb.NO_EXIT)
         self.assertEqual(sorted(n > 0 for n in normals), [False, False, True, True])
 
+    def test_door_jambs(self):
+        # the game's door collision has no sides: every door of the room gets two, at the doorway's edges, both faces
+        door = {'position': [0, 0, 1000], 'angle': 0, 'rooms': [0, 1], 'name': 'door10', 'params': 0x0FFFF005}
+        vertices, triangles = [], []
+        self.assertEqual(sb.door_jambs(vertices, triangles, [door], 1), 1)
+        self.assertEqual(sb.door_jambs(vertices, triangles, [door], 2), 0)
+        self.assertEqual((len(vertices), len(triangles)), (8, 8))
+        self.assertEqual(sorted({round(v[0]) for v in vertices}), [-150, 150])         # facing +z: the sides at x = +-1.5 m
+        self.assertEqual(sorted({round(v[2]) for v in vertices}), [940, 1060])         # deeper than the slab (z +-50)
+        self.assertEqual(sorted({round(v[1]) for v in vertices}), [-20, 300])
+        # turned 90 degrees (facing +x): the sides at z = +-1.5 m round the door
+        vertices, triangles = [], []
+        sb.door_jambs(vertices, triangles, [dict(door, angle=90, position=[500, 0, 0])], 0)
+        self.assertEqual(sorted({round(v[2]) for v in vertices}), [-150, 150])
+        self.assertEqual(sorted({round(v[0]) for v in vertices}), [440, 560])
+        # the passage between them stays free: nothing between the jambs
+        self.assertTrue(all(abs(round(v[2])) == 150 for v in vertices))
+        # the boss door is 5 m wide and 5 m high: its jambs stand at its own edges
+        vertices, triangles = [], []
+        sb.door_jambs(vertices, triangles, [dict(door, name='door20', params=0x0FFFF17E)], 0)
+        self.assertEqual((sorted({round(v[0]) for v in vertices}), max(v[1] for v in vertices)), ([-250, 250], 500))
+
 
 class Mips(unittest.TestCase):
     def test_mip_chain_layout(self):

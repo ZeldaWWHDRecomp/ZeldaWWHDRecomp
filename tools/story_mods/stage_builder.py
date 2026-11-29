@@ -691,6 +691,41 @@ def sealed(d):
     return d.get('name', DOOR_MODEL) == 'door10' and (params >> 8) & 0xF == 0 and params & 0xFF == SEALED_SWITCH and (params >> 20) & 0xFF == 0xFF
 
 
+# The game's door collision (the template's door10.dzb and door20.dzb; Cave01, M_NewD2, kindan, Siren and GTower have
+# the same shapes): a slab round the door's plane, the knob door 3 m wide and 3 m high (local x -150..150, y 0..300, z
+# -50..50; GTower's z -30..30), the boss door 5 x 5 m (x -250..250, z -30..30), with a front face (+z), a back face
+# (-z) and a bottom, but no sides. Link sliding along the wall into a closed door's end enters the slab from its open
+# side, where neither face stops him, and leaves it through the back face's back: past the bars (dungeon-design slice
+# A: c1, c2, f1, f2). The builder gives every door the two missing sides (the jambs), both faces, a little deeper than
+# the slab; they stand at the doorway's edges, so an open door's passage between them stays free.
+DOOR_SIZE = {'door10': (150.0, 300.0), 'door20': (250.0, 500.0)}  # half width, height
+JAMB_DEPTH = 60.0
+
+
+def door_jambs(vertices, triangles, doors, room):
+    """the two side faces of each door of the room (its front or back room), as collision: returns how many doors"""
+    added = 0
+    wall = SURFACES.index('col_wall')
+    for d in doors:
+        if room not in d['rooms']:
+            continue
+        x, y, z = d['position']
+        half, height = DOOR_SIZE[d.get('name', DOOR_MODEL)]
+        a = math.radians(d.get('angle', 0))
+        rx, rz = math.cos(a), -math.sin(a)  # the door's local x
+        fx, fz = math.sin(a), math.cos(a)   # its local z (its facing)
+        for side in (-half, half):
+            cx, cz = x + rx * side, z + rz * side
+            corners = [(cx - fx * JAMB_DEPTH, y - 20, cz - fz * JAMB_DEPTH), (cx + fx * JAMB_DEPTH, y - 20, cz + fz * JAMB_DEPTH),
+                       (cx + fx * JAMB_DEPTH, y + height, cz + fz * JAMB_DEPTH), (cx - fx * JAMB_DEPTH, y + height, cz - fz * JAMB_DEPTH)]
+            base = len(vertices)
+            vertices.extend(struct.unpack('>3f', struct.pack('>3f', *c)) for c in corners)
+            for t in ((0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)):
+                triangles.append((base + t[0], base + t[1], base + t[2], wall, NO_EXIT))
+        added += 1
+    return added
+
+
 def door_walls(vertices, triangles, doors, room):
     """an invisible wall, both faces collidable, in the plane of each sealed door of the room: Link at speed (sliding on
     ice, running along the wall) slipped past the bars of a sealed door in play (dungeon-design slice A: c1, c2, f1,
@@ -1312,7 +1347,7 @@ def build(game, recipe_path, out_dir):
         require(len(kb) == 1, 'the kit room archive has no room model file')
         kit_embedded = embedded_files(base.Bfres(kit_files[kb[0]]))
         require('room.dzr' in kit_embedded and 'room.dzb' in kit_embedded, 'the kit room has no room.dzr or room.dzb')
-        walls = 0
+        walls = jambs = 0
         if r.get('kit_ground'):
             prims = []
             dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
@@ -1321,6 +1356,7 @@ def build(game, recipe_path, out_dir):
             prims = read_glb(r['ground'])
             vertices, triangles, taken = collision_from(prims, r.get('exits', []))
             walls = door_walls(vertices, triangles, recipe.get('doors', []), r['room'])
+            jambs = door_jambs(vertices, triangles, recipe.get('doors', []), r['room'])
             require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
             dzb = build_dzb(vertices, triangles, r['room'])
         for k, n in enumerate(taken):
@@ -1331,7 +1367,7 @@ def build(game, recipe_path, out_dir):
         outputs['%s_Room%d.szs' % (name, r['room'])] = archive
         rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
                            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
-                           'spawn_notes': snapped, 'door_walls': walls})
+                           'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs})
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:
