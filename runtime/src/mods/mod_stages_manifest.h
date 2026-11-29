@@ -382,7 +382,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             for (const auto& av : actors.array) {
                 RoomActor a;
                 if (!keys(av, {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight", "stays_down",
-                               "style", "lit", "inputs", "mode", "radius", "height", "once", "stops_on", "stops_when_enemies_dead", "timing",
+                               "style", "lit", "inputs", "mode", "radius", "height", "once", "timing",
                                "appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}) ||
                     !id(av.get("id")) || av.get("actor").type != Value::String ||
                     !point(av.get("position"), kMaxCoordinate, a.position))

@@ -123,7 +123,7 @@ const std::vector<CommandInfo> kCommands = {
       {"appears_on_switch", "any", "a chest's"}, {"appears_when_enemies_dead", "boolean", "a chest's"}, {"locked_until_switch", "any", "a chest's"},
       {"sets", "any", "the switch a puzzle piece sets"}, {"inputs", "array", "an and_switch's switches"}, {"seconds", "number", "a timed crystal switch or torch"},
       {"hold", "any", ""}, {"weight", "string", "a floor switch: light or heavy"}, {"stays_down", "boolean", ""}, {"lit", "boolean", ""}, {"mode", "string", "an and_switch: once or while"},
-      {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"stops_on", "any", "a fire's switch"}, {"stops_when_enemies_dead", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
+      {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
       {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut"}, {"variant", "string", ""}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
       {"style", "string", "an entry's: walk (default), updraft (the wind lifts Link first) or hole (Link falls in; the spawn is a fall spawn)"}, {"height", "number", "an updraft's lift in units (200..5000, default 1500)"}, {"after", "string", "a warp's: the chest (its id) that must be open first"}, {"angle", "number", ""}, {"mod", "string", ""}},
      true},

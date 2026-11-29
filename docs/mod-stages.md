@@ -224,7 +224,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. |
 | `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
-| `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link. `stops_on`: a switch that puts it out while it is on; `stops_when_enemies_dead`: it goes out when the room's enemies are defeated. Without either it burns for good. |
+| `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link, for good (a fire that goes out on a switch is not offered yet). |
 | `lava_flame` | The game's lava flame (`Yfire00`): a pillar of fire that bursts from the lava every few seconds and burns Link. `timing`: `a` (default) or `b` (the other beat: two flames side by side take turns) or `steady` (on its own clock, every four seconds or so). Place it on the lava's surface. |
 
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
@@ -255,8 +255,8 @@ remembers them by number: when you change a released package, add new chests aft
 ### Switches and puzzles
 
 A stage's puzzles are wired with **switches**: the game's stage switches, which a crystal switch, a floor
-switch, a torch, an area switch or an AND turns on (`sets`), and which a door, a chest, a fire, an AND or a
-timed switch waits for. Name a switch by what it does (`"library-door"`); the port gives every name of the save
+switch, a torch, an area switch or an AND turns on (`sets`), and which a door, a chest, an AND or a timed
+switch waits for. Name a switch by what it does (`"library-door"`); the port gives every name of the save
 group a number of its own (0 to 63), the same each time the package is built, and the game's log names each
 switch as it goes on or off (`[mod-stages] kit-test/puzzle: switch 3 (chest-appears) on`). A number (0 to 63)
 works too, where a switch must keep a number of its own; the stage's `switches` pins names to numbers. The
@@ -264,7 +264,7 @@ switches are kept in the save group's save, so a switch stays on across visits (
 
 | Producer (sets a switch) | Consumer (waits for one) |
 |---|---|
-| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a fire's `stops_on`, a timed piece's `hold` |
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold` |
 
 A chest waits in one of three ways:
 
@@ -573,13 +573,13 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   copies the model into the mod, adds the stage, builds it and takes Link to its first spawn.
 - Each stage's rooms, **Add room** (another model), **Rebuild**, **Warp in** and **Check** (the problems, as
   a list).
-- **Switches and puzzles**: a **Switch** name (what the next piece sets, or a shutter, chest or fire waits for),
+- **Switches and puzzles**: a **Switch** name (what the next piece sets, or a shutter or chest waits for),
   **Seconds** (a timed one), then **Crystal switch ahead**, **Floor switch ahead**, **Area switch here**, **Torch ahead
   (sets the switch)**, **Lit torch ahead** (with its style) and **AND here** (its inputs: names, comma-separated; it
   sets the Switch). The door's lock list has `enemies` and `sealed` (a sealed door to the room's own number stands
   in that room), and **Back bars switch** gives the next door back bars; the chest's list makes it appear on the
   switch, appear when the enemies are defeated or wait locked for the switch.
-- **Decoration**: **Fire ahead**, **Fire ahead (out on the switch)**, **Lava flame ahead**, **Light here**.
+- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here**.
 - **Lava**: **Lava floor here** puts the game's lava floor at Link's feet (its size in the fields next to the
   button) and **Heat shimmer here** the heat haze. In the picture a lava floor shows as an orange outline with
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it

@@ -38,8 +38,8 @@ struct PuzzleFields {
     SwitchRef sets;                // a producer's switch: crystal, floor and area switches, torches, AND
     SwitchRef hold;                // a timed crystal or torch stays on for good once this is on
     std::vector<SwitchRef> inputs;  // an AND's inputs
-    SwitchRef appears_on, locked_until, stops_on;  // a chest's appearing / opening switch, a fire's
-    bool enemies = false;          // a chest that appears when the room's enemies are defeated; a fire that goes out then
+    SwitchRef appears_on, locked_until;  // a chest's appearing / opening switch
+    bool enemies = false;          // a chest that appears when the room's enemies are defeated
     unsigned enemies_switch = 0xFF;  // that chest's switch (given by parse: the game sets it, so it stays)
     double seconds = 0;            // a timed crystal switch, a torch that burns out (0: stays)
     std::string weight = "light";  // a floor switch: light or heavy
@@ -150,29 +150,24 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"light", {}},
         {"and_switch", {"inputs", "sets", "mode"}},
         {"area_switch", {"sets", "radius", "height", "once"}},
-        {"fire", {"stops_on", "stops_when_enemies_dead"}},
+        {"fire", {}},
         {"lava_flame", {"timing"}},
         {"chest", {"appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}},
     };
     static const std::set<std::string> all = {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
-                                              "height", "once", "stops_on", "stops_when_enemies_dead", "timing", "appears_on_switch",
+                                              "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
             return why = "\"" + k + "\" is not a field of a " + actor, false;
     if (it == fields.end()) return true;
-    if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("stops_on", p.stops_on) || !sw("appears_on_switch", p.appears_on) ||
+    if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("appears_on_switch", p.appears_on) ||
         !sw("locked_until_switch", p.locked_until))
         return false;
     if (!boolean("stays_down", p.stays_down) || !boolean("lit", p.lit) || !boolean("once", p.once) ||
         !boolean("appears_when_enemies_dead", p.enemies))
         return false;
-    if (has("stops_when_enemies_dead")) {
-        bool b = false;
-        if (!boolean("stops_when_enemies_dead", b)) return false;
-        p.enemies = b;
-    }
     if (!text("weight", p.weight, {"light", "heavy"}) || !text("style", p.style, {"stand", "wooden", "wall"}) || !text("mode", p.mode, {"once", "while"}) ||
         !text("timing", p.timing, {"a", "b", "steady"}))
         return false;
@@ -199,7 +194,6 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
     if (p.hold.given() && !(p.seconds > 0)) return why = "\"hold\" is for a timed switch or torch (with \"seconds\")", false;
     if (actor == "torch" && p.sets.given() && has("lit")) return why = "a torch with \"sets\" starts unlit: leave \"lit\" out", false;
     if (actor == "torch" && !p.sets.given() && p.seconds > 0) return why = "a torch that burns out needs \"sets\" (its switch goes off again)", false;
-    if (actor == "fire" && p.stops_on.given() && p.enemies) return why = "a fire stops on a switch or when the enemies are defeated, not both", false;
     if (actor == "chest" && int(p.appears_on.given()) + int(p.locked_until.given()) + int(p.enemies) > 1)
         return why = "a chest appears on a switch, appears when the enemies are defeated, or is locked until a switch: one of them", false;
     return true;
@@ -207,7 +201,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
 
 // Every switch reference of an actor, producers first (sets), for allocation and Check.
 inline std::vector<SwitchRef*> switch_refs(PuzzleFields& p) {
-    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until, &p.stops_on};
+    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until};
     for (auto& r : p.inputs) out.push_back(&r);
     return out;
 }
@@ -283,10 +277,11 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
         return true;
     }
     if (actor == "fire") {
-        // Fire (daFire_c): switch p & 0xFF (it goes out while that is on; 0xFF burns for good), its shape (p >> 8) & 15
-        // (15: the pedestal fire), a chest bit (p >> 12) & 31 that puts it out (31: unused), type (p >> 17) & 7 (0 the
-        // switch, 1 the room's enemies), its sound (p >> 20) & 15 (as Dragon Roost's)
-        const uint32_t type = p.enemies ? 1 : 0, sw = p.stops_on.given() ? p.stops_on.value & 0xFF : 0xFF;
+        // Fire (daFire_c): switch p & 0xFF (0xFF: it burns for good), its shape (p >> 8) & 15 (15: the pedestal fire), a
+        // chest bit (p >> 12) & 31 that puts it out (31: unused), type (p >> 17) & 7, its sound (p >> 20) & 15 (as Dragon
+        // Roost's). Its switch and enemies types (out on a switch, out when the room's enemies are defeated) order the
+        // stage's fire_off_cam event, which didn't play in a mod stage in the test (the fire kept burning): not offered.
+        const uint32_t type = 0, sw = 0xFF;
         n.name = "Fire";
         n.params = 0xFu << 20 | type << 17 | 31u << 12 | 0xFu << 8 | sw;
         n.angle_z = 0;

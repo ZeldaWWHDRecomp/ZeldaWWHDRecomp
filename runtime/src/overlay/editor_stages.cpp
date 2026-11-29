@@ -363,12 +363,6 @@ void stages_area(const Value& m) {
     if (ImGui::Button("Fire ahead")) place("fire", Value());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's pedestal fire (it burns Link)");
     ImGui::SameLine();
-    if (ImGui::Button("Fire ahead (out on the switch)")) {
-        Value p;
-        p["stops_on"] = std::string(U.sw_name);
-        place("fire", p);
-    }
-    ImGui::SameLine();
     if (ImGui::Button("Lava flame ahead")) place("lava_flame", Value());
     ImGui::SameLine();
     if (ImGui::Button("Light here")) place("light", Value());

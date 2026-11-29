@@ -487,7 +487,7 @@ int main() {
                {"id": "plate", "actor": "floor_switch", "sets": "pinned", "stays_down": false, "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "heavy", "actor": "floor_switch", "sets": 7, "weight": "heavy", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "zone", "actor": "area_switch", "sets": "shortcut", "radius": 330, "height": 400, "position": {"x": 0, "y": 0, "z": 0}},
-               {"id": "fire", "actor": "fire", "stops_on": "pinned", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "fire", "actor": "fire", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "flame", "actor": "lava_flame", "timing": "b", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "lamp", "actor": "torch", "style": "wall", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "glow", "actor": "light", "position": {"x": 0, "y": 0, "z": 0}},
@@ -532,8 +532,8 @@ int main() {
         // SW_C00: once (type 3), no enabling switch; radius (330 - 30) / 10, height 400 / 10
         assert(acts[6].get("name").string() == "SW_C00" && word(6) == (3u << 16 | 0xFF00u | k.switches.at("shortcut")) &&
                acts[6].get("scale").array[0].number == 30 && acts[6].get("scale").array[1].number == 40);
-        // Fire: out on switch 40, Dragon Roost's shape and sound, chest bit 31
-        assert(acts[7].get("name").string() == "Fire" && word(7) == (0xFu << 20 | 31u << 12 | 0xF00u | 40u));
+        // Fire: burns for good (no switch), Dragon Roost's shape and sound, chest bit 31
+        assert(acts[7].get("name").string() == "Fire" && word(7) == (0xFu << 20 | 31u << 12 | 0xF00u | 0xFFu));
         assert(acts[8].get("name").string() == "Yfire00" && word(8) == 0x80FF7FAAu);
         assert(acts[9].get("name").string() == "bonbori" && word(9) == 0xFFFFFFC1u && word(10) == 0xFFFFFF02u);  // always lit; the light only
         // locked until switch 7 (func 3), a purple rupee in the small chest
@@ -581,7 +581,7 @@ int main() {
         bad += !refuse("\"appears_on_switch\": \"chest-appears\"", "\"appears_on_switch\": \"chest-appears\", \"locked_until_switch\": 7", "one of them");
         bad += !refuse("\"rooms\": [0], \"lock\": \"sealed\"", "\"rooms\": [0], \"lock\": \"sealed\", \"back_switch\": 3", "no back bars");
         bad += !refuse("\"rooms\": [0], \"lock\": \"sealed\"", "\"rooms\": [5]", "two different rooms");
-        bad += !refuse("\"stops_on\": \"pinned\"", "\"stops_on\": \"pinned\", \"stops_when_enemies_dead\": true", "not both");
+        bad += !refuse("\"actor\": \"fire\", \"position\"", "\"actor\": \"fire\", \"timing\": \"a\", \"position\"", "not a field of a fire");
         bad += !refuse("\"sets\": \"torch-lit\"", "\"sets\": \"torch-lit\", \"lit\": true", "starts unlit");
         // AND inputs given numbers not in a row
         bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"]", "\"inputs\": [3, 5]", "in a row");

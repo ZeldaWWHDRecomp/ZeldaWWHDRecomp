@@ -176,7 +176,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai);
                 const PuzzleFields& p = a.puzzle;
                 if (p.sets.given()) produced[p.sets.value].push_back({field, a.actor + " " + a.id}), note(p.sets);
-                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until, &p.stops_on})
+                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until})
                     if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
                 for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
             }
@@ -224,7 +224,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
             const RoomActor& a = s.rooms[ri].actors[ai];
             lava += a.actor == "lava";
-            if ((a.actor == "chest" || a.actor == "fire") && a.puzzle.enemies && !enemies_in(unsigned(ri)))
+            if (a.actor == "chest" && a.puzzle.enemies && !enemies_in(unsigned(ri)))
                 out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
                                a.actor + " " + a.id + " waits for the room's enemies, but room " + std::to_string(ri) + " has none"});
         }
