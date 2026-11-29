@@ -72,6 +72,8 @@ std::string resolve(const std::string& reference);
 // Test mode (game thread): what the loaded Quest Log keeps of the package's save group (its stage record) is
 // erased, and the working record too when Link is in one of the group's stages.
 bool reset_save(const std::string& mod, const std::string& group, std::string& why);
+// a switch (0..127) of the stage Link is in, which must be one of `mod`'s, on or off (the editor's set_stage_switch)
+bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why);
 // A stage name a save state names that can't be loaded now: a mod stage's name (by its form) that no
 // installed package makes and the game files don't have.
 bool missing(const std::string& stage);

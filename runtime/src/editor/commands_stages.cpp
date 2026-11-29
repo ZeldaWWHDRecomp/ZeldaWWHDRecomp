@@ -182,7 +182,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 d["rooms"].type = Value::Array;
                 d["rooms"].array = {Value(double(place.room)), p.get("to_room")};
                 if (p.get("lock").type == Value::String) d["lock"] = p.get("lock").text;
-                if (p.get("switch").type == Value::Number) d["switch"] = p.get("switch").number;
+                if (p.get("switch").type == Value::Number || p.get("switch").type == Value::String) d["switch"] = p.get("switch");
+                if (p.get("back_switch").type == Value::Number || p.get("back_switch").type == Value::String) d["back_switch"] = p.get("back_switch");
+                if (d.get("lock").string() == "sealed" && p.get("to_room").number == place.room) {  // a sealed door in this room only
+                    d["rooms"].array = {Value(double(place.room))};
+                }
                 list(s, "doors").array.push_back(d);
                 r["added"] = d;
                 r["note"] = "the door stands where Link stands, facing the way he faces: leave a 3 m wide, 3 m high opening in both rooms there";
@@ -216,7 +220,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["id"] = item_id;
                 a["actor"] = what == "enemy" ? (p.get("actor").type == Value::String ? p.get("actor").text : std::string("bokoblin")) : what;
                 if (p.get("variant").type == Value::String) a["variant"] = p.get("variant").text;
-                if (what == "chest") a["item"] = p.get("item").type == Value::String ? p.get("item").text : std::string("small_key");
+                if (what == "chest") {
+                    a["item"] = p.get("item").type == Value::String ? p.get("item").text : std::string("small_key");
+                    for (const char* k : {"appears_on_switch", "locked_until_switch", "appears_when_enemies_dead"})
+                        if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                }
                 // a chest or pot 1.5 m in front of Link, facing him (he opens a chest from its front); an enemy 3 m
                 const double ahead = what == "enemy" ? 300 : 150;
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
@@ -246,8 +254,29 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 }
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
+            } else if (mod_stages::puzzle_kind(what)) {
+                // the puzzle kit and the decoration (docs/mod-stages.md "Switches and puzzles"): a switch, torch, fire or
+                // flame 1.5 m in front of Link, facing him; an AND, an area switch or a light where he stands. Its fields
+                // (sets, inputs, seconds, ...) as given
+                Value a;
+                a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
+                a["actor"] = what;
+                const bool here = what == "and_switch" || what == "area_switch" || what == "light";
+                const double ahead = here ? 0 : 150;
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
+                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once",
+                                      "stops_on", "stops_when_enemies_dead", "timing"})
+                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                list(*rv, "actors").array.push_back(a);
+                r["added"] = a;
+                if (what == "and_switch") r["note"] = "an AND runs only while its room is loaded: keep it in the room where its result is needed";
             } else
-                return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava or heat_shimmer", false;
+                return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
+                           "light, and_switch, area_switch, fire or lava_flame", false;
             return true;
         });
         return r;
@@ -454,6 +483,19 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             }
             v["doors"] = double(s.doors.size());
             v["entries"] = double(s.entries.size());
+            // the stage's switches by name and number, and its puzzle pieces by kind
+            Value& sws = v["switches"];
+            sws.type = Value::Object;
+            for (const auto& [n, no] : s.switches) sws[n] = double(no);
+            Value& kit = v["puzzle"];
+            kit.type = Value::Object;
+            for (const auto& room : s.rooms)
+                for (const auto& a : room.actors)
+                    if (mod_stages::puzzle_kind(a.actor) || (a.actor == "chest" && (a.puzzle.appears_on.given() || a.puzzle.locked_until.given() || a.puzzle.enemies)))
+                        kit[a.actor == "chest" ? std::string("switch_chest") : a.actor] = kit.get(a.actor == "chest" ? "switch_chest" : a.actor).number + 1;
+            for (const auto& d : s.doors)
+                if (d.lock == "enemies" || d.lock == "sealed" || d.lock == "shutter" || d.back.given())
+                    kit[d.back.given() ? std::string("back_bars_door") : d.lock + "_door"] = kit.get(d.back.given() ? "back_bars_door" : d.lock + "_door").number + 1;
             v["warp"] = "warp with {\"stage\": \"stage:" + pkg->mod + "/" + s.id + "\", \"room\": 0, \"point\": " +
                         (s.rooms.empty() || s.rooms[0].spawns.empty() ? std::string("0") : std::to_string(s.rooms[0].spawns[0].point)) + "}";
             list.array.push_back(v);
@@ -640,6 +682,28 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         for (const auto& v : results.array) all &= v.get("ok").boolean;
         r["ok"] = all;
         r["note"] = "a rebuilt stage loads again where Link stands when he is in it; otherwise it is used from his next way in";
+        ok = true;
+        return r;
+    }
+    if (command == "set_stage_switch") {
+        // test mode: one of the stage's switches on or off (by its name in the manifest or its number), to try a puzzle's
+        // later part (a door that waits for it, a chest that appears on it); the game's log names every switch that changes
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        if (!host_) return why = "the game is not running", r;
+        if (!host_->test_mode()) return why = "only in test mode (test_mode on): it changes the loaded Quest Log", r;
+        std::vector<mod_stages::Stage> stages;
+        if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+        const Value& sw = p.get("switch");
+        int no = -1;
+        if (sw.type == Value::Number && sw.number >= 0 && sw.number <= 127 && std::floor(sw.number) == sw.number) no = int(sw.number);
+        for (const auto& s : stages)
+            if (sw.type == Value::String && s.switches.count(sw.text) && (text(p, "stage").empty() || s.id == text(p, "stage"))) no = int(s.switches.at(sw.text));
+        if (no < 0) return why = "\"switch\" is a switch name of the stage (list_stages shows them) or a number 0..127", r;
+        const bool on = p.get("on").type == Value::Bool ? p.get("on").boolean : true;
+        if (!host_->set_stage_switch(pkg->mod, unsigned(no), on, why)) return r;
+        r["switch"] = double(no);
+        r["on"] = on;
         ok = true;
         return r;
     }
