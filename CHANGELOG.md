@@ -111,6 +111,13 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Faster rendering no longer waits for the GPU once a step** (decomp version; #721, thanks @radialmonster). With
+  **Faster rendering (replays unchanged draws)** on, the render thread waited for the graphics card to finish almost
+  everything queued once per game step, when the previous step's frame was let go, and the in-between frames had one
+  submission slot fewer than chosen (the step's frame keeps its own). Now only the frames that still use the step's
+  frame are waited for, and while the setting is on the renderer keeps a slot for the step's frame and 5 in rotation
+  (6 in all by default; `WWHD_VK_SUBMISSION_POOL` counts the slots in rotation). With the setting off nothing
+  changes.
 - **Sharper text at higher resolutions** (#621). The game's letters come from small font pictures made for the Wii U's
   1280x720; at a higher internal resolution they were only scaled up, so dialogue, the HUD's counters and button words
   and the menus looked soft. Their edges are now drawn as crisp at 2x-4x as at 1x, with the same colours, outlines and
