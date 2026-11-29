@@ -1471,7 +1471,7 @@ static void activate_submission(size_t index) {
   retire_submission(slot,slotReuseWait);
   R.activeSubmission=index;
   slot.gpuScopeCount=0;slot.activeRenderScope=UINT32_MAX;
-  ++R.submissionGeneration;
+  slot.activation=++R.submissionGeneration;
   R.commandPool=slot.commandPool;R.cmd=slot.cmd;R.fence=slot.fence;
   R.descriptorPool=slot.descriptorPool;
   R.uploadBlocks=std::move(slot.uploadBlocks);
@@ -5479,10 +5479,19 @@ static void init_device(std::vector<const char *> extensions,
       pool.slots = smooth_defaults::submission_slots(); pool.source = "phone / Steam Deck default";
     }
 #endif
-    R.submissions.resize(pool.slots);
-    submissionPoolSlots=pool.slots;
-    LOG("[vulkan] submission pool %u slots (%s%s); overflow up to %u",pool.slots,pool.source,
-        pool.adjusted ? "; invalid or out-of-range value adjusted" : "",subpool::kMaxSlots);
+    bool held=false;
+#ifdef WWHD_DECOMP_FAST
+    // "Faster rendering" (cheapib b1 with WWHD_CHEAPIB_B1_SKIP) holds the logic pass's slot out of the rotation for its
+    // in-between frames: one more slot, so the rotation keeps the chosen count, and the default rotates 5 (issue #721)
+    held=cheapib::b1_holds_slot();
+#endif
+    const bool explicitSize=std::strcmp(pool.source,"default") && std::strcmp(pool.source,"phone / Steam Deck default");
+    const unsigned slots=subpool::with_held(pool.slots,held,explicitSize);
+    R.submissions.resize(slots);
+    submissionPoolSlots=slots;
+    LOG("[vulkan] submission pool %u slots (%s%s%s); overflow up to %u",slots,pool.source,
+        pool.adjusted ? "; invalid or out-of-range value adjusted" : "",
+        slots!=pool.slots ? "; faster rendering: one held, the rest in rotation" : "",subpool::kMaxSlots);
   }
   for (auto& slot:R.submissions) {
   VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};

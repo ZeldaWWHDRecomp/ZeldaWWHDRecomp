@@ -256,6 +256,7 @@ struct Renderer {
   uint64_t serial=0; // Submission order on the single graphics queue.
   uint64_t recordedFrame=0; // R.frame when sealed: frames in flight (WWHD_VK_STATS)
   uint64_t recordWorkerSerial=0; // CPU acknowledgment before ANY fence query or pool reuse.
+  uint64_t activation=0; // R.submissionGeneration at this slot's last activation (cheapib b1's hold users)
   std::vector<UploadBlock> uploadBlocks;
   std::vector<std::function<void()>> completions;
   std::vector<Buffer> garbageBuffers;
