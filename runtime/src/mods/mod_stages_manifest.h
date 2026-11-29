@@ -70,6 +70,7 @@ struct RoomActor {
     unsigned flag = 0;  // a chest's flag (0..31)
     std::string then;   // story actions (JSON) when the chest is opened or the enemy defeated ("" none)
     unsigned defeat_switch = 0;  // an enemy with "then": the stage switch its defeat sets (given by parse)
+    PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     bool operator==(const RoomActor&) const = default;
 };
 struct Room {
@@ -89,9 +90,11 @@ struct Room {
 struct Door {
     Point position;
     double angle = 0;
-    unsigned a = 0, b = 0;  // the rooms on its two sides
-    std::string lock = "none";  // none, small_key, boss or shutter
+    unsigned a = 0, b = 0;  // the rooms on its two sides (a door in one room: both the same)
+    std::string lock = "none";  // none, small_key, boss, shutter, enemies or sealed
     unsigned switch_no = 0xFF;  // the switch a locked door keeps unlocked (given by parse) or a shutter opens on
+    SwitchRef shutter;          // a shutter's switch, as the manifest names it
+    SwitchRef back;             // "back_switch": bars on room b's side until this switch is on
     bool operator==(const Door&) const = default;
 };
 // An entry: a box in a room of the game that takes Link into this stage (the stage's way in).
@@ -134,6 +137,8 @@ struct Stage {
     bool keys = false;  // the key counter shows (a small-key door or a small key in the stage)
     bool map = false;   // the stage has a dungeon map (the map screen's dungeon view, drawn by the port)
     std::string map_title;  // its title on the map screen ("" none)
+    std::map<std::string, unsigned> pinned_switches;  // "switches": names given a number of their own
+    std::map<std::string, unsigned> switches;         // every switch name of its save group and its number (given by parse)
     bool operator==(const Stage&) const = default;
 };
 
@@ -251,7 +256,9 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "light", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders"})) return why = "unknown stage field", false;
+        if (!keys(v, {"id", "template", "kind", "music_like", "light", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+                      "switches"}))
+            return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = "invalid stage id", false;
         s.id = v.get("id").text;
         const std::string at = "stage " + s.id + ": ";
@@ -270,6 +277,22 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         if (v.get("save_group").type != Value::Null) {
             if (!id(v.get("save_group"))) return why = at + "invalid save_group", false;
             s.save_group = v.get("save_group").text;
+        }
+        if (v.get("switches").type != Value::Null) {
+            // names pinned to switch numbers (the escape hatch: a switch another package's stage or a save expects)
+            const Value& sv = v.get("switches");
+            if (sv.type != Value::Object || sv.object.size() > kPackageSwitches) return why = at + "switches maps switch names to numbers 0.." + std::to_string(kPackageSwitches - 1), false;
+            std::map<unsigned, std::string> by_number;
+            for (const auto& [k, n] : sv.object) {
+                SwitchRef name, number;
+                std::string w;
+                if (!parse_switch(Value(k), name, w, "switches") || name.name.empty() || !parse_switch(n, number, w, "switches") || number.number < 0)
+                    return why = at + "switches maps switch names to numbers 0.." + std::to_string(kPackageSwitches - 1) + " (\"" + k + "\")", false;
+                if (by_number.count(unsigned(number.number)))
+                    return why = at + "switches: \"" + k + "\" and \"" + by_number[unsigned(number.number)] + "\" have the same number " + std::to_string(number.number), false;
+                by_number[unsigned(number.number)] = k;
+                s.pinned_switches[k] = unsigned(number.number);
+            }
         }
         if (v.get("kind").type != Value::Null) {
             s.kind = v.get("kind").string();
@@ -376,7 +399,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors), false;
             for (const auto& av : actors.array) {
                 RoomActor a;
-                if (!keys(av, {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size"}) || !id(av.get("id")) || av.get("actor").type != Value::String ||
+                if (!keys(av, {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight", "stays_down",
+                               "style", "lit", "inputs", "mode", "radius", "height", "once", "timing",
+                               "appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}) ||
+                    !id(av.get("id")) || av.get("actor").type != Value::String ||
                     !point(av.get("position"), kMaxCoordinate, a.position))
                     return why = rat + "an actor has an id, an actor kind and a position", false;
                 a.id = av.get("id").text;
@@ -404,9 +430,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
+                if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 NativeActor n;
                 std::string reason;
-                if (!native_actor(a.actor, a.variant, a.item, 0, n, reason, a.size.x, a.size.z)) return why = rat + "actor " + a.id + ": " + reason, false;
+                if (puzzle_kind(a.actor)) {
+                    if (!a.variant.empty()) return why = rat + "actor " + a.id + ": a " + a.actor + " has no variants", false;
+                    PuzzleNative pn;
+                    PuzzleFields probe = a.puzzle;
+                    for (size_t i = 0; i < probe.inputs.size(); ++i) probe.inputs[i].value = unsigned(1 + i);  // a row, for the check
+                    if (!puzzle_native(a.actor, probe, pn, reason)) return why = rat + "actor " + a.id + ": " + reason, false;
+                } else if (!native_actor(a.actor, a.variant, a.item, 0, n, reason, a.size.x, a.size.z))
+                    return why = rat + "actor " + a.id + ": " + reason, false;
                 if (av.get("scale").type != Value::Null &&
                     (!n.scalable || !number(av.get("scale"), kTreeScaleMin, kTreeScaleMax, a.scale)))
                     return why = rat + "actor " + a.id + ": \"scale\" (0.5 to 1.5) is for a large tree", false;
@@ -419,20 +453,31 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         for (const auto& dv : doors.array) {
             Door d;
             const Value& rr = dv.get("rooms");
-            if (!keys(dv, {"position", "angle", "rooms", "lock", "switch"}) || !point(dv.get("position"), kMaxCoordinate, d.position) || rr.type != Value::Array || rr.array.size() != 2 ||
-                !integer(rr.array[0], 0, 63, d.a) || !integer(rr.array[1], 0, 63, d.b))
+            // a door in one room (as the game's doors out of a stage): the room's model goes on behind it, with an exit box
+            // on that floor (a door out), or it is sealed
+            const bool one_room = rr.type == Value::Array && rr.array.size() == 1;
+            if (!keys(dv, {"position", "angle", "rooms", "lock", "switch", "back_switch"}) || !point(dv.get("position"), kMaxCoordinate, d.position) ||
+                rr.type != Value::Array || (rr.array.size() != 2 && !one_room) || !integer(rr.array[0], 0, 63, d.a) ||
+                !integer(rr.array[one_room ? 0 : 1], 0, 63, d.b))
                 return why = at + "a door has a position and the two rooms it joins", false;
             if (dv.get("angle").type != Value::Null && !number(dv.get("angle"), -360, 360, d.angle)) return why = at + "invalid door angle", false;
-            if (d.a == d.b || d.a >= s.rooms.size() || d.b >= s.rooms.size()) return why = at + "a door joins two different rooms of the stage", false;
             if (dv.get("lock").type != Value::Null) {
                 d.lock = dv.get("lock").string();
-                if (d.lock != "none" && d.lock != "small_key" && d.lock != "boss" && d.lock != "shutter") return why = at + "a door's lock is none, small_key, boss or shutter", false;
+                if (d.lock != "none" && d.lock != "small_key" && d.lock != "boss" && d.lock != "shutter" && d.lock != "enemies" && d.lock != "sealed")
+                    return why = at + "a door's lock is none, small_key, boss, shutter, enemies or sealed", false;
             }
+            if ((d.a == d.b && !one_room) || d.a >= s.rooms.size() || d.b >= s.rooms.size()) return why = at + "a door joins two different rooms of the stage", false;
             if (d.lock == "shutter") {
-                if (!integer(dv.get("switch"), 0, kOwnSwitches - 1, d.switch_no))
-                    return why = at + "a shutter opens on a switch: \"switch\" 0.." + std::to_string(kOwnSwitches - 1), false;
+                std::string w;
+                if (!parse_switch(dv.get("switch"), d.shutter, w, "switch"))
+                    return why = at + "a shutter opens on a switch: \"switch\" a switch name or 0.." + std::to_string(kOwnSwitches - 1), false;
             } else if (dv.get("switch").type != Value::Null)
                 return why = at + "only a shutter takes a switch", false;
+            if (dv.get("back_switch").type != Value::Null) {
+                std::string w;
+                if (d.lock == "sealed" || d.lock == "boss") return why = at + "a " + d.lock + " door has no back bars", false;
+                if (!parse_switch(dv.get("back_switch"), d.back, w, "back_switch")) return why = at + w, false;
+            }
             s.doors.push_back(d);
         }
         const Value& entries = v.get("entries");
@@ -529,6 +574,75 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors and enemies with \"then\"", false;
                         a.defeat_switch = sw--;
                     }
+            // the switches the game sets for itself: an enemies door's (its bars stay open once the room is cleared) and a
+            // chest's that appears when the enemies are defeated, from the same numbers; a sealed door's never comes on
+            for (auto& d : s.doors)
+                if (d.lock == "enemies") {
+                    if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors and enemies chests", false;
+                    d.switch_no = sw--;
+                } else if (d.lock == "sealed")
+                    d.switch_no = kNeverSwitch;
+            for (auto& r : s.rooms)
+                for (auto& a : r.actors)
+                    if (a.actor == "chest" && a.puzzle.enemies) {
+                        if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors and enemies chests", false;
+                        a.puzzle.enemies_switch = sw--;
+                    }
+        }
+    }
+    // the package's own switches: names and numbers 0..63, per save group (switch_plan)
+    {
+        std::set<std::string> groups;
+        for (const auto& s : out) groups.insert(s.save_group);
+        for (const auto& g : groups) {
+            SwitchPlan plan;
+            for (auto& s : out) {
+                if (s.save_group != g) continue;
+                for (const auto& [k, n] : s.pinned_switches) {
+                    auto it = plan.pinned.find(k);
+                    if (it != plan.pinned.end() && it->second != n) return why = "save group " + g + ": switch \"" + k + "\" has two numbers in \"switches\"", false;
+                    for (const auto& [k2, n2] : plan.pinned)
+                        if (k2 != k && n2 == n) return why = "save group " + g + ": switches \"" + k + "\" and \"" + k2 + "\" have the same number " + std::to_string(n), false;
+                    plan.pinned[k] = n;
+                }
+                for (auto& r : s.rooms)
+                    for (auto& a : r.actors) {
+                        for (SwitchRef* ref : switch_refs(a.puzzle)) plan.refs.push_back(ref);
+                        if (a.actor == "and_switch") {
+                            std::vector<SwitchRef*> row;
+                            for (auto& in : a.puzzle.inputs) row.push_back(&in);
+                            plan.rows.push_back(row);
+                        }
+                    }
+                for (auto& d : s.doors) plan.refs.push_back(&d.shutter), plan.refs.push_back(&d.back);
+            }
+            std::map<std::string, unsigned> names;
+            if (std::string w; !allocate_switches(plan, names, w)) return why = "save group " + g + ": " + w, false;
+            for (auto& s : out) {
+                if (s.save_group != g) continue;
+                s.switches = names;
+                for (auto& d : s.doors)
+                    if (d.lock == "shutter") d.switch_no = d.shutter.value;
+                // a timed crystal switch or torch that feeds an AND stays on for good once the AND is done, unless "hold" says
+                for (auto& r : s.rooms)
+                    for (auto& a : r.actors) {
+                        if (!(a.puzzle.seconds > 0) || a.puzzle.hold.given() || !a.puzzle.sets.given()) continue;
+                        for (const auto& o : out)
+                            if (o.save_group == g)
+                                for (const auto& orr : o.rooms)
+                                    for (const auto& b : orr.actors)
+                                        if (b.actor == "and_switch" && !a.puzzle.hold.given())
+                                            for (const auto& in : b.puzzle.inputs)
+                                                if (in.value == a.puzzle.sets.value) a.puzzle.hold = b.puzzle.sets;
+                    }
+                // an AND's inputs in a row (numbers the package gave)
+                for (auto& r : s.rooms)
+                    for (auto& a : r.actors)
+                        if (a.actor == "and_switch") {
+                            PuzzleNative pn;
+                            if (std::string w; !puzzle_native(a.actor, a.puzzle, pn, w)) return why = "stage " + s.id + ": actor " + a.id + ": " + w, false;
+                        }
+            }
         }
     }
     // keys: a small-key door needs a small key, a boss door the boss key, somewhere in the save group
@@ -719,7 +833,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         for (const auto& a : room.actors) {
             NativeActor n;
             std::string why;
-            if (!native_actor(a.actor, a.variant, a.item, a.flag, n, why, a.size.x, a.size.z)) continue;  // parse checked it
+            if (puzzle_kind(a.actor)) {  // the puzzle kit and the decoration (mod_stages_puzzle.h)
+                PuzzleNative pn;
+                if (!puzzle_native(a.actor, a.puzzle, pn, why)) continue;  // parse checked it
+                n.tag = pn.tag, n.name = pn.name, n.params = pn.params, n.angle_x = pn.angle_x, n.angle_z = pn.angle_z, n.scaled = pn.scaled;
+                std::copy(pn.scale, pn.scale + 3, n.scale);
+            } else if (!native_actor(a.actor, a.variant, a.item, a.flag, n, why, a.size.x, a.size.z))
+                continue;  // parse checked it
+            if (a.actor == "chest") {
+                n.params = chest_rule(n.params, a.puzzle);
+                if ((n.params & 0x7F) && ((n.params >> 20) & 15) == 3)  // an appearing chest: the big chest (the boss key's has no appearing)
+                    n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
+            }
             if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);  // the darknut's defeat switch
             Value e;
             e["tag"] = n.tag;
@@ -737,6 +862,17 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 sc.type = Value::Array;
                 for (uint8_t b : n.scale) sc.array.push_back(Value(double(b)));
             }
+            if (!n.path.empty()) {  // the room path it reads (the lava's glow), round its position
+                Value& path = e["path"];
+                path.type = Value::Array;
+                for (const auto& pt : n.path) {
+                    Value q;
+                    q.type = Value::Array;
+                    q.array = {Value(std::round(a.position.x + pt[0])), Value(std::round(a.position.y + pt[1])), Value(std::round(a.position.z + pt[2])),
+                               Value(pt[3])};
+                    path.array.push_back(q);
+                }
+            }
             actors.array.push_back(e);
         }
         rooms.array.push_back(v);
@@ -750,14 +886,15 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         Value& rr = v["rooms"];
         rr.type = Value::Array;
         rr.array = {Value(double(d.a)), Value(double(d.b))};
-        // the game's knob door (door10): type 4 a small-key lock, type 1 the boss door (its own model, door20),
-        // type 0 with a switch the stop bars of a shutter; the switch keeps a locked door open once unlocked
-        const uint32_t sw = d.switch_no & 0xFF;
+        // the game's knob door (door10, d_a_door10.cpp): type (p >> 8) & 15: 4 a small-key lock, 1 the boss door (its
+        // own model, door20), 2 bars on the front side (room a's) until room a's enemies are defeated (then it sets its
+        // switch), 0 with a switch the stop bars of a shutter (a sealed door: a switch that never comes on); the switch
+        // p & 0xFF keeps a locked door open once unlocked; (p >> 20) & 0xFF the bars on the back side (room b's) until
+        // that switch is on, 0xFF none; (p >> 12) & 0xFF its event (none)
+        const uint32_t sw = d.switch_no & 0xFF, back = d.back.given() ? d.back.value & 0xFF : 0xFF;
+        const uint32_t type = d.lock == "small_key" ? 4 : d.lock == "boss" ? 1 : d.lock == "enemies" ? 2 : 0;
         v["name"] = d.lock == "boss" ? "door20" : "door10";
-        v["params"] = Value(double(d.lock == "small_key" ? 0x0FFFF000u | 4u << 8 | sw
-                                   : d.lock == "boss"    ? 0x0FFFF000u | 1u << 8 | sw
-                                   : d.lock == "shutter" ? 0x0FFFF000u | sw
-                                                         : 0x0FFFF0FFu));
+        v["params"] = Value(double(back << 20 | 0xFFu << 12 | type << 8 | (d.lock == "none" ? 0xFFu : sw)));
         doors.array.push_back(v);
     }
     Value& joins = r["joins"];

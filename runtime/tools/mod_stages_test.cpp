@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Mod stages: the manifest's "stages" section, the stage names and the builder's recipe (mod_stages_manifest.h).
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -182,8 +183,17 @@ int main() {
         assert(r0.get("kit_ground").boolean && r0.get("ground").string().empty() && r0.get("kit").get("stage").string() == "M_NewD2");
         const auto& acts = r0.get("actors").array;
         assert(acts.size() == 5 && acts[0].get("tag").string() == "TRES" && acts[0].get("name").string() == "takara2");
-        // the game's lava floor (magma: no bubbles, its size in scale steps of 100 units) and Dragon Roost's heat haze
-        assert(acts[3].get("tag").string() == "SCOB" && acts[3].get("name").string() == "magma" && uint32_t(acts[3].get("params").number) == 0xFFFFFF00u);
+        // the game's lava floor (magma: room path 0 of its own for the glow, its size in scale steps of 100 units) and
+        // Dragon Roost's heat haze
+        assert(acts[3].get("tag").string() == "SCOB" && acts[3].get("name").string() == "magma" && uint32_t(acts[3].get("params").number) == 0u);
+        {
+            const auto& path = acts[3].get("path").array;  // a grid over the floor round its position, the first point copied last
+            assert(path.size() >= 3 && path.size() <= 60 && path.front().array[3].number == 1);
+            for (size_t i = 0; i < 3; ++i) assert(path.front().array[i].number == path.back().array[i].number);
+            for (const auto& q : path)
+                assert(std::fabs(q.array[0].number) <= 1000 && std::fabs(q.array[2].number - 400) <= 620 && q.array[1].number == -50);
+            assert(4 * path.size() < 256);  // the game's dome count is a byte
+        }
         assert(acts[3].get("scale").array.size() == 3 && acts[3].get("scale").array[0].number == 20 && acts[3].get("scale").array[1].number == 10 &&
                acts[3].get("scale").array[2].number == 12 && acts[3].get("angle").number == 90 && acts[3].get("position").array[1].number == -50);
         assert(acts[4].get("tag").string() == "ACTR" && acts[4].get("name").string() == "YkgrON" && uint32_t(acts[4].get("params").number) == 0x0010FF00u &&
@@ -494,6 +504,170 @@ int main() {
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
     }
 
+
+    // the puzzle kit: named switches, crystal and floor switches, torches, AND, area switches, fire, lava flames,
+    // switch chests and the new doors (mod_stages_puzzle.h)
+    {
+        const char* kit = R"({"stages": [{
+          "id": "kit", "template": "M_NewD2", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "switches": {"pinned": 40},
+          "rooms": [
+            {"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [
+               {"id": "crystal", "actor": "crystal_switch", "sets": "crystal-on", "seconds": 5, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "torch", "actor": "torch", "sets": "torch-lit", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "and", "actor": "and_switch", "inputs": ["crystal-on", "torch-lit"], "sets": "chest-appears", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "prize", "actor": "chest", "item": "hookshot", "appears_on_switch": "chest-appears", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "plate", "actor": "floor_switch", "sets": "pinned", "stays_down": false, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "heavy", "actor": "floor_switch", "sets": 7, "weight": "heavy", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "zone", "actor": "area_switch", "sets": "shortcut", "radius": 330, "height": 400, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "fire", "actor": "fire", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "flame", "actor": "lava_flame", "timing": "b", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "lamp", "actor": "torch", "style": "wall", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "glow", "actor": "light", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "rupees", "actor": "chest", "item": "purple_rupee", "locked_until_switch": 7, "position": {"x": 0, "y": 0, "z": 0}}]},
+            {"room": 1, "ground": "assets/b.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [{"id": "boko", "actor": "bokoblin", "position": {"x": 0, "y": 0, "z": 0}},
+                        {"id": "reward", "actor": "chest", "item": "boss_key", "appears_when_enemies_dead": true, "position": {"x": 0, "y": 0, "z": 0}}]}
+          ],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 0}, "rooms": [1, 0], "lock": "enemies"},
+                    {"position": {"x": 0, "y": 0, "z": 0}, "rooms": [0, 1], "back_switch": "shortcut"},
+                    {"position": {"x": 0, "y": 0, "z": 0}, "rooms": [0], "lock": "sealed"},
+                    {"position": {"x": 0, "y": 0, "z": 0}, "rooms": [0, 1], "lock": "shutter", "switch": "pinned"}]
+        }]})";
+        std::vector<Stage> m;
+        std::string w;
+        if (!parse(parse_json(kit), m, w)) fprintf(stderr, "kit: %s\n", w.c_str());
+        assert(parse(parse_json(kit), m, w));
+        const Stage& k = m[0];
+        // names: the pinned one keeps its number, the AND's inputs get a row starting above 0, the others the lowest free
+        assert(k.switches.at("pinned") == 40);
+        const unsigned c = k.switches.at("crystal-on"), t = k.switches.at("torch-lit");
+        assert(c >= 1 && t == c + 1 && k.switches.at("chest-appears") != c && k.switches.at("chest-appears") != t && k.switches.at("chest-appears") != 7);
+        const auto& a0 = k.rooms[0].actors;
+        assert(a0[0].puzzle.hold.value == k.switches.at("chest-appears"));  // a timed crystal feeding an AND holds once the AND is done
+        const Value r = recipe(k, "Zkit0000", {{"kit", "Zkit0000"}}, [](const std::string& p) { return p; });
+        const auto& acts = r.get("rooms").array[0].get("actors").array;
+        auto word = [&](size_t i) { return uint32_t(acts[i].get("params").number); };
+        // SW_HIT0: timer 10 half-seconds at (p >> 20), no event, its switch; the hold switch in angle z
+        assert(acts[0].get("name").string() == "SW_HIT0" && word(0) == (10u << 20 | 0xFF00u | c) &&
+               uint32_t(acts[0].get("angle_z").number) == k.switches.at("chest-appears"));
+        // bonbori: its switch at the top byte, no hold, burns for good, the iron stand without the event (0xC3), a scaled entry
+        assert(acts[1].get("name").string() == "bonbori" && acts[1].get("tag").string() == "SCOB" && word(1) == (t << 24 | 0xFFFFC3u) &&
+               acts[1].get("scale").array.size() == 3);
+        // AND_SW0: sets, first input, once, count
+        assert(acts[2].get("name").string() == "AND_SW0" && word(2) == (k.switches.at("chest-appears") << 24 | c << 16 | 2u) &&
+               uint32_t(acts[2].get("angle_x").number) == 0xFF);
+        // the chest appears on its switch (func 1, switch at p >> 12), the Hookshot (0x2F) in the big chest
+        assert(acts[3].get("name").string() == "takara3" && (word(3) & 0x7F) == 1 && ((word(3) >> 12) & 0xFF) == k.switches.at("chest-appears") &&
+               ((word(3) >> 20) & 15) == 2 && (uint32_t(acts[3].get("angle_z").number) >> 8) == 0x2F);
+        // Kbota_A: type 1 (only while pressed) / 3 (heavy), the switch at p >> 8, no event
+        assert(acts[4].get("name").string() == "Kbota_A" && word(4) == (1u << 24 | 40u << 8 | 0xFF) && word(5) == (3u << 24 | 7u << 8 | 0xFF));
+        // SW_C00: once (type 3), no enabling switch; radius (330 - 30) / 10, height 400 / 10
+        assert(acts[6].get("name").string() == "SW_C00" && word(6) == (3u << 16 | 0xFF00u | k.switches.at("shortcut")) &&
+               acts[6].get("scale").array[0].number == 30 && acts[6].get("scale").array[1].number == 40);
+        // Fire: burns for good (no switch), Dragon Roost's shape and sound, chest bit 31
+        assert(acts[7].get("name").string() == "Fire" && word(7) == (0xFu << 20 | 31u << 12 | 0xF00u | 0xFFu));
+        assert(acts[8].get("name").string() == "Yfire00" && word(8) == 0x80FF7FAAu);
+        assert(acts[9].get("name").string() == "bonbori" && word(9) == 0xFFFFFFC1u && word(10) == 0xFFFFFF02u);  // always lit; the light only
+        // locked until switch 7 (func 3), a purple rupee in the small chest
+        assert((word(11) & 0x7F) == 3 && ((word(11) >> 12) & 0xFF) == 7 && (uint32_t(acts[11].get("angle_z").number) >> 8) == 0x05 &&
+               acts[11].get("name").string() == "takara2");
+        // the enemies chest sets a switch of its own from the top (func 2)
+        const auto& reward = r.get("rooms").array[1].get("actors").array[1];
+        assert((uint32_t(reward.get("params").number) & 0x7F) == 2 && ((uint32_t(reward.get("params").number) >> 12) & 0xFF) >= 0x40);
+        // doors: enemies (type 2, its own switch), back bars (switch at p >> 20), sealed (one room, a switch that never
+        // comes on), a shutter on a named switch
+        const auto& doors = r.get("doors").array;
+        auto dw = [&](size_t i) { return uint32_t(doors[i].get("params").number); };
+        assert(((dw(0) >> 8) & 15) == 2 && (dw(0) & 0xFF) >= 0x40 && (dw(0) & 0xFF) < 0x80 && ((dw(0) >> 20) & 0xFF) == 0xFF);
+        assert(((dw(1) >> 8) & 15) == 0 && (dw(1) & 0xFF) == 0xFF && ((dw(1) >> 20) & 0xFF) == k.switches.at("shortcut"));
+        assert((dw(2) & 0xFF) == kNeverSwitch && doors[2].get("rooms").array[0].number == doors[2].get("rooms").array[1].number);
+        assert((dw(3) & 0xFF) == 40 && ((dw(3) >> 8) & 15) == 0);
+        // check: every consumer has a producer here; the AND's output read by the chest
+        std::vector<uint8_t> none;
+        int errors = 0;
+        for (const auto& pr : check(parse_json(kit), [&](const std::string&) { return none; }))
+            if (pr.severity == "error" && pr.field.find("ground") == std::string::npos) errors++, fprintf(stderr, "unexpected: %s %s\n", pr.field.c_str(), pr.message.c_str());
+        assert(!errors);
+
+        // refusals
+        auto refuse = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string text = kit;
+            const size_t at = text.find(from);
+            assert(at != std::string::npos);
+            text.replace(at, from.size(), to);
+            std::vector<Stage> o;
+            std::string why2;
+            const bool ok = parse(parse_json(text), o, why2);
+            if (ok || why2.find(part) == std::string::npos) fprintf(stderr, "expected \"%s\", got %s \"%s\"\n", part.c_str(), ok ? "success" : "failure", why2.c_str());
+            return !ok && why2.find(part) != std::string::npos;
+        };
+        int bad = 0;
+        bad += !refuse("\"sets\": 7, \"weight\"", "\"sets\": 64, \"weight\"", "0..63");                            // out of range
+        bad += !refuse("\"sets\": 7, \"weight\"", "\"sets\": \"Big Door\", \"weight\"", "a switch: a name");     // not a name
+        bad += !refuse("\"switches\": {\"pinned\": 40}", "\"switches\": {\"pinned\": 40, \"other\": 40}", "same number");  // duplicate numbers
+        bad += !refuse("\"weight\": \"heavy\"", "\"weight\": \"heavy\", \"stays_down\": false", "heavy floor switch");
+        bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"], ", "", "needs \"inputs\"");
+        bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"]", "\"inputs\": [\"crystal-on\", \"crystal-on\"]", "twice");
+        bad += !refuse("\"actor\": \"lava_flame\", \"timing\": \"b\"", "\"actor\": \"lava_flame\", \"sets\": \"x\"", "not a field of a lava_flame");
+        bad += !refuse("\"item\": \"hookshot\"", "\"item\": \"master_sword\"", "one of the game's items");
+        bad += !refuse("\"appears_on_switch\": \"chest-appears\"", "\"appears_on_switch\": \"chest-appears\", \"locked_until_switch\": 7", "one of them");
+        bad += !refuse("\"rooms\": [0], \"lock\": \"sealed\"", "\"rooms\": [0], \"lock\": \"sealed\", \"back_switch\": 3", "no back bars");
+        bad += !refuse("\"rooms\": [0], \"lock\": \"sealed\"", "\"rooms\": [5]", "two different rooms");
+        bad += !refuse("\"actor\": \"fire\", \"position\"", "\"actor\": \"fire\", \"timing\": \"a\", \"position\"", "not a field of a fire");
+        bad += !refuse("\"sets\": \"torch-lit\"", "\"sets\": \"torch-lit\", \"lit\": true", "starts unlit");
+        // AND inputs given numbers not in a row
+        bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"]", "\"inputs\": [3, 5]", "in a row");
+        bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"]", "\"inputs\": [0, 1]", "start at switch 0");
+        assert(!bad);
+
+        // check: a consumer whose switch nothing sets (an unknown name, a typo), a producer nothing reads, an enemies door
+        // in a room without enemies
+        std::string typo = kit;
+        typo.replace(typo.find("\"appears_on_switch\": \"chest-appears\""), std::strlen("\"appears_on_switch\": \"chest-appears\""), "\"appears_on_switch\": \"chest-apears\"");
+        typo.replace(typo.find("\"rooms\": [1, 0], \"lock\": \"enemies\""), std::strlen("\"rooms\": [1, 0], \"lock\": \"enemies\""), "\"rooms\": [0, 1], \"lock\": \"enemies\"");
+        typo.replace(typo.find("\"sets\": 7, \"weight\""), std::strlen("\"sets\": 7, \"weight\""), "\"sets\": 8, \"weight\"");
+        bool unknown = false, unread = false, no_enemies = false;
+        for (const auto& pr : check(parse_json(typo), [&](const std::string&) { return none; })) {
+            unknown |= pr.severity == "error" && pr.field == "rooms/0/actors/3" && pr.message.find("\"chest-apears\"") != std::string::npos &&
+                       pr.message.find("nothing in the stage sets it") != std::string::npos && pr.message.find("\"chest-appears\"") != std::string::npos;
+            unread |= pr.severity == "warning" && pr.field == "rooms/0/actors/5" && pr.message.find("switch 8, which nothing reads") != std::string::npos;
+            no_enemies |= pr.severity == "warning" && pr.field == "doors/0" && pr.message.find("has none") != std::string::npos;
+        }
+        if (!(unknown && unread && no_enemies)) for (const auto& pr : check(parse_json(typo), [&](const std::string&) { return none; })) fprintf(stderr, "%s %s %s\n", pr.severity.c_str(), pr.field.c_str(), pr.message.c_str());
+        assert(unknown && unread && no_enemies);
+        // a bare number nothing sets
+        std::string bare = kit;
+        bare.replace(bare.find("\"locked_until_switch\": 7"), std::strlen("\"locked_until_switch\": 7"), "\"locked_until_switch\": 9");
+        bool bare_unset = false;
+        for (const auto& pr : check(parse_json(bare), [&](const std::string&) { return none; }))
+            bare_unset |= pr.severity == "error" && pr.field == "rooms/0/actors/11" && pr.message.find("switch 9") != std::string::npos;
+        assert(bare_unset);
+
+        // the allocator alone: two ANDs sharing an input in the same place; an input that can't fit both rows
+        {
+            SwitchRef a{"a"}, b{"b"}, c2{"c"}, a2{"a"}, d{"d"};
+            SwitchPlan plan;
+            plan.rows = {{&a, &b}, {&a2, &d}};
+            plan.refs = {&a, &b, &a2, &d, &c2};
+            std::map<std::string, unsigned> names;
+            std::string why2;
+            assert(!allocate_switches(plan, names, why2) && why2.find("in a row") != std::string::npos);  // "a" can't start both rows
+            SwitchRef e{"e"}, f{"f"};
+            SwitchPlan ok;
+            ok.pinned = {{"e", 1}};
+            ok.rows = {{&e, &f}};
+            ok.refs = {&e, &f, &c2};
+            assert(allocate_switches(ok, names, why2) && e.value == 1 && f.value == 2 && c2.value == 0);
+        }
+        // the lava glow's path: a grid over the area, at most 59 points and a copy of the first
+        for (const auto& [sx, sz] : std::vector<std::pair<double, double>>{{100, 100}, {2000, 1240}, {25500, 25500}, {25500, 100}}) {
+            const auto path = lava_path(10, -315, 20, sx, sz);
+            assert(path.size() >= 2 && path.size() <= 60 && path[0][3] == 1 && path.back()[0] == path[0][0]);
+            for (const auto& q : path) assert(std::fabs(q[0] - 10) <= sx / 2 && std::fabs(q[2] - 20) <= sz / 2 && q[1] == -315);
+        }
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

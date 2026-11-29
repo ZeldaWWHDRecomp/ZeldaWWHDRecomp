@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -111,7 +112,7 @@ inline void key_order_problems(const Stage& s, std::vector<Problem>& out) {
         };
         for (size_t d = 0; d < s.doors.size(); ++d) {
             const Door& door = s.doors[d];
-            if ((door.lock == "none" || door.lock == "shutter" || open[d]) && (reached[door.a] || reached[door.b])) {
+            if ((door.lock == "none" || door.lock == "shutter" || door.lock == "enemies" || open[d]) && (reached[door.a] || reached[door.b])) {
                 reach(door.a);
                 reach(door.b);
             }
@@ -145,7 +146,7 @@ inline void key_order_problems(const Stage& s, std::vector<Problem>& out) {
         if (reached[room]) continue;
         std::string behind;
         for (size_t d = 0; d < s.doors.size(); ++d)
-            if ((s.doors[d].a == room || s.doors[d].b == room) && s.doors[d].lock != "none" && s.doors[d].lock != "shutter")
+            if ((s.doors[d].a == room || s.doors[d].b == room) && s.doors[d].lock != "none" && s.doors[d].lock != "shutter" && s.doors[d].lock != "enemies")
                 behind = "doors/" + std::to_string(d);
         out.push_back({"error", s.id, behind.empty() ? "rooms/" + std::to_string(room) : behind,
                        "room " + std::to_string(room) + " can't be reached in play: " +
@@ -153,6 +154,81 @@ inline void key_order_problems(const Stage& s, std::vector<Problem>& out) {
                                            : "it is behind a locked door, and the stage gives no key for it before that door (a small key in a chest of a "
                                              "room Link can reach first, or the boss key for the boss door)")});
     }
+}
+
+// The switches of a stage's save group (docs/mod-stages.md, "Switches and puzzles"): a switch something waits for
+// (a door, chest, fire, AND, hold) that nothing in the save group sets, a switch set that nothing reads, a switch
+// name that is also used as a bare number, rooms that wait for their enemies without any, more than eight lava floors.
+inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::vector<Problem>& out) {
+    struct Use {
+        std::string field, what;
+    };
+    std::map<unsigned, std::vector<Use>> produced, consumed;
+    std::map<unsigned, std::set<std::string>> labels;  // each number's names (and "" for a bare number)
+    auto note = [&](const SwitchRef& r) {
+        if (r.given()) labels[r.value].insert(r.name);
+    };
+    for (const auto& o : all) {
+        if (o.save_group != s.save_group) continue;
+        for (size_t ri = 0; ri < o.rooms.size(); ++ri)
+            for (size_t ai = 0; ai < o.rooms[ri].actors.size(); ++ai) {
+                const RoomActor& a = o.rooms[ri].actors[ai];
+                const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai);
+                const PuzzleFields& p = a.puzzle;
+                if (p.sets.given()) produced[p.sets.value].push_back({field, a.actor + " " + a.id}), note(p.sets);
+                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until})
+                    if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
+                for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
+            }
+        for (size_t di = 0; di < o.doors.size(); ++di) {
+            const Door& d = o.doors[di];
+            const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "doors/" + std::to_string(di);
+            if (d.shutter.given()) consumed[d.shutter.value].push_back({field, "door"}), note(d.shutter);
+            if (d.back.given()) consumed[d.back.value].push_back({field, "door's back bars"}), note(d.back);
+        }
+    }
+    auto name_of = [&](unsigned v) {
+        std::string n;
+        for (const auto& l : labels[v]) n += (n.empty() ? "" : " / ") + (l.empty() ? std::to_string(v) : "\"" + l + "\"");
+        return "switch " + n;
+    };
+    std::string set_names;
+    for (const auto& [v, uses] : produced) set_names += (set_names.empty() ? "" : ", ") + name_of(v).substr(7);
+    for (const auto& [v, uses] : consumed)
+        if (!produced.count(v))
+            for (const auto& u : uses)
+                out.push_back({"error", s.id, u.field,
+                               u.what + " waits for " + name_of(v) + ", but nothing in the stage sets it (a crystal_switch, floor_switch, torch, "
+                                                                    "area_switch or and_switch with \"sets\"" +
+                                   (set_names.empty() ? std::string(")") : "; the stage sets " + set_names + ")")});
+    for (const auto& [v, uses] : produced)
+        if (!consumed.count(v))
+            for (const auto& u : uses) out.push_back({"warning", s.id, u.field, u.what + " sets " + name_of(v) + ", which nothing reads"});
+    for (const auto& [v, ls] : labels)
+        if (ls.size() > 1)
+            out.push_back({"warning", s.id, "switches",
+                           name_of(v) + ": one switch under several names (a name pinned in \"switches\" and a bare number, say): check that is meant"});
+    // waiting for enemies in a room without any
+    auto enemies_in = [&](unsigned room) {
+        if (room >= s.rooms.size()) return false;
+        for (const auto& a : s.rooms[room].actors)
+            if (a.actor == "chuchu" || a.actor == "bokoblin" || a.actor == "keese" || a.actor == "darknut") return true;
+        return false;
+    };
+    for (size_t di = 0; di < s.doors.size(); ++di)
+        if (s.doors[di].lock == "enemies" && !enemies_in(s.doors[di].a))
+            out.push_back({"warning", s.id, "doors/" + std::to_string(di),
+                           "an enemies door opens when room " + std::to_string(s.doors[di].a) + "'s enemies are defeated (the first of its rooms), but that room has none"});
+    unsigned lava = 0;
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& a = s.rooms[ri].actors[ai];
+            lava += a.actor == "lava";
+            if (a.actor == "chest" && a.puzzle.enemies && !enemies_in(unsigned(ri)))
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                               a.actor + " " + a.id + " waits for the room's enemies, but room " + std::to_string(ri) + " has none"});
+        }
+    if (lava > 8) out.push_back({"error", s.id, "rooms", "the game draws at most 8 lava floors in a stage; this one has " + std::to_string(lava)});
 }
 
 // Every problem of the package's stages. `ground`: a room's ground file's bytes (empty: missing).
@@ -169,6 +245,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
     for (const auto& s : stages) {
         if (!only.empty() && s.id != only) continue;
         key_order_problems(s, out);
+        switch_problems(stages, s, out);
         for (size_t i = 0; i < s.rooms.size(); ++i) {
             const Room& r = s.rooms[i];
             for (const auto& [tex, png] : r.textures) {  // the pictures that replace kit textures (stage_builder.py override_textures)

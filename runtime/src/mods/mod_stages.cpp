@@ -896,6 +896,18 @@ void watch_stage_events() {
         return;
     }
     if (now_chests == chests && now_switches == switches) return;
+    // the game's log names each switch that changes (by its name in the manifest) and each chest opened: what a
+    // puzzle did, for the author
+    for (unsigned no = 0; no < 128; ++no) {
+        const bool was = (switches[no >> 5] >> (no & 31)) & 1u, is = (now_switches[no >> 5] >> (no & 31)) & 1u;
+        if (was == is) continue;
+        std::string name;
+        for (const auto& [n, v] : b->stage.switches)
+            if (v == no) name += (name.empty() ? " (" : ", ") + n;
+        LOG("[mod-stages] %s/%s: switch %u%s %s", b->info.mod.c_str(), b->info.id.c_str(), no, name.empty() ? "" : (name + ")").c_str(), is ? "on" : "off");
+    }
+    for (unsigned f = 0; f < 32; ++f)
+        if (((now_chests >> f) & 1u) && !((chests >> f) & 1u)) LOG("[mod-stages] %s/%s: chest %u opened", b->info.mod.c_str(), b->info.id.c_str(), f);
     for (const auto& r : b->stage.rooms)
         for (const auto& a : r.actors) {
             if (a.then.empty()) continue;
@@ -906,6 +918,17 @@ void watch_stage_events() {
             }
         }
     chests = now_chests, switches = now_switches;
+}
+bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
+    const Built* here = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!here || here->info.mod != mod || !save) return why = "Link is not in a stage of " + mod, false;
+    if (no > 127) return why = "a stage's switches are 0..127", false;
+    const uint32_t at = save + 0x20 + kWorkingRecord + 4 + (no >> 5) * 4;  // dSv_memBit_c::mSwitch
+    const uint32_t bit = 1u << (no & 31);
+    st32(at, on ? (ld32(at) | bit) : (ld32(at) & ~bit));
+    LOG("[mod-stages] %s/%s: switch %u turned %s by the editor", mod.c_str(), here->info.id.c_str(), no, on ? "on" : "off");
+    return true;
 }
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {
     const uint16_t key = save_key(mod, "group:" + group);

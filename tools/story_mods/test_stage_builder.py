@@ -398,7 +398,7 @@ class Recipe(unittest.TestCase):
         r['rooms'][0]['exits'][0]['to'] = {'stage': 'Zabc123', 'room': 0, 'point': 9}
         bad.append(r)
         r = recipe(2, doors=True)
-        r['doors'][0]['rooms'] = [1, 1]
+        r['doors'][0]['rooms'] = [1, 5]  # a room the stage doesn't have (a door in one room, [1, 1], is a door out)
         bad.append(r)
         r = recipe(1)
         r['name'] = 'Cave01'
@@ -416,6 +416,79 @@ class Recipe(unittest.TestCase):
         for r in bad:
             with self.assertRaises(sb.BuildError):
                 sb.check_recipe(r)
+
+
+class PuzzleKit(unittest.TestCase):
+    """the puzzle kit's actors (their words come from the port's manifest, mod_stages_puzzle.h) as the builder writes
+    them, the lava's glow path and the doors' models"""
+
+    def test_lava_path(self):
+        r = recipe(1)
+        path = [[-500.0, -315.0, 100.0, 1], [500.0, -315.0, 100.0, 3], [-500.0, -315.0, 100.0, 1]]
+        r['rooms'][0]['actors'] = [{'tag': 'SCOB', 'name': 'magma', 'params': 0, 'position': [0, -315, 100], 'angle': 0, 'angle_z': 0,
+                                    'scale': [10, 10, 10], 'path': path},
+                                   {'tag': 'SCOB', 'name': 'magma', 'params': 0, 'position': [0, -315, 900], 'angle': 0, 'angle_z': 0,
+                                    'scale': [5, 10, 5], 'path': path[:2]},
+                                   {'tag': 'SCOB', 'name': 'bonbori', 'params': 0x05FFFFC3, 'position': [1, 2, 3], 'angle': 0, 'angle_z': 0,
+                                    'scale': [10, 10, 10]}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        rpat, rppn = sb.chunk(rc, 'RPAT'), sb.chunk(rc, 'RPPN')
+        self.assertEqual((rpat[1], rppn[1]), (2, 5))
+        # the paths: point count, no next path, no switch, not a loop, the first point's offset in RPPN's data
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 0), (3, 0xFFFF, 0xFF, 0, 0xFFFF, 0))
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 12), (2, 0xFFFF, 0xFF, 0, 0xFFFF, 3 * 16))
+        self.assertEqual(struct.unpack_from('>4B3f', rppn[2], 16), (0xFF, 0xFF, 0xFF, 3, 500.0, -315.0, 100.0))
+        # each magma floor reads its own path (its number in the low 16 bits), the torch reads none
+        scob = sb.chunk(rc, 'SCOB')[2]
+        self.assertEqual([struct.unpack_from('>I', scob, 0x24 * i + 8)[0] for i in range(3)], [0, 1, 0x05FFFFC3])
+        # the same as the game's own room: Dragon Roost Cavern room 12's path 0 reads the same way (sb.read_dz)
+        self.assertEqual(sb.path_chunks([[[0, 0, 0, 2]]])[1][2], struct.pack('>4B3f', 0xFF, 0xFF, 0xFF, 2, 0.0, 0.0, 0.0))
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], path=[[1, 2, 3]])]
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
+
+    def test_puzzle_actors_pass_through(self):
+        # the words are the port's; the builder keeps them and the rotation words exactly (a crystal switch's hold switch
+        # in angle z, an AND's event in angle x), and writes an area switch's three scale bytes
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'SW_HIT0', 'params': 0x00A0FF09, 'position': [0, 0, 0], 'angle': 0, 'angle_x': 0, 'angle_z': 0x0008},
+                                   {'tag': 'ACTR', 'name': 'AND_SW0', 'params': 0x08090002, 'position': [0, 0, 0], 'angle': 0, 'angle_x': 0xFF, 'angle_z': 0xFFFF},
+                                   {'tag': 'SCOB', 'name': 'SW_C00', 'params': 0x0003FF0C, 'position': [0, 0, 0], 'angle': 0, 'angle_z': 0, 'scale': [30, 40, 30]},
+                                   {'tag': 'TRES', 'name': 'takara3', 'params': 0xFF208001, 'position': [0, 0, 0], 'angle': 0, 'angle_z': 0x2FFF}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        actr = sb.chunk(rc, 'ACTR')[2]
+        self.assertEqual(struct.unpack_from('>I', actr, 8)[0], 0x00A0FF09)
+        self.assertEqual(struct.unpack_from('>HhH', actr, 0x18), (0, 0, 0x0008))
+        self.assertEqual(struct.unpack_from('>IxxxxxxxxxxxxHhH', actr, 0x20 + 8), (0x08090002, 0xFF, 0, 0xFFFF))
+        scob = sb.chunk(rc, 'SCOB')[2]
+        self.assertEqual((scob[:6], scob[0x20:0x24]), (b'SW_C00', bytes((30, 40, 30, 0xFF))))
+        tres = sb.chunk(rc, 'TRES')[2]
+        self.assertEqual((struct.unpack_from('>I', tres, 8)[0], struct.unpack_from('>H', tres, 0x1C)[0]), (0xFF208001, 0x2FFF))
+
+    def test_door_models_and_sealed(self):
+        # the template's models each door needs (d_a_door10.cpp chkMakeKey / chkMakeStop)
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x0FFFF0FF}), ['door10'])          # plain
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x0FFFF47F}), ['door10', 'key10'])  # small key
+        self.assertEqual(sb.door_models({'name': 'door20', 'params': 0x0FFFF17E}), ['door20'])          # boss
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x0FFFF005}), ['door10', 'stop10'])  # shutter
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x0FFFF27D}), ['door10', 'stop10'])  # enemies
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x00CFF0FF}), ['door10', 'stop10'])  # back bars (switch 12)
+        self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x00CFF47F}), ['door10', 'key10', 'stop10'])
+        # a door in one room (both its rooms the same: a door out of the stage, or a sealed one), as the game's own doors
+        # out of a stage are (Dragon Roost Cavern's door to the Grappling Hook's room: front and back room 10)
+        r = recipe(1)
+        r['doors'] = [{'position': [0, 0, 0], 'angle': 0, 'rooms': [0, 0], 'name': 'door10', 'params': 0x0FFFF0BF}]
+        sb.check_recipe(r)
+        d = sb.build_dzs(template_dzs(), r)
+        sb.check_room_table(d, r['doors'])
+        door = sb.chunk(sb.read_dz(d), 'TGDR')[2]
+        self.assertEqual((struct.unpack_from('>I', door, 8)[0], struct.unpack_from('>h', door, 0x18)[0]), (0x0FFFF0BF, 0))  # front and back room 0
+        r['doors'][0]['rooms'] = [0, 1]
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)  # a room the stage doesn't have
 
 
 class Mips(unittest.TestCase):

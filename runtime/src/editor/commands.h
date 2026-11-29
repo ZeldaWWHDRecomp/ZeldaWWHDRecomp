@@ -134,6 +134,11 @@ public:
         (void)mod, (void)group;
         return why = "mod stages can't be reset here", false;
     }
+    // Test mode: a switch (0..127) of the mod's stage Link is in turned on or off in the working record.
+    virtual bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
+        (void)mod, (void)no, (void)on;
+        return why = "mod stage switches can't be set here", false;
+    }
     virtual bool warp(const Location& to, std::string& why) = 0;
     virtual Place link() = 0;
     // A cutscene, event, dialogue, menu or stage change is running: no warp, no fly camera.

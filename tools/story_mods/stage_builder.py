@@ -62,7 +62,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 7
+VERSION = 8
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -102,7 +102,6 @@ NO_EXIT = 0x3F
 DOOR_MODEL = 'door10'
 # the template's Stage.bfres models a door needs: the knob door, the boss door, the small-key lock, the stop bars
 DOOR_MODELS = {'door10': ['door10'], 'door20': ['door20']}
-LOCK_MODELS = {4: 'key10', 0: 'stop10'}
 # stage.dzs chunks the builder writes itself, and template chunks it leaves out (actors, paths, treasure:
 # they belong to the template's own rooms)
 WRITTEN = {'STAG', 'RTBL', 'MULT', 'SCLS', 'TGDR', 'EnvR'}
@@ -287,11 +286,42 @@ def build_dzr(kit_dzr, room, recipe_room):
     lgtv = chunk(kit, 'LGTV')
     if lgtv:
         out.append(('LGTV', lgtv[1], lgtv[2][:0x1C * lgtv[1]]))
+    actors, paths = actor_paths(recipe_room.get('actors', []))
+    if paths:
+        out += path_chunks(paths)
     for tag in ('ACTR', 'SCOB', 'TRES'):
-        entries = [a for a in recipe_room.get('actors', []) if a['tag'] == tag]
+        entries = [a for a in actors if a['tag'] == tag]
         if entries:
             out.append((tag, len(entries), b''.join(actor_entry(a, room) for a in entries)))
     return write_dz(out)
+
+
+# ---- room paths (RPAT, RPPN) ------------------------------------------------------------------------------------
+
+def actor_paths(actors):
+    """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads) gets the
+    room path of its own: its number goes into the parameter word's low 16 bits. Returns the actors (copies where
+    changed) and the paths in order"""
+    out, paths = [], []
+    for a in actors:
+        if a.get('path'):
+            a = dict(a)
+            a['params'] = (int(a['params']) & 0xFFFF0000) | len(paths)
+            paths.append(a['path'])
+        out.append(a)
+    return out, paths
+
+
+def path_chunks(paths):
+    """the room's path table: RPAT entries (point count, no next path, no switch, not a loop, the first point's offset
+    in RPPN's data) and RPPN points (three argument bytes 0xFF, the fourth, x, y, z), as the game's rooms have them"""
+    rpat, rppn, n = b'', b'', 0
+    for path in paths:
+        rpat += struct.pack('>HHBBHI', len(path), 0xFFFF, 0xFF, 0, 0xFFFF, n * 16)
+        for x, y, z, arg in path:
+            rppn += struct.pack('>4B3f', 0xFF, 0xFF, 0xFF, max(0, min(255, int(arg))), x, y, z)
+        n += len(path)
+    return [('RPAT', len(paths), rpat), ('RPPN', n, rppn)]
 
 
 def actor_entry(a, room):
@@ -1116,6 +1146,10 @@ def check_recipe(r):
             sc = a.get('scale', 1.0)
             require(a['tag'] != 'SCOB' or (isinstance(sc, list) and len(sc) == 3 and all(isinstance(v, int) and 1 <= v <= 255 for v in sc)) or
                     (isinstance(sc, (int, float)) and 0.1 <= sc <= 25.5), 'room %d: invalid actor scale' % x['room'])
+            path = a.get('path')
+            require(path is None or (isinstance(path, list) and 2 <= len(path) <= 255 and
+                                     all(isinstance(q, list) and len(q) == 4 and all(isinstance(v, (int, float)) for v in q) for q in path)),
+                    'room %d: invalid actor path' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
         for s in spawns:
@@ -1136,12 +1170,27 @@ def check_recipe(r):
     for d in doors:
         require(_point(d.get('position')) and isinstance(d.get('angle', 0), (int, float)), 'invalid door')
         rr = d.get('rooms')
-        require(isinstance(rr, list) and len(rr) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in rr) and rr[0] != rr[1],
+        require(isinstance(rr, list) and len(rr) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in rr),
                 'a door joins two different rooms of the stage')
         require(d.get('name', DOOR_MODEL) in DOOR_MODELS, 'a door is one of the game\'s knob doors')
     for j in r.get('joins', []):
         require(isinstance(j, list) and len(j) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in j) and j[0] != j[1],
                 'a join is two different rooms of the stage')
+
+
+def door_models(d):
+    """the template's models a door needs (d_a_door10.cpp): the knob door (door10) or the boss door (door20); the
+    small-key lock (key10) for a key door (type 4 or 5); the stop bars (stop10) when it has back bars ((p >> 20) &
+    0xFF) or, as a normal, enemies or shutter door (type 0, 2, 3), a switch (p & 0xFF)"""
+    name, params = d.get('name', DOOR_MODEL), d.get('params', 0x0FFFF0FF)
+    need = list(DOOR_MODELS[name])
+    if name == 'door10':
+        kind, sw, back = (params >> 8) & 0xF, params & 0xFF, (params >> 20) & 0xFF
+        if kind in (4, 5):
+            need.append('key10')
+        if back != 0xFF or (kind in (0, 2, 3) and sw != 0xFF):
+            need.append('stop10')
+    return need
 
 
 def check_room_table(dzs, doors, joins=()):
@@ -1202,10 +1251,7 @@ def build(game, recipe_path, out_dir):
     require('stage.dzs' in stage_embedded, 'the template stage has no stage.dzs')
     stage_models = dict(sb.dict(sb.rel(0x20))) if sb.rel(0x20) else {}  # a stage archive may have no models (Ice Ring Isle's cave)
     for d in recipe.get('doors', []):
-        params = d.get('params', 0x0FFFF0FF)
-        need = DOOR_MODELS[d.get('name', DOOR_MODEL)] + ([LOCK_MODELS[(params >> 8) & 0xF]] if d.get('name', DOOR_MODEL) == 'door10' and
-                                                         (params >> 8) & 0xF in LOCK_MODELS and (params & 0xFF) != 0xFF else [])
-        for m in need:
+        for m in door_models(d):
             require(m in stage_models, 'the template %s has no %s model (%s): pick a template with that kind of door' % (
                 recipe['template'], m, {'door10': 'the knob door', 'door20': 'the boss door', 'key10': 'the small-key lock', 'stop10': 'the shutter bars'}[m]))
     light_dzs = None

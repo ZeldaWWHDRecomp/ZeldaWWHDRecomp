@@ -20,6 +20,18 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
+  switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
+  crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches
+  (lit, or unlit until lit, which sets their switch; on an iron stand, a wooden one or a wall's sconce), AND
+  switches and area switches. Doors can be `enemies` doors (barred until the room's enemies are defeated),
+  `sealed`, have bars on the back side until a switch (a one-way shortcut) or stand in one room as a door out of
+  the stage; chests can appear on a switch or when the enemies are defeated, or wait locked for a switch, and
+  hold the game's items (rupees, spoils, ammunition and equipment such as the Hookshot). New decoration: the game's
+  pedestal fire, lava flames and a light. Check reports a switch something waits for that nothing sets (a
+  misspelt name), a switch nothing reads and enemies doors without enemies; the editor places every new piece
+  (Stages tab, `place_in_stage`), `list_stages` lists the switches, and `set_stage_switch` turns one on while you
+  test. The game's log names each switch as it changes. See docs/mod-stages.md, "Switches and puzzles".
 - **90 fps** (frame interpolation). A new choice between 60 and 120 fps (Settings › Graphics › Frame rate, the
   item menu's Settings page and the macOS Graphics menu): 3 frames for every game step, 11.1 ms apart; the game
   keeps its 30 steps a second. It needs a display that shows every frame equally long: a 90 or 180 Hz one (the
@@ -185,6 +197,9 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Mod stages: the lava glows.** A mod stage's `lava` showed only the dark moving crust, without Dragon Roost's
+  bright yellow glow. The glow is the game's glowing domes, which it scatters along a room path, and the stage had
+  none: the port now gives each lava floor a path over its area, so it looks as the game's lava rooms do.
 - **The mouse pointer now shows in the item menu with the mouse camera** (#733, thanks @flinterwood). With the mouse
   camera holding the pointer, opening the item menu (or the map, the bottles, the other menus on the GamePad's touch
   screen, and the item menu's settings page) left it hidden, so items could not be dragged with the mouse; only
