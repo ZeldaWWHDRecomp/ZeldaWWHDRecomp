@@ -1586,6 +1586,7 @@ PadState read() {
         if (frame >= p.from && frame <= p.to) { s.rx = p.x; s.ry = p.y; }
     apply_scenario(s);
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
+    input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
     s.buttons |= k.buttons;
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }

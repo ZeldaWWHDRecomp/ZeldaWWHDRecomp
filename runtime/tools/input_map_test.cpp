@@ -2085,6 +2085,130 @@ static void test_auto_prompts_follow_pad_in_use() {
     set_current(previous, false);
 }
 
+// #731: Automatic prompts follow the keyboard and mouse or the controller, whichever was used last
+static void test_input_device() {
+    using D = InputDevice;
+    // the tracker: a press names the device; held input, both at once and quick switches do not flicker
+    {
+        DeviceTracker t;
+        CHECK(!t.update(false, false, 0) && t.device == D::kNone);
+        CHECK(t.update(true, false, 10) && t.device == D::kKeyboardMouse);  // the first press: at once
+        CHECK(!t.update(true, false, 20));                                   // held: nothing new
+        // a pad press while a key is still held is the only new press: the pad
+        CHECK(t.update(true, true, 1000) && t.device == D::kController);
+        CHECK(!t.update(true, false, 1010) && t.device == D::kController);  // the held key is not a new press
+    }
+    {
+        DeviceTracker t;
+        CHECK(t.update(false, true, 0) && t.device == D::kController);
+        CHECK(!t.update(false, false, 10));
+        CHECK(t.update(true, false, 1000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 1010));
+        // a controller press inside the dwell waits for it...
+        CHECK(!t.update(false, true, 1100) && t.device == D::kKeyboardMouse && t.pending == D::kController);
+        CHECK(!t.update(false, true, 1300) && t.device == D::kKeyboardMouse);
+        CHECK(t.update(false, true, 1000 + DeviceTracker::kDwellMs) && t.device == D::kController);
+        // ...unless the first device pressed again meanwhile
+        CHECK(!t.update(false, false, 1500));
+        CHECK(!t.update(true, false, 1600) && t.pending == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 1650));
+        CHECK(!t.update(false, true, 1700) && t.pending == D::kNone);
+        CHECK(!t.update(false, false, 3000) && t.device == D::kController);
+        // a press of both at once keeps the device in use
+        CHECK(!t.update(true, true, 5000) && t.device == D::kController);
+        CHECK(!t.update(false, false, 5010));
+        CHECK(!t.update(true, true, 6000) && t.device == D::kController);
+    }
+    {
+        DeviceTracker t;  // a stick held from before a key press does not take the prompts back
+        CHECK(t.update(false, true, 0));
+        CHECK(t.update(true, true, 1000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, true, 2000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 2100));
+        CHECK(t.update(false, true, 2200) && t.device == D::kController);  // let go and pressed again: the pad
+    }
+    // what counts as a press: buttons, Jump-style keys, a stick past half way (not drift or a resting thumb)
+    {
+        input::PadState s;
+        CHECK(!device_input_active(s));
+        s.lx = 0.3f; s.ry = -0.45f;
+        CHECK(!device_input_active(s));
+        s.ry = -0.8f;
+        CHECK(device_input_active(s));
+        s = {}; s.buttons = input::kA;
+        CHECK(device_input_active(s));
+        s = {}; s.virt = input::kVirtJump;
+        CHECK(device_input_active(s));
+        s = {}; s.touch = true;  // the GamePad screen is neither
+        CHECK(!device_input_active(s));
+    }
+    // the look: Automatic with the keyboard in use is the keyboard / mouse look, with any pad family
+    {
+        Mapping m = Mapping::defaults();
+        apply_face_layout(m, FaceLayout::kLabels);
+        for (auto family : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo}) {
+            const PromptStyle k = prompt_style(m, family, D::kKeyboardMouse);
+            CHECK(k.face == FaceStyle::kKeyboard && !k.colours && !k.positions && k.shoulders == ShoulderStyle::kOriginal);
+            CHECK(prompt_style(m, family, D::kController) == prompt_style(m, family));
+            Mapping fixed = m;
+            fixed.prompts = Mapping::Prompts::kKeyboard;
+            CHECK(prompt_style(fixed, family, D::kNone) == k);  // the same look as the explicit choice
+        }
+        // explicit controller looks ignore the device
+        for (auto p : {Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube}) {
+            Mapping fixed = m;
+            fixed.prompts = p;
+            CHECK(prompt_style(fixed, PadFamily::kXbox, D::kKeyboardMouse) == prompt_style(fixed, PadFamily::kXbox));
+        }
+    }
+    // live: the hosts' note_device_input switches active_prompt_style and bumps the generation
+    {
+        const Mapping previous = current();
+        Mapping m = Mapping::defaults();
+        apply_face_layout(m, FaceLayout::kLabels);
+        set_current(m, false);
+        set_active_controller("0300fa67c82d00000b31000014017801", "XInput Controller #1", PadFamily::kXbox, false);
+        set_input_device_for_test(D::kNone);
+        CHECK(active_prompt_style().face == FaceStyle::kXbox);
+        bool keys[256] = {};
+        keys[m.keys[kB][0]] = true;
+        const input::PadState k = keyboard_state(m, keys), none{};
+        uint32_t gen = generation();
+        note_device_input(k, none);
+        CHECK(input_device() == D::kKeyboardMouse && generation() != gen);
+        CHECK(active_prompt_style().face == FaceStyle::kKeyboard);
+        gen = generation();
+        note_device_input(none, none);
+        note_device_input(k, none);  // the same device again: no rebuild
+        CHECK(generation() == gen);
+        // a stick resting past the drift but under half way never takes the prompts back
+        input::PadState drift;
+        drift.lx = 0.35f;
+        note_device_input(none, drift);
+        CHECK(input_device() == D::kKeyboardMouse);
+        // a controller press does (the tracker above covers the dwell; a fresh one has none)
+        set_input_device_for_test(D::kNone);
+        input::PadState pad;
+        pad.buttons = input::kA;
+        note_device_input(none, pad);
+        CHECK(input_device() == D::kController && active_prompt_style().face == FaceStyle::kXbox);
+        // rebinding updates the keyboard captions (the cached look follows set_current's generation)
+        Mapping rebound = m;
+        rebound.keys[kB] = {key_from_id("Space"), kNoKey};
+        rebound.keys[kA] = {kMouse1, kNoKey};
+        rebound.keys[kZL] = {key_from_id("LeftShift"), kNoKey};
+        gen = generation();
+        set_current(rebound, false);
+        CHECK(generation() != gen);
+        CHECK(prompt_key_label(current(), kB) == "Space");
+        CHECK(prompt_key_label(current(), kA) == "M1");
+        CHECK(prompt_key_label(current(), kZL) == "LShift");
+        set_input_device_for_test(D::kNone);
+        set_active_controller("", "");
+        set_current(previous, false);
+    }
+}
+
 static void test_v1_migration() {
     // a format 1 file: no profiles; Jump and the moon jump on whatever pressed the Wii U's L
     const char* v1 = R"({"version":1,"keyboard":{"L":["U"]},"controller":{"L":"LeftTrigger","ZL":"LeftShoulder"},"options":{"format":2}})";
@@ -2233,6 +2357,7 @@ int main() {
         CHECK(prompt_key_label(loaded,kA) == "M");
     }
     test_gamecube();
+    test_input_device();
     // Old controls files default to showing Quit; an explicit choice round-trips.
     {
         auto mapping = input_map::Mapping::defaults();

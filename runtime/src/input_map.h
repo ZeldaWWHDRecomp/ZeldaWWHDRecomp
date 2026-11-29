@@ -305,7 +305,33 @@ struct PromptStyle {
     bool active() const { return face != FaceStyle::kOriginal || shoulders != ShoulderStyle::kOriginal; }
     bool operator==(const PromptStyle&) const = default;
 };
-PromptStyle prompt_style(const Mapping& m, PadFamily family);
+// The device Automatic prompts describe (#731): the keyboard and mouse after a bound key or mouse
+// button did something in the game, a controller after a controller press; none before either.
+enum class InputDevice : uint8_t { kNone, kController, kKeyboardMouse };
+// Automatic with kKeyboardMouse resolves to the keyboard / mouse look (FaceStyle::kKeyboard).
+PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device = InputDevice::kNone);
+// Which device was used last, with hysteresis (pure: input_map_test covers it). update() takes one
+// poll: whether a bound key / mouse button (or a key-driven stick) acts on the game, whether a
+// controller does (a button, a trigger or a stick past half way, so drift and a resting stick never
+// count), and a clock in milliseconds. Only a new press switches (a key or a stick still held from
+// before does not), a press of both at once keeps the device, and after a switch the other device
+// waits kDwellMs: a press inside that time switches when it ends unless the first device pressed
+// again meanwhile. So prompts never flicker when both are in hand. Returns true when it switched.
+struct DeviceTracker {
+    static constexpr uint64_t kDwellMs = 400;
+    InputDevice device = InputDevice::kNone, pending = InputDevice::kNone;
+    uint64_t switched_ms = 0;
+    bool keys_held = false, pad_held = false;
+    bool update(bool keys, bool pad, uint64_t now_ms);
+};
+// Whether a game input state counts as a press for DeviceTracker (buttons, Jump-style keys, a
+// stick past half way).
+bool device_input_active(const input::PadState& s);
+// Hosts, once per game input poll: the keyboard / mouse part and the controller part of the state.
+// A switch bumps generation(), so the cached prompt look follows it.
+void note_device_input(const input::PadState& keys, const input::PadState& pad);
+InputDevice input_device();
+void set_input_device_for_test(InputDevice d);  // tests: a fresh tracker on `d`
 // Whether the two colour options change the prompts of a resolved look, so the settings can dim
 // them where they do nothing (#584; the saved choices are kept): face button colours with the
 // Xbox and PlayStation looks (the GameCube look always has its own colours), coloured face button

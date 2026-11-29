@@ -20,6 +20,13 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Automatic button prompts follow the keyboard and mouse** (#731, thanks @flinterwood for the request). With
+  **Controls › Prompts › Button prompts** on *Automatic* (the default), the HUD, the item buttons, the item menu
+  and the dialogue prompts show the keys and mouse buttons you bound (for example K, J, L, I, E, C, M1) as soon as
+  you play with the keyboard and mouse, and switch back to the controller's buttons on a controller press.
+  Rebinding updates them at once. Keys that are not game bindings, mouse camera movement and a drifting stick do not
+  switch, and using both at once does not flicker. *Keyboard / mouse* keeps the keycaps always; it is now also on
+  the item menu's settings page. Details in [docs/button-glyphs.md](docs/button-glyphs.md).
 - **Invert camera left/right** (#604). A new setting next to Invert camera up/down (Settings → Controls, the macOS
   Controls window and the item menu's Settings page) turns the camera the other way left and right: the follow
   camera, first person, every item aim, the rope-swing camera and the mouse and touch camera. Like up/down it is
@@ -166,6 +173,14 @@ what is on `devel` and not released yet (also in the
   shows it while you play with the keyboard and mouse (with a controller it stays hidden until the mouse moves), and
   play captures it again when the menu closes, as it does after closing Settings. Mouse buttons bound to game buttons
   keep working in the menu, a click there no longer captures the pointer, and Esc still frees it for good.
+- **Vulkan: crash in the NVIDIA driver with Dynamic resolution on** (#728, thanks @mobby45). With Dynamic resolution
+  set to "Down to 75%" (or 50%), the game could crash at start or when the setting was changed (`nvoglv64.dll`, right
+  after "render target images of the neighbouring levels made ahead"; reproduced with Cloud shadows on). The images kept for the
+  neighbouring resolution levels were given every view of their render target, also the cloud shadows' depth view
+  and the depth copy's source views, whose keys were then read as a view type the driver does not know. They now get
+  only the texture views; the others are made when first used. Other drivers (MoltenVK) only reported the invalid
+  view.
+
 - **Randomizer: the game would not start after a randomized game's folder was deleted by hand** (reported on Discord,
   Windows). Deleting a seed's folder in Explorer (`randomizer/seeds/<id>`) while it was the one the game starts left
   only "Wind Waker HD: prepare this seed ... does not match the prepared executable" and **Quit**. Now the game starts
