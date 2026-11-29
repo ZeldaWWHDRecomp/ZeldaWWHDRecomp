@@ -34,7 +34,7 @@ Source builds use Homebrew's loader, MoltenVK and glslang as below.
 Both renderers use the same AppKit host (`gfx/display.mm`, `menu.mm`, `input.mm`,
 `controls_ui.mm`, `mods/mouse.mm`): TV and GamePad windows, full screen, GamePad screen modes
 (separate window, picture-in-picture, automatic), scaling filters, aspect ratio, the Controls window,
-the Gameplay mods including the mouse camera, save states, 40/60/120/240 fps frame interpolation. Vulkan presents into
+the Gameplay mods including the mouse camera, save states, 40/60/90/120/240 fps frame interpolation. Vulkan presents into
 the windows' views through a `CAMetalLayer` and `VK_EXT_metal_surface`; `display_plan()` gives it the
 same layout as the Metal composition (picture rectangle, GamePad overlay with frame and opacity,
 filter), and `gfx/vulkan/present.cpp` draws it. The TV window title starts with the renderer in use.
@@ -50,7 +50,7 @@ can also be dragged while placement is open. See [GamePad screen modes](gamepad-
 | Internal resolution, AO modes, full-size AO depth, 16x AF | yes | yes |
 | Dynamic resolution (Settings → Graphics: off, down to 75 % or 50 %) | yes | yes |
 | Aspect ratio (16:9, 4:3, 16:10, 21:9, 32:9, match window) | yes | yes |
-| 40/60/120/240 fps interpolation | yes | yes |
+| 40/60/90/120/240 fps interpolation | yes | yes |
 | Save states (menu, Shift+F1..F5 / F6, F2..F5) | yes | yes (a state loads with either renderer) |
 | Controls window, keyboard, game controllers, mouse camera, mods | yes | yes |
 | Climb mod stamina wheel | yes | yes (ported shader; not yet seen in a test run) |
@@ -1310,6 +1310,28 @@ needed for a fresh configuration. Remove those launch options to use picture-in-
 existing launch overrides still take precedence. The aspect default is unchanged: choose
 **Match window** or **16:10** to use the Deck screen's shape.
 
+### 90 fps
+
+**Settings → Graphics → Frame rate → 90 fps** draws 3 frames for every game step (two in-between
+frames), 11.1 ms apart. The game keeps its speed (30 steps a second); **Keep game speed** is the
+same setting as for 120 and 240 fps. When the computer cannot draw 3 frames a step it draws 2
+(60 fps) and goes back to 3 only after they have fitted for about a second, so it does not flip
+between 90 and 60 every few frames.
+
+90 fps needs a display that shows every frame for the same time:
+
+- **A 90 Hz or 180 Hz display** (the Steam Deck OLED at 90 Hz): every frame stays for one (two) refreshes.
+- **Variable refresh** (FreeSync, G-Sync, Adaptive-Sync) at 90 Hz or more: the display refreshes when a
+  frame comes. The game cannot see whether variable refresh is on, so turn on **My display has variable
+  refresh** under the frame rate (shown while 90 fps is chosen). It needs variable refresh on in the
+  display's menu and the graphics driver, and usually full screen. A Mac's ProMotion screen does not
+  count: it shows every frame on its 120 Hz grid (measured), so a MacBook Pro draws an even 60 at 90 fps.
+
+Elsewhere (a fixed 60, 120 or 144 Hz display) 90 fps would be shown for 1 and 2 refreshes in turn,
+which looks like judder, so the game draws an even 60 fps instead; Settings shows a note under the
+frame rate and the log says so. `WWHD_DISPLAY_VRR=0|1` overrides the detection and the choice for a
+start; `WWHD_INTERP_UNEVEN_90=1` (developer builds) draws 90 anyway.
+
 ### 40 fps on the Steam Deck
 
 **Settings → Graphics → Frame rate → 40 fps** draws 4 frames for every 3 game steps: smoother than
@@ -1320,7 +1342,8 @@ existing launch overrides still take precedence. The aspect default is unchanged
 quick access menu (**...** button → Performance → Refresh Rate):
 
 - **Steam Deck LCD:** 40 Hz. Every frame stays on screen for one refresh.
-- **Steam Deck OLED:** 80 Hz. Every frame stays on screen for two refreshes.
+- **Steam Deck OLED:** 80 Hz. Every frame stays on screen for two refreshes. (At 90 Hz the OLED shows
+  90 fps evenly instead: see 90 fps above.)
 
 At 60 Hz, 40 fps can't be even: frames alternate between one and two refreshes, which looks like a
 slight judder. The game still runs it, but Settings shows a note under the frame rate, and the log

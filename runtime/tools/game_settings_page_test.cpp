@@ -340,7 +340,7 @@ int main() {
         assert(g::scale_choice(1.0f) == 0 && g::scale_choice(1.5f) == 1 && g::scale_choice(2.0f) == 2 && g::scale_choice(3.0f) == 3);
         assert(g::scale_choice(1.2f) == 0 && g::scale_choice(2.6f) == 3 && g::scale_choice(0.5f) == 0);
         assert(g::rate_choice(0, 60) == 0 && g::rate_choice(1, 40) == 1 && g::rate_choice(1, 60) == 2);
-        assert(g::rate_choice(1, 120) == 3 && g::rate_choice(1, 240) == 4 && g::kRateCount == 6);
+        assert(g::rate_choice(1, 90) == 3 && g::rate_choice(1, 120) == 4 && g::rate_choice(1, 240) == 5 && g::kRateCount == 7);
         for (int c = 0; c < g::kRateCount; c++) {  // every choice round-trips
             const g::Rate r = g::rate_of(c);
             assert(g::rate_choice(r.mode, r.fps ? r.fps : 60, r.generated) == c);
@@ -354,7 +354,7 @@ int main() {
         assert(g::rate_choice(1, 60, true) == 2 && g::rate_of(g::kRateCount).mode == 0 && !g::rate_of(g::kRateCount).generated);
         // true logic (decomp build only): appended after the generated choice, so the others keep their numbers; listed
         // only with true_logic; steps 2 / 4 show as them whatever frame interpolation is at
-        assert(g::kTrue60 == 6 && g::kTrue120 == 7 && g::kRateCountTrue == 8);
+        assert(g::kTrue60 == 7 && g::kTrue120 == 8 && g::kRateCountTrue == 9);
         assert(g::steps_of(g::kTrue60) == 2 && g::steps_of(g::kTrue120) == 4);
         for (int c = 0; c < g::kRateCount; c++) assert(g::steps_of(c) == 1);
         assert(g::true_choice(2) == g::kTrue60 && g::true_choice(4) == g::kTrue120 && g::true_choice(1) == -1);
@@ -362,12 +362,12 @@ int main() {
         assert(g::rate_choice_true(1, 60, false, 1) == 2 && g::rate_choice_true(0, 60, true, 1) == g::kGenerated);
         {
             int list[g::kRateCountTrue];
-            assert(g::rate_list(list, true, false) == 6);  // (the normal build's lists)
-            for (int i = 0; i < 6; i++) assert(list[i] == i);
-            assert(g::rate_list(list, false, false) == 5);
-            assert(g::rate_list(list, false, true) == 7 && list[4] == 4 && list[5] == g::kTrue60 && list[6] == g::kTrue120);
-            assert(g::rate_index(list, 7, g::kTrue120) == 6 && g::rate_index(list, 7, g::kGenerated) == 0);
-            assert(g::rate_list(list, true, true) == 8 && list[5] == g::kGenerated && g::rate_index(list, 8, g::kTrue60) == 6);
+            assert(g::rate_list(list, true, false) == 7);  // (the normal build's lists)
+            for (int i = 0; i < 7; i++) assert(list[i] == i);
+            assert(g::rate_list(list, false, false) == 6);
+            assert(g::rate_list(list, false, true) == 8 && list[5] == 5 && list[6] == g::kTrue60 && list[7] == g::kTrue120);
+            assert(g::rate_index(list, 8, g::kTrue120) == 7 && g::rate_index(list, 8, g::kGenerated) == 0);
+            assert(g::rate_list(list, true, true) == 9 && list[6] == g::kGenerated && g::rate_index(list, 9, g::kTrue60) == 7);
         }
         assert(g::dyn_choice(0) == 0 && g::dyn_choice(0.75f) == 1 && g::dyn_choice(0.5f) == 2 && g::dyn_choice(0.55f) == 2);
         // its words are translated (French, German, Italian, Spanish), as the other tabs'

@@ -712,6 +712,18 @@ public class WwhdActivity extends SDLActivity {
         return d != null ? d.getRefreshRate() : 0;
     }
 
+    // 1 when the display has an adaptive refresh rate (Android 16 ARR, LTPO panels: Display.hasArrSupport), which
+    // shows a 90 fps surface evenly at any frame rate it supports, even with its mode at 120 Hz; else 0
+    public static float displayVariableRefresh() {
+        Display d = mSingleton != null ? mSingleton.getDisplay() : null;
+        if (d == null || android.os.Build.VERSION.SDK_INT < 36) return 0;
+        try {
+            return d.hasArrSupport() ? 1 : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     /**
      * With more than 60 fps chosen, also prefer a display mode of the current resolution with at
      * least that rate (some vendor policies ignore the surface request alone); 60 or less clears it

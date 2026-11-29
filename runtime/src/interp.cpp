@@ -149,8 +149,9 @@ static bool performance_reports() {
     return on;
 }
 
-// Output frame rate with interpolation: 40, 60, 120 or 240 (in-between frames per step: fps/30 - 1;
-// at 40 fps one per three steps, pacing::is_fps40). WWHD_INTERP_FPS=40|60|120|240 sets it at start (and switches interpolation on); it wins over the
+// Output frame rate with interpolation: 40, 60, 90, 120 or 240 (in-between frames per step: fps/30 - 1;
+// at 40 fps one per three steps, pacing::is_fps40; 90 fps: 2, on the 120 fps virtual vsync,
+// pacing::is_fps90). WWHD_INTERP_FPS=40|60|90|120|240 sets it at start (and switches interpolation on); it wins over the
 // saved choice and is not saved.
 using pacing::valid_fps;
 static const int g_env_fps = [] { const char* e = getenv("WWHD_INTERP_FPS"); return e ? valid_fps(atoi(e)) : 0; }();
@@ -204,8 +205,9 @@ void reset_display_hz_seen() {
 void set_requested_display_hz(int hz) { g_requested_hz.store(hz, std::memory_order_relaxed); }
 int requested_display_hz() { return g_requested_hz.load(std::memory_order_relaxed); }
 bool present_vsync() { return g_present_vsync.load(std::memory_order_relaxed); }
-int output_fps() { return pacing::cap_fps(fps(), display_hz(), present_vsync()); }
 static void note_display_40();
+static bool display_any_rate();
+static bool fps90();
 void set_display_hz(int hz) {
     if (hz < 0) hz = 0;
     note_display_hz_seen(hz);
@@ -215,8 +217,56 @@ void set_display_hz(int hz) {
     else LOG("[interp] display refresh rate %d Hz: frame interpolation draws up to %d fps", hz, pacing::cap_fps(240, hz, present_vsync()));
     note_display_40();
 }
+// 90 fps (pacing::is_fps90) needs a display that shows 3 frames a step evenly: one whose refresh is a whole multiple
+// of 90 Hz (90, 180, 270), or one that refreshes when a frame comes (VRR: Android's adaptive refresh rate,
+// display_rate.cpp; FreeSync / G-Sync / Adaptive-Sync, which Vulkan and macOS do not report: the player says so in the
+// settings, set_vrr_chosen; a Mac's ProMotion screen shows frames on its 120 Hz grid, gfx/display.mm). Elsewhere (a fixed 60, 120 or 144 Hz screen) 90 fps would be shown for 1 and 2
+// refreshes in turn, so 60 fps are drawn (pacing::cap_fps) and the settings say so. WWHD_DISPLAY_VRR=0/1 overrides
+// what is detected and chosen; WWHD_INTERP_UNEVEN_90=1 ([dev]) draws 90 on any display of 90 Hz or more (uneven).
+static const int g_env_vrr = [] { const char* e = getenv("WWHD_DISPLAY_VRR"); return e && *e ? (atoi(e) != 0) : -1; }();
+static std::atomic<bool> g_host_vrr{false}, g_vrr_chosen{false};
+// (read at its first use, after settings.ini's [dev] section is in the environment)
+static bool uneven_90() {
+    static const bool on = [] {
+        const char* e = getenv("WWHD_INTERP_UNEVEN_90");
+        const bool v = e && atoi(e) != 0;
+        if (v) LOG("[interp] WWHD_INTERP_UNEVEN_90: 90 fps allowed on a fixed-refresh display too (uneven frame times)");
+        return v;
+    }();
+    return on;
+}
+bool display_vrr() {
+    if (g_env_vrr >= 0) return g_env_vrr != 0;
+    return g_host_vrr.load(std::memory_order_relaxed) || g_vrr_chosen.load(std::memory_order_relaxed);
+}
+bool display_vrr_detected() { return g_host_vrr.load(std::memory_order_relaxed); }
+bool display_vrr_overridden() { return g_env_vrr >= 0; }
+void set_display_vrr(bool on) {
+    if (g_host_vrr.exchange(on) != on) {
+        LOG("[interp] display VRR %s%s", on ? "on (the screen refreshes when a frame comes: 90 fps is shown evenly)" : "off",
+            g_env_vrr >= 0 ? " (WWHD_DISPLAY_VRR is used)" : "");
+        note_display_40();
+    }
+}
+bool vrr_chosen() { return g_vrr_chosen.load(std::memory_order_relaxed); }
+void set_vrr_chosen(bool on) {
+    if (g_vrr_chosen.exchange(on) != on) {
+        LOG("[interp] display VRR (FreeSync / G-Sync / Adaptive-Sync) %s by the player", on ? "on" : "off");
+        note_display_40();
+    }
+}
+static bool display_any_rate() { return display_vrr() || uneven_90(); }
+int output_fps() {
+    const int f = fps();
+    return pacing::cap_fps(f, display_hz(), present_vsync(), pacing::is_fps90(f) && display_hz() > 0 && display_any_rate());
+}
+// 90 fps frame interpolation runs (3 frames a step on the 120 fps virtual vsync, spaced evenly where presented)
+static bool fps90() { return interp_on() && pacing::is_fps90(output_fps()); }
 void set_present_vsync(bool on) {
-    if (g_present_vsync.exchange(on) != on) LOG("[interp] presentation %s the display's vsync", on ? "waits for" : "does not wait for");
+    if (g_present_vsync.exchange(on) != on) {
+        LOG("[interp] presentation %s the display's vsync", on ? "waits for" : "does not wait for");
+        note_display_40();
+    }
 }
 // 40 fps frame interpolation runs (3 steps over 4 frames: pacing::is_fps40)
 bool fps40() { return interp_on() && pacing::is_fps40(output_fps()); }
@@ -229,13 +279,32 @@ int frames_per_step() { return in_between() + 1; }
 // vsyncs at 40 fps (25.03 ms)
 int64_t frame_ns() { return fps40() ? pacing::frame_40(2 * 16'683'333LL) : 16'683'333LL * 2 / std::max(1, frames_per_step()); }
 // the virtual vsync's ticks (quarter 59.94 Hz vsyncs) per drawn frame: 4 (30/60 fps), 6 (40),
-// 2 (120), 1 (240)
-uint32_t vsync_granule_ticks() { return fps40() ? 6 : interp_on() ? uint32_t(8 / std::max(2, frames_per_step())) : 4; }
-static const char* fps_name(int f) { return f == 240 ? "240 fps" : f == 120 ? "120 fps" : f == 40 ? "40 fps" : "60 fps"; }
+// 2 (120), 1 (240). 90 fps: 2, the 120 fps grid (3 frames, 8 ticks a step: step_ticks; the frames are spaced
+// evenly where they are presented, frame_interval_ns)
+uint32_t vsync_granule_ticks() { return fps40() ? 6 : fps90() ? 2 : interp_on() ? uint32_t(8 / std::max(2, frames_per_step())) : 4; }
+static const char* fps_name(int f) { return f == 240 ? "240 fps" : f == 120 ? "120 fps" : f == 90 ? "90 fps" : f == 40 ? "40 fps" : "60 fps"; }
 // 40 fps looks even only on a 40, 80 or 120 Hz display (pacing::even_on_display); elsewhere the
 // frames are shown for 1 and 2 refreshes in turn. They are still drawn (the game logic is the same);
 // the log and the settings say so. Logged once per display rate while 40 fps is chosen.
 static void note_display_40() {
+    // 90 fps: whether this display shows it (else 60 fps are drawn: pacing::cap_fps); logged once per display state
+    // while 90 fps is chosen
+    static int logged90 = -1;
+    if (interp_on() && pacing::is_fps90(fps()) && display_hz() > 0 && present_vsync()) {
+        const int hz = display_hz(), out = output_fps(), key = hz * 4 + (display_vrr() ? 2 : 0) + (out == 90);
+        if (logged90 != key) {
+            logged90 = key;
+            if (out == 90)
+                LOG("[interp] 90 fps: 3 frames a step, 11.1 ms apart, on a %d Hz display%s", hz,
+                    display_vrr() ? " with VRR (shown evenly)"
+                    : pacing::even_on_display(90, hz) ? " (a multiple of 90 Hz: shown evenly)"
+                                                      : " (WWHD_INTERP_UNEVEN_90: uneven frame times)");
+            else
+                LOG("[interp] 90 fps needs a 90 / 180 Hz display or one with VRR (Adaptive-Sync, FreeSync, "
+                    "G-Sync) at 90 Hz or more; this one runs at %d Hz%s: 60 fps are drawn (even)", hz,
+                    display_vrr() ? " (VRR, but below 90 Hz)" : " without VRR, where 90 fps would be shown unevenly");
+        }
+    }
     static int logged = -1;
     const int hz = display_hz();
     if (!interp_on() || !pacing::is_fps40(fps()) || hz <= 0 || pacing::even_on_display(40, hz)) return;
@@ -246,7 +315,7 @@ static void note_display_40() {
 }
 void set_enabled(bool v) {
     g_on = v;
-    LOG("[interp] frame interpolation %s", v ? (fps() == 240 ? "on (240 fps)" : fps() == 120 ? "on (120 fps)" : fps() == 40 ? "on (40 fps)" : "on (60 fps)") : "off");
+    LOG("[interp] frame interpolation %s", v ? (fps() == 240 ? "on (240 fps)" : fps() == 120 ? "on (120 fps)" : fps() == 90 ? "on (90 fps)" : fps() == 40 ? "on (40 fps)" : "on (60 fps)") : "off");
     note_display_40();
 }
 void set_fps(int f) {
@@ -295,12 +364,12 @@ void set_true_logic(int n) {
     set_mode(1);
 }
 #endif
-// the frame rate shown in titles and the overlay: "30 fps", "60 fps", "120 fps", "240 fps"
+// the frame rate shown in titles and the overlay: "30 fps", "60 fps", "90 fps", "120 fps", "240 fps"
 // (with the rate capped to the display: "240 fps (120 shown)")
 const char* mode_name() {
     if (mode() != 1) return "30 fps";
     const int f = fps(), out = output_fps();
-    if (out < f) return f == 240 ? (out == 120 ? "240 fps (120 shown)" : "240 fps (60 shown)") : "120 fps (60 shown)";
+    if (out < f) return f == 240 ? (out == 120 ? "240 fps (120 shown)" : "240 fps (60 shown)") : f == 90 ? "90 fps (60 shown)" : "120 fps (60 shown)";
     return fps_name(f);
 }
 
@@ -311,7 +380,7 @@ uint32_t effective_swap_interval(uint32_t game) { return enabled() ? std::max<ui
 // a logic step on the virtual vsync, in ticks: the frames of a step at their swap interval (8 for the
 // game's swap interval of 2; at 40 fps 8 as well, not frames x granule)
 uint64_t step_ticks(uint32_t game) {
-    return fps40() ? 8ull * effective_swap_interval(game) : uint64_t(frames_per_step()) * effective_swap_interval(game) * vsync_granule_ticks();
+    return fps40() || fps90() ? 8ull * effective_swap_interval(game) : uint64_t(frames_per_step()) * effective_swap_interval(game) * vsync_granule_ticks();
 }
 
 namespace {
@@ -2025,7 +2094,7 @@ static std::atomic<bool> g_paced_start_logged{false};
 // the start values, once (the first frame, after the hosts loaded the saved settings)
 static void log_paced_start() {
     if (g_paced_start_logged.exchange(true)) return;
-    LOG("[interp] keep game speed at 60 fps %s (%s), at 120/240 fps %s (%s)", g_paced.load() ? "on" : "off",
+    LOG("[interp] keep game speed at 60 fps %s (%s), at 90/120/240 fps %s (%s)", g_paced.load() ? "on" : "off",
         paced_src_name(g_paced_src.load()), g_paced_hi.load() ? "on" : "off", paced_src_name(g_paced_hi_src.load()));
 }
 static void set_paced(int f, bool on, int src) {
@@ -2033,7 +2102,7 @@ static void set_paced(int f, bool on, int src) {
     paced_src(f) = src;
     // a saved value that equals the default is logged with the start values; any other change now
     if (changed || (src != kPacedSaved && g_paced_start_logged.load()))
-        LOG("[interp] keep game speed at %s %s (%s)", f > 60 ? "120/240 fps" : "60 fps", on ? "on" : "off", paced_src_name(src));
+        LOG("[interp] keep game speed at %s %s (%s)", f > 60 ? "90/120/240 fps" : "60 fps", on ? "on" : "off", paced_src_name(src));
 }
 void set_paced_interpolation_at(int f, bool on) { set_paced(f, on, kPacedChanged); }
 void load_paced_interpolation_at(int f, bool on) { set_paced(f, on, kPacedSaved); }
@@ -2054,8 +2123,9 @@ static bool g_probe = false;  // this hold pass re-measures their cost after a l
 static pace_clock::time_point g_probe_retry{};  // another probe then (the last one met a hitch)
 constexpr auto kProbeAfter = std::chrono::seconds(10), kProbeRetry = std::chrono::seconds(1);
 // one tick of the virtual vsync at the drawn rate (59.94 Hz x frames per step / 2; 40 fps: 25.03 ms)
+// (90 fps: the 120 fps tick, 8.34 ms: its frames flip on that grid, frame_interval_ns spaces them on screen)
 static pace_clock::duration vsync_tick() {
-    return std::chrono::nanoseconds(fps40() ? frame_ns() : 16'683'333LL * 2 / std::max(2, frames_per_step()));
+    return std::chrono::nanoseconds(fps40() ? frame_ns() : fps90() ? 16'683'333LL / 2 : 16'683'333LL * 2 / std::max(2, frames_per_step()));
 }
 // (the hold-pass estimate after a pass of the previous kind: logic or hold)
 static bool g_pass_was_hold = false;
@@ -2088,15 +2158,22 @@ static const bool g_even_pacing = g_env_even ? atoi(g_env_even) != 0 : kEvenPaci
 static const bool g_even_pacing = g_env_even ? atoi(g_env_even) != 0 : kEvenPacingDefault;
 #endif
 bool even_pacing() { return g_even_pacing; }
+// 90 fps flips its frames on the 120 fps virtual vsync (8.3, 8.3 and 16.7 ms apart): it is evenly paced on every
+// platform (11.1 ms apart where presented), unless WWHD_INTERP_EVEN_PACING=0 turns even pacing off
+static bool even_pacing_now() { return g_even_pacing || (!g_env_even && fps90()); }
 int64_t frame_interval_ns() {
-    static bool logged = false;
+    static bool logged = false, logged90 = false;
     if (!logged) {
         logged = true;
         LOG("[interp] even frame pacing %s (%s): %s", g_even_pacing ? "on" : "off",
             g_env_even ? "WWHD_INTERP_EVEN_PACING" : "default on this platform",
             g_even_pacing ? "a frame ready early waits for its slot before it is presented" : "frames are presented when ready");
     }
-    if (!g_even_pacing) return 0;
+    if (!g_even_pacing && !logged90 && even_pacing_now()) {
+        logged90 = true;
+        LOG("[interp] even frame pacing on for 90 fps: its frames are presented 11.1 ms apart");
+    }
+    if (!even_pacing_now()) return 0;
     if (!enabled() || frames_per_step() < 2) return 0;
     if (fps40()) return frame_ns();  // every frame 1.5 vsyncs apart, whatever the step's frames
     return int64_t(kPacedStep.count()) / (std::max(1, g_step_n) + 1);
@@ -2253,6 +2330,20 @@ static int plan_step_40() {
     g_t40 = g_frac40.logic(n, g_exact_step);
     return n;
 }
+// Sticky frame count (90 fps; from the Switch 2 fork): a scene whose load sits on the line between two frame counts
+// made the plan flip between them every few steps (90 and 60 fps in turn: frames 11 and 16.7 ms apart in a changing
+// mix, seen as skipping). Fewer in-between frames are taken at once (a step must not run late); more only after they
+// have fitted for 30 steps in a row (about a second), one at a time. Other rates keep their plan as it was.
+// WWHD_INTERP_STICKY_STEPS=n sets the steps at every rate (0: off; [dev]).
+static int sticky_steps() {
+    static const int env = [] {
+        const char* e = getenv("WWHD_INTERP_STICKY_STEPS");
+        return e && *e ? std::max(0, atoi(e)) : -1;
+    }();
+    return env >= 0 ? env : fps90() ? 30 : 0;
+}
+static pacing::StickyCount g_sticky;
+static int sticky_in_between(int n) { return g_sticky.plan(n, sticky_steps()); }
 static int plan_step() {
     if (fps40()) return plan_step_40();
     g_step40 = false;
@@ -2266,9 +2357,11 @@ static int plan_step() {
                                     std::chrono::duration_cast<std::chrono::nanoseconds>(g_hold_avg).count());
         // drawoff GPU cap (drawoff/gpu_cap.h): no more in-betweens than the GPU draws with the logic frame in the step
         n = DRAWOFF_GPU_CAP(n, std::chrono::duration_cast<std::chrono::nanoseconds>(kPacedStep).count());
-        // even frame delivery: only counts that divide the display's refreshes per step evenly
-        if (g_even_pacing && present_vsync() && display_hz() > 0)
+        // even frame delivery: only counts that divide the display's refreshes per step evenly (90 fps with VRR: the
+        // display refreshes when a frame comes, any count is even; 90 fps on a 90 / 180 Hz display: 3 divides them)
+        if (even_pacing_now() && present_vsync() && display_hz() > 0 && !(fps90() && display_any_rate()))
             n = pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count())));
+        n = sticky_in_between(n);
         g_paced_planned += n;
     }
     if (g_exact_step) n = pacing::exact_step_holds(g_step_capacity, false, g_resume_step);
@@ -2290,13 +2383,16 @@ static void paced_step_done(int holds) {
     }
     if (g_paced_steps >= 300) {
         if (performance_reports() && g_paced_possible > 0 && n > 1)
-            LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms; %.2f of %d planned per step)",
+            LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms; %.2f of %d planned per step%s)",
                 100.0 * g_paced_holds / double(g_paced_possible), std::chrono::duration<double, std::milli>(g_hold_avg).count(),
-                g_paced_planned / double(g_paced_steps), n);
+                g_paced_planned / double(g_paced_steps), n,
+                sticky_steps() > 0 ? (std::string("; sticky count: ") + std::to_string(g_sticky.drops) + " drops, " +
+                                      std::to_string(g_sticky.rises) + " rises").c_str() : "");
         else if (performance_reports() && g_paced_possible > 0)
             LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms)", 100.0 * g_paced_holds / double(g_paced_possible),
                 std::chrono::duration<double, std::milli>(g_hold_avg).count());
         g_paced_possible = g_paced_holds = g_paced_steps = g_paced_planned = 0;
+        g_sticky.drops = g_sticky.rises = 0;
     }
 }
 // end of every pass with a 60 fps mode on (phase 0: the logic pass): g_hold_next = another hold

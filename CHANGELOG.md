@@ -20,6 +20,17 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **90 fps** (frame interpolation). A new choice between 60 and 120 fps (Settings › Graphics › Frame rate, the
+  item menu's Settings page and the macOS Graphics menu): 3 frames for every game step, 11.1 ms apart; the game
+  keeps its 30 steps a second. It needs a display that shows every frame equally long: a 90 or 180 Hz one (the
+  Steam Deck OLED at 90 Hz, many phones' 90 Hz mode, which Android is asked for), or variable refresh at 90 Hz or
+  more (FreeSync, G-Sync, Adaptive-Sync: turn on "My display has variable refresh" under the frame rate; Android
+  16 phones with an adaptive refresh rate are detected). A Mac's ProMotion screen shows frames on its 120 Hz
+  grid, so a MacBook Pro draws 60 there.
+  Elsewhere it draws an even 60 fps and Settings says so. Keep game speed is the 120/240 fps setting; when 3
+  frames a step do not fit it draws 60 until they fit again for about a second. `WWHD_INTERP_FPS=90` starts it
+  (an old `WWHD_INTERP_FPS=100` now means 90, not 60).
+
 - **Automatic button prompts follow the keyboard and mouse** (#731, thanks @flinterwood for the request). With
   **Controls › Prompts › Button prompts** on *Automatic* (the default), the HUD, the item buttons, the item menu
   and the dialogue prompts show the keys and mouse buttons you bound (for example K, J, L, I, E, C, M1) as soon as

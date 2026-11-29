@@ -1,5 +1,5 @@
 // SDL host (Windows, Linux, Android): the TV window's display refresh rate for frame interpolation
-// (interp::output_fps caps 120/240 fps to it). Polled by the SDL main loop (gfx/vulkan/backend.cpp).
+// (interp::output_fps caps 120/240 fps to it, and draws 90 fps only where it is shown evenly). Polled by the SDL main loop (gfx/vulkan/backend.cpp).
 // The AppKit host reports it in gfx/display.mm.
 //
 // Android requests a cadence matching the chosen frame-rate setting (at least 60 Hz), once per
@@ -103,6 +103,8 @@ void poll(SDL_Window* tv) {
     static int actualHz = 0;  // the previous poll's read-back (0: not known yet)
     request(tv, actualHz);
     actualHz = (int)std::lround(call_float("displayRefreshRate"));
+    // adaptive refresh (Android 16 ARR): 90 fps is shown evenly at a 120 Hz mode too (interp::output_fps)
+    interp::set_display_vrr(call_float("displayVariableRefresh") > 0.5f);
     interp::set_display_hz(actualHz);
 #else
     const SDL_DisplayID id = tv ? SDL_GetDisplayForWindow(tv) : SDL_GetPrimaryDisplay();
