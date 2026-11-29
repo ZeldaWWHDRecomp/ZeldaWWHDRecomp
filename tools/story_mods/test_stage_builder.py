@@ -406,6 +406,13 @@ class Recipe(unittest.TestCase):
         r = recipe(1)
         r['entrance']['stage'] = 'Zabc123'
         bad.append(r)
+        for textures in ({'Txy koori': '/a.png'}, {'Txy_koori8': ''}, {'T%d' % k: '/a.png' for k in range(sb.MAX_TEXTURES + 1)}, ['Txy_koori8']):
+            r = recipe(1)
+            r['rooms'][0]['textures'] = textures
+            bad.append(r)
+        r = recipe(1)
+        r['rooms'][0]['textures'] = {'Txy_koori8': '/a.png', 'Txq_toudo.': '/b.png'}
+        sb.check_recipe(r)
         for r in bad:
             with self.assertRaises(sb.BuildError):
                 sb.check_recipe(r)
@@ -484,6 +491,29 @@ class PuzzleKit(unittest.TestCase):
             sb.check_recipe(r)  # a room the stage doesn't have
 
 
+class Mips(unittest.TestCase):
+    def test_mip_chain_layout(self):
+        # the mip blocks the texture swap writes, against GX2CalcSurfaceSizeAndAlignment (LatteAddrLib) for linear
+        # aligned RGBA8: levels above 0 padded to powers of two, pitch 64 texels, 256-byte aligned
+        for (w, h), (levels, size, offsets) in (
+                ((768, 1024), (11, 1408768, [3145728, 1048576, 1310720, 1376256, 1392640, 1400832, 1404928, 1406976, 1408000, 1408512])),
+                ((1024, 64), (11, 88832, [262144, 65536, 81920, 86016, 87040, 87552, 87808, 88064, 88320, 88576])),
+                ((192, 40), (8, 23808, [30720, 16384, 20480, 22528, 23040, 23296, 23552])),
+                ((64, 8), (7, 2560, [2048, 1024, 1536, 1792, 2048, 2304]))):
+            chain = sb.mip_chain(w, h, bytes(range(256)) * (w * h // 64), True)
+            self.assertEqual(len(chain) + 1, levels)
+            self.assertEqual(chain[-1][:2], (1, 1))
+            blob, offs = sb.pack_mips(w, h, chain)
+            self.assertEqual((len(blob), offs[:len(offsets)]), (size, offsets))
+            self.assertEqual(set(offs[len(offsets):]), {0})
+        # 3 x 1 down to 1 x 1 averages all three texels; a flat picture stays flat at every level (sRGB round trip)
+        chain = sb.mip_chain(192, 8, bytes([200, 100, 50, 255]) * (192 * 8), True)
+        for lw, lh, texels in chain:
+            self.assertEqual(texels, bytes([200, 100, 50, 255]) * (lw * lh))
+        lin = sb.mip_chain(64, 8, bytes([0, 0, 0, 0, 255, 255, 255, 255]) * 256, False)
+        self.assertEqual(lin[0][2][:8], bytes([128, 128, 128, 128]) * 2)  # linear textures average the stored values
+
+
 @unittest.skipUnless(os.environ.get('WWHD_TEST_GAME'), 'set WWHD_TEST_GAME to a game folder to build from the player\'s files')
 class FromGameFiles(unittest.TestCase):
     def test_build(self):
@@ -530,6 +560,81 @@ class FromGameFiles(unittest.TestCase):
                 dzs = sb.embedded_files(base.Bfres(stage[bf]))['stage.dzs']
                 sb.check_room_table(dzs, r['doors'])
                 self.assertTrue(sb.build(game, path, out)['cached'])  # unchanged inputs: the cache
+
+    def test_texture_override(self):
+        # Ice Ring Isle's cave (MiniHyo room 0) as the kit, its main ice texture replaced by a generated picture: the
+        # room's copy holds the picture as one linear RGBA8 sRGB level, the ground's material samples it; a texture
+        # the kit doesn't have, a picture of the wrong size and a non-colour texture are build errors
+        game = os.environ['WWHD_TEST_GAME']
+        w, h = 128, 256
+        rows = b''.join(b'\0' + bytes(v for x in range(w) for v in ((x * 2) & 255, y & 255, (x ^ y) & 255, 255)) for y in range(h))
+        rgba = b''.join(bytes(v for x in range(w) for v in ((x * 2) & 255, y & 255, (x ^ y) & 255, 255)) for y in range(h))
+        with tempfile.TemporaryDirectory() as d:
+            pic = os.path.join(d, 'ice.png')
+            with open(pic, 'wb') as f:
+                f.write(sb.png(w, h, rows))
+            r = recipe(1)
+            r['template'] = 'MiniHyo'  # its stage archive has no models: a template without doors is fine
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            pos, tris = box_room(-36, -10)
+            write_glb(room['ground'], [('room', 0, pos, tris)], ['ice'])
+            room['materials'] = {'ice': 'Y_keyitem_boots_dragon3_lambert108_v'}
+            room['textures'] = {'Txy_koori8': pic}
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path = os.path.join(d, 'recipe.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            out = os.path.join(d, 'out')
+            sb.build(game, path, out)
+            src = base.Bfres(archive(os.path.join(out, 'Zabc123_Room0.szs'))['Room0.bfres'])
+            textures = dict(src.dict(src.rel(0x24)))
+            t = textures['Txy_koori8']
+            surf = t + 4
+            self.assertEqual((src.u32(surf + 4), src.u32(surf + 8), src.u32(surf + 0x10), src.u32(surf + 0x14), src.u32(surf + 0x30)),
+                             (w, h, 9, base.FMT_RGBA8_SRGB, base.TILE_LINEAR_ALIGNED))
+            at = src.rel(t + 0xB0)
+            self.assertEqual(bytes(src.b[at:at + len(rgba)]), rgba)
+            # the full mip chain (9 levels down to 1 x 1), laid out as GX2 computes it (LatteAddrLib): level 1 at the
+            # mip pointer, 64 x 128 with a 64-texel pitch; the view shows every level
+            self.assertEqual(src.u32(t + 0x7C), 9)
+            self.assertEqual((src.u32(surf + 0x28), [src.u32(surf + 0x40 + 4 * k) for k in range(9)]),
+                             (65280, [131072, 32768, 49152, 57344, 61440, 63488, 64512, 65024, 0]))
+            mip = src.rel(t + 0xB4)
+            self.assertEqual(mip % 0x100, 0)
+            # level 1 texel (x 5, y 7): the mean, in linear light, of source texels x 10..11, y 14..15
+            lin = [((v / 255 + 0.055) / 1.055) ** 2.4 if v > 10 else v / 255 / 12.92 for v in range(256)]
+            want = []
+            for c in range(3):
+                m = sum(lin[rgba[(y * w + x) * 4 + c]] for y in (14, 15) for x in (10, 11)) / 4
+                want.append(round(255 * (1.055 * m ** (1 / 2.4) - 0.055 if m > 0.0031308 else 12.92 * m)))
+            got = list(src.b[mip + (7 * 64 + 5) * 4:mip + (7 * 64 + 5) * 4 + 4])
+            for g, e in zip(got[:3], want):
+                self.assertLessEqual(abs(g - e), 1)
+            self.assertEqual(got[3], 255)
+            other = textures['Txy_koori6']  # untouched: the kit's own BC1 picture
+            self.assertEqual((src.u32(other + 4 + 4), src.u32(other + 4 + 0x14)), (1024, 0x431))
+            # the ground's material samples the replaced texture
+            model = dict(src.dict(src.rel(0x20)))['model']
+            refs = []
+            for _, mat in src.dict(src.rel(model + 0x18)):
+                for k in range(src.b[mat + 0x10]):
+                    refs.append(src.rel(src.rel(mat + 0x28) + 8 * k + 4))
+            self.assertIn(t, refs)
+            # changing the picture changes the cache key
+            with open(pic, 'wb') as f:
+                f.write(sb.png(w, h, rows[:-1] + b'\x01'))
+            self.assertFalse(sb.build(game, path, out)['cached'])
+            for textures, size in (({'Txy_nothing': pic}, (w, h)), ({'Txy_koori8': pic}, (100, 64)), ({'R_02_grade_B': pic}, (w, h))):
+                with open(pic, 'wb') as f:
+                    f.write(sb.png(size[0], size[1], b''.join(b'\0' + bytes(4 * size[0]) for _ in range(size[1]))))
+                room['textures'] = textures
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                with self.assertRaises(sb.BuildError):
+                    sb.build(game, path, os.path.join(d, 'bad'))
 
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground

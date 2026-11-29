@@ -26,6 +26,7 @@ namespace mod_stages {
 
 using mods::json::Value;
 
+inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxRoomActors = 16, kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
@@ -79,6 +80,7 @@ struct Room {
     std::string ground;    // the package's GLB (a path in the package)
     std::string material;  // the kit material the ground is drawn with ("" the kit's first)
     std::map<std::string, std::string> materials;  // GLB material name -> kit material
+    std::map<std::string, std::string> textures;   // kit texture name -> the package's PNG that replaces its picture
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
     std::vector<RoomActor> actors;
@@ -172,9 +174,9 @@ inline bool game_stage_name(const std::string& s) {
     return !s.empty() && s.size() <= 7 &&
            std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; });
 }
-// A path in the package: relative, "/"-separated, no "." or ".." parts, ending in ".glb".
-inline bool package_glb(const std::string& s) {
-    if (s.empty() || s.size() > 240 || s.front() == '/' || s.size() < 5 || s.substr(s.size() - 4) != ".glb") return false;
+// A path in the package: relative, "/"-separated, no "." or ".." parts, ending in `ext` (".glb").
+inline bool package_file(const std::string& s, const char* ext) {
+    if (s.empty() || s.size() > 240 || s.front() == '/' || s.size() < 5 || s.substr(s.size() - 4) != ext) return false;
     size_t start = 0;
     while (start <= s.size()) {
         const size_t end = s.find('/', start);
@@ -186,6 +188,13 @@ inline bool package_glb(const std::string& s) {
         start = end + 1;
     }
     return true;
+}
+inline bool package_glb(const std::string& s) { return package_file(s, ".glb"); }
+inline bool package_png(const std::string& s) { return package_file(s, ".png"); }
+// A kit texture's name as the room's BFRES has it (stage_builder.py TEXTURE_NAME): 1..64 letters, digits, '_', '.', '-'.
+inline bool texture_name(const std::string& s) {
+    return !s.empty() && s.size() <= 64 &&
+           std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'; });
 }
 
 // {"stage": ..., "room": n, "point": n}: "stage" a game stage, "stage:<id>" one of the package's, or left out
@@ -313,7 +322,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "spawns", "exits", "actors", "floor"})) return why = at + "unknown room field", false;
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "spawns", "exits", "actors", "floor"})) return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
             if (rv.get("floor").type != Value::Null) {
@@ -345,6 +354,15 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
+                }
+            }
+            if (rv.get("textures").type != Value::Null) {  // stage_builder.py override_textures: this room's kit copy only
+                if (rv.get("textures").type != Value::Object || rv.get("textures").object.size() > kMaxTextures)
+                    return why = rat + "textures maps up to " + std::to_string(kMaxTextures) + " kit texture names to .png files of the package", false;
+                for (const auto& [k, tv] : rv.get("textures").object) {
+                    if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
+                        return why = rat + "textures maps a kit texture name (as list_kit_materials shows it) to a .png file of the package", false;
+                    r.textures[k] = tv.text;
                 }
             }
             const Value& spawns = rv.get("spawns");
@@ -743,7 +761,7 @@ inline uint16_t save_key(const std::string& mod, const std::string& stage) {
 }
 
 // The builder's recipe (stage_builder.py, format 1). names: the package's stage ids -> their game names;
-// ground: the ground's path in the package -> its file on this machine.
+// ground: a package file's path (the ground model, a texture's PNG) -> its file on this machine.
 inline Value recipe(const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
                     const std::function<std::string(const std::string&)>& ground) {
     auto vec = [](const Point& p) {
@@ -786,6 +804,11 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         Value& mats = v["materials"];
         mats.type = Value::Object;
         for (const auto& [k, m] : room.materials) mats[k] = m;
+        if (!room.textures.empty()) {
+            Value& tex = v["textures"];
+            tex.type = Value::Object;
+            for (const auto& [k, png] : room.textures) tex[k] = ground(png);  // the package file on this machine
+        }
         Value& spawns = v["spawns"];
         spawns.type = Value::Array;
         for (const auto& sp : room.spawns) {
