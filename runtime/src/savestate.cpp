@@ -1265,10 +1265,13 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     }
     // a direct start (direct_start_on): applied on the title screen, which leaves for the play scene at the end
     const bool from_title = direct_start_on() && stage_name() == "sea_T";
-    if (from_title && (guest_call(c, fn_ovlpDoingReq) & 0xFF)) {  // (the title fading in, or its idle intro starting)
-        why = "a scene transition is in progress";
-        retry = true;
-        return false;
+    if (from_title) {
+        CallScope scope(c);
+        if (guest_call(c, fn_ovlpDoingReq) & 0xFF) {  // (the title fading in, or its idle intro starting)
+            why = "a scene transition is in progress";
+            retry = true;
+            return false;
+        }
     }
     mods::quick_use_reset();
     mods::item_ring_reset();
@@ -1278,8 +1281,14 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     if (from_title) {
         // the title screen is no gameplay (no Link, no Quest Log chosen yet: the state chooses it below), but this
         // load alone may start from it; saving and every other load still need gameplay_ready
-        if (!in_mem2(ld32(kSaveInfoPtr))) { why = "no game in progress"; retry = false; return false; }
+        if (!in_mem2(ld32(kSaveInfoPtr))) { why = "no game in progress"; retry = true; return false; }
         if (ld8(kNextStage + 12)) { why = "a stage change is in progress"; retry = true; return false; }
+        if (s.file_slot < 0 || s.file_slot > 2) {
+            // no Quest Log to play it in: wait for one, as without the direct start (then it goes into that log)
+            why = "the state names no Quest Log (start or continue a Quest Log first)";
+            retry = true;
+            return false;
+        }
     } else if (!gameplay_ready(why, retry)) {
         return false;
     }
@@ -1308,6 +1317,12 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     native_hold.reset();
     if(parked.held){parked.held=false;threads::thaw();}
     CallScope scope(c);
+    // the title's scene, which changes to the play scene at the end: looked up before anything is applied
+    uint32_t title_scene = 0;
+    if (from_title) {
+        title_scene = guest_call(c, GC(0x025DC80C), {ld32(GD(0x1047E6C4))});  // fopScnM_SearchByID(stage process)
+        if (!in_mem2(title_scene)) { why = "the title screen's scene was not found"; retry = true; return false; }
+    }
     const uint32_t sv = ld32(kSaveInfoPtr), info = sv + kInfo, buf = scratch();
     memcpy(mem::ptr(buf), s.savedata.data(), pstate::kSaveDataSize);
     {
@@ -1320,7 +1335,7 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     guest_call(c, fn_eventInit, {info + 0x1158});             // dSv_info_c::mTmp (temporary flags)
     apply_hd_sections(c, s);
     guest_call(c, fn_refreshGame, {0});  // SaveMgr: item buttons and equipment from the loaded data (does not use its object)
-    if (from_title && s.file_slot >= 0 && s.file_slot <= 2) {
+    if (from_title) {  // (file_slot 0..2, checked above)
         // no Quest Log is being played yet: the one the state was made in (saving in game writes to it). While one is
         // being played the state goes into that one, as before (service_portable_load says so)
         st8(sv + kDataNum, (uint8_t)s.file_slot);
@@ -1367,10 +1382,10 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
         // a real stage waits for them, so load them here in case the title did not get that far (a second load hung)
         guest_call(c, GC(0x02031090));  // hdSnd jaiQuery1 -> JAIZelBasic::loadStaticWaves
         st8(kNextStage + 12, 0);
-        const uint32_t scene = guest_call(c, GC(0x025DC80C), {ld32(GD(0x1047E6C4))});  // fopScnM_SearchByID(stage process)
-        if (!in_mem2(scene) || !guest_call(c, GC(0x025DC86C), {scene, 7, 0, 5, 1})) {  // fopScnM_ChangeReq
+        if (!guest_call(c, GC(0x025DC86C), {title_scene, 7, 0, 5, 1})) {  // fopScnM_ChangeReq
+            // final: the state is in already, and applying it again would not make the request any likelier
             why = "the title screen did not change scene";
-            retry = true;
+            retry = false;
             return false;
         }
         return true;
@@ -1589,10 +1604,10 @@ void service_portable_load(Cpu* c) {
         }
         append_mod_warning(guestmods::different_mods(p.s->guest_mods,guestmods::enabled_mods()));
         g_arrival.result.complete(false,"superseded by a newer portable load");
-        // the Link being replaced (fpcBs mBsPcId), if any: none at the title screen (a direct start), where
-        // 0xFFFFFFFF (fpcM_ERROR_PROCESS_ID) is no Link's id
+        // the Link being replaced (fpcBs mBsPcId), if any: none at the title screen (a direct start; the pointer can
+        // be stale after quitting to the title), where 0xFFFFFFFF (fpcM_ERROR_PROCESS_ID) is no Link's id
         const uint32_t old_link = ld32(kLinkPtr);
-        const uint32_t old_id = in_mem2(old_link) ? ld32(old_link + 4) : 0xFFFFFFFFu;
+        const uint32_t old_id = !from_title && in_mem2(old_link) ? ld32(old_link + 4) : 0xFFFFFFFFu;
         g_arrival = Arrival{p.s->stage, {p.s->pos[0], p.s->pos[1], p.s->pos[2]}, render::frame_count(), old_id, 0, p.s, p.result};
         std::lock_guard<std::mutex> lk(g_mu);
         g_last_portable = p.path;
