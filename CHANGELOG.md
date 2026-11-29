@@ -166,8 +166,8 @@ what is on `devel` and not released yet (also in the
   switches the game sets itself (doors and enemies, by number), which `set_stage_switch` takes; `set_stage_switch`
   answers at once from a script (it said "the game didn't answer" though the switch came on) and says "queued"
   when the game is busy; `read_state` gives Link's hearts. Check warns about one-sided collision walls with floor
-  behind them, which Link walks through from behind; a sealed door gets an invisible wall in its plane, so Link at
-  speed (on ice) can't slip past its bars. The docs have water pools (the kit's sea layers with black vertex
+  behind them, which Link walks through from behind. Link sliding along a wall into a closed door no longer slips past
+  its bars: the game's door collision has no sides, and the port now adds them (and a wall in a sealed door's plane). The docs have water pools (the kit's sea layers with black vertex
   colour), one-sided collision, the switch numbers the game sets, scripted play and the light's fog in big rooms.
 - **Toon clouds and cloud shadows: about 2× cheaper on the GPU, same picture** (PC, Android and Mac; Vulkan and
   Metal). The toon clouds now work out each cloud's shape (its nine puffs and colours) once per pixel instead of at

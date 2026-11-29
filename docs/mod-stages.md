@@ -572,11 +572,12 @@ from the back and climbs over. A rail Link must not cross needs about **1.8 m of
 lower (he climbs 1.7 m). Check (`check_stage`) warns about wall faces that are open behind (no solid there) with
 floor behind them that the face stands at least 50 cm over, with up to three places in the room.
 
-**Barred doors and speed.** Link at speed (sliding on ice, running along the wall) can slip past a door's bars:
-the Rime Observatory's slice A playtest saw it three times. The port gives every sealed door an invisible wall in
-its plane (both faces), so a sealed doorway stops him at any speed. A shutter, enemies or back-bar door can't
-have one (it opens): keep ice and other fast surfaces away from barred doors, make the collision's hole round the
-door no wider than 2.4 m, and give the passage behind it a turn or a step.
+**Doors and speed.** The game's door collision is a slab in the doorway with a front and a back but no sides, so
+Link sliding along the wall into a closed door's end (on ice, or running along the wall) got in at its side and out
+through its back, past the bars (the Rime Observatory's slice A playtest saw it three times). The port gives every
+door the two missing sides at the doorway's edges (both faces; 3 m apart for a knob door, 5 m for the boss door), so
+an open door's passage stays free, and a sealed door also an invisible wall in its plane. Make the hole in the
+room's collision the door's width (3 m; 5 m for the boss door) or a little narrower.
 
 ### Kit materials
 
