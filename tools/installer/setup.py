@@ -369,6 +369,71 @@ def run_logged(cmd, cwd=None, env=None, what="command"):
 
 
 # ---------------------------------------------------------------------------------------------
+# open-file limit (issue #178): zig's linker keeps every input file open, and the decomp version's per-unit link has
+# about 1500 of them (the release's runtime objects and the ~1000 game units), more than the soft RLIMIT_NOFILE many
+# desktop Linux systems and SteamOS start programs with (1024; macOS: 256). Setup raises its soft limit to the hard
+# one at startup (the compiler and linker it starts inherit it); link_game packs the objects into archives when the
+# limit is still too low.
+
+OPEN_FILES_WANTED = 65536  # far above any link's ~1600 files; not the hard limit itself (it can be 2^30 or unlimited)
+MAC_OPEN_MAX = 10240  # macOS refuses a soft limit above OPEN_MAX / kern.maxfilesperproc
+OPEN_FILES_NOTE = ""  # what raise_open_file_limit did, for the log (it runs before the log is open)
+
+
+def open_file_limit(resource_mod=None):
+    """the soft open-file limit (RLIMIT_NOFILE) of this process, or None (Windows: none for this)"""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (ImportError, OSError, ValueError):
+        return None
+    return None if soft == resource.RLIM_INFINITY else soft
+
+
+def raise_open_file_limit(want=OPEN_FILES_WANTED, resource_mod=None, is_mac=None):
+    """Raises the soft RLIMIT_NOFILE to the hard limit, at most `want` (never lowers it). -> (before, after) soft
+    limits (None: unlimited), or None where there is no such limit (Windows). Children started afterwards inherit it."""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (ImportError, OSError, ValueError):
+        return None
+    inf = resource.RLIM_INFINITY
+    target = want if hard == inf else min(hard, want)
+    if soft != inf and soft < target:
+        tries = [target] + ([MAC_OPEN_MAX] if (IS_MAC if is_mac is None else is_mac) and target > MAC_OPEN_MAX else [])
+        for t in tries:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (t, hard))
+                break
+            except (OSError, ValueError):
+                continue
+    try:
+        after = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (OSError, ValueError):
+        after = soft
+    return tuple(None if v == inf else v for v in (soft, after))
+
+
+def note_open_file_limit():
+    """raise_open_file_limit at startup; OPEN_FILES_NOTE says what it did (Context writes it to the log)"""
+    global OPEN_FILES_NOTE
+    r = raise_open_file_limit()
+    if r:
+        before, after = ("unlimited" if v is None else str(v) for v in r)
+        OPEN_FILES_NOTE = ("open-file limit: %s (raised from %s)" % (after, before) if after != before
+                           else "open-file limit: %s" % after)
+    return r
+
+
+OPEN_FILES_HINT = ("\n\nThe linker ran out of open files (the system's open-file limit is %s). Raise it and run setup "
+                   "again: in a terminal, `ulimit -n 65536` (if that is refused: `ulimit -Hn` shows the most allowed, "
+                   "or raise it with your system's settings, e.g. DefaultLimitNOFILE in /etc/systemd/user.conf), then "
+                   "start setup from that terminal.")
+OPEN_FILES_ERROR = re.compile(r"ProcessFdQuotaExceeded|SystemFdQuotaExceeded|Too many open files|EMFILE")
+
+
+# ---------------------------------------------------------------------------------------------
 # user interaction
 
 
@@ -2086,6 +2151,39 @@ def link_with_sdk_fallback(cmd, env):
                      % (os.path.basename(current or "?"), failed))
 
 
+LINK_FD_RESERVE = 128  # files the linker opens beyond its command line (zig: libc, libc++, crt objects) and stdio
+
+
+def link_input_files(args):
+    """the files on a link line (objects, archives, shared libraries)"""
+    return [a for a in args if not a.startswith("-") and re.search(r"\.(o|obj|a|lib|so(\.[0-9.]+)?)$", a)]
+
+
+def pack_link_objects(tc, args, work, run=None):
+    """args with each run of two or more objects replaced by one archive linked whole (-Wl,--whole-archive: every
+    member is linked, in the same order, so the program is the same: test_setup.LinkOpenFiles), for a linker that
+    keeps every input open (zig) under a low open-file limit (issue #178). -> (args, the archives made)"""
+    run = run or run_logged
+    out, packs, i = [], [], 0
+    while i < len(args):
+        j = i
+        while j < len(args) and not args[j].startswith("-") and args[j].endswith(".o"):
+            j += 1
+        if j - i >= 2:
+            lib = os.path.join(work, "link-objects-%d.a" % len(packs))
+            if os.path.exists(lib):
+                os.remove(lib)
+            for k in range(i, j, 500):  # (`ar q` appends, in order; llvm-ar opens one member at a time)
+                run(tc.ar + ["qc", lib] + args[k:min(j, k + 500)], env=tc.env, what="archiving the game's objects")
+            out += ["-Wl,--whole-archive", lib, "-Wl,--no-whole-archive"]
+            packs.append(lib)
+            i = j
+        else:
+            out.append(args[i])
+            i += 1
+    return out, packs
+
+
 def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=()):
     """recipe: another link line than manifest["link"] (the decomp version: decomp_setup.py), whose
     {decomp_glue} stands for the objects `glue`; extra: more link options (the decomp version's whole-image ThinLTO)"""
@@ -2110,6 +2208,13 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=())
         # loader and MoltenVK) are found there, never in Homebrew or elsewhere on the Mac
         args += ["-Wl,-rpath,@executable_path"]
     args += list(extra)
+    packs = []
+    limit = open_file_limit()
+    n = len(link_input_files(args))
+    if decomp_setup.decomp_platform.toolchain_kind(tc) == "zig" and limit is not None and n + LINK_FD_RESERVE > limit:
+        args, packs = pack_link_objects(tc, args, work)
+        say("  The open-file limit (%d) is below the link's %d files: linking the objects from %d archive%s."
+            % (limit, n, len(packs), "" if len(packs) == 1 else "s"))
     if tc.rsp:
         rsp = os.path.join(work, "link.rsp")
         with open(rsp, "w", encoding="utf-8") as f:
@@ -2117,7 +2222,18 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=())
         cmd = tc.cxx + ["@" + fwd(rsp)]
     else:
         cmd = tc.cxx + args
-    link_with_sdk_fallback(cmd, tc.env)
+    try:
+        link_with_sdk_fallback(cmd, tc.env)
+    except SetupError as e:
+        if OPEN_FILES_ERROR.search(str(e)):
+            raise SetupError(str(e) + OPEN_FILES_HINT % (open_file_limit() or "unknown"))
+        raise
+    finally:
+        for p in packs:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     if not os.path.isfile(out_exe):
         raise SetupError("the linker produced no executable")
 
@@ -2999,6 +3115,8 @@ class Ctx:
         self.exe = os.path.join(self.exe_dir, self.manifest["exe"])
         os.makedirs(self.data_dir, exist_ok=True)
         LOG.open(os.path.join(self.data_dir, "setup.log"))
+        if OPEN_FILES_NOTE:
+            LOG.write(OPEN_FILES_NOTE)
         problem = path_length_problem(self.data_dir, PKG)
         if problem:  # before anything is downloaded or built (issue #144)
             LOG.write("data folder %s: %s" % (self.data_dir, problem))
@@ -3816,6 +3934,7 @@ def main():
         pass
     if args.debug_info:
         os.environ["WWHD_SETUP_DEBUG_INFO"] = "1"
+    note_open_file_limit()  # (issue #178: the decomp version's link opens about 1500 files at once)
     if args.gui_protocol:
         return gui_main(args)
     interactive = not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE")) and sys.stdin.isatty()

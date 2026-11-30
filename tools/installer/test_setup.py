@@ -2672,6 +2672,182 @@ class DecompOption(unittest.TestCase):
             self.assertEqual(started, [exe, dexe, dexe, exe])
 
 
+class FakeResource:
+    """resource's RLIMIT_NOFILE calls (getrlimit / setrlimit), with an optional most-allowed soft limit (macOS)"""
+    RLIMIT_NOFILE, RLIM_INFINITY = 7, -1
+
+    def __init__(self, soft, hard, refuse_above=None):
+        self.soft, self.hard, self.refuse_above, self.set = soft, hard, refuse_above, []
+
+    def getrlimit(self, which):
+        return self.soft, self.hard
+
+    def setrlimit(self, which, limits):
+        self.set.append(limits)
+        if self.refuse_above is not None and limits[0] > self.refuse_above:
+            raise ValueError("not allowed to raise maximum limit")
+        self.soft = limits[0]
+
+
+class LinkOpenFiles(unittest.TestCase):
+    """issue #178: zig's linker keeps every input open; the decomp version's per-unit link has ~1500 of them"""
+
+    def test_raise_to_hard_limit(self):
+        r = FakeResource(1024, 524288)  # SteamOS / desktop Linux: soft 1024, hard 512K
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (1024, setup.OPEN_FILES_WANTED))
+        self.assertEqual(r.set, [(setup.OPEN_FILES_WANTED, 524288)])
+        r = FakeResource(1024, 4096)  # a low hard limit: as far as it goes
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (1024, 4096))
+        r = FakeResource(256, FakeResource.RLIM_INFINITY)  # unlimited hard limit: capped
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (256, setup.OPEN_FILES_WANTED))
+
+    def test_never_lowers(self):
+        for soft in (setup.OPEN_FILES_WANTED, 1 << 20, FakeResource.RLIM_INFINITY):
+            r = FakeResource(soft, FakeResource.RLIM_INFINITY)
+            after = None if soft == FakeResource.RLIM_INFINITY else soft
+            self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (after, after))
+            self.assertEqual(r.set, [])
+
+    def test_mac_open_max(self):
+        # macOS: hard "unlimited", but a soft limit above OPEN_MAX (kern.maxfilesperproc) is refused
+        r = FakeResource(256, FakeResource.RLIM_INFINITY, refuse_above=setup.MAC_OPEN_MAX)
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=True), (256, setup.MAC_OPEN_MAX))
+        r = FakeResource(256, FakeResource.RLIM_INFINITY, refuse_above=100)  # refused altogether: unchanged
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=True), (256, 256))
+
+    def test_no_resource_module(self):
+        # Windows has no resource module (and no such limit for this)
+        with mock.patch.dict(sys.modules, {"resource": None}):
+            self.assertIsNone(setup.raise_open_file_limit())
+            self.assertIsNone(setup.open_file_limit())
+
+    def test_note(self):
+        with mock.patch.object(setup, "raise_open_file_limit", return_value=(1024, 65536)):
+            setup.note_open_file_limit()
+            self.assertEqual(setup.OPEN_FILES_NOTE, "open-file limit: 65536 (raised from 1024)")
+        with mock.patch.object(setup, "raise_open_file_limit", return_value=(None, None)):
+            setup.note_open_file_limit()
+            self.assertEqual(setup.OPEN_FILES_NOTE, "open-file limit: unlimited")
+
+    def test_pack_keeps_order(self):
+        calls = []
+        tc = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        objs = ["u%04d.o" % i for i in range(1200)]
+        args = ["-O3", "rt1.o", "rt2.o", "lib.a", "-o", "out"] + objs + ["solo.o", "-lm", "x.so.1", "-Wl,--strip-debug"]
+        out, packs = setup.pack_link_objects(tc, args, "/w", run=lambda cmd, **kw: calls.append(cmd))
+        self.assertEqual(len(packs), 2)
+        wa = ["-Wl,--whole-archive", packs[0], "-Wl,--no-whole-archive"]
+        wb = ["-Wl,--whole-archive", packs[1], "-Wl,--no-whole-archive"]
+        self.assertEqual(out, ["-O3"] + wa + ["lib.a", "-o", "out"] + wb + ["-lm", "x.so.1", "-Wl,--strip-debug"])
+        # in order, appended 500 at a time (`ar q`)
+        self.assertEqual(calls[0], ["zig", "ar", "qc", packs[0], "rt1.o", "rt2.o"])
+        self.assertEqual([c[3] for c in calls[1:]], [packs[1]] * 3)
+        self.assertEqual(sum((c[4:] for c in calls[1:]), []), objs + ["solo.o"])
+
+    def _link(self, tc, limit, glue, fail=None):
+        calls = []
+
+        def link(cmd, env):
+            calls.append(cmd)
+            if fail:
+                raise setup.SetupError(fail)
+            open(os.path.join(d, "out"), "w").close()
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(setup, "run_logged", lambda cmd, **kw: calls.append(cmd)), \
+                mock.patch.object(setup, "say", lambda *a: None), \
+                mock.patch.object(setup, "open_file_limit", return_value=limit), \
+                mock.patch.object(setup, "link_with_sdk_fallback", link):
+            setup.link_game(tc, {"link": []}, ["g.o"], d, os.path.join(d, "out"),
+                            recipe=["{sdk}/rt/a.o", "{sdk}/rt/b.o", "{decomp_glue}", "{gamecode}", "-o", "{out}"],
+                            glue=glue)
+            self.assertEqual(glob_a(d), [])  # the packed archives go after the link
+        return calls[-1]
+
+    def test_link_game_packs_below_limit(self):
+        zig = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        glue = ["units/u%d.o" % i for i in range(1100)]
+        link = self._link(zig, 1024, glue)  # 1100 units + 2 + libgamecode + 128 > 1024
+        self.assertNotIn("units/u0.o", link)
+        self.assertEqual(link.count("-Wl,--whole-archive"), 1)
+        self.assertEqual(self._link(zig, 65536, glue).count("units/u0.o"), 1)  # raised: as before
+        self.assertEqual(self._link(zig, None, glue).count("units/u0.o"), 1)  # unlimited
+        clt = setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], kind="xcode-clt")
+        self.assertEqual(self._link(clt, 256, glue).count("units/u0.o"), 1)  # ld64 does not keep its inputs open
+
+    def test_actionable_error(self):
+        zig = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        with self.assertRaises(setup.SetupError) as e:
+            self._link(zig, 65536, ["u.o"], fail="linking the game failed (exit code 1):\nerror: failed to open object "
+                                                 "units/d_a_tag_etc.o: ProcessFdQuotaExceeded")
+        self.assertIn("ulimit -n 65536", str(e.exception))
+        self.assertIn("ProcessFdQuotaExceeded", str(e.exception))
+        with self.assertRaises(setup.SetupError) as e:
+            self._link(zig, 65536, ["u.o"], fail="linking the game failed (exit code 1):\nundefined symbol: f")
+        self.assertNotIn("ulimit", str(e.exception))
+
+    @unittest.skipUnless(shutil.which("zig") and os.name == "posix", "needs zig (Linux toolchain), RLIMIT_NOFILE")
+    def test_zig_link_under_low_limit(self):
+        # the real thing, cross-linked for Linux: 300 objects under a soft limit of 200 fail as in issue #178
+        # (ProcessFdQuotaExceeded); link_game packs them and the program is byte for byte the direct link's
+        target = ["-target", "x86_64-linux-gnu.2.35"]
+        zig = shutil.which("zig")
+        n = 300
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "units"))
+            with open(os.path.join(d, "main.c"), "w") as f:
+                f.write("".join("int f%d(int);" % i for i in range(n)) + "int main(void){int s=0;" +
+                        "".join("s+=f%d(%d);" % (i, i) for i in range(n)) + "return s&1;}\n")
+            objs = [os.path.join(d, "main.o")]
+            subprocess.run([zig, "cc"] + target + ["-c", os.path.join(d, "main.c"), "-o", objs[0]], check=True)
+            srcs = []
+            for i in range(n):
+                srcs.append(os.path.join(d, "units", "u%03d.c" % i))
+                with open(srcs[-1], "w") as f:
+                    f.write("int f%d(int x){return x*%d+1;}\n" % (i, i))
+            objs += [s[:-2] + ".o" for s in srcs]
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+                for p in ex.map(lambda s: subprocess.run([zig, "cc"] + target + ["-c", s, "-o", s[:-2] + ".o"]), srcs):
+                    self.assertEqual(p.returncode, 0)
+            direct = os.path.join(d, "direct")
+            subprocess.run([zig, "cc"] + target + objs + ["-o", direct], check=True)
+            script = os.path.join(d, "low_limit.py")
+            with open(script, "w") as f:
+                f.write(LOW_LIMIT_LINK)
+            env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.abspath(setup.__file__)))
+            p = subprocess.run([sys.executable, script, zig, d] + objs, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+            out = p.stdout.decode("utf-8", "replace")
+            self.assertEqual(p.returncode, 0, out)
+            self.assertIn("direct link: ProcessFdQuotaExceeded", out)
+            with open(direct, "rb") as a, open(os.path.join(d, "packed"), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+
+
+def glob_a(d):
+    return [f for f in os.listdir(d) if f.endswith(".a") and f != "libgamecode.a"]
+
+
+# test_zig_link_under_low_limit's child: soft limit 200, the direct link fails, link_game packs and links
+LOW_LIMIT_LINK = """
+import os, resource, subprocess, sys
+import setup
+zig, work, objs = sys.argv[1], sys.argv[2], sys.argv[3:]
+hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+resource.setrlimit(resource.RLIMIT_NOFILE, (200, hard))
+target = ["-target", "x86_64-linux-gnu.2.35"]
+p = subprocess.run([zig, "cc"] + target + objs + ["-o", os.path.join(work, "fails")], stdout=subprocess.PIPE,
+                   stderr=subprocess.STDOUT)
+if p.returncode and b"ProcessFdQuotaExceeded" in p.stdout:
+    print("direct link: ProcessFdQuotaExceeded")
+tc = setup.Toolchain([zig, "cc"] + target, [zig, "cc"] + target, [zig, "ar"], kind="zig")
+setup.IS_LINUX = setup.IS_MAC = False  # (no host link options: the same line as the direct link)
+setup.link_game(tc, {"link": []}, [], work, os.path.join(work, "packed"), recipe=["{decomp_glue}", "-o", "{out}"],
+                glue=objs)
+"""
+
+
 class DecompChoice(unittest.TestCase):
     """Setup's one choice (setup.py GAME_VERSIONS, 2026-11-17): the recompiled version or the decomp version, only the
     chosen one built and started; an install an earlier setup built both for keeps both, starting what it started,
