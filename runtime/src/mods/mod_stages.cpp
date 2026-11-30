@@ -7,6 +7,7 @@
 #include <deque>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,7 @@
 #include "guest_png.h"
 #include "../input.h"
 #include "story_world_placement.h"
+#include "mod_stages_map_floors.h"
 
 extern "C" void f_020277AC_orig(Cpu* c);
 extern "C" void f_025217F8_orig(Cpu* c);
@@ -1028,7 +1030,10 @@ extern "C" void hook_025B9174(Cpu* c) {
 // stage's map over it, on the screen the menus are on (the GamePad, or the TV with the Pro Controller): the
 // rooms Link has been in (and, with the dungeon map, the others, lighter), the room he is in, his place and
 // heading, and with the compass the chests (closed, open) and the boss door; the title; each floor's name on
-// its button, the floor Link is on marked. Places in the GamePad's 854 x 480 units (the TV's are 1.5 times).
+// its button, the floor Link is on marked. The game's own floor buttons and Link's face are its template
+// dungeon's: the port covers them and draws a button per floor of the stage, which switches the floor shown
+// (a touch on the GamePad, the D-pad on the TV's menu page; mod_stages_map_floors.h): the map opens on Link's
+// floor and goes back to it when he moves on. Places in the GamePad's 854 x 480 units (the TV's are 1.5 times).
 namespace mod_stages_map {
 extern uint32_t g_coordinator;
 }
@@ -1036,11 +1041,10 @@ namespace mod_stages {
 namespace {
 constexpr char kMapOwner[] = "mod-stages map";
 constexpr float kAreaX = 398, kAreaY = 88, kAreaW = 360, kAreaH = 346;  // the parchment
-constexpr float kButtonX = 155, kButtonH = 32;
-constexpr float kButtonY[5] = {329, 283, 237, 191, 144};  // the floor buttons' tops, from the bottom
 std::string floor_name(int f) { return f > 0 ? std::to_string(f) + "F" : "B" + std::to_string(-f); }
 const Built* g_shown = nullptr;
 uint32_t g_shown_screen = 2;
+MapFloorView g_floor_view;  // the floor the map shows
 void release_images() {
     for (auto& b : g_stages)
         for (auto& r : b.map_rooms)
@@ -1050,6 +1054,7 @@ void release_images() {
             }
 }
 void hide_map() {
+    g_floor_view.update(false, 0, -1, {});
     if (!g_shown) return;
     guestmods::hud::store().drop(kMapOwner);
     release_images();
@@ -1085,6 +1090,14 @@ void draw_map() {
     const uint32_t coord = mod_stages_map::g_coordinator;
     const Built* b = by_name(current_stage());
     const bool shown = b && b->stage.map && !b->map_rooms.empty() && coord && ld32(coord + 0x60) == 1 && ld8(coord + 0x69);
+    static const bool trace = [] { const char* e = getenv("WWHD_MOD_STAGE_MAP_TRACE"); return e && *e == '1'; }();
+    if (trace) {
+        static int last = -1;
+        const int now = (b ? 1 : 0) | (b && b->stage.map ? 2 : 0) | (b && !b->map_rooms.empty() ? 4 : 0) | (coord && ld32(coord + 0x60) == 1 ? 8 : 0) |
+                        (coord && ld8(coord + 0x69) ? 16 : 0);
+        if (now != last) LOG("[mod-stages] map page: stage %d map %d pictures %d dungeon view %d visible %d", now & 1, (now >> 1) & 1, (now >> 2) & 1, (now >> 3) & 1, (now >> 4) & 1);
+        last = now;
+    }
     if (!shown) return hide_map();
     const uint32_t screen = input::pro_controller() ? 0 : 1;
     if (b != g_shown || screen != g_shown_screen) {
@@ -1097,17 +1110,42 @@ void draw_map() {
     if (!save || !p.valid) return;
     const uint32_t rec = save + 0x20 + 0x778;  // the working stage record
     auto visited = [&](unsigned room) { return room < 64 && ((ld32(rec + 0x18 + 4 * (room >> 5)) >> (room & 31)) & 1); };
+    // test aid: WWHD_TEST_MOD_STAGE_MAP_ITEMS=map,compass gives the stage's map and compass (its save group's
+    // bits, kept with its saves) while its map page is shown, for map screenshots without the chests
+    static const uint8_t test_items = [] {
+        const char* e = getenv("WWHD_TEST_MOD_STAGE_MAP_ITEMS");
+        return uint8_t(!e ? 0 : (strstr(e, "map") ? 1 : 0) | (strstr(e, "compass") ? 2 : 0));
+    }();
+    if (test_items && (ld8(rec + 0x21) & test_items) != test_items) st8(rec + 0x21, ld8(rec + 0x21) | test_items);
     const uint8_t items = ld8(rec + 0x21);
     const bool have_map = items & 1, have_compass = items & 2;
     const uint32_t chests = ld32(rec);
-    int floor = 1;  // the floor Link is on: his room's
+    int link_floor = 1;  // the floor Link is on: his room's
     for (const auto& r : stage.map_rooms)
-        if (int(r.room) == p.room) floor = r.floor;
-    std::vector<int> floors;
-    for (const auto& r : stage.map_rooms)
-        if ((have_map || visited(r.room) || int(r.room) == p.room) && std::find(floors.begin(), floors.end(), r.floor) == floors.end()) floors.push_back(r.floor);
-    std::sort(floors.begin(), floors.end());
-    if (floors.size() > 5) floors.erase(floors.begin(), floors.end() - 5);
+        if (int(r.room) == p.room) link_floor = r.floor;
+    const std::vector<int> floors = map_floors(stage.map_rooms, have_map, visited, p.room);
+    {  // the floor buttons: a touch on one on the GamePad's page; on the TV's (the menu's MAP tab with the Pro
+       // Controller, whose page has a cursor and no touch) the D-pad up and down
+        static bool was_touch = false;
+        static uint32_t was_buttons = ~0u;  // (a button held when the page opens is no press)
+        const input::PadState pad = input::read();
+        if (screen == 1) {
+            if (pad.touch && !was_touch) g_floor_view.press(floor_button_at(floors.size(), pad.tx * 854, pad.ty * 480));
+        } else {
+            const uint32_t down = pad.buttons & ~was_buttons;
+            if (down & input::kUp) g_floor_view.step(1);
+            else if (down & input::kDown) g_floor_view.step(-1);
+        }
+        was_touch = pad.touch, was_buttons = pad.buttons;
+    }
+    const int floor = g_floor_view.update(true, link_floor, p.room, floors);  // the floor shown
+    if (trace) {
+        static int last_floor = 0, last_link = 0;
+        static size_t last_count = 0;
+        if (floor != last_floor || link_floor != last_link || floors.size() != last_count)
+            LOG("[mod-stages] map page: floor %d shown, Link's %d, %zu floors (lowest %d)", floor, link_floor, floors.size(), floors.empty() ? 0 : floors[0]);
+        last_floor = floor, last_link = link_floor, last_count = floors.size();
+    }
     double x0 = 1e30, z0 = 1e30, x1 = -1e30, z1 = -1e30;  // every room of the floor: the map doesn't move as rooms are found
     for (const auto& r : stage.map_rooms)
         if (r.floor == floor) {
@@ -1131,9 +1169,9 @@ void draw_map() {
     hud::Command cover;
     cover.kind = hud::Command::Rect, cover.x = kAreaX * k, cover.y = kAreaY * k, cover.w = kAreaW * k, cover.h = kAreaH * k, cover.rgba = 0xF4E09AFF;
     add(cover);
-    hud::Command face = cover;  // the game's Link face at the lowest button: the port marks Link's floor instead
-    face.x = 94 * k, face.y = 326 * k, face.w = 50 * k, face.h = 46 * k, face.rgba = 0xF5E7BFFF;
-    add(face);
+    hud::Command column = cover;  // the game's floor buttons and Link's face (its template dungeon's floors)
+    column.x = 64 * k, column.y = 134 * k, column.w = 278 * k, column.h = 252 * k, column.rgba = 0xF6E7C1FF;
+    add(column);
     for (auto& r : stage.map_rooms) {
         if (r.floor != floor) continue;
         const bool here = int(r.room) == p.room, seen = visited(r.room);
@@ -1164,13 +1202,13 @@ void draw_map() {
             }
         }
         for (const auto& d : stage.stage.doors) {
-            if (d.lock != "boss") continue;
+            if (d.lock != "boss" || !door_on_floor(stage.map_rooms, d, floor)) continue;
             hud::Command c;
             c.kind = hud::Command::Circle, c.x = mx(d.position.x), c.y = mz(d.position.z), c.size = 5 * k, c.rgba = 0xC0302AFF;
             add(c);
         }
     }
-    {  // Link: a red mark and his heading (angle 0 faces +z: down on the map)
+    if (floor == link_floor) {  // Link: a red mark and his heading (angle 0 faces +z: down on the map)
         const float lx = mx(p.pos[0]), lz = mz(p.pos[2]);
         const double a = double(p.angle) * 3.14159265358979323846 / 32768.0;
         hud::Command line;
@@ -1183,19 +1221,36 @@ void draw_map() {
         dot.kind = hud::Command::CircleOutline, dot.rgba = 0xFFFFFFFF, dot.thickness = 1.5f;
         add(dot);
     }
-    if (!stage.stage.map_title.empty()) {
+    if (!stage.stage.map_title.empty()) {  // on the banner, over the template dungeon's name
+        hud::Command band;
+        band.kind = hud::Command::Rect, band.x = 100 * k, band.y = 91 * k, band.w = 206 * k, band.h = 28 * k, band.rgba = 0xF1D484FF;
+        add(band);
+        const float chars = float(stage.stage.map_title.size()), size = std::min(18.f, 196.f / (chars * 0.54f));
         hud::Command t;
-        t.kind = hud::Command::Text, t.x = 92 * k, t.y = 98 * k, t.size = 20 * k, t.rgba = 0x5A3A16FF, t.text = stage.stage.map_title;
+        t.kind = hud::Command::Text, t.x = std::max(100.f, 203 - chars * size * 0.27f) * k, t.y = (105 - size * 0.6f) * k, t.size = size * k;
+        t.rgba = 0x6A4818FF, t.text = stage.stage.map_title;
         add(t);
     }
-    for (size_t i = 0; i < floors.size(); ++i) {
+    for (size_t i = 0; i < floors.size(); ++i) {  // the floor buttons, the lowest at the bottom
+        const FloorButton fb = floor_button(floors.size(), i);
+        const bool on = floors[i] == floor;  // the floor shown: a larger yellow button, as the game's
+        const float g = on ? 3 : 0;
+        hud::Command b;
+        b.kind = hud::Command::Rect, b.x = (fb.x - g) * k, b.y = (fb.y - g) * k, b.w = (fb.w + 2 * g) * k, b.h = (fb.h + 2 * g) * k;
+        b.rgba = on ? 0xF9E35AFF : 0xF9EFCDFF;
+        add(b);
+        b.kind = hud::Command::RectOutline, b.rgba = on ? 0xC98F17FF : 0xDDB02EFF, b.thickness = 2 * k;
+        add(b);
+        const std::string name = floor_name(floors[i]);
         hud::Command t;
-        t.kind = hud::Command::Text, t.x = (kButtonX + 32) * k, t.y = (kButtonY[i] + 6) * k, t.size = 20 * k;
-        t.rgba = floors[i] == floor ? 0xB0301CFF : 0x6A4A20FF, t.text = floor_name(floors[i]);
+        t.kind = hud::Command::Text, t.size = 24 * k, t.rgba = on ? 0x4A3010FF : 0x7A5A2AFF, t.text = name;
+        t.x = (fb.x + fb.w / 2 - float(name.size()) * 24 * 0.29f) * k, t.y = (fb.y + 4) * k;
         add(t);
-        if (floors[i] == floor) {
+        if (floors[i] == link_floor) {  // Link's floor: his mark beside its button
             hud::Command m;
-            m.kind = hud::Command::Circle, m.x = (kButtonX - 22) * k, m.y = (kButtonY[i] + kButtonH / 2) * k, m.size = 7 * k, m.rgba = 0xC8281EFF;
+            m.kind = hud::Command::Circle, m.x = (fb.x - 22) * k, m.y = (fb.y + fb.h / 2) * k, m.size = 7 * k, m.rgba = 0xC8281EFF;
+            add(m);
+            m.kind = hud::Command::CircleOutline, m.rgba = 0xFFFFFFFF, m.thickness = 1.5f;
             add(m);
         }
     }

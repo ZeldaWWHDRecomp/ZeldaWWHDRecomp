@@ -961,10 +961,20 @@ Pro Controller). The port draws it from the rooms' floors, seen from above, on t
 - the rooms Link has been in, and the room he is in, with his place and the way he faces;
 - with the stage's dungeon map (a chest with `"item": "map"`): every room, the ones he hasn't been in lighter;
 - with the compass: the chests (gold while closed, grey once open) and the boss door (a red mark);
-- the title, and each floor's name on the floor buttons, the floor Link is on marked.
+- the title, and a button per floor, the floor Link is on marked (a red dot beside its button).
 
-The map shows the floor Link is on; the floor buttons don't switch floors yet. Higher ground shows lighter
-and pits and basins darker, and a room's edge is drawn where its floor ends.
+The floors are the rooms' `floor` fields (1F to 5F, B1 to B5): a floor gets a button once the map shows a room on
+it (with the dungeon map every floor; without it, the floors Link has been on), the lowest at the bottom. When a
+stage has more than five floors, the buttons show the highest five, as the game's page has five. The port draws
+the buttons and the title itself, over the game's own (those are the template dungeon's).
+
+The floor buttons switch floors, as in Nintendo's dungeons: touch a button on the GamePad (or, on the TV's map
+page with the Pro Controller, press up or down on the D-pad), and the map shows that floor's rooms, with its
+chests and the boss door when Link has the compass (a door between two floors shows on both). The floor shown
+has the larger yellow button. Link's mark shows only on his own floor. The map opens on Link's floor and goes
+back to it whenever he goes into another room or onto another floor.
+
+Higher ground shows lighter and pits and basins darker, and a room's edge is drawn where its floor ends.
 
 ## Saves
 
@@ -1071,7 +1081,7 @@ prepared yet.
 
 ## Limits
 
-- The dungeon map shows only the floor Link is on, and the map can't be zoomed or moved by touch.
+- The dungeon map can't be zoomed or moved by touch, and has at most five floors (the highest five).
 - Gates of one kind in a stage share their camera shot relative to the gate (see
   [Gates and camera shots](#gates-and-camera-shots)).
 - Only the actors listed under [Actors](#actors); no boss actor yet, and no actors of a kit room's own. A mod's own
