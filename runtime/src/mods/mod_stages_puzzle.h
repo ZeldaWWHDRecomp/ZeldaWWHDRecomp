@@ -45,6 +45,7 @@ struct PuzzleFields {
     double seconds = 0;            // a timed crystal switch, a torch that burns out (0: stays)
     std::string weight = "light";  // a floor switch: light or heavy
     bool stays_down = true;        // a floor switch latches (false: only while something stands on it)
+    double plate_scale = 1;        // a floor switch's size (the manifest's "scale", 1 to 3): its plate and the area that counts a rider
     std::string style = "stand";   // a torch: stand, wooden or wall
     bool lit = true;               // a torch without "sets": lit (false: Link can light it, nothing reads it)
     std::string mode = "once";     // an AND: once (stays on) or while (off again when an input goes off)
@@ -275,6 +276,13 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
         const uint32_t type = p.weight == "heavy" ? 3 : p.stays_down ? 0 : 1;
         n.name = "Kbota_A";
         n.params = type << 24 | sets << 8 | 0xFF;
+        if (p.plate_scale > 1.001) {  // a larger plate: the scaled-actor table; daObjSwpush scales its model, its collision and
+            // the square its ride callback counts a rider in by the actor's x and z scale (y stays: the plate's height)
+            const auto s10 = uint8_t(std::clamp(std::lround(p.plate_scale * 10), 10L, 30L));
+            n.tag = "SCOB", n.scaled = true;
+            n.scale[0] = n.scale[2] = s10;
+            n.scale[1] = 10;
+        }
         return true;
     }
     if (actor == "torch" || actor == "light") {

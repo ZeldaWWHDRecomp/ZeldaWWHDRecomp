@@ -608,6 +608,20 @@ int main() {
         bad += !refuse("\"sets\": 7, \"weight\"", "\"sets\": \"Big Door\", \"weight\"", "a switch: a name");     // not a name
         bad += !refuse("\"switches\": {\"pinned\": 40}", "\"switches\": {\"pinned\": 40, \"other\": 40}", "same number");  // duplicate numbers
         bad += !refuse("\"weight\": \"heavy\"", "\"weight\": \"heavy\", \"stays_down\": false", "heavy floor switch");
+        bad += !refuse("\"weight\": \"heavy\"", "\"weight\": \"heavy\", \"scale\": 4", "1 to 3");                     // a floor switch's size
+        {   // a larger plate: Kbota_A in the scaled-actor table, x and z scaled (tenths), its height kept
+            std::string text = kit;
+            const std::string from = "\"sets\": \"pinned\", \"stays_down\": false";
+            text.replace(text.find(from), from.size(), from + ", \"scale\": 2");
+            std::vector<Stage> o;
+            std::string why2;
+            assert(parse(parse_json(text), o, why2));
+            const Value r2 = recipe(o[0], "Zkit0000", {{"kit", "Zkit0000"}}, [](const std::string& p) { return p; });
+            const auto& plate = r2.get("rooms").array[0].get("actors").array[4];
+            assert(plate.get("name").string() == "Kbota_A" && plate.get("tag").string() == "SCOB" && plate.get("scale").array.size() == 3 &&
+                   plate.get("scale").array[0].number == 20 && plate.get("scale").array[1].number == 10 && plate.get("scale").array[2].number == 20);
+            assert(acts[4].get("tag").string() == "ACTR");  // the game's size stays in the plain table
+        }
         bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"], ", "", "needs \"inputs\"");
         bad += !refuse("\"inputs\": [\"crystal-on\", \"torch-lit\"]", "\"inputs\": [\"crystal-on\", \"crystal-on\"]", "twice");
         bad += !refuse("\"actor\": \"lava_flame\", \"timing\": \"b\"", "\"actor\": \"lava_flame\", \"sets\": \"x\"", "not a field of a lava_flame");

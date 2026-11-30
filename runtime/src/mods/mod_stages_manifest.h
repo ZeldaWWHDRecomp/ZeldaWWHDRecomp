@@ -461,7 +461,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     if (!puzzle_native(a.actor, probe, pn, reason)) return why = rat + "actor " + a.id + ": " + reason, false;
                 } else if (!native_actor(a.actor, a.variant, a.item, 0, n, reason, a.size.x, a.size.z, &a.puzzle))
                     return why = rat + "actor " + a.id + ": " + reason, false;
-                if (av.get("scale").type != Value::Null &&
+                if (a.actor == "floor_switch" && av.get("scale").type != Value::Null) {  // a larger plate (1 to 3 times the game's)
+                    if (!number(av.get("scale"), 1, 3, a.puzzle.plate_scale))
+                        return why = rat + "actor " + a.id + ": a floor switch's \"scale\" is 1 to 3 (its plate's size)", false;
+                } else if (av.get("scale").type != Value::Null &&
                     (!n.scalable || !number(av.get("scale"), kTreeScaleMin, kTreeScaleMax, a.scale)))
                     return why = rat + "actor " + a.id + ": \"scale\" (0.5 to 1.5) is for a large tree", false;
                 r.actors.push_back(a);
