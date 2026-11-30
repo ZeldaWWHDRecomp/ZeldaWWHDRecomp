@@ -327,7 +327,7 @@ inline void ground_problems(const Stage& s, const Room& r, unsigned room_index, 
         out.push_back({"warning", s.id, field,
                        "room " + std::to_string(r.room) + ": parts of the ground model have no named material: name its materials (floor, wall, ceiling, ...) "
                            "and map them to kit materials with \"materials\"."});
-    else if (f.materials.size() == 1 && !r.materials.count(*f.materials.begin()))
+    else if (f.materials.size() == 1 && !r.materials.count(*f.materials.begin()) && !r.extra_materials.count(*f.materials.begin()))
         out.push_back({"warning", s.id, field,
                        "room " + std::to_string(r.room) + ": the whole ground model uses one material (" + *f.materials.begin() +
                            "): floors, walls and ceilings all look the same. Give them their own named materials in Blender and map each with \"materials\"."});
@@ -418,6 +418,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until, &p.wakes_on})
                     if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
                 for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
+                if (a.moving.sw.given()) consumed[a.moving.sw.value].push_back({field, a.actor + " " + a.id}), note(a.moving.sw);
             }
         for (size_t di = 0; di < o.doors.size(); ++di) {
             const Door& d = o.doors[di];
@@ -447,6 +448,17 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         if (ls.size() > 1)
             out.push_back({"warning", s.id, "switches",
                            name_of(v) + ": one switch under several names (a name pinned in \"switches\" and a bare number, say): check that is meant"});
+    // a spike wall stays down for good when the switch after its own is on as its room loads (d_a_mtoge.cpp CreateInit)
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& a = s.rooms[ri].actors[ai];
+            if (a.actor != "spike_wall" || !a.moving.sw.given()) continue;
+            const unsigned next = a.moving.sw.value + 1;
+            if (produced.count(next) || consumed.count(next))
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                               "spike_wall " + a.id + ": the game keeps it down for good when " + name_of(next) +
+                                   " (the number after its own) is on as the room loads: give its switch a number whose next one is unused (\"switches\")"});
+        }
     // waiting for enemies in a room without any
     auto enemies_in = [&](unsigned room) {
         if (room >= s.rooms.size()) return false;
@@ -535,7 +547,7 @@ inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& 
                        "room " + std::to_string(s.rooms[i].room) + ": the game loads rooms " + list + " together when Link is in it; their archives take about " + mib +
                            " MiB (estimated), more than the " + std::to_string(kRoomArchiveBudget >> 20) +
                            " MiB the game has room for: the room may fail to load (the game halts). Give it fewer doors and joins to other rooms, or its "
-                           "rooms fewer or smaller texture overrides (a 1024 x 1024 override takes 5.6 MiB, a 512 x 512 one 1.4 MiB); rebuild_stage notes the built sizes"});
+                           "rooms fewer or smaller pictures (texture overrides and extra materials' pictures: a 1024 x 1024 one takes 5.6 MiB, a 512 x 512 one 1.4 MiB); rebuild_stage notes the built sizes"});
     }
 }
 
@@ -559,18 +571,17 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
             const Room& r = s.rooms[i];
             uint64_t& archive = estimate[r.room];
             archive = r.kit_ground ? kKitGroundAllowance : kKitAllowance;
-            for (const auto& [tex, png] : r.textures) {  // the pictures that replace kit textures (stage_builder.py override_textures)
+            // a picture of the package for a texture of the room: its problems, its bytes in the room's archive
+            auto picture = [&](const std::string& png, const std::string& field, const std::string& at) {
                 const auto pic = ground(png);
-                const std::string field = "rooms/" + std::to_string(i) + "/textures/" + tex;
-                const std::string at = "room " + std::to_string(r.room) + ": texture " + tex + ": ";
                 if (pic.empty()) {
                     out.push_back({"error", s.id, field, at + "the picture " + png + " is missing"});
-                    continue;
+                    return;
                 }
                 auto be32 = [&](size_t o) { return (uint32_t(pic[o]) << 24) | (uint32_t(pic[o + 1]) << 16) | (uint32_t(pic[o + 2]) << 8) | pic[o + 3]; };
                 if (pic.size() < 33 || pic[0] != 0x89 || pic[1] != 'P' || pic[2] != 'N' || pic[3] != 'G' || pic[12] != 'I' || pic[13] != 'H' || pic[14] != 'D' || pic[15] != 'R') {
                     out.push_back({"error", s.id, field, at + png + " is not a PNG file"});
-                    continue;
+                    return;
                 }
                 const uint32_t w = be32(16), h = be32(20);
                 if (pic[24] != 8 || (pic[25] != 2 && pic[25] != 6) || pic[28])
@@ -580,7 +591,18 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                                                          ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
                 else
                     archive += override_bytes(w, h);
-            }
+            };
+            for (const auto& [tex, png] : r.textures)  // the pictures that replace kit textures (stage_builder.py override_textures)
+                picture(png, "rooms/" + std::to_string(i) + "/textures/" + tex, "room " + std::to_string(r.room) + ": texture " + tex + ": ");
+            // the extra materials' pictures (stage_builder.py extra_materials): each one a texture of its own in the room's
+            // archive, once however many of the room's extra materials sample it (the builder makes one texture of a
+            // picture several copies give the same kit texture; the estimate counts a picture once per room)
+            std::set<std::string> counted;
+            for (const auto& [name, x] : r.extra_materials)
+                for (const auto& [tex, png] : x.textures)
+                    if (counted.insert(png).second)
+                        picture(png, "rooms/" + std::to_string(i) + "/extra_materials/" + name + "/textures/" + tex,
+                                "room " + std::to_string(r.room) + ": extra material " + name + ": texture " + tex + ": ");
             if (r.kit_ground) continue;
             const auto bytes = ground(r.ground);
             if (bytes.empty()) {

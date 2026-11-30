@@ -210,6 +210,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
 | `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
+| `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | Up to 16 of the game's actors (see [Actors](#actors)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
@@ -304,6 +305,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
 | `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link, for good (a fire that goes out on a switch is not offered yet). |
+| `moving_platform`, `elevator`, `rotating_platform`, `floor_spikes`, `blade_trap`, `spike_wall`, `beamos` | See [Moving platforms and traps](#moving-platforms-and-traps). |
 | `lava_flame` | The game's lava flame (`Yfire00`): a pillar of fire that bursts from the lava every few seconds and burns Link. `timing`: `a` (default) or `b` (the other beat: two flames side by side take turns) or `steady` (on its own clock, every four seconds or so). Place it on the lava's surface. |
 
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
@@ -465,7 +467,7 @@ switches are kept in the save group's save, so a switch stays on across visits (
 
 | Producer (sets a switch) | Consumer (waits for one) |
 |---|---|
-| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold` |
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`) |
 
 A chest waits in one of three ways:
 
@@ -507,6 +509,45 @@ and D3 (2 Red ChuChus, the Slide Gallery's ChuChus) 126 and 125. `list_stages` l
 `game_switches` (`{"switch": 126, "field": "doors/0", "what": "enemies door (rooms 0-1): room 0 cleared, its
 bars open"}`); `set_stage_switch` with that number opens an enemies door by hand while you test. Keep the order
 of a released package's doors and enemies: a save keeps these switches by number.
+
+### Moving platforms and traps
+
+```json
+{"id": "ferry", "actor": "moving_platform", "position": {"x": 600, "y": 300, "z": -1400},
+ "path": [{"x": 2600, "y": 300, "z": -1400}], "speed": 2},
+{"id": "lift", "actor": "elevator", "switch": "lift-up", "position": {"x": 700, "y": 0, "z": 300}, "angle": 90}
+```
+
+The game's own moving pieces, chosen from Nintendo's dungeons because they move without a scene of their own (see
+`dungeon-design/MOVING-NINTENDO.md` in the design notes for what each dungeon uses). The platforms are the game's
+moving collision: Link stands on them and rides along, turns with a turning floor, and the camera follows him as in
+the game's rooms. A piece driven by a switch takes the puzzle kit's switch (`"switch"`: a name or a number, see
+[Switches and puzzles](#switches-and-puzzles)): a crystal switch, a floor switch, a torch, an area switch or an AND
+sets it.
+
+| `actor` | |
+|---|---|
+| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows to a stop at each point; `"smooth": true` glides through them, turning to face its way. |
+| `elevator` | The Wind Temple's lift (`Hbrf1`): the 3 m square top of a brick pillar, its top at `position` (the pillar goes on below the floor). `switch`: while it is on the lift rises 7.5 m (in about 2.5 s) and stays up; when it goes off it comes down. `"starts": "up"`: it waits 7.5 m above `position` and sinks while the switch is on. Also a block that rises out of a pit, or sinks to open a way. |
+| `rotating_platform` | The Wind Temple's turning grate (`Hami1`, about 12 m square). Each time `switch` changes (on, and off again) it makes a quarter turn. `axis`: `vertical` (default: a floor that turns about its middle; it lies flat with heading 0, `angle` is not used) or `horizontal` (it stands as a wall facing `angle`, and the first turn lays it flat like a drawbridge, the next tips it on). |
+| `floor_spikes` | One 1.5 m tile of the Wind Temple's floor spikes (`Htoge1`). While `switch` is off they stand, pulse up and down and hurt Link; while it is on they are down. A timed crystal switch (`seconds`) lowers them for that long. `"sound": false` silences a tile (the game gives one tile of a group the sound). |
+| `blade_trap` | The Wind Temple's Blade Trap (`Trap`). It waits at `position`; when Link is within 4 m in front of it on its line it rushes to `to` (or to the first wall or block in the way) and goes back; it hurts Link. `speed`: `normal` (default: 15 m/s, a second's rest), `fast` (24 m/s) or `fastest` (30 m/s, no rest). |
+| `spike_wall` | The Forsaken Fortress' spike barrier (`SMtoge`): a row of wooden spikes about 6 m wide and 1.5 m high, facing `angle` (the row runs across that direction). Hidden 3 m under the floor at `position` while `switch` is off; it rises (in about half a second) when the switch comes on and sinks when it goes off. Its collision moves with it. |
+| `beamos` | The Tower of the Gods' Beamos (`Hmos1`): it turns and fires its laser at Link inside `range_m` metres in front of it (5 to 30, default 7). |
+
+None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
+Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m tile.
+
+- A piece that moves takes room to move: leave the ground model open where a platform travels, an elevator rises or
+  a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
+  one it pushes through).
+- The pieces start where the switches say whenever the room loads: an elevator whose switch is on is up, a lowered
+  spike wall stays down (a save state taken on a raised elevator loads with Link up there). A moving platform starts
+  again at `position` each time the room loads; a rotating platform starts at its placed angle and, if its switch is on,
+  makes one quarter turn (it doesn't keep count of earlier turns).
+- `spike_wall`: if the switch numbered one above its own is on when the room loads, the game keeps the wall down for
+  good. Check warns when that switch is in use; give the wall's switch a number of its own in `switches`.
+- Check reports a piece whose `switch` nothing in the save group sets.
 
 ### Return warps
 
@@ -637,7 +678,8 @@ want it around the origin, and make the spawns, exits and doors fit it.
 
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
   (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
-  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures)). Up to 20000 visible triangles per
+  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures), and have materials of its own:
+  [Extra materials](#extra-materials)). Up to 20000 visible triangles per
   room, with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
@@ -785,6 +827,44 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`
   reports a missing picture or a size the builder refuses; the builder reports a name the kit room doesn't have.
 
+### Extra materials
+
+A texture override changes a kit texture everywhere in the room: all of the room's walls drawn with the kit's wall
+material show the one new wall picture. The game's dungeon rooms use 8 to 15 colour textures each (a lower wall
+course, a floor border, pillars, door frames); a kit room often has one wall material. `extra_materials` gives a room
+**materials of its own**: each one a copy of a kit material that samples new pictures in place of some of its kit
+textures.
+
+```json
+{"room": 0, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "stage-tex/hall.glb",
+ "materials": {"floor": "Y_keyitem_boots_dragon3_lambert108_v", "wall": "lambert5_v", "plinth": "wall_lower"},
+ "textures": {"Txy_koori6": "stage-tex/frost_wall.png"},
+ "extra_materials": {
+   "wall_lower":   {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/wall_lower.png"}},
+   "pillar":       {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/pillar.png"}},
+   "floor_border": {"from": "Y_keyitem_boots_dragon3_lambert108_v", "textures": {"Txy_koori8": "stage-tex/border.png"}}}}
+```
+
+- The key is the new material's name (letters, digits, `_`, `.`, `-`; not a name the kit room's materials have). The
+  ground model's material of that name is drawn with it, as a kit material's name is; `materials` can also map other
+  model materials to it (`"plinth": "wall_lower"` above).
+- `from` is a kit material of the room's kit room (`list_kit_materials`). The copy keeps everything of it: its
+  shader, its samplers (repeat or clamp), its render state (opaque, cut out or see-through), its light and its
+  texture animations. So the new surface is lit and shaded exactly as the kit's surface is; only the picture differs.
+- `textures` maps 1 to 4 of the textures `from` samples to the package's PNGs (the same pictures as for
+  [New pictures for kit textures](#new-pictures-for-kit-textures): colour textures only, 64 to 1024 wide, 8 to 1024
+  high, a full mip chain made for you). The textures it doesn't name stay the kit's.
+- The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
+  change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
+  `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
+- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+  lists it under `unused_extra_materials`).
+- Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
+- Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
+  feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
+  [HUD texture budget](mod-sdk-v2.md#packages-with-content-and-images)). Since this update stage pictures don't count.
+
 ### Memory
 
 The game keeps the room Link is in **and every room its room table lists** (each room behind one of its doors,
@@ -793,14 +873,16 @@ doors loads many rooms. They share the game's memory for room archives: when the
 and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
 
 - A room archive holds only what the room draws: its ground model, the kit materials it uses, the kit textures
-  those sample (or their new pictures) and the kit's shader archives. So its size follows the room: a small room
-  with the kit's own pictures takes 1 to 2 MiB; new pictures take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512)
-  each, in every room that uses them (each room archive is separate: a picture several rooms share is in each).
+  those sample (or their new pictures), its extra materials' pictures and the kit's shader archives. So its size
+  follows the room: a small room with the kit's own pictures takes 1 to 2 MiB; new pictures (texture overrides and
+  extra materials' pictures alike) take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512) each, in every room that uses
+  them (each room archive is separate: a picture several rooms share is in each; inside one room a picture several
+  extra materials use is stored once).
 - **Keep each room's loaded rooms under 96 MiB** together with the stage archive (about 6 MiB). The guideline:
   rooms loaded together x their typical size. Nine rooms of 10 MiB (six 512 x 512 and two 1024 x 1024 pictures
   each) fit; nine rooms with six 1024 x 1024 pictures each (35 MiB) do not.
-- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, the
-  ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
+- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, texture
+  overrides and extra materials' pictures, the ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
   archive and what it loads with its rooms, and the result's notes name a room over the limit.
 - Over the limit: give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
   its two neighbours), use smaller pictures where they are seen from afar, or the kit's own textures in some rooms.

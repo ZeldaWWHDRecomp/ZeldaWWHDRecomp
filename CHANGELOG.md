@@ -20,6 +20,16 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
+  (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
+  `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
+  Link rides it), `elevator` (the Wind Temple's lift: 7.5 m up or down while a switch is on), `rotating_platform`
+  (the Wind Temple's grate: a quarter turn each time its switch changes, as a floor or a wall that tips down),
+  `floor_spikes` (down while a switch is on: a timed crystal lowers them for a while), `blade_trap` (rushes along a
+  line when Link steps in front), `spike_wall` (the Forsaken Fortress' spikes: rise out of the floor on a switch) and
+  `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
+  nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
+  and traps".
 - **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
   entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
   one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light
@@ -34,6 +44,14 @@ what is on `devel` and not released yet (also in the
   (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour (or, with
   `"sampler": "_a1"`, its second texture, the lava glow) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
   Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
+- **Mod stages: extra materials, more textures per room.** A room's ground model can now have materials of its own
+  (`"extra_materials"`: `{"wall_lower": {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/lower.png"}}}`):
+  each one a copy of a kit material (its shader, samplers, render state, light and texture animations) that samples
+  new pictures in place of some of its kit textures. So a room is no longer limited to the kit room's texture slots
+  (often one wall slot): a lower wall course, a floor border and pillars can each have their own picture, lit and
+  shaded as the kit's surface. Up to 8 extra materials and 8 different pictures per room, on top of the 8 texture
+  overrides; each picture is stored once per room and `check_stage` counts it in the 96 MiB estimate of the rooms
+  loaded together. (`docs/mod-stages.md`, "Extra materials".)
 - **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
   switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
   crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches
@@ -254,6 +272,11 @@ what is on `devel` and not released yet (also in the
   9 MB of per-thread data in all, and on Linux that is taken out of every thread's stack, so threads the driver
   starts with a normal stack had almost none left. The tables are now made when a thread first needs them, the
   per-thread data is a few dozen KB, and setup refuses a decomp build whose per-thread data would still be too big.
+- **A code mod with a dungeon was skipped for its room pictures.** A code (guest) mod's package counted every PNG
+  in `assets/` and `textures/` as a HUD texture (at most 32 and 16 MiB decoded), so a mod stage's room pictures
+  pushed it over and the manager skipped the whole package ("Guest package HUD textures exceed 16 MiB decoded").
+  The pictures the package's stage rooms (`textures`, `extra_materials`) and `actor_textures` name are now checked
+  by their own limits only; the HUD limits stay for the package's other images.
 - **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
   game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
   also with Controls › Controller input in the background off: Steam draws these menus over the game without

@@ -1085,6 +1085,54 @@ int main(int argc, char** argv) {
             assert(remove("quest-fixture",error));
             set_code_mod_support(false);
         }
+        {   // a code mod's stage pictures (rooms' "textures" and "extra_materials") and actor textures are not HUD textures:
+            // five 1024 x 1024 room pictures (20 MiB decoded) and forty small ones install; the HUD budget still holds
+            // for the package's other images (32 files, 16 MiB decoded)
+            auto big_png=[&](const fs::path& at,uint32_t w,uint32_t h){  // a valid RGBA PNG (stored deflate blocks)
+                auto crc=[](const std::vector<uint8_t>& b,size_t from){uint32_t c=0xFFFFFFFFu;for(size_t i=from;i<b.size();++i){c^=b[i];for(int k=0;k<8;++k)c=(c>>1)^(0xEDB88320u&(0u-(c&1)));}return ~c;};
+                auto be=[](std::vector<uint8_t>& b,uint32_t v){for(int k=3;k>=0;--k)b.push_back(uint8_t(v>>(8*k)));};
+                std::vector<uint8_t> raw;for(uint32_t y=0;y<h;++y){raw.push_back(0);for(uint32_t x=0;x<w;++x)raw.insert(raw.end(),{uint8_t(x),uint8_t(y),40,255});}
+                std::vector<uint8_t> z={0x78,0x01};uint32_t a=1,b2=0;for(uint8_t v:raw){a=(a+v)%65521;b2=(b2+a)%65521;}
+                for(size_t at2=0;at2<raw.size();at2+=65535){const size_t n=std::min<size_t>(65535,raw.size()-at2);z.push_back(at2+n==raw.size());
+                    z.insert(z.end(),{uint8_t(n),uint8_t(n>>8),uint8_t(~n),uint8_t(~n>>8)});z.insert(z.end(),raw.begin()+long(at2),raw.begin()+long(at2+n));}
+                be(z,(b2<<16)|a);
+                std::vector<uint8_t> out={0x89,'P','N','G','\r','\n',0x1A,'\n'};
+                auto chunk=[&](const char* tag,const std::vector<uint8_t>& body){be(out,uint32_t(body.size()));const size_t from=out.size();out.insert(out.end(),tag,tag+4);out.insert(out.end(),body.begin(),body.end());be(out,crc(out,from));};
+                std::vector<uint8_t> ihdr;be(ihdr,w);be(ihdr,h);ihdr.insert(ihdr.end(),{8,6,0,0,0});
+                chunk("IHDR",ihdr);chunk("IDAT",z);chunk("IEND",{});
+                std::ofstream(at,std::ios::binary).write(reinterpret_cast<const char*>(out.data()),std::streamsize(out.size()));
+            };
+            auto package=[&](int hud_big,int hud_small){
+                const auto dir=root/"stage-pictures";fs::remove_all(dir);fs::create_directories(dir/"assets/stage");fs::create_directories(dir/"assets/hud");fs::create_directories(dir/"textures");
+                std::string extras;
+                for(int i=1;i<5;i++)extras+=std::string(i>1?",":"")+R"("m)"+std::to_string(i)+R"(":{"from":"wall_v","textures":{"Txy_koori6":"assets/stage/big)"+std::to_string(i)+R"(.png"}})";
+                std::ofstream(dir/"manifest.json")<<R"({"format_version":1,"id":"stage-pictures","name":"Stage pictures","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"},)"
+                    <<R"("actor_textures":[{"id":"rock","png":"textures/rock.png","target":"Obj_Magmarock"}],)"
+                    <<R"("stages":[{"id":"keep","template":"Cave01","entrance":{"stage":"sea","room":34,"point":1},"rooms":[)"
+                    <<R"({"room":0,"ground":"assets/stage/room.glb","textures":{"Txy_koori8":"assets/stage/big0.png"},"extra_materials":{)"<<extras<<R"(},)"
+                    <<R"("spawns":[{"point":0,"position":{"x":0,"y":0,"z":0}}]})";
+                // five more rooms naming forty small pictures, 8 per room as "textures" allows
+                for(int r=1;r<=5;r++){
+                    std::string t;for(int i=0;i<8;i++)t+=std::string(i?",":"")+R"("T)"+std::to_string(i)+R"(":"assets/stage/s)"+std::to_string((r-1)*8+i)+R"(.png")";
+                    std::ofstream(dir/"manifest.json",std::ios::app)<<R"(,{"room":)"<<r<<R"(,"ground":"assets/stage/room.glb","textures":{)"<<t<<R"(},"spawns":[{"point":)"<<r<<R"(,"position":{"x":0,"y":0,"z":0}}]})";
+                }
+                std::ofstream(dir/"manifest.json",std::ios::app)<<R"(],"doors":[)";
+                for(int r=1;r<=5;r++)std::ofstream(dir/"manifest.json",std::ios::app)<<(r>1?",":"")<<R"({"position":{"x":)"<<100*r<<R"(,"y":0,"z":0},"angle":0,"rooms":[0,)"<<r<<"]}";
+                std::ofstream(dir/"manifest.json",std::ios::app)<<"]}]}";
+                std::ofstream elf(dir/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02",6);
+                std::ofstream(dir/"assets/stage/room.glb",std::ios::binary)<<"glTF synthetic";
+                for(int i=0;i<5;i++)big_png(dir/("assets/stage/big"+std::to_string(i)+".png"),1024,1024);
+                for(int i=0;i<40;i++)big_png(dir/("assets/stage/s"+std::to_string(i)+".png"),64,8);
+                big_png(dir/"textures/rock.png",64,8);
+                for(int i=0;i<hud_big;i++)big_png(dir/("assets/hud/big"+std::to_string(i)+".png"),1024,1024);
+                for(int i=0;i<hud_small;i++)big_png(dir/("assets/hud/s"+std::to_string(i)+".png"),64,8);
+                return dir;
+            };
+            if(!install(package(1,31).string(),error)){std::cerr<<"stage-pictures: "<<error<<"\n";assert(false);}  // 45 room pictures, 1 actor texture, 32 HUD textures (4 MiB)
+            assert(!install(package(0,33).string(),error)&&error.find("32 HUD textures")!=std::string::npos);
+            assert(!install(package(5,0).string(),error)&&error.find("16 MiB decoded")!=std::string::npos);
+            assert(remove("stage-pictures",error));
+        }
         assert(unconfirmed_native("guest-fixture").size()==1);
         assert(!enable("guest-fixture",true,error));
         assert(confirm_native("guest-fixture",error));

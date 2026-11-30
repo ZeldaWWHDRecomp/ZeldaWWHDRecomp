@@ -1469,7 +1469,11 @@ loads. With code mods off, neither part applies.
 
 Images must be your own artwork, never game assets: PNG, at most 2048 × 2048 and 16 MiB
 each, at most 32 per package and 16 MiB of decoded pixels in total. Invalid images make the
-installation fail.
+installation fail. These HUD limits count the images in `textures/` and `assets/` that are not
+named by the package's other features, which check them with limits of their own: a mod stage's
+room pictures (`"textures"` and `"extra_materials"` of `"stages"`, [mod-stages.md](mod-stages.md)),
+`"actor_textures"` ([SDK v3](mod-sdk-v3.md)) and the Story Notebook's look. So a dungeon's room
+pictures don't use up the HUD's 32 images and 16 MiB.
 
 ## Trust
 

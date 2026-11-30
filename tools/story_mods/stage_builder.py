@@ -30,6 +30,12 @@ archives all come from the player's game files at build time.
   shows the new picture; it is stored as one uncompressed level (RGBA8, sRGB when the kit's texture is), the
   format the port's own model converters write. The game's own kit room is never changed.
 
+  Extra materials ("extra_materials"): new materials of the room's own, each a copy of a kit material ("from": its
+  shader, samplers, render state and material animations) that samples new pictures in place of some of its kit
+  textures. The ground model's materials of that name (or mapped to it with "materials") are drawn with it, so a
+  room has more surfaces than its kit room has texture slots (a lower wall course, a floor border, pillars). Each
+  distinct picture is a texture of its own in the room's archive (named "<kit texture>_x<n>"), made as an override's.
+
   Collision (room.dzb): three group levels, as the game's rooms have them (the game takes a triangle's
   room from its group's grandparent): the room, its ground, and the triangles' groups (one for the
   ground, one for swimmable water with the game's water bit). An exit is a box: the floor triangles
@@ -44,6 +50,7 @@ The recipe (format 1; positions in game units, angles in degrees):
    "rooms": [{"room": 0, "kit": 0, "light": "<name>" | {<light>}, "ground": "/abs/room.glb", "material": "<kit material>",
               "materials": {"<glb material>": "<kit material>"},
               "textures": {"<kit texture>": "/abs/picture.png"},
+              "extra_materials": {"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "/abs/picture.png"}}},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}]}
@@ -51,6 +58,7 @@ The recipe (format 1; positions in game units, angles in degrees):
   "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
 """
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -79,6 +87,9 @@ MAX_TRIANGLES = 20000      # per room, collision and visible model each
 MAX_VERTICES = 65535
 MAX_GLB = 16 * 1024 * 1024
 MAX_TEXTURES = 8           # texture overrides per room
+MAX_EXTRA_MATERIALS = 8    # extra materials per room (kit materials cloned to sample new pictures)
+MAX_EXTRA_PICTURES = 8     # distinct new pictures the extra materials of a room sample
+MAX_EXTRA_TEXTURES = 4     # textures one extra material gives new pictures
 MAX_ROOM_ACTORS = 16 + 24  # a room's gameplay actors and its decorations (mod_stages_manifest.h, mod_stages_decor.h)
 MAX_TEXTURE_SIDE = 1024
 MAX_PNG = 8 * 1024 * 1024
@@ -438,8 +449,10 @@ def build_dzr(kit_dzr, room, recipe_room):
 
 def actor_paths(actors):
     """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads; a Wizzrobe's
-    points) gets the room path of its own: its number goes into the parameter word's low 16 bits, or into the byte
-    `path_byte` names (3: a Wizzrobe's, d_a_wz). Returns the actors (copies where changed) and the paths in order"""
+    points; a moving platform's or blade trap's line) gets the room path of its own: its number goes into the parameter
+    word's low 16 bits, or into the byte `path_byte` names (3: a Wizzrobe's, d_a_wz; 1: a moving platform's, d_a_hmlif;
+    0: a blade trap's, d_a_obj_trap). `path_loop` closes the path (the moving platform goes round). Returns the actors
+    (copies where changed) and the paths in order, each (points, loop)"""
     out, paths = [], []
     for a in actors:
         if a.get('path'):
@@ -449,17 +462,19 @@ def actor_paths(actors):
                 a['params'] = (int(a['params']) & ~(0xFF << shift) & 0xFFFFFFFF) | (len(paths) << shift)
             else:
                 a['params'] = (int(a['params']) & 0xFFFF0000) | len(paths)
-            paths.append(a['path'])
+            paths.append((a['path'], bool(a.get('path_loop'))))
         out.append(a)
     return out, paths
 
 
 def path_chunks(paths):
-    """the room's path table: RPAT entries (point count, no next path, no switch, not a loop, the first point's offset
-    in RPPN's data) and RPPN points (three argument bytes 0xFF, the fourth, x, y, z), as the game's rooms have them"""
+    """the room's path table: RPAT entries (point count, no next path, no switch, its loop flag, the first point's offset
+    in RPPN's data) and RPPN points (three argument bytes 0xFF, the fourth, x, y, z), as the game's rooms have them.
+    `paths` holds point lists, or (points, loop) pairs"""
     rpat, rppn, n = b'', b'', 0
     for path in paths:
-        rpat += struct.pack('>HHBBHI', len(path), 0xFFFF, 0xFF, 0, 0xFFFF, n * 16)
+        path, loop = path if isinstance(path, tuple) else (path, False)
+        rpat += struct.pack('>HHBBHI', len(path), 0xFFFF, 0xFF, 1 if loop else 0, 0xFFFF, n * 16)
         for x, y, z, arg in path:
             rppn += struct.pack('>4B3f', 0xFF, 0xFF, 0xFF, max(0, min(255, int(arg))), x, y, z)
         n += len(path)
@@ -1263,6 +1278,55 @@ def read_overrides(recipe_room):
     return out
 
 
+def read_extra_pictures(recipe_room):
+    """{picture path: PNG bytes} of the room's extra materials (each distinct picture once)"""
+    out = {}
+    for xname, x in sorted(recipe_room.get('extra_materials', {}).items()):
+        for name, path in sorted(x['textures'].items()):
+            if path not in out:
+                with open(path, 'rb') as f:
+                    body = f.read(MAX_PNG + 1)
+                require(len(body) <= MAX_PNG, 'extra material "%s": the picture for texture "%s" is larger than 8 MiB' % (xname, name))
+                out[path] = body
+    return out
+
+
+def extra_materials(src, mats, kit_textures, extras, pictures):
+    """The room's extra materials (recipe "extra_materials"), checked against the kit room: (materials, sources,
+    retexture, new textures). materials: {name: (kit model, template shape)} as kit_materials gives them, for the copies;
+    sources: {copy: kit material}; retexture: {copy: {kit texture: new texture}}; new textures: {new texture: (kit
+    texture, PNG bytes)}. A picture several copies give the same kit texture is one new texture."""
+    out, sources, retexture, new = {}, {}, {}, {}
+    by_picture = {}
+    for xname in sorted(extras):
+        x = extras[xname]
+        require(xname not in mats, 'extra material "%s": the kit room has a material of that name (give the new one a name of its own)' % xname)
+        kit_name = x['from']
+        require(kit_name in mats, 'extra material "%s": the kit room has no material "%s" (it has: %s)' % (xname, kit_name, ', '.join(sorted(mats))))
+        sampled = km.texture_names(src, mats, [kit_name])
+        renames = {}
+        for t, path in sorted(x['textures'].items()):
+            require(t in sampled, 'extra material "%s": the kit material "%s" samples no texture "%s" (it samples: %s)' % (xname, kit_name, t, ', '.join(sampled)))
+            require(t in kit_textures, 'a kit material names a missing texture')
+            key = (t, path)
+            if key not in by_picture:
+                override_picture('%s" of extra material "%s' % (t, xname), src.u32(kit_textures[t] + 4 + 0x14), pictures[path])
+                n = len(by_picture)
+                while '%s_x%d' % (t, n) in kit_textures:
+                    n += 1
+                by_picture[key] = '%s_x%d' % (t, n)
+                new[by_picture[key]] = (t, pictures[path])
+            renames[t] = by_picture[key]
+        kit_model, template = mats[kit_name]
+        clone = copy.copy(template)
+        clone.material = xname
+        out[xname] = (kit_model, clone)
+        sources[xname] = kit_name
+        retexture[xname] = renames
+    require(len({p for _, p in by_picture}) <= MAX_EXTRA_PICTURES, 'the extra materials give more than %d distinct pictures' % MAX_EXTRA_PICTURES)
+    return out, sources, retexture, new
+
+
 def texture_header(w, texture):
     """a copy of a kit texture's FTEX header and names without its pictures (a texture override gives it new ones)"""
     src, out = w.src, w.out
@@ -1298,11 +1362,12 @@ def archive_size(archive):
     return struct.unpack_from('>I', archive, 4)[0]
 
 
-def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None):
+def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None, extra_pictures=None):
     """the room archive: (Yaz0 bytes, visible triangles, facts). The graft's BFRES has only what the room draws:
     its models (one per kit model its materials come from), the kit materials they use, the textures those sample
     (overridden ones with the package's pictures only), the material animations of those materials and the kit's
-    embedded files (room.dzb and room.dzr new); a shader archive per model."""
+    embedded files (room.dzb and room.dzr new); a shader archive per model. extra_pictures: {path: PNG bytes} of
+    the room's extra materials (read_extra_pictures)."""
     bname = 'Room%d.bfres' % kit_room
     require(bname in kit_files, 'the kit room archive has no ' + bname)
     data = kit_files[bname]
@@ -1313,6 +1378,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         require(name in kit_textures, 'the kit room has no texture "%s" (it has: %s)' % (name, ', '.join(sorted(kit_textures))))
         if not recipe_room.get('kit_ground'):  # (the kit ground's are checked as they are applied)
             override_picture(name, src.u32(kit_textures[name] + 4 + 0x14), overrides[name])
+    require(not (recipe_room.get('kit_ground') and recipe_room.get('extra_materials')), 'a kit room used as it is has no extra materials')
     if recipe_room.get('kit_ground'):
         # the kit room as it is: its models, their shader archives, its own collision (rewritten)
         out = base.Bfres(data)
@@ -1332,6 +1398,9 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     require(mats, 'the kit room has no background model')
     default = recipe_room.get('material') or main_material(src)
     require(default in mats, 'the kit room has no material "%s" (it has: %s)' % (default, ', '.join(sorted(mats))))
+    extra, sources, retexture, new_textures = extra_materials(src, mats, kit_textures, recipe_room.get('extra_materials', {}), extra_pictures or {})
+    kit_mats = mats
+    mats = dict(mats, **extra)  # the copies are the room's materials too
     mapping = recipe_room.get('materials', {})
     for glb_name, kit_name in mapping.items():
         require(kit_name in mats, 'the kit room has no material "%s" (it has: %s)' % (kit_name, ', '.join(sorted(mats))))
@@ -1349,20 +1418,30 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     out.b[0x18:0x68] = bytes(0x50)
     w = gp.Writer(data, out)
     used_kit = sorted({sh.material for shapes in by_model.values() for sh in shapes})
-    names = km.texture_names(src, mats, used_kit)
+    # the textures the used materials sample (a copy: its kit material's, the renamed ones its new pictures)
+    names = []
+    for m in used_kit:
+        for t in km.texture_names(src, kit_mats, [sources.get(m, m)]):
+            t = retexture.get(m, {}).get(t, t)
+            if t not in names:
+                names.append(t)
     textures = {}
     for t in names:
+        if t in new_textures:
+            textures[t] = texture_header(w, kit_textures[new_textures[t][0]])
+            out.set_rel(textures[t] + 0xA8, append_string(out, t))  # the new texture's own name
+            continue
         require(t in kit_textures, 'a kit material names a missing texture')
         textures[t] = texture_header(w, kit_textures[t]) if t in overrides else gp.copy_texture(w, kit_textures[t])[0]
     out.set_rel(0x24, append_dictionary(out, [(t, textures[t]) for t in names]))
     out.put('H', 0x52, len(names))
-    override_textures(out, {t: overrides[t] for t in overrides if t in textures})
+    override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}))
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
     for i, (kit_model, shapes) in enumerate(sorted(by_model.items())):
         name = gp.model_name(i)
-        dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures)
+        dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures, sources, retexture)
         models.append((name, dst))
         archive = kit_model + '.sharcfb'
         require(archive in kit_files, 'the kit room has no shader archive ' + archive)
@@ -1370,7 +1449,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         # the kit model's material animations (falling water, foam, a glow), their rows for the used materials only
         for group, _ in ANIMATION_GROUPS:
             if src.rel(group) and kit_model in dict(src.dict(src.rel(group))):
-                animation = gp.copy_animation(w, kit_model, used, name, dst, group)
+                animation = gp.copy_animation(w, kit_model, used, name, dst, group, sources)
                 if animation is not None:
                     animations[group].append((name, animation))
     out.set_rel(0x20, append_dictionary(out, models))
@@ -1386,6 +1465,8 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     members['Room%d.bfres' % room] = bytes(out.b)
     archive = base.yaz0_stored(base.sarc(members))
     return archive, tris, {'textures': names, 'unused_textures': sorted(t for t in overrides if t not in textures),
+                           'extra_materials': sorted(m for m in used_kit if m in sources),
+                           'unused_extra_materials': sorted(m for m in sources if m not in used_kit),
                            'archive_bytes': archive_size(archive)}
 
 
@@ -1450,6 +1531,17 @@ def check_recipe(r):
         require(isinstance(tex, dict) and len(tex) <= MAX_TEXTURES and all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v
                                                                           for k, v in tex.items()),
                 'room %d: textures maps up to %d kit texture names to PNG files' % (x['room'], MAX_TEXTURES))
+        extras = x.get('extra_materials', {})
+        require(isinstance(extras, dict) and len(extras) <= MAX_EXTRA_MATERIALS, 'room %d: up to %d extra materials' % (x['room'], MAX_EXTRA_MATERIALS))
+        require(not (extras and x.get('kit_ground')), 'room %d: a kit room used as it is has no extra materials' % x['room'])
+        for xname, e in extras.items():
+            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures'} and
+                    isinstance(e.get('from'), str) and 0 < len(e['from']) <= 64 and isinstance(e.get('textures'), dict) and
+                    0 < len(e['textures']) <= MAX_EXTRA_TEXTURES and
+                    all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v for k, v in e['textures'].items()),
+                    'room %d: an extra material is {"from": "<kit material>", "textures": {"<kit texture>": "<png>"}} (1 to %d textures)' % (x['room'], MAX_EXTRA_TEXTURES))
+        require(len({v for e in extras.values() for v in e['textures'].values()}) <= MAX_EXTRA_PICTURES,
+                'room %d: the extra materials give up to %d distinct pictures' % (x['room'], MAX_EXTRA_PICTURES))
         actors = x.get('actors', [])
         # 16 actors and 24 decorations and ambient effects (runtime/src/mods/mod_stages_decor.h)
         require(isinstance(actors, list) and len(actors) <= MAX_ROOM_ACTORS, 'room %d: at most %d actors' % (x['room'], MAX_ROOM_ACTORS))
@@ -1463,7 +1555,8 @@ def check_recipe(r):
             require(path is None or (isinstance(path, list) and 2 <= len(path) <= 255 and
                                      all(isinstance(q, list) and len(q) == 4 and all(isinstance(v, (int, float)) for v in q) for q in path)),
                     'room %d: invalid actor path' % x['room'])
-            require(a.get('path_byte') in (None, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
+            require(a.get('path_byte') in (None, 0, 1, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
+            require(a.get('path_loop') in (None, True, False) and (not a.get('path_loop') or path), 'room %d: invalid actor path loop' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
         for s in spawns:
@@ -1574,7 +1667,7 @@ def build(game, recipe_path, out_dir):
                          [('kit/%s/%d' % k, v) for k, v in sorted(kits.items())]):
         for n in sorted(files):
             digest.update(label.encode() + b'/' + n.encode() + b'\0' + hashlib.sha256(files[n]).digest())
-    overrides = {}
+    overrides, extra_pictures = {}, {}
     for r in recipe['rooms']:
         if not r.get('kit_ground'):
             with open(r['ground'], 'rb') as f:
@@ -1582,6 +1675,9 @@ def build(game, recipe_path, out_dir):
         overrides[r['room']] = read_overrides(r)
         for n in sorted(overrides[r['room']]):
             digest.update(b'texture/' + n.encode() + b'\0' + hashlib.sha256(overrides[r['room']][n]).digest())
+        extra_pictures[r['room']] = read_extra_pictures(r)
+        for n in sorted(extra_pictures[r['room']]):
+            digest.update(b'extra/' + n.encode() + b'\0' + hashlib.sha256(extra_pictures[r['room']][n]).digest())
     key = digest.hexdigest()
     meta_path = os.path.join(out_dir, 'stage.json')
     cached = cached_meta(out_dir, meta_path, key)
@@ -1639,12 +1735,13 @@ def build(game, recipe_path, out_dir):
             require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
         snapped = snap_spawns(r, floor_triangles(dzb))
         dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
-        archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']])
+        archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']], extra_pictures[r['room']])
         outputs['%s_Room%d.szs' % (name, r['room'])] = archive
         rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
                            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
                            'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
-                           'textures': facts['textures'], 'unused_textures': facts['unused_textures']})
+                           'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
+                           'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])})
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:

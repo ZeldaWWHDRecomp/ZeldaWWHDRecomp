@@ -386,6 +386,70 @@ int main() {
         }
     }
 
+    // extra materials: new materials of the room, copies of a kit material sampling package PNGs
+    {
+        std::string text = kValid;
+        text.replace(text.find("\"materials\": {\"wall\": \"wall_v\"}"), 0,
+                     "\"extra_materials\": {\"wall_lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "
+                     "\"pillar\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\", \"Txq_toudo.\": \"stage-tex/brass.png\"}}}, ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why));
+        const auto& xs = m[0].rooms[0].extra_materials;
+        assert(xs.size() == 2 && xs.at("wall_lower").from == "wall_v" && xs.at("wall_lower").textures.at("Txy_koori6") == "stage-tex/lower.png" &&
+               xs.at("pillar").textures.size() == 2 && m[0].rooms[1].extra_materials.empty());
+        const Value tr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; });
+        const Value& rx = tr.get("rooms").array[0].get("extra_materials");
+        assert(rx.get("pillar").get("from").string() == "wall_v" && rx.get("pillar").get("textures").get("Txq_toudo.").string() == "/pkg/stage-tex/brass.png");
+        assert(tr.get("rooms").array[1].get("extra_materials").type == Value::Null);
+        // the shape: a name of letters, digits, _ . -; "from" and 1..4 textures; pictures of the package; nothing else
+        const std::vector<std::pair<std::string, std::string>> bad = {
+            {"\"wall_lower\"", "\"wall lower\""},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"textures\": {}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"shader\": 1, \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"../lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.jpg\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.png\", \"a\": \"x/a.png\", \"b\": \"x/b.png\", \"c\": \"x/c.png\", \"d\": \"x/d.png\"}}, "}};
+        for (const auto& [from, to] : bad) {
+            std::string t = text;
+            t.replace(t.find(from), from.size(), to);
+            assert(!parse(parse_json(t), m, why) && why.find("extra") != std::string::npos);
+        }
+        // up to 8 extra materials and 8 different pictures a room (each texture here a picture of its own)
+        auto many = [&](unsigned materials, unsigned each) {
+            std::string x = "\"extra_materials\": {";
+            for (unsigned k = 0; k < materials; ++k) {
+                x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {";
+                for (unsigned j = 0; j < each; ++j) x += std::string(j ? ", " : "") + "\"T" + std::to_string(j) + "\": \"p/" + std::to_string(k) + "_" + std::to_string(j) + ".png\"";
+                x += "}}";
+            }
+            std::string t = kValid;
+            t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+            return parse(parse_json(t), m, why);
+        };
+        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        // check: a missing picture and a size the builder refuses are errors at the extra material's field
+        auto png = [](uint32_t w, uint32_t h) {
+            std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+            for (uint32_t v : {w, h})
+                for (int k = 3; k >= 0; --k) b.push_back(uint8_t(v >> (8 * k)));
+            b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
+            return b;
+        };
+        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""}}) {
+            const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "stage-tex/lower.png" ? lower : p == "stage-tex/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
+            unsigned found = 0;
+            for (const auto& pr : probs)
+                found += pr.field.rfind("rooms/0/extra_materials/", 0) == 0 && pr.field.find("/textures/Txy_koori6") != std::string::npos && pr.severity == "error" &&
+                         pr.message.find(expect) != std::string::npos;
+            assert(found == (expect.empty() ? 0u : 1u));  // a picture two extra materials share is checked (and counted) once
+        }
+        // a kit room used as it is has none
+        std::string t = text;
+        t.replace(t.find("\"ground\": \"assets/room.glb\""), std::strlen("\"ground\": \"assets/room.glb\""), "\"ground\": \"kit\"");
+        assert(!parse(parse_json(t), m, why) && why.find("extra materials") != std::string::npos);
+    }
+
     // phase 3: the dungeon map's title and the rooms' floors
     {
         std::string text = kValid;
@@ -561,6 +625,119 @@ int main() {
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
     }
 
+
+    // moving platforms and traps (mod_stages_moving.h): Hmlif, Hbrf1, Hami1, Htoge1, Trap, Mtoge, Hmos
+    {
+        const char* mv = R"({"stages": [{
+          "id": "mv", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "rooms": [
+            {"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [
+               {"id": "plate", "actor": "floor_switch", "sets": "lift", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "crystal", "actor": "crystal_switch", "sets": "turn", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "zone", "actor": "area_switch", "sets": "wall", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "ride", "actor": "moving_platform", "path": [{"x": 1000, "y": 0, "z": 0}, {"x": 1000, "y": 500, "z": 800}], "speed": 3, "loop": true,
+                "position": {"x": 100, "y": 0, "z": 200}, "angle": 90},
+               {"id": "glide", "actor": "moving_platform", "path": [{"x": 0, "y": 0, "z": 900}], "smooth": true, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "lift", "actor": "elevator", "switch": "lift", "position": {"x": 0, "y": 0, "z": 0}, "angle": 90},
+               {"id": "sink", "actor": "elevator", "switch": "lift", "starts": "up", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "floor", "actor": "rotating_platform", "switch": "turn", "position": {"x": 0, "y": 0, "z": 0}, "angle": 45},
+               {"id": "flap", "actor": "rotating_platform", "switch": "turn", "axis": "horizontal", "position": {"x": 0, "y": 0, "z": 0}, "angle": 90},
+               {"id": "spikes", "actor": "floor_spikes", "switch": "lift", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "quiet", "actor": "floor_spikes", "switch": 9, "sound": false, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "blade", "actor": "blade_trap", "to": {"x": 1200, "y": 50, "z": -300}, "speed": "fast", "position": {"x": -1200, "y": 0, "z": -300}},
+               {"id": "wall", "actor": "spike_wall", "switch": "wall", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "eye", "actor": "beamos", "range_m": 9, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "eye2", "actor": "beamos", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "nine", "actor": "floor_switch", "sets": 9, "position": {"x": 0, "y": 0, "z": 0}}]}
+          ]
+        }]})";
+        std::vector<Stage> m;
+        std::string w;
+        if (!parse(parse_json(mv), m, w)) fprintf(stderr, "moving: %s\n", w.c_str());
+        assert(parse(parse_json(mv), m, w));
+        const Stage& k = m[0];
+        const unsigned lift = k.switches.at("lift"), turn = k.switches.at("turn"), wall = k.switches.at("wall");
+        assert(k.rooms[0].actors[5].moving.sw.value == lift);
+        const Value r = recipe(k, "Zmv00000", {{"mv", "Zmv00000"}}, [](const std::string& p) { return p; });
+        const auto& acts = r.get("rooms").array[0].get("actors").array;
+        auto word = [&](size_t i) { return uint32_t(acts[i].get("params").number); };
+        auto name = [&](size_t i) { return acts[i].get("name").string(); };
+        // Hmlif: speed index 5 (3 m/s), no path switch; its path: its position, then the points; a loop; path byte 1
+        assert(name(3) == "Hmlif" && word(3) == (5u << 16 | 0xFFu) && acts[3].get("path_byte").number == 1 && acts[3].get("path_loop").boolean);
+        const auto& path = acts[3].get("path").array;
+        assert(path.size() == 3 && path[0].array[0].number == 100 && path[0].array[2].number == 200 && path[2].array[1].number == 500);
+        assert(acts[3].get("angle").number == 90);
+        // smooth (bit 31), the default speed 2 m/s (index 3), back and forth (no loop flag)
+        assert(word(4) == (1u << 31 | 3u << 16 | 0xFFu) && acts[4].get("path_loop").type == Value::Null && acts[4].get("path").array.size() == 2);
+        // Hbrf1: no event (0xFF at p >> 16), type 1 (rises on the switch) / 0 (sinks), its switch
+        assert(name(5) == "Hbrf1" && word(5) == (0xFFu << 16 | 1u << 8 | lift) && word(6) == (0xFFu << 16 | lift));
+        // Hami1: the vertical axis (1 at p >> 8), heading 0; the horizontal one standing (angle x -90 degrees), its heading kept
+        assert(name(7) == "Hami1" && word(7) == (1u << 8 | turn) && acts[7].get("angle").number == 0);
+        assert(word(8) == turn && uint32_t(acts[8].get("angle_x").number) == 0xC000 && acts[8].get("angle").number == 90);
+        // Htoge1: sound (1 at p >> 8) and its switch; a silent one on a numbered switch
+        assert(name(9) == "Htoge1" && word(9) == (1u << 8 | lift) && word(10) == 9u);
+        // Trap: speed type 1 at p >> 8, path byte 0; its line at its own height
+        assert(name(11) == "Trap" && word(11) == (1u << 8) && acts[11].get("path_byte").number == 0);
+        assert(acts[11].get("path").array[1].array[0].number == 1200 && acts[11].get("path").array[1].array[1].number == 0);
+        // Mtoge: its switch
+        assert(name(12) == "SMtoge" && word(12) == wall);
+        // Hmos type 0: range (9 - 5) m steps, default 7 m; no drop
+        assert(name(13) == "Hmos1" && word(13) == 4u && word(14) == 2u && uint32_t(acts[13].get("angle_z").number) == 0x1FFF);
+        // Check: all switches set and read; no spike wall warning (the switch after "wall" is unused)
+        std::vector<uint8_t> none;
+        int errors = 0;
+        for (const auto& pr : check(parse_json(mv), [&](const std::string&) { return none; }))
+            if (pr.field.find("ground") == std::string::npos && (pr.severity == "error" || pr.message.find("spike_wall") != std::string::npos))
+                errors++, fprintf(stderr, "unexpected: %s %s\n", pr.field.c_str(), pr.message.c_str());
+        assert(!errors);
+        // refusals
+        auto refuse = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string text = mv;
+            const size_t at = text.find(from);
+            assert(at != std::string::npos);
+            text.replace(at, from.size(), to);
+            std::vector<Stage> o;
+            std::string why2;
+            const bool ok = parse(parse_json(text), o, why2);
+            if (ok || why2.find(part) == std::string::npos) fprintf(stderr, "expected \"%s\", got %s \"%s\"\n", part.c_str(), ok ? "success" : "failure", why2.c_str());
+            return !ok && why2.find(part) != std::string::npos;
+        };
+        int bad = 0;
+        bad += !refuse("\"actor\": \"elevator\", \"switch\": \"lift\", \"position\"", "\"actor\": \"elevator\", \"position\"", "needs \"switch\"");
+        bad += !refuse("\"actor\": \"floor_spikes\", \"switch\": \"lift\"", "\"actor\": \"floor_spikes\"", "wind tag");
+        bad += !refuse("\"speed\": 3", "\"speed\": 5", "0.5 to 4.5");
+        bad += !refuse("\"path\": [{\"x\": 0, \"y\": 0, \"z\": 900}], ", "", "needs \"path\"");
+        bad += !refuse("\"speed\": \"fast\"", "\"speed\": \"slow\"", "normal, fast, fastest");
+        bad += !refuse("\"to\": {\"x\": 1200, \"y\": 50, \"z\": -300}, ", "", "needs \"to\"");
+        bad += !refuse("\"range_m\": 9", "\"range_m\": 40", "5 to 30");
+        bad += !refuse("\"starts\": \"up\"", "\"starts\": \"top\"", "down, up");
+        bad += !refuse("\"axis\": \"horizontal\"", "\"axis\": \"diagonal\"", "vertical, horizontal");
+        bad += !refuse("\"actor\": \"spike_wall\", \"switch\": \"wall\"", "\"actor\": \"spike_wall\", \"switch\": \"wall\", \"sets\": \"x\"", "not a field of a spike_wall");
+        bad += !refuse("\"actor\": \"beamos\", \"range_m\": 9", "\"actor\": \"beamos\", \"switch\": 3", "not a field of a beamos");
+        bad += !refuse("\"actor\": \"crystal_switch\", \"sets\": \"turn\"", "\"actor\": \"crystal_switch\", \"sets\": \"turn\", \"switch\": 4", "moving platforms and traps");
+        bad += !refuse("\"loop\": true", "\"loop\": 1", "true or false");
+        bad += !refuse("\"actor\": \"floor_spikes\", \"switch\": 9", "\"actor\": \"floor_spikes\", \"switch\": 70", "0..63");
+        assert(!bad);
+        // Check: a spike wall whose next switch is in use; a driven kind whose switch nothing sets
+        {
+            std::string text = mv;
+            text.replace(text.find("\"sets\": 9"), 9, "\"sets\": \"wall2\"");
+            text.replace(text.find("\"switch\": 9"), 11, "\"switch\": \"wall2\"");
+            text.replace(text.find("\"rooms\": ["), 10, "\"switches\": {\"wall\": 20, \"wall2\": 21}, \"rooms\": [");
+            bool warned = false;
+            for (const auto& pr : check(parse_json(text), [&](const std::string&) { return none; }))
+                warned |= pr.message.find("spike_wall wall") != std::string::npos && pr.message.find("stays down") == std::string::npos &&
+                          pr.message.find("keeps it down") != std::string::npos;
+            assert(warned);
+            std::string orphan = mv;
+            orphan.replace(orphan.find("\"switch\": \"turn\", \"axis\""), 16, "\"switch\": \"tunr\"");
+            bool missing = false;
+            for (const auto& pr : check(parse_json(orphan), [&](const std::string&) { return none; }))
+                missing |= pr.severity == "error" && pr.message.find("rotating_platform flap waits for switch \"tunr\"") != std::string::npos;
+            assert(missing);
+        }
+    }
 
     // the puzzle kit: named switches, crystal and floor switches, torches, AND, area switches, fire, lava flames,
     // switch chests and the new doors (mod_stages_puzzle.h)
@@ -1069,6 +1246,19 @@ int main() {
                 if (pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos) (pr.field == "rooms/0" ? hub : others)++;
             if (hub != (side == 1024u) || others) fprintf(stderr, "memory warnings: hub %u others %u (side %u)\n", hub, others, side);
             assert(hub == (side == 1024u) && !others);
+        }
+        // the extra materials' pictures count as overrides do: two 1024 x 1024 pictures per room are over the budget;
+        // the same picture shared by both extra materials of each room is stored (and counted) once and fits
+        for (bool shared : {false, true}) {
+            std::string t = stage(10);
+            const std::string from = "\"textures\": {\"Txy_koori8\": \"a.png\", \"Txy_koori6\": \"b.png\"}";
+            const std::string to = std::string("\"extra_materials\": {\"lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"a.png\"}}, ") +
+                                   "\"border\": {\"from\": \"floor_v\", \"textures\": {\"Txy_koori8\": \"" + (shared ? "a" : "b") + ".png\"}}}";
+            for (size_t at; (at = t.find(from)) != std::string::npos;) t.replace(at, from.size(), to);
+            unsigned hub = 0;
+            for (const auto& pr : check(parse_json(t), [&](const std::string& p) { return p == "g.glb" ? std::vector<uint8_t>{} : png(1024, 1024); }))
+                hub += pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos && pr.field == "rooms/0";
+            assert(hub == (shared ? 0u : 1u));
         }
     }
     printf("mod_stages_test: ok\n");

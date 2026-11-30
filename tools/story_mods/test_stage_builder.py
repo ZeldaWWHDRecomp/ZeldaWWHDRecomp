@@ -513,6 +513,29 @@ class Recipe(unittest.TestCase):
         r = recipe(1)
         r['rooms'][0]['textures'] = {'Txy_koori8': '/a.png', 'Txq_toudo.': '/b.png'}
         sb.check_recipe(r)
+        # extra materials: a new name, a kit material to copy and 1..4 of its textures with pictures; up to 8 per room,
+        # up to 8 distinct pictures; not on a kit room used as it is
+        good = {'wall_lower': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}},
+                'pillar': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}}}
+        r = recipe(1)
+        r['rooms'][0]['extra_materials'] = good
+        sb.check_recipe(r)
+        for extras in ({'bad name': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}}},
+                       {'x': {'from': '', 'textures': {'Txy_koori6': '/w.png'}}},
+                       {'x': {'from': 'lambert5_v', 'textures': {}}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'shader': 'other'}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'T%d' % k: '/w.png' for k in range(sb.MAX_EXTRA_TEXTURES + 1)}}},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}} for k in range(sb.MAX_EXTRA_MATERIALS + 1)},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w%d.png' % k}} for k in range(sb.MAX_EXTRA_PICTURES)} |
+                       {'y': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w9.png'}}},
+                       ['wall_lower']):
+            r = recipe(1)
+            r['rooms'][0]['extra_materials'] = extras
+            bad.append(r)
+        r = recipe(2)
+        r['rooms'][1]['kit_ground'] = True
+        r['rooms'][1]['extra_materials'] = good
+        bad.append(r)
         for r in bad:
             with self.assertRaises(sb.BuildError):
                 sb.check_recipe(r)
@@ -609,6 +632,39 @@ class PuzzleKit(unittest.TestCase):
         r['doors'][0]['rooms'] = [0, 1]
         with self.assertRaises(sb.BuildError):
             sb.check_recipe(r)  # a room the stage doesn't have
+
+
+class Moving(unittest.TestCase):
+    """the moving platforms and traps (mod_stages_moving.h): a moving platform's path number in byte 1 (d_a_hmlif) and its
+    loop flag, a blade trap's in byte 0 (d_a_obj_trap), the rest of each word kept"""
+
+    def test_path_bytes_and_loop(self):
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x8005FFFF, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[0, 0, 0, 0], [1000, 0, 0, 0], [1000, 500, 800, 0]], 'path_byte': 1, 'path_loop': True},
+                                   {'tag': 'ACTR', 'name': 'Trap', 'params': 0x000001FF, 'position': [-1200, 0, -300], 'angle': 0,
+                                    'path': [[-1200, 0, -300, 0], [1200, 0, -300, 0]], 'path_byte': 0},
+                                   {'tag': 'ACTR', 'name': 'Hbrf1', 'params': 0x00FF0103, 'position': [0, 0, 0], 'angle': 90}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        actr = sb.chunk(rc, 'ACTR')[2]
+        # path 0 in the platform's byte 1 (its speed, smooth bit and path switch kept), path 1 in the trap's byte 0 (its
+        # speed type kept), the elevator's word as given
+        self.assertEqual([struct.unpack_from('>I', actr, 0x20 * i + 8)[0] for i in range(3)], [0x800500FF, 0x00000101, 0x00FF0103])
+        rpat = sb.chunk(rc, 'RPAT')
+        self.assertEqual(rpat[1], 2)
+        # the platform's path closes (byte 5 of its entry), the trap's doesn't
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 0), (3, 0xFFFF, 0xFF, 1, 0xFFFF, 0))
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 12), (2, 0xFFFF, 0xFF, 0, 0xFFFF, 3 * 16))
+        for bad_field in ({'path_byte': 2}, {'path_loop': 'yes'}):
+            bad = recipe(1)
+            bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], **bad_field)]
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(bad)
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][2], path_loop=True)]  # a loop without a path
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
 
 
 class Enemies(unittest.TestCase):
@@ -895,6 +951,96 @@ class FromGameFiles(unittest.TestCase):
                 with open(pic, 'wb') as f:
                     f.write(sb.png(size[0], size[1], b''.join(b'\0' + bytes(4 * size[0]) for _ in range(size[1]))))
                 room['textures'] = textures
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                with self.assertRaises(sb.BuildError):
+                    sb.build(game, path, os.path.join(d, 'bad'))
+
+    def test_extra_materials(self):
+        # Ice Ring Isle's cave as the kit: the ground's "wall_lower" and "pillar" are copies of the kit's wall material
+        # (lambert5_v, which samples Txy_koori6) with new pictures, "border" a copy of the floor's with one; pillar and
+        # wall_lower share a picture (one texture); the kit's own wall material is not used, so the kit's Txy_koori6 is
+        # left out; an unused copy is reported; a name the kit has, a texture the material doesn't sample, a wrong size
+        # and too many models are build errors
+        game = os.environ['WWHD_TEST_GAME']
+
+        def picture(path, w, h, seed):
+            with open(path, 'wb') as f:
+                f.write(sb.png(w, h, b''.join(b'\0' + bytes(v for x in range(w) for v in ((x + seed) & 255, y & 255, seed, 255)) for y in range(h))))
+        with tempfile.TemporaryDirectory() as d:
+            lower, border = os.path.join(d, 'lower.png'), os.path.join(d, 'border.png')
+            picture(lower, 128, 64, 7)
+            picture(border, 64, 64, 99)
+            r = recipe(1)
+            r['template'] = 'MiniHyo'
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            pos, tris = box_room(-36, -10)
+            # floor strips: "ice" and "border"; walls: "wall_lower", "pillar", "wall_lower", "upper"
+            write_glb(room['ground'], [('floor', 0, pos[:4], tris[:2]), ('edge', 1, pos[4:8], [(0, 1, 2), (0, 2, 3)]),
+                                       ('w0', 2, pos[8:12], [(0, 1, 2), (0, 2, 3)]), ('w1', 3, pos[12:16], [(0, 1, 2), (0, 2, 3)]),
+                                       ('w2', 2, pos[16:20], [(0, 1, 2), (0, 2, 3)]), ('w3', 4, pos[20:24], [(0, 1, 2), (0, 2, 3)])],
+                      ['ice', 'border', 'wall_lower', 'pillar', 'upper'])
+            room['materials'] = {'ice': 'Y_keyitem_boots_dragon3_lambert108_v', 'border': 'floor_border', 'upper': 'Y_keyitem_boots_dragon3_lambert110_v'}
+            room['extra_materials'] = {'wall_lower': {'from': 'lambert5_v', 'textures': {'Txy_koori6': lower}},
+                                       'pillar': {'from': 'lambert5_v', 'textures': {'Txy_koori6': lower}},
+                                       'floor_border': {'from': 'Y_keyitem_boots_dragon3_lambert108_v', 'textures': {'Txy_koori8': border}},
+                                       'spare': {'from': 'lambert104_v', 'textures': {'R_02arukutoko': border}}}
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path = os.path.join(d, 'recipe.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            out = os.path.join(d, 'out')
+            meta = sb.build(game, path, out)
+            m = meta['rooms'][0]
+            self.assertEqual(m['extra_materials'], ['floor_border', 'pillar', 'wall_lower'])
+            self.assertEqual(m['unused_extra_materials'], ['spare'])
+            src = base.Bfres(archive(os.path.join(out, 'Zabc123_Room0.szs'))['Room0.bfres'])
+            textures = dict(src.dict(src.rel(0x24)))
+            # the kit's floor and brass textures, one new texture per distinct picture; not the kit's wall texture
+            self.assertEqual(sorted(textures), sorted(['Txy_koori8', 'Txq_toudo', 'Txy_koori6_x1', 'Txy_koori8_x0']))
+            self.assertEqual(sorted(textures), sorted(m['textures']))
+            for name, (w, h) in (('Txy_koori6_x1', (128, 64)), ('Txy_koori8_x0', (64, 64))):
+                t = textures[name]
+                self.assertEqual(src.cstr(src.rel(t + 0xA8)), name)
+                self.assertEqual((src.u32(t + 4 + 4), src.u32(t + 4 + 8), src.u32(t + 4 + 0x14)), (w, h, base.FMT_RGBA8_SRGB))
+            # the kit's floor texture keeps its own picture
+            kit = base.Bfres(gp.room_files(game, 'MiniHyo_Room0.szs')['Room0.bfres'])
+            k = dict(kit.dict(kit.rel(0x24)))['Txy_koori8']
+            self.assertEqual(src.u32(textures['Txy_koori8'] + 4 + 0x14), kit.u32(k + 4 + 0x14))
+            # each material samples what it should; the copies keep their kit material's shader and samplers
+            model = dict(src.dict(src.rel(0x20)))['model']
+            mats = dict(src.dict(src.rel(model + 0x18)))
+            self.assertEqual(sorted(mats), sorted(['Y_keyitem_boots_dragon3_lambert108_v', 'Y_keyitem_boots_dragon3_lambert110_v', 'floor_border', 'pillar', 'wall_lower']))
+
+            def refs(mat):
+                return [(src.cstr(src.rel(src.rel(mat + 0x28) + 8 * i)), src.rel(src.rel(mat + 0x28) + 8 * i + 4)) for i in range(src.b[mat + 0x10])]
+            self.assertEqual(refs(mats['wall_lower']), [('Txy_koori6_x1', textures['Txy_koori6_x1'])])
+            self.assertEqual(refs(mats['pillar']), refs(mats['wall_lower']))
+            self.assertEqual(refs(mats['floor_border']), [('Txy_koori8_x0', textures['Txy_koori8_x0'])])
+            self.assertEqual(refs(mats['Y_keyitem_boots_dragon3_lambert108_v']), [('Txy_koori8', textures['Txy_koori8'])])
+            kmats = dict(gp.read_model(kit, sb.kit_materials(kit)['lambert5_v'][0])[2])
+            shader = lambda b, mat: (b.cstr(b.rel(b.rel(mat + 0x24))), b.cstr(b.rel(b.rel(mat + 0x24) + 4)), bytes(b.b[b.rel(mat + 0x20):b.rel(mat + 0x20) + 48]))
+            self.assertEqual(shader(src, mats['wall_lower']), shader(kit, kmats['lambert5_v']))
+            # the archive grows by the two pictures (stored once each), not by a copy per material
+            with open(os.path.join(out, 'stage.json')) as f:
+                self.assertEqual(json.load(f)['rooms'][0]['archive_bytes'], m['archive_bytes'])
+            pictures = sum(src.u32(textures[n] + 0x24) + src.u32(textures[n] + 0x2C) for n in ('Txy_koori6_x1', 'Txy_koori8_x0'))
+            expect = sum(w * h * 4 + len(sb.pack_mips(w, h, sb.mip_chain(w, h, bytes(w * h * 4), True))[0]) for w, h in ((128, 64), (64, 64)))
+            self.assertEqual(pictures, expect)
+            self.assertGreater(m['archive_bytes'], pictures)
+            # a changed extra picture changes the cache key
+            self.assertTrue(sb.build(game, path, out)['cached'])
+            picture(lower, 128, 64, 8)
+            self.assertFalse(sb.build(game, path, out)['cached'])
+            for change in ({'wall_lower': {'from': 'lambert5_v', 'textures': {'Txy_koori6': lower}}, 'lambert104_v': {'from': 'lambert5_v', 'textures': {'Txy_koori6': lower}}},
+                           {'wall_lower': {'from': 'lambert5_v', 'textures': {'Txy_koori8': lower}}},
+                           {'wall_lower': {'from': 'no_such_v', 'textures': {'Txy_koori6': lower}}},
+                           {'wall_lower': {'from': 'R00_1021_tunagi_Y_keyitem_boots_dragon3_sonotahasi1_v', 'textures': {'R_02toudo_down': os.path.join(d, 'odd.png')}}}):
+                picture(os.path.join(d, 'odd.png'), 100, 64, 1)
+                room['extra_materials'] = change
                 with open(path, 'w') as f:
                     json.dump(r, f)
                 with self.assertRaises(sb.BuildError):
