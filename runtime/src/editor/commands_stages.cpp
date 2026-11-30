@@ -567,6 +567,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             v["kind"] = s.kind;
             v["map"] = s.map;
             v["save_group"] = s.save_group;
+            if (!s.lights.empty()) {  // the named lights rooms share ("lights", docs/mod-stages.md "Light")
+                Value& names = v["lights"];
+                names.type = Value::Array;
+                for (const auto& [k, l] : s.lights) names.array.push_back(Value(k));
+            }
             for (const auto& b : built)
                 if (b.mod == pkg->mod && b.id == s.id) v["built"] = true, v["game_name"] = b.name;
             if (v.get("built").type == Value::Null) v["built"] = false;
@@ -578,6 +583,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 rv["ground"] = room.kit_ground ? std::string("kit") : room.ground;
                 rv["kit"] = (room.kit_stage.empty() ? s.template_stage : room.kit_stage) + " room " + std::to_string(room.kit);
                 rv["floor"] = double(room.floor);
+                if (!room.light_name.empty()) rv["light"] = room.light_name;  // one of the stage's named lights
+                else if (!room.light.empty()) rv["light"] = std::string("own");
                 Value& spawns = rv["spawns"];
                 spawns.type = Value::Array;
                 for (const auto& sp : room.spawns) spawns.array.push_back(Value(double(sp.point)));
@@ -703,7 +710,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
     }
     if (command == "set_stage_field") {
         const std::string field = text(p, "field");
-        if (field.empty()) return why = "\"field\": the field's path in the stage, such as map, entrance, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors", r;
+        if (field.empty()) return why = "\"field\": the field's path in the stage, such as map, entrance, light, lights, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors, rooms/2/light", r;
         stage_edit("Set " + field, [&](Value&, Value& s, std::string& w) {
             // walk "a/b/3/c": object keys and list indices; the last part is set (or removed with null)
             std::vector<std::string> parts;

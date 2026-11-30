@@ -30,6 +30,14 @@ what is on `devel` and not released yet (also in the
   `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
   nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
   and traps".
+- **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
+  entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
+  one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light
+  starts from the stage's light, or a room of any stage of the game (`{"stage": "M_NewD2", "room": 4}`, Dragon Roost's
+  dark room), and can set the actors' and the room's ambient and light colours, the fog's colour and its distances
+  in metres (`"fog_near": 0, "fog_far": 40`; the stage's own `light` takes these fields too). The game blends from one
+  room's light to the next as Link goes through a door. A stage without room lights builds as before.
+  (`docs/mod-stages.md`, "Light per room".)
 - **Mod SDK: textures on native actors a code mod spawns** (preview). A code mod can declare its own PNGs in
   `manifest.json` (`"actor_textures"`: id, png, target) and show one on a single live instance with
   `wwhd_actor_texture_bind(actor, id)`, in that actor's create. The first audited target is the magma rock
@@ -250,6 +258,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
+  game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
+  also with Controls › Controller input in the background off: Steam draws these menus over the game without
+  taking the window's focus, and since #566 the game also reads the Deck's gyro directly. The game now reads
+  gamescope's focus and pauses the controllers while Steam's menus have the input (held buttons are let go, rumble
+  and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
+  overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
+  off; desktops are unchanged.
 - **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
   picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
   called some functions natively with more arguments than they take, which reads the right values on macOS, Linux

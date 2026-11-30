@@ -40,12 +40,15 @@ usage: stage_builder.py --game GAME --recipe RECIPE.json --out DIR      prints t
 The recipe (format 1; positions in game units, angles in degrees):
   {"format": 1, "name": "Zab12cd", "template": "Cave01", "kind": "cave"|"dungeon",
    "entrance": {"stage": "sea", "room": 34, "point": 1},
-   "rooms": [{"room": 0, "kit": 0, "ground": "/abs/room.glb", "material": "<kit material>",
+   "light": {"stage": "sea", "room": 44, <light fields>}, "lights": {"<name>": {"stage"?, "room"?, <light fields>}},
+   "rooms": [{"room": 0, "kit": 0, "light": "<name>" | {<light>}, "ground": "/abs/room.glb", "material": "<kit material>",
               "materials": {"<glb material>": "<kit material>"},
               "textures": {"<kit texture>": "/abs/picture.png"},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}]}
+  light fields (all optional): "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour" ("#rrggbb"), "fog_near",
+  "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
 """
 import argparse
 import hashlib
@@ -65,7 +68,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 10
+VERSION = 11
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -199,12 +202,111 @@ def room_entries(room, neighbours, drawn=()):
 # ---- the stage file (stage.dzs) ----------------------------------------------------------------------------
 
 LIGHT_CHUNKS = ('Colo', 'Pale', 'Virt', 'LGHT')  # the light: colour sets (one per time of day), palettes, sky colours, lights
+# the light's table entries (HD sizes): EnvR a room's colour set per weather (8 Colo indices); Colo a palette per time
+# of day (8 Pale indices, 6 used) and the blend rate; Pale a palette (the GC 0x2C layout and 0x40 bytes of HD floats);
+# Virt the sky colours. The game takes a room's EnvR entry by the room's number and blends from the old palette to the
+# new one when Link enters another room (d_kankyo: the colour-pattern blend).
+ENVR_SIZE, COLO_SIZE, PALE_SIZE, VIRT_SIZE = 8, 0xC, 0x6C, 0x38
+COLO_TIMES = 6  # the time-of-day slots of a colour set
+MAX_LIGHT_ENTRIES = 255  # the tables' indices are bytes
+MAX_LIGHTS = 16          # named palettes of a stage
+MAX_LIGHT_STAGES = 4     # game stages the lights borrow rows from (the stage light's included)
+# palette fields a light sets (Pale offsets, measured in the game with one field per room): the actors' ambient and
+# light colour (0x00, 0x03), the room model's ambient and light colour (0x06, 0x09: the kit materials multiply the
+# texture by it; 0x040804 is Dragon Roost's black dark room), the fog's colour and its start and end (floats, game units)
+PALE_COLOURS = {'actor_ambient': (0x00,), 'actor_light': (0x03,), 'ambient': (0x06,), 'light_colour': (0x09,), 'fog_colour': (0x1E,)}
+PALE_FOG = {'fog_near': 0x24, 'fog_far': 0x28}
+LIGHT_KEYS = {'stage', 'room'} | set(PALE_COLOURS) | set(PALE_FOG)
+COLOUR = re.compile(r'#[0-9a-fA-F]{6}')
+FOG_NEAR = (-500.0, 5000.0)  # metres
+FOG_FAR = (1.0, 10000.0)
 
 
-def build_dzs(template_dzs, recipe, light_dzs=None):
+def light_overrides(spec):
+    """True when a light spec changes palette fields (not only picks a row)"""
+    return any(k in spec for k in list(PALE_COLOURS) + list(PALE_FOG))
+
+
+def room_light(recipe, room):
+    """the room's light spec ({} the stage's light as the stage gives it): its own, a named one, or the stage light's
+    colour fields"""
+    spec = room.get('light')
+    if isinstance(spec, str):
+        spec = recipe['lights'][spec]
+    if spec is None:
+        sl = recipe.get('light') or {}
+        return {k: v for k, v in sl.items() if k not in ('stage', 'room')}
+    return spec
+
+
+def patch_palette(p, spec):
+    p = bytearray(p)
+    for k, offsets in PALE_COLOURS.items():
+        if k in spec:
+            for o in offsets:
+                p[o:o + 3] = bytes.fromhex(spec[k][1:])
+    for k, o in PALE_FOG.items():
+        if k in spec:
+            struct.pack_into('>f', p, o, float(spec[k]) * 100.0)
+    return bytes(p)
+
+
+class LightTables:
+    """the stage's Colo / Pale / Virt entries, the base light's first; rows of other stages and patched rows are
+    appended (an entry already in the table is shared)"""
+
+    def __init__(self, chunks):
+        def entries(tag, size):
+            c = chunk(chunks, tag)
+            if not c:
+                return []
+            require(len(c[2]) >= c[1] * size, 'the stage\'s %s table is shorter than its count' % tag)
+            return [c[2][size * i:size * i + size] for i in range(c[1])]
+        self.colo, self.pale, self.virt = entries('Colo', COLO_SIZE), entries('Pale', PALE_SIZE), entries('Virt', VIRT_SIZE)
+        self.base_counts = (len(self.colo), len(self.pale), len(self.virt))
+
+    @staticmethod
+    def _add(table, entry, what):
+        if entry in table:
+            return table.index(entry)
+        table.append(entry)
+        require(len(table) <= MAX_LIGHT_ENTRIES, 'the stage\'s lights need more than %d %s entries (the game\'s indices are bytes): '
+                'give fewer rooms lights of their own or let rooms share named palettes' % (MAX_LIGHT_ENTRIES, what))
+        return len(table) - 1
+
+    def row(self, envr_entry, source, spec):
+        """an EnvR entry (8 Colo indices of `source`: None the stage's own tables, else (colo, pale, virt) lists of
+        another stage) with `spec`'s palette fields -> the EnvR entry in this stage's tables"""
+        if source is None and not light_overrides(spec):
+            return envr_entry
+        colo, pale, virt = source if source is not None else (self.colo, self.pale, self.virt)
+        out = bytearray()
+        for ci in envr_entry:
+            require(ci < len(colo), 'a light row names a colour set the light stage has not')
+            c = bytearray(colo[ci])
+            for t in range(COLO_TIMES):  # (the last two bytes are unused: 0 in the game's tables)
+                pi = c[t]
+                if pi >= len(pale):
+                    continue  # (an unused time slot)
+                p = bytearray(pale[pi])
+                if source is not None and p[0x21] < len(virt):
+                    p[0x21] = self._add(self.virt, virt[p[0x21]], 'sky colour (Virt)')
+                c[t] = self._add(self.pale, patch_palette(bytes(p), spec), 'palette (Pale)')
+            out.append(self._add(self.colo, bytes(c), 'colour set (Colo)'))
+        return bytes(out)
+
+    def chunks(self):
+        return [('Colo', len(self.colo), b''.join(self.colo)), ('Pale', len(self.pale), b''.join(self.pale)),
+                ('Virt', len(self.virt), b''.join(self.virt))]
+
+
+def build_dzs(template_dzs, recipe, light_dzs=None, light_stages=None):
     """the stage file. With light_dzs (recipe "light": another stage's stage.dzs) the stage's light comes from that stage:
     its colour sets, palettes and sky colours replace the template's, and every room takes the environment entry of the
-    light stage's room (on the sea: the square's), so the stage is lit as that place, through the day as it is"""
+    light stage's room (on the sea: the square's), so the stage is lit as that place, through the day as it is.
+    A room's own light (recipe room "light": a spec or the name of one of recipe "lights") gives the room an environment
+    entry of its own: a row of the base light or of a stage of light_stages ({stage: stage.dzs}), its palettes' colour
+    and fog fields replaced by the spec's. Rooms with the same light share the colour sets and palettes."""
     chunks = read_dz(template_dzs)
     light_env = None
     if light_dzs is not None:
@@ -241,13 +343,42 @@ def build_dzs(template_dzs, recipe, light_dzs=None):
         rows.append((reverb, b2, b3, room_entries(r['room'], neighbours[r['room']], joined[r['room']])))
     mult = b''.join(struct.pack('>ffhBB', 0.0, 0.0, 0, r['room'], 0) for r in rooms)
     envr_old = chunk(chunks, 'EnvR')
+    specs = [room_light(recipe, r) for r in rooms]
+    tables = LightTables(chunks) if any(specs) else None
+    sources = {}
+    named_base = {}
     envr = b''
-    for r in rooms:  # a kit room of another stage is lit by the template's first environment
+    for r, spec in zip(rooms, specs):  # a kit room of another stage is lit by the template's first environment
         kit = r['kit']['room'] if r['kit']['stage'] == recipe['template'] else 0
         e = envr_old[2][8 * kit:8 * kit + 8] if envr_old and kit < envr_old[1] else b''
         if light_env is not None:
             e = light_env
-        envr += e if len(e) == 8 else bytes(8)
+        e = e if len(e) == 8 else bytes(8)
+        if isinstance(r.get('light'), str):  # a named light: one row for all its rooms (the first room's, without stage or room)
+            e = named_base.setdefault(r['light'], e)
+        if spec:
+            source = None
+            if spec.get('stage'):  # a row of another stage of the game
+                st = spec['stage']
+                if st not in sources:
+                    sc = read_dz((light_stages or {})[st])
+                    se = chunk(sc, 'EnvR')
+                    require(se and chunk(sc, 'Colo') and chunk(sc, 'Pale'), 'the light stage %s has no light of its own' % st)
+                    t = LightTables(sc)
+                    sources[st] = (se, (t.colo, t.pale, t.virt))
+                se, source = sources[st]
+                lr = spec.get('room', 0)
+                e = se[2][8 * lr:8 * lr + 8] if lr < se[1] else se[2][:8]
+            elif 'room' in spec:  # a row of the stage's own light
+                base_envr = chunk(chunks, 'EnvR') if light_dzs is None else le
+                lr = spec['room']
+                require(base_envr and lr < base_envr[1], 'a light names room %d, which the stage\'s light has no row for' % lr)
+                e = base_envr[2][8 * lr:8 * lr + 8]
+            e = tables.row(e, source, spec)
+        envr += e
+    if tables is not None:
+        new = {c[0]: c + (0,) for c in tables.chunks() if c[1]}
+        chunks = [new.pop(c[0], c) if c[0] in ('Colo', 'Pale', 'Virt') else c for c in chunks] + list(new.values())
     e = recipe['entrance']
     scls = scls_entry(e['stage'], e['point'], e['room'])
     doors = b''
@@ -1273,14 +1404,39 @@ def _place(v, stage_name):
             and isinstance(v['room'], int) and 0 <= v['room'] <= 63 and isinstance(v['point'], int) and 0 <= v['point'] <= 255)
 
 
+LIGHT_NAME = re.compile(r'[a-z0-9_.\-]{1,32}')
+LIGHT_RULE = ('a light has "stage" (a stage of the game) and "room" (0..63), colours "#rrggbb" (actor_ambient, actor_light, ambient, '
+              'light_colour, fog_colour) and fog_near (%g..%g m) below fog_far (%g..%g m)' % (FOG_NEAR + FOG_FAR))
+
+
+def check_light(v):
+    if not set(v) <= LIGHT_KEYS:
+        return False
+    if 'stage' in v and not (isinstance(v['stage'], str) and STAGE.fullmatch(v['stage'])):
+        return False
+    if 'room' in v and not (isinstance(v['room'], int) and not isinstance(v['room'], bool) and 0 <= v['room'] <= 63):
+        return False
+    if not all(isinstance(v[k], str) and COLOUR.fullmatch(v[k]) for k in PALE_COLOURS if k in v):
+        return False
+    for k, (lo, hi) in (('fog_near', FOG_NEAR), ('fog_far', FOG_FAR)):
+        if k in v and not (isinstance(v[k], (int, float)) and not isinstance(v[k], bool) and math.isfinite(v[k]) and lo <= v[k] <= hi):
+            return False
+    return not ('fog_near' in v and 'fog_far' in v and v['fog_near'] >= v['fog_far'])
+
+
 def check_recipe(r):
     require(isinstance(r, dict) and r.get('format') == FORMAT, 'unsupported recipe format')
     require(isinstance(r.get('name'), str) and NAME.fullmatch(r['name']), 'invalid stage name')
     require(isinstance(r.get('template'), str) and STAGE.fullmatch(r['template']), 'invalid template stage')
     require(r.get('kind') in KINDS, 'kind is cave or dungeon')
     light = r.get('light')
-    require(light is None or (isinstance(light, dict) and isinstance(light.get('stage'), str) and STAGE.fullmatch(light['stage']) and
-                              isinstance(light.get('room', 0), int) and 0 <= light.get('room', 0) <= 63), 'light is a stage of the game and its room')
+    require(light is None or (isinstance(light, dict) and (light_overrides(light) or 'stage' in light) and ('room' not in light or 'stage' in light) and
+                              check_light(light)), 'light is a stage of the game and its room, and/or colour and fog fields')
+    lights = r.get('lights', {})
+    require(isinstance(lights, dict) and len(lights) <= MAX_LIGHTS and all(isinstance(k, str) and LIGHT_NAME.fullmatch(k) for k in lights),
+            'lights maps up to %d names to lights' % MAX_LIGHTS)
+    for k, v in lights.items():
+        require(isinstance(v, dict) and check_light(v), 'light "%s": %s' % (k, LIGHT_RULE))
     require(_place(r.get('entrance'), r['name']) and r['entrance']['stage'] != r['name'], 'the entrance is a stage, room and point of the game')
     rooms = r.get('rooms')
     require(isinstance(rooms, list) and 0 < len(rooms) <= MAX_ROOMS, 'a stage has 1 to %d rooms' % MAX_ROOMS)
@@ -1291,6 +1447,9 @@ def check_recipe(r):
         require(isinstance(kit, dict) and isinstance(kit.get('stage'), str) and STAGE.fullmatch(kit['stage']) and isinstance(kit.get('room'), int) and
                 0 <= kit['room'] <= 63, 'room %d: invalid kit room' % x['room'])
         require(x.get('kit_ground') or (isinstance(x.get('ground'), str) and x['ground']), 'room %d: no ground model' % x['room'])
+        lt = x.get('light')
+        require(not isinstance(lt, str) or lt in lights, 'room %d: light names one of the stage\'s lights (%s)' % (x['room'], ', '.join(sorted(lights)) or 'it has none'))
+        require(lt is None or isinstance(lt, str) or (isinstance(lt, dict) and check_light(lt)), 'room %d: light: %s' % (x['room'], LIGHT_RULE))
         tex = x.get('textures', {})
         require(isinstance(tex, dict) and len(tex) <= MAX_TEXTURES and all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v
                                                                           for k, v in tex.items()),
@@ -1321,6 +1480,8 @@ def check_recipe(r):
         for e in exits:
             require(_point(e.get('min')) and _point(e.get('max')) and all(e['min'][k] < e['max'][k] for k in range(3)), 'room %d: an exit box needs min < max' % x['room'])
             require(_place(e.get('to'), r['name']), 'room %d: an exit leads to a stage, room and point' % x['room'])
+    light_stages = {v.get('stage') for v in [light or {}] + list(lights.values()) + [x.get('light') for x in rooms if isinstance(x.get('light'), dict)]} - {None}
+    require(len(light_stages) <= MAX_LIGHT_STAGES, 'the lights borrow from more than %d stages of the game' % MAX_LIGHT_STAGES)
     for e in (e for x in rooms for e in x.get('exits', [])):
         if e['to']['stage'] == r['name']:
             require(e['to']['room'] < len(rooms) and any(s['point'] == e['to']['point'] for s in rooms[e['to']['room']]['spawns']),
@@ -1406,13 +1567,16 @@ def build(game, recipe_path, out_dir):
             digest.update(f.read())
     digest.update(recipe_bytes)
     stage_files = gp.room_files(game, '%s_Stage.szs' % recipe['template'])
-    light_files = gp.room_files(game, '%s_Stage.szs' % recipe['light']['stage']) if recipe.get('light') else {}
+    light_files = gp.room_files(game, '%s_Stage.szs' % recipe['light']['stage']) if (recipe.get('light') or {}).get('stage') else {}
+    room_light_stages = sorted({room_light(recipe, r).get('stage') for r in recipe['rooms']} - {None, ''})
+    room_light_files = {st: gp.room_files(game, '%s_Stage.szs' % st) for st in room_light_stages}
     kits = {}
     for r in recipe['rooms']:
         k = (r['kit']['stage'], r['kit']['room'])
         if k not in kits:
             kits[k] = gp.room_files(game, '%s_Room%d.szs' % k)
-    for label, files in [('stage', stage_files), ('light', light_files)] + [('kit/%s/%d' % k, v) for k, v in sorted(kits.items())]:
+    for label, files in ([('stage', stage_files), ('light', light_files)] + [('light/' + st, room_light_files[st]) for st in room_light_stages] +
+                         [('kit/%s/%d' % k, v) for k, v in sorted(kits.items())]):
         for n in sorted(files):
             digest.update(label.encode() + b'/' + n.encode() + b'\0' + hashlib.sha256(files[n]).digest())
     overrides = {}
@@ -1445,7 +1609,13 @@ def build(game, recipe_path, out_dir):
         require(len(lb) == 1, 'the light stage archive has no stage model file')
         light_dzs = embedded_files(base.Bfres(light_files[lb[0]])).get('stage.dzs')
         require(light_dzs is not None, 'the light stage has no stage.dzs')
-    dzs = build_dzs(stage_embedded['stage.dzs'], recipe, light_dzs)
+    light_stages = {}
+    for st in room_light_stages:
+        lb = [n for n in room_light_files[st] if n.endswith('.bfres')]
+        require(len(lb) == 1, 'the light stage %s archive has no stage model file' % st)
+        light_stages[st] = embedded_files(base.Bfres(room_light_files[st][lb[0]])).get('stage.dzs')
+        require(light_stages[st] is not None, 'the light stage %s has no stage.dzs' % st)
+    dzs = build_dzs(stage_embedded['stage.dzs'], recipe, light_dzs, light_stages)
     check_room_table(dzs, recipe.get('doors', []), recipe.get('joins', []))
     stage_members = dict(stage_files)
     stage_members[stage_bfres[0]] = replace_embedded(stage_files[stage_bfres[0]], 'stage.dzs', dzs)

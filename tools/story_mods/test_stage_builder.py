@@ -131,6 +131,106 @@ class ChunkFiles(unittest.TestCase):
         t = sb.chunk(chunks, 'RTBL')
         self.assertEqual(sb.read_rtbl(d, t[3], t[1]), [(0x28, 0, 0, [0xC0, 1]), (0x50, 0, 0, [0xC1, 0])])
 
+    def lit_template(self):
+        """a template with a light of its own: 3 rows (EnvR), 2 colour sets, 3 palettes, 2 sky colours (HD sizes)"""
+        def pale(k):
+            p = bytearray(bytes([0x10 * k + 1]) * sb.PALE_SIZE)
+            p[0x21] = k % 2
+            struct.pack_into('>ff', p, 0x24, 100.0 * k, 5000.0)
+            return bytes(p)
+        colo = bytes([0, 0, 0, 1, 1, 0, 0, 0]) + struct.pack('>f', 0.5) + bytes([2] * 6 + [0, 0]) + struct.pack('>f', 0.5)
+        chunks = [c[:3] for c in sb.read_dz(template_dzs()) if c[0] not in ('Pale', 'EnvR')]
+        return sb.write_dz(chunks[:2] + [('EnvR', 3, bytes(8) + bytes([1] * 8) + bytes([0] * 4 + [1] * 4)), ('Colo', 2, colo),
+                                         ('Pale', 3, b''.join(pale(k) for k in range(3))), ('Virt', 2, b'v' * sb.VIRT_SIZE + b'w' * sb.VIRT_SIZE)] + chunks[2:])
+
+    def test_room_light(self):
+        tmpl = self.lit_template()
+        r = recipe(3, doors=True)
+        r['joins'] = [[1, 2]]
+        # without a room light the output is the old one, byte for byte
+        plain = sb.build_dzs(tmpl, r)
+        r['lights'] = {'warm': {'ambient': '#402010', 'light_colour': '#ffc080', 'fog_colour': '#301808', 'fog_near': 2, 'fog_far': 40},
+                       'pick': {'room': 1}}
+        self.assertEqual(sb.build_dzs(tmpl, r), plain)  # (named lights no room uses change nothing)
+        r['rooms'][0]['light'] = 'warm'
+        r['rooms'][1]['light'] = 'warm'
+        r['rooms'][2]['light'] = {'actor_ambient': '#000000', 'fog_far': 8}
+        sb.check_recipe(r)
+        got = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r))}
+        envr = got['EnvR'][1]
+        rows = [envr[8 * k:8 * k + 8] for k in range(3)]
+        colo = [got['Colo'][1][12 * k:12 * k + 12] for k in range(got['Colo'][0])]
+        pale = [got['Pale'][1][sb.PALE_SIZE * k:sb.PALE_SIZE * (k + 1)] for k in range(got['Pale'][0])]
+        # the template's entries stay first, unchanged; the lights' are appended
+        old = {c[0]: (c[1], c[2]) for c in sb.read_dz(tmpl)}
+        self.assertEqual(got['Colo'][1][:24], old['Colo'][1][:24])
+        self.assertEqual(got['Pale'][1][:3 * sb.PALE_SIZE], old['Pale'][1][:3 * sb.PALE_SIZE])
+        self.assertEqual(got['Virt'], old['Virt'])  # (rows of the stage's own light keep its sky colours)
+        # rooms 0 and 1 share the named light (their kit rooms' own rows 0 and 1 differ) ...
+        for k in (0, 1):
+            for ci in rows[k]:
+                self.assertGreaterEqual(ci, 2)
+                for pi in colo[ci][:6]:
+                    p = pale[pi]
+                    self.assertGreaterEqual(pi, 3)
+                    self.assertEqual((p[0x09:0x0C], p[0x06:0x09], p[0x1E:0x21]), (bytes.fromhex('ffc080'), bytes.fromhex('402010'), bytes.fromhex('301808')))
+                    self.assertEqual(struct.unpack_from('>ff', p, 0x24), (200.0, 4000.0))
+        # room 2: only its fields change; everything else is the base palette's
+        for ci in rows[2]:
+            for pi in colo[ci][:6]:
+                p = pale[pi]
+                self.assertEqual(p[0:3], bytes(3))
+                self.assertEqual(struct.unpack_from('>f', p, 0x28)[0], 800.0)
+                self.assertIn(p[3:0x24], [q[3:0x24] for q in pale[:3]])
+        # one named light is one row for all its rooms (the first room's base): rooms 0 and 1 have the same entry
+        self.assertEqual(rows[0], rows[1])
+        # a row of the stage's light by number, without fields: the old entries
+        r['rooms'][2]['light'] = 'pick'
+        got = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r))}
+        self.assertEqual(got['EnvR'][1][16:24], bytes([1] * 8))
+
+    def test_room_light_from_another_stage(self):
+        tmpl = self.lit_template()
+        other = sb.write_dz([('EnvR', 5, bytes(32) + bytes([1] * 8)), ('Colo', 2, bytes(12) + bytes([1] * 6 + [0, 0]) + struct.pack('>f', 0.7)),
+                             ('Pale', 2, bytes(sb.PALE_SIZE) + bytes([0x77] * 0x21) + b'\x01' + bytes(sb.PALE_SIZE - 0x22)),
+                             ('Virt', 2, b'a' * sb.VIRT_SIZE + b'b' * sb.VIRT_SIZE)])
+        r = recipe(2, doors=True)
+        r['rooms'][1]['light'] = {'stage': 'M_NewD2', 'room': 4, 'fog_colour': '#000000'}
+        sb.check_recipe(r)
+        got = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r, None, {'M_NewD2': other}))}
+        self.assertEqual(got['EnvR'][1][:8], bytes(8))  # room 0 keeps its row
+        ci = got['EnvR'][1][8]
+        self.assertTrue(all(c == ci for c in got['EnvR'][1][8:16]) and ci == 2)
+        pi = got['Colo'][1][12 * ci]
+        p = got['Pale'][1][sb.PALE_SIZE * pi:sb.PALE_SIZE * (pi + 1)]
+        self.assertEqual((p[0], p[0x1E:0x21]), (0x77, bytes(3)))
+        # its sky colour entry came along, renumbered
+        self.assertEqual(got['Virt'][0], 3)
+        self.assertEqual(got['Virt'][1][sb.VIRT_SIZE * p[0x21]:sb.VIRT_SIZE * (p[0x21] + 1)], b'b' * sb.VIRT_SIZE)
+        self.assertEqual(struct.unpack_from('>f', got['Colo'][1], 12 * ci + 8)[0], struct.unpack('>f', struct.pack('>f', 0.7))[0])
+
+    def test_room_light_checks(self):
+        ok = recipe(2, doors=True)
+        ok['lights'] = {'cold': {'light_colour': '#4060ff'}}
+        ok['rooms'][0]['light'] = 'cold'
+        sb.check_recipe(ok)
+        for path, value in [(('rooms', 0, 'light'), 'warm'), (('rooms', 0, 'light'), {'fog_far': 0}), (('rooms', 0, 'light'), {'fog_near': 9, 'fog_far': 8}),
+                            (('rooms', 0, 'light'), {'ambient': 'red'}), (('rooms', 0, 'light'), {'hour': 3}), (('rooms', 0, 'light'), {'room': 64}),
+                            (('lights',), {'Cold': {}}), (('lights',), {'n%d' % k: {} for k in range(17)}), (('light',), {'room': 2}),
+                            (('lights',), {k: {'stage': k} for k in ('sea', 'kindan', 'Siren', 'M_NewD2', 'M_Dai')})]:
+            r = json.loads(json.dumps(ok))
+            at = r
+            for k in path[:-1]:
+                at = at[k]
+            at[path[-1]] = value
+            with self.assertRaises(sb.BuildError, msg=repr((path, value))):
+                sb.check_recipe(r)
+        # the tables' indices are bytes
+        t = sb.LightTables([])
+        t.colo = [bytes([k]) for k in range(255)]
+        with self.assertRaises(sb.BuildError):
+            t._add(t.colo, b'new', 'colour set')
+
     def test_light_from_another_stage(self):
         r = recipe(2, doors=True)
         r['light'] = {'stage': 'sea', 'room': 2}
@@ -652,6 +752,43 @@ class Mips(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('WWHD_TEST_GAME'), 'set WWHD_TEST_GAME to a game folder to build from the player\'s files')
 class FromGameFiles(unittest.TestCase):
+    def test_room_light_on_game_tables(self):
+        """Dragon Roost's light tables with three room lights (one borrowed from the Forbidden Woods): every row names
+        entries the tables have, the template's entries stay, and shared lights share entries"""
+        game = os.environ['WWHD_TEST_GAME']
+
+        def dzs(stage):
+            f = gp.room_files(game, '%s_Stage.szs' % stage)
+            return sb.embedded_files(base.Bfres(f[[n for n in f if n.endswith('.bfres')][0]]))['stage.dzs']
+        tmpl, woods = dzs('M_NewD2'), dzs('kindan')
+        r = recipe(4, doors=True)
+        r['template'] = 'M_NewD2'
+        for k, room in enumerate(r['rooms']):
+            room['kit'] = {'stage': 'M_NewD2', 'room': [2, 4, 6, 7][k]}
+        r['lights'] = {'warm': {'ambient': '#603018', 'light_colour': '#ffb060', 'fog_colour': '#803c10', 'fog_near': 5, 'fog_far': 40},
+                       'woods': {'stage': 'kindan', 'room': 2}}
+        r['rooms'][0]['light'] = 'warm'
+        r['rooms'][1]['light'] = 'warm'
+        r['rooms'][2]['light'] = 'woods'
+        sb.check_recipe(r)
+        old = {c[0]: c for c in sb.read_dz(tmpl)}
+        got = {c[0]: c for c in sb.read_dz(sb.build_dzs(tmpl, r, None, {'kindan': woods}))}
+        envr, colo, pale, virt = (got[t][2] for t in ('EnvR', 'Colo', 'Pale', 'Virt'))
+        nc, np_, nv = got['Colo'][1], got['Pale'][1], got['Virt'][1]
+        self.assertEqual(colo[:old['Colo'][1] * 12], old['Colo'][2][:old['Colo'][1] * 12])
+        self.assertEqual(pale[:old['Pale'][1] * sb.PALE_SIZE], old['Pale'][2][:old['Pale'][1] * sb.PALE_SIZE])
+        for k in range(4):
+            for ci in envr[8 * k:8 * k + 8]:
+                self.assertLess(ci, nc)
+                for pi in colo[12 * ci:12 * ci + 6]:
+                    self.assertLess(pi, np_)
+                    self.assertLess(pale[sb.PALE_SIZE * pi + 0x21], nv)
+        self.assertEqual(envr[24:32], old['EnvR'][2][8 * 7:8 * 7 + 8])  # no light: the kit room's row
+        self.assertEqual(envr[0:8], envr[8:16])  # one named light, one row (room 0's base), although the kit rooms' rows differ
+        self.assertNotEqual(old['EnvR'][2][16:24], old['EnvR'][2][32:40])
+        p = pale[sb.PALE_SIZE * colo[12 * envr[0]]:][:sb.PALE_SIZE]
+        self.assertEqual((p[9:12].hex(), p[6:9].hex(), p[0x1E:0x21].hex()), ('ffb060', '603018', '803c10'))
+
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']
         with tempfile.TemporaryDirectory() as d:

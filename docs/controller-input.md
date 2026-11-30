@@ -280,6 +280,22 @@ remote play. It is off by default and saved with your controls. The change takes
 - Android does not have this option: the app is either in front or paused. Handhelds with a
   built-in controller are not affected.
 
+### Steam's menus in Gaming Mode (Steam Deck)
+
+In Steam's Gaming Mode (Steam Deck, or any gamescope session) Steam draws its menus over the game and the
+game window keeps its focus. The game therefore watches gamescope: while the **Steam menu** (Steam / Home
+button), the **Quick Access menu** (`...` button) or Steam's overlay has the input, the controllers pause
+as if the game were in the background (issue #757). Held buttons are let go at once, rumble stops, the
+gyro pauses, and the button that closes Steam's menu (for example B) does not reach the game until it is
+released. With **Controller input in the background** on, the controllers keep playing under Steam's
+menus too.
+
+The log shows it: `[input] Steam overlay: watching gamescope's focus on display :0`, then
+`[input] Steam overlay open: controller input paused` and `[input] Steam overlay closed: controller input
+resumed` (and `[input] Steam overlay: gamescope focus app ..., shown app ...` whenever gamescope's focus
+changes). `WWHD_STEAM_OVERLAY=0` turns the watching off; `WWHD_GAMESCOPE_DISPLAY=:N` names gamescope's
+first X display if it is not `:0`. Outside gamescope nothing changes.
+
 ## Mouse and keyboard
 
 On Windows, Linux and macOS, click a key or alternate-key field in **Controls**,
