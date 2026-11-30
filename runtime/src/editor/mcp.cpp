@@ -375,6 +375,7 @@ const std::vector<PathParam>& path_params() {
         {"replace_model", "file", false},
         {"watch_model", "file", false},
         {"import_ground", "file", false},
+        {"import_texture", "file", false},
         {"add_item", "icon_file", false},
         {"set_item", "icon_file", false},
         {"export_package", "path", true},
@@ -433,7 +434,7 @@ bool needs_allow(const std::string& command, const Value& args) {
     if (!c) return false;
     if (c->destructive) return true;
     if (command == "replace_model" || (command == "watch_model" && args.get("on").boolean)) return true;  // replaces a model's file (now, or when it changes)
-    return (command == "import_model" || command == "import_ground") && args.get("confirm").type == Value::Bool && args.get("confirm").boolean;  // replaces a file
+    return (command == "import_model" || command == "import_ground" || command == "import_texture") && args.get("confirm").type == Value::Bool && args.get("confirm").boolean;  // replaces a file
 }
 std::string describe(const std::string& command, const Value& args) {
     std::string s = command;

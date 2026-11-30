@@ -295,6 +295,40 @@ int main() {
         }
     }
 
+    // texture overrides: a kit texture's picture replaced by a package PNG, in this room's kit copy only
+    {
+        std::string text = kValid;
+        text.replace(text.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, "\"textures\": {\"Txy_koori8\": \"assets/ice.png\", \"Txq_toudo.\": \"assets/brass.png\"}, ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why) && m[0].rooms[0].textures.size() == 2 && m[0].rooms[0].textures.at("Txy_koori8") == "assets/ice.png" &&
+               m[0].rooms[1].textures.empty());
+        const Value tr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; });
+        assert(tr.get("rooms").array[0].get("textures").get("Txy_koori8").string() == "/pkg/assets/ice.png");
+        assert(tr.get("rooms").array[1].get("textures").type == Value::Null);
+        for (const char* bad : {"\"assets/ice.jpg\"", "\"../ice.png\"", "\"/abs/ice.png\"", "7"}) {
+            std::string t = text;
+            t.replace(t.find("\"assets/ice.png\""), std::strlen("\"assets/ice.png\""), bad);
+            assert(!parse(parse_json(t), m, why) && why.find("textures") != std::string::npos);
+        }
+        std::string t = text;
+        t.replace(t.find("\"Txy_koori8\""), std::strlen("\"Txy_koori8\""), "\"Txy koori\"");
+        assert(!parse(parse_json(t), m, why) && why.find("textures") != std::string::npos);
+        // check: a missing picture, and a picture of a size the builder refuses (100 x 64), are errors
+        auto png = [](uint32_t w, uint32_t h) {
+            std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+            for (uint32_t v : {w, h})
+                for (int k = 3; k >= 0; --k) b.push_back(uint8_t(v >> (8 * k)));
+            b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
+            return b;
+        };
+        for (const auto& [ice, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 1024), ""}}) {
+            const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "assets/ice.png" ? ice : p == "assets/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
+            bool found = false;
+            for (const auto& pr : probs) found |= pr.field == "rooms/0/textures/Txy_koori8" && pr.severity == "error" && pr.message.find(expect) != std::string::npos;
+            assert(found == !expect.empty());
+        }
+    }
+
     // phase 3: the dungeon map's title and the rooms' floors
     {
         std::string text = kValid;
