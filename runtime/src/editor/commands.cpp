@@ -159,7 +159,7 @@ const std::vector<CommandInfo> kCommands = {
       {"floor", "integer", "its floor on the map (1, 2, -1, ...)"}, {"materials", "object", ""}, {"material", "string", ""}, {"spawn", "point", "where Link stands in it"},
       {"angle", "number", ""}, {"mod", "string", ""}},
      true},
-    {"set_stage_field", "Sets one field of a stage by its path, e.g. map, entrance, music_like, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors, rooms/0/spawns/0/position, rooms/2/materials; a list index one past the end adds, null removes. The value follows the manifest's format (docs/mod-stages.md).",
+    {"set_stage_field", "Sets one field of a stage by its path, e.g. map, entrance, music_like, light, lights, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors, rooms/0/spawns/0/position, rooms/2/materials, rooms/2/light (a name of the stage's lights or a light of its own); a list index one past the end adds, null removes. The value follows the manifest's format (docs/mod-stages.md).",
      {{"stage", "string", "", true}, {"field", "string", "the path in the stage", true}, {"value", "any", "the new value (null removes)"}, {"mod", "string", ""}},
      true},
     {"remove_stage", "Removes a stage from the mod.", {{"stage", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},

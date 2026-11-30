@@ -82,7 +82,8 @@ A package with stages needs no other package: stages are not story content.
 | `template` | A stage of the game the new stage takes its lighting, sky, camera, door models and room kits from. Its rooms are not part of the new stage. See [Choosing a template](#choosing-a-template). |
 | `kind` | `cave` (the default) or `dungeon`. |
 | `save_group` | Optional: stages with the same `save_group` share their save flags, keys and dungeon items (a dungeon and its boss stage, say). Default: the stage's own id. |
-| `light` | Optional: `{"stage": "sea", "room": 44}` lights the stage as that place of the game is lit: its colours through the day, its sky colours and its lights, following the game's clock (see [Light](#light)). Without it the stage has the template's light. |
+| `light` | Optional: `{"stage": "sea", "room": 44}` lights the stage as that place of the game is lit: its colours through the day, its sky colours and its lights, following the game's clock (see [Light](#light)). It can also set colours and fog distances (`"fog_far": 40`, [Light fields](#light-fields)) for every room without a light of its own. Without it the stage has the template's light. |
+| `lights` | Optional: up to 16 named lights rooms share, `{"reservoir": {"fog_colour": "#003335", "fog_far": 45}}` (see [Light per room](#light-per-room)). |
 | `music_like` | Optional: a stage of the game whose music and ambient sounds the stage plays. The boss rooms' music follows the story and can't be borrowed. Without it the stage is silent apart from battle music. |
 | `entrance` | A place of the game: `stage`, `room` and spawn `point`. A save made in the stage continues here when the package is not installed (see [Saves](#saves)). Usually the spot in front of the way in. |
 | `rooms` | 1 to 16 rooms, numbered 0, 1, 2, ... in order. |
@@ -129,11 +130,75 @@ A stage in the open reached from the sea (a hall under an island, a mountain top
 "sea", "room": 44}`, so it has the same light as the sea round Outset that Link came from.
 
 Each light comes with its stage's fog, which the game sets for that stage's rooms: an indoor light (a house, a
-cave) fogs from a few metres, so a big room (30 m and more) fades into the fog colour at its far side. There is no
-field for the fog's distances yet: try a few `light` stages in the room and keep the one whose fog the room
-fits (the Rime Observatory's 36 m hub kept Windfall's house `Orichh` room 0). A stage without a light of its own
-can't lend one: the build says "the light stage has no light of its own" (the Rime Observatory's tests met
-`kenroom`, `Hyroom`, `Ekaze` and `Edaichi`).
+cave) fogs from a few metres, so a big room (30 m and more) fades into the fog colour at its far side. Set
+`fog_near` and `fog_far` ([Light fields](#light-fields)) to fit the fog to the room, or try a few `light` stages and
+keep the one whose fog the room fits (the Rime Observatory's 36 m hub kept Windfall's house `Orichh` room 0). A
+stage without a light of its own can't lend one: the build says "the light stage has no light of its own" (the Rime
+Observatory's tests met `kenroom`, `Hyroom`, `Ekaze` and `Edaichi`).
+
+#### Light fields
+
+A light (the stage's `light`, a named light of `lights`, or a room's own `light`) is an object of these fields, all
+optional:
+
+| Field | |
+|---|---|
+| `stage`, `room` | The row of a game stage's light it starts from: `{"stage": "M_NewD2", "room": 4}` is Dragon Roost's dark room. `room` alone (in `lights` or a room's light) is a room of the stage's own light (the `light` stage's, or the template's). Neither: the room's light as the stage gives it (for a named light: the light of the first room that names it, so all its rooms have the same palettes). |
+| `actor_ambient` | `"#rrggbb"`: the ambient colour of Link, enemies and the other actors (the side the light doesn't reach). |
+| `actor_light` | `"#rrggbb"`: the colour of the light on Link and the actors (the lit side: his hat's top, his shoulders). |
+| `ambient` | `"#rrggbb"`: the room model's ambient colour (also the doors'). |
+| `light_colour` | `"#rrggbb"`: the room model's light colour: the kit materials multiply the texture and the vertex colours by it. |
+| `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
+| `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
+
+The fields replace those of every palette of the row it starts from (each time of day and weather); the rest of the
+palette stays as the row has it. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
+from 0 to 55 m; its dark room is black with fog from 8 to 30 m; the outside face has 360 m of fog.
+
+How much a room's colours show depends on the kit material: most take the light colour fully, but some glow by
+themselves and hardly change (Cave01's lava-lit wall material `E3mR02roomKB_v` keeps its orange under any light; the
+floor's `lambert2_v` takes it). Try the light on the materials the room uses. The kit room's own light vectors also stay (a lava kit's orange glow
+from below): a room on a lava kit stays lit orange from below even with Dragon Roost's black dark-room light, while
+Link and the actors go dark. The game's palette has more fields than
+these (the room's other models: water, lava and the sea, and the sky colours): they stay the row's.
+
+### Light per room
+
+Nintendo's dungeons light every room: each room of Dragon Roost Cavern, the Forbidden Woods and the Tower of the Gods
+has its own entry in the stage's light table, and the game changes to it when Link goes through a door: the colours
+blend to the next room's as the door opens, so Link walks into the new light. The rooms come in families: the rooms of one wing
+or purpose share the ambient, the fog colour and the light colour, the fog's distance follows the room's size, and a
+few rooms get a palette of their own (a dark room, a room open to the sky, the boss door's room). The Tower of the
+Gods' servant wing, for example, shares a teal fog and a blue light, its Armos rooms are warm and its big key room
+purple-grey.
+
+A mod stage does the same with `lights` and the rooms' `light`:
+
+```json
+"lights": {
+  "hall":      {"ambient": "#3a3046", "light_colour": "#c8d8ff", "fog_colour": "#18202e", "fog_near": 0, "fog_far": 60},
+  "reservoir": {"ambient": "#102a2c", "light_colour": "#5a8cff", "fog_colour": "#003335", "fog_near": 0, "fog_far": 45},
+  "dark":      {"stage": "M_NewD2", "room": 4}
+},
+"rooms": [
+  {"room": 0, "light": "hall", ...},
+  {"room": 1, "light": "hall", ...},
+  {"room": 2, "light": "reservoir", ...},
+  {"room": 3, "light": {"fog_colour": "#000000", "fog_near": 5, "fog_far": 25}, ...}
+]
+```
+
+- A room's `light` is the name of one of the stage's `lights`, or a light of its own (the fields above).
+- Rooms naming the same light share one set of palettes, as a family of Nintendo's rooms does; every room still has
+  its own entry, so the game blends when Link walks from one family into another.
+- A room without `light` keeps the light it has without one (the stage's `light` and its fields, or the template's).
+  A stage without any room light builds exactly as before.
+- The game's tables count in bytes: a stage's lights may use up to 255 colour sets and 255 palettes, the template's
+  own included (Dragon Roost has 25 and 40). A light that starts from a row with a palette per time of day copies
+  them all: share named lights rather than giving every room a slightly different one. The lights may borrow rows
+  from up to 4 stages of the game (the stage's `light` included).
+- Check reports an unknown light name, a colour that isn't `"#rrggbb"`, fog distances out of range or `fog_near`
+  not below `fog_far`.
 
 ### Rooms
 
@@ -149,6 +214,7 @@ can't lend one: the build says "the light stage has no light of its own" (the Ri
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | Up to 16 of the game's actors (see [Actors](#actors)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
+| `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
 
 An exit's box marks floor: the ground's floor triangles whose middle lies in the box take Link to the exit's
 place when he steps on them, the way the game's own caves are left. Walls and ceilings in the box don't
@@ -779,8 +845,10 @@ prepared yet.
   items (`item:<id>`) can't be in a stage's chest yet.
 - A torch is lit by the game's fire (a burning stick, a fire arrow): a stage whose torch puzzle needs a stick has
   to give Link one the game's way (a Bokoblin's), or use a lit torch next to the unlit ones.
-- The stage's rooms are lit by the template (or by the stage `light` names); a sky only comes with a template that has one.
-  The light's fog distances are its stage's (see [Light](#light)).
+- The stage's rooms are lit by the template (or by the stage `light` names), changed by the light fields and the rooms'
+  own lights (see [Light](#light)); a sky only comes with a template that has one. A light's fields change the room's
+  main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
+  the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
   most 16 actors, and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
