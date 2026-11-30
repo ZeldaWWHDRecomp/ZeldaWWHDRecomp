@@ -24,7 +24,7 @@ what is on `devel` and not released yet (also in the
   entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
   one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light
   starts from the stage's light, or a room of any stage of the game (`{"stage": "M_NewD2", "room": 4}`, Dragon Roost's
-  dark room), and can set the actors' and the room's ambient, the light's colour, the fog's colour and its distances
+  dark room), and can set the actors' and the room's ambient and light colours, the fog's colour and its distances
   in metres (`"fog_near": 0, "fog_far": 40`; the stage's own `light` takes these fields too). The game blends from one
   room's light to the next as Link goes through a door. A stage without room lights builds as before.
   (`docs/mod-stages.md`, "Light per room".)

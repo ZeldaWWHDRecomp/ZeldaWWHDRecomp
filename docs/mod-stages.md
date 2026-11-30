@@ -145,8 +145,9 @@ optional:
 |---|---|
 | `stage`, `room` | The row of a game stage's light it starts from: `{"stage": "M_NewD2", "room": 4}` is Dragon Roost's dark room. `room` alone (in `lights` or a room's light) is a room of the stage's own light (the `light` stage's, or the template's). Neither: the room's light as the stage gives it (for a named light: the light of the first room that names it, so all its rooms have the same palettes). |
 | `actor_ambient` | `"#rrggbb"`: the ambient colour of Link, enemies and the other actors (the side the light doesn't reach). |
-| `ambient` | `"#rrggbb"`: the room model's ambient colour, its shadowed side. |
-| `light_colour` | `"#rrggbb"`: the colour of the light on the room model. |
+| `actor_light` | `"#rrggbb"`: the colour of the light on Link and the actors (the lit side: his hat's top, his shoulders). |
+| `ambient` | `"#rrggbb"`: the room model's ambient colour (also the doors'). |
+| `light_colour` | `"#rrggbb"`: the room model's light colour: the kit materials multiply the texture and the vertex colours by it. |
 | `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
 | `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
 
@@ -154,15 +155,18 @@ The fields replace those of every palette of the row it starts from (each time o
 palette stays as the row has it. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
 from 0 to 55 m; its dark room is black with fog from 8 to 30 m; the outside face has 360 m of fog.
 
-The game's palette has more fields than these (the room's second to fourth models: the water, lava and the sea, the
-sky colours): they stay the row's. The colours are the room's light in the game's terms: the kit materials multiply
-the texture and the model's vertex colours by them.
+How much a room's colours show depends on the kit material: most take the light colour fully, but some glow by
+themselves and hardly change (Cave01's lava-lit wall material `E3mR02roomKB_v` keeps its orange under any light; the
+floor's `lambert2_v` takes it). Try the light on the materials the room uses. The kit room's own light vectors also stay (a lava kit's orange glow
+from below): a room on a lava kit stays lit orange from below even with Dragon Roost's black dark-room light, while
+Link and the actors go dark. The game's palette has more fields than
+these (the room's other models: water, lava and the sea, and the sky colours): they stay the row's.
 
 ### Light per room
 
 Nintendo's dungeons light every room: each room of Dragon Roost Cavern, the Forbidden Woods and the Tower of the Gods
-has its own entry in the stage's light table, and the game changes to it when Link goes through a door, blending from
-the old room's colours to the new one's over about half a second. The rooms come in families: the rooms of one wing
+has its own entry in the stage's light table, and the game changes to it when Link goes through a door: the colours
+blend to the next room's as the door opens, so Link walks into the new light. The rooms come in families: the rooms of one wing
 or purpose share the ambient, the fog colour and the light colour, the fog's distance follows the room's size, and a
 few rooms get a palette of their own (a dark room, a room open to the sky, the boss door's room). The Tower of the
 Gods' servant wing, for example, shares a teal fog and a blue light, its Armos rooms are warm and its big key room

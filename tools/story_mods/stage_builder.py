@@ -47,7 +47,7 @@ The recipe (format 1; positions in game units, angles in degrees):
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}]}
-  light fields (all optional): "actor_ambient", "ambient", "light_colour", "fog_colour" ("#rrggbb"), "fog_near",
+  light fields (all optional): "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour" ("#rrggbb"), "fog_near",
   "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
 """
 import argparse
@@ -210,9 +210,10 @@ COLO_TIMES = 6  # the time-of-day slots of a colour set
 MAX_LIGHT_ENTRIES = 255  # the tables' indices are bytes
 MAX_LIGHTS = 16          # named palettes of a stage
 MAX_LIGHT_STAGES = 4     # game stages the lights borrow rows from (the stage light's included)
-# palette fields a light sets (Pale offsets): the actors' ambient, the room model's (BG0) lit colour C0 and ambient K0,
-# the fog's colour and its start and end (floats, game units)
-PALE_COLOURS = {'actor_ambient': (0x00,), 'light_colour': (0x03,), 'ambient': (0x06,), 'fog_colour': (0x1E,)}
+# palette fields a light sets (Pale offsets, measured in the game with one field per room): the actors' ambient and
+# light colour (0x00, 0x03), the room model's ambient and light colour (0x06, 0x09: the kit materials multiply the
+# texture by it; 0x040804 is Dragon Roost's black dark room), the fog's colour and its start and end (floats, game units)
+PALE_COLOURS = {'actor_ambient': (0x00,), 'actor_light': (0x03,), 'ambient': (0x06,), 'light_colour': (0x09,), 'fog_colour': (0x1E,)}
 PALE_FOG = {'fog_near': 0x24, 'fog_far': 0x28}
 LIGHT_KEYS = {'stage', 'room'} | set(PALE_COLOURS) | set(PALE_FOG)
 COLOUR = re.compile(r'#[0-9a-fA-F]{6}')
@@ -1399,8 +1400,8 @@ def _place(v, stage_name):
 
 
 LIGHT_NAME = re.compile(r'[a-z0-9_.\-]{1,32}')
-LIGHT_RULE = ('a light has "stage" (a stage of the game) and "room" (0..63), colours "#rrggbb" (actor_ambient, ambient, light_colour, '
-              'fog_colour) and fog_near (%g..%g m) below fog_far (%g..%g m)' % (FOG_NEAR + FOG_FAR))
+LIGHT_RULE = ('a light has "stage" (a stage of the game) and "room" (0..63), colours "#rrggbb" (actor_ambient, actor_light, ambient, '
+              'light_colour, fog_colour) and fog_near (%g..%g m) below fog_far (%g..%g m)' % (FOG_NEAR + FOG_FAR))
 
 
 def check_light(v):

@@ -173,7 +173,7 @@ class ChunkFiles(unittest.TestCase):
                 for pi in colo[ci][:6]:
                     p = pale[pi]
                     self.assertGreaterEqual(pi, 3)
-                    self.assertEqual((p[0x03:0x06], p[0x06:0x09], p[0x1E:0x21]), (bytes.fromhex('ffc080'), bytes.fromhex('402010'), bytes.fromhex('301808')))
+                    self.assertEqual((p[0x09:0x0C], p[0x06:0x09], p[0x1E:0x21]), (bytes.fromhex('ffc080'), bytes.fromhex('402010'), bytes.fromhex('301808')))
                     self.assertEqual(struct.unpack_from('>ff', p, 0x24), (200.0, 4000.0))
         # room 2: only its fields change; everything else is the base palette's
         for ci in rows[2]:
@@ -734,7 +734,7 @@ class FromGameFiles(unittest.TestCase):
         self.assertEqual(envr[0:8], envr[8:16])  # one named light, one row (room 0's base), although the kit rooms' rows differ
         self.assertNotEqual(old['EnvR'][2][16:24], old['EnvR'][2][32:40])
         p = pale[sb.PALE_SIZE * colo[12 * envr[0]]:][:sb.PALE_SIZE]
-        self.assertEqual((p[3:6].hex(), p[6:9].hex(), p[0x1E:0x21].hex()), ('ffb060', '603018', '803c10'))
+        self.assertEqual((p[9:12].hex(), p[6:9].hex(), p[0x1E:0x21].hex()), ('ffb060', '603018', '803c10'))
 
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']

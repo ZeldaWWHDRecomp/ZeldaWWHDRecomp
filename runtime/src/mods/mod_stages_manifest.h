@@ -80,7 +80,7 @@ struct RoomActor {
 struct Light {
     std::string stage;  // a stage of the game whose light row it takes ("" the stage's own light)
     int room = -1;      // that light's room (-1: the stage light's room, or the room's own row)
-    std::map<std::string, std::string> colours;  // actor_ambient, ambient, light_colour, fog_colour -> "#rrggbb"
+    std::map<std::string, std::string> colours;  // actor_ambient, actor_light, ambient, light_colour, fog_colour -> "#rrggbb"
     std::optional<double> fog_near, fog_far;     // metres
     bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far; }
     bool fields() const { return !colours.empty() || fog_near || fog_far; }
@@ -214,11 +214,11 @@ inline bool game_stage_name(const std::string& s) {
 // a light object (stage_builder.py check_light): false and `why` set when it isn't one
 inline bool parse_light(const Value& v, Light& l, std::string& why) {
     using namespace detail;
-    const std::string rule = "a light has \"stage\" (a stage of the game), \"room\" (0..63), colours \"#rrggbb\" (actor_ambient, ambient, light_colour, "
-                             "fog_colour) and fog_near (-500..5000 m) below fog_far (1..10000 m)";
+    const std::string rule = "a light has \"stage\" (a stage of the game), \"room\" (0..63), colours \"#rrggbb\" (actor_ambient, actor_light, ambient, "
+                             "light_colour, fog_colour) and fog_near (-500..5000 m) below fog_far (1..10000 m)";
     l = Light{};
-    if (!keys(v, {"stage", "room", "actor_ambient", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}))
-        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}) + ")", false;
+    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}))
+        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}) + ")", false;
     if (v.get("stage").type != Value::Null) {
         if (v.get("stage").type != Value::String || !game_stage_name(v.get("stage").text)) return why = rule, false;
         l.stage = v.get("stage").text;
@@ -228,7 +228,7 @@ inline bool parse_light(const Value& v, Light& l, std::string& why) {
         if (!integer(v.get("room"), 0, 63, room)) return why = rule, false;
         l.room = int(room);
     }
-    for (const char* k : {"actor_ambient", "ambient", "light_colour", "fog_colour"}) {
+    for (const char* k : {"actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour"}) {
         const Value& c = v.get(k);
         if (c.type == Value::Null) continue;
         const bool ok = c.type == Value::String && c.text.size() == 7 && c.text[0] == '#' &&
