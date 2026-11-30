@@ -446,6 +446,23 @@ int main(int argc,char** argv){
         assert(std::memcmp(before.data(),mem::ptr(kSave),before.size())==0);
         std::puts("Ym1 seated initializer, guarded native closure, restore latch, isolation and delete passed");return 0;
     }
+    if(argc==2&&std::strcmp(argv[1],"--own-stage")==0){
+        // "stage": "stage:<id>": an actor in the package's own mod stage, resolved to the stage's game name at load;
+        // no resolver, an unbuilt stage or a bad id refuses the load
+        story_notebook::ManifestActor sign;sign.id="notice";sign.actor="sign";sign.stage="stage:keep";sign.room=2;sign.flag="read";
+        std::string why;
+        story_actors::set_stage_names(nullptr);
+        assert(!story_actors::load("test",{sign},why)&&why.find("no built stage keep")!=std::string::npos&&!story_actors::declared());
+        std::string asked;
+        story_actors::set_stage_names([&](const std::string& ref){asked=ref;return ref=="stage:test/keep"?std::string("sea"):std::string();});
+        auto other=sign;other.stage="stage:cave";
+        assert(!story_actors::load("test",{other},why)&&asked=="stage:test/cave"&&!story_actors::declared());
+        assert(story_actors::load("test",{sign},why)&&asked=="stage:test/keep");
+        story_actors::install([](uint32_t){return std::string{};},[](uint32_t a,void(*h)(Cpu*)){hooks[a]=h;});
+        Cpu c{};st8(kArena+0x7000+0x326,2);story_actors::native_room_loaded(&c,2);assert(created==1);  // made in "sea" room 2
+        story_actors::set_stage_names(nullptr);
+        std::puts("own mod stage actors passed");return 0;
+    }
     if(argc==2&&std::strcmp(argv[1],"--editor")==0){
         // the world editor's live changes: new actors are created, start-up-only kinds wait for a restart,
         // a refused list changes nothing, removed actors leave the game and come back on undo

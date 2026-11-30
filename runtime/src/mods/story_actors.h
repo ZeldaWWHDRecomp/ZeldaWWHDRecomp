@@ -65,6 +65,8 @@ void set_scratch_memory(uint32_t guest);
 void set_scene_start(std::function<bool(const std::string&,const std::string&)> start);
 // the "stage" action: into one of the mod's own stages (mod_stages::enter_stage)
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter);
+// "stage": "stage:<id>" in an actor declaration: the package's own mod stage -> its game name ("" when not built)
+void set_stage_names(std::function<std::string(const std::string&)> resolve);
 // the "appearance" action: the port's colour page of Link's look (link_appearance::request_page)
 void set_appearance_open(std::function<bool(const std::string&)> open);
 void install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
