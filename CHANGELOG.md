@@ -20,6 +20,12 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: the dungeon map's floor buttons switch floors.** A stage with `map` and rooms on several floors works as
+  Nintendo's dungeons do on the map screen: a touch on a floor button on the GamePad (the D-pad up or down on the
+  TV's map page with the Pro Controller) shows that floor's rooms, with its chests and boss door when Link has the
+  compass. The map opens on Link's floor and goes back to it when he moves into another room; his mark shows only
+  on his floor, whose button keeps a red dot. The port now draws the floor buttons and the title itself: the game's
+  own showed the template dungeon's floors and name under the stage's. The floors are the rooms' `floor` fields.
 - **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
   (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
   `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
