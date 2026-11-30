@@ -29,6 +29,7 @@ struct Problem {
 // bytes are not a readable GLB.
 struct GlbFacts {
     unsigned visible_primitives = 0, without_uvs = 0;
+    uint64_t visible_vertices = 0;  // the visible parts' vertices (their POSITION accessors' counts)
     std::set<std::string> materials;  // the visible parts' material names ("" a material without a name or none)
 };
 inline bool glb_facts(const std::vector<uint8_t>& b, GlbFacts& out) {
@@ -66,6 +67,12 @@ inline bool glb_facts(const std::vector<uint8_t>& b, GlbFacts& out) {
         for (const auto& p : meshes[i].get("primitives").array) {
             ++out.visible_primitives;
             if (p.get("attributes").get("TEXCOORD_0").type == Value::Null) ++out.without_uvs;
+            const Value& position = p.get("attributes").get("POSITION");
+            const auto& accessors = doc.get("accessors").array;
+            if (position.type == Value::Number && position.number >= 0 && size_t(position.number) < accessors.size()) {
+                const double n = accessors[size_t(position.number)].get("count").number;
+                if (n > 0 && n < 1e7) out.visible_vertices += uint64_t(n);
+            }
             const Value& m = p.get("material");
             out.materials.insert(m.type == Value::Number && m.number >= 0 && size_t(m.number) < material_names.size() ? material_names[size_t(m.number)] : "");
         }
@@ -463,6 +470,64 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
     if (lava > 8) out.push_back({"error", s.id, "rooms", "the game draws at most 8 lava floors in a stage; this one has " + std::to_string(lava)});
 }
 
+// Memory: the game loads the room Link is in and every room of its room table row (the rooms behind its doors and
+// joins) at once, each room archive whole, next to the stage archive. Together they must stay under
+// kRoomArchiveBudget, or a room's load fails (the game halts in d_s_room.cpp, "fileList != (0)"). Check can only
+// estimate a room's archive (stage_builder.py: the texture overrides exactly, as linear RGBA8 with their mip chains;
+// the ground model by its vertices; the kit's textures and shader archives by an allowance); rebuild_stage notes the
+// built sizes. docs/mod-stages.md "Memory".
+inline constexpr uint64_t kRoomArchiveBudget = 96ull << 20;  // stage_builder.py ROOM_ARCHIVE_BUDGET
+inline constexpr uint64_t kKitAllowance = 2ull << 20;        // a grafted room: the kit textures it samples, the shader archives
+inline constexpr uint64_t kKitGroundAllowance = 10ull << 20; // a room drawn with the kit room's own models: a whole game room
+inline constexpr uint64_t kStageAllowance = 6ull << 20;      // the stage archive (the template's)
+inline constexpr uint64_t kBytesPerVertex = 96;              // the ground model: vertex records, indices, shapes
+// the bytes a texture override of w x h takes in the room archive (stage_builder.py override_textures: linear aligned
+// RGBA8, levels above 0 padded to powers of two and a 64-texel pitch, every level 256-byte aligned; 8 KiB alignment)
+inline uint64_t override_bytes(uint32_t w, uint32_t h) {
+    if (!w || !h || w > 4096 || h > 4096) return 0;
+    auto pow2 = [](uint32_t v) { uint32_t p = 1; while (p < v) p <<= 1; return p; };
+    uint64_t total = uint64_t((w + 63) / 64 * 64) * h * 4 + 0x2000, mips = 0;
+    const unsigned levels = [&] { unsigned n = 0; for (uint32_t m = std::max(w, h); m; m >>= 1) ++n; return n; }();
+    for (unsigned k = 1; k < levels; ++k) {
+        const uint32_t lw = pow2(std::max(1u, w >> k)), lh = pow2(std::max(1u, h >> k));
+        mips = (mips + 255) / 256 * 256 + uint64_t((lw + 63) / 64 * 64) * lh * 4;
+    }
+    return total + mips + 0x2000;
+}
+// the rooms the game holds while Link is in `room`: it, the rooms behind its doors and the rooms joined to it
+inline std::vector<unsigned> loaded_rooms(const Stage& s, unsigned room) {
+    std::set<unsigned> out{room};
+    for (const auto& d : s.doors) {
+        if (d.a == room) out.insert(d.b);
+        if (d.b == room) out.insert(d.a);
+    }
+    for (const auto& [a, b] : s.joins) {
+        if (a == room) out.insert(b);
+        if (b == room) out.insert(a);
+    }
+    return {out.begin(), out.end()};
+}
+inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& estimate, std::vector<Problem>& out) {
+    for (size_t i = 0; i < s.rooms.size(); ++i) {
+        const auto rooms = loaded_rooms(s, s.rooms[i].room);
+        uint64_t total = kStageAllowance;
+        std::string list;
+        for (unsigned r : rooms) {
+            const auto it = estimate.find(r);
+            total += it == estimate.end() ? 0 : it->second;
+            list += (list.empty() ? "" : ", ") + std::to_string(r);
+        }
+        if (total <= kRoomArchiveBudget) continue;
+        char mib[32];
+        std::snprintf(mib, sizeof mib, "%.0f", double(total) / 1048576.0);
+        out.push_back({"warning", s.id, "rooms/" + std::to_string(i),
+                       "room " + std::to_string(s.rooms[i].room) + ": the game loads rooms " + list + " together when Link is in it; their archives take about " + mib +
+                           " MiB (estimated), more than the " + std::to_string(kRoomArchiveBudget >> 20) +
+                           " MiB the game has room for: the room may fail to load (the game halts). Give it fewer doors and joins to other rooms, or its "
+                           "rooms fewer or smaller texture overrides (a 1024 x 1024 override takes 5.6 MiB, a 512 x 512 one 1.4 MiB); rebuild_stage notes the built sizes"});
+    }
+}
+
 // Every problem of the package's stages. `ground`: a room's ground file's bytes (empty: missing).
 inline std::vector<Problem> check(const Value& manifest, const std::function<std::vector<uint8_t>(const std::string& path)>& ground,
                                   const std::string& only = {}) {
@@ -478,8 +543,11 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
         if (!only.empty() && s.id != only) continue;
         key_order_problems(s, out);
         switch_problems(stages, s, out);
+        std::map<unsigned, uint64_t> estimate;  // each room's archive, estimated (memory_problems)
         for (size_t i = 0; i < s.rooms.size(); ++i) {
             const Room& r = s.rooms[i];
+            uint64_t& archive = estimate[r.room];
+            archive = r.kit_ground ? kKitGroundAllowance : kKitAllowance;
             for (const auto& [tex, png] : r.textures) {  // the pictures that replace kit textures (stage_builder.py override_textures)
                 const auto pic = ground(png);
                 const std::string field = "rooms/" + std::to_string(i) + "/textures/" + tex;
@@ -499,6 +567,8 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 else if (w < 64 || w > 1024 || w % 64 || h < 8 || h > 1024 || h % 8)
                     out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) +
                                                          ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
+                else
+                    archive += override_bytes(w, h);
             }
             if (r.kit_ground) continue;
             const auto bytes = ground(r.ground);
@@ -512,6 +582,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 continue;
             }
             ground_problems(s, r, unsigned(i), facts, out);
+            archive += facts.visible_vertices * kBytesPerVertex;
             GlbCollision collision;
             if (glb_collision(bytes, collision)) {
                 const auto walls = one_sided_walls(collision);
@@ -535,6 +606,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 }
             }
         }
+        memory_problems(s, estimate, out);
     }
     return out;
 }

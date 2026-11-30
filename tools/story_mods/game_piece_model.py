@@ -598,11 +598,13 @@ def write_model(w, model_at, name, shapes, taken, materials, textures, center):
     return dst_model, triangles, used_materials
 
 
-def copy_animation(w, mname, used_materials, name, dst_model):
+def copy_animation(w, mname, used_materials, name, dst_model, group=0x34):
     """The room's texture animation of BG model `mname`, its rows for `used_materials` only, as the animation `name`
-    of the output model (an island's water: its ripples and flow). None when none of them moves."""
+    of the output model (an island's water: its ripples and flow). None when none of them moves. `group`: the BFRES
+    animation group, 0x34 the texture SRT animations (model.btk), 0x30 the colour animations (model.brk); both are
+    FSHU material animations."""
     src, out = w.src, w.out
-    entries = dict(src.dict(src.rel(0x34))) if src.rel(0x34) else {}
+    entries = dict(src.dict(src.rel(group))) if src.rel(group) else {}
     require(mname in entries, 'the room has no texture animation for ' + mname)
     animation = entries[mname]
     require(src.b[animation:animation + 4] == b'FSHU' and 1 < src.u32(animation + 0x10) <= 1000, 'unsupported room texture animation')

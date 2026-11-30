@@ -561,6 +561,19 @@ class Enemies(unittest.TestCase):
         self.assertEqual((sorted({round(v[0]) for v in vertices}), max(v[1] for v in vertices)), ([-250, 250], 500))
 
 
+class Memory(unittest.TestCase):
+    def test_loaded_rows(self):
+        # the rooms the game holds with each room: its room table row; a note where they pass the budget
+        dzs = template_dzs()
+        rows = sb.loaded_rows(dzs, {0: 40 << 20, 1: 50 << 20})
+        self.assertEqual(rows, [(0, [0, 1], 90 << 20), (1, [1, 0], 90 << 20)])
+        self.assertEqual(sb.memory_notes(rows, 4 << 20), [])
+        notes = sb.memory_notes(rows, 8 << 20)
+        self.assertEqual(len(notes), 2)
+        self.assertIn('room 0: the rooms loaded with it (0, 1) take 98.0 MiB', notes[0])
+        self.assertEqual(sb.loaded_rows(dzs, {1: 1}), [(1, [1, 0], 1)])
+
+
 class Mips(unittest.TestCase):
     def test_mip_chain_layout(self):
         # the mip blocks the texture swap writes, against GX2CalcSurfaceSizeAndAlignment (LatteAddrLib) for linear
@@ -621,6 +634,12 @@ class FromGameFiles(unittest.TestCase):
                     src = base.Bfres(files['Room%d.bfres' % k])
                     if not r['rooms'][k].get('kit_ground'):
                         self.assertEqual([n for n, _ in src.dict(src.rel(0x20))], ['model'])
+                        # the graft has the textures its material samples and the kit's embedded files
+                        kit = base.Bfres(gp.room_files(game, 'Cave01_Room%d.szs' % k)['Room%d.bfres' % k])
+                        sampled = sb.km.texture_names(kit, sb.kit_materials(kit), [sb.main_material(kit)])
+                        self.assertEqual(sorted(n for n, _ in src.dict(src.rel(0x24))), sorted(sampled))
+                        self.assertEqual(sorted(sb.embedded_files(src)), sorted(sb.embedded_files(kit)))
+                        self.assertLess(len(src.b), len(kit.b))
                     emb = sb.embedded_files(src)
                     groups, tris = sb.read_dzb_summary(emb['room.dzb'])
                     self.assertEqual(groups[0][3], k)
@@ -684,8 +703,26 @@ class FromGameFiles(unittest.TestCase):
             for g, e in zip(got[:3], want):
                 self.assertLessEqual(abs(g - e), 1)
             self.assertEqual(got[3], 255)
-            other = textures['Txy_koori6']  # untouched: the kit's own BC1 picture
-            self.assertEqual((src.u32(other + 4 + 4), src.u32(other + 4 + 0x14)), (1024, 0x431))
+            # only what the room draws: the textures its material samples (the kit's others, Txy_koori6 among them, are
+            # left out), the kit's own pictures for the ones not overridden; no kit model, no unused picture
+            kit = base.Bfres(gp.room_files(game, 'MiniHyo_Room0.szs')['Room0.bfres'])
+            sampled = sb.km.texture_names(kit, sb.kit_materials(kit), ['Y_keyitem_boots_dragon3_lambert108_v'])
+            self.assertEqual(sorted(textures), sorted(sampled))
+            self.assertNotIn('Txy_koori6', textures)
+            for n in sampled:
+                if n != 'Txy_koori8':
+                    k = dict(kit.dict(kit.rel(0x24)))[n]
+                    self.assertEqual(bytes(src.b[src.rel(textures[n] + 0xB0):src.rel(textures[n] + 0xB0) + kit.u32(k + 0x24)]),
+                                     bytes(kit.b[kit.rel(k + 0xB0):kit.rel(k + 0xB0) + kit.u32(k + 0x24)]))
+            pictures = sum(src.u32(t + 0x24) + src.u32(t + 0x2C) for t in textures.values())
+            self.assertLess(len(src.b), pictures + (256 << 10))  # the pictures and little else (the box room's model, the dzb, the dzr)
+            with open(os.path.join(out, 'stage.json')) as f:
+                meta = json.load(f)
+            with open(os.path.join(out, 'Zabc123_Room0.szs'), 'rb') as f:
+                self.assertEqual(meta['rooms'][0]['archive_bytes'], sb.archive_size(f.read()))
+            self.assertEqual(meta['rooms'][0]['textures'], sampled)
+            self.assertEqual(meta['rooms'][0]['loaded_rooms'], [0])
+            self.assertEqual(meta['notes'], [])
             # the ground's material samples the replaced texture
             model = dict(src.dict(src.rel(0x20)))['model']
             refs = []

@@ -229,6 +229,15 @@ what is on `devel` and not released yet (also in the
   window while a message is shown and as soon as they are switched on; Instant text also shows the rest of an
   item-get message at once, which the message's own "type the rest" mark had kept typing. Choices and the waits for
   a button stay. `WWHD_INSTANT_TEXT_LOG=1` now logs every message.
+- **Mod stages: a hub with many doors loads.** Each room archive of a mod stage carried the kit room's whole room
+  model (all its textures and models, about 22 MB for even the smallest room), and the game loads a room together
+  with every room behind its doors and joins: a hub with six or more of them ran out of the game's memory for room
+  archives and the game halted (`d_s_room.cpp:637 "fileList != (0)"`). A room archive now holds only what the room
+  draws (its ground model, the kit materials and textures it uses, new pictures with their mip chains, the shader
+  archives), so its size follows the room: the Rime Observatory's rooms went from 22 MB to 7 to 15 MB, and its hub
+  with eight loaded rooms now loads. `check_stage` warns about a room whose loaded rooms are estimated over the
+  limit (about 96 MiB with the stage archive), and the game's log gives each room's built size. See
+  docs/mod-stages.md, "Memory".
 - **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
   With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
   rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows

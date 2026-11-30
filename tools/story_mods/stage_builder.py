@@ -16,12 +16,15 @@ archives all come from the player's game files at build time.
   stage's exit list (SCLS: entry 0 is the game entrance the stage saves as), its doors (TGDR) and one
   environment entry per room (EnvR: the kit room's); the template's lighting and camera chunks are kept.
 
-  Room archive (graft): the kit room's archive kept whole (its textures and its material and texture
-  animations) with its models replaced by the package's ground model, drawn with the kit room's
-  materials and shader archive, and with a new room.dzb (collision) and room.dzr (room data: the kit
-  room's file info, layer banks and light vector; the spawns and the room's exit list).
+  Room archive (graft): a new room model of only what the room draws (the game loads a room and all the
+  rooms of its room table row at once, so a room archive's size counts many times over): the package's
+  ground model, drawn with the kit room's materials and shader archives, the kit textures those materials
+  sample and their material animations, and the kit's embedded files with a new room.dzb (collision) and
+  room.dzr (room data: the kit room's file info, layer banks and light vector; the spawns and the room's exit
+  list). The kit's own models and its other textures are left out. The metadata gives each room's archive
+  size and what it loads with its row; a note names a room whose row is over ROOM_ARCHIVE_BUDGET.
 
-  Texture overrides ("textures"): a kit texture's picture replaced, in the room's own copy of the kit archive
+  Texture overrides ("textures"): a kit texture's picture replaced, in the room's own archive
   only, by a package PNG (8-bit RGB/RGBA, 64..1024 texels wide (a multiple of 64) and 8..1024 high (a multiple
   of 8)). The texture keeps its name, so every kit material that samples it (and its texture animations)
   shows the new picture; it is stored as one uncompressed level (RGBA8, sRGB when the kit's texture is), the
@@ -62,7 +65,7 @@ from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 9
+VERSION = 10
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -75,6 +78,9 @@ MAX_GLB = 16 * 1024 * 1024
 MAX_TEXTURES = 8           # texture overrides per room
 MAX_TEXTURE_SIDE = 1024
 MAX_PNG = 8 * 1024 * 1024
+# the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
+# this a room's load can fail (d_s_room.cpp:637 "fileList != (0)"); docs/mod-stages.md "Memory"
+ROOM_ARCHIVE_BUDGET = 96 << 20
 # the kit colour formats a picture may replace (BC1, BC2, BC3, RGBA8; 0x4xx the sRGB forms) and the sRGB flag
 COLOUR_FORMATS = {0x31: False, 0x431: True, 0x32: False, 0x432: True, 0x33: False, 0x433: True, 0x1A: False, 0x41A: True}
 TEXTURE_NAME = re.compile(r'[A-Za-z0-9_.\-]{1,64}')
@@ -1060,6 +1066,19 @@ def pack_mips(w, h, levels):
     return bytes(blob), offsets
 
 
+def override_picture(name, fmt, body):
+    """(width, height, RGBA8) of the picture replacing kit texture `name` (of GX2 format `fmt`), or a BuildError"""
+    require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
+    try:
+        w, h, rgba = base.decode_png(body)
+    except (BuildError, struct.error, zlib.error, ValueError, IndexError, UnboundLocalError) as exc:
+        raise BuildError('the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name) from exc
+    require(64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0,
+            'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
+            % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
+    return w, h, rgba
+
+
 def override_textures(out, overrides):
     """Replace the pictures of kit textures in `out` (the room's copy of the kit BFRES) with PNGs: the FTEX header
     is rewritten in place for a linear RGBA8 picture with a full box-filtered mip chain, both appended at the end
@@ -1073,14 +1092,7 @@ def override_textures(out, overrides):
         t = textures[name]
         surf = t + 4
         fmt = out.u32(surf + 0x14)
-        require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
-        try:
-            w, h, rgba = base.decode_png(overrides[name])
-        except (BuildError, struct.error, zlib.error, ValueError, IndexError, UnboundLocalError) as exc:
-            raise BuildError('the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name) from exc
-        require(64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0,
-                'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
-                % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
+        w, h, rgba = override_picture(name, fmt, overrides[name])
         srgb = COLOUR_FORMATS[fmt]
         levels = mip_chain(w, h, rgba, srgb)
         mips, offsets = pack_mips(w, h, levels)
@@ -1119,15 +1131,60 @@ def read_overrides(recipe_room):
     return out
 
 
+def texture_header(w, texture):
+    """a copy of a kit texture's FTEX header and names without its pictures (a texture override gives it new ones)"""
+    src, out = w.src, w.out
+    dst = w.block(texture, 0xC0)
+    for offset in (0xA8, 0xAC):
+        target = src.rel(texture + offset)
+        out.set_rel(dst + offset, w.text(target)) if target else out.put('i', dst + offset, 0)
+    for offset in (0xB0, 0xB4, 0xB8, 0xBC):
+        out.put('i', dst + offset, 0)
+    return dst
+
+
+def append_embedded(out, files):
+    """the BFRES embedded files group (index 11): [(name, bytes)] in this order"""
+    entries = []
+    for name, body in files:
+        at = out.append(body, 0x20)
+        entry = out.append(bytes(8), 4)
+        out.set_rel(entry, at)
+        out.put('I', entry + 4, len(body))
+        entries.append((name, entry))
+    out.set_rel(0x20 + 4 * 11, append_dictionary(out, entries))
+    out.put('H', 0x50 + 2 * 11, len(entries))
+
+
+# the material animation groups a room's BG model has, by the name the game looks them up with (daBg_c::createHeap:
+# model.btk, model.brk ...): 0x34 texture SRT, 0x30 colour
+ANIMATION_GROUPS = ((0x30, 0x58), (0x34, 0x5A))
+
+
+def archive_size(archive):
+    """the bytes a room archive takes once the game has read it (its SARC, the size the Yaz0 header gives)"""
+    return struct.unpack_from('>I', archive, 4)[0]
+
+
 def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None):
+    """the room archive: (Yaz0 bytes, visible triangles, facts). The graft's BFRES has only what the room draws:
+    its models (one per kit model its materials come from), the kit materials they use, the textures those sample
+    (overridden ones with the package's pictures only), the material animations of those materials and the kit's
+    embedded files (room.dzb and room.dzr new); a shader archive per model."""
     bname = 'Room%d.bfres' % kit_room
     require(bname in kit_files, 'the kit room archive has no ' + bname)
     data = kit_files[bname]
     src = base.Bfres(data)
+    overrides = overrides or {}
+    kit_textures = dict(src.dict(src.rel(0x24))) if src.rel(0x24) else {}
+    for name in sorted(overrides):
+        require(name in kit_textures, 'the kit room has no texture "%s" (it has: %s)' % (name, ', '.join(sorted(kit_textures))))
+        if not recipe_room.get('kit_ground'):  # (the kit ground's are checked as they are applied)
+            override_picture(name, src.u32(kit_textures[name] + 4 + 0x14), overrides[name])
     if recipe_room.get('kit_ground'):
         # the kit room as it is: its models, their shader archives, its own collision (rewritten)
         out = base.Bfres(data)
-        override_textures(out, overrides or {})
+        override_textures(out, overrides)
         out.set_rel(0x14, append_string(out, 'Room%d' % room))
         out.append(b'', 0x1000)
         out.put('I', 0xC, len(out.b))
@@ -1137,7 +1194,8 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         members = {n: b for n, b in kit_files.items() if n.endswith('.sharcfb')}
         members['Room%d.bfres' % room] = body
         tris = sum(len(sh.tris) for m, _ in src.dict(src.rel(0x20)) for sh in gp.read_model(src, m)[1])
-        return base.yaz0_stored(base.sarc(members)), tris
+        archive = base.yaz0_stored(base.sarc(members))
+        return archive, tris, {'textures': sorted(kit_textures), 'unused_textures': [], 'archive_bytes': archive_size(archive)}
     mats = kit_materials(src)
     require(mats, 'the kit room has no background model')
     default = recipe_room.get('material') or main_material(src)
@@ -1151,31 +1209,52 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
                                    lambda p: mapping.get(p['material']) or (p['material'] if p['material'] in mats else default))
     require(0 < tris <= MAX_TRIANGLES, 'the ground model has more than %d visible triangles' % MAX_TRIANGLES)
     require(len(by_model) <= 4, 'the ground model uses materials of more than four kit models')
-    out = base.Bfres(data)
-    override_textures(out, overrides or {})
+    old = embedded_files(src)
+    for name in ('room.dzb', 'room.dzr'):
+        require(name in old, 'the kit room has no embedded ' + name)
+    # a new BFRES (the kit's header, its groups empty), as kit_model.py writes a kit model's
+    out = base.Bfres(data[:0x70])
+    out.b[0x18:0x68] = bytes(0x50)
     w = gp.Writer(data, out)
-    textures = dict(src.dict(src.rel(0x24)))
+    used_kit = sorted({sh.material for shapes in by_model.values() for sh in shapes})
+    names = km.texture_names(src, mats, used_kit)
+    textures = {}
+    for t in names:
+        require(t in kit_textures, 'a kit material names a missing texture')
+        textures[t] = texture_header(w, kit_textures[t]) if t in overrides else gp.copy_texture(w, kit_textures[t])[0]
+    out.set_rel(0x24, append_dictionary(out, [(t, textures[t]) for t in names]))
+    out.put('H', 0x52, len(names))
+    override_textures(out, {t: overrides[t] for t in overrides if t in textures})
     models = []
+    animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
     for i, (kit_model, shapes) in enumerate(sorted(by_model.items())):
         name = gp.model_name(i)
-        dst, _ = km.write_kit_model(w, src, kit_model, name, shapes, textures)
+        dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures)
         models.append((name, dst))
         archive = kit_model + '.sharcfb'
         require(archive in kit_files, 'the kit room has no shader archive ' + archive)
         members[name + '.sharcfb'] = kit_files[archive]
+        # the kit model's material animations (falling water, foam, a glow), their rows for the used materials only
+        for group, _ in ANIMATION_GROUPS:
+            if src.rel(group) and kit_model in dict(src.dict(src.rel(group))):
+                animation = gp.copy_animation(w, kit_model, used, name, dst, group)
+                if animation is not None:
+                    animations[group].append((name, animation))
     out.set_rel(0x20, append_dictionary(out, models))
     out.put('H', 0x50, len(models))
+    for group, count in ANIMATION_GROUPS:
+        if animations[group]:
+            out.set_rel(group, append_dictionary(out, animations[group]))
+            out.put('H', count, len(animations[group]))
+    append_embedded(out, [(n, {'room.dzb': dzb, 'room.dzr': dzr}.get(n, b)) for n, b in old.items()])
     out.set_rel(0x14, append_string(out, 'Room%d' % room))
     out.append(b'', 0x1000)
     out.put('I', 0xC, len(out.b))
-    body = bytes(out.b)
-    old = embedded_files(src)
-    for name, b in (('room.dzb', dzb), ('room.dzr', dzr)):
-        require(name in old, 'the kit room has no embedded ' + name)
-        body = replace_embedded(body, name, b)
-    members['Room%d.bfres' % room] = body
-    return base.yaz0_stored(base.sarc(members)), tris
+    members['Room%d.bfres' % room] = bytes(out.b)
+    archive = base.yaz0_stored(base.sarc(members))
+    return archive, tris, {'textures': names, 'unused_textures': sorted(t for t in overrides if t not in textures),
+                           'archive_bytes': archive_size(archive)}
 
 
 # ---- the recipe --------------------------------------------------------------------------------------------
@@ -1279,6 +1358,31 @@ def check_room_table(dzs, doors, joins=()):
                 'the room table does not list the rooms of a door (%d, %d)' % (a, b))
 
 
+def loaded_rows(dzs, sizes):
+    """what the game holds while Link is in each room: the room and every room its room table row lists (the game
+    loads them all, d_s_room.cpp) with the stage archive. sizes: {room: archive bytes}. -> [(room, [rooms], bytes)]"""
+    t = chunk(read_dz(dzs), 'RTBL')
+    out = []
+    for k, (_, _, _, entries) in enumerate(read_rtbl(dzs, t[3], t[1])):
+        if k not in sizes:
+            continue
+        rooms = [e & 0x3F for e in entries]
+        out.append((k, rooms, sum(sizes.get(r, 0) for r in rooms)))
+    return out
+
+
+def memory_notes(rows, stage_bytes):
+    """a note for each room whose loaded rooms take more than ROOM_ARCHIVE_BUDGET together with the stage archive"""
+    notes = []
+    for room, rooms, total in rows:
+        if total + stage_bytes > ROOM_ARCHIVE_BUDGET:
+            notes.append('room %d: the rooms loaded with it (%s) take %.1f MiB with the stage archive; more than %d MiB can '
+                         'exhaust the game\'s memory for room archives (the game halts in d_s_room.cpp). Give it fewer '
+                         'neighbours (doors and joins) or its rooms fewer or smaller texture overrides'
+                         % (room, ', '.join(str(r) for r in rooms), (total + stage_bytes) / 1048576.0, ROOM_ARCHIVE_BUDGET >> 20))
+    return notes
+
+
 def build(game, recipe_path, out_dir):
     with open(recipe_path, 'rb') as f:
         recipe_bytes = f.read(256 * 1024 + 1)
@@ -1363,11 +1467,12 @@ def build(game, recipe_path, out_dir):
             require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
         snapped = snap_spawns(r, floor_triangles(dzb))
         dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
-        archive, tris = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']])
+        archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']])
         outputs['%s_Room%d.szs' % (name, r['room'])] = archive
         rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
                            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
-                           'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs})
+                           'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
+                           'textures': facts['textures'], 'unused_textures': facts['unused_textures']})
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:
@@ -1388,7 +1493,12 @@ def build(game, recipe_path, out_dir):
     for fname, body in sorted(outputs.items()):
         publish(out_dir, os.path.join(out_dir, fname), body)
         files[fname] = hashlib.sha256(body).hexdigest()
-    meta = {'ok': True, 'builder_version': VERSION, 'cache_key': key, 'name': name, 'files': files, 'rooms': rooms_meta, 'cached': False}
+    stage_bytes = archive_size(outputs['%s_Stage.szs' % name])
+    rows = loaded_rows(dzs, {m['room']: m['archive_bytes'] for m in rooms_meta})
+    for meta_room, (_, rooms, total) in zip(sorted(rooms_meta, key=lambda m: m['room']), rows):
+        meta_room['loaded_rooms'], meta_room['loaded_bytes'] = rooms, total + stage_bytes
+    meta = {'ok': True, 'builder_version': VERSION, 'cache_key': key, 'name': name, 'files': files, 'rooms': rooms_meta, 'cached': False,
+            'stage_bytes': stage_bytes, 'notes': memory_notes(rows, stage_bytes)}
     # the metadata commits the generation last
     publish(out_dir, meta_path, (json.dumps(meta, sort_keys=True) + '\n').encode())
     return meta
