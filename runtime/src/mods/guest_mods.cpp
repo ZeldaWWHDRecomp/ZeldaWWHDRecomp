@@ -553,7 +553,12 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
         exception_report::raise("World manifest "+mod+": "+why);
     // the mod's room paths: declared now, written to their records once the record memory is there
     {std::vector<story_room_path::Path> paths;
-     if(!story_notebook::parse_room_paths(manifest,paths,why)||!story_room_paths::declare(mod,paths,why))exception_report::raise("World paths "+mod+": "+why);}
+     const bool parsed=story_notebook::parse_room_paths(manifest,paths,why);
+     if(parsed)for(auto& p:paths)if(story_notebook::world_manifest::own_stage_reference(p.stage)){
+         const std::string name=mod_stages::resolve("stage:"+mod+"/"+p.stage.substr(6));  // a path in the package's own mod stage
+         if(name.empty())exception_report::raise("World paths "+mod+": path "+p.id+": the package has no built stage "+p.stage.substr(6));
+         p.stage=name;}
+     if(!parsed||!story_room_paths::declare(mod,paths,why))exception_report::raise("World paths "+mod+": "+why);}
     for(auto& actor:actors)if(!actor.texture.empty()) {
         namespace fs=std::filesystem;
         if(!mods::archive::relative_path(actor.texture))exception_report::raise("World texture "+mod+":"+actor.id+": invalid path");
@@ -654,6 +659,7 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     std::vector<std::string> flags;
     for(const auto& scene:scenes)for(const auto& step:scene.steps)for(const auto& action:step.then)
         if(action.kind==story_notebook::StoryAction::Kind::Flag)flags.push_back(action.id);
+    story_actors::set_stage_names(mod_stages::resolve);  // "stage:<id>" actors: the package's stages are declared above
     if(!story_scenes::declare(mod,scenes,why)||
        !story_actors::load(mod,actors,why,flags))
         exception_report::raise("World content "+mod+": "+why);
