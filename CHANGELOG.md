@@ -229,6 +229,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
+  game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
+  also with Controls › Controller input in the background off: Steam draws these menus over the game without
+  taking the window's focus, and since #566 the game also reads the Deck's gyro directly. The game now reads
+  gamescope's focus and pauses the controllers while Steam's menus have the input (held buttons are let go, rumble
+  and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
+  overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
+  off; desktops are unchanged.
 - **Instant text and No text pauses outside talks** (#753). Both mods (Settings › Mods) only acted while the talk
   window was the active message window, so item-get, chest and other event messages kept typing letter by letter
   and kept their built-in pauses (No text pauses only took effect after a first talk). They now act on every message
