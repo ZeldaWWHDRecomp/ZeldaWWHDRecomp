@@ -1,3 +1,4 @@
+#include <zlib.h>
 #include <cctype>
 #include "mods/setup_run.h"
 #include "mod_test_host.h"
@@ -480,10 +481,16 @@ int main(int argc, char** argv) {
         auto root=unique_temp("wwhd-actor-textures-");
         env("WWHD_NO_HOST_INPUT","1");env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
         initialize();std::string error;
-        auto png=[](uint32_t w,uint32_t h,uint8_t colour_type){
-            std::string b("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR",16);
-            for(uint32_t v:{w,h})for(int s=24;s>=0;s-=8)b+=char(uint8_t(v>>s));
-            b+=char(8);b+=char(colour_type);b+=std::string(3,'\0');b+=std::string(4,'\0');return b;};
+        auto png=[](uint32_t w,uint32_t h,uint8_t colour_type){  // a real PNG (every package PNG is also checked as a HUD image)
+            std::string out("\x89PNG\r\n\x1a\n",8);
+            auto be=[](std::string& b,uint32_t v){for(int s=24;s>=0;s-=8)b+=char(uint8_t(v>>s));};
+            auto chunk=[&](const char* type,const std::string& data){be(out,uint32_t(data.size()));std::string body=std::string(type,4)+data;out+=body;
+                be(out,uint32_t(crc32(0,reinterpret_cast<const Bytef*>(body.data()),uInt(body.size()))));};
+            std::string ihdr;be(ihdr,w);be(ihdr,h);ihdr+=char(8);ihdr+=char(colour_type);ihdr+=std::string(3,'\0');chunk("IHDR",ihdr);
+            const uint32_t channels=colour_type==6?4:3;std::string raw;for(uint32_t y=0;y<h;++y){raw+='\0';raw+=std::string(size_t(w)*channels,char(0x7F));}
+            uLongf size=compressBound(uLong(raw.size()));std::string packed(size,'\0');
+            compress(reinterpret_cast<Bytef*>(packed.data()),&size,reinterpret_cast<const Bytef*>(raw.data()),uLong(raw.size()));packed.resize(size);
+            chunk("IDAT",packed);chunk("IEND","");return out;};
         auto package=[&](const std::string& id,const std::string& kind,const std::string& textures,const std::string& bytes){
             auto dir=root/id;fs::create_directories(dir/"assets");
             std::string m=R"({"format_version":1,"id":")"+id+R"(","name":")"+id+R"(","version":"1.0.0","game_id":"wwhd","kind":")"+kind+'"';
