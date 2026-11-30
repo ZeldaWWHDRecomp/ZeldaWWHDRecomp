@@ -640,7 +640,7 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device)
     if (s.face != FaceStyle::kOriginal) s.spots = s.face == FaceStyle::kGameCube ? std::array<int,4>{0,1,2,3} : hud_spots(m);
     s.colours = s.face != FaceStyle::kOriginal && m.face_colours != Mapping::FaceColours::kOff;
     s.gamecube_colours = s.face == FaceStyle::kXbox && m.face_colours == Mapping::FaceColours::kGameCube;
-    s.text_colours = s.face != FaceStyle::kOriginal && m.prompt_text_colours;
+    s.text_colours = text_colours_apply(s) && m.prompt_text_colours;
     switch (m.shoulder_names) {
     case Mapping::ShoulderNames::kAuto:
         s.shoulders = s.face == FaceStyle::kXbox ? ShoulderStyle::kXbox

@@ -16,12 +16,43 @@ and custom face bindings. Original always keeps the game's icons.
 | Automatic | Uses the resolved face bindings | Uses the resolved face bindings |
 | Custom | Uses each bound host face button | Uses each bound host face button |
 
-**GameCube** shows a large green A, a small red B, grey X and Y, a purple Z, grey L/R and a
-yellow C-stick. Its HUD face buttons follow the controller's classic arrangement. The action,
-item art and word stay together when the layout changes. The item menu keeps its compact OK/Back
-pair inside the Wii U menu area. The game's Plus cue is rendered as a compact Start button glyph.
-The pictures are drawn by the port and do not use Nintendo artwork. **Automatic** selects this
-look when a supported GameCube adapter is the active pad. You can also choose it for any pad.
+**GameCube** shows a large teal A, a small red-orange B, lavender X and Y, a purple Z, grey L/R and
+a yellow C-stick, in the GameCube release's HUD colours. Its HUD face buttons follow the
+controller's classic arrangement, spaced in A disc radii measured from that HUD (`gamecube_cluster`,
+which also moves the R item button `N_R_00` to the Z spot between Y and X, the ZR plate `P_ZR_00` up
+and to the right, and that plate's word `T_CommandZR_00` over the plate's left half). The cluster's
+A has a see-through ring with a brighter outer band and a thin, mostly opaque grey edge
+(`gamecube_ring_row`, `kGameCubeRingScale`), as on the GameCube, also where the cluster shows only A
+and B (file select, menus) or A alone; its group is drawn before the others, which lie over the
+ring. The parry prompt's A (`T_A_01` on `P_ASpecial_00`) is the GameCube's mint star
+(`gamecube_star`), in the cluster over the same ring at the ordinary A's size; the floating prompt
+(`L_CommandA_00`, outside the cluster) has no ring. The X and Y beans and the R plate are closed B-spline outlines fitted to screenshots of the
+GameCube HUD (`kGameCubeBeanX`, `kGameCubeBeanY`, `kGameCubeRPlate`: a few control points each, the
+R plate's corners doubled), flattened into polygons for the signed distance their borders use. The
+game shows the composed atlas through an sRGB encode (its UNORM colours come out brighter), so the
+GameCube cells store their colours linearised (`sheet_colour`) and show as drawn. Their letters are
+the HUD font's own A, B, X, Y, L, R and Z (`button_atlas` reads them with the shoulder captions'
+glyphs), scaled by cap height and without the font's built-in outline band (only its full-coverage
+core, for a hard edge); the stroke letters in `button_glyph_art.h` stand in where the font lacks a
+letter or has no full-coverage core for it, and in the pictures composed without the HUD font (the
+file select's Quit prompt, whose X has an opaque disc for its pale background, and the Story Notebook).
+Message text uses the GameCube's text badges
+(`gamecube_badge`), the compact buttons that release drew inside its messages: discs, two beans
+(8-point B-splines fitted to that release's badge silhouettes, hollow side toward A), squares (L and
+R with their outer top corner rounded), each with a black outline and a bold upright letter (without
+the drop shadow of its dialogue windows, which the HD text lacks), in the tint table of its message
+code (`fopMsgM_buttonW`: `kGameCubeBadgeColour`). They fill column 1 of the GameCube atlas rows (`kGameCubeBadgeColumn`; the
+HUD pictures stay in column 0) and the C-stick and Start rows. Those rows are composed only for the
+GameCube look (`shoulder_atlas` keeps an atlas without them for the others), in 128 px cells below
+the 64 px cells of the rows every look shares (`atlas_row_top`). Every other prompt,
+including the item menu's slots and OK/Back pair, keeps the HUD pictures, as the GameCube's own
+menus showed its HUD buttons. The Z bar tilts only to fit the cluster; outside it
+(`in_command_cluster`) it lies level (`gamecube_flat_z_row`). Action words keep the game's colours
+(white with a blue outline, as on the GameCube). The action, item art and word stay together when
+the layout changes. The item menu keeps its compact OK/Back pair inside the Wii U menu area. The
+game's Plus cue is rendered as the Start badge. The pictures are drawn by the port and do not use
+Nintendo artwork. **Automatic** selects this look when a supported GameCube adapter is the active
+pad. You can also choose it for any pad.
 
 The HUD cluster follows the face bindings: each button, with its item art and action word, is
 drawn where its pad button sits (an Xbox pad's A is the bottom button, which is where the game
@@ -29,7 +60,7 @@ draws B). By position keeps the authored positions (roll right, sword bottom), b
 bottom, B right, X left and Y top, and a custom set such as Xbox X for the sword puts the sword on
 the left.
 
-Face-action words use the mapped button's Xbox or PlayStation prompt colour across all layouts, also with **Face button colours** off; with *GameCube* the Xbox look's words take the GameCube palette too (`PromptStyle::gamecube_colours`, #584). With **Coloured face button text** off, they keep the game's own text colours (white). Original prompts always keep the game's text colours, so the setting changes nothing there. Custom bindings must use four distinct host face buttons; duplicate bindings or non-face inputs fall back to the complete original icon set because they cannot describe a four-button controller picture. A face button taken by **Jump anywhere**, the moon jump or **Slow walk** is not such a case: the game action there moves off the faces and the virtual action holds its button, so the prompts keep the complete look (style, colours, letters and by-label placement) they had before that remap. The moved action's prompt still sits on that face button, which now carries the virtual input; a truthful prompt for it would need a shoulder or d-pad glyph this path cannot draw, so that is deliberate. Only one game action can be put back: two off-face actions (each virtual action on a face button of its own, or one of them rebound to another face button) fall back to the complete original icon set.
+Face-action words use the mapped button's Xbox or PlayStation prompt colour across all layouts, also with **Face button colours** off; with *GameCube* the Xbox look's words take the GameCube palette too (`PromptStyle::gamecube_colours`, #584). With **Coloured face button text** off, they keep the game's own text colours (white). Original and GameCube prompts always keep the game's text colours, so the setting changes nothing there. Custom bindings must use four distinct host face buttons; duplicate bindings or non-face inputs fall back to the complete original icon set because they cannot describe a four-button controller picture. A face button taken by **Jump anywhere**, the moon jump or **Slow walk** is not such a case: the game action there moves off the faces and the virtual action holds its button, so the prompts keep the complete look (style, colours, letters and by-label placement) they had before that remap. The moved action's prompt still sits on that face button, which now carries the virtual input; a truthful prompt for it would need a shoulder or d-pad glyph this path cannot draw, so that is deliberate. Only one game action can be put back: two off-face actions (each virtual action on a face button of its own, or one of them rebound to another face button) fall back to the complete original icon set.
 
 The item menu's OK/Back pair keeps the mapped buttons' relative directions while fitting the original menu area: unused vertical rows are removed, and a pair without the rightmost button shifts one position right. The top/bottom pair retains one-third of its empty middle row to give the labels more clearance. The pair stays compact throughout its exit animation; the separate gameplay guide retains the full diamond spacing.
 
@@ -49,8 +80,8 @@ In the settings overlay's **Controls** tab (and the Controls window on macOS), s
 |---|---|---|
 | **Button prompts** | Automatic, Original, Xbox, PlayStation, GameCube, Keyboard / mouse | Automatic: follows the connected pad, or the keyboard and mouse while they are in use (#731); By label retains its Xbox fallback |
 | **Shoulder names** | Automatic, L / R / ZL / ZR, L1 / R1 / L2 / R2, LB / RB / LT / RT | Automatic: follows the button prompts |
-| **Face button colours** | Off, Xbox, GameCube | Xbox; GameCube: the Xbox letters and layout in the GameCube look's palette (green A, red B, grey X and Y), icons and action text; the PlayStation shapes keep their own colours; Off affects button icons only, leaving mapped action-text colours enabled |
-| **Coloured face button text** | on, off | on; off keeps the game's own text colours (white); no effect with Original prompts |
+| **Face button colours** | Off, Xbox, GameCube | Xbox; GameCube: the Xbox letters and layout in the GameCube controller's palette (green A, red B, grey X and Y), icons and action text; the PlayStation shapes keep their own colours; Off affects button icons only, leaving mapped action-text colours enabled |
+| **Coloured face button text** | on, off | on; off keeps the game's own text colours (white); no effect with Original and GameCube prompts |
 
 A fixed **Shoulder names** choice applies with any face-buttons setting. Automatic shoulder
 names follow the resolved prompt style.
@@ -97,7 +128,9 @@ Four function hooks (`tools/recomp/hooks_glyphs.txt`), plus wrappers around the 
 - `Pane::Draw` (`0x02877100`, the existing aspect hook) draws that cluster with its action words
   (`T_CommandA_00` … `T_CommandY_00`) held back and draws them after its last child, with the same
   DrawInfo, whenever a restyled look is active: the game draws the groups in a fixed order, so a
-  moved group could otherwise cover a neighbour's word.
+  moved group could otherwise cover a neighbour's word. With the GameCube look it also holds back
+  the cluster's other buttons (B, X, Y, the R item button and the ZR plate) and draws them, in the
+  game's order, after it.
 
 **Two threads at once (#326):** in the game's "play on GamePad" mode the item screen is drawn on two
 threads at the same time, so every temporary change above (colours, positions, glyph quads, the HUD
@@ -122,7 +155,7 @@ quad clears them.
 
 **Shoulder captions and shapes:** the characters L, R, 1, 2, B, T are read from the player's
 `CKingMain` font through the game's `Font::GetGlyph`; its BC4 (or plain alpha) sheets are decoded on
-the CPU and composed into a small host-side atlas (128×1024, keyed by font) next to the PlayStation
+the CPU and composed into a small host-side atlas (256×3072, keyed by font) next to the PlayStation
 shapes (`button_glyph_art.h`). If the font isn't available, the original labels and letters are kept.
 The atlas is an RGBA sheet like the game's icon font: its sheet byte `+0x0E` and the quads' bit 0
 stay clear. With them set, the batch (`0x028F7A4C`) takes the text-colour path, which maps the
