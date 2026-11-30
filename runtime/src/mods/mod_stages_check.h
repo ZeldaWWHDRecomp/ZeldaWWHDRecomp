@@ -480,6 +480,17 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                                a.actor + " " + a.id + " waits for the room's enemies, but room " + std::to_string(ri) + " has none"});
         }
     if (lava > 8) out.push_back({"error", s.id, "rooms", "the game draws at most 8 lava floors in a stage; this one has " + std::to_string(lava)});
+    // the ambient effects whose particles are the template stage's own (docs/mod-stages.md "Decorations and ambient
+    // effects"): the heat haze shows only with Dragon Roost's bank
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& a = s.rooms[ri].actors[ai];
+            if (const char* t = decor_needs_template(a.actor, a.variant); t && s.template_stage != t)
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                               a.actor + (a.variant.empty() ? "" : " " + a.variant) + " " + a.id + ": its particles are in " + t +
+                                   "'s particle bank; with the template " + s.template_stage + " it may not show (use the template " + t + ")"});
+        }
+
 }
 
 // Memory: the game loads the room Link is in and every room of its room table row (the rooms behind its doors and

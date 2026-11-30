@@ -259,6 +259,28 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 }
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
+            } else if (mod_stages::decor_kind(what)) {
+                // the game's decorative props and ambient effects (docs/mod-stages.md "Decorations and ambient effects"):
+                // a prop 1.5 m in front of Link, facing him; an ambient effect where he stands. Its variant and fields as given
+                const std::string variant = p.get("variant").string();
+                if (!mod_stages::decor_variant(what, variant))
+                    return w = "a " + what + " needs \"variant\": " + mod_stages::decor_variant_names(what), false;
+                Value a;
+                a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
+                a["actor"] = what;
+                a["variant"] = variant;
+                const bool here = what == "ambient";
+                const double ahead = here ? 0 : 150;
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
+                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                for (const char* k : {"scale", "radius_m", "height_m", "count"})
+                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                list(*rv, "actors").array.push_back(a);
+                r["added"] = a;
+                if (mod_stages::decor_weather(variant)) r["note"] = "the area is a cylinder from Link's feet up: radius_m and height_m (default 10 m each)";
             } else if (mod_stages::moving_kind(what)) {
                 // the moving platforms and traps (docs/mod-stages.md "Moving platforms and traps"): where Link stands (a
                 // platform, elevator, rotating floor, spikes or spike wall under or at him), a blade trap or a Beamos 3 m in
@@ -308,14 +330,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
                 if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
-                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing"})
+                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
                 if (what == "and_switch") r["note"] = "an AND runs only while its room is loaded: keep it in the room where its result is needed";
             } else
                 return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
-                           "light, and_switch, area_switch, fire, lava_flame, moving_platform, elevator, rotating_platform, floor_spikes, "
+                           "light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
                            "blade_trap, spike_wall or beamos", false;
             return true;
         });

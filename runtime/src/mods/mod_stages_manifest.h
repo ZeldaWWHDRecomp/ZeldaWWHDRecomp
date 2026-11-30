@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <set>
@@ -21,6 +22,7 @@
 #include "mod_json.h"
 #include "mod_stages_actors.h"
 #include "mod_stages_moving.h"
+#include "mod_stages_decor.h"
 #include "story_world_manifest.h"
 
 namespace mod_stages {
@@ -73,6 +75,7 @@ struct RoomActor {
     unsigned defeat_switch = 0;  // an enemy with "then": the stage switch its defeat sets (given by parse)
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     MovingFields moving;         // a moving platform's or trap's fields (mod_stages_moving.h)
+    DecorFields decor;           // a decoration's or ambient effect's fields (mod_stages_decor.h)
     bool operator==(const RoomActor&) const = default;
 };
 struct Room {
@@ -415,14 +418,16 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.exits.push_back(e);
             }
             const Value& actors = rv.get("actors");
-            if (actors.type != Value::Null && (actors.type != Value::Array || actors.array.size() > kMaxRoomActors))
-                return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors), false;
+            if (actors.type != Value::Null && (actors.type != Value::Array || actors.array.size() > kMaxRoomActors + kMaxRoomDecorations))
+                return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors) + " actors and " + std::to_string(kMaxRoomDecorations) +
+                             " decorations and ambient effects", false;
+            unsigned n_game = 0, n_decor = 0, n_ambient = 0, n_weather = 0;
             for (const auto& av : actors.array) {
                 RoomActor a;
                 const auto actor_keys = {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"};
+                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "count", "brightness"};
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -454,6 +459,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (moving_kind(a.actor)) {  // the moving platforms and traps (mod_stages_moving.h)
                     if (std::string w; !parse_moving(a.actor, av, a.moving, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                    if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
                     r.actors.push_back(a);
                     continue;
                 }
@@ -461,8 +467,50 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     if (av.get(k).type != Value::Null)
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")", false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                for (const char* k : {"radius_m", "height_m", "count"})
+                    if (av.get(k).type != Value::Null && a.actor != "ambient") return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of an ambient effect", false;
                 NativeActor n;
                 std::string reason;
+                if (decor_kind(a.actor)) {
+                    // the game's decorative props and ambient effects (mod_stages_decor.h)
+                    if (a.variant.empty()) return why = rat + "actor " + a.id + ": a " + a.actor + " needs \"variant\" (" + decor_variant_names(a.actor) + ")", false;
+                    const DecorVariant* d = decor_variant(a.actor, a.variant);
+                    if (!d) return why = rat + "actor " + a.id + ": " + a.actor + ": unknown variant \"" + a.variant + "\" (" + decor_variant_names(a.actor) + ")", false;
+                    const bool weather = a.actor == "ambient" && decor_weather(a.variant);
+                    if ((av.get("radius_m").type != Value::Null || av.get("height_m").type != Value::Null) && !weather)
+                        return why = rat + "actor " + a.id + ": \"radius_m\" and \"height_m\" are a snow or dust area's", false;
+                    if (av.get("count").type != Value::Null && a.variant != "fireflies") return why = rat + "actor " + a.id + ": \"count\" is for fireflies", false;
+                    if (av.get("radius_m").type != Value::Null && !number(av.get("radius_m"), kWeatherRadiusMin, kWeatherRadiusMax, a.decor.radius))
+                        return why = rat + "actor " + a.id + ": \"radius_m\" is 1 to 120 (metres)", false;
+                    if (av.get("height_m").type != Value::Null && !number(av.get("height_m"), kWeatherHeightMin, kWeatherHeightMax, a.decor.height))
+                        return why = rat + "actor " + a.id + ": \"height_m\" is 2 to 120 (metres)", false;
+                    if (av.get("count").type != Value::Null) {
+                        double c = 0;
+                        if (!number(av.get("count"), 1, kFirefliesMax, c) || c != std::floor(c)) return why = rat + "actor " + a.id + ": \"count\" is 1 to 16", false;
+                        a.decor.count = unsigned(c);
+                    }
+                    a.decor.scale = d->scale_default;
+                    if (av.get("scale").type != Value::Null) {
+                        if (!(d->scale_max > 0)) return why = rat + "actor " + a.id + ": a " + a.variant + " has no \"scale\" (its collision would not follow)", false;
+                        if (!number(av.get("scale"), d->scale_min, d->scale_max, a.decor.scale)) {
+                            char b[96];
+                            std::snprintf(b, sizeof b, "\"scale\" of a %s is %g to %g", d->variant, d->scale_min, d->scale_max);
+                            return why = rat + "actor " + a.id + ": " + b, false;
+                        }
+                    }
+                    ++n_decor;
+                    n_ambient += a.actor == "ambient";
+                    n_weather += weather;
+                    if (n_decor > kMaxRoomDecorations) return why = rat + "a room holds up to " + std::to_string(kMaxRoomDecorations) + " decorations and ambient effects", false;
+                    if (n_ambient > kMaxRoomAmbient)
+                        return why = rat + "a room holds up to " + std::to_string(kMaxRoomAmbient) + " ambient effects (the port's particle budget)", false;
+                    if (n_weather > 1) return why = rat + "a room holds one snow or dust area (the game shows one weather at a time)", false;
+                    r.actors.push_back(a);
+                    continue;
+                }
+                if (a.actor == "heat_shimmer" && ++n_ambient > kMaxRoomAmbient)
+                    return why = rat + "a room holds up to " + std::to_string(kMaxRoomAmbient) + " ambient effects (the port's particle budget)", false;
+                if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
                 if (puzzle_kind(a.actor)) {
                     if (!a.variant.empty()) return why = rat + "actor " + a.id + ": a " + a.actor + " has no variants", false;
                     PuzzleNative pn;
@@ -944,7 +992,12 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 actors.array.push_back(e);
                 continue;
             }
-            if (puzzle_kind(a.actor)) {  // the puzzle kit and the decoration (mod_stages_puzzle.h)
+            if (decor_kind(a.actor)) {  // the decorations and ambient effects (mod_stages_decor.h)
+                DecorNative dn;
+                if (!decor_native(a.actor, a.variant, a.decor, dn, why)) continue;  // parse checked it
+                n.tag = dn.tag, n.name = dn.name, n.params = dn.params, n.angle_x = dn.angle_x, n.angle_z = dn.angle_z, n.scaled = dn.scaled;
+                std::copy(dn.scale, dn.scale + 3, n.scale);
+            } else if (puzzle_kind(a.actor)) {  // the puzzle kit and the decoration (mod_stages_puzzle.h)
                 PuzzleNative pn;
                 if (!puzzle_native(a.actor, a.puzzle, pn, why)) continue;  // parse checked it
                 n.tag = pn.tag, n.name = pn.name, n.params = pn.params, n.angle_x = pn.angle_x, n.angle_z = pn.angle_z, n.scaled = pn.scaled;
