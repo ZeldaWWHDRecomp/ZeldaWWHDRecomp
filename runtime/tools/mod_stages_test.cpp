@@ -727,6 +727,14 @@ int main() {
         const RoomActor* found = placed_actor(s, 0, 0.5, 400, 499.2);
         assert(found && found->id == "gy1" && found->puzzle.leash == 6 && found->puzzle.appears_on.value == awake);
         assert(!placed_actor(s, 0, 0, 400, 520) && !placed_actor(s, 1, 0, 400, 500));
+        {  // an enemy standing on a floor switch at the same place (found in the game: an Armos on its plate) is the enemy
+            Stage two = s;
+            RoomActor plate;
+            plate.id = "under", plate.actor = "floor_switch", plate.position = two.rooms[0].actors[0].position;
+            two.rooms[0].actors.insert(two.rooms[0].actors.begin(), plate);
+            const RoomActor* on = placed_actor(two, 0, 300, 0, 0);
+            assert(on && on->id == "am1");
+        }
         // the game's own switches: the sealed door's
         const auto gs = game_switches(s);
         assert(gs.size() == 1 && gs[0].number == kNeverSwitch && gs[0].owner == "doors/0" && gs[0].what.find("sealed") != std::string::npos);

@@ -785,14 +785,18 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
 
 // The placed actor of a stage's room that the game made at (x, y, z): the actor's home is the place its room table gives
 // it, so an actor of the manifest is found by its room and that place (within 2 units: the table stores floats). The
-// guest mods' tag (mod_stages.h actor_tag). nullptr when none is there.
+// guest mods' tag (mod_stages.h actor_tag). An enemy wins over another actor at the same place (an Armos standing on a
+// floor switch: the hooks that ask are an enemy's). nullptr when none is there.
 inline const RoomActor* placed_actor(const Stage& s, unsigned room, double x, double y, double z) {
     if (room >= s.rooms.size()) return nullptr;
     const RoomActor* best = nullptr;
     double best_d = 2.0 * 2.0;
+    bool best_enemy = false;
     for (const auto& a : s.rooms[room].actors) {
         const double dx = a.position.x - x, dy = a.position.y - y, dz = a.position.z - z, d = dx * dx + dy * dy + dz * dz;
-        if (d <= best_d) best = &a, best_d = d;
+        if (d > 2.0 * 2.0) continue;
+        const bool enemy = stage_enemy(a.actor);
+        if (!best || (enemy && !best_enemy) || (enemy == best_enemy && d < best_d)) best = &a, best_d = d, best_enemy = enemy;
     }
     return best;
 }
