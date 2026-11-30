@@ -136,6 +136,12 @@ void test_light_buffer_blur() {
         assert(blur.fix == Fix::GuestTapsLevel0 && blur.units == 1u);
         assert(pixel_program_for(656, hash).fix == Fix::None);  // the size is part of the program
     }
+    assert(is_guest_taps_size(448) && is_guest_taps_size(656) && !is_guest_taps_size(2112));
+    {
+        std::vector<uint8_t> zeros(2112, 0);
+        assert(guest_taps_program(zeros.data(), 2112).fix == Fix::None);
+        assert(guest_taps_program(zeros.data(), 448).fix == Fix::None);
+    }
     const Program blur{1u, Fix::GuestTapsLevel0};
     std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
                       "R1f = (tex0.sample(samplr0, float2(R0f.w,R0f.x)));\nR2f = (tex0.sample(samplr0, float2(R0f.y,R0f.x)));\n}\n";

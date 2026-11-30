@@ -152,13 +152,19 @@ inline Program pixel_program(const void* bytes, uint32_t size) {
         if (known.size == size) return pixel_program_for(size, program_hash(bytes, size));
     return {};
 }
-// Hashes only console-grid tap programs (GuestTaps / GuestTapsLevel0) of a matching size.
-inline Program guest_taps_program(const void* bytes, uint32_t size) {
-    if (!bytes) return {};
+// Fast size filter for console-grid tap programs (GuestTaps / GuestTapsLevel0).
+inline bool is_guest_taps_size(uint32_t size) {
     for (const KnownProgram& known : kPrograms)
         if (known.size == size && (known.program.fix == Fix::GuestTaps || known.program.fix == Fix::GuestTapsLevel0))
-            return pixel_program_for(size, program_hash(bytes, size));
-    return {};
+            return true;
+    return false;
+}
+// Hashes only console-grid tap programs (GuestTaps / GuestTapsLevel0) of a matching size and
+// returns a Program only when its fix is GuestTaps or GuestTapsLevel0.
+inline Program guest_taps_program(const void* bytes, uint32_t size) {
+    if (!bytes || !is_guest_taps_size(size)) return {};
+    const Program p = pixel_program_for(size, program_hash(bytes, size));
+    return (p.fix == Fix::GuestTaps || p.fix == Fix::GuestTapsLevel0) ? p : Program{};
 }
 
 // One axis of the console-grid bilinear tap (mirroring WWHD_GUEST_SAMPLE): evaluates the paired

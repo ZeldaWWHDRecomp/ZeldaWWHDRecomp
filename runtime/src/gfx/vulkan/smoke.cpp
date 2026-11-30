@@ -553,6 +553,10 @@ void fractional_grid_selection_check() {
  s=find_or_create_surface(light,true);
  require(s&&s->extent.width==2880&&s->extent.height==1620,"rescaled 3x light buffer extent differs");
  require(sampled_texture_whole_grid(lightWords.data()),"exact 3x surface was not recognized as whole-grid");
+ // Descriptor guest-size mismatch against the cached surface at the same address must stay fractional.
+ const auto halfDescWords=texWords(light.addr,light.width/2,light.height/2);
+ require(!sampled_texture_whole_grid(halfDescWords.data()),
+         "descriptor with mismatched guest dimensions reported as whole-grid");
 
  // HalfSBS at 1.5x (720x810 over 960x540): downscaled x axis must stay fractional.
  stereo::set_mode(stereo::HalfSBS);stereo_latch();
@@ -566,9 +570,9 @@ void fractional_grid_selection_check() {
  stereo::set_mode(stereo::Off);stereo_latch();
  set_res_scale(3.0f);latch_res_scale();
  s=find_or_create_surface(light,true);
- mark_gpu_written(s);
  require(s&&s->extent.width==2880&&s->extent.height==1620&&sampled_texture_whole_grid(lightWords.data()),
          "mono 3x light buffer was not whole before stereo switch");
+ mark_gpu_written(s);
  stereo::set_mode(stereo::HalfSBS);stereo_latch();
  require(s->extent.width==2880&&s->extent.height==1620,"stereo_latch altered eye 0 retained 3x extent");
  require(!sampled_texture_whole_grid(lightWords.data()),

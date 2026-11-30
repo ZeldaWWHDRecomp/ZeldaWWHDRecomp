@@ -83,16 +83,17 @@ LatteFetchShader* get_fetch_shader(const uint32_t* regs, uint64_t* keyOut, uint6
 // default value for them (SPI_PS_INPUT_CNTL DEFAULT_VAL), as constants.
 // clipAllowed=false: never the depth-clipping-in-shaders variant (translate_stages' fallback).
 // shadowTwin (pixel shaders): the translation for a shadow twin's draw (Shader::shadowTwin), kept apart.
-// fracGrid (pixel shaders): use the general CDF console-grid tap (false: lean whole-k tap).
+// fracGrid (pixel shaders): use the general CDF console-grid tap (default true; pass false only when
+// every sampled surface is proven whole-k).
 Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetchShader, uint64_t fsKey,
     uint64_t frame = ~uint64_t{0}, uint64_t stateGeneration = ~uint64_t{0}, const Shader* linkedVs = nullptr,
-    bool clipAllowed = true, bool shadowTwin = false, bool fracGrid = false);
+    bool clipAllowed = true, bool shadowTwin = false, bool fracGrid = true);
 // A draw's vertex and pixel shader, consistent about depth clipping in shaders (panvk): when only one
 // stage could take the rewrite, both come back without it (clip_emulation::translate_stages; true then).
 // Its pipeline clamps depth only when both carry it (clip_emulation::pair_clips). shadowTwin/fracGrid: as translate's.
 bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fsKey, uint64_t frame,
                       uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin = false,
-                      bool fracGrid = false);
+                      bool fracGrid = true);
 // Set by the draw around translate_stages for a lit material that reads the light buffer (draw.cpp
 // full_shadow_variant): (unit + 1) | the shadow's components << 8 | 1 + Hybrid's flag component << 12 |
 // 1 + G's component << 16 | 1 + R's component << 20; its reads of that unit go through the full-resolution stand-in

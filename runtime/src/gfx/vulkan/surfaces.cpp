@@ -135,7 +135,6 @@ static void log_view(const Surface* s,const char* kind) {
 }
 static void warm_dynamic_resolution();
 static void precreate_levels();
-static void update_fractional_grid();
 static void latch_dynamic_resolution() {
   draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
     g_dyn_frame = dynres::latch(R.frame, g_res_frame);
@@ -597,7 +596,9 @@ bool sampled_texture_whole_grid(const uint32_t* w) {
     for (auto it = range.first; it != range.second; ++it) {
         const Surface* s = it->second.get();
         if (!s || !s->width || !s->height || !s->extent.width || !s->extent.height) return false;
+        if (s->width != d.width || s->height != d.height) return false;
         if (s->extent.width % s->width != 0 || s->extent.height % s->height != 0) return false;
+        if (s->sx != float(s->extent.width / s->width) || s->sy != float(s->extent.height / s->height)) return false;
         any = true;
     }
     return any;
