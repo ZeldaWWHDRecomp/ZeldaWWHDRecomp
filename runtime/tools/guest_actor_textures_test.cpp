@@ -51,7 +51,8 @@ void fixture(uint32_t params) {
         st32(refs, original(m)); st32(refs + 4, Orig + 0x200);
     }
 }
-bool all_refs(uint32_t ftex) {for (unsigned m = 0; m < 12; ++m) if (ld32(Refs + m * 8) != (ftex ? ftex : original(m)) || ld32(Refs + m * 8 + 4) != Orig + 0x200) return false; return true;}
+bool all_refs(uint32_t ftex, uint32_t second = 0) {for (unsigned m = 0; m < 12; ++m) if (ld32(Refs + m * 8) != (ftex ? ftex : original(m)) || ld32(Refs + m * 8 + 4) != (second ? second : Orig + 0x200)) return false; return true;}
+void native_refresh_both() {for (unsigned m = 0; m < 12; ++m) {st32(Refs + m * 8, original(m)); st32(Refs + m * 8 + 4, Orig + 0x200);}}
 void native_refresh() {for (unsigned m = 0; m < 12; ++m) st32(Refs + m * 8, original(m));}
 std::map<uint32_t, void (*)(Cpu*)> hooks;
 unsigned originals = 0, observed = 0;
@@ -60,7 +61,7 @@ void original_call(Cpu* c, uint32_t f) {assert(f == 0x027F50F8); ++originals; c-
 void observer(Cpu* c, uint32_t model) {++observed; observed_model = model; c->r[3] = 9;}
 }  // namespace
 namespace story_actor_textures {
-bool cached(Cpu*, uint32_t token, Texture& out) {if (!texture_ok || token != 5) return false; out = {}; out.ftex = 0x60000000; return true;}
+bool cached(Cpu*, uint32_t token, Texture& out) {if (!texture_ok || token < 5 || token > 7) return false; out = {}; out.ftex = 0x60000000 + (token - 5) * 0x1000; return true;}
 bool cached_ready(uint32_t token, Texture& out) {return cached(nullptr, token, out);}
 bool bind(const Binding& b, const Texture& t) {
     if (bindings >= fail_after || !G::binding_valid(b)) return false;
@@ -76,7 +77,8 @@ int main() {
         std::vector<G::ManifestTexture> out; std::string why;
         assert(G::parse(parse("{}"), out, why) && out.empty());
         assert(G::parse(parse(R"({"actor_textures":[{"id":"floe-ice","png":"assets/floe_ice.png","target":"Obj_Magmarock"}]})"), out, why) &&
-               out.size() == 1 && out[0].id == "floe-ice" && out[0].png == "assets/floe_ice.png");
+               out.size() == 1 && out[0].id == "floe-ice" && out[0].png == "assets/floe_ice.png" && out[0].sampler == 0);
+        assert(G::parse(parse(R"({"actor_textures":[{"id":"tint","png":"assets/t.png","target":"Obj_Magmarock","sampler":"_a1"}]})"), out, why) && out[0].sampler == 1);
         for (const char* bad : {R"({"actor_textures":[]})", R"({"actor_textures":{}})", R"({"actor_textures":["x"]})",
                                 R"({"actor_textures":[{"id":"Floe","png":"assets/a.png","target":"Obj_Magmarock"}]})",
                                 R"({"actor_textures":[{"id":"floe","png":"assets/../a.png","target":"Obj_Magmarock"}]})",
@@ -84,6 +86,7 @@ int main() {
                                 R"({"actor_textures":[{"id":"floe","png":"assets/a.jpg","target":"Obj_Magmarock"}]})",
                                 R"({"actor_textures":[{"id":"floe","png":"assets/a.png","target":"Obj_Tsubo"}]})",
                                 R"({"actor_textures":[{"id":"floe","png":"assets/a.png","target":"Obj_Magmarock","slot":1}]})",
+                                R"({"actor_textures":[{"id":"floe","png":"assets/a.png","target":"Obj_Magmarock","sampler":"_a2"}]})",
                                 R"({"actor_textures":[{"id":"a","png":"assets/a.png","target":"Obj_Magmarock"},{"id":"a","png":"assets/b.png","target":"Obj_Magmarock"}]})",
                                 R"({"actor_textures":[{"id":"a","png":"assets/a.png","target":"Obj_Magmarock"},{"id":"b","png":"assets/a.png","target":"Obj_Magmarock"},{"id":"c","png":"assets/a.png","target":"Obj_Magmarock"},{"id":"d","png":"assets/a.png","target":"Obj_Magmarock"},{"id":"e","png":"assets/a.png","target":"Obj_Magmarock"}]})"})
             assert(!G::parse(parse(bad), out, why) && out.empty() && !why.empty());
@@ -105,9 +108,9 @@ int main() {
     map(0x10144000, 0x4000); map(A, 0x50000);
     std::string why;
     assert(!G::declared());
-    assert(G::declare("rime", "floe-ice", "Obj_Magmarock", 5, why) && G::declare("rime", "other", "Obj_Magmarock", 6, why) && G::declared());
-    assert(!G::declare("rime", "floe-ice", "Obj_Magmarock", 7, why) && !G::declare("rime", "x", "Obj_Tsubo", 7, why) && !G::declare("rime", "y", "Obj_Magmarock", 0, why));
-    const size_t mark = G::checkpoint(); assert(G::declare("rime", "temp", "Obj_Magmarock", 8, why)); G::rollback(mark); assert(G::checkpoint() == mark);
+    assert(G::declare("rime", "floe-ice", "Obj_Magmarock", 0, 5, why) && G::declare("rime", "other", "Obj_Magmarock", 0, 6, why) && G::declare("rime", "floe-tint", "Obj_Magmarock", 1, 7, why) && G::declared());
+    assert(!G::declare("rime", "floe-ice", "Obj_Magmarock", 0, 7, why) && !G::declare("rime", "x", "Obj_Tsubo", 0, 7, why) && !G::declare("rime", "y", "Obj_Magmarock", 0, 0, why) && !G::declare("rime", "z", "Obj_Magmarock", 2, 7, why));
+    const size_t mark = G::checkpoint(); assert(G::declare("rime", "temp", "Obj_Magmarock", 0, 8, why)); G::rollback(mark); assert(G::checkpoint() == mark);
     Cpu c{};
     // ---- admission: a floe in its create window binds _a0 of all 12 materials; _a1 untouched ----
     fixture(0x00F10E00);
@@ -118,6 +121,13 @@ int main() {
     native_refresh(); G::refreshed(&c, M); assert(all_refs(0x60000000) && G::active() == 1);
     native_refresh(); G::refreshed(&c, M + 4); assert(all_refs(0) && G::active() == 1);    // another model: untouched
     st32(A + 4, 78); native_refresh(); G::refreshed(&c, M); assert(all_refs(0) && G::active() == 0);  // a new process: forgotten
+    // ---- the second sampler: _a1 alongside _a0 on one instance, both re-bound per draw ----
+    fixture(0x00F10E00); bindings = 0;
+    assert(G::bind(&c, "rime", A, "floe-tint") == G::kBound && bindings == 12 && all_refs(0, 0x60002000));
+    assert(G::bind(&c, "rime", A, "floe-ice") == G::kBound && bindings == 36 && all_refs(0x60000000, 0x60002000) && G::active() == 1);
+    native_refresh_both(); G::refreshed(&c, M); assert(all_refs(0x60000000, 0x60002000));
+    assert(G::bind(&c, "rime", A, "other") == G::kBusy);
+    G::state_loaded();
     // ---- refusals ----
     fixture(0x00F10F00); assert(G::bind(&c, "rime", A, "floe-ice") == G::kBound); G::state_loaded(); assert(G::active() == 0);
     native_refresh(); G::refreshed(&c, M); assert(all_refs(0));                             // a full-state load forgets

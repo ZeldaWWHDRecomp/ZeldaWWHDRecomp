@@ -8,9 +8,11 @@
 #include <vector>
 namespace guest_actor_textures {
 namespace {
-struct Definition {std::string mod, id, target; uint32_t token = 0;};
+struct Definition {std::string mod, id, target; unsigned sampler = 0; uint32_t token = 0;};
 std::vector<Definition> definitions;
-struct Instance {bool used = false; size_t definition = 0; uint32_t actor = 0, pid = 0, model = 0, begin = 0, end = 0, epoch = 0, generation = 0;};
+constexpr size_t kNone = ~size_t(0);
+// one texture per sampler (_a0 the base colour, _a1 the second texture), kNone where the game's stays
+struct Instance {bool used = false; std::array<size_t, 2> definition{kNone, kNone}; uint32_t actor = 0, pid = 0, model = 0, begin = 0, end = 0, epoch = 0, generation = 0;};
 std::array<Instance, kMaxInstances> instances{};
 size_t live = 0;
 uint32_t epoch = 1, serial = 0;
@@ -51,8 +53,8 @@ bool live_instance(const Instance& i) {
            begin == i.begin && end == i.end;
 }
 void forget(Instance& i) {if (i.used) {i = {}; --live;}}
-struct Pending {story_actor_textures::Binding binding; uint32_t entry = 0, prior = 0;};
-// The typed Kyjim mapping: every material's _a0 slot. Verifies the immutable source names and FTEX of both slots.
+struct Pending {story_actor_textures::Binding binding; unsigned slot = 0; uint32_t entry = 0, prior = 0;};
+// The typed Kyjim mapping: every material's _a0 and/or _a1 slot, as the instance's textures name them. Verifies the immutable source names and FTEX of both slots.
 int32_t apply(Cpu* c, const Instance& inst, bool ready_only) {
     const uint32_t a = inst.actor, model = ld32(a + kMagmarockModel);
     if (model != inst.model || !span(model, 0x144)) return kLayoutMismatch;
@@ -60,8 +62,15 @@ int32_t apply(Cpu* c, const Instance& inst, bool ready_only) {
     if (!span(fmdl, 0x28) || ld32(fmdl) != 0x464D444C || !name(relative(fmdl + 4), kModel)) return kLayoutMismatch;
     const uint32_t materials = ld32(model + 0x34), count = ld16(model + 0x2A);
     if (count != kMagmarockMaterials || !span(materials, count * 0x3C)) return kLayoutMismatch;
-    std::array<Pending, kMagmarockMaterials> pending{};
-    unsigned seen[2] = {0, 0};
+    std::array<Pending, kMagmarockMaterials * 2> pending{};
+    unsigned seen[2] = {0, 0}, n = 0;
+    story_actor_textures::Texture texture[2];
+    for (unsigned s = 0; s < 2; ++s) {
+        if (inst.definition[s] == kNone) continue;
+        const uint32_t token = definitions[inst.definition[s]].token;
+        if (ready_only ? !story_actor_textures::cached_ready(token, texture[s]) : !story_actor_textures::cached(c, token, texture[s]))
+            return kTextureUnavailable;
+    }
     for (uint32_t m = 0; m < count; ++m) {
         const uint32_t material = materials + m * 0x3C, resource = ld32(material), refs = ld32(material + 0x2C);
         if (!span(resource, 0x2C) || ld32(resource) != 0x464D4154 || ld8(resource + 0x11) != 2 || !span(refs, 8)) return kLayoutMismatch;
@@ -72,21 +81,22 @@ int32_t apply(Cpu* c, const Instance& inst, bool ready_only) {
         if (!span(names, 16) || !name(relative(names), kBaseTexture[kind]) || !name(relative(names + 8), kSecondTexture)) return kLayoutMismatch;
         const uint32_t original = relative(names + 4), second = relative(names + 12);
         if (!span(original, 0xA0) || ld32(original) != 0x46544558 || !span(second, 0xA0) || ld32(second) != 0x46544558) return kLayoutMismatch;
-        pending[m].binding = {a, inst.pid, inst.epoch, inst.generation, model, m, 0, resource, original, inst.begin, inst.end, true};
-        pending[m].entry = refs;
-        pending[m].prior = ld32(refs);
+        for (unsigned s = 0; s < 2; ++s) {
+            if (inst.definition[s] == kNone) continue;
+            auto& p = pending[n++];
+            p.binding = {a, inst.pid, inst.epoch, inst.generation, model, m, s, resource, s ? second : original, inst.begin, inst.end, true};
+            p.slot = s;
+            p.entry = refs + s * 4;
+            p.prior = ld32(p.entry);
+        }
     }
-    if (seen[0] != 6 || seen[1] != 6) return kLayoutMismatch;
-    story_actor_textures::Texture texture;
-    const uint32_t token = definitions[inst.definition].token;
-    if (ready_only ? !story_actor_textures::cached_ready(token, texture) : !story_actor_textures::cached(c, token, texture))
-        return kTextureUnavailable;
+    if (seen[0] != 6 || seen[1] != 6 || !n) return kLayoutMismatch;
     // story_actor_textures verifies the allocation and calls back into binding_valid for this instance; roll back
     // every slot already written if a later one refuses (no native calls happen while binding).
     const Instance* previous = verifying;
     verifying = &inst;
-    for (unsigned i = 0; i < count; ++i)
-        if (!story_actor_textures::bind(pending[i].binding, texture)) {
+    for (unsigned i = 0; i < n; ++i)
+        if (!story_actor_textures::bind(pending[i].binding, texture[pending[i].slot])) {
             for (unsigned j = 0; j < i; ++j) st32(pending[j].entry, pending[j].prior);
             verifying = previous;
             return kLayoutMismatch;
@@ -106,10 +116,10 @@ void note(const std::string& mod, uint32_t actor, const char* what, int32_t resu
 }
 }  // namespace
 
-bool declare(const std::string& mod, const std::string& id, const std::string& target, uint32_t definition, std::string& why) {
-    if (!definition || !texture_id_ok(id) || !target_supported(target) || mod.empty()) return why = "invalid actor texture declaration", false;
+bool declare(const std::string& mod, const std::string& id, const std::string& target, unsigned sampler, uint32_t definition, std::string& why) {
+    if (!definition || !texture_id_ok(id) || !target_supported(target) || mod.empty() || sampler > 1) return why = "invalid actor texture declaration", false;
     if (find_definition(mod, id) != definitions.size()) return why = "duplicate actor texture id " + id, false;
-    definitions.push_back({mod, id, target, definition});
+    definitions.push_back({mod, id, target, sampler, definition});
     return true;
 }
 size_t checkpoint() {return definitions.size();}
@@ -143,10 +153,13 @@ int32_t bind(Cpu* c, const std::string& mod, uint32_t actor, const std::string& 
     if (int8_t(ld8(actor + 0xC)) >= 2 || int8_t(ld8(actor + 0xC)) < 0 || !ld32(actor + kMagmarockModel)) return kOutsideWindow;
     for (auto& i : instances)
         if (i.used && !live_instance(i)) forget(i);
+    const unsigned sampler = definitions[d].sampler;
     Instance* slot = nullptr;
     for (auto& i : instances) {
         if (i.used && i.actor == actor && i.pid == pid) {
-            if (i.definition != d) return kBusy;
+            if (i.definition[sampler] != kNone && i.definition[sampler] != d) return kBusy;
+            for (size_t other : i.definition)
+                if (other != kNone && definitions[other].mod != mod) return kBusy;  // one mod per instance
             slot = &i;
             break;
         }
@@ -156,8 +169,14 @@ int32_t bind(Cpu* c, const std::string& mod, uint32_t actor, const std::string& 
         for (auto& i : instances)
             if (!i.used) {slot = &i; break;}
     if (!slot) return kBusy;
-    Instance candidate{true, d, actor, pid, ld32(actor + kMagmarockModel), 0, 0, epoch, fresh ? ++serial : slot->generation};
-    if (!candidate.generation) candidate.generation = ++serial;
+    Instance candidate = fresh ? Instance{} : *slot;
+    candidate.used = true;
+    candidate.definition[sampler] = d;
+    candidate.actor = actor;
+    candidate.pid = pid;
+    candidate.model = ld32(actor + kMagmarockModel);
+    candidate.epoch = epoch;
+    if (fresh) candidate.generation = ++serial ? serial : ++serial;
     if (!solid_heap(actor, kMagmarockModel, candidate.begin, candidate.end)) {note(mod, actor, "refused: model outside its own heap", kLayoutMismatch); return kLayoutMismatch;}
     const int32_t r = apply(c, candidate, false);
     if (r != kBound) {
@@ -175,7 +194,7 @@ bool binding_valid(const story_actor_textures::Binding& b) {
     const Instance* i = verifying;
     return i && i->used && b.actor == i->actor && b.pid == i->pid && b.epoch == i->epoch && b.epoch == epoch &&
            b.generation == i->generation && b.model == i->model && b.private_begin == i->begin && b.private_end == i->end &&
-           b.slot == 0 && b.material < kMagmarockMaterials && b.no_pattern_animation && live_instance(*i);
+           b.slot < 2 && i->definition[b.slot] != kNone && b.material < kMagmarockMaterials && b.no_pattern_animation && live_instance(*i);
 }
 
 void refreshed(Cpu* c, uint32_t model) {

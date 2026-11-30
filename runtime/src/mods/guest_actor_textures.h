@@ -4,7 +4,8 @@
 //
 // Only audited targets with a typed material mapping are admitted; today Obj_Magmarock (proc 0x2A, archive Kyjim)
 // whose parameter word carries a Rime floe magic ((params & 0x00FFFF00) == 0x00F10E00 or 0x00F10F00). Every other
-// magma rock of the game is refused. The binding uses story_actor_textures' per-instance private slot (the
+// magma rock of the game is refused. A texture is declared for sampler _a0 (base colour, default) or _a1 (the rock's
+// second texture, k_yogan04: the warm lava colour the material mixes in); binding both gives the instance its own look. The binding uses story_actor_textures' per-instance private slot (the
 // instance's own material references in its solid heap): no shared resource, material or FTEX is written.
 // A bind is admitted only in the native create window (create returned cPhs_COMPLEATE, before the process is
 // queued for its first execute/draw); afterwards the shared refresh observer (native_texture_refresh.h) re-binds
@@ -25,14 +26,15 @@ enum Result : int32_t {
     kOutsideWindow = -2,     // not in the create window (the instance already runs/draws, or has no model yet)
     kLayoutMismatch = -3,    // the instance's model, materials or heap are not the audited private layout
     kTextureUnavailable = -4,// the texture cache could not be prepared
-    kBusy = -5,              // bound already by another texture/mod, or all 32 instance bindings are in use
+    kBusy = -5,              // this sampler bound already to another texture, the instance bound by another mod, or 32 instances bound
 };
 inline constexpr unsigned kMaxInstances = 32;
 inline constexpr uint16_t kMagmarockProc = 0x2A;
 inline constexpr uint32_t kMagmarockBytes = 0x768, kMagmarockModel = 0x408, kFloeMask = 0x00FFFF00,
                           kFloePave = 0x00F10E00, kFloeRelay = 0x00F10F00, kMagmarockMaterials = 12;
 // Start-up only (before the session cache is allocated): the definition token from story_actor_textures::declare_png.
-bool declare(const std::string& mod, const std::string& id, const std::string& target, uint32_t definition, std::string& why);
+// sampler: 0 binds the base colour (_a0), 1 the second texture (_a1); an instance can hold one texture per sampler.
+bool declare(const std::string& mod, const std::string& id, const std::string& target, unsigned sampler, uint32_t definition, std::string& why);
 size_t checkpoint();
 void rollback(size_t) noexcept;
 bool declared();

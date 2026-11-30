@@ -522,7 +522,7 @@ void declare_actor_textures(const std::string& mod,const mods::json::Value& mani
         std::ifstream file(path,std::ios::binary);std::vector<uint8_t> bytes(size_t(fs::file_size(path)));
         if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))return refuse(t.id,"PNG read failed");
         const uint32_t token=story_actor_textures::declare_png(mod+":actor-texture:"+t.id+":"+t.target+":"+t.png,bytes,why);
-        if(!token||!guest_actor_textures::declare(mod,t.id,t.target,token,why))return refuse(t.id,why);
+        if(!token||!guest_actor_textures::declare(mod,t.id,t.target,t.sampler,token,why))return refuse(t.id,why);
     }
     LOG("[actor_textures] %s: %zu texture(s) declared",mod.c_str(),textures.size());
 }

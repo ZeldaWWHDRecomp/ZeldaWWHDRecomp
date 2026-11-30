@@ -19,6 +19,7 @@ struct ManifestTexture {
     std::string id;      // the mod's own name for it (what the guest passes to wwhd_actor_texture_bind)
     std::string png;     // relative path inside textures/ or assets/ of the package
     std::string target;  // the native actor it is drawn on: "Obj_Magmarock"
+    unsigned sampler = 0;  // "sampler": "_a0" (default: the base colour) or "_a1" (the second texture)
 };
 
 // the native actors a texture can be declared for (each has its own audited material mapping)
@@ -46,7 +47,7 @@ inline bool texture_path_ok(const std::string& path) {
     return true;
 }
 
-// The section is optional; present, it is an array of 1..4 objects with exactly id, png and target.
+// The section is optional; present, it is an array of 1..4 objects with id, png, target and an optional sampler.
 inline bool parse(const mods::json::Value& manifest, std::vector<ManifestTexture>& out, std::string& why) {
     using mods::json::Value;
     out.clear();
@@ -59,11 +60,16 @@ inline bool parse(const mods::json::Value& manifest, std::vector<ManifestTexture
     for (const Value& entry : list.array) {
         if (entry.type != Value::Object) return fail("an actor texture is an object");
         for (const auto& [key, value] : entry.object)
-            if (key != "id" && key != "png" && key != "target") return fail("actor texture: unknown field \"" + key + "\"");
+            if (key != "id" && key != "png" && key != "target" && key != "sampler") return fail("actor texture: unknown field \"" + key + "\"");
         ManifestTexture t{entry.get("id").string(), entry.get("png").string(), entry.get("target").string()};
         if (!texture_id_ok(t.id)) return fail("actor texture id: 1-32 lowercase letters, digits or '-'");
         if (!texture_path_ok(t.png)) return fail("actor texture " + t.id + ": png is a relative .png path inside textures/ or assets/");
         if (!target_supported(t.target)) return fail("actor texture " + t.id + ": unsupported target \"" + t.target + "\" (supported: Obj_Magmarock)");
+        const Value& sampler = entry.get("sampler");
+        if (sampler.type != Value::Null) {
+            if (sampler.type != Value::String || (sampler.text != "_a0" && sampler.text != "_a1")) return fail("actor texture " + t.id + ": sampler is \"_a0\" or \"_a1\"");
+            t.sampler = sampler.text == "_a1" ? 1 : 0;
+        }
         for (const auto& old : out)
             if (old.id == t.id) return fail("duplicate actor texture id " + t.id);
         out.push_back(std::move(t));
