@@ -1375,13 +1375,15 @@ void draw_map(Cpu* c) {
         if (room_floor(stage, d.a) != room_floor(stage, d.b)) continue;  // stairs: below
         put(kDoor, mx(d.position.x), mz(d.position.z), float(-d.angle * 3.14159265358979323846 / 180));
     }
-    // the stairs (doors and open passages between two floors), as the game marks them: the floor they lead to on
+    // the stairs (doors and open passages between two floors; one mark for a pair of rooms), as the game marks them: the floor they lead to on
     // a blue plate in the game's font (its DungeonMapUp_00 / DungeonMapDown_00), the floor arrow beside it pointing
     // up or down, where the rooms meet
     std::vector<hud::Command> labels;  // TV units (game_look composes them in the game's font)
+    std::set<std::pair<unsigned, unsigned>> stairways;  // one mark per pair of rooms (a staircase, not each of its doors)
     auto stairs = [&](unsigned a, unsigned b, double x, double z) {
         const int fa = room_floor(stage, a), fb = room_floor(stage, b);
         if (fa == fb || !(on_map(a) || on_map(b))) return;
+        if (!stairways.insert({std::min(a, b), std::max(a, b)}).second) return;
         const int other = fa == floor ? fb : fb == floor ? fa : 0;
         if (!other) return;
         const bool up = other > floor;
