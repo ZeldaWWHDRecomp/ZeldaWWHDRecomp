@@ -237,6 +237,12 @@ what is on `devel` and not released yet (also in the
   and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
   overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
   off; desktops are unchanged.
+- **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
+  picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
+  called some functions natively with more arguments than they take, which reads the right values on macOS, Linux
+  and Android but shifts every floating-point argument one place on Windows x86-64: the clamp that keeps a one-shot
+  animation's frame in range always gave its first frame. Those calls now go the normal way on Windows. Only the
+  decomp version on Windows x86-64 was affected.
 - **Instant text and No text pauses outside talks** (#753). Both mods (Settings › Mods) only acted while the talk
   window was the active message window, so item-get, chest and other event messages kept typing letter by letter
   and kept their built-in pauses (No text pauses only took effect after a first talk). They now act on every message

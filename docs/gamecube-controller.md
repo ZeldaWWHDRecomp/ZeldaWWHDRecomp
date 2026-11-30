@@ -75,8 +75,9 @@ direction in the game's options if you prefer the original GameCube feel.
 ## Button prompts
 
 The controller layout and the on-screen button style are separate choices. In **Controls → Prompts → Button
-prompts**, choose **GameCube** to show the classic green A, red B, grey X/Y, purple Z, grey L/R,
-yellow C-stick and Start button. **Automatic** uses this style when a supported GameCube adapter
+prompts**, choose **GameCube** to show the classic teal A, red-orange B, lavender X/Y, purple Z,
+grey L/R, yellow C-stick and Start button, with the GameCube's compact text badges in message
+text. **Automatic** uses this style when a supported GameCube adapter
 is recognized. Choose it by hand for another controller. See [Button prompts](button-glyphs.md)
 for the other styles and colour options.
 

@@ -155,7 +155,7 @@ struct Mapping {
     Prompts prompts = Prompts::kAuto;            // in-game face-button look
     ShoulderNames shoulder_names = ShoulderNames::kAuto;
     // Face button colours (#584): Off (the game's white buttons), Xbox (green A, red B, blue X, yellow Y) or
-    // GameCube (the GameCube look's palette: green A, red B, grey X and Y) on the Xbox letters and layout. The
+    // GameCube (the GameCube controller's colours: green A, red B, grey X and Y) on the Xbox letters and layout. The
     // PlayStation shapes keep their own colours with Xbox and GameCube. Saved as "face_colours" (not the
     // default only); the older "button_colours" bool reads as Xbox (true) or Off (false).
     enum class FaceColours : uint8_t { kOff, kXbox, kGameCube };
@@ -333,15 +333,16 @@ void note_device_input(const input::PadState& keys, const input::PadState& pad);
 InputDevice input_device();
 void set_input_device_for_test(InputDevice d);  // tests: a fresh tracker on `d`
 // Whether the two colour options change the prompts of a resolved look, so the settings can dim
-// them where they do nothing (#584; the saved choices are kept): face button colours with the
-// Xbox and PlayStation looks (the GameCube look always has its own colours), coloured face button
-// text with those and the GameCube look. The original look and keyboard / mouse ignore both.
+// them where they do nothing (#584; the saved choices are kept): face button colours and coloured
+// face button text with the Xbox and PlayStation looks. The GameCube look always has its own
+// colours and the game's word colours (white with a blue outline, as on the GameCube); the
+// original look and keyboard / mouse ignore both.
 // The GameCube palette is for the Xbox look; the PlayStation shapes keep their own colours with it
 // (no pad has GameCube-coloured shapes), which face_colours_shapes_note() says.
 inline bool face_colours_apply(const PromptStyle& s) { return s.face == FaceStyle::kXbox || s.face == FaceStyle::kPlayStation; }
-inline bool text_colours_apply(const PromptStyle& s) { return face_colours_apply(s) || s.face == FaceStyle::kGameCube; }
+inline bool text_colours_apply(const PromptStyle& s) { return face_colours_apply(s); }
 inline const char* face_colours_note() { return "Xbox and PlayStation looks only"; }
-inline const char* text_colours_note() { return "Xbox, PlayStation and GameCube looks only"; }
+inline const char* text_colours_note() { return "Xbox and PlayStation looks only"; }
 inline const char* face_colours_shapes_note() { return "PlayStation shapes keep their own colours"; }
 // The PlayStation look with the GameCube choice: shown in its own colours, so the settings say so
 inline bool face_colours_shapes(const Mapping& m, const PromptStyle& s) {

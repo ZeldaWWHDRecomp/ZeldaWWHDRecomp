@@ -604,7 +604,7 @@ static void test_prompts() {
     {
         Mapping c = m;
         for (auto [p, icons, text] : {std::tuple{Mapping::Prompts::kXbox, true, true}, std::tuple{Mapping::Prompts::kPlayStation, true, true},
-                                      std::tuple{Mapping::Prompts::kGameCube, false, true}, std::tuple{Mapping::Prompts::kKeyboard, false, false},
+                                      std::tuple{Mapping::Prompts::kGameCube, false, false}, std::tuple{Mapping::Prompts::kKeyboard, false, false},
                                       std::tuple{Mapping::Prompts::kOriginal, false, false}}) {
             c.prompts = p;
             const PromptStyle r = prompt_style(c, PadFamily::kXbox);
@@ -654,8 +654,8 @@ static void test_prompts() {
                 w.face_colours = c;
                 w.prompt_text_colours = text;
                 const auto style = prompt_style(w, PadFamily::kXbox);
-                // Original prompts keep the game's words whatever the setting, and stay inactive.
-                CHECK(style.text_colours == (text && style.face != FaceStyle::kOriginal));
+                // Original and GameCube prompts keep the game's words whatever the setting.
+                CHECK(style.text_colours == (text && (style.face == FaceStyle::kXbox || style.face == FaceStyle::kPlayStation)));
                 if (style.face == FaceStyle::kOriginal)
                     CHECK(style.active() == (style.shoulders != ShoulderStyle::kOriginal));
                 // the GameCube palette only on the Xbox look
