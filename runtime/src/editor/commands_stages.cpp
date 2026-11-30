@@ -281,6 +281,41 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
                 if (mod_stages::decor_weather(variant)) r["note"] = "the area is a cylinder from Link's feet up: radius_m and height_m (default 10 m each)";
+            } else if (mod_stages::moving_kind(what)) {
+                // the moving platforms and traps (docs/mod-stages.md "Moving platforms and traps"): where Link stands (a
+                // platform, elevator, rotating floor, spikes or spike wall under or at him), a blade trap or a Beamos 3 m in
+                // front of him, facing him. A moving platform without "path_points" goes 5 m ahead and back; a blade trap
+                // without "to" rushes 6 m to his left and right
+                Value a;
+                a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
+                a["actor"] = what;
+                const double rad = yaw * 3.14159265358979 / 180, sx = std::sin(rad), cz = std::cos(rad);
+                const bool ahead = what == "blade_trap" || what == "beamos";
+                const double d = ahead ? 300 : 0;
+                const double x = place.position.x + sx * d, y = place.position.y, z = place.position.z + cz * d;
+                a["position"] = point_value(x, y, z);
+                if (what != "moving_platform") a["angle"] = std::round(std::fmod(yaw + (ahead ? 180 : 0), 360));
+                if (what == "moving_platform") {
+                    if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");
+                    else {
+                        Value path;
+                        path.type = Value::Array;
+                        path.array.push_back(point_value(std::round(x + sx * 500), y, std::round(z + cz * 500)));
+                        a["path"] = path;
+                    }
+                }
+                if (what == "blade_trap" && p.get("to").type == Value::Null) {
+                    a["position"] = point_value(std::round(x - cz * 600), y, std::round(z + sx * 600));
+                    a["to"] = point_value(std::round(x + cz * 600), y, std::round(z - sx * 600));
+                }
+                for (const char* k : {"switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"})
+                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                list(*rv, "actors").array.push_back(a);
+                r["added"] = a;
+                if (what == "moving_platform" || what == "elevator" || what == "rotating_platform")
+                    r["note"] = "Link rides it from its first move: give the room's model no floor where it moves (an elevator rises 7.5 m from here)";
             } else if (mod_stages::puzzle_kind(what)) {
                 // the puzzle kit and the decoration (docs/mod-stages.md "Switches and puzzles"): a switch, torch, fire or
                 // flame 1.5 m in front of Link, facing him; an AND, an area switch or a light where he stands. Its fields
@@ -302,7 +337,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "and_switch") r["note"] = "an AND runs only while its room is loaded: keep it in the room where its result is needed";
             } else
                 return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
-                           "light, and_switch, area_switch, fire, lava_flame, decoration or ambient", false;
+                           "light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
+                           "blade_trap, spike_wall or beamos", false;
             return true;
         });
         return r;
