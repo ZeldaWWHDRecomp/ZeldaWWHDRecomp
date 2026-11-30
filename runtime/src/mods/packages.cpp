@@ -20,6 +20,7 @@
 #include "../platform/host.h"
 #include "wwhd_mod.h"
 #include "story_manifest.h"
+#include "guest_actor_textures_manifest.h"
 #include "story_scene_needs.h"
 #include "static_model_validation.h"
 #include "startup_plan.h"
@@ -31,6 +32,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -264,6 +266,23 @@ Manifest manifest(const fs::path& path){
         require(elf.gcount()==sizeof header&&std::string(header,6)==std::string("\x7f" "ELF\x01\x02",6),
                 "Guest mod must contain a 32-bit big-endian ELF");
         if(m.problem.empty())m.fingerprint=sha256_file(checked);
+        // textures the code mod shows on native actors it spawns (guest_actor_textures_manifest.h): each PNG a
+        // noninterlaced 8-bit RGBA of 64x8 multiples, at most 512x512 and 2 MiB (decoded again at start-up)
+        if(m.problem.empty()&&v.get("actor_textures").type!=Value::Null){
+            std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
+            if(!guest_actor_textures::parse(v,textures,why))m.problem="Actor textures: "+why;
+            for(const auto& t:textures){
+                if(!m.problem.empty())break;
+                auto png=path;for(const auto& part:fs::path(t.png)){png/=part;require(!fs::is_symlink(png),"Actor texture paths may not use symlinks");}
+                std::error_code error;
+                if(!fs::is_regular_file(png,error)||fs::file_size(png,error)>2u*1024u*1024u){m.problem="Actor textures: "+t.id+": "+t.png+" is missing or larger than 2 MiB";break;}
+                std::ifstream in(png,std::ios::binary);unsigned char h[29]{};in.read(reinterpret_cast<char*>(h),sizeof h);
+                auto be=[&](int i){return uint32_t(h[i])<<24|uint32_t(h[i+1])<<16|uint32_t(h[i+2])<<8|h[i+3];};
+                const uint32_t w=be(16),hh=be(20);
+                if(in.gcount()!=29||std::memcmp(h,"\x89PNG\r\n\x1a\n",8)||std::memcmp(h+12,"IHDR",4)||!w||!hh||w>512||hh>512||w%64||hh%8||h[24]!=8||h[25]!=6||h[28])
+                    m.problem="Actor textures: "+t.id+": the PNG must be noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512x512";
+            }
+        }
     } else if(m.kind=="cemu") {
         auto folder=string_field(v,"cemu_dir",false,512);
         require(folder.empty()||archive::relative_path(folder),"Invalid Cemu directory");
@@ -288,6 +307,7 @@ Manifest manifest(const fs::path& path){
         const auto& settings=v.get("settings");require(settings.type==Value::Object&&!settings.object.empty(),"Settings mod has no settings");
         for(const auto& [id,b]:settings.object){require(manager::find(id)&&b.type==Value::Bool,"Unknown built-in setting: "+id);m.settings[id]=b.boolean;}
     }
+    if(m.problem.empty()&&m.kind!="guest"&&v.get("actor_textures").type!=Value::Null)m.problem="Actor textures: only a code (guest) mod can declare actor_textures";
     const auto& deps=v.get("dependencies");require(deps.type==Value::Null||deps.type==Value::Array,"Dependencies must be an array");
     for(const auto& dep:deps.array){
         // an optional dependency: only the Story Notebook, for a package that plays without its story content

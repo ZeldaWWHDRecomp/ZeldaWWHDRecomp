@@ -1,3 +1,4 @@
+#include <zlib.h>
 #include <cctype>
 #include "mods/setup_run.h"
 #include "mod_test_host.h"
@@ -473,6 +474,42 @@ int main(int argc, char** argv) {
         return 0;
     }
     // manifest game IDs: "wwhd" (any region, manager 1.5) and "wwhd-usa" (older manifests) are this game
+    // a code mod's "actor_textures" (guest_actor_textures_manifest.h): checked when the package is read; a bad entry,
+    // a PNG of the wrong shape or the section in another kind of package keeps it out with the reason
+    if(argc==2&&std::string(argv[1])=="--actor-textures") {
+        namespace fs=std::filesystem;
+        auto root=unique_temp("wwhd-actor-textures-");
+        env("WWHD_NO_HOST_INPUT","1");env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
+        initialize();std::string error;
+        auto png=[](uint32_t w,uint32_t h,uint8_t colour_type){  // a real PNG (every package PNG is also checked as a HUD image)
+            std::string out("\x89PNG\r\n\x1a\n",8);
+            auto be=[](std::string& b,uint32_t v){for(int s=24;s>=0;s-=8)b+=char(uint8_t(v>>s));};
+            auto chunk=[&](const char* type,const std::string& data){be(out,uint32_t(data.size()));std::string body=std::string(type,4)+data;out+=body;
+                be(out,uint32_t(crc32(0,reinterpret_cast<const Bytef*>(body.data()),uInt(body.size()))));};
+            std::string ihdr;be(ihdr,w);be(ihdr,h);ihdr+=char(8);ihdr+=char(colour_type);ihdr+=std::string(3,'\0');chunk("IHDR",ihdr);
+            const uint32_t channels=colour_type==6?4:3;std::string raw;for(uint32_t y=0;y<h;++y){raw+='\0';raw+=std::string(size_t(w)*channels,char(0x7F));}
+            uLongf size=compressBound(uLong(raw.size()));std::string packed(size,'\0');
+            compress(reinterpret_cast<Bytef*>(packed.data()),&size,reinterpret_cast<const Bytef*>(raw.data()),uLong(raw.size()));packed.resize(size);
+            chunk("IDAT",packed);chunk("IEND","");return out;};
+        auto package=[&](const std::string& id,const std::string& kind,const std::string& textures,const std::string& bytes){
+            auto dir=root/id;fs::create_directories(dir/"assets");
+            std::string m=R"({"format_version":1,"id":")"+id+R"(","name":")"+id+R"(","version":"1.0.0","game_id":"wwhd","kind":")"+kind+'"';
+            if(kind=="guest")m+=R"(,"guest":{"api_version":1})";else m+=R"(,"items":[])";
+            m+=R"(,"actor_textures":)"+textures+"}";
+            std::ofstream(dir/"manifest.json")<<m;
+            {std::ofstream elf(dir/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02",6);}
+            {std::ofstream out(dir/"assets/ice.png",std::ios::binary);out<<bytes;}
+            return dir.string();
+        };
+        const std::string one=R"([{"id":"floe-ice","png":"assets/ice.png","target":"Obj_Magmarock"}])";
+        assert(install(package("tex-ok","guest",one,png(256,256,6)),error)&&view("tex-ok").compatible);
+        assert(!install(package("tex-shape","guest",one,png(100,256,6)),error)&&error.find("Actor textures")!=std::string::npos);
+        assert(!install(package("tex-rgb","guest",one,png(256,256,2)),error)&&error.find("Actor textures")!=std::string::npos);
+        assert(!install(package("tex-missing","guest",R"([{"id":"floe-ice","png":"assets/none.png","target":"Obj_Magmarock"}])",png(64,8,6)),error)&&error.find("missing")!=std::string::npos);
+        assert(!install(package("tex-target","guest",R"([{"id":"floe-ice","png":"assets/ice.png","target":"Obj_Tsubo"}])",png(64,8,6)),error)&&error.find("unsupported target")!=std::string::npos);
+        assert(!install(package("tex-content","content",one,png(64,8,6)),error)&&error.find("only a code (guest) mod")!=std::string::npos);
+        fs::remove_all(root);return 0;
+    }
     if(argc==2&&std::string(argv[1])=="--game-id") {
         namespace fs=std::filesystem;
         auto root=unique_temp("wwhd-game-id-");

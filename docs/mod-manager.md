@@ -454,6 +454,7 @@ Package manifest fields:
 | `dependencies` | Objects with `id` and optional `minimum_version`; `builtin:<id>` allowed |
 | `conflicts` | Package or `builtin:<id>` IDs |
 | `options` | Typed defaults and names; numeric min/max/step or enum choices |
+| `actor_textures` | Guest only: up to four PNGs a code mod shows on native actors it spawns (`id`, `png`, `target`); see [Mod SDK v3](mod-sdk-v3.md#textures-on-native-actors-a-code-mod-spawns-preview) |
 
 Platform keys include `macos-arm64`, `macos-x86_64`, `windows-x86_64`,
 `windows-arm64`, `linux-x86_64`, `linux-arm64` and `android-arm64`.
