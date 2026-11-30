@@ -211,9 +211,10 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
 | `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
+| `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
-| `actors` | Up to 16 of the game's actors (see [Actors](#actors)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
+| `actors` | Up to 16 of the game's actors (see [Actors](#actors)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
 
@@ -299,7 +300,9 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `crystal_switch` | The game's crystal switch (`SW_HIT0`): a sword, an arrow, the boomerang or a bomb turns it on. `sets`: its switch. `seconds` (0.5 to 127): it goes off again after that long; without it, it stays on. `hold`: a switch that keeps a timed one on for good (default: the switch of an `and_switch` it feeds). Without `sets` it is a crystal that does nothing (a boomerang target). |
 | `floor_switch` | The game's floor switch (Dragon Roost's, `Kbota_A`). `sets`: its switch. `weight`: `light` (default: Link, a pot) or `heavy` (Iron Boots or a heavy block). `stays_down`: `true` (default: it latches) or `false` (only while something stands on it: the switch goes off when it springs back up; light only). `scale` (1 to 3): a larger plate (1.2 m square at 1, 3.6 m at 3). The game counts something as standing on it only when its middle is well inside the plate's top: measured with a big pot, within about 0.4 m of the middle at `scale` 1, 0.7 m at 2 and 1.1 m at 3. A pot set down by hand lands about half a metre in front of Link, so a plate that takes one should have `scale` 3. |
 | `torch` | The game's torch (`bonbori`). `style`: `stand` (default, Dragon Roost's iron stand), `wooden` (the Tower of the Gods' wooden one) or `wall` (the flame alone: put it on a sconce or brazier of your model). Without `sets` it burns for good (`"lit": false`: it starts unlit and Link can light it; nothing reads it). With `sets` it starts unlit, and lighting it (a burning stick, a fire arrow) sets the switch. `seconds` (0.4 to 84): it goes out again after that long, and its switch goes off; `hold` as for a crystal switch. |
-| `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. |
+| `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. `brightness` (0.5 to 3, default 1): how strong and how far it lights (the game's light power follows the torch's size). Its colour is always the torches' warm one: the game's lights take no colour from their parameters (see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
+| `decoration` | One of the game's props: statues, flags, furniture, crates, jars, ice (`variant`, see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
+| `ambient` | One of the game's ambient effects: snow, dust motes, fireflies (`variant`, see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
 | `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
 | `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link. `stops_on`: it goes out while that switch is on and lights again when it goes off, each time with the game's short camera shot of the fire (`fire_off_cam`, see [Gates and camera shots](#gates-and-camera-shots)); without it, it burns for good. |
@@ -309,6 +312,80 @@ A room's `actors` are the game's own actors, created by the game when the room l
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
+
+### Decorations and ambient effects
+
+```json
+{"id": "pillar-w", "actor": "decoration", "variant": "pillar", "position": {"x": -600, "y": 0, "z": 900}, "angle": 180},
+{"id": "banner", "actor": "decoration", "variant": "tapestry", "position": {"x": 0, "y": 650, "z": 980}, "angle": 180, "scale": 0.8},
+{"id": "snowfall", "actor": "ambient", "variant": "snow", "position": {"x": 0, "y": 0, "z": 0}, "radius_m": 12, "height_m": 8}
+```
+
+Rooms can be dressed with the game's own props (`"actor": "decoration"`) and ambient effects (`"actor": "ambient"`).
+Each is chosen by its `variant`. They are the game's actors with their models, collision and behaviour. Each one
+works on its own: no switch, event, path or parent actor is needed, and each loads its own object archive.
+
+A room holds up to 24 of them on top of its 16 actors. At most 4 can be ambient effects (a `heat_shimmer` counts
+as one): that is the port's particle budget. A room has at most one snow or dust area, because the game shows one
+weather at a time.
+
+`position` and `angle` place a decoration (props face the way `angle` points, like a chest). `scale` sizes the
+variants that have a range below; the others keep the game's size, because their collision would not follow.
+Collision is the game's own: *solid* means Link stands on it and can't walk through it, *body* means he bumps into
+a cylinder, *none* means he walks through it.
+
+| `variant` | | Collision | `scale` |
+|---|---|---|---|
+| `knight_statue` | Hyrule Castle's knight statue on its brick plinth. Without `scale` it is 0.5 (about 4 m tall); at 1 it is the castle's, taller than an 8 m room. | none | 0.2 to 1 |
+| `stone_tablet` | The islands' stone tablet, about 1 m tall. | solid | |
+| `pedestal` | The Tower of the Gods' statue pedestal, an octagonal drum (it never sinks or rises). | solid | |
+| `pillar` | The Tower of the Gods' stone pillar with its golden top. A bomb or the Skull Hammer topples and breaks it. | solid | |
+| `tapestry` | A hanging cloth on a golden rod. `position` is the rod, so hang it high (y 500 to 700 in an 8 m room). It sways, and fire (a fire arrow, a burning stick) burns it away. | solid | 0.5 to 2 |
+| `pennant` | The small red flag on a pole (the flight platform's). It flutters. | body | 0.5 to 2 |
+| `table`, `long_table` | Brown wooden tables. They drop onto the floor below. | solid | |
+| `fence`, `fence_tall` | Dragon Roost's wooden barricade, one or two tiers. A sword cuts it and fire burns it. | solid | 0.5 to 2 |
+| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. | solid | |
+| `black_block` | Dragon Roost's carved black push block. | solid | |
+| `golden_box` | The Tower of the Gods' carved golden block, pushed and pulled. | solid | |
+| `water_jar`, `barrel`, `stool`, `skull`, `bucket` | Things Link lifts, throws and breaks, as the pots. | body | |
+| `rock` | A small rock Link lifts and throws. | body | |
+| `ice_block` | A green block of ice. Fire melts it away. | solid | 0.5 to 2 |
+| `lamp` | An oil lantern with a flame and its warm light. `position` is where it hangs from (it hangs about 1 m below), so place it high. A gust puts it out. | body | |
+
+Ambient effects:
+
+| `variant` | |
+|---|---|
+| `snow` | Snowflakes falling inside a cylinder while Link is in it: the game's weather tag. `radius_m` (1 to 120, default 10) and `height_m` (2 to 120, default 10) are measured from `position` (put it on the floor). |
+| `dust` | Floating motes (the Forbidden Woods' spores, a soft cyan) while Link is in the room. The same cylinder fields as `snow`. |
+| `fireflies` | Fireflies drifting round the spot, each with a small cyan point light. `count` sets how many (1 to 16, default 4). |
+
+Things that move are the game's, with the game's rules:
+
+- Link can push a crate or block onto a `floor_switch`, or carry a jar or barrel there, and it may hold the switch
+  down as a pot does. Keep liftable and pushable decorations out of a room whose puzzle is a floor switch, unless
+  they are the answer.
+- They have no save flag, so a broken pillar, crate or fence, a burnt tapestry or a melted ice block is back the
+  next time the room loads.
+
+**Light colour.** No light of the game takes its colour from its placement. The `light` actor and the torches
+(`bonbori`) and the `lamp` use the game's fixed warm colour. The fireflies' light is a fixed cyan. The goddess
+statues' lights are red, green or blue, but they come with the statue. A cold light for an ice lantern has to come
+from the room's light (the stage's `light`, see [Light](#light)) and the kit's pictures. `brightness` (0.5 to 3)
+sets how strong and how far the `light` actor lights.
+
+**Not offered, and why** (all tried in a test stage):
+
+- The game's steam vents (`Ystm0`), fog and rain (the weather tag's other effects): nothing showed in a mod stage.
+- The shelf (`Otana`): it lay flat on the floor.
+- The Forsaken Fortress flags (`MjFlag`, `SieFlag`): their cloth is a plain orange without a picture, and with
+  the Fortress flag's picture the room's actors were not created.
+- The light shafts (`Yfrlt00`): their archive isn't in the HD game.
+- The water gush (`Ygush00`): a swirl disc without water.
+- The unused Darknut statue (`Itnak`): its model isn't in the HD game, and the game halts.
+- Statues with events (the Tower of the Gods' Beamos, the goddess statues, Hyrule's Link statue) and anything that
+  needs a switch or a save flag (the Tingle statues).
+- Hanging chains and icicles: the game has no standalone actor for them. Model them in the room.
 
 ### Enemies
 
@@ -627,7 +704,8 @@ want it around the origin, and make the spawns, exits and doors fit it.
 
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
   (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
-  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures)). Up to 20000 visible triangles per
+  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures), and have materials of its own:
+  [Extra materials](#extra-materials)). Up to 20000 visible triangles per
   room, with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
@@ -775,6 +853,44 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`
   reports a missing picture or a size the builder refuses; the builder reports a name the kit room doesn't have.
 
+### Extra materials
+
+A texture override changes a kit texture everywhere in the room: all of the room's walls drawn with the kit's wall
+material show the one new wall picture. The game's dungeon rooms use 8 to 15 colour textures each (a lower wall
+course, a floor border, pillars, door frames); a kit room often has one wall material. `extra_materials` gives a room
+**materials of its own**: each one a copy of a kit material that samples new pictures in place of some of its kit
+textures.
+
+```json
+{"room": 0, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "stage-tex/hall.glb",
+ "materials": {"floor": "Y_keyitem_boots_dragon3_lambert108_v", "wall": "lambert5_v", "plinth": "wall_lower"},
+ "textures": {"Txy_koori6": "stage-tex/frost_wall.png"},
+ "extra_materials": {
+   "wall_lower":   {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/wall_lower.png"}},
+   "pillar":       {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/pillar.png"}},
+   "floor_border": {"from": "Y_keyitem_boots_dragon3_lambert108_v", "textures": {"Txy_koori8": "stage-tex/border.png"}}}}
+```
+
+- The key is the new material's name (letters, digits, `_`, `.`, `-`; not a name the kit room's materials have). The
+  ground model's material of that name is drawn with it, as a kit material's name is; `materials` can also map other
+  model materials to it (`"plinth": "wall_lower"` above).
+- `from` is a kit material of the room's kit room (`list_kit_materials`). The copy keeps everything of it: its
+  shader, its samplers (repeat or clamp), its render state (opaque, cut out or see-through), its light and its
+  texture animations. So the new surface is lit and shaded exactly as the kit's surface is; only the picture differs.
+- `textures` maps 1 to 4 of the textures `from` samples to the package's PNGs (the same pictures as for
+  [New pictures for kit textures](#new-pictures-for-kit-textures): colour textures only, 64 to 1024 wide, 8 to 1024
+  high, a full mip chain made for you). The textures it doesn't name stay the kit's.
+- The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
+  change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
+  `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
+- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+  lists it under `unused_extra_materials`).
+- Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
+- Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
+  feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
+  [HUD texture budget](mod-sdk-v2.md#packages-with-content-and-images)). Since this update stage pictures don't count.
+
 ### Memory
 
 The game keeps the room Link is in **and every room its room table lists** (each room behind one of its doors,
@@ -783,14 +899,16 @@ doors loads many rooms. They share the game's memory for room archives: when the
 and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
 
 - A room archive holds only what the room draws: its ground model, the kit materials it uses, the kit textures
-  those sample (or their new pictures) and the kit's shader archives. So its size follows the room: a small room
-  with the kit's own pictures takes 1 to 2 MiB; new pictures take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512)
-  each, in every room that uses them (each room archive is separate: a picture several rooms share is in each).
+  those sample (or their new pictures), its extra materials' pictures and the kit's shader archives. So its size
+  follows the room: a small room with the kit's own pictures takes 1 to 2 MiB; new pictures (texture overrides and
+  extra materials' pictures alike) take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512) each, in every room that uses
+  them (each room archive is separate: a picture several rooms share is in each; inside one room a picture several
+  extra materials use is stored once).
 - **Keep each room's loaded rooms under 96 MiB** together with the stage archive (about 6 MiB). The guideline:
   rooms loaded together x their typical size. Nine rooms of 10 MiB (six 512 x 512 and two 1024 x 1024 pictures
   each) fit; nine rooms with six 1024 x 1024 pictures each (35 MiB) do not.
-- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, the
-  ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
+- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, texture
+  overrides and extra materials' pictures, the ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
   archive and what it loads with its rooms, and the result's notes name a room over the limit.
 - Over the limit: give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
   its two neighbours), use smaller pictures where they are seen from afar, or the kit's own textures in some rooms.
@@ -865,7 +983,11 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   sets the Switch). The door's lock list has `enemies` and `sealed` (a sealed door to the room's own number stands
   in that room), and **Back bars switch** gives the next door back bars; the chest's list makes it appear on the
   switch, appear when the enemies are defeated or wait locked for the switch.
-- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here**.
+- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here** (its **Brightness** next to it). Below them
+  a list of the game's props and ambient effects ([Decorations and ambient effects](#decorations-and-ambient-effects),
+  each with its help as a tooltip), its **Size** where the variant has one, a weather area's **Radius, height (m)**
+  or the fireflies' **Count**, and **Prop ahead** (1.5 m in front of Link, facing him) or **Effect here** (at his
+  feet).
 - **Lava**: **Lava floor here** puts the game's lava floor at Link's feet (its size in the fields next to the
   button) and **Heat shimmer here** the heat haze. In the picture a lava floor shows as an orange outline with
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it
@@ -921,7 +1043,7 @@ prepared yet.
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
-  most 16 actors, and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
+  most 16 actors and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
   the stage archive; see [Memory](#memory).

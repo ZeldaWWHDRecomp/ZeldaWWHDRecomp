@@ -886,7 +886,7 @@ bool stages_overlay(ImDrawList* dl, const View& v, const Value& m, const std::st
                 const bool chest = a.get("actor").string() == "chest";
                 const float lo[3] = {p[0] - 50, p[1], p[2] - 40}, hi[3] = {p[0] + 50, p[1] + 70, p[2] + 40};
                 box3(dl, v, lo, hi, chest ? IM_COL32(255, 210, 80, 230) : IM_COL32(230, 230, 230, 200), 1.5f);
-                label3(dl, v, hi, IM_COL32(240, 220, 150, 230), a.get("id").string() + " (" + a.get("actor").string() + (chest ? " " + a.get("item").string() : std::string()) + ")");
+                label3(dl, v, hi, IM_COL32(240, 220, 150, 230), a.get("id").string() + " (" + a.get("actor").string() + (chest ? " " + a.get("item").string() : a.get("variant").type == Value::String ? " " + a.get("variant").string() : std::string()) + ")");
                 handle(sid, rf + "actors/" + std::to_string(&a - r.get("actors").array.data()) + "/position", p);
             }
         }

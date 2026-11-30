@@ -43,6 +43,14 @@ what is on `devel` and not released yet (also in the
   (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour (or, with
   `"sampler": "_a1"`, its second texture, the lava glow) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
   Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
+- **Mod stages: extra materials, more textures per room.** A room's ground model can now have materials of its own
+  (`"extra_materials"`: `{"wall_lower": {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/lower.png"}}}`):
+  each one a copy of a kit material (its shader, samplers, render state, light and texture animations) that samples
+  new pictures in place of some of its kit textures. So a room is no longer limited to the kit room's texture slots
+  (often one wall slot): a lower wall course, a floor border and pillars can each have their own picture, lit and
+  shaded as the kit's surface. Up to 8 extra materials and 8 different pictures per room, on top of the 8 texture
+  overrides; each picture is stored once per room and `check_stage` counts it in the 96 MiB estimate of the rooms
+  loaded together. (`docs/mod-stages.md`, "Extra materials".)
 - **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
   switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
   crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches
@@ -180,6 +188,17 @@ what is on `devel` and not released yet (also in the
   Retroid Pocket 5) or *Off* (white buttons). "Coloured face button text" follows the chosen colours. The PlayStation
   shapes keep their own colours, and the settings say so. Also on the item menu's settings page and in the macOS
   Controls window. Controls files from before keep working: on reads as Xbox, off as Off.
+- **Mod stages: the game's props and ambient effects.** A mod stage's rooms can be dressed like Nintendo's
+  dungeons with the game's own actors: `"actor": "decoration"` with a `variant` gives the knight statue, the stone
+  tablet, the Tower of the Gods' pedestal and breakable pillar, a burnable tapestry, a red pennant,
+  tables, wooden barricades, push crates and blocks, water jars, barrels, stools, skulls, buckets, rocks, an ice
+  block that melts and an oil lamp, with the game's collision and an optional `scale` where it follows. And
+  `"actor": "ambient"` gives snow or dust motes in a cylinder (`radius_m`, `height_m`) and fireflies with their cyan
+  light. A room holds up to 24 of them on top of its 16 actors, at most 4 ambient effects (the port's particle
+  budget). The `light` actor takes a `brightness` (0.5 to 3). The game's lights take no colour from their placement,
+  so a cold light still has to come from the room's light. The editor's Stages tab and `place_in_stage` place them,
+  and Check warns about a heat haze with a template other than Dragon Roost's. (`docs/mod-stages.md`, "Decorations
+  and ambient effects".)
 
 ### Improved
 
@@ -246,6 +265,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **A code mod with a dungeon was skipped for its room pictures.** A code (guest) mod's package counted every PNG
+  in `assets/` and `textures/` as a HUD texture (at most 32 and 16 MiB decoded), so a mod stage's room pictures
+  pushed it over and the manager skipped the whole package ("Guest package HUD textures exceed 16 MiB decoded").
+  The pictures the package's stage rooms (`textures`, `extra_materials`) and `actor_textures` name are now checked
+  by their own limits only; the HUD limits stay for the package's other images.
 - **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
   game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
   also with Controls › Controller input in the background off: Steam draws these menus over the game without

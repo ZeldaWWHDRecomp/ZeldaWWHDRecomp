@@ -259,6 +259,28 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 }
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
+            } else if (mod_stages::decor_kind(what)) {
+                // the game's decorative props and ambient effects (docs/mod-stages.md "Decorations and ambient effects"):
+                // a prop 1.5 m in front of Link, facing him; an ambient effect where he stands. Its variant and fields as given
+                const std::string variant = p.get("variant").string();
+                if (!mod_stages::decor_variant(what, variant))
+                    return w = "a " + what + " needs \"variant\": " + mod_stages::decor_variant_names(what), false;
+                Value a;
+                a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
+                a["actor"] = what;
+                a["variant"] = variant;
+                const bool here = what == "ambient";
+                const double ahead = here ? 0 : 150;
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
+                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                for (const char* k : {"scale", "radius_m", "height_m", "count"})
+                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                list(*rv, "actors").array.push_back(a);
+                r["added"] = a;
+                if (mod_stages::decor_weather(variant)) r["note"] = "the area is a cylinder from Link's feet up: radius_m and height_m (default 10 m each)";
             } else if (mod_stages::puzzle_kind(what)) {
                 // the puzzle kit and the decoration (docs/mod-stages.md "Switches and puzzles"): a switch, torch, fire or
                 // flame 1.5 m in front of Link, facing him; an AND, an area switch or a light where he stands. Its fields
@@ -273,7 +295,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
                 if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
-                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing"})
+                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
@@ -298,7 +320,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
             } else
                 return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
-                           "light, and_switch, area_switch, fire, lava_flame, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", false;
+                           "light, and_switch, area_switch, fire, lava_flame, decoration, ambient, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", false;
             return true;
         });
         return r;
@@ -344,7 +366,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         return r;
     }
     if (command == "import_texture") {
-        // a picture for a room's "textures" (stage_builder.py override_textures): the size rules are the builder's
+        // a picture for a room's "textures" or "extra_materials" (stage_builder.py override_textures): the size rules are the builder's
         Package* pkg = package(p, why);
         if (!pkg) return r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
@@ -381,7 +403,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         r["texture"] = as;
         r["width"] = double(width);
         r["height"] = double(height);
-        r["next"] = "set_stage_field rooms/<n>/textures {\"<kit texture>\": \"" + as + "\"} (list_kit_materials names a kit room's textures), then rebuild_stage";
+        r["next"] = "set_stage_field rooms/<n>/textures {\"<kit texture>\": \"" + as + "\"} (list_kit_materials names a kit room's textures), or for a surface of its own "
+                    "rooms/<n>/extra_materials {\"<new material>\": {\"from\": \"<kit material>\", \"textures\": {\"<kit texture>\": \"" + as + "\"}}}, then rebuild_stage";
         ok = true;
         return r;
     }

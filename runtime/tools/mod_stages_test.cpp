@@ -386,6 +386,70 @@ int main() {
         }
     }
 
+    // extra materials: new materials of the room, copies of a kit material sampling package PNGs
+    {
+        std::string text = kValid;
+        text.replace(text.find("\"materials\": {\"wall\": \"wall_v\"}"), 0,
+                     "\"extra_materials\": {\"wall_lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "
+                     "\"pillar\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\", \"Txq_toudo.\": \"stage-tex/brass.png\"}}}, ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why));
+        const auto& xs = m[0].rooms[0].extra_materials;
+        assert(xs.size() == 2 && xs.at("wall_lower").from == "wall_v" && xs.at("wall_lower").textures.at("Txy_koori6") == "stage-tex/lower.png" &&
+               xs.at("pillar").textures.size() == 2 && m[0].rooms[1].extra_materials.empty());
+        const Value tr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; });
+        const Value& rx = tr.get("rooms").array[0].get("extra_materials");
+        assert(rx.get("pillar").get("from").string() == "wall_v" && rx.get("pillar").get("textures").get("Txq_toudo.").string() == "/pkg/stage-tex/brass.png");
+        assert(tr.get("rooms").array[1].get("extra_materials").type == Value::Null);
+        // the shape: a name of letters, digits, _ . -; "from" and 1..4 textures; pictures of the package; nothing else
+        const std::vector<std::pair<std::string, std::string>> bad = {
+            {"\"wall_lower\"", "\"wall lower\""},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"textures\": {}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"shader\": 1, \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"../lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.jpg\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.png\", \"a\": \"x/a.png\", \"b\": \"x/b.png\", \"c\": \"x/c.png\", \"d\": \"x/d.png\"}}, "}};
+        for (const auto& [from, to] : bad) {
+            std::string t = text;
+            t.replace(t.find(from), from.size(), to);
+            assert(!parse(parse_json(t), m, why) && why.find("extra") != std::string::npos);
+        }
+        // up to 8 extra materials and 8 different pictures a room (each texture here a picture of its own)
+        auto many = [&](unsigned materials, unsigned each) {
+            std::string x = "\"extra_materials\": {";
+            for (unsigned k = 0; k < materials; ++k) {
+                x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {";
+                for (unsigned j = 0; j < each; ++j) x += std::string(j ? ", " : "") + "\"T" + std::to_string(j) + "\": \"p/" + std::to_string(k) + "_" + std::to_string(j) + ".png\"";
+                x += "}}";
+            }
+            std::string t = kValid;
+            t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+            return parse(parse_json(t), m, why);
+        };
+        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        // check: a missing picture and a size the builder refuses are errors at the extra material's field
+        auto png = [](uint32_t w, uint32_t h) {
+            std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+            for (uint32_t v : {w, h})
+                for (int k = 3; k >= 0; --k) b.push_back(uint8_t(v >> (8 * k)));
+            b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
+            return b;
+        };
+        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""}}) {
+            const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "stage-tex/lower.png" ? lower : p == "stage-tex/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
+            unsigned found = 0;
+            for (const auto& pr : probs)
+                found += pr.field.rfind("rooms/0/extra_materials/", 0) == 0 && pr.field.find("/textures/Txy_koori6") != std::string::npos && pr.severity == "error" &&
+                         pr.message.find(expect) != std::string::npos;
+            assert(found == (expect.empty() ? 0u : 1u));  // a picture two extra materials share is checked (and counted) once
+        }
+        // a kit room used as it is has none
+        std::string t = text;
+        t.replace(t.find("\"ground\": \"assets/room.glb\""), std::strlen("\"ground\": \"assets/room.glb\""), "\"ground\": \"kit\"");
+        assert(!parse(parse_json(t), m, why) && why.find("extra materials") != std::string::npos);
+    }
+
     // phase 3: the dungeon map's title and the rooms' floors
     {
         std::string text = kValid;
@@ -739,6 +803,115 @@ int main() {
             for (const auto& q : path) assert(std::fabs(q[0] - 10) <= sx / 2 && std::fabs(q[2] - 20) <= sz / 2 && q[1] == -315);
         }
     }
+    // the decorations and ambient effects (mod_stages_decor.h): the variants' words, scale, the weather cylinder,
+    // fireflies, a light's brightness, the per-room limits and Check's heat-haze template warning
+    {
+        // every variant has a word and a known collision; Nintendo's own words where the game's rooms place the actor
+        std::set<std::string> seen;
+        for (const auto& d : kDecorVariants) {
+            assert(decor_kind(d.kind) && seen.insert(std::string(d.kind) + "/" + d.variant).second && std::strlen(d.name) <= 8);
+            const std::string col = d.collision;
+            assert(col == "solid" || col == "body" || col == "none");
+            assert(d.scale_max == 0 || (d.scale_min > 0 && d.scale_min < 1 && d.scale_max >= 1 && d.scale_default >= d.scale_min && d.scale_default <= d.scale_max));
+            DecorNative n;
+            std::string w;
+            assert(decor_native(d.kind, d.variant, DecorFields{}, n, w) && n.name == d.name);
+        }
+        DecorNative n;
+        std::string w;
+        assert(decor_native("decoration", "water_jar", {}, n, w) && n.name == "Kmtub" && n.params == 0x727FFF3Fu && n.tag == "ACTR" && n.angle_z == 0x00FF);
+        assert(decor_native("decoration", "skull", {}, n, w) && n.name == "Odokuro" && n.params == 0x757FFF3Fu);
+        assert(decor_native("decoration", "crate", {}, n, w) && n.name == "Kkiba" && (n.params >> 31) == 1 && ((n.params >> 24) & 15) == 0 &&
+               ((n.params >> 8) & 0xFF) == 0xFF && n.angle_z == 0xFFFF);  // no buoy, no switch, no path
+        assert(decor_native("decoration", "pennant", {}, n, w) && n.name == "TrFlag" && n.params == 0);
+        assert(!decor_native("decoration", "dragon", {}, n, w) && w.find("knight_statue") != std::string::npos);
+        DecorFields big;
+        big.scale = 1.5;
+        assert(decor_native("decoration", "tapestry", big, n, w) && n.tag == "SCOB" && n.scale[0] == 15 && n.scale[1] == 15 && n.scale[2] == 15);
+        assert(decor_native("decoration", "tapestry", {}, n, w) && n.tag == "ACTR");  // the game's own size stays in the plain table
+        // the weather tag: mode 1 (radius scale x * 500), height scale y * 5000, no switch, no tint, the effect in byte 1
+        DecorFields area;
+        area.radius = 12, area.height = 8;
+        assert(decor_native("ambient", "snow", area, n, w) && n.name == "ky_tag0" && n.tag == "SCOB" && n.angle_z == 1 && n.angle_x == 0x00FF);
+        assert((n.params & 0xFF) == 0xFF && ((n.params >> 8) & 0xFF) == 2 && (n.params >> 24) == 1 && ((n.params >> 16) & 0xFF) == 24);
+        assert(n.scale[0] == 24 && n.scale[2] == 24 && n.scale[1] == 2);  // 24 * 50 = 1200 units; 2 * 500 = 1000 >= 800
+        assert(decor_native("ambient", "dust", area, n, w) && ((n.params >> 8) & 0xFF) == 6);
+        DecorFields flies;
+        flies.count = 6;
+        assert(decor_native("ambient", "fireflies", flies, n, w) && n.name == "ho" && n.params == 5);
+        assert(decor_needs_template("heat_shimmer", "") && !decor_needs_template("ambient", "snow"));
+        assert(!decor_variant("ambient", "steam") && !decor_variant("ambient", "fog") && !decor_variant("decoration", "shelf"));  // not shown in a mod stage in the test
+
+        auto room = [](const std::string& actors) {
+            return R"({"stages": [{"id": "deco", "template": "M_NewD2", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}], "actors": [)" +
+                   actors + "]}]}]}";
+        };
+        auto at = [](const std::string& id, const std::string& kind, const std::string& more) {
+            return "{\"id\": \"" + id + "\", \"actor\": \"" + kind + "\", " + more + (more.empty() ? "" : ", ") + "\"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}";
+        };
+        const std::string good = at("s", "decoration", "\"variant\": \"knight_statue\", \"angle\": 90") + "," +
+                                 at("t", "decoration", "\"variant\": \"tapestry\", \"scale\": 1.5") + "," +
+                                 at("snow", "ambient", "\"variant\": \"snow\", \"radius_m\": 12, \"height_m\": 8") + "," +
+                                 at("ff", "ambient", "\"variant\": \"fireflies\", \"count\": 6") + "," +
+                                 at("glow", "light", "\"brightness\": 2.5");
+        std::vector<Stage> m;
+        if (!parse(parse_json(room(good)), m, w)) fprintf(stderr, "deco: %s\n", w.c_str());
+        assert(parse(parse_json(room(good)), m, w));
+        const Value r = recipe(m[0], "Zdeco000", {{"deco", "Zdeco000"}}, [](const std::string& p) { return p; });
+        const auto& acts = r.get("rooms").array[0].get("actors").array;
+        assert(acts.size() == 5 && acts[0].get("name").string() == "zouK" && acts[0].get("tag").string() == "SCOB" && acts[0].get("angle").number == 90 &&
+               acts[0].get("scale").array[0].number == 5);  // the knight statue's own default size
+        assert(acts[1].get("name").string() == "Mcrtn" && acts[1].get("tag").string() == "SCOB" && acts[1].get("scale").array[0].number == 15);
+        assert(acts[2].get("name").string() == "ky_tag0" && acts[2].get("scale").array[0].number == 24 && uint32_t(acts[2].get("angle_z").number) == 1);
+        assert(acts[3].get("name").string() == "ho" && uint32_t(acts[3].get("params").number) == 5);
+        assert(acts[4].get("name").string() == "bonbori" && acts[4].get("scale").array[0].number == 25);  // light power follows scale x
+        // refusals
+        auto refused = [&](const std::string& actors, const std::string& part) {
+            std::vector<Stage> o;
+            std::string why2;
+            const bool ok = parse(parse_json(room(actors)), o, why2);
+            if (ok || why2.find(part) == std::string::npos) fprintf(stderr, "expected \"%s\", got %s \"%s\"\n", part.c_str(), ok ? "success" : "failure", why2.c_str());
+            return !ok && why2.find(part) != std::string::npos;
+        };
+        int bad = 0;
+        bad += !refused(at("x", "decoration", ""), "needs \"variant\"");
+        bad += !refused(at("x", "decoration", "\"variant\": \"dragon\""), "unknown variant");
+        bad += !refused(at("x", "ambient", "\"variant\": \"crate\""), "unknown variant");
+        bad += !refused(at("x", "decoration", "\"variant\": \"crate\", \"scale\": 2"), "has no \"scale\"");
+        bad += !refused(at("x", "decoration", "\"variant\": \"tapestry\", \"scale\": 3"), "0.5 to 2");
+        bad += !refused(at("x", "decoration", "\"variant\": \"crate\", \"radius_m\": 3"), "field of an ambient effect");
+        bad += !refused(at("x", "ambient", "\"variant\": \"fireflies\", \"radius_m\": 3"), "snow or dust area");
+        bad += !refused(at("x", "ambient", "\"variant\": \"snow\", \"count\": 3"), "for fireflies");
+        bad += !refused(at("x", "ambient", "\"variant\": \"fireflies\", \"count\": 17"), "1 to 16");
+        bad += !refused(at("x", "ambient", "\"variant\": \"snow\", \"radius_m\": 200"), "1 to 120");
+        bad += !refused(at("x", "light", "\"brightness\": 4"), "0.5 to 3");
+        bad += !refused(at("x", "torch", "\"brightness\": 2"), "not a field of a torch");
+        bad += !refused(at("a", "ambient", "\"variant\": \"snow\"") + "," + at("b", "ambient", "\"variant\": \"dust\""), "one snow or dust");
+        {   // five ambient effects (the heat haze counts) and 25 decorations are refused; 16 actors and 24 decorations are not
+            std::string five, many, full;
+            for (int i = 0; i < 4; ++i) five += at("f" + std::to_string(i), "ambient", "\"variant\": \"fireflies\"") + ",";
+            bad += !refused(five + at("h", "heat_shimmer", ""), "up to 4 ambient effects");
+            for (int i = 0; i < 25; ++i) many += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
+            bad += !refused(many, "up to 24 decorations");
+            for (int i = 0; i < 16; ++i) full += at("p" + std::to_string(i), "pot", "") + ",";
+            for (int i = 0; i < 24; ++i) full += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
+            std::vector<Stage> o;
+            assert(parse(parse_json(room(full)), o, w));
+            std::string pots;
+            for (int i = 0; i < 17; ++i) pots += (i ? "," : "") + at("p" + std::to_string(i), "pot", "");
+            bad += !refused(pots, "up to 16 actors besides");
+        }
+        assert(!bad);
+        // Check: the heat haze with another template than Dragon Roost's (its particle is in M_NewD2's bank)
+        std::string text = room(at("v0", "heat_shimmer", ""));
+        text.replace(text.find("M_NewD2"), 7, "Siren");
+        bool template_warning = false;
+        std::vector<uint8_t> none;
+        for (const auto& pr : check(parse_json(text), [&](const std::string&) { return none; }))
+            template_warning |= pr.severity == "warning" && pr.field == "rooms/0/actors/0" && pr.message.find("M_NewD2's particle bank") != std::string::npos;
+        assert(template_warning);
+    }
     // the enemies of the Rime Observatory (dungeon-design DESIGN-v3 section 6): the Armos, the Peahat and the Wizzrobe as
     // the decomp reads their words, and the three variants a guest mod makes (the game sees the base variant)
     {
@@ -960,6 +1133,19 @@ int main() {
                 if (pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos) (pr.field == "rooms/0" ? hub : others)++;
             if (hub != (side == 1024u) || others) fprintf(stderr, "memory warnings: hub %u others %u (side %u)\n", hub, others, side);
             assert(hub == (side == 1024u) && !others);
+        }
+        // the extra materials' pictures count as overrides do: two 1024 x 1024 pictures per room are over the budget;
+        // the same picture shared by both extra materials of each room is stored (and counted) once and fits
+        for (bool shared : {false, true}) {
+            std::string t = stage(10);
+            const std::string from = "\"textures\": {\"Txy_koori8\": \"a.png\", \"Txy_koori6\": \"b.png\"}";
+            const std::string to = std::string("\"extra_materials\": {\"lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"a.png\"}}, ") +
+                                   "\"border\": {\"from\": \"floor_v\", \"textures\": {\"Txy_koori8\": \"" + (shared ? "a" : "b") + ".png\"}}}";
+            for (size_t at; (at = t.find(from)) != std::string::npos;) t.replace(at, from.size(), to);
+            unsigned hub = 0;
+            for (const auto& pr : check(parse_json(t), [&](const std::string& p) { return p == "g.glb" ? std::vector<uint8_t>{} : png(1024, 1024); }))
+                hub += pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos && pr.field == "rooms/0";
+            assert(hub == (shared ? 0u : 1u));
         }
     }
 

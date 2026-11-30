@@ -71,6 +71,9 @@ struct Manifest {
     // folder, exempt from the HUD texture budget with limits of their own (notebook_look)
     std::set<std::string> notebook_files;
     std::string notebook_folder;
+    // the pictures the package's stage rooms ("textures", "extra_materials") and actor textures name: the stage builder
+    // and the actor texture loader check them with limits of their own, so they are not HUD textures (budget below)
+    std::set<std::string> world_pictures;
 };
 struct Record {Manifest manifest;fs::path path;bool active=false,loading=false;std::string status,error;Value startup_config;};
 std::mutex mutex;
@@ -215,6 +218,8 @@ Manifest manifest(const fs::path& path){
         std::vector<mod_stages::Stage> stages;std::string why;
         if(!mod_stages::parse(v,stages,why))m.problem="Stages: "+why;
         for(const auto& stage:stages)for(const auto& room:stage.rooms){
+            for(const auto& [texture,png]:room.textures)m.world_pictures.insert(png);
+            for(const auto& [name,extra]:room.extra_materials)for(const auto& [texture,png]:extra.textures)m.world_pictures.insert(png);
             if(room.kit_ground)continue;  // the kit room as it is: no file of the package
             auto checked=path;for(const auto& part:fs::path(room.ground)){checked/=part;require(!fs::is_symlink(checked),"Stage ground paths may not use symlinks");}
             if(m.problem.empty()&&(!fs::is_regular_file(checked)||fs::file_size(checked)>16u*1024*1024))m.problem="Stages: "+stage.id+" room "+std::to_string(room.room)+": the ground model "+room.ground+" is missing or larger than 16 MiB";
@@ -271,6 +276,7 @@ Manifest manifest(const fs::path& path){
         if(m.problem.empty()&&v.get("actor_textures").type!=Value::Null){
             std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
             if(!guest_actor_textures::parse(v,textures,why))m.problem="Actor textures: "+why;
+            for(const auto& t:textures)m.world_pictures.insert(fs::path(t.png).lexically_normal().generic_string());
             for(const auto& t:textures){
                 if(!m.problem.empty())break;
                 auto png=path;for(const auto& part:fs::path(t.png)){png/=part;require(!fs::is_symlink(png),"Actor texture paths may not use symlinks");}
@@ -363,6 +369,7 @@ Manifest manifest(const fs::path& path){
                     if(extension!=".png")continue;
                     const auto relative=entry.path().lexically_relative(path).generic_string();
                     if(m.notebook_files.contains(relative)||(!m.notebook_folder.empty()&&relative.starts_with(m.notebook_folder+"/")))continue;  // the notebook's look
+                    if(m.world_pictures.contains(relative))continue;  // a stage room's or actor's picture (its own limits)
                     require(++count<=32,"Guest package exceeds 32 HUD textures");
                     auto image=guestmods::hud::load_png(path,entry.path().lexically_relative(path).generic_string());
                     pixels+=image.rgba.size();require(pixels<=guestmods::hud::kMaxTextureBytes,"Guest package HUD textures exceed 16 MiB decoded");

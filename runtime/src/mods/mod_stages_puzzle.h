@@ -52,6 +52,7 @@ struct PuzzleFields {
     std::string mode = "once";     // an AND: once (stays on) or while (off again when an input goes off)
     std::string timing = "a";      // a lava flame: a, b (the other beat) or steady
     double radius = 200, height = 200;  // an area switch's cylinder
+    double brightness = 1;         // a light's strength (bonbori's light power follows its scale x: 0.5 to 3)
     bool once = true;              // an area switch stays on (false: only while Link is inside)
     // the enemies' fields (mod_stages_actors.h): an Armos's wake radius and the switch it sleeps until, a Peahat's
     // notice ranges and a Star Gyre's leash (metres; 0: the game's default), a Wizzrobe's room path (its star points)
@@ -155,7 +156,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"crystal_switch", {"sets", "seconds", "hold"}},
         {"floor_switch", {"sets", "weight", "stays_down"}},
         {"torch", {"sets", "seconds", "hold", "style", "lit"}},
-        {"light", {}},
+        {"light", {"brightness"}},
         {"and_switch", {"inputs", "sets", "mode"}},
         {"area_switch", {"sets", "radius", "height", "once"}},
         {"fire", {"stops_on"}},
@@ -169,7 +170,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
-                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path"};
+                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
@@ -210,6 +211,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         return false;
     if (actor == "crystal_switch" && !number("seconds", 0.5, 127, p.seconds)) return false;
     if (actor == "torch" && !number("seconds", 0.4, 84, p.seconds)) return false;
+    if (!number("brightness", 0.5, 3, p.brightness)) return false;
     if (!number("radius", 40, 2580, p.radius) || !number("height", 10, 2550, p.height)) return false;
     if (has("inputs")) {
         const Value& in = av.get("inputs");
@@ -295,6 +297,8 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
         const uint32_t burn = p.seconds > 0 ? torch_steps(p.seconds) : 0xFF;
         n.tag = "SCOB", n.name = "bonbori", n.scaled = true, n.angle_z = 0;
         n.params = sets << 24 | hold << 16 | burn << 8 | kind;
+        if (actor == "light")  // its light power target is the actor's scale x (d_a_ep.cpp: mLightPowerTarget = scale.x)
+            n.scale[0] = n.scale[1] = n.scale[2] = uint8_t(std::clamp(std::lround(p.brightness * 10), 5L, 30L));
         return true;
     }
     if (actor == "and_switch") {
