@@ -1131,7 +1131,9 @@ void release_images() {
         i.image = 0, i.failed = false;
     }
 }
+uint32_t g_highlighted = ~0u, g_highlight_page = 0;  // the floor shown the buttons were last told
 void hide_map() {
+    g_highlighted = ~0u;
     if (!g_shown) return;
     guestmods::hud::store().drop(kMapOwner);
     release_images();
@@ -1300,10 +1302,19 @@ void draw_map(Cpu* c) {
             if (down & (input::kUp | input::kDown)) to = std::clamp(now + ((down & input::kUp) ? 1 : -1), 0, int(m.floors.size()) - 1);
         }
         was_touch = pad.touch, was_buttons = pad.buttons;
+        if (page && (now < 0 || now >= int(m.floors.size()))) {  // (set before the page had the stage's floors)
+            const auto at = std::find(m.floors.begin(), m.floors.end(), m.link_floor);
+            if (to < 0 && at != m.floors.end()) st8(page + 0x3D0, uint8_t(ld8(page + 0x91F) + (at - m.floors.begin())));
+        }
         if (page && to >= 0 && to < int(m.floors.size()) && to != now) {
             st8(page + 0x3D0, uint8_t(ld8(page + 0x91F) + to));
-            guest_call(c, GC(0x02656330), {page});  // hdDungeonMap_c::updateFloorParts: the buttons' highlight
             if (const auto sound = story_notebook::game_ui().sound) sound(c, "SE_MENU_MINI_WINDOW_OPEN");
+        }
+        // the buttons' highlight follows the floor shown (hdDungeonMap_c::updateFloorParts), also when the page
+        // opens or Link's floor changes it
+        if (page && (ld8(page + 0x3D0) != g_highlighted || page != g_highlight_page)) {
+            g_highlighted = ld8(page + 0x3D0), g_highlight_page = page;
+            guest_call(c, GC(0x02656330), {page});
         }
     }
     const int shown_index = page ? int(ld8(page + 0x3D0)) - int(ld8(page + 0x91F)) : -1;
@@ -1312,7 +1323,8 @@ void draw_map(Cpu* c) {
         static int last_floor = 0, last_link = 0;
         static size_t last_count = 0;
         if (floor != last_floor || m.link_floor != last_link || m.floors.size() != last_count)
-            LOG("[mod-stages] map page: floor %d shown, Link's %d, %zu floors (lowest %d)", floor, m.link_floor, m.floors.size(), m.floors.empty() ? 0 : m.floors[0]);
+            LOG("[mod-stages] map page: floor %d shown, Link's %d, %zu floors (lowest %d; page floor %02X, first %02X)", floor, m.link_floor, m.floors.size(),
+                m.floors.empty() ? 0 : m.floors[0], page ? ld8(page + 0x3D0) : 0, page ? ld8(page + 0x91F) : 0);
         last_floor = floor, last_link = m.link_floor, last_count = m.floors.size();
     }
     double x0 = 1e30, z0 = 1e30, x1 = -1e30, z1 = -1e30;  // every room of the floor: the map doesn't move as rooms are found
