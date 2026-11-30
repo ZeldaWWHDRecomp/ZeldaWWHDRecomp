@@ -229,6 +229,12 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Instant text and No text pauses outside talks** (#753). Both mods (Settings › Mods) only acted while the talk
+  window was the active message window, so item-get, chest and other event messages kept typing letter by letter
+  and kept their built-in pauses (No text pauses only took effect after a first talk). They now act on every message
+  window while a message is shown and as soon as they are switched on; Instant text also shows the rest of an
+  item-get message at once, which the message's own "type the rest" mark had kept typing. Choices and the waits for
+  a button stay. `WWHD_INSTANT_TEXT_LOG=1` now logs every message.
 - **Mod stages: a hub with many doors loads.** Each room archive of a mod stage carried the kit room's whole room
   model (all its textures and models, about 22 MB for even the smallest room), and the game loads a room together
   with every room behind its doors and joins: a hub with six or more of them ran out of the game's memory for room
