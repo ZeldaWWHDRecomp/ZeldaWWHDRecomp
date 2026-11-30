@@ -429,7 +429,9 @@ def copy_texture(w, texture):
     return dst, size
 
 
-def copy_material(w, material, index, name, shader_archive, textures):
+def copy_material(w, material, index, name, shader_archive, textures, rename=None):
+    """`rename`: {source texture name: the name the copy samples instead} (a mod stage's extra material: a kit
+    material cloned to sample a new picture, stage_builder.py)"""
     src, out, data = w.src, w.out, w.data
     dst = w.block(material, 0x4C)
     out.set_rel(dst + 4, append_string(out, name))
@@ -456,6 +458,7 @@ def copy_material(w, material, index, name, shader_archive, textures):
     dst_refs = w.block(refs, 8 * ntex)
     for i in range(ntex):
         t = src.cstr(src.rel(refs + 8 * i))
+        t = rename.get(t, t) if rename else t
         out.set_rel(dst_refs + 8 * i, append_string(out, t))
         out.set_rel(dst_refs + 8 * i + 4, textures[t])
     out.set_rel(dst + 0x28, dst_refs)
@@ -491,8 +494,10 @@ def copy_material(w, material, index, name, shader_archive, textures):
     return dst
 
 
-def write_model(w, model_at, name, shapes, taken, materials, textures, center):
-    """One output FMDL `name` with the taken triangles of `shapes`, positions relative to `center`."""
+def write_model(w, model_at, name, shapes, taken, materials, textures, center, sources=None, retexture=None):
+    """One output FMDL `name` with the taken triangles of `shapes`, positions relative to `center`.
+    sources: {material name: the source material it is a copy of} (a material not in `materials`);
+    retexture: {material name: {source texture: texture it samples instead}} (copy_material's rename)."""
     src, out = w.src, w.out
     dst_model = w.block(model_at, 0x30)
     out.set_rel(dst_model + 4, append_string(out, name))
@@ -518,7 +523,9 @@ def write_model(w, model_at, name, shapes, taken, materials, textures, center):
         if shapes[si].material not in used_materials:
             used_materials.append(shapes[si].material)
     material_at = dict(materials)
-    dst_materials = [(m, copy_material(w, material_at[m], i, m, name, textures)) for i, m in enumerate(used_materials)]
+    sources, retexture = sources or {}, retexture or {}
+    dst_materials = [(m, copy_material(w, material_at[sources.get(m, m)], i, m, name, textures, retexture.get(m)))
+                     for i, m in enumerate(used_materials)]
     out.set_rel(dst_model + 0x18, append_dictionary(out, dst_materials))
     dst_vertex_array = out.append(bytes(0x20 * len(order)), 4)
     out_shapes, vertices, triangles = [], 0, 0
@@ -598,11 +605,11 @@ def write_model(w, model_at, name, shapes, taken, materials, textures, center):
     return dst_model, triangles, used_materials
 
 
-def copy_animation(w, mname, used_materials, name, dst_model, group=0x34):
+def copy_animation(w, mname, used_materials, name, dst_model, group=0x34, sources=None):
     """The room's texture animation of BG model `mname`, its rows for `used_materials` only, as the animation `name`
     of the output model (an island's water: its ripples and flow). None when none of them moves. `group`: the BFRES
     animation group, 0x34 the texture SRT animations (model.btk), 0x30 the colour animations (model.brk); both are
-    FSHU material animations."""
+    FSHU material animations. sources: {material: the material it is a copy of}: a copy moves as its source does."""
     src, out = w.src, w.out
     entries = dict(src.dict(src.rel(group))) if src.rel(group) else {}
     require(mname in entries, 'the room has no texture animation for ' + mname)
@@ -610,7 +617,8 @@ def copy_animation(w, mname, used_materials, name, dst_model, group=0x34):
     require(src.b[animation:animation + 4] == b'FSHU' and 1 < src.u32(animation + 0x10) <= 1000, 'unsupported room texture animation')
     rows = src.rel(animation + 0x2C)
     row_of = {src.cstr(src.rel(rows + i * 32 + 0x10)): rows + i * 32 for i in range(src.u16(animation + 0x14))}
-    kept = [(m, row_of[m]) for m in used_materials if m in row_of]
+    sources = sources or {}
+    kept = [(m, row_of[sources.get(m, m)]) for m in used_materials if sources.get(m, m) in row_of]
     if not kept:
         return None
 
