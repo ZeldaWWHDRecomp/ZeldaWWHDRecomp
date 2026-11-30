@@ -556,15 +556,18 @@ class GateEvents(unittest.TestCase):
         self.assertEqual(cam['name'], 'UNITRANS')
         self.assertEqual((cam['props']['RelActor'], cam['props']['RelUseMask']), ('@STARTER', '--oo'))
         self.assertEqual((cam['props']['Center'], cam['props']['Eye'], cam['props']['Timer']), ([(0.0, 150.0, 0.0)], [(200.0, 250.0, 700.0)], [30]))
-        keeper = ev['staff'][1]['cuts'][0]
-        self.assertEqual((keeper['wait'], keeper['props']['Timer']), ([cam['set']], [40]))
+        self.assertEqual(ev['staff'][1]['cuts'][0]['name'], 'WAIT')  # (a staff's first cut starts at once: the count waits in the second)
+        keeper = ev['staff'][1]['cuts'][1]
         gate = ev['staff'][3]['cuts']
         self.assertEqual([c['name'] for c in gate], ['WAIT', 'OPEN', 'WAIT'])
+        # the hold counts from the shutter's OPEN end (fire_off_cam's shape): the shot never cuts the opening short
+        self.assertEqual((keeper['wait'], keeper['props']['Timer']), ([gate[1]['set']], [40]))
         self.assertEqual((gate[1]['wait'], gate[2]['wait']), ([cam['set']], [keeper['set']]))
         self.assertEqual(ev['end'][0], gate[2]['set'])  # the event ends with the shutter's last cut
         stairs = lst.describe('MOD_STAIRS0')
         self.assertEqual([(s['name'], s['type']) for s in stairs['staff']], [('CAMERA', 2), ('TIMEKEEPER', 4), ('Link', 0), ('MsdanSb', 1)])
-        self.assertEqual(stairs['end'][0], stairs['staff'][1]['cuts'][0]['set'])
+        self.assertEqual(stairs['end'][0], stairs['staff'][1]['cuts'][1]['set'])
+        self.assertEqual(stairs['staff'][1]['cuts'][1]['wait'], [stairs['staff'][0]['cuts'][0]['set']])  # from the camera's arrival
         # the new flags are the list's own (none reused)
         old = se.EventList(base_list).used_flags()
         new = lst.used_flags() - old

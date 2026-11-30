@@ -273,9 +273,10 @@ def gate_event(lst, spec, flags):
        travel), "hold": frames (the shot after the camera arrives), "fovy": 60, "priority": 0, "jingle": 0,
        "staff": {"name": "Htobi1", "actions": ["OPEN"]} (the gate's own cuts, a shutter's) or absent,
        "dummies": ["MsdanSb"] (actors that must run during the event)}
-    The camera's UNITRANS cut sets a flag when it arrives; the TIMEKEEPER counts `hold` frames from then; the gate's
-    actions start when the camera arrives and its last WAIT waits for the count; the event ends with the gate's last cut
-    (or the count, without a gate staff)."""
+    The camera's UNITRANS cut sets a flag when it arrives; the gate's actions start then (a cut with start flags begins
+    as soon as they are set, one without them when the cut before it ends); the TIMEKEEPER counts `hold` frames from the
+    end of the gate's last action (from the camera's arrival without a gate staff); the gate's last WAIT waits for the
+    count, and the event ends with it (or with the count)."""
     cam_end, count_end = next(flags), next(flags)
     staff = []
     move = max(1, int(spec.get('move', 30)))
@@ -283,18 +284,28 @@ def gate_event(lst, spec, flags):
     cam_props = [('RelActor', '@STARTER'), ('RelUseMask', '--oo'), ('Center', [tuple(spec['center'])]), ('Eye', [tuple(spec['eye'])]),
                  ('Fovy', [float(spec.get('fovy', 60))]), ('Timer', [move]), ('BGCheck', [3])]
     staff.append({'name': 'CAMERA', 'type': 2, 'cuts': [{'name': 'UNITRANS', 'set': cam_end, 'props': cam_props}]})
-    staff.append({'name': 'TIMEKEEPER', 'type': 4, 'cuts': [{'name': 'COUNTDOWN', 'wait': [cam_end], 'set': count_end, 'props': [('Timer', [hold])]}]})
-    staff.append({'name': 'Link', 'type': 0, 'cuts': [{'name': '001n_wait', 'set': next(flags)}]})
-    end = [count_end]
     gs = spec.get('staff')
+    gate = None
+    count_after = cam_end
     if gs:
+        # the gate's cuts: WAIT, its actions (the first when the camera has arrived, each after the one before: a cut
+        # without start flags waits for the previous cut's end), then a WAIT for the hold; the hold counts from the end
+        # of its last action (as fire_off_cam's TIMEKEEPER counts from the fire's OFF)
         cuts = [{'name': 'WAIT', 'set': next(flags)}]
         for k, act in enumerate(gs['actions']):
             cuts.append({'name': act, 'wait': [cam_end] if k == 0 else [], 'set': next(flags)})
-        last = next(flags)
-        cuts.append({'name': 'WAIT', 'wait': [count_end], 'set': last})
-        staff.append({'name': gs['name'], 'type': 0, 'cuts': cuts})
-        end = [last]
+        count_after = cuts[-1]['set']
+        cuts.append({'name': 'WAIT', 'wait': [count_end], 'set': next(flags)})
+        gate = {'name': gs['name'], 'type': 0, 'cuts': cuts}
+    # a staff's first cut starts with the event whatever its start flags (only the cuts after it check them,
+    # dEvDtBase_c::advanceCutLocal): the TIMEKEEPER waits in a WAIT first, as fire_off_cam's does
+    staff.append({'name': 'TIMEKEEPER', 'type': 4, 'cuts': [{'name': 'WAIT', 'set': next(flags)},
+                                                          {'name': 'COUNTDOWN', 'wait': [count_after], 'set': count_end, 'props': [('Timer', [hold])]}]})
+    staff.append({'name': 'Link', 'type': 0, 'cuts': [{'name': '001n_wait', 'set': next(flags)}]})
+    end = [count_end]
+    if gate:
+        staff.append(gate)
+        end = [gate['cuts'][-1]['set']]
     for d in spec.get('dummies', []):
         staff.append({'name': d, 'type': 1, 'cuts': [{'name': 'dummy', 'set': next(flags)}]})
     return lst.add(spec['name'], staff, end, int(spec.get('priority', 0)), int(spec.get('jingle', 0)), flags)

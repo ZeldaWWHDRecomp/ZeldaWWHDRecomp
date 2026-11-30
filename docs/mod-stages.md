@@ -465,8 +465,8 @@ switch is already on when the room loads is open from the start, without a shot 
 room, or leaving the stage and coming back).
 
 - `camera` (optional): `position` and `target`, places in the room (the camera stands at `position` and looks at
-  `target`), and/or `seconds` (0.5 to 20): how long the shot stays after the camera arrives (a shutter's shot also
-  waits until the shutter is open). The defaults: the tower shutter 1, the other shutters 0.7, the big gate 6, the
+  `target`), and/or `seconds` (0.5 to 20): how long the shot stays after the camera arrives (for a shutter: after
+  it has finished opening or closing). The defaults: the tower shutter 1, the other shutters 0.7, the big gate 6, the
   ladder 2, the stairs 3 and the bridge 2 seconds; the camera takes one second to get there.
 - `"cutscene": false` (a `drop_ladder` or `rising_stairs` only): it moves without the shot. The shutters, the big
   gate and the bridge move only inside their shot (the game's own way), so they always have it.
@@ -482,6 +482,10 @@ when two of them give different `camera` offsets or seconds). A ladder or stairs
 
 Limits:
 
+- A gate (and a fire with `stops_on`) notices its switch only from about a second after its room has loaded, as the
+  game's do: a switch that changes in that first second (Link arriving on a floor switch, an area switch round a
+  spawn point) leaves the gate as it was until the room loads again. Keep spawn points and doors' landings off the
+  switches that drive gates.
 - The light bridge's shot plays once per save file, as the game's: the game marks it seen in a story flag it
   shares with the Tower of the Gods' bridge (after the Tower of the Gods it never plays). The bridge itself always
   appears and fades with its switch.

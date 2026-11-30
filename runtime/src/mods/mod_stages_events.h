@@ -36,7 +36,7 @@ struct GateFields {
     bool cutscene = true;     // "cutscene": false: no camera shot (a ladder or the stairs only)
     bool has_camera = false;  // "camera" given
     std::array<double, 3> camera_position{}, camera_target{};  // world units ("camera" {position, target})
-    double seconds = 0;       // the shot's length after the camera arrives (0: the kind's)
+    double seconds = 0;       // the shot's length after the camera arrives, a shutter's after it has moved (0: the kind's)
     double length_m = 6;      // a drop ladder: 4.5, 6, 9, 12 or 15
     bool tall = false;        // the stairs: 31 steps up 8 m (the game plays no shot for them) instead of 15 up 4 m
     bool operator==(const GateFields&) const = default;
