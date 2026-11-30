@@ -90,6 +90,7 @@ MAX_TEXTURES = 8           # texture overrides per room
 MAX_EXTRA_MATERIALS = 8    # extra materials per room (kit materials cloned to sample new pictures)
 MAX_EXTRA_PICTURES = 8     # distinct new pictures the extra materials of a room sample
 MAX_EXTRA_TEXTURES = 4     # textures one extra material gives new pictures
+MAX_ROOM_ACTORS = 16 + 24  # a room's gameplay actors and its decorations (mod_stages_manifest.h, mod_stages_decor.h)
 MAX_TEXTURE_SIDE = 1024
 MAX_PNG = 8 * 1024 * 1024
 # the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
@@ -1538,7 +1539,8 @@ def check_recipe(r):
         require(len({v for e in extras.values() for v in e['textures'].values()}) <= MAX_EXTRA_PICTURES,
                 'room %d: the extra materials give up to %d distinct pictures' % (x['room'], MAX_EXTRA_PICTURES))
         actors = x.get('actors', [])
-        require(isinstance(actors, list) and len(actors) <= 16, 'room %d: at most 16 actors' % x['room'])
+        # 16 actors and 24 decorations and ambient effects (runtime/src/mods/mod_stages_decor.h)
+        require(isinstance(actors, list) and len(actors) <= MAX_ROOM_ACTORS, 'room %d: at most %d actors' % (x['room'], MAX_ROOM_ACTORS))
         for a in actors:
             require(a.get('tag') in ('ACTR', 'SCOB', 'TRES') and isinstance(a.get('name'), str) and 0 < len(a['name']) <= 8 and isinstance(a.get('params'), (int, float))
                     and _point(a.get('position')), 'room %d: invalid actor' % x['room'])

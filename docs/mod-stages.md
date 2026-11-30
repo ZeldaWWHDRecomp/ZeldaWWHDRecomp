@@ -213,7 +213,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
-| `actors` | Up to 16 of the game's actors (see [Actors](#actors)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
+| `actors` | Up to 16 of the game's actors (see [Actors](#actors)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
 
@@ -299,7 +299,9 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `crystal_switch` | The game's crystal switch (`SW_HIT0`): a sword, an arrow, the boomerang or a bomb turns it on. `sets`: its switch. `seconds` (0.5 to 127): it goes off again after that long; without it, it stays on. `hold`: a switch that keeps a timed one on for good (default: the switch of an `and_switch` it feeds). Without `sets` it is a crystal that does nothing (a boomerang target). |
 | `floor_switch` | The game's floor switch (Dragon Roost's, `Kbota_A`). `sets`: its switch. `weight`: `light` (default: Link, a pot) or `heavy` (Iron Boots or a heavy block). `stays_down`: `true` (default: it latches) or `false` (only while something stands on it: the switch goes off when it springs back up; light only). `scale` (1 to 3): a larger plate (1.2 m square at 1, 3.6 m at 3). The game counts something as standing on it only when its middle is well inside the plate's top: measured with a big pot, within about 0.4 m of the middle at `scale` 1, 0.7 m at 2 and 1.1 m at 3. A pot set down by hand lands about half a metre in front of Link, so a plate that takes one should have `scale` 3. |
 | `torch` | The game's torch (`bonbori`). `style`: `stand` (default, Dragon Roost's iron stand), `wooden` (the Tower of the Gods' wooden one) or `wall` (the flame alone: put it on a sconce or brazier of your model). Without `sets` it burns for good (`"lit": false`: it starts unlit and Link can light it; nothing reads it). With `sets` it starts unlit, and lighting it (a burning stick, a fire arrow) sets the switch. `seconds` (0.4 to 84): it goes out again after that long, and its switch goes off; `hold` as for a crystal switch. |
-| `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. |
+| `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. `brightness` (0.5 to 3, default 1): how strong and how far it lights (the game's light power follows the torch's size). Its colour is always the torches' warm one: the game's lights take no colour from their parameters (see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
+| `decoration` | One of the game's props: statues, flags, furniture, crates, jars, ice (`variant`, see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
+| `ambient` | One of the game's ambient effects: snow, dust motes, fireflies (`variant`, see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
 | `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
 | `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link, for good (a fire that goes out on a switch is not offered yet). |
@@ -308,6 +310,80 @@ A room's `actors` are the game's own actors, created by the game when the room l
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
+
+### Decorations and ambient effects
+
+```json
+{"id": "pillar-w", "actor": "decoration", "variant": "pillar", "position": {"x": -600, "y": 0, "z": 900}, "angle": 180},
+{"id": "banner", "actor": "decoration", "variant": "tapestry", "position": {"x": 0, "y": 650, "z": 980}, "angle": 180, "scale": 0.8},
+{"id": "snowfall", "actor": "ambient", "variant": "snow", "position": {"x": 0, "y": 0, "z": 0}, "radius_m": 12, "height_m": 8}
+```
+
+Rooms can be dressed with the game's own props (`"actor": "decoration"`) and ambient effects (`"actor": "ambient"`).
+Each is chosen by its `variant`. They are the game's actors with their models, collision and behaviour. Each one
+works on its own: no switch, event, path or parent actor is needed, and each loads its own object archive.
+
+A room holds up to 24 of them on top of its 16 actors. At most 4 can be ambient effects (a `heat_shimmer` counts
+as one): that is the port's particle budget. A room has at most one snow or dust area, because the game shows one
+weather at a time.
+
+`position` and `angle` place a decoration (props face the way `angle` points, like a chest). `scale` sizes the
+variants that have a range below; the others keep the game's size, because their collision would not follow.
+Collision is the game's own: *solid* means Link stands on it and can't walk through it, *body* means he bumps into
+a cylinder, *none* means he walks through it.
+
+| `variant` | | Collision | `scale` |
+|---|---|---|---|
+| `knight_statue` | Hyrule Castle's knight statue on its brick plinth. Without `scale` it is 0.5 (about 4 m tall); at 1 it is the castle's, taller than an 8 m room. | none | 0.2 to 1 |
+| `stone_tablet` | The islands' stone tablet, about 1 m tall. | solid | |
+| `pedestal` | The Tower of the Gods' statue pedestal, an octagonal drum (it never sinks or rises). | solid | |
+| `pillar` | The Tower of the Gods' stone pillar with its golden top. A bomb or the Skull Hammer topples and breaks it. | solid | |
+| `tapestry` | A hanging cloth on a golden rod. `position` is the rod, so hang it high (y 500 to 700 in an 8 m room). It sways, and fire (a fire arrow, a burning stick) burns it away. | solid | 0.5 to 2 |
+| `pennant` | The small red flag on a pole (the flight platform's). It flutters. | body | 0.5 to 2 |
+| `table`, `long_table` | Brown wooden tables. They drop onto the floor below. | solid | |
+| `fence`, `fence_tall` | Dragon Roost's wooden barricade, one or two tiers. A sword cuts it and fire burns it. | solid | 0.5 to 2 |
+| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. | solid | |
+| `black_block` | Dragon Roost's carved black push block. | solid | |
+| `golden_box` | The Tower of the Gods' carved golden block, pushed and pulled. | solid | |
+| `water_jar`, `barrel`, `stool`, `skull`, `bucket` | Things Link lifts, throws and breaks, as the pots. | body | |
+| `rock` | A small rock Link lifts and throws. | body | |
+| `ice_block` | A green block of ice. Fire melts it away. | solid | 0.5 to 2 |
+| `lamp` | An oil lantern with a flame and its warm light. `position` is where it hangs from (it hangs about 1 m below), so place it high. A gust puts it out. | body | |
+
+Ambient effects:
+
+| `variant` | |
+|---|---|
+| `snow` | Snowflakes falling inside a cylinder while Link is in it: the game's weather tag. `radius_m` (1 to 120, default 10) and `height_m` (2 to 120, default 10) are measured from `position` (put it on the floor). |
+| `dust` | Floating motes (the Forbidden Woods' spores, a soft cyan) while Link is in the room. The same cylinder fields as `snow`. |
+| `fireflies` | Fireflies drifting round the spot, each with a small cyan point light. `count` sets how many (1 to 16, default 4). |
+
+Things that move are the game's, with the game's rules:
+
+- Link can push a crate or block onto a `floor_switch`, or carry a jar or barrel there, and it may hold the switch
+  down as a pot does. Keep liftable and pushable decorations out of a room whose puzzle is a floor switch, unless
+  they are the answer.
+- They have no save flag, so a broken pillar, crate or fence, a burnt tapestry or a melted ice block is back the
+  next time the room loads.
+
+**Light colour.** No light of the game takes its colour from its placement. The `light` actor and the torches
+(`bonbori`) and the `lamp` use the game's fixed warm colour. The fireflies' light is a fixed cyan. The goddess
+statues' lights are red, green or blue, but they come with the statue. A cold light for an ice lantern has to come
+from the room's light (the stage's `light`, see [Light](#light)) and the kit's pictures. `brightness` (0.5 to 3)
+sets how strong and how far the `light` actor lights.
+
+**Not offered, and why** (all tried in a test stage):
+
+- The game's steam vents (`Ystm0`), fog and rain (the weather tag's other effects): nothing showed in a mod stage.
+- The shelf (`Otana`): it lay flat on the floor.
+- The Forsaken Fortress flags (`MjFlag`, `SieFlag`): their cloth is a plain orange without a picture, and with
+  the Fortress flag's picture the room's actors were not created.
+- The light shafts (`Yfrlt00`): their archive isn't in the HD game.
+- The water gush (`Ygush00`): a swirl disc without water.
+- The unused Darknut statue (`Itnak`): its model isn't in the HD game, and the game halts.
+- Statues with events (the Tower of the Gods' Beamos, the goddess statues, Hyrule's Link statue) and anything that
+  needs a switch or a save flag (the Tingle statues).
+- Hanging chains and icicles: the game has no standalone actor for them. Model them in the room.
 
 ### Enemies
 
@@ -841,7 +917,11 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   sets the Switch). The door's lock list has `enemies` and `sealed` (a sealed door to the room's own number stands
   in that room), and **Back bars switch** gives the next door back bars; the chest's list makes it appear on the
   switch, appear when the enemies are defeated or wait locked for the switch.
-- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here**.
+- **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here** (its **Brightness** next to it). Below them
+  a list of the game's props and ambient effects ([Decorations and ambient effects](#decorations-and-ambient-effects),
+  each with its help as a tooltip), its **Size** where the variant has one, a weather area's **Radius, height (m)**
+  or the fireflies' **Count**, and **Prop ahead** (1.5 m in front of Link, facing him) or **Effect here** (at his
+  feet).
 - **Lava**: **Lava floor here** puts the game's lava floor at Link's feet (its size in the fields next to the
   button) and **Heat shimmer here** the heat haze. In the picture a lava floor shows as an orange outline with
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it
@@ -892,7 +972,7 @@ prepared yet.
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
-  most 16 actors, and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
+  most 16 actors and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
   the stage archive; see [Memory](#memory).
