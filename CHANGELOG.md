@@ -24,7 +24,7 @@ what is on `devel` and not released yet (also in the
   `manifest.json` (`"actor_textures"`: id, png, target) and show one on a single live instance with
   `wwhd_actor_texture_bind(actor, id)`, in that actor's create. The first audited target is the magma rock
   (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour (or, with
-  `"sampler": "_a1"`, its warm second texture, so the instance can lose the lava tint) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
+  `"sampler": "_a1"`, its second texture, the lava glow) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
   Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
 - **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
   switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):

@@ -1867,7 +1867,7 @@ game's texture. The mod declares its PNGs in `manifest.json`:
 | `id` | The mod's own name, 1–32 lowercase letters, digits or `-`; unique in the package |
 | `png` | Relative `.png` inside `textures/` or `assets/`; at most 2 MiB, noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512×512 |
 | `target` | `Obj_Magmarock` |
-| `sampler` | Optional: `_a0` (default) the base colour, or `_a1` the rock's second texture (`k_yogan04`, the warm lava colour its material multiplies the base colour by) |
+| `sampler` | Optional: `_a0` (default) the base colour, or `_a1` the rock's second texture (`k_yogan04`, the lava glow its material adds while its colour animation glows) |
 
 At most four entries per package; they share the session's eight texture
 definitions with owned props. Only `guest` packages may declare them; an invalid
@@ -1886,9 +1886,13 @@ on the texture's sampler in all 12 materials of `kyjim_00`: `_a0` replaces the
 base colour (`k_yogan03` on the six `lambert2` materials, `k_yogan01` on the six
 `lambert3` ones), `_a1` replaces `k_yogan04`. Call it once per texture; an
 instance holds at most one texture per sampler, both from the same mod. The
-rock's material multiplies the base colour by `_a1` (warm lava red), so a
-texture that should keep its own colours (ice, say) binds a plain white `_a1`
-companion too; without it the base texture comes out tinted mauve-brown.
+rock's material adds its lava glow through `_a1`, weighted by the rock's colour
+animation (BRK: it glows when it appears and cools within about two seconds),
+and lights the base colour with the actor's own warm light record. For an
+instance with its own colours (ice, say), bind an `_a1` companion in a cool
+colour, and set the instance's own light record (`tevStr` at actor +0x110: its
+light colour, ambient `mColorC0`, `mColorK0`) and BRK frame (+0x740) from your
+own hooks; the Rime Boomerang example does this. The port changes neither.
 Lighting, the rock's colour animation (BRK) and its motion (BCK) stay the game's. The write goes to the
 instance's own material references in its solid heap; no shared model, material
 or texture of the game is changed.
@@ -1917,7 +1921,7 @@ WWHD_REPLACE(0x0236E964, s32, rock_create, (u8* rock)) {
     s32 r = rock_create_original(rock);
     if (r == 4 && my_floe(rock)) {
         wwhd_actor_texture_bind((u32)rock, "floe-ice");     /* "sampler": "_a0" (default) */
-        wwhd_actor_texture_bind((u32)rock, "floe-ice-a1");  /* "sampler": "_a1", plain white */
+        wwhd_actor_texture_bind((u32)rock, "floe-ice-a1");  /* "sampler": "_a1", plain pale blue */
     }
     return r;
 }
