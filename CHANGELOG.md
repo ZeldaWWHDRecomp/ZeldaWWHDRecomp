@@ -35,6 +35,13 @@ what is on `devel` and not released yet (also in the
   compass. The map opens on Link's floor and goes back to it when he moves into another room; his mark shows only
   on his floor, whose button keeps a red dot. The port now draws the floor buttons and the title itself: the game's
   own showed the template dungeon's floors and name under the stage's. The floors are the rooms' `floor` fields.
+- **Mod stages: the dungeon map looks like Nintendo's.** A mod stage's map page is now the game's own page set to
+  the stage: the game's floor buttons with the stage's floors (B5 to 5F) in the game's font and words, Link's face
+  beside his floor's button, the boss skull beside the boss floor with the compass, and the stage's title on the
+  banner in the game's font. The plan is drawn as the game draws its dungeons: sand rooms with a brown edge, faint
+  grey rooms that only the dungeon map shows, the game's door marks, stair plates with the floor they lead to, the
+  game's chest icon (closed chests; opened ones leave the map) and boss skull, and Link's face with his arrow. A
+  room can have a picture of its own on the map (`map_image`). (`docs/mod-stages.md`, "The dungeon map".)
 - **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
   (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
   `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,

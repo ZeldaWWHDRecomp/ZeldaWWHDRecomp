@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-// Mod stages: the dungeon map's floors (mod_stages.cpp draws the map). Which floors get a button, where the
-// buttons are, and which floor the map shows, as on the game's own dungeon map page (hdDungeonMap_c): the map
-// opens on Link's floor, follows him when he changes floor or room (its updateDisplayedFloor), and a floor
-// button shows that floor until then.
+// Mod stages: the dungeon map's floors (mod_stages.cpp draws the map, mod_stages_map.cpp sets the game's page to
+// them). Which floors get a button, where the game's buttons are, the game's floor numbers and the buttons' labels.
 #pragma once
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 #include "mod_stages_manifest.h"
 namespace mod_stages {
@@ -24,64 +25,52 @@ std::vector<int> map_floors(const Rooms& rooms, bool have_map, const std::functi
     return floors;
 }
 
-// The floor buttons, drawn by the port (the game's own buttons are its template dungeon's floors): `count`
-// buttons stacked in the left column, the lowest at the bottom, centred on the game's button column. Places in
-// the GamePad's 854 x 480 units.
+// The game's floor buttons on its dungeon map page (layout DungeonMap_00, parts L_BtnFloor_00..04): stacked from
+// the bottom, the lowest floor's at the bottom, whatever their count. Places in the GamePad's 854 x 480 units.
 struct FloorButton { float x, y, w, h; };
-constexpr float kFloorButtonX = 157, kFloorButtonW = 96, kFloorButtonH = 34, kFloorButtonGap = 46, kFloorButtonsMid = 265;
-inline FloorButton floor_button(size_t count, size_t i) {
-    const float top = kFloorButtonsMid + (float(count) - 1) / 2 * kFloorButtonGap - float(i) * kFloorButtonGap - kFloorButtonH / 2;
-    return {kFloorButtonX, top, kFloorButtonW, kFloorButtonH};
-}
-// the button at (x, y) (GamePad units), -1 none
+constexpr float kFloorButtonX = 155, kFloorButtonW = 96, kFloorButtonH = 34, kFloorButtonGap = 46, kFloorButtonBottom = 345;
+inline FloorButton floor_button(size_t i) { return {kFloorButtonX, kFloorButtonBottom - float(i) * kFloorButtonGap - kFloorButtonH / 2, kFloorButtonW, kFloorButtonH}; }
+// the button at (x, y) (GamePad units) of `count`, -1 none
 inline int floor_button_at(size_t count, float x, float y) {
     for (size_t i = 0; i < count && i < 5; ++i) {
-        const FloorButton b = floor_button(count, i);
+        const FloorButton b = floor_button(i);
         if (x >= b.x && x < b.x + b.w && y >= b.y - 4 && y < b.y + b.h + 4) return int(i);
     }
     return -1;
 }
 
-// The floor the map shows. update() each frame the map page is drawn (closed: shown false); press() for a floor
-// button. Floor 0 is none (there is no floor 0: 1F and up, B1 and down).
-struct MapFloorView {
-    bool open = false;
-    int link_floor = 0, link_room = -1;
-    int shown = 0;
-    int pending_button = -1;  // a press since the last update
-    int pending_step = 0;     // the D-pad since the last update: +1 a floor up, -1 down
+// The game's floor numbers (dMap_GetFloorNo, hdDungeonMap_c): 0x80 is 1F, 0x81 2F, 0x7F B1, 0x7E B2. 10 is none
+// and 0x85 the outdoor floor; floor_of_code gives 0 for those.
+inline uint8_t floor_code(int floor) { return uint8_t(floor > 0 ? 0x7F + floor : 0x80 + floor); }
+inline int floor_of_code(uint8_t code) {
+    if (code >= 0x80 && code <= 0x84) return code - 0x7F;
+    if (code >= 0x7B && code <= 0x7F) return int(code) - 0x80;
+    return 0;
+}
+inline std::string floor_name(int f) { return f > 0 ? std::to_string(f) + "F" : "B" + std::to_string(-f); }
 
-    // the floor to draw: Link's when the page opens and whenever he changes floor or room (the game's
-    // updateDisplayedFloor), else the floor last chosen with a button. A floor without a button now (its
-    // rooms not shown) falls back to Link's.
-    int update(bool page_shown, int floor_of_link, int room_of_link, const std::vector<int>& floors) {
-        if (!page_shown) {
-            open = false, pending_button = -1, pending_step = 0, shown = 0;
-            return 0;
+// A floor button's label as the game words it: the game's own text of the floor (its message labels name B2..4F,
+// `game_text` gives the text of a name such as "B2", "" if none), else the game's text of a floor on the same side
+// (B2 below ground, 1F above) with its number replaced (B3, 5F), else the English name.
+inline std::string floor_label(int f, const std::function<std::string(const std::string&)>& game_text) {
+    const std::string own = floor_name(f);
+    if (f >= -2 && f <= 4 && f != 0) {
+        std::string t = game_text(own);
+        if (!t.empty()) return t;
+    }
+    const std::string model_name = f < 0 ? "B2" : "1F", model = game_text(model_name);
+    const char digit = f < 0 ? '2' : '1';
+    size_t at = std::string::npos, digits = 0;
+    for (size_t i = 0; i < model.size(); ++i)
+        if (std::isdigit((unsigned char)model[i])) {
+            if (at == std::string::npos) at = i;
+            ++digits;
         }
-        if (!open || floor_of_link != link_floor || room_of_link != link_room) shown = floor_of_link;
-        open = true, link_floor = floor_of_link, link_room = room_of_link;
-        if (pending_button >= 0 && pending_button < int(floors.size())) shown = floors[size_t(pending_button)];
-        if (std::find(floors.begin(), floors.end(), shown) == floors.end()) shown = floor_of_link;
-        if (pending_step) {
-            const auto at = std::find(floors.begin(), floors.end(), shown);
-            if (at != floors.end()) {
-                const int i = std::clamp(int(at - floors.begin()) + pending_step, 0, int(floors.size()) - 1);
-                shown = floors[size_t(i)];
-            }
-        }
-        pending_button = -1, pending_step = 0;
-        return shown;
-    }
-    // a floor button (0 the lowest): taken at the next update (an unused button does nothing)
-    void press(int button) {
-        if (open && button >= 0) pending_button = button;
-    }
-    // the floor above (+1) or below (-1) the one shown, at the next update (none past the top or bottom)
-    void step(int dir) {
-        if (open) pending_step = dir > 0 ? 1 : dir < 0 ? -1 : 0;
-    }
-};
+    if (model.empty() || digits != 1 || model[at] != digit) return own;
+    std::string out = model;
+    out[at] = char('0' + (f < 0 ? -f : f));
+    return out;
+}
 
 // Whether a stage door's mark belongs on a floor: a door between two rooms is on both rooms' floors.
 template <class Rooms>
