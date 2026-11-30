@@ -969,7 +969,7 @@ A script that plays as Link needs these:
 
 - **`play` after every warp.** A warp brings the editor view back at the destination: Link takes no input until
   `{"command": "play", "params": {"from": "link"}}` hands him the controls again (give it about 200 frames after
-  the warp, once he has arrived).
+  the warp, once he has arrived), or the warp has `"play": true`, which does it once he is there.
 - **The stick is camera-relative** (`WWHD_STICK=from-to:x:y`, as a player's): after a warp the camera is behind
   Link, so `0:1` walks the way he faces. Holding L (Z-targeting) does not lock on in a scripted run; turn Link with
   the warp's `angle` instead.
@@ -1049,7 +1049,7 @@ A script that plays as Link needs these:
 | `export_package` | `path`, `confirm`, `mod`? | check, then write the package into a new or empty folder |
 | `reload_room` | | enter the current room again |
 | `list_locations` | `group`? | warp destinations (`Islands`, `Rooms`, `Mod stages`, `Quest`) |
-| `warp` | `stage`, `room`, `point`?, `position`?, `angle`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"` |
+| `warp` | `stage`, `room`, `point`?, `position`?, `angle`?, `play`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"`; `"play": true` hands Link the controls once he has arrived |
 | `import_ground` | `file`, `as`?, `confirm`?, `mod`? | copy a room's `.glb` into the package (`assets/<name>.glb`), with its parts, the parts without UVs and its material names |
 | `import_texture` | `file`, `as`?, `confirm`?, `mod`? | copy a picture (an 8-bit RGB or RGBA `.png`, 64..1024 wide in steps of 64, 8..1024 high in steps of 8) into the package (`assets/<name>.png`) for a room's `textures`, which replace kit textures' pictures in that room only ([mod-stages.md](mod-stages.md#new-pictures-for-kit-textures)) |
 | `place_in_stage` | `stage`, `what`, `at`?, `position`?, `room`?, `id`?, `point`?, `to`?, `to_room`?, `to_point`?, `lock`?, `switch`?, `back_switch`?, `item`?, `actor`?, `variant`?, `size`?, `style`?, `height`?, `after`?, `angle`?, the puzzle fields?, `mod`? | put a spawn, an exit box, a door (`lock` `none`, `small_key`, `boss`, `shutter` with a `switch` name or number, `enemies`, or `sealed` with `to_room` the room Link is in; `back_switch` its back bars), a return warp, a chest (`item`, `appears_on_switch`, `appears_when_enemies_dead`, `locked_until_switch`), an enemy (`actor`, `variant`, and an Armos's `wake_radius` and `wakes_on_switch`, a Peahat's `notice_m`, `notice_height_m` and a Star Gyre's `leash_m` and `appears_on_switch`, a Wizzrobe's `appears_on_switch` and `path_points`, its `path`; [mod stages](mod-stages.md#enemies)), a pot, the game's lava floor (`"what": "lava"`, `size` `{x, z}` in game units, default 1000 by 1000, its surface at Link's feet) or the heat haze over it (`heat_shimmer`) of a stage where Link stands; a piece of the puzzle kit or decoration: `crystal_switch`, `floor_switch`, `torch`, `fire` or `lava_flame` 1.5 m ahead facing Link, `and_switch`, `area_switch` or `light` at his feet, with the manifest's fields (`sets`, `inputs`, `seconds`, `hold`, `weight`, `stays_down`, `style`, `lit`, `mode`, `radius`, `height`, `once`, `timing`; [mod stages](mod-stages.md#switches-and-puzzles)); standing in a game room, its entry. A lava floor's size changes with `set_stage_field` (`rooms/<n>/actors/<i>/size`) |

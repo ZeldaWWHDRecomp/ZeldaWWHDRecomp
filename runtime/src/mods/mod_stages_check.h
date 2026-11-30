@@ -529,9 +529,9 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                     }
                     out.push_back({"warning", s.id, "rooms/" + std::to_string(i) + "/ground",
                                    "room " + std::to_string(r.room) + ": " + std::to_string(walls.size()) + " collision wall face" + (walls.size() == 1 ? " is" : "s are") +
-                                       " one-sided with floor behind (near " + at + "): Link walks through a face from its back and can climb over a low one. "
-                                       "Give every wall Link can reach from both sides two faces (Solidify in Blender), and a rail he must not cross about 1.8 m "
-                                       "of collision"});
+                                       " one-sided with floor behind (near " + at + "): where Link can get behind one, he walks through it and climbs over a "
+                                       "low one. Give every wall Link can reach from both sides two faces (Solidify in Blender), and a rail he must not cross "
+                                       "about 1.8 m of collision"});
                 }
             }
         }

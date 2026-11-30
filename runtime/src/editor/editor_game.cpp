@@ -1172,10 +1172,15 @@ public:
                 return why = "no spawn point found for " + to.stage + " room " + std::to_string(to.room) + " in the game's files", false;
         }
         const std::string label = to.label.empty() ? to.stage : to.label;
-        when_free([w, label](Cpu*) {
-            // the editor's view comes back at the destination, as the game's camera shows it
+        const bool play = to.play;
+        when_free([w, label, play](Cpu*) {
+            // the editor's view comes back at the destination, as the game's camera shows it; with "play", Play from Link
+            // once it is back (as a quest step's start does)
             g_resume.set = false;
-            ss::request_warp(w, [label](bool ok, const std::string& why) { set_status(ok ? "Warping to " + label : "Warp: " + why); });
+            ss::request_warp(w, [label, play](bool ok, const std::string& why) {
+                set_status(ok ? "Warping to " + label : "Warp: " + why);
+                if (ok && play) g_play_after = 1;
+            });
         });
         return true;
     }

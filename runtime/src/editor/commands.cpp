@@ -70,7 +70,7 @@ const std::vector<CommandInfo> kCommands = {
     {"list_locations", "Warp destinations: the islands, the game's stages and rooms, the installed packages' stages, and the open mod's actors and quest places.", {{"group", "string", "Islands, Rooms, Mod stages or Quest"}}},
     {"warp", "Warps Link with the game's own stage change. Not during a cutscene, dialogue or menu.",
      {{"stage", "string", "the stage name (sea, M_NewD2, ...), or a package's stage: stage:<mod>/<id>", true}, {"room", "integer", "0..63", true}, {"point", "integer", "a spawn point; without it: the room's first spawn point, or \"position\""},
-      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}}},
+      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}, {"play", "boolean", "hand Link the controls once he has arrived (Play), as a script's walk needs"}}},
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
     {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
@@ -1797,6 +1797,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             to.position = last_place_.position;
             to.angle = last_place_.angle;
         }
+        to.play = p.get("play").type == Value::Bool && p.get("play").boolean;
         if (!warp_to(to, why)) return r;  // warp_back twice: back and forth between the two places
         r["requested"] = true;
         r["to"] = location_value(to);

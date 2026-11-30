@@ -54,6 +54,7 @@ struct Location {
     int point = kFirstSpawn;  // >= 0: that spawn point of the stage
     WorldPoint position;
     int angle = 0;
+    bool play = false;  // the warp command's "play": Link gets the controls once he has arrived (a script's walk)
 };
 
 // A record of the story area (story_mail_book.h): what a mod's progress is made of.
