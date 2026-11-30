@@ -257,8 +257,10 @@ manifest names only the kind, the variant and these fields:
 | `wizzrobe` | `appears_on_switch` | byte 2: it is not there until the switch is on |
 | `wizzrobe` | `path` | byte 3: a room path the port writes from the points; it blinks to them at random |
 
-An Armos on a light floor switch presses it, as Link does (it is heavy enough to ride the switch: the game's
-Armos counts as something standing on it); a heavy floor switch takes only Link with the Iron Boots. Not offered
+An Armos standing on a light floor switch presses it, as Link does (the game's Armos counts as something riding the
+switch): a sleeping Armos placed on one (`wakes_on_switch`) holds it down from the start. An awake Armos chasing
+Link hops, and in the test it never stood on a switch long enough to press it; a heavy floor switch takes only Link
+with the Iron Boots. Not offered
 in mod stages: the Seahat (it attacks only while Link sails) and the Wizzrobe summoners (their summons are the
 port's world-mod pools).
 

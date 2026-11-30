@@ -35,7 +35,7 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: the Armos, the Peahat and the Wizzrobe, and enemy variants for guest mods.** A stage's rooms can
   hold the game's Armos (`wake_radius`; `wakes_on_switch`: it sleeps until a switch), Peahat (`notice_m`,
   `notice_height_m`) and red Wizzrobe (`appears_on_switch`; a `path` of points it blinks between), and an Armos
-  presses a light floor switch. Three variants are placed for a guest mod that changes the enemy: `chuchu` `rime`,
+  standing on a light floor switch presses it. Three variants are placed for a guest mod that changes the enemy: `chuchu` `rime`,
   `wizzrobe` `astromancer` and `peahat` `star_gyre` (the game sees the green ChuChu, the red Wizzrobe and a Peahat);
   the mod asks the port which actor of the manifest it is looking at with `wwhd_stage_actor_tag` (package, stage,
   room, id, kind, variant and its switches). The editor places them (`place_in_stage`, the Stages tab). See
