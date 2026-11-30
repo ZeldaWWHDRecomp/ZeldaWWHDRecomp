@@ -212,10 +212,10 @@ struct GateShot {
     std::array<double, 3> center{}, eye{};  // the gate's frame
     unsigned hold = 30;                     // frames after the camera arrives
     bool operator==(const GateShot& o) const {
-        auto near = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        auto close_to = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
             return std::fabs(a[0] - b[0]) < 2 && std::fabs(a[1] - b[1]) < 2 && std::fabs(a[2] - b[2]) < 2;
         };
-        return near(center, o.center) && near(eye, o.eye) && hold == o.hold;
+        return close_to(center, o.center) && close_to(eye, o.eye) && hold == o.hold;
     }
 };
 inline GateShot gate_shot(const GateKind& k, const GateFields& g, const std::array<double, 3>& position, double angle) {
