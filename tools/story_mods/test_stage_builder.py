@@ -468,6 +468,26 @@ class PuzzleKit(unittest.TestCase):
         tres = sb.chunk(rc, 'TRES')[2]
         self.assertEqual((struct.unpack_from('>I', tres, 8)[0], struct.unpack_from('>H', tres, 0x1C)[0]), (0xFF208001, 0x2FFF))
 
+    def test_decorations_and_ambient(self):
+        # a room's 16 actors and 24 decorations (mod_stages_decor.h): 40 entries pass, 41 are refused; the weather tag's
+        # word, its mode in angle z, its switch in angle x and its three scale bytes are written as the runtime gives them
+        r = recipe(1)
+        weather = {'tag': 'SCOB', 'name': 'ky_tag0', 'params': 0x011802FF, 'position': [0, 0, 0], 'angle': 0, 'angle_x': 0x00FF,
+                   'angle_z': 0x0001, 'scale': [24, 2, 24]}
+        jar = {'tag': 'ACTR', 'name': 'Kmtub', 'params': 0x727FFF3F, 'position': [100, 0, 0], 'angle': 90, 'angle_z': 0x00FF}
+        r['rooms'][0]['actors'] = [weather] + [dict(jar) for _ in range(39)]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        scob = sb.chunk(rc, 'SCOB')
+        self.assertEqual((scob[1], scob[2][:7], struct.unpack_from('>I', scob[2], 8)[0]), (1, b'ky_tag0', 0x011802FF))
+        self.assertEqual(struct.unpack_from('>HhH', scob[2], 0x18), (0x00FF, 0, 0x0001))
+        self.assertEqual(scob[2][0x20:], bytes((24, 2, 24, 0xFF)))
+        actr = sb.chunk(rc, 'ACTR')
+        self.assertEqual((actr[1], actr[2][:5]), (39, b'Kmtub'))
+        r['rooms'][0]['actors'].append(dict(jar))
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+
     def test_door_models_and_sealed(self):
         # the template's models each door needs (d_a_door10.cpp chkMakeKey / chkMakeStop)
         self.assertEqual(sb.door_models({'name': 'door10', 'params': 0x0FFFF0FF}), ['door10'])          # plain

@@ -76,6 +76,7 @@ MAX_TRIANGLES = 20000      # per room, collision and visible model each
 MAX_VERTICES = 65535
 MAX_GLB = 16 * 1024 * 1024
 MAX_TEXTURES = 8           # texture overrides per room
+MAX_ROOM_ACTORS = 16 + 24  # a room's gameplay actors and its decorations (mod_stages_manifest.h, mod_stages_decor.h)
 MAX_TEXTURE_SIDE = 1024
 MAX_PNG = 8 * 1024 * 1024
 # the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
@@ -1291,7 +1292,8 @@ def check_recipe(r):
                                                                           for k, v in tex.items()),
                 'room %d: textures maps up to %d kit texture names to PNG files' % (x['room'], MAX_TEXTURES))
         actors = x.get('actors', [])
-        require(isinstance(actors, list) and len(actors) <= 16, 'room %d: at most 16 actors' % x['room'])
+        # 16 actors and 24 decorations and ambient effects (runtime/src/mods/mod_stages_decor.h)
+        require(isinstance(actors, list) and len(actors) <= MAX_ROOM_ACTORS, 'room %d: at most %d actors' % (x['room'], MAX_ROOM_ACTORS))
         for a in actors:
             require(a.get('tag') in ('ACTR', 'SCOB', 'TRES') and isinstance(a.get('name'), str) and 0 < len(a['name']) <= 8 and isinstance(a.get('params'), (int, float))
                     and _point(a.get('position')), 'room %d: invalid actor' % x['room'])

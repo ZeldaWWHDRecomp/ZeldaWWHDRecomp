@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../mods/mod_stages_decor.h"
 #include "editor_panel.h"
 #include "imgui.h"
 #include "text_entry.h"
@@ -37,6 +38,10 @@ struct StagesUi {
     char sw_name[33] = "door", and_inputs[200] = "", back_switch[33] = "";
     float seconds = 0;
     int chest_rule = 0, torch_style = 0;
+    // the game's decorative props and ambient effects: the chosen variant (an index of kDecorVariants), its fields
+    int decor = 0;
+    float decor_scale = 1, weather_size[2] = {10, 10}, light_brightness = 1;
+    int fireflies = 4;
     Value templates;  // list_stage_templates (asked once)
     bool templates_asked = false, sky_only = false, updraft = false;
 } U;
@@ -365,7 +370,58 @@ void stages_area(const Value& m) {
     ImGui::SameLine();
     if (ImGui::Button("Lava flame ahead")) place("lava_flame", Value());
     ImGui::SameLine();
-    if (ImGui::Button("Light here")) place("light", Value());
+    if (ImGui::Button("Light here")) {
+        Value p;
+        if (U.light_brightness != 1) p["brightness"] = double(U.light_brightness);
+        place("light", p);
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    ImGui::DragFloat("Brightness", &U.light_brightness, 0.05f, 0.5f, 3, "%.2f");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The light's strength (1 the torches'); its colour is always the torches' warm one");
+    // the game's props and ambient effects (docs/mod-stages.md "Decorations and ambient effects")
+    {
+        constexpr int kCount = int(sizeof mod_stages::kDecorVariants / sizeof mod_stages::kDecorVariants[0]);
+        U.decor = std::clamp(U.decor, 0, kCount - 1);
+        const mod_stages::DecorVariant& d = mod_stages::kDecorVariants[U.decor];
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::BeginCombo("##decor", (std::string(d.kind) + ": " + d.label).c_str())) {
+            for (int i = 0; i < kCount; ++i) {
+                const auto& v = mod_stages::kDecorVariants[i];
+                if (ImGui::Selectable((std::string(v.kind) + ": " + v.label).c_str(), i == U.decor)) U.decor = i;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", v.help);
+            }
+            ImGui::EndCombo();
+        }
+        const bool ambient = std::string(d.kind) == "ambient";
+        const bool weather = ambient && mod_stages::decor_weather(d.variant);
+        if (d.scale_max > 0 && !weather) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(90);
+            U.decor_scale = std::clamp(U.decor_scale, float(d.scale_min), float(d.scale_max));
+            ImGui::DragFloat("Size", &U.decor_scale, 0.05f, float(d.scale_min), float(d.scale_max), "%.2f");
+        }
+        if (weather) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(140);
+            ImGui::DragFloat2("Radius, height (m)", U.weather_size, 0.5f, 1, 120, "%.0f");
+        }
+        if (std::string(d.variant) == "fireflies") {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(90);
+            ImGui::SliderInt("Count", &U.fireflies, 1, 16);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(ambient ? "Effect here" : "Prop ahead")) {
+            Value p;
+            p["variant"] = std::string(d.variant);
+            if (d.scale_max > 0 && !weather && std::fabs(U.decor_scale - 1) > 0.001f) p["scale"] = std::round(double(U.decor_scale) * 10) / 10;
+            if (weather) p["radius_m"] = std::round(double(U.weather_size[0])), p["height_m"] = std::round(double(U.weather_size[1]));
+            if (std::string(d.variant) == "fireflies") p["count"] = double(U.fireflies);
+            place(d.kind, p);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.help);
+    }
     // the game's lava floor at Link's feet (its size: the fields, or the corner handle in the picture) and its heat haze
     ImGui::SetNextItemWidth(160);
     ImGui::DragFloat2("Lava size (x, z)", U.lava_size, 10, 100, 25500, "%.0f");

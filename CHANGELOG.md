@@ -163,6 +163,17 @@ what is on `devel` and not released yet (also in the
   Retroid Pocket 5) or *Off* (white buttons). "Coloured face button text" follows the chosen colours. The PlayStation
   shapes keep their own colours, and the settings say so. Also on the item menu's settings page and in the macOS
   Controls window. Controls files from before keep working: on reads as Xbox, off as Off.
+- **Mod stages: the game's props and ambient effects.** A mod stage's rooms can be dressed like Nintendo's
+  dungeons with the game's own actors: `"actor": "decoration"` with a `variant` gives the knight statue, the stone
+  tablet, the Tower of the Gods' pedestal and breakable pillar, a burnable tapestry, a red pennant,
+  tables, wooden barricades, push crates and blocks, water jars, barrels, stools, skulls, buckets, rocks, an ice
+  block that melts and an oil lamp, with the game's collision and an optional `scale` where it follows. And
+  `"actor": "ambient"` gives snow or dust motes in a cylinder (`radius_m`, `height_m`) and fireflies with their cyan
+  light. A room holds up to 24 of them on top of its 16 actors, at most 4 ambient effects (the port's particle
+  budget). The `light` actor takes a `brightness` (0.5 to 3). The game's lights take no colour from their placement,
+  so a cold light still has to come from the room's light. The editor's Stages tab and `place_in_stage` place them,
+  and Check warns about a heat haze with a template other than Dragon Roost's. (`docs/mod-stages.md`, "Decorations
+  and ambient effects".)
 
 ### Improved
 
