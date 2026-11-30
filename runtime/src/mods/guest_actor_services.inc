@@ -77,7 +77,7 @@ void behavior_sink(Cpu* c,uint32_t actor,mod_actor::BehaviorEvent event,const mo
     const uint32_t packet=mod_actor::hit_event_address(c,identity);if(!packet)return;
     uint32_t source_handle=0;
     if(hit->source_kind==2)for(const auto& [candidate,source]:g_actor_identities)if(source.mod==identity.mod&&source.process_id==hit->source_process_id&&actor_binding(c,candidate,identity.mod)){source_handle=candidate;break;}
-    std::memset(mem::ptr(packet),0,64);st32(packet,64);st32(packet+4,1);st32(packet+8,hit->sequence);st32(packet+12,hit->attack_type);st32(packet+16,hit->attack_power);st32(packet+20,hit->source_kind);st32(packet+24,source_handle);
+    std::memset(mem::ptr(packet),0,64);st32(packet,64);st32(packet+4,1);st32(packet+8,hit->sequence);st32(packet+12,hit->attack_type);st32(packet+16,hit->attack_power);st32(packet+20,hit->source_kind);st32(packet+24,source_handle);st32(packet+52,hit->zone);st32(packet+56,hit->zone?hit->weapon:uint32_t(mod_actor_body::weapon(hit->attack_type)));st32(packet+60,hit->zone?hit->flags:mod_actor_body::hit_flags(hit->attack_type,false,hit->source_kind==1));
     const float values[]={hit->position.x,hit->position.y,hit->position.z,hit->reaction.x,hit->reaction.y,hit->reaction.z};
     for(unsigned i=0;i<6;++i){if(!std::isfinite(values[i]))return;stf32(packet+28+i*4,values[i]);}
     actor_dispatch(c,handle,Callback::Hit,packet);
@@ -101,7 +101,7 @@ void svc_actor_get(Cpu* c){
     mod_actor::State state;if(!mod_actor::snapshot(c,g_actor_identities.at(handle),state))return;
     const float values[]={state.position.x,state.position.y,state.position.z,state.rotation.x,state.rotation.y,state.rotation.z,state.collision_radius,state.collision_height};
     for(unsigned i=0;i<8;++i)stf32(out+8+i*4,values[i]);
-    st32(out+40,(state.collision_enabled?1u:0u)|(state.pushable?2u:0u)|(state.scene_owned?4u:0u));std::memset(mem::ptr(out+44),0,36);std::memcpy(mem::ptr(out+44),state.animation.data(),std::min(size_t(32),state.animation.size()));c->r[3]=1;
+    st32(out+40,(state.collision_enabled?1u:0u)|(state.pushable?2u:0u)|(state.scene_owned?4u:0u)|(state.frozen?8u:0u));std::memset(mem::ptr(out+44),0,36);std::memcpy(mem::ptr(out+44),state.animation.data(),std::min(size_t(32),state.animation.size()));c->r[3]=1;
 }
 std::optional<mod_actor::Identity> actor_mutable(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];if(g_actor_draw_callback||!actor_binding(c,handle,mod.id))return {};return g_actor_identities.at(handle);}
 void svc_actor_combat_get(Cpu* c){

@@ -201,13 +201,19 @@ typedef u32 wwhd_actor_handle;
 enum { WWHD_ACTOR_NEW=0, WWHD_ACTOR_RESTORED=1 };
 enum { WWHD_ACTOR_TALK_BEGIN=0, WWHD_ACTOR_TALK_END=1, WWHD_ACTOR_TALK_CANCEL=2 };
 enum { WWHD_ACTOR_SOURCE_LINK=1, WWHD_ACTOR_SOURCE_MOD=2, WWHD_ACTOR_SOURCE_OTHER=3 };
-enum { WWHD_ACTOR_COLLISION_ENABLED=1, WWHD_ACTOR_PUSHABLE=2, WWHD_ACTOR_SCENE_OWNED=4 };
+enum { WWHD_ACTOR_COLLISION_ENABLED=1, WWHD_ACTOR_PUSHABLE=2, WWHD_ACTOR_SCENE_OWNED=4, WWHD_ACTOR_FROZEN=8 };
+enum { WWHD_WEAPON_OTHER=0, WWHD_WEAPON_SWORD=1, WWHD_WEAPON_BOOMERANG=2, WWHD_WEAPON_ARROW=3, WWHD_WEAPON_BOMB=4,
+       WWHD_WEAPON_HOOKSHOT=5, WWHD_WEAPON_HAMMER=6, WWHD_WEAPON_GRAPPLE=7, WWHD_WEAPON_FIRE=8, WWHD_WEAPON_WIND=9 };
+enum { WWHD_HIT_FROZEN=1, /* the actor was frozen when hit */ WWHD_HIT_ICE=2, /* ice bit 0x80000 (ice arrow, frost throw) */
+       WWHD_HIT_FIRE=4, WWHD_HIT_LIGHT=8, WWHD_HIT_LINK=16 /* Link or one of his items */ };
 typedef struct { f32 x,y,z; } wwhd_actor_vec3;
 typedef struct {
     u32 size,version,sequence,attack_type,attack_power,source_kind;
     wwhd_actor_handle source_handle;
     wwhd_actor_vec3 position,reaction;
-    u32 reserved[3];
+    u32 zone;   /* 0 = the body cylinder, 1..8 = a "body" hit zone (formerly reserved, zero on older hosts) */
+    u32 weapon; /* WWHD_WEAPON_* from the attack type bits */
+    u32 flags;  /* WWHD_HIT_* */
 } wwhd_actor_hit_v1; /* 64 bytes; informational native hit, no combat damage API. */
 typedef struct {
     u32 size,version,userdata_size;
@@ -254,6 +260,25 @@ u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_second
 u32 wwhd_actor_walk(wwhd_actor_handle,const wwhd_actor_vec3* points,u32 count,f32 speed,u32 loop);
 u32 wwhd_actor_walk_quest(wwhd_actor_handle,const char* quest_id,f32 speed);
 u32 wwhd_actor_stop(wwhd_actor_handle);
+/* Boss bodies (manifest "body", docs/mod-sdk-v3.md "Boss bodies"). Freeze stops the actor's runtime path,
+ * look-at and animation (a declared freeze clip plays instead), tints it and makes a "when": "frozen" ride mesh
+ * solid. seconds 0 thaws; otherwise 0 < seconds <= the declared max_seconds (default 60). While frozen, walk and
+ * set_animation are refused; set_position/set_rotation still work (the director moves a frozen body).
+ * Mutations deny draw and scene-owned actors. Hit zones: bit i of mask = zone i+1 (all on at creation). */
+u32 wwhd_actor_freeze(wwhd_actor_handle,f32 seconds);
+u32 wwhd_actor_frozen(wwhd_actor_handle); /* remaining frozen 30 Hz logic frames, 0 = not frozen */
+u32 wwhd_actor_hit_zones(wwhd_actor_handle,u32 mask);
+/* Zone events of other mods' bodies declared "shared": true (e.g. an item mod reacting to its throw). The event
+ * lives only during the call. actor is the native actor address, valid only for wwhd_actor_freeze_shared during the
+ * call or the same logic step. One listener per mod; 0 removes it. */
+typedef struct {
+    u32 size,version; /* 48, 1 */
+    u32 actor,zone,weapon,attack_type,flags,sequence;
+    wwhd_actor_vec3 position;
+    u32 reserved;
+} wwhd_actor_zone_event_v1;
+u32 wwhd_actor_zone_listen(void (*listener)(const wwhd_actor_zone_event_v1* event));
+u32 wwhd_actor_freeze_shared(u32 actor,f32 seconds);
 /* One-shot native particles from the curated named list. The actor call takes
  * the current position of a live owned handle; the place call takes explicit
  * world XYZ in Link's current room. Neither follows the actor after emission.

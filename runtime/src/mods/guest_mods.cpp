@@ -78,6 +78,7 @@
 #include "story_kit_models.h"
 #include "mod_stages.h"
 #include "mod_actor.h"
+#include "mod_actor_body_manifest.h"
 #include "mod_actor_behavior_core.h"
 #include "actor_model_cache.h"
 #include "story_scenes.h"
@@ -1179,6 +1180,7 @@ void svc_item_used(Cpu* c) {
     c->r[3]=uint32_t(mod_string(mod,c->r[3],story_mail::kMaxIdBytes,id)?story_items::used(mod.id,id):story_items::kResultInvalid);
 }
 #include "guest_actor_services.inc"
+#include "guest_actor_body_services.inc"
 void svc_native_actor_profile_register(Cpu*c){
     if(!g_actor_profile_entry){c->r[3]=uint32_t(-3);LOG("[guestmods] native actor profiles register only from a GameMain entry hook");return;}
     auto& mod=owner(c);std::string why;
@@ -1219,6 +1221,8 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
+    {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
+    {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},
     {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
     {"wwhd_scene_music_register",svc_scene_music_register},
     {"wwhd_audio_epoch",svc_audio_epoch},{"wwhd_audio_open",svc_audio_open},

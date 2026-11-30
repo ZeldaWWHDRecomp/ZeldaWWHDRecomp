@@ -437,6 +437,13 @@ bool set_behavior_handle(Cpu*,const Identity&i,uint32_t value){if(!live(i))retur
 bool set_hit_notifications(const std::string&m,const std::string&id,bool){return declaration_token(m,id)!=0;}
 bool start_path(Cpu*,const Identity&i,const std::vector<story_notebook::WorldPoint>&p,float speed,bool){if(!live(i)||current.scene_owned||p.size()<2||p.size()>16||!std::isfinite(speed)||speed<=0||speed>1500)return false;for(const auto&point:p)if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z))return false;++paths_started;return true;}
 bool stop_path(Cpu*,const Identity&i){return live(i);}
+float frozen_seconds=0;uint32_t zone_mask=0xFF;ZoneSink zone_sink;
+bool freeze(Cpu*,const Identity&i,float seconds){if(!live(i)||current.scene_owned||!(seconds>=0&&seconds<=60))return false;frozen_seconds=seconds;current.frozen=seconds>0;return true;}
+uint32_t frozen_frames(Cpu*,const Identity&i){return live(i)?uint32_t(frozen_seconds*30):0;}
+bool set_hit_zones(Cpu*,const Identity&i,uint32_t mask){if(!live(i)||mask>0xFF)return false;zone_mask=mask;return true;}
+bool shared_body(uint32_t actor){return actor==0x30000000u;}
+bool freeze_shared(Cpu*,uint32_t actor,float seconds){if(!shared_body(actor))return false;frozen_seconds=seconds;return true;}
+void set_zone_sink(ZoneSink sink){zone_sink=std::move(sink);}
 }
 // and so has the story notebook (story_notebook_test)
 namespace config { std::string game_dir; }
@@ -1266,6 +1273,19 @@ int main() {
     c.r[3]=first_handle;c.f[1].ps0=1;c.f[2].ps0=2;c.f[3].ps0=3;guestmods::svc_actor_set_position(&c);assert(c.r[3]==1&&mod_actor::current.position.x==1);
     c.r[3]=first_handle;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;guestmods::svc_actor_set_rotation(&c);assert(c.r[3]==1&&mod_actor::current.rotation.x==10&&mod_actor::current.rotation.z==30);
     c.r[3]=first_handle;c.r[4]=3;c.f[1].ps0=24;c.f[2].ps0=80;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==1&&mod_actor::current.collision_radius==24&&mod_actor::current.collision_height==80&&mod_actor::current.pushable);
+    // boss bodies: freeze, frozen frames, hit-zone masks, shared freeze and the state's frozen flag
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==2);
+    c.r[3]=first_handle;guestmods::svc_actor_frozen(&c);assert(c.r[3]==60);
+    st32(state,80);st32(state+4,1);assert(get(state)==1&&(ld32(state+40)&8));
+    c.r[3]=first_handle;c.f[1].ps0=-1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0&&mod_actor::frozen_seconds==2);
+    c.r[3]=first_handle;c.f[1].ps0=0;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&!mod_actor::current.frozen);
+    c.r[3]=first_handle;c.r[4]=0x5;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==1&&mod_actor::zone_mask==5);
+    c.r[3]=first_handle;c.r[4]=0x100;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==0&&mod_actor::zone_mask==5);
+    c.pc=data_base+0x10100;c.r[3]=first_handle;c.f[1].ps0=1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0);c.pc=data_base+0x100;
+    c.r[3]=0x30000000u;c.f[1].ps0=3;guestmods::svc_actor_freeze_shared(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==3);
+    c.r[3]=0x30001000u;c.f[1].ps0=3;guestmods::svc_actor_freeze_shared(&c);assert(c.r[3]==0);
+    c.r[3]=data_base+0x100;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==0);  /* not a function of the module */
+    c.r[3]=0;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==1);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_position(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
@@ -1277,7 +1297,11 @@ int main() {
     mod_actor::Hit hit;hit.sequence=9;hit.attack_type=0x80;hit.attack_power=3;hit.source_kind=1;hit.position={4,5,6};hit.reaction={7,8,9};
     guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);
     const uint32_t packet=mod_actor::userdata+256;
-    assert(actor_calls.back().function==data_base+0xD0&&actor_calls.back().args[2]==packet&&ld32(packet)==64&&ld32(packet+4)==1&&ld32(packet+8)==9&&ld32(packet+24)==0&&u32_as_f32(ld32(packet+28))==4&&ld32(packet+60)==0);
+    assert(actor_calls.back().function==data_base+0xD0&&actor_calls.back().args[2]==packet&&ld32(packet)==64&&ld32(packet+4)==1&&ld32(packet+8)==9&&ld32(packet+24)==0&&u32_as_f32(ld32(packet+28))==4&&ld32(packet+52)==0&&ld32(packet+56)==0&&ld32(packet+60)==16); /* body cylinder, weapon other (0x80), Link */
+    hit.zone=3;hit.weapon=2;hit.flags=0x13;hit.attack_type=0x80040;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);
+    assert(actor_calls.back().function==data_base+0xD0&&ld32(packet+12)==0x80040&&ld32(packet+52)==3&&ld32(packet+56)==2&&ld32(packet+60)==0x13);
+    hit.zone=0;hit.weapon=0;hit.flags=0;hit.attack_type=2;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);assert(ld32(packet+56)==1);
+    hit.attack_type=0x80;
     // Packed paths accept own static data and live userdata only.
     auto walk=[&](uint32_t pointer,uint32_t count,uint32_t loop,float speed){c.pc=data_base+0x100;c.r[3]=first_handle;c.r[4]=pointer;c.r[5]=count;c.r[6]=loop;c.f[1].ps0=speed;guestmods::svc_actor_walk(&c);return c.r[3];};
     for(unsigned i=0;i<6;++i){stf32(state+i*4,float(i));stf32(mod_actor::userdata+i*4,float(i));}

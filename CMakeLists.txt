@@ -2107,6 +2107,10 @@ add_executable(mod_actor_attention_test runtime/tools/mod_actor_attention_test.c
 target_include_directories(mod_actor_attention_test PRIVATE runtime/include runtime/src)
 target_compile_options(mod_actor_attention_test PRIVATE -UNDEBUG)
 add_test(NAME mod_actor_attention COMMAND mod_actor_attention_test)
+add_executable(mod_actor_body_test runtime/tools/mod_actor_body_test.cpp runtime/src/mods/mod_actor_body.cpp runtime/src/mods/story_world_collision_mesh.cpp runtime/src/guest_addr_identity.c)
+target_include_directories(mod_actor_body_test PRIVATE runtime/include runtime/src)
+target_compile_options(mod_actor_body_test PRIVATE -UNDEBUG)
+add_test(NAME mod_actor_body COMMAND mod_actor_body_test)
 add_executable(mod_actor_combat_identity_test runtime/tools/mod_actor_combat_identity_test.cpp)
 target_include_directories(mod_actor_combat_identity_test PRIVATE runtime/include runtime/src)
 target_compile_options(mod_actor_combat_identity_test PRIVATE -UNDEBUG)
@@ -2135,7 +2139,7 @@ add_executable(static_model_validation_test runtime/tools/static_model_validatio
 target_include_directories(static_model_validation_test PRIVATE runtime/src)
 target_compile_options(static_model_validation_test PRIVATE -UNDEBUG)
 add_test(NAME static_model_validation COMMAND static_model_validation_test)
-add_executable(mod_actor_runtime_test runtime/tools/mod_actor_runtime_test.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
+add_executable(mod_actor_runtime_test runtime/tools/mod_actor_runtime_test.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_body.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
   runtime/src/mods/native_actor_profiles.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(mod_actor_runtime_test PRIVATE runtime/include runtime/src)
 target_compile_options(mod_actor_runtime_test PRIVATE -UNDEBUG)
@@ -2164,7 +2168,7 @@ add_executable(story_actors_test runtime/tools/story_actors_test.cpp)
 target_include_directories(story_actors_test PRIVATE runtime/src)
 target_compile_options(story_actors_test PRIVATE -UNDEBUG)
 add_test(NAME story_actor_flags COMMAND story_actors_test)
-add_executable(story_actors_runtime_test runtime/tools/story_actors_runtime_test.cpp runtime/src/mods/story_actors.cpp runtime/src/mods/story_room_paths.cpp runtime/src/mods/story_game_objects.cpp runtime/src/mods/story_resident_routes.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
+add_executable(story_actors_runtime_test runtime/tools/story_actors_runtime_test.cpp runtime/src/mods/story_actors.cpp runtime/src/mods/story_room_paths.cpp runtime/src/mods/story_game_objects.cpp runtime/src/mods/story_resident_routes.cpp runtime/src/mods/mod_actor.cpp runtime/src/mods/mod_actor_body.cpp runtime/src/mods/mod_actor_shadow_proof.cpp
   runtime/src/mods/story_props.cpp runtime/src/mods/native_texture_refresh.cpp runtime/src/mods/story_switches.cpp runtime/src/mods/native_actor_carry.cpp runtime/src/mods/native_actor_profiles.cpp
   runtime/src/mods/story_enemies.cpp runtime/src/mods/story_enemy_ownership.cpp runtime/src/mods/story_enemy_projectiles.cpp runtime/src/mods/story_enemy_children.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_actors_runtime_test PRIVATE runtime/include runtime/src)
