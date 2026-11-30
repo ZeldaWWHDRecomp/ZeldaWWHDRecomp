@@ -113,7 +113,8 @@ light, the camera, the doors and the kit room. `title` gives the stage a dungeon
 ```
 
 `check_stage` lists problems such as a room nobody can reach, a locked door without a key before it, or a
-model without UVs. `rebuild_stage` builds the stage. When a kit material name is wrong, its result names the
+model without UVs, and a hub that loads too many large rooms at once (see
+[Memory](mod-stages.md#memory)). `rebuild_stage` builds the stage. When a kit material name is wrong, its result names the
 materials the kit room has. The screenshot shows the room as the player sees it.
 
 ### 4. Look and adjust
