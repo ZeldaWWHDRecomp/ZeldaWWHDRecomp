@@ -20,6 +20,15 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
+  the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
+  the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop
+  ladder, the rising stairs and the light bridge (`"target"`: the game actor or the mod-stage kind, `"texture"`: which
+  of its game textures). The port binds them itself, without code, to every instance in the package's own stages
+  (or the `"stage"` named: another package's stage, or every mod stage); Nintendo's dungeons keep their look. Content
+  packages with stages can declare them too, up to eight per package. `tools/story_mods/actor_textures.py` writes the
+  pieces' game textures from your own files as PNGs to paint over. (`docs/mod-sdk-v3.md`, "Textures on the moving
+  pieces and gates of mod stages".)
 - **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
   Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
   `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),

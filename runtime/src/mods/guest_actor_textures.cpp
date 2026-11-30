@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "guest_actor_textures.h"
+#include "guest_actor_texture_targets.h"
 #include "guest_actor_textures_manifest.h"
 #include "runtime.h"
 #include "guest_addr.h"
@@ -8,13 +9,21 @@
 #include <vector>
 namespace guest_actor_textures {
 namespace {
-struct Definition {std::string mod, id, target; unsigned sampler = 0; uint32_t token = 0;};
+// a mod-stage piece's texture: target (the actor), texture (its game texture) and scope; piece < 0 for Obj_Magmarock
+struct Definition {std::string mod, id, target; unsigned sampler = 0; uint32_t token = 0; int piece = -1, slot = 0; std::string scope_mod, scope_id;};
 std::vector<Definition> definitions;
+size_t pieces = 0;
 constexpr size_t kNone = ~size_t(0);
-// one texture per sampler (_a0 the base colour, _a1 the second texture), kNone where the game's stays
-struct Instance {bool used = false; std::array<size_t, 2> definition{kNone, kNone}; uint32_t actor = 0, pid = 0, model = 0, begin = 0, end = 0, epoch = 0, generation = 0;};
+constexpr int kMagmarockTarget = -1;
+// Obj_Magmarock: one texture per sampler (_a0 the base colour, _a1 the second texture); a piece: one per texture of
+// its target (guest_actor_texture_targets.h). kNone where the game's stays.
+struct Instance {bool used = false; int target = kMagmarockTarget; std::array<size_t, kMaxTargetTextures> definition{kNone, kNone, kNone};
+                 uint32_t actor = 0, pid = 0, begin = 0, end = 0, epoch = 0, generation = 0; std::array<uint32_t, 2> model{0, 0};};
 std::array<Instance, kMaxInstances> instances{};
 size_t live = 0;
+StageQuery stage_query = nullptr;
+void (*create_original)(Cpu*, uint32_t) = nullptr;
+bool create_hooked = false;
 uint32_t epoch = 1, serial = 0;
 // The instance story_actor_textures::bind is verifying right now (its VerifyOwner callback lands in binding_valid).
 const Instance* verifying = nullptr;
@@ -47,17 +56,38 @@ bool identity(uint32_t a, uint32_t pid) {
     return span(a, kMagmarockBytes) && pid && pid != 0xFFFFFFFFu && ld32(a + 4) == pid && ld16(a + 8) == kMagmarockProc &&
            ld32(a + 0xB4) == GD(0x1002C330) && floe(a);
 }
+// A live instance of a piece target (process id, proc name, class vtable, size; its btp field empty).
+bool piece_identity(uint32_t a, uint32_t pid, const Target& t) {
+    return span(a, t.bytes) && pid && pid != 0xFFFFFFFFu && ld32(a + 4) == pid && ld16(a + 8) == t.proc && t.vtable &&
+           ld32(a + 0xB4) == GD(t.vtable) && (!t.btp_field || !ld32(a + t.btp_field));
+}
 bool live_instance(const Instance& i) {
     uint32_t begin = 0, end = 0;
-    return identity(i.actor, i.pid) && ld32(i.actor + kMagmarockModel) == i.model && solid_heap(i.actor, kMagmarockModel, begin, end) &&
-           begin == i.begin && end == i.end;
+    if (i.target == kMagmarockTarget)
+        return identity(i.actor, i.pid) && ld32(i.actor + kMagmarockModel) == i.model[0] && solid_heap(i.actor, kMagmarockModel, begin, end) &&
+               begin == i.begin && end == i.end;
+    const Target& t = kTargets[i.target];
+    if (!piece_identity(i.actor, i.pid, t)) return false;
+    for (unsigned m = 0; m < t.model_count; ++m)
+        if (ld32(i.actor + t.models[m].field) != i.model[m] || !solid_heap(i.actor, t.models[m].field, begin, end) || begin != i.begin || end != i.end) return false;
+    return true;
+}
+// the model's FMDL name among the names the target's model slot may hold: its material count, or 0
+unsigned model_materials(uint32_t model, const TargetModel& slot) {
+    if (!span(model, 0x144)) return 0;
+    const uint32_t fmdl = ld32(model + 0x14);
+    if (!span(fmdl, 0x28) || ld32(fmdl) != 0x464D444C) return 0;
+    const uint32_t n = relative(fmdl + 4);
+    for (unsigned k = 0; k < 5 && slot.names[k]; ++k)
+        if (name(n, slot.names[k])) return slot.materials[k];
+    return 0;
 }
 void forget(Instance& i) {if (i.used) {i = {}; --live;}}
 struct Pending {story_actor_textures::Binding binding; unsigned slot = 0; uint32_t entry = 0, prior = 0;};
 // The typed Kyjim mapping: every material's _a0 and/or _a1 slot, as the instance's textures name them. Verifies the immutable source names and FTEX of both slots.
 int32_t apply(Cpu* c, const Instance& inst, bool ready_only) {
     const uint32_t a = inst.actor, model = ld32(a + kMagmarockModel);
-    if (model != inst.model || !span(model, 0x144)) return kLayoutMismatch;
+    if (model != inst.model[0] || !span(model, 0x144)) return kLayoutMismatch;
     const uint32_t fmdl = ld32(model + 0x14);
     if (!span(fmdl, 0x28) || ld32(fmdl) != 0x464D444C || !name(relative(fmdl + 4), kModel)) return kLayoutMismatch;
     const uint32_t materials = ld32(model + 0x34), count = ld16(model + 0x2A);
@@ -104,6 +134,68 @@ int32_t apply(Cpu* c, const Instance& inst, bool ready_only) {
     verifying = previous;
     return kBound;
 }
+// A piece's mapping: in each of its models (only `only` when nonzero: the model the native refresh just wrote), every
+// material sampler whose texture name is one the instance has a picture for. The model names, their material counts
+// and each slot's source FTEX are verified; a full bind needs each bound texture found at least once.
+int32_t apply_piece(Cpu* c, const Instance& inst, bool ready_only, uint32_t only) {
+    const Target& t = kTargets[inst.target];
+    const uint32_t a = inst.actor;
+    story_actor_textures::Texture texture[kMaxTargetTextures];
+    for (unsigned k = 0; k < kMaxTargetTextures; ++k) {
+        if (inst.definition[k] == kNone) continue;
+        const uint32_t token = definitions[inst.definition[k]].token;
+        if (ready_only ? !story_actor_textures::cached_ready(token, texture[k]) : !story_actor_textures::cached(c, token, texture[k]))
+            return kTextureUnavailable;
+    }
+    std::array<Pending, 32> pending{};
+    unsigned n = 0, found[kMaxTargetTextures] = {};
+    for (unsigned mi = 0; mi < t.model_count; ++mi) {
+        const uint32_t model = ld32(a + t.models[mi].field);
+        if (model != inst.model[mi]) return kLayoutMismatch;
+        if (only && model != only) continue;
+        const unsigned expected = model_materials(model, t.models[mi]);
+        const uint32_t materials = ld32(model + 0x34), count = ld16(model + 0x2A);
+        if (!expected || count != expected || !span(materials, count * 0x3C)) return kLayoutMismatch;
+        for (uint32_t m = 0; m < count; ++m) {
+            const uint32_t material = materials + m * 0x3C, resource = ld32(material), refs = ld32(material + 0x2C);
+            if (!span(resource, 0x2C) || ld32(resource) != 0x464D4154) return kLayoutMismatch;
+            const unsigned samplers = ld8(resource + 0x11);
+            if (!samplers || samplers > 8 || ld8(resource + 0x10) != samplers || !span(refs, samplers * 4)) return kLayoutMismatch;
+            const uint32_t names = relative(resource + 0x28);
+            if (!span(names, samplers * 8)) return kLayoutMismatch;
+            for (unsigned s = 0; s < samplers; ++s) {
+                const uint32_t texture_name = relative(names + s * 8);
+                for (unsigned k = 0; k < kMaxTargetTextures; ++k) {
+                    if (inst.definition[k] == kNone || !name(texture_name, t.textures[k])) continue;
+                    const uint32_t original = relative(names + s * 8 + 4);
+                    if (!span(original, 0xA0) || ld32(original) != 0x46544558 || n == pending.size()) return kLayoutMismatch;
+                    auto& p = pending[n++];
+                    p.binding = {a, inst.pid, inst.epoch, inst.generation, model, m, s, resource, original, inst.begin, inst.end, true};
+                    p.slot = k;
+                    p.entry = refs + s * 4;
+                    p.prior = ld32(p.entry);
+                    ++found[k];
+                }
+            }
+        }
+    }
+    if (!only)
+        for (unsigned k = 0; k < kMaxTargetTextures; ++k)
+            if (inst.definition[k] != kNone && !found[k]) return kLayoutMismatch;
+    const Instance* previous = verifying;
+    verifying = &inst;
+    for (unsigned i = 0; i < n; ++i)
+        if (!story_actor_textures::bind(pending[i].binding, texture[pending[i].slot])) {
+            for (unsigned j = 0; j < i; ++j) st32(pending[j].entry, pending[j].prior);
+            verifying = previous;
+            return kLayoutMismatch;
+        }
+    verifying = previous;
+    return kBound;
+}
+int32_t apply_any(Cpu* c, const Instance& inst, bool ready_only, uint32_t only) {
+    return inst.target == kMagmarockTarget ? apply(c, inst, ready_only) : apply_piece(c, inst, ready_only, only);
+}
 size_t find_definition(const std::string& mod, const std::string& id) {
     for (size_t i = 0; i < definitions.size(); ++i)
         if (definitions[i].mod == mod && definitions[i].id == id) return i;
@@ -117,14 +209,32 @@ void note(const std::string& mod, uint32_t actor, const char* what, int32_t resu
 }  // namespace
 
 bool declare(const std::string& mod, const std::string& id, const std::string& target, unsigned sampler, uint32_t definition, std::string& why) {
-    if (!definition || !texture_id_ok(id) || !target_supported(target) || mod.empty() || sampler > 1) return why = "invalid actor texture declaration", false;
+    if (!definition || !texture_id_ok(id) || target != kMagmarock || mod.empty() || sampler > 1) return why = "invalid actor texture declaration", false;
     if (find_definition(mod, id) != definitions.size()) return why = "duplicate actor texture id " + id, false;
     definitions.push_back({mod, id, target, sampler, definition});
     return true;
 }
+bool declare_piece(const std::string& mod, const std::string& id, const std::string& target, const std::string& texture,
+                   const std::string& scope_mod, const std::string& scope_id, uint32_t definition, std::string& why) {
+    const Target* t = target_named(target);
+    const int slot = t ? texture_index(*t, texture) : -1;
+    if (!definition || !texture_id_ok(id) || !t || slot < 0 || mod.empty() || scope_mod.empty() || (scope_mod == "*" && !scope_id.empty()))
+        return why = "invalid actor texture declaration", false;
+    if (find_definition(mod, id) != definitions.size()) return why = "duplicate actor texture id " + id, false;
+    Definition d{mod, id, target, 0, definition, int(t - kTargets), slot, scope_mod, scope_id};
+    definitions.push_back(std::move(d));
+    ++pieces;
+    return true;
+}
 size_t checkpoint() {return definitions.size();}
-void rollback(size_t n) noexcept {if (n <= definitions.size() && !live) definitions.resize(n);}
+void rollback(size_t n) noexcept {
+    if (n > definitions.size() || live) return;
+    for (size_t i = n; i < definitions.size(); ++i) if (definitions[i].piece >= 0) --pieces;
+    definitions.resize(n);
+}
 bool declared() {return !definitions.empty();}
+bool pieces_declared() {return pieces != 0;}
+void set_stage_query(StageQuery q) {stage_query = q;}
 
 bool solid_heap(uint32_t actor, uint32_t model_field, uint32_t& begin, uint32_t& end) {
     begin = end = 0;
@@ -174,7 +284,7 @@ int32_t bind(Cpu* c, const std::string& mod, uint32_t actor, const std::string& 
     candidate.definition[sampler] = d;
     candidate.actor = actor;
     candidate.pid = pid;
-    candidate.model = ld32(actor + kMagmarockModel);
+    candidate.model = {ld32(actor + kMagmarockModel), 0};
     candidate.epoch = epoch;
     if (fresh) candidate.generation = ++serial ? serial : ++serial;
     if (!solid_heap(actor, kMagmarockModel, candidate.begin, candidate.end)) {note(mod, actor, "refused: model outside its own heap", kLayoutMismatch); return kLayoutMismatch;}
@@ -192,17 +302,158 @@ int32_t bind(Cpu* c, const std::string& mod, uint32_t actor, const std::string& 
 
 bool binding_valid(const story_actor_textures::Binding& b) {
     const Instance* i = verifying;
-    return i && i->used && b.actor == i->actor && b.pid == i->pid && b.epoch == i->epoch && b.epoch == epoch &&
-           b.generation == i->generation && b.model == i->model && b.private_begin == i->begin && b.private_end == i->end &&
-           b.slot < 2 && i->definition[b.slot] != kNone && b.material < kMagmarockMaterials && b.no_pattern_animation && live_instance(*i);
+    if (!i || !i->used || b.actor != i->actor || b.pid != i->pid || b.epoch != i->epoch || b.epoch != epoch || b.generation != i->generation ||
+        b.private_begin != i->begin || b.private_end != i->end || !b.no_pattern_animation)
+        return false;
+    if (i->target == kMagmarockTarget)
+        return b.model == i->model[0] && b.slot < 2 && i->definition[b.slot] != kNone && b.material < kMagmarockMaterials && live_instance(*i);
+    const Target& t = kTargets[i->target];
+    bool own = false;
+    for (unsigned m = 0; m < t.model_count; ++m) own = own || (b.model && b.model == i->model[m]);
+    return own && b.slot < 8 && b.material < 8 && live_instance(*i);
 }
 
+// ---- the mod-stage pieces: bound by the port when their create completes in a mod stage in scope ----
+namespace {
+const Target* piece_target(uint32_t a) {
+    if (!span(a, 0x3B0)) return nullptr;
+    const uint16_t proc = ld16(a + 8);
+    for (const auto& t : kTargets) {
+        if (t.proc != proc || !span(a, t.bytes)) continue;
+        const uint32_t model = ld32(a + t.models[0].field);
+        if (model_materials(model, t.models[0])) return &t;
+    }
+    return nullptr;
+}
+bool in_scope(const Definition& d, const std::string& mod, const std::string& stage) {
+    return d.scope_mod == "*" || (d.scope_mod == mod && (d.scope_id.empty() || d.scope_id == stage));
+}
+void create_hook(Cpu* c) {
+    const uint32_t actor = c->r[3];
+    create_original(c, create_address());
+    if (c->r[3] != 4) return;  // cPhs_COMPLEATE: the create built the model and nothing has drawn it
+    const Cpu returned = *c;
+    created(c, actor);
+    *c = returned;
+}
+}  // namespace
+
+uint32_t create_address() {return GC(0x025D4C70);}
+void configure_create(void (*original)(Cpu*, uint32_t)) {if (!create_original) create_original = original;}
+bool install_create(const std::function<std::string(uint32_t)>& owner, const std::function<void(uint32_t, void (*)(Cpu*))>& replace) {
+    if (create_hooked) return true;
+    if (!create_original || !pieces || !owner(create_address()).empty()) return false;
+    replace(create_address(), create_hook);
+    create_hooked = true;
+    return true;
+}
+
+namespace {
+// Instances that lived through a full-state load: found once (the first draw after the load walks the actor queue)
+// and bound when the native refresh of one of their models runs, as the per-draw re-bind does.
+struct Restored {uint32_t actor = 0, pid = 0; std::array<uint32_t, 2> model{0, 0};};
+std::vector<Restored> restored;
+bool rescan = false;
+int32_t admit(Cpu* c, uint32_t actor, bool late);
+void collect_restored() {
+    restored.clear();
+    std::string mod, stage;
+    if (!stage_query || !stage_query(mod, stage)) return;
+    uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue (turbo.cpp)
+    for (unsigned k = 0; n && k < 4096 && restored.size() < kMaxInstances; ++k, n = ld32(n + 8)) {
+        if (!span(n, 0x10)) break;
+        const uint32_t a = ld32(n + 0xC);
+        const Target* t = a ? piece_target(a) : nullptr;
+        if (!t) continue;
+        Restored r{a, ld32(a + 4)};
+        for (unsigned m = 0; m < t->model_count; ++m) r.model[m] = ld32(a + t->models[m].field);
+        restored.push_back(r);
+    }
+}
+}  // namespace
+
+void created(Cpu* c, uint32_t actor) {admit(c, actor, false);}
+
+namespace {
+int32_t admit(Cpu* c, uint32_t actor, bool late) {
+    if (!pieces || !stage_query) return kNotAdmitted;
+    const Target* t = piece_target(actor);
+    if (!t) return kNotAdmitted;
+    std::string mod, stage;
+    if (!stage_query(mod, stage)) return kNotAdmitted;  // the game's own stages keep the game's look
+    const int target = int(t - kTargets);
+    // the textures in scope: the first declared one's mod owns the instance; one texture per game texture
+    Instance candidate{};
+    std::string owner;
+    bool any = false;
+    for (size_t d = 0; d < definitions.size(); ++d) {
+        const Definition& def = definitions[d];
+        if (def.piece != target || !in_scope(def, mod, stage)) continue;
+        if (owner.empty()) owner = def.mod;
+        if (def.mod != owner) {note(def.mod, actor, ("not bound " + def.id + ": the instance shows " + owner + "'s pictures").c_str(), kBusy); continue;}
+        if (candidate.definition[def.slot] == kNone) {candidate.definition[def.slot] = d; any = true;}
+    }
+    if (!any) return kNotAdmitted;
+    const uint32_t pid = ld32(actor + 4);
+    if (!piece_identity(actor, pid, *t)) {
+        // the audit's process facts did not hold (its vtable, btp field or size): the game's look stays
+        LOG("[actor_textures] %s: %s actor=%08X refused: proc %X vtable %08X (audited %08X)", owner.c_str(), t->name, actor, unsigned(ld16(actor + 8)),
+            ld32(actor + 0xB4), t->vtable ? GD(t->vtable) : 0);
+        return kNotAdmitted;
+    }
+    const int8_t state = int8_t(ld8(actor + 0xC));
+    if (!late && (state >= 2 || state < 0)) {note(owner, actor, "refused: outside the create window", kOutsideWindow); return kOutsideWindow;}
+    for (auto& i : instances)
+        if (i.used && !live_instance(i)) forget(i);
+    Instance* slot = nullptr;
+    for (auto& i : instances)
+        if (i.used && i.actor == actor && i.pid == pid) return kBound;  // bound already
+    for (auto& i : instances)
+        if (!i.used) {slot = &i; break;}
+    if (!slot) {note(owner, actor, "refused: 128 instances bound", kBusy); return kBusy;}
+    candidate.used = true;
+    candidate.target = target;
+    candidate.actor = actor;
+    candidate.pid = pid;
+    candidate.epoch = epoch;
+    candidate.generation = ++serial ? serial : ++serial;
+    for (unsigned m = 0; m < t->model_count; ++m) {
+        uint32_t begin = 0, end = 0;
+        candidate.model[m] = ld32(actor + t->models[m].field);
+        if (!candidate.model[m] || !solid_heap(actor, t->models[m].field, begin, end) || (m && (begin != candidate.begin || end != candidate.end))) {
+            note(owner, actor, "refused: model outside its own heap", kLayoutMismatch);
+            return kLayoutMismatch;
+        }
+        candidate.begin = begin;
+        candidate.end = end;
+    }
+    const int32_t r = apply_piece(c, candidate, false, 0);
+    if (r != kBound) {note(owner, actor, r == kTextureUnavailable ? "refused: texture unavailable" : "refused: material layout", r); return r;}
+    *slot = candidate;
+    ++live;
+    note(owner, actor, (std::string(late ? "bound (restored) " : "bound ") + t->name + " in " + mod + "/" + stage).c_str(), r);
+    return kBound;
+}
+}  // namespace
+
+
 void refreshed(Cpu* c, uint32_t model) {
-    if (!live || !model) return;
+    if (!model) return;
+    if (rescan) {rescan = false; collect_restored();}
+    if (!restored.empty())
+        for (size_t k = 0; k < restored.size(); ++k)
+            if (restored[k].model[0] == model || restored[k].model[1] == model) {
+                const Restored r = restored[k];
+                restored.erase(restored.begin() + long(k));
+                // right after the native refresh of its model wrote the archive's references (the per-draw re-bind's moment)
+                if (ld32(r.actor + 4) == r.pid) admit(c, r.actor, true);
+                return;
+            }
+    if (!live) return;
     for (auto& i : instances) {
-        if (!i.used || i.model != model) continue;
+        if (!i.used || (i.model[0] != model && i.model[1] != model)) continue;
         // A failed check leaves the native original references the refresh just wrote: the game's own look.
-        if (!live_instance(i) || apply(c, i, true) != kBound) forget(i);
+        if (!live_instance(i) || apply_any(c, i, true, model) != kBound) forget(i);
         return;
     }
 }
@@ -210,6 +461,8 @@ void refreshed(Cpu* c, uint32_t model) {
 void state_loaded() {
     instances.fill({});
     live = 0;
+    restored.clear();
+    rescan = pieces != 0;
     if (++epoch == 0) epoch = 1;
 }
 size_t active() {return live;}

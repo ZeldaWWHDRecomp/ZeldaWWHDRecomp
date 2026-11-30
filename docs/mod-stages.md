@@ -573,6 +573,8 @@ Limits:
   a ledge, its front (`angle`) facing away from the wall.
 - The camera's place is checked against walls (as the game's shots are): a camera given inside a wall is moved in
   front of it.
+- New pictures for the gates: the package's `actor_textures`
+  ([Textures on the moving pieces and gates of mod stages](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages-preview)).
 - The Wind Temple's hinged and sliding grates (`Hami2`, `Hami3`, `Hami4`) are not offered: they are the Wind Temple's
   big set pieces, 15 m and more across.
 
@@ -614,6 +616,9 @@ Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m
 - `spike_wall`: if the switch numbered one above its own is on when the room loads, the game keeps the wall down for
   good. Check warns when that switch is in use; give the wall's switch a number of its own in `switches`.
 - Check reports a piece whose `switch` nothing in the save group sets.
+- The pieces keep their dungeons' pictures unless the package gives them its own: the package's `actor_textures`
+  ([Textures on the moving pieces and gates of mod stages](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages-preview))
+  retexture them in its stages only.
 
 ### Return warps
 

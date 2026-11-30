@@ -885,6 +885,12 @@ bool chest_open(unsigned flag) {
     if (!save || flag > 31 || !by_name(current_stage())) return false;
     return (ld32(save + 0x20 + kWorkingRecord) >> flag) & 1u;  // dSv_memBit_c's chests (u32, bit = flag)
 }
+bool current(std::string& mod, std::string& id) {
+    const Built* b = by_name(current_stage());
+    if (!b) return false;
+    mod = b->info.mod, id = b->info.id;
+    return true;
+}
 bool actor_tag(uint32_t actor, ActorTag& out) {
     out = ActorTag{};
     const Built* b = by_name(current_stage());
