@@ -5,7 +5,10 @@
 // coordinates, named materials). Pure code, unit-tested in runtime/tools/mod_stages_test.cpp; the files are read
 // by the caller.
 #pragma once
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -68,6 +71,235 @@ inline bool glb_facts(const std::vector<uint8_t>& b, GlbFacts& out) {
         }
     }
     return true;
+}
+
+// A ground model's collision as the stage builder takes it (stage_builder.py read_glb, collision_from): the meshes
+// whose mesh or node name ends in _col, or every mesh when there are none; node transforms applied; game units (the
+// GLB's metres x 100). Each triangle's surface is its material's name ("col_water", ...; a kit material's name for a
+// mesh without one). False when the bytes are not a GLB this can read (the builder says why on a rebuild).
+struct GlbCollision {
+    std::vector<std::array<double, 3>> vertices;
+    std::vector<std::array<uint32_t, 3>> triangles;
+    std::vector<std::string> surfaces;  // per triangle
+};
+inline bool glb_collision(const std::vector<uint8_t>& b, GlbCollision& out, size_t max_triangles = 20000) {
+    out = GlbCollision{};
+    auto u32 = [&](size_t at) { return uint32_t(b[at]) | uint32_t(b[at + 1]) << 8 | uint32_t(b[at + 2]) << 16 | uint32_t(b[at + 3]) << 24; };
+    if (b.size() < 28 || std::memcmp(b.data(), "glTF", 4) != 0 || u32(4) != 2) return false;
+    const uint32_t jlen = u32(12);
+    if (std::memcmp(b.data() + 16, "JSON", 4) != 0 || 28 + uint64_t(jlen) > b.size()) return false;
+    Value doc;
+    try {
+        doc = mods::json::parse(std::string(reinterpret_cast<const char*>(b.data() + 20), jlen));
+    } catch (...) {
+        return false;
+    }
+    const size_t bin_at = 28 + jlen;
+    if (std::memcmp(b.data() + 20 + jlen + 4, "BIN", 3) != 0) return false;
+    const uint64_t bin_len = u32(20 + jlen);
+    if (bin_at + bin_len > b.size()) return false;
+    auto accessor = [&](const Value& index, unsigned want, std::vector<double>& values) -> bool {
+        values.clear();
+        const auto& accs = doc.get("accessors").array;
+        if (index.type != Value::Number || index.number < 0 || size_t(index.number) >= accs.size()) return false;
+        const Value& a = accs[size_t(index.number)];
+        const std::string type = a.get("type").string();
+        const unsigned n = type == "SCALAR" ? 1 : type == "VEC3" ? 3 : 0;
+        const unsigned ct = unsigned(a.get("componentType").number);
+        const unsigned size = ct == 5126 || ct == 5125 ? 4 : ct == 5123 ? 2 : ct == 5121 ? 1 : 0;
+        const auto& views = doc.get("bufferViews").array;
+        const Value& vi = a.get("bufferView");
+        if (n != want || !size || a.get("sparse").type != Value::Null || vi.type != Value::Number || size_t(vi.number) >= views.size()) return false;
+        const Value& v = views[size_t(vi.number)];
+        const uint64_t stride = v.get("byteStride").type == Value::Number ? uint64_t(v.get("byteStride").number) : n * size;
+        const uint64_t off = uint64_t(v.get("byteOffset").number) + uint64_t(a.get("byteOffset").number);
+        const uint64_t count = uint64_t(a.get("count").number);
+        if (!count || count > 3 * 4 * max_triangles || off + (count - 1) * stride + n * size > bin_len) return false;
+        values.reserve(count * n);
+        for (uint64_t k = 0; k < count; ++k)
+            for (unsigned c = 0; c < n; ++c) {
+                const size_t at = size_t(bin_at + off + k * stride + c * size);
+                if (ct == 5126) {
+                    const uint32_t w = u32(at);
+                    float f;
+                    std::memcpy(&f, &w, 4);
+                    if (!std::isfinite(f)) return false;
+                    values.push_back(f);
+                } else
+                    values.push_back(ct == 5125 ? u32(at) : ct == 5123 ? double(uint32_t(b[at]) | uint32_t(b[at + 1]) << 8) : double(b[at]));
+            }
+        return true;
+    };
+    using M = std::array<double, 16>;  // column-major, as glTF's
+    auto mul = [](const M& a, const M& c) {
+        M r{};
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                for (int k = 0; k < 4; ++k) r[j * 4 + i] += a[k * 4 + i] * c[j * 4 + k];
+        return r;
+    };
+    auto local = [](const Value& node) {
+        M m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (node.get("matrix").array.size() == 16) {
+            for (int i = 0; i < 16; ++i) m[size_t(i)] = node.get("matrix").array[size_t(i)].number;
+            return m;
+        }
+        double t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, sc[3] = {1, 1, 1};
+        for (int i = 0; i < 3 && node.get("translation").array.size() == 3; ++i) t[i] = node.get("translation").array[size_t(i)].number;
+        for (int i = 0; i < 4 && node.get("rotation").array.size() == 4; ++i) q[i] = node.get("rotation").array[size_t(i)].number;
+        for (int i = 0; i < 3 && node.get("scale").array.size() == 3; ++i) sc[i] = node.get("scale").array[size_t(i)].number;
+        const double x = q[0], y = q[1], z = q[2], w = q[3];
+        const double r[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 2 * (x * y - z * w), 1 - 2 * (x * x + z * z),
+                             2 * (y * z + x * w), 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+        for (int c = 0; c < 3; ++c)
+            for (int rr = 0; rr < 3; ++rr) m[size_t(c * 4 + rr)] = r[c * 3 + rr] * sc[c];
+        m[12] = t[0], m[13] = t[1], m[14] = t[2];
+        return m;
+    };
+    const auto& nodes = doc.get("nodes").array;
+    const auto& meshes = doc.get("meshes").array;
+    std::vector<std::string> materials;
+    for (const auto& m : doc.get("materials").array) materials.push_back(m.get("name").string());
+    auto ends_col = [](const std::string& n) { return n.size() >= 4 && n.substr(n.size() - 4) == "_col"; };
+    struct Placed {
+        size_t mesh;
+        M m;
+        bool col;
+    };
+    std::vector<Placed> placed;
+    std::vector<bool> seen(nodes.size(), false);
+    std::function<bool(size_t, const M&, int)> visit = [&](size_t i, const M& parent, int depth) {
+        if (i >= nodes.size() || seen[i] || depth > 32) return false;
+        seen[i] = true;
+        const Value& node = nodes[i];
+        const M m = mul(parent, local(node));
+        if (node.get("mesh").type == Value::Number && size_t(node.get("mesh").number) < meshes.size()) {
+            const size_t mi = size_t(node.get("mesh").number);
+            placed.push_back({mi, m, ends_col(node.get("name").string()) || ends_col(meshes[mi].get("name").string())});
+        }
+        for (const auto& c : node.get("children").array)
+            if (c.type != Value::Number || !visit(size_t(c.number), m, depth + 1)) return false;
+        return true;
+    };
+    const M identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto& scenes = doc.get("scenes").array;
+    const size_t scene = doc.get("scene").type == Value::Number ? size_t(doc.get("scene").number) : 0;
+    if (scene < scenes.size()) {
+        for (const auto& r : scenes[scene].get("nodes").array)
+            if (r.type != Value::Number || !visit(size_t(r.number), identity, 0)) return false;
+    } else
+        for (size_t i = 0; i < nodes.size(); ++i)
+            if (!seen[i] && !visit(i, identity, 0)) return false;
+    const bool any_col = std::any_of(placed.begin(), placed.end(), [](const Placed& p) { return p.col; });
+    std::vector<double> pos, idx;
+    for (const auto& p : placed) {
+        if (p.col != any_col) continue;
+        const double det = p.m[0] * (p.m[5] * p.m[10] - p.m[9] * p.m[6]) - p.m[4] * (p.m[1] * p.m[10] - p.m[9] * p.m[2]) + p.m[8] * (p.m[1] * p.m[6] - p.m[5] * p.m[2]);
+        for (const auto& prim : meshes[p.mesh].get("primitives").array) {
+            if (prim.get("mode").type == Value::Number && prim.get("mode").number != 4) continue;
+            if (!accessor(prim.get("attributes").get("POSITION"), 3, pos)) return false;
+            const size_t nv = pos.size() / 3, base = out.vertices.size();
+            if (prim.get("indices").type != Value::Null) {
+                if (!accessor(prim.get("indices"), 1, idx)) return false;
+            } else {
+                idx.resize(nv);
+                for (size_t k = 0; k < nv; ++k) idx[k] = double(k);
+            }
+            if (idx.size() % 3) return false;
+            for (size_t k = 0; k < nv; ++k) {
+                const double x = pos[k * 3], y = pos[k * 3 + 1], z = pos[k * 3 + 2];
+                out.vertices.push_back({100 * (p.m[0] * x + p.m[4] * y + p.m[8] * z + p.m[12]), 100 * (p.m[1] * x + p.m[5] * y + p.m[9] * z + p.m[13]),
+                                        100 * (p.m[2] * x + p.m[6] * y + p.m[10] * z + p.m[14])});
+            }
+            const Value& mat = prim.get("material");
+            const std::string surface = mat.type == Value::Number && size_t(mat.number) < materials.size() ? materials[size_t(mat.number)] : "";
+            for (size_t k = 0; k + 2 < idx.size(); k += 3) {
+                if (idx[k] >= nv || idx[k + 1] >= nv || idx[k + 2] >= nv) return false;
+                std::array<uint32_t, 3> t = {uint32_t(base + size_t(idx[k])), uint32_t(base + size_t(idx[k + 1])), uint32_t(base + size_t(idx[k + 2]))};
+                if (det < 0) std::swap(t[1], t[2]);
+                out.triangles.push_back(t);
+                out.surfaces.push_back(surface);
+                if (out.triangles.size() > max_triangles) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// One-sided walls Link can reach from behind (docs/mod-stages.md "Collision is one-sided"): the game's collision
+// stops Link only on a face's front, so a wall made of one face (a parapet of one outward face and a top, say) lets him
+// walk through from its back and climb over it. A wall face is flagged when the space behind it is open (a ray
+// straight back meets nothing, or the front of another face: not the inside of a solid) and there is floor behind
+// it near its foot that the face stands at least 50 cm over. Returns the flagged faces' centres (game units).
+inline std::vector<std::array<double, 3>> one_sided_walls(const GlbCollision& c, size_t max_triangles = 12000) {
+    std::vector<std::array<double, 3>> out;
+    const size_t n = c.triangles.size();
+    if (n > max_triangles) return out;
+    auto sub = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return std::array<double, 3>{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+    auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    std::vector<std::array<double, 3>> normal(n);
+    std::vector<double> area(n);
+    std::vector<bool> solid(n), walkable(n);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& t = c.triangles[i];
+        auto nn = cross(sub(c.vertices[t[1]], c.vertices[t[0]]), sub(c.vertices[t[2]], c.vertices[t[0]]));
+        const double len = std::sqrt(dot(nn, nn));
+        area[i] = len / 2;
+        normal[i] = len > 1e-9 ? std::array<double, 3>{nn[0] / len, nn[1] / len, nn[2] / len} : std::array<double, 3>{0, 0, 0};
+        const std::string& s = c.surfaces[i];
+        // what stops Link: everything but water, lava, the void and falling water
+        solid[i] = s != "col_water" && s != "col_lava" && s != "col_void" && s != "col_waterfall";
+        walkable[i] = solid[i] || s == "col_shallow";
+    }
+    // the first face a ray meets (Moller-Trumbore), or n
+    auto ray = [&](const std::array<double, 3>& o, const std::array<double, 3>& d, size_t skip, double far, double& hit_t) {
+        size_t best = n;
+        hit_t = far;
+        for (size_t j = 0; j < n; ++j) {
+            if (j == skip || area[j] <= 0 || !solid[j]) continue;
+            const auto& t = c.triangles[j];
+            const auto e1 = sub(c.vertices[t[1]], c.vertices[t[0]]), e2 = sub(c.vertices[t[2]], c.vertices[t[0]]);
+            const auto pv = cross(d, e2);
+            const double det = dot(e1, pv);
+            if (std::fabs(det) < 1e-9) continue;
+            const auto tv = sub(o, c.vertices[t[0]]);
+            const double u = dot(tv, pv) / det;
+            if (u < 0 || u > 1) continue;
+            const auto qv = cross(tv, e1);
+            const double v = dot(d, qv) / det;
+            if (v < 0 || u + v > 1) continue;
+            const double tt = dot(e2, qv) / det;
+            if (tt > 0 && tt < hit_t) hit_t = tt, best = j;
+        }
+        return best;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (!solid[i] || area[i] < 400 || std::fabs(normal[i][1]) > 0.3) continue;  // a wall of at least 20 x 20 cm
+        const auto& t = c.triangles[i];
+        const auto& a = c.vertices[t[0]];
+        const auto& b = c.vertices[t[1]];
+        const auto& d = c.vertices[t[2]];
+        const std::array<double, 3> centre = {(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3};
+        const auto& nv = normal[i];
+        const std::array<double, 3> back = {-nv[0], -nv[1], -nv[2]};
+        double hit_t = 0;
+        const std::array<double, 3> from = {centre[0] + nv[0], centre[1] + nv[1], centre[2] + nv[2]};
+        const size_t hit = ray(from, back, i, 3000, hit_t);
+        if (hit < n && dot(normal[hit], back) > 0) continue;  // the back of another face: inside a solid (or a two-faced wall)
+        // floor behind it, near its foot (60 cm back, from 1.5 m under its foot to 1.5 m over it)
+        const double foot = std::min({a[1], b[1], d[1]});
+        const std::array<double, 3> probe = {centre[0] - nv[0] * 60, foot + 150, centre[2] - nv[2] * 60};
+        if (hit < n && hit_t < 60) continue;  // the open side is narrower than Link
+        double down_t = 0;
+        const size_t below = ray(probe, {0, -1, 0}, i, 300, down_t);
+        // ... and the face stands at least 50 cm over that floor (a stair's riser has the next tread at its top)
+        const double top = std::max({a[1], b[1], d[1]});
+        if (below < n && walkable[below] && normal[below][1] > 0.5 && top - (probe[1] - down_t) >= 50) out.push_back(centre);
+    }
+    return out;
 }
 
 // The problems of one room's ground: missing texture coordinates; one material for everything, or materials
@@ -176,7 +408,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai);
                 const PuzzleFields& p = a.puzzle;
                 if (p.sets.given()) produced[p.sets.value].push_back({field, a.actor + " " + a.id}), note(p.sets);
-                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until})
+                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until, &p.wakes_on})
                     if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
                 for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
             }
@@ -212,7 +444,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
     auto enemies_in = [&](unsigned room) {
         if (room >= s.rooms.size()) return false;
         for (const auto& a : s.rooms[room].actors)
-            if (a.actor == "chuchu" || a.actor == "bokoblin" || a.actor == "keese" || a.actor == "darknut") return true;
+            if (stage_enemy(a.actor)) return true;
         return false;
     };
     for (size_t di = 0; di < s.doors.size(); ++di)
@@ -280,6 +512,28 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 continue;
             }
             ground_problems(s, r, unsigned(i), facts, out);
+            GlbCollision collision;
+            if (glb_collision(bytes, collision)) {
+                const auto walls = one_sided_walls(collision);
+                if (!walls.empty()) {
+                    // where: up to three places, 2 m apart
+                    std::vector<std::array<double, 3>> places;
+                    for (const auto& w : walls)
+                        if (places.size() < 3 && std::none_of(places.begin(), places.end(), [&](const auto& q) { return std::hypot(q[0] - w[0], q[2] - w[2]) < 200 && std::fabs(q[1] - w[1]) < 200; }))
+                            places.push_back(w);
+                    std::string at;
+                    for (const auto& q : places) {
+                        char buf[64];
+                        std::snprintf(buf, sizeof buf, "%s(%.0f, %.0f, %.0f)", at.empty() ? "" : ", ", q[0], q[1], q[2]);
+                        at += buf;
+                    }
+                    out.push_back({"warning", s.id, "rooms/" + std::to_string(i) + "/ground",
+                                   "room " + std::to_string(r.room) + ": " + std::to_string(walls.size()) + " collision wall face" + (walls.size() == 1 ? " is" : "s are") +
+                                       " one-sided with floor behind (near " + at + "): where Link can get behind one, he walks through it and climbs over a "
+                                       "low one. Give every wall Link can reach from both sides two faces (Solidify in Blender), and a rail he must not cross "
+                                       "about 1.8 m of collision"});
+                }
+            }
         }
     }
     return out;

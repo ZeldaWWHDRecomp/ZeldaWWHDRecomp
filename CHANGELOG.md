@@ -32,6 +32,14 @@ what is on `devel` and not released yet (also in the
   misspelt name), a switch nothing reads and enemies doors without enemies; the editor places every new piece
   (Stages tab, `place_in_stage`), `list_stages` lists the switches, and `set_stage_switch` turns one on while you
   test. The game's log names each switch as it changes. See docs/mod-stages.md, "Switches and puzzles".
+- **Mod stages: the Armos, the Peahat and the Wizzrobe, and enemy variants for guest mods.** A stage's rooms can
+  hold the game's Armos (`wake_radius`; `wakes_on_switch`: it sleeps until a switch), Peahat (`notice_m`,
+  `notice_height_m`) and red Wizzrobe (`appears_on_switch`; a `path` of points it blinks between), and an Armos
+  standing on a light floor switch presses it. Three variants are placed for a guest mod that changes the enemy: `chuchu` `rime`,
+  `wizzrobe` `astromancer` and `peahat` `star_gyre` (the game sees the green ChuChu, the red Wizzrobe and a Peahat);
+  the mod asks the port which actor of the manifest it is looking at with `wwhd_stage_actor_tag` (package, stage,
+  room, id, kind, variant and its switches). The editor places them (`place_in_stage`, the Stages tab). See
+  docs/mod-stages.md, "Enemies" and "Enemy variants for guest mods".
 - **90 fps** (frame interpolation). A new choice between 60 and 120 fps (Settings › Graphics › Frame rate, the
   item menu's Settings page and the macOS Graphics menu): 3 frames for every game step, 11.1 ms apart; the game
   keeps its 30 steps a second. It needs a display that shows every frame equally long: a 90 or 180 Hz one (the
@@ -152,6 +160,16 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
+  letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
+  `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the
+  switches the game sets itself (doors and enemies, by number), which `set_stage_switch` takes; `set_stage_switch`
+  answers at once from a script (it said "the game didn't answer" though the switch came on) and says "queued"
+  when the game is busy; `read_state` gives Link's hearts, and `warp` takes `"play": true` (Link gets the controls
+  once he has arrived, for scripted play). Check warns about one-sided collision walls with floor
+  behind them, which Link walks through from behind. Link sliding along a wall into a closed door no longer slips past
+  its bars: the game's door collision has no sides, and the port now adds them (and a wall in a sealed door's plane). The docs have water pools (the kit's sea layers with black vertex
+  colour), one-sided collision, the switch numbers the game sets, scripted play and the light's fog in big rooms.
 - **Toon clouds and cloud shadows: about 2× cheaper on the GPU, same picture** (PC, Android and Mac; Vulkan and
   Metal). The toon clouds now work out each cloud's shape (its nine puffs and colours) once per pixel instead of at
   every step of the ray, skip the rays that provably cannot hit a cloud, and the cloud shadows test four clouds at a
@@ -211,6 +229,11 @@ what is on `devel` and not released yet (also in the
   window while a message is shown and as soon as they are switched on; Instant text also shows the rest of an
   item-get message at once, which the message's own "type the rest" mark had kept typing. Choices and the waits for
   a button stay. `WWHD_INSTANT_TEXT_LOG=1` now logs every message.
+- **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
+  With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
+  rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
+  up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
+  costs about 10 µs per in-between frame.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and

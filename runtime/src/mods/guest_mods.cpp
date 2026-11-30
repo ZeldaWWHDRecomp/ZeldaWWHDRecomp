@@ -819,6 +819,20 @@ void svc_setting_get(Cpu* c) {
         if (capacity >= 64) query_layout_pane(c, key, destination);
         return;
     }
+    // Enemy variants for guest mods (structured type 8, 224 bytes: wwhd_stage_actor_tag_v1 in wwhd_guest.h): which
+    // actor of a mod stage's manifest the game's actor at `actor` is (mod_stages::actor_tag). Names only, copied into
+    // the mod's own buffer; no game pointer is handed out.
+    if(key=="mod-stage.actor-tag.v1"&&expected==8){
+        c->r[3]=0;constexpr uint32_t kBytes=224;
+        if(!destination&&!capacity){c->r[3]=kBytes;return;}
+        if(capacity<kBytes||!setting_buffer(mod,destination,kBytes)||ld32(destination)!=kBytes||ld32(destination+4)!=1)return;
+        mod_stages::ActorTag tag;const bool found=mod_stages::actor_tag(ld32(destination+8),tag);
+        auto text=[&](uint32_t at,uint32_t room,const std::string& s){for(uint32_t i=0;i<room;++i)st8(destination+at+i,i+1<room&&i<s.size()?uint8_t(s[i]):0);};
+        st32(destination+12,found?1u:0u);st32(destination+16,found?tag.room:0xFFFFFFFFu);
+        st32(destination+20,tag.appears_on_switch);st32(destination+24,tag.wakes_on_switch);stf32(destination+28,float(tag.leash_m));
+        text(32,24,tag.kind);text(56,24,tag.variant);text(80,36,tag.id);text(116,36,tag.stage);text(152,72,tag.mod);
+        c->r[3]=kBytes;return;
+    }
     if(key=="native-map-hud.v1"&&expected==7){
         c->r[3]=0;
         if(capacity<36||!setting_buffer(mod,destination,36)||ld32(destination)!=36||ld32(destination+4)!=1)return;

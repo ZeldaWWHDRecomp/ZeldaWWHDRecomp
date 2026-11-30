@@ -282,6 +282,14 @@ namespace mod_stages {
 static bool fixture_has_corner_map = false;
 static CornerMap fixture_corner_map;
 bool corner_map(CornerMap& out) { if (!fixture_has_corner_map) return false; out = fixture_corner_map; return true; }
+static uint32_t fixture_tag_actor = 0;  // the one actor the fixture's stage has
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    if (!actor || actor != fixture_tag_actor) return false;
+    out.mod = "rime-observatory", out.stage = "rime", out.id = "chu-r11", out.kind = "chuchu", out.variant = "rime";
+    out.room = 11, out.appears_on_switch = 42, out.leash_m = 6;
+    return true;
+}
 void declare(const std::string&,const Value&,const std::string&,const std::string&,const std::vector<std::string>&,const std::string&,const std::string&){}
 bool declared(){return false;}
 void logic(Cpu*){}
@@ -1095,6 +1103,23 @@ int main() {
     assert(guestmods::hud::store().release("first",first_corner_image));
     assert(guestmods::hud::store().release("first",ld32(target+4)));
     mod_stages::fixture_has_corner_map=false;corner={};
+    // Enemy variants for guest mods (type 8, 224 bytes): the size and version a request must carry, the mod's own
+    // buffer only, names NUL-terminated in their fields, not found for any other actor.
+    assert(read_setting("mod-stage.actor-tag.v1",8,0,0)==224);
+    for(uint32_t i=0;i<224;i+=4)st32(target+i,0);
+    st32(target,224);st32(target+4,1);st32(target+8,0x10203040);
+    assert(read_setting("mod-stage.actor-tag.v1",7,target,224)==0);
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,223)==0);
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==224&&ld32(target+12)==0&&ld32(target+16)==0xFFFFFFFFu&&ld8(target+32)==0);
+    mod_stages::fixture_tag_actor=0x10203040;
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==224&&ld32(target+12)==1&&ld32(target+16)==11&&ld32(target+20)==42&&ld32(target+24)==0xFF);
+    assert(ldf32(target+28)==6&&std::string(reinterpret_cast<char*>(mem::ptr(target+32)))=="chuchu"&&std::string(reinterpret_cast<char*>(mem::ptr(target+56)))=="rime");
+    assert(std::string(reinterpret_cast<char*>(mem::ptr(target+80)))=="chu-r11"&&std::string(reinterpret_cast<char*>(mem::ptr(target+116)))=="rime");
+    assert(std::string(reinterpret_cast<char*>(mem::ptr(target+152)))=="rime-observatory");
+    st32(target,200);assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==0);  // a wrong size is refused
+    st32(target,224);st32(target+4,2);assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==0);  // a newer version too
+    assert(read_setting("mod-stage.actor-tag.v1",8,data_base+0xFFFF,224)==0);  // outside the mod's memory
+    mod_stages::fixture_tag_actor=0;
     // HUD v3 capabilities and the game's layout texts: string type only, exact sizes, a short or foreign buffer
     // left unchanged, a text at the limit refused, nothing but the named label reaches the mod.
     assert(read_setting("hud.mirrored-images.version",3,0,0)==4);

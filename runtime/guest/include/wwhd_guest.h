@@ -587,6 +587,33 @@ static_assert(sizeof(wwhd_dungeon_room) == 808, "wwhd_dungeon_room layout");
 #else
 _Static_assert(sizeof(wwhd_dungeon_room) == 808, "wwhd_dungeon_room layout");
 #endif
+/* Enemy variants for guest mods v1 (docs/mod-stages.md "Enemy variants for guest mods"): which actor of a mod stage's
+ * manifest a game actor is, so a mod that changes an enemy finds its own variant ("rime" ChuChu, "astromancer"
+ * Wizzrobe, "star_gyre" Peahat) where the parameter word has no free byte. Pass the actor's address (the `this` of its
+ * create or execute hook). Returns 1 (found: the fields are filled), 0 (not an actor of a mod stage's manifest, or Link
+ * isn't in one), -1 (an older host). Names are NUL-terminated; switches 0xFF none. Game thread (hooks). */
+typedef struct {
+    u32 size, version;          /* 224, 1 */
+    u32 actor;                  /* in: the actor's address */
+    s32 result;                 /* out: 1 found */
+    s32 room;                   /* its room */
+    u32 appears_on_switch;      /* its "appears_on_switch" (a Star Gyre's, a Wizzrobe's) */
+    u32 wakes_on_switch;        /* an Armos's "wakes_on_switch" */
+    f32 leash_m;                /* a Star Gyre's "leash_m" (0 none) */
+    char kind[24], variant[24]; /* "chuchu", "rime" (the kind's default when the manifest names none) */
+    char id[36], stage[36];     /* the manifest's actor id, its stage's id */
+    char mod[72];               /* the package that declares the stage */
+} wwhd_stage_actor_tag_v1;
+static inline s32 wwhd_stage_actor_tag(u32 actor, wwhd_stage_actor_tag_v1* out) {
+    out->size = sizeof(*out); out->version = 1; out->actor = actor; out->result = 0;
+    if (wwhd_setting_get("mod-stage.actor-tag.v1", 8, out, sizeof(*out)) != sizeof(*out)) return -1;
+    return out->result;
+}
+#ifdef __cplusplus
+static_assert(sizeof(wwhd_stage_actor_tag_v1) == 224, "wwhd_stage_actor_tag_v1 layout");
+#else
+_Static_assert(sizeof(wwhd_stage_actor_tag_v1) == 224, "wwhd_stage_actor_tag_v1 layout");
+#endif
 /* Structured query type 5 on the existing optional settings/query transport.
  * Hosts predating this key/type return zero without touching the output. */
 static inline u32 wwhd_dungeon_room_get(wwhd_dungeon_room* room, u32 cached_revision) {

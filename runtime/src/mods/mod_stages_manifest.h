@@ -167,6 +167,23 @@ inline bool id(const Value& v) {
     if (v.type != Value::String || v.text.empty() || v.text.size() > 32) return false;
     return std::all_of(v.text.begin(), v.text.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'; });
 }
+// why `v` is not an id, for the message of `what` ("an actor", "a warp"): the rule it breaks, by name
+inline std::string id_problem(const std::string& what, const Value& v) {
+    const std::string rule = "lowercase letters, digits, - _ . (1 to 32)";
+    if (v.type == Value::Null) return what + " needs an \"id\" (" + rule + ")";
+    if (v.type != Value::String) return what + "'s \"id\" is text (" + rule + ")";
+    const bool upper = std::any_of(v.text.begin(), v.text.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    std::string lower = v.text;
+    for (char& c : lower) c = (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
+    return what + " id \"" + v.text + "\": " + rule + (upper ? "; uppercase letters aren't allowed (\"" + lower + "\" is)" : std::string());
+}
+// the first key of `v` that isn't one of `allowed`, for a message
+inline std::string unknown_key(const Value& v, std::initializer_list<const char*> allowed) {
+    if (v.type != Value::Object) return "is not an object";
+    for (const auto& [key, value] : v.object)
+        if (std::none_of(allowed.begin(), allowed.end(), [&](const char* a) { return key == a; })) return "unknown field \"" + key + "\"";
+    return "invalid";
+}
 }  // namespace detail
 
 // A stage name of the game: 1..7 letters, digits or underscores (the game copies names into 8 bytes).
@@ -259,7 +276,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         if (!keys(v, {"id", "template", "kind", "music_like", "light", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
-        if (!id(v.get("id"))) return why = "invalid stage id", false;
+        if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
         s.id = v.get("id").text;
         const std::string at = "stage " + s.id + ": ";
         for (const auto& old : out)
@@ -383,7 +400,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (exits.type != Value::Null && (exits.type != Value::Array || exits.array.size() > kMaxExits)) return why = rat + "exits must be a list of up to " + std::to_string(kMaxExits), false;
             for (const auto& ev : exits.array) {
                 Exit e;
-                if (!keys(ev, {"id", "box", "to"}) || !id(ev.get("id"))) return why = rat + "an exit has an id, a box and a place it leads to", false;
+                if (!keys(ev, {"id", "box", "to"})) return why = rat + "an exit has an id, a box and a place it leads to (" + unknown_key(ev, {"id", "box", "to"}) + ")", false;
+                if (!id(ev.get("id"))) return why = rat + id_problem("an exit", ev.get("id")), false;
                 e.id = ev.get("id").text;
                 for (const auto& old : r.exits)
                     if (old.id == e.id) return why = rat + "duplicate exit id", false;
@@ -399,12 +417,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors), false;
             for (const auto& av : actors.array) {
                 RoomActor a;
-                if (!keys(av, {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight", "stays_down",
-                               "style", "lit", "inputs", "mode", "radius", "height", "once", "timing",
-                               "appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}) ||
-                    !id(av.get("id")) || av.get("actor").type != Value::String ||
-                    !point(av.get("position"), kMaxCoordinate, a.position))
-                    return why = rat + "an actor has an id, an actor kind and a position", false;
+                const auto actor_keys = {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
+                                         "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
+                                         "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
+                                         "leash_m", "path"};
+                if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
+                if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
+                if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
+                    return why = rat + "actor " + av.get("id").text + ": an actor has an actor kind (\"actor\") and a position {x, y, z}", false;
                 a.id = av.get("id").text;
                 a.actor = av.get("actor").text;
                 for (const auto& old : r.actors)
@@ -439,7 +459,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     PuzzleFields probe = a.puzzle;
                     for (size_t i = 0; i < probe.inputs.size(); ++i) probe.inputs[i].value = unsigned(1 + i);  // a row, for the check
                     if (!puzzle_native(a.actor, probe, pn, reason)) return why = rat + "actor " + a.id + ": " + reason, false;
-                } else if (!native_actor(a.actor, a.variant, a.item, 0, n, reason, a.size.x, a.size.z))
+                } else if (!native_actor(a.actor, a.variant, a.item, 0, n, reason, a.size.x, a.size.z, &a.puzzle))
                     return why = rat + "actor " + a.id + ": " + reason, false;
                 if (av.get("scale").type != Value::Null &&
                     (!n.scalable || !number(av.get("scale"), kTreeScaleMin, kTreeScaleMax, a.scale)))
@@ -485,8 +505,9 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         for (const auto& nv : entries.array) {
             Entry n;
             const Value& to = nv.get("to");
-            if (!keys(nv, {"id", "stage", "room", "position", "size", "to", "style", "height", "then"}) || !id(nv.get("id")))
-                return why = at + "an entry has an id, a place in the game and the spawn it leads to", false;
+            if (!keys(nv, {"id", "stage", "room", "position", "size", "to", "style", "height", "then"}))
+                return why = at + "an entry has an id, a place in the game and the spawn it leads to (" + unknown_key(nv, {"id", "stage", "room", "position", "size", "to", "style", "height", "then"}) + ")", false;
+            if (!id(nv.get("id"))) return why = at + id_problem("an entry", nv.get("id")), false;
             n.id = nv.get("id").text;
             if (nv.get("stage").type != Value::String || !game_stage_name(nv.get("stage").text) || !integer(nv.get("room"), 0, 63, n.room))
                 return why = at + "entry " + n.id + ": stage and room name a room of the game", false;
@@ -523,8 +544,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         if (warps.type != Value::Null && (warps.type != Value::Array || warps.array.size() > kMaxWarps)) return why = at + "warps must be a list of up to " + std::to_string(kMaxWarps), false;
         for (const auto& wv : warps.array) {
             Warp w;
-            if (!keys(wv, {"id", "room", "position", "size", "to", "after", "then"}) || !id(wv.get("id")) || !integer(wv.get("room"), 0, 63, w.room) || w.room >= s.rooms.size())
-                return why = at + "a warp has an id and a room of the stage", false;
+            if (!keys(wv, {"id", "room", "position", "size", "to", "after", "then"}))
+                return why = at + "warp " + wv.get("id").string() + ": " + unknown_key(wv, {"id", "room", "position", "size", "to", "after", "then"}), false;
+            if (!id(wv.get("id"))) return why = at + id_problem("a warp", wv.get("id")), false;
+            if (!integer(wv.get("room"), 0, 63, w.room) || w.room >= s.rooms.size())
+                return why = at + "warp " + wv.get("id").text + ": \"room\" is a room of the stage", false;
             w.id = wv.get("id").text;
             if (!point(wv.get("position"), kMaxCoordinate, w.position) || !point(wv.get("size"), 5000, w.size) || w.size.x < 10 || w.size.y < 10 || w.size.z < 10)
                 return why = at + "warp " + w.id + ": a position and a size (10..5000 units each way)", false;
@@ -730,6 +754,53 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     return true;
 }
 
+// The switches the game sets for itself in a stage (parse gives them, from 127 down, per save group): what owns each,
+// for list_stages and the docs' "Switch numbers" (an author testing by hand turns them with set_stage_switch). A
+// small-key or boss door's (it stays unlocked), an enemy's with "then" (its defeat), an enemies door's (its bars stay
+// open once the room is cleared), an enemies chest's (it stays), a sealed door's (0xBF, never on).
+struct GameSwitch {
+    unsigned number = 0;
+    std::string owner, what;  // "doors/3", "rooms/1/actors/2"; plain words
+};
+inline std::vector<GameSwitch> game_switches(const Stage& s) {
+    std::vector<GameSwitch> out;
+    for (size_t d = 0; d < s.doors.size(); ++d) {
+        const Door& door = s.doors[d];
+        const std::string rooms = door.a == door.b ? "room " + std::to_string(door.a) : "rooms " + std::to_string(door.a) + "-" + std::to_string(door.b);
+        if (door.lock == "small_key") out.push_back({door.switch_no, "doors/" + std::to_string(d), "small-key door (" + rooms + "): unlocked"});
+        else if (door.lock == "boss") out.push_back({door.switch_no, "doors/" + std::to_string(d), "boss door (" + rooms + "): unlocked"});
+        else if (door.lock == "enemies") out.push_back({door.switch_no, "doors/" + std::to_string(d), "enemies door (" + rooms + "): room " + std::to_string(door.a) + " cleared, its bars open"});
+        else if (door.lock == "sealed") out.push_back({door.switch_no, "doors/" + std::to_string(d), "sealed door (" + rooms + "): never on"});
+    }
+    for (size_t r = 0; r < s.rooms.size(); ++r)
+        for (size_t i = 0; i < s.rooms[r].actors.size(); ++i) {
+            const RoomActor& a = s.rooms[r].actors[i];
+            const std::string field = "rooms/" + std::to_string(r) + "/actors/" + std::to_string(i);
+            if (a.defeat_switch) out.push_back({a.defeat_switch, field, a.actor + " " + a.id + ": defeated (its \"then\")"});
+            if (a.actor == "chest" && a.puzzle.enemies) out.push_back({a.puzzle.enemies_switch, field, "chest " + a.id + ": appeared (room " + std::to_string(r) + "'s enemies defeated)"});
+        }
+    std::sort(out.begin(), out.end(), [](const GameSwitch& x, const GameSwitch& y) { return x.number > y.number; });
+    return out;
+}
+
+// The placed actor of a stage's room that the game made at (x, y, z): the actor's home is the place its room table gives
+// it, so an actor of the manifest is found by its room and that place (within 2 units: the table stores floats). The
+// guest mods' tag (mod_stages.h actor_tag). An enemy wins over another actor at the same place (an Armos standing on a
+// floor switch: the hooks that ask are an enemy's). nullptr when none is there.
+inline const RoomActor* placed_actor(const Stage& s, unsigned room, double x, double y, double z) {
+    if (room >= s.rooms.size()) return nullptr;
+    const RoomActor* best = nullptr;
+    double best_d = 2.0 * 2.0;
+    bool best_enemy = false;
+    for (const auto& a : s.rooms[room].actors) {
+        const double dx = a.position.x - x, dy = a.position.y - y, dz = a.position.z - z, d = dx * dx + dy * dy + dz * dz;
+        if (d > 2.0 * 2.0) continue;
+        const bool enemy = stage_enemy(a.actor);
+        if (!best || (enemy && !best_enemy) || (enemy == best_enemy && d < best_d)) best = &a, best_d = d, best_enemy = enemy;
+    }
+    return best;
+}
+
 // The stage's game name: "Z" and six base-36 digits of a hash of the package and stage ids; on the rare
 // collision with a stage that exists (taken), the next of a sequence. The same package and stage get the
 // same name on every machine and in every session (saves and save states name it).
@@ -838,7 +909,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (!puzzle_native(a.actor, a.puzzle, pn, why)) continue;  // parse checked it
                 n.tag = pn.tag, n.name = pn.name, n.params = pn.params, n.angle_x = pn.angle_x, n.angle_z = pn.angle_z, n.scaled = pn.scaled;
                 std::copy(pn.scale, pn.scale + 3, n.scale);
-            } else if (!native_actor(a.actor, a.variant, a.item, a.flag, n, why, a.size.x, a.size.z))
+            } else if (!native_actor(a.actor, a.variant, a.item, a.flag, n, why, a.size.x, a.size.z, &a.puzzle))
                 continue;  // parse checked it
             if (a.actor == "chest") {
                 n.params = chest_rule(n.params, a.puzzle);
@@ -862,16 +933,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 sc.type = Value::Array;
                 for (uint8_t b : n.scale) sc.array.push_back(Value(double(b)));
             }
-            if (!n.path.empty()) {  // the room path it reads (the lava's glow), round its position
+            if (!n.path.empty()) {  // the room path it reads: the lava's glow round its position; a Wizzrobe's points as given
+                const bool around = n.path_byte < 0;
                 Value& path = e["path"];
                 path.type = Value::Array;
                 for (const auto& pt : n.path) {
                     Value q;
                     q.type = Value::Array;
-                    q.array = {Value(std::round(a.position.x + pt[0])), Value(std::round(a.position.y + pt[1])), Value(std::round(a.position.z + pt[2])),
-                               Value(pt[3])};
+                    q.array = {Value(std::round((around ? a.position.x : 0) + pt[0])), Value(std::round((around ? a.position.y : 0) + pt[1])),
+                               Value(std::round((around ? a.position.z : 0) + pt[2])), Value(pt[3])};
                     path.array.push_back(q);
                 }
+                if (!around) e["path_byte"] = Value(double(n.path_byte));
             }
             actors.array.push_back(e);
         }
