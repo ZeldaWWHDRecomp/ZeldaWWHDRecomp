@@ -232,6 +232,18 @@ what is on `devel` and not released yet (also in the
   with eight loaded rooms now loads. `check_stage` warns about a room whose loaded rooms are estimated over the
   limit (about 96 MiB with the stage archive), and the game's log gives each room's built size. See
   docs/mod-stages.md, "Memory".
+- **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
+  With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
+  rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
+  up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
+  costs about 10 µs per in-between frame.
+- **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
+  stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
+  linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and
+  many desktop Linux systems allow a program by default. Setup now raises its own open-file limit to what the
+  system allows (setup.log notes it; on macOS too, where the default is 256), and where that is still too low it
+  links the game's objects from archives instead, which makes the same game. Should the linker still run out of
+  open files, setup says how to raise the limit (`ulimit -n 65536`).
 - **Mod stages: the lava glows.** A mod stage's `lava` showed only the dark moving crust, without Dragon Roost's
   bright yellow glow. The glow is the game's glowing domes, which it scatters along a room path, and the stage had
   none: the port now gives each lava floor a path over its area, so it looks as the game's lava rooms do.

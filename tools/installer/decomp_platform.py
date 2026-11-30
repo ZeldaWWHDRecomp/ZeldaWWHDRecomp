@@ -114,7 +114,7 @@ LONG_PATHS_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 
 
 def long_paths_enabled():
-    """Windows: LongPathsEnabled is 1 in HKLM\SYSTEM\CurrentControlSet\Control\FileSystem (read only; setup never
+    r"""Windows: LongPathsEnabled is 1 in HKLM\SYSTEM\CurrentControlSet\Control\FileSystem (read only; setup never
     changes it). Python, the compiler and the linker then accept ordinary paths beyond MAX_PATH. False when it is
     not set or cannot be read, and on the other OSes."""
     if not IS_WIN:
