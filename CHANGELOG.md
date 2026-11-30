@@ -237,6 +237,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **A code mod with a dungeon was skipped for its room pictures.** A code (guest) mod's package counted every PNG
+  in `assets/` and `textures/` as a HUD texture (at most 32 and 16 MiB decoded), so a mod stage's room pictures
+  pushed it over and the manager skipped the whole package ("Guest package HUD textures exceed 16 MiB decoded").
+  The pictures the package's stage rooms (`textures`, `extra_materials`) and `actor_textures` name are now checked
+  by their own limits only; the HUD limits stay for the package's other images.
 - **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
   picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
   called some functions natively with more arguments than they take, which reads the right values on macOS, Linux
