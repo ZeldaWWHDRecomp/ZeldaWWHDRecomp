@@ -17,6 +17,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -47,6 +48,33 @@ CAPSTONE = {
                             "sha256": "4ab8bcb7da8f221ff45926ca168ca33e76f7237d06fbf3c10780002faa2670e1", "size": 1272204},
 }
 MACHINES = {"amd64": "x86_64", "x64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "aarch64"}
+
+
+# glibc carves an executable's static thread-local data (PT_TLS) out of every thread's stack, so a thread created with
+# the default stack size (Mesa's queue threads, SDL's, ...) keeps only what is left: with ~9 MB of TLS (gabi.h's guest
+# string tables once per game unit) the Linux decomp version crashed while Vulkan started (ZeldaWWHDRecomp#178).
+# setup refuses a decomp version above this (the fixed build has ~60 KB); macOS and Windows keep TLS apart.
+STATIC_TLS_LIMIT = 1 << 20
+
+
+def elf_static_tls(path):
+    """an ELF64 executable's static TLS size in bytes (PT_TLS p_memsz, 0 without one); None when it is not ELF64"""
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if len(head) < 64 or head[:4] != b"\x7fELF" or head[4] != 2:
+            return None
+        e = "<" if head[5] == 1 else ">"
+        phoff, = struct.unpack_from(e + "Q", head, 0x20)
+        phentsize, phnum = struct.unpack_from(e + "HH", head, 0x36)
+        if phentsize < 56:
+            return None
+        f.seek(phoff)
+        table = f.read(phentsize * phnum)
+    for i in range(min(phnum, len(table) // phentsize)):
+        p_type, = struct.unpack_from(e + "I", table, i * phentsize)
+        if p_type == 7:  # PT_TLS
+            return struct.unpack_from(e + "Q", table, i * phentsize + 40)[0]
+    return 0
 
 
 def os_name():

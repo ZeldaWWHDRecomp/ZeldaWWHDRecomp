@@ -248,6 +248,12 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
+  Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
+  version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about
+  9 MB of per-thread data in all, and on Linux that is taken out of every thread's stack, so threads the driver
+  starts with a normal stack had almost none left. The tables are now made when a thread first needs them, the
+  per-thread data is a few dozen KB, and setup refuses a decomp build whose per-thread data would still be too big.
 - **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
   game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
   also with Controls › Controller input in the background off: Steam draws these menus over the game without
