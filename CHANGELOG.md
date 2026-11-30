@@ -317,6 +317,12 @@ what is on `devel` and not released yet (also in the
   rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
   up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
   costs about 10 µs per in-between frame.
+- **Steam Deck and Linux: the decomp version stopped at start** (#178, thanks @krittinen). Right after the
+  graphics started, the decomp version built by setup on Linux stopped with `indirect branch to unknown address
+  05760CB0`. Setup's Linux compiler (zig) places the game program below 4 GB, where the decompiled code took the
+  program's own functions and texts for game addresses: a game constructor handed to the game's array helper
+  arrived as a number that is no game function. They are now told apart by where the program starts; macOS,
+  Windows and Android were not affected.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and
