@@ -366,9 +366,10 @@ ImTextureData *gamecube_picture(int face) {
         image->Create(ImTextureFormat_RGBA32, 64, 64);
         auto *p = static_cast<uint8_t *>(image->GetPixels());
         for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x, p += 4) {
-            const uint32_t rgba = button_glyphs::gamecube_icon(face & 3, true, x, y);
+            const uint32_t rgba = button_glyphs::gamecube_icon(face & 3, true, x, y, true, false, nullptr, 1.f, true);
             p[0] = rgba >> 24; p[1] = rgba >> 16; p[2] = rgba >> 8; p[3] = rgba;
         }
+        srgb_art.insert(image.get());  // its colours are as displayed
         ImGui::RegisterUserTexture(image.get());
     }
     return image.get();

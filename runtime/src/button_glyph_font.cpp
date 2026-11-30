@@ -119,14 +119,9 @@ std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& recor
         own[i] = found[i] && !(stand_in && !std::memcmp(mem::ptr(records[i] + 4), mem::ptr(stand_in + 4), 0x14));
     }
     std::vector<uint8_t> atlas(kAtlasWidth*kAtlasHeight*4);
-    // a pixel of the cell's full resolution, and one composed on a 64x64 grid (doubled)
-    auto put_fine = [&](int row, int column, int x, int y, uint32_t rgba) {
-        const uint32_t offset = ((row*kAtlasCell+y)*kAtlasWidth+column*kAtlasCell+x)*4;
-        atlas[offset] = rgba>>24; atlas[offset+1] = rgba>>16; atlas[offset+2] = rgba>>8; atlas[offset+3] = rgba;
-    };
-    constexpr int kScale = kAtlasCell/64;
     auto put = [&](int row, int column, int x, int y, uint32_t rgba) {
-        for (int dy = 0; dy < kScale; dy++) for (int dx = 0; dx < kScale; dx++) put_fine(row, column, x*kScale+dx, y*kScale+dy, rgba);
+        const uint32_t offset = ((atlas_row_top(row)+y)*kAtlasWidth+column*atlas_cell_size(row)+x)*4;
+        atlas[offset] = rgba>>24; atlas[offset+1] = rgba>>16; atlas[offset+2] = rgba>>8; atlas[offset+3] = rgba;
     };
     constexpr int kCaptions = 11;  // rows 0-7 the shoulders, then A1 A2 A3 at item_name_row()
     for (int caption = 0; caption < kCaptions; caption++) {
@@ -193,13 +188,14 @@ std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& recor
     const LetterShape start = gc_letter(11,'S');
     constexpr int shoulder_badges[4] = {kBadgeL, kBadgeZ, kBadgeL, kBadgeR};
     // drawn at the cell's full resolution: each pixel's corner and side in the art's 64 units
-    const auto gc = [&](int row, int column, int x, int y, uint32_t rgba) { put_fine(row, column, x, y, sheet_colour(rgba)); };
-    constexpr float kPixel = 64.f/kAtlasCell;
+    const auto gc = [&](int row, int column, int x, int y, uint32_t rgba) { put(row, column, x, y, sheet_colour(rgba)); };
+    constexpr int kCell = atlas_cell_size(kGameCubeFirstRow);
+    constexpr float kPixel = 64.f/kCell;
     // Their curves are sampled 16 times a pixel: the cells' lines are shared out between threads (each
     // writes its own pixels), so the first HUD draw that composes the atlas doesn't stall on them.
     const int threads = std::clamp<int>(std::thread::hardware_concurrency(), 1, 16);
     const auto lines = [&](int t) {
-    for (int y = t; y < kAtlasCell; y += threads) for (int x = 0; x < kAtlasCell; ++x) {
+    for (int y = t; y < kCell; y += threads) for (int x = 0; x < kCell; ++x) {
         const float fx = x*kPixel, fy = y*kPixel;
         // column 0 the HUD pictures, column 1 the text badges
         for (int face = 0; face < 4; ++face) {
@@ -212,6 +208,8 @@ std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& recor
         }
         // HUD pictures only: column 0
         gc(gamecube_ring_row(), 0, x, y, gamecube_icon(0, false, fx, fy, true, true, &faces[0], kPixel));
+        for (bool ring : {true, false}) gc(gamecube_star_row(ring), 0, x, y, gamecube_star(ring, fx, fy, &faces[0], kPixel));
+        gc(gamecube_star_row(true), 1, x, y, gamecube_badge(kBadgeStar, fx, fy, &faces[0], kPixel));
         gc(gamecube_flat_z_row(), 0, x, y, gamecube_shoulder_icon(1, fx, fy, &shoulders[1], kPixel, true));
         const uint32_t cstick = gamecube_badge(kBadgeCStick, fx, fy, nullptr, kPixel);
         const uint32_t plus = gamecube_badge(kBadgeStart, fx, fy, &start, kPixel);

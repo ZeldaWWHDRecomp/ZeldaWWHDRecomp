@@ -107,6 +107,7 @@ constexpr int input_character(uint32_t code) {
     for (int i=0;i<int(std::size(kInputCharacters));++i) if (kInputCharacters[i]==code) return i;
     return -1;
 }
+constexpr int kParryInput = input_character(0xE0A8);  // the parry prompt's A (a star) in message text
 constexpr uint8_t mark_input(uint8_t flags, int index) {
     return index>=0 && index<int(std::size(kInputCharacters)) && !(flags&0xFE)
          ? uint8_t(((index/4+1)<<4) | ((index%4)<<1) | flags) : flags;
@@ -121,12 +122,6 @@ constexpr int marked_input(uint8_t flags) {
 // rebuilds every cached text box once.
 constexpr bool styled(uint8_t flags) { return flags & 8; }
 constexpr uint8_t rendered(uint8_t flags, bool restyled) { return uint8_t((flags & ~8u) | (restyled ? 8 : 0)); }
-
-// Atlas cell of a composed label/shape, as the quad's texture coordinates (+0x18..+0x24).
-struct Cell { float u0, v0, u1, v1; };
-constexpr Cell atlas_cell(int row, bool frame) {
-    return {frame ? 0.0f : 0.5f, row / 32.0f, frame ? 0.5f : 1.0f, (row + 1) / 32.0f};
-}
 
 // Called before TextBox::DrawSelf checks its cached-vertex valid byte. A live style change must
 // invalidate generated vertices as well as identify the face glyphs in the cached quad list.

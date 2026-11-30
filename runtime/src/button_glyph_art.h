@@ -33,11 +33,13 @@ constexpr uint32_t kShapeInk = 0x3A3A3AFF;
 // The GameCube look, in the colours of the GameCube release's HUD: a teal A, red-orange B, pale
 // lavender X and Y beans on dark discs, a purple Z bar and bluish grey L/R plates.
 constexpr uint32_t kGameCubeA = 0x30BA9EFF, kGameCubeB = 0xE45247FF, kGameCubeItem = 0xC1AFCEFF;
-constexpr uint32_t kGameCubeZ = 0x912ED0FF, kGameCubeShoulder = 0x7F8491FF;
+constexpr uint32_t kGameCubeZ = 0x912ED0FF, kGameCubeShoulder = 0x7F8491FF, kGameCubeStar = 0xA3FFDBFF;
 // The cluster's A: its glyph is this much larger than the A picture, a ring around a disc 1.3
 // times the plain A's; that disc (to the outside of its light rim) is kGameCubeADisc of the
 // picture's size in radius (22.2 of the ring cell's 64).
 constexpr float kGameCubeRingScale = 1.588f, kGameCubeADisc = 1.588f * 22.2f / 64.f;
+// The parry A's star reaches past that ring: its picture is this much larger again.
+constexpr float kGameCubeStarScale = 1.2f;
 // The cluster's R plate: this much larger than its pane, for the GameCube HUD's size next to A.
 constexpr float kGameCubeRPlateScale = 1.16f;
 
@@ -207,9 +209,9 @@ constexpr float kGameCubeRPlate[13][2] = {{0.8410f,0.8641f},{0.8410f,0.8641f},{0
 // side toward A. A and B have a light rim and a thin grey edge; `framed` adds a faint dark edge.
 // `ring`: the HUD cluster's A, a smaller disc inside a see-through ring (kGameCubeRingScale). The
 // face letters lean like the GameCube's italic lettering. (x, y) is a pixel's top-left corner in
-// the cell's 64-unit coordinates, `pixel` its side.
+// the cell's 64-unit coordinates, `pixel` its side. `solid`: X and Y's disc opaque, for pale backgrounds.
 inline uint32_t gamecube_icon(int face, bool framed, float x, float y, bool letter = true, bool ring = false,
-                              const LetterShape* glyph = nullptr, float pixel = 1.f) {
+                              const LetterShape* glyph = nullptr, float pixel = 1.f, bool solid = false) {
     ring = ring && face == 0;
     static const LetterShape strokes[4] = {stroke_letter('A'), stroke_letter('B'), stroke_letter('X'), stroke_letter('Y')};
     const LetterShape& shape = glyph ? *glyph : strokes[face & 3];
@@ -227,7 +229,7 @@ inline uint32_t gamecube_icon(int face, bool framed, float x, float y, bool lett
             const float d = std::hypot(px, py);
             // beyond the bean's reach only "outside" matters: skip the outline
             const float bean = d > reach ? d - reach : art::outline_distance(bean_outline, px / kDisc, py / kDisc) * kDisc;
-            uint32_t c = bean < -2.9f ? kGameCubeItem : bean < 0.f ? 0xFFFFFFFFu : d < kTint ? 0x00000066u : 0u;
+            uint32_t c = bean < -2.9f ? kGameCubeItem : bean < 0.f ? 0xFFFFFFFFu : d < kTint ? (solid ? 0x2A2E35FFu : 0x00000066u) : 0u;
             if (framed && !c && d < kTint + 1.5f) c = 0x0000005Au;
             if (letter) {
                 const float v = (py - letter_y) / height, u = (px - letter_x) / height + kSlant * v;
@@ -262,6 +264,42 @@ inline uint32_t gamecube_icon(int face, bool framed, float x, float y, bool lett
             c = art::over(c, ink, shape(u, v));
         }
         return c;
+    });
+}
+
+// The GameCube's parry A, its star in place of the disc: mint, black at its edge and shaded toward the
+// lower right, with a larger letter. Eight spikes of 1.59 disc radii with curved valleys of 1.06;
+// `ring`: over the cluster's see-through ring, which the spikes pass a little (kGameCubeStarScale).
+inline uint32_t gamecube_star(bool ring, float x, float y, const LetterShape* glyph = nullptr, float pixel = 1.f) {
+    constexpr float kDisc = 22.2f / kGameCubeStarScale, kTip = 1.59f * kDisc, kValley = 1.06f * kDisc;
+    constexpr float kSlant = 0.2f, kPi = 3.14159265f;
+    static const LetterShape stroke = stroke_letter('A');
+    static const auto star = [] {
+        std::vector<std::array<float, 2>> poly;
+        constexpr int kSteps = 10;  // from a spike's tip to the valley beside it
+        for (int i = 0; i < 16 * kSteps; ++i) {
+            const int step = i % (2 * kSteps);
+            const float t = float(step < kSteps ? step : 2 * kSteps - step) / kSteps;  // 0 tip, 1 valley
+            const float r = kValley + (kTip - kValley) * std::pow(1.f - t, 2.4f), angle = i * kPi / (8 * kSteps);
+            poly.push_back({r * std::cos(angle), r * std::sin(angle)});
+        }
+        return poly;
+    }();
+    const LetterShape& shape = glyph ? *glyph : stroke;
+    return art::supersample(x, y, pixel, [&](float px, float py) -> uint32_t {
+        const float d = std::hypot(px, py);
+        uint32_t c = ring && d < kDisc * 1.29f ? 0xFFFFFF66u : ring && d < kDisc * 1.42f ? 0xFFFFFF99u : 0u;
+        const float edge = d > kTip ? d - kTip : art::outline_distance(star, px, py);
+        if (edge >= 0.f) return c;
+        c = 0x000000FFu;
+        if (edge < -2.4f) {
+            // the bevel: narrow and light at the upper left, wide and dark at the lower right
+            const float toward = d > 0 ? 0.5f + 0.5f * (px + py) * 0.7071f / d : 0.5f;
+            const float bevel = std::clamp((edge + 2.4f) / (2.5f + 5.f * toward) + 1.f, 0.f, 1.f);
+            c = art::over(kGameCubeStar, 0x000000FFu, bevel * (0.06f + 0.84f * toward * toward));
+        }
+        const float height = kDisc * 0.75f, v = py / height, u = px / height + kSlant * v;
+        return art::over(c, 0x000000FFu, shape(u, v) * 0.59f);
     });
 }
 
@@ -307,10 +345,10 @@ inline uint32_t gamecube_shoulder_icon(int shoulder, float x, float y, const Let
 // and Y beans in the controller's orientation (hollow side toward A; B-spline outlines in units of
 // 12), squares of half-size 10.2 (L and R with their outer top corner rounded), letters 13.3 high
 // and half a unit above the centre. Kinds: 0 A, 1 B, 2 X, 3 Y, 4 L,
-// 5 R, 6 Z, 7 C-stick, 8 Start.
-enum GameCubeBadge { kBadgeA, kBadgeB, kBadgeX, kBadgeY, kBadgeL, kBadgeR, kBadgeZ, kBadgeCStick, kBadgeStart };
-constexpr uint32_t kGameCubeBadgeColour[9] = {0x00FFB4FF, 0xFF3232FF, 0xC8C8C8FF, 0xC8C8C8FF, 0xC8C8C8FF,
-                                              0xC8C8C8FF, 0xC896FFFF, 0xFFC832FF, 0xC8C8C8FF};
+// 5 R, 6 Z, 7 C-stick, 8 Start, 9 the parry A's star (eight spurs of 11.4 and gutters of 7.4 inside a thinner outline; the letter 10.6 high, narrower and centred).
+enum GameCubeBadge { kBadgeA, kBadgeB, kBadgeX, kBadgeY, kBadgeL, kBadgeR, kBadgeZ, kBadgeCStick, kBadgeStart, kBadgeStar };
+constexpr uint32_t kGameCubeBadgeColour[10] = {0x00FFB4FF, 0xFF3232FF, 0xC8C8C8FF, 0xC8C8C8FF, 0xC8C8C8FF,
+                                              0xC8C8C8FF, 0xC896FFFF, 0xFFC832FF, 0xC8C8C8FF, 0x00FFB4FF};
 constexpr float kGameCubeBadgeBeanX[8][2] = {{-0.3926f,-1.1006f},{0.4859f,-0.7911f},{0.7759f,-0.3233f},{0.9373f,0.5869f},
                                              {0.1994f,1.1344f},{-0.3200f,0.8924f},{-0.5495f,0.2003f},{-1.1072f,-0.4472f}};
 constexpr float kGameCubeBadgeBeanY[8][2] = {{-0.1093f,-1.0356f},{0.8567f,-0.8582f},{0.8824f,-0.0612f},{0.3655f,0.3463f},
@@ -341,18 +379,40 @@ inline float gamecube_badge_distance(int kind, float tx, float ty) {
         }();
         return art::outline_distance(gate, tx, ty) - 8.4f;
     }
+    case kBadgeStar: {
+        static const auto star = [] {
+            // Eight equal spurs that taper in a slight curve to a narrow blunt tip, and the gutters between them.
+            constexpr float part[][2] = {{2.3f,7.5f},{1.05f,9.6f},{0.5f,11.4f},{0.5f,11.4f}};  // (side, out), to the tip
+            constexpr int half = std::size(part), n = 2 * half + 1;
+            float ctrl[8 * n][2];
+            for (int k = 0; k < 8; ++k) {
+                const float a = k * 0.785398f, b = a + 0.392699f;
+                for (int m = 0; m < 2 * half; ++m) {
+                    const bool first = m < half;
+                    const float* q = part[first ? m : 2 * half - 1 - m];
+                    const float out = q[1], side = first ? -q[0] : q[0];
+                    ctrl[k * n + m][0] = out * std::cos(a) - side * std::sin(a);
+                    ctrl[k * n + m][1] = out * std::sin(a) + side * std::cos(a);
+                }
+                ctrl[k * n + n - 1][0] = 7.4f * std::cos(b); ctrl[k * n + n - 1][1] = 7.4f * std::sin(b);
+            }
+            const auto poly = art::outline(ctrl, 8 * n, 4);
+            return poly;
+        }();
+        return art::outline_distance(star, tx, ty) - 1.f;  // its outline lies outside the spurs
+    }
     default: return std::hypot(tx, ty) - 11.f;
     }
 }
 
 // (x, y) is a pixel's top-left corner in the cell's 64-unit coordinates, `pixel` its side.
 inline uint32_t gamecube_badge(int kind, float x, float y, const LetterShape* glyph = nullptr, float pixel = 1.f) {
-    static const LetterShape strokes[9] = {stroke_letter('A'), stroke_letter('B'), stroke_letter('X'), stroke_letter('Y'),
+    static const LetterShape strokes[10] = {stroke_letter('A'), stroke_letter('B'), stroke_letter('X'), stroke_letter('Y'),
                                            stroke_letter('L'), stroke_letter('R'), stroke_letter('Z'), stroke_letter(' '),
-                                           stroke_letter('S')};
+                                           stroke_letter('S'), stroke_letter('A')};
     const LetterShape& shape = glyph ? *glyph : strokes[kind];
     const bool squares = kind == kBadgeL || kind == kBadgeR || kind == kBadgeZ;
-    const float line = squares ? 1.1f : 1.45f;
+    const float line = kind == kBadgeStar ? 1.f : squares ? 1.1f : 1.45f;
     const uint32_t fill = kGameCubeBadgeColour[kind];
     return art::supersample(x, y, pixel, [&](float px, float py) -> uint32_t {
         const float tx = px / kBadgeScale, ty = py / kBadgeScale;
@@ -365,7 +425,8 @@ inline uint32_t gamecube_badge(int kind, float x, float y, const LetterShape* gl
             if (r > 4.6f && r < 5.5f) c = 0x000000FFu;
         } else {
             // the GameCube's badge letters are narrower than the HUD font's: condensed to 0.8 of its width
-            const float u = tx / (13.f * 0.8f), v = (ty + 0.5f) / 13.f;
+            const bool star = kind == kBadgeStar;
+            const float high = star ? 10.6f : 13.f, u = tx / (high * (star ? 0.7f : 0.8f)), v = (ty + (star ? 0.f : 0.5f)) / high;
             c = art::over(c, 0x000000FFu, shape(u, v));
         }
         return c;

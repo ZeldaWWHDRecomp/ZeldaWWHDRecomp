@@ -24,7 +24,9 @@ and to the right, and that plate's word `T_CommandZR_00` over the plate's left h
 A has a see-through ring with a brighter outer band and a thin, mostly opaque grey edge
 (`gamecube_ring_row`, `kGameCubeRingScale`), as on the GameCube, also where the cluster shows only A
 and B (file select, menus) or A alone; its group is drawn before the others, which lie over the
-ring. The X and Y beans and the R plate are closed B-spline outlines fitted to screenshots of the
+ring. The parry prompt's A (`T_A_01` on `P_ASpecial_00`) is the GameCube's mint star
+(`gamecube_star`), in the cluster over the same ring at the ordinary A's size; the floating prompt
+(`L_CommandA_00`, outside the cluster) has no ring. The X and Y beans and the R plate are closed B-spline outlines fitted to screenshots of the
 GameCube HUD (`kGameCubeBeanX`, `kGameCubeBeanY`, `kGameCubeRPlate`: a few control points each, the
 R plate's corners doubled), flattened into polygons for the signed distance their borders use. The
 game shows the composed atlas through an sRGB encode (its UNORM colours come out brighter), so the
@@ -33,14 +35,16 @@ the HUD font's own A, B, X, Y, L, R and Z (`button_atlas` reads them with the sh
 glyphs), scaled by cap height and without the font's built-in outline band (only its full-coverage
 core, for a hard edge); the stroke letters in `button_glyph_art.h` stand in where the font lacks a
 letter or has no full-coverage core for it, and in the pictures composed without the HUD font (the
-file select's Quit prompt and the Story Notebook). Message text uses the GameCube's text badges
+file select's Quit prompt, whose X has an opaque disc for its pale background, and the Story Notebook).
+Message text uses the GameCube's text badges
 (`gamecube_badge`), the compact buttons that release drew inside its messages: discs, two beans
 (8-point B-splines fitted to that release's badge silhouettes, hollow side toward A), squares (L and
 R with their outer top corner rounded), each with a black outline and a bold upright letter (without
 the drop shadow of its dialogue windows, which the HD text lacks), in the tint table of its message
 code (`fopMsgM_buttonW`: `kGameCubeBadgeColour`). They fill column 1 of the GameCube atlas rows (`kGameCubeBadgeColumn`; the
 HUD pictures stay in column 0) and the C-stick and Start rows. Those rows are composed only for the
-GameCube look (`shoulder_atlas` keeps an atlas without them for the others). Every other prompt,
+GameCube look (`shoulder_atlas` keeps an atlas without them for the others), in 128 px cells below
+the 64 px cells of the rows every look shares (`atlas_row_top`). Every other prompt,
 including the item menu's slots and OK/Back pair, keeps the HUD pictures, as the GameCube's own
 menus showed its HUD buttons. The Z bar tilts only to fit the cluster; outside it
 (`in_command_cluster`) it lies level (`gamecube_flat_z_row`). Action words keep the game's colours
@@ -125,7 +129,8 @@ Four function hooks (`tools/recomp/hooks_glyphs.txt`), plus wrappers around the 
   (`T_CommandA_00` … `T_CommandY_00`) held back and draws them after its last child, with the same
   DrawInfo, whenever a restyled look is active: the game draws the groups in a fixed order, so a
   moved group could otherwise cover a neighbour's word. With the GameCube look it also holds back
-  every child of the cluster except A's group and draws them, in the game's order, after it.
+  the cluster's other buttons (B, X, Y, the R item button and the ZR plate) and draws them, in the
+  game's order, after it.
 
 **Two threads at once (#326):** in the game's "play on GamePad" mode the item screen is drawn on two
 threads at the same time, so every temporary change above (colours, positions, glyph quads, the HUD
@@ -150,7 +155,7 @@ quad clears them.
 
 **Shoulder captions and shapes:** the characters L, R, 1, 2, B, T are read from the player's
 `CKingMain` font through the game's `Font::GetGlyph`; its BC4 (or plain alpha) sheets are decoded on
-the CPU and composed into a small host-side atlas (128×1024, keyed by font) next to the PlayStation
+the CPU and composed into a small host-side atlas (256×3072, keyed by font) next to the PlayStation
 shapes (`button_glyph_art.h`). If the font isn't available, the original labels and letters are kept.
 The atlas is an RGBA sheet like the game's icon font: its sheet byte `+0x0E` and the quads' bit 0
 stay clear. With them set, the batch (`0x028F7A4C`) takes the text-colour path, which maps the

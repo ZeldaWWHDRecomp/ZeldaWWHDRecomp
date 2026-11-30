@@ -33,7 +33,7 @@ its ring; B, X, Y and Z (R item) stay behind their item picture, as the original
 and PlayStation looks do, so an equipped item is never covered (#669). The shoulder plate outside
 the item buttons is drawn in front of the cluster. Action words keep the game's white with a blue
 outline, as on the GameCube. Button icons inside message text use the GameCube's compact text badges
-instead, as that release did: a mint A, a red B, grey X and Y beans, grey L and R squares, a lilac
+instead, as that release did: a mint A (a star for the parry prompt's, which is a mint star on the HUD too), a red B, grey X and Y beans, grey L and R squares, a lilac
 Z, a yellow C-stick and a grey Start, each with a black outline and a black letter.
 Other prompts, including the item menu, use the HUD buttons; outside the gameplay cluster the Z bar
 lies level instead of tilted. The item menu's OK and Back prompts stay close together to fit its Wii
