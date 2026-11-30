@@ -281,6 +281,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
+  only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
+  3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,
+  more often with more calls). Each stream is now a lock-free queue between the mod's calls and the mixer, so the
+  mixer never waits and never skips, and the mod's calls no longer get "busy" because the mixer is running.
 - **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
   Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
   version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about
