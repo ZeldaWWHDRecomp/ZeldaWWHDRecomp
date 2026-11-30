@@ -1123,6 +1123,96 @@ a committed broken marker keeps its copy absent. Changed declarations cannot
 rebind an old full-state actor. Native room transitions, interrupted carry and
 throw-camera cleanup still require acceptance evidence before release.
 
+## Boss bodies: ride, hit zones and freeze (preview)
+
+A code-driven `kind: "mod"` actor can declare a `body`. A body is what a boss made of mod actors needs:
+- a surface Link can stand on and ride while the code moves the actor;
+- weak points that say which weapon hit them;
+- a freeze that an item mod can trigger.
+
+The example is [`examples/guest-mods/sdk-v3-boss-body`](../examples/guest-mods/sdk-v3-boss-body/), with its cross-mod
+partner [`sdk-v3-boss-listener`](../examples/guest-mods/sdk-v3-boss-listener/).
+
+```json
+"body": {
+  "ride": {"shape": "box", "size": {"x": 600, "y": 150, "z": 600}, "offset": {"y": -75},
+           "bone": "spine3", "surface": "wood", "when": "always"},
+  "hit_zones": [{"bone": "head", "offset": {"z": 30}, "radius": 45},
+                {"bone": "body", "radius": 50}],
+  "freeze": {"clip": "frozen", "tint": [200, 232, 255], "max_seconds": 10},
+  "shared": true
+}
+```
+
+| Field | Accepted values |
+| --- | --- |
+| `ride.shape` | `box` (`size` x, y, z, each 0–5000) or `cylinder` (`radius` 0–2500, `height` 0–5000) or `sphere` (`radius`), all centred on `offset` |
+| `ride.offset` | Optional, each axis −5000 to 5000 game units, in the frame of the root or the bone |
+| `ride.bone` | Optional bone name of a skinned model; default: the actor's root (position, rotation, scale) |
+| `ride.surface` | `stone` (default), `grass`, `wood`, `sand`, `metal` or `ice` |
+| `ride.when` | `always` (default) or `frozen`: solid only while the actor is frozen (needs `freeze`) |
+| `hit_zones` | 1–8 spheres: `radius` 0–1000, optional `bone` (skinned models) and `offset` (−5000 to 5000) |
+| `freeze` | `true`, or an object with an optional `clip` (skinned), `tint` `[r, g, b]` 0–255 and `max_seconds` (0–60, default 60) |
+| `shared` | `true` lets other mods receive this body's zone events and freeze it (default `false`) |
+
+A body works on static and skinned models. Bones and the freeze clip must exist in the model; a missing one refuses
+the declaration with a log line. A body cannot be combined with world-object `behaviour` or with `carry`. A changed
+body takes effect after a restart: the editor's live reload refuses body changes.
+
+**Ride.**
+- The shape becomes a collision mesh, registered as moving background. It uses the game's own
+  `dBgS_MoveBGProc_TypicalRotY`, the same riding as the floating and drifting world objects.
+- After every logic step it is moved to the actor's root matrix or to its bone's matrix. Link standing on it is carried
+  along and turned with its yaw, like on a moving platform of the game.
+- The actor's own cylinder still collides as declared. Turn it off with `wwhd_actor_set_collision` when the ride
+  surface should be all there is.
+- Limits:
+  - There is one ride mesh per actor; a long body is several actors.
+  - A ride needs a free background slot (16 slots are kept in reserve) and room in the actor's solid heap. Without them
+    it is logged and the actor works without a ride.
+  - Bone matrices are those of the last draw, so a bone ride follows its bone one frame late.
+
+**Hit zones.**
+- Each zone is a native hit sphere. It accepts every attack type, but only from Link and the items he fires or throws:
+  his sword, hammer and spin, the boomerang, arrows, bombs, the hookshot and the grappling hook. Other actors' attacks
+  are ignored.
+- A hit calls the owner's `on_hit` with the version-1 hit packet. The packet's three former reserved words are now:
+  - `zone`: 1–8 for a hit zone, 0 for the body cylinder;
+  - `weapon`: `WWHD_WEAPON_SWORD`, `_BOOMERANG`, `_ARROW`, `_BOMB`, `_HOOKSHOT`, `_HAMMER`, `_GRAPPLE`, `_FIRE`, `_WIND`
+    or `_OTHER`, derived from the attack type bits;
+  - `flags`: `WWHD_HIT_FROZEN` (the actor was frozen), `_ICE` (the 0x80000 bit: an ice arrow or the Rime Boomerang's
+    frost throw), `_FIRE`, `_LIGHT`, `_LINK`.
+- `attack_type` keeps the raw value: 0x2 for the sword, 0x40 for the boomerang (0x80040 with the ice bit).
+- Body-cylinder hits fill `weapon` and `flags` too. Older hosts leave all three words zero.
+- Zone hits are informational. They never change the runtime's combat health, so the director decides what a weak
+  point does.
+- `wwhd_actor_hit_zones(handle, mask)` turns zones on or off (bit i = zone i+1; all are on at creation).
+- Zone centres follow the bone matrices of the last draw, so they are one frame behind the pose.
+
+**Freeze.**
+- `wwhd_actor_freeze(handle, seconds)` freezes the actor for `seconds` (up to the declared `max_seconds`);
+  `seconds` 0 thaws it. A freeze never shortens a running longer one: the owner and another mod freezing the same hit
+  keep the longer time.
+- While it is frozen:
+  - the runtime path, look-at and animation stop (with a `clip`, that clip plays instead, and the previous clip
+    resumes at the thaw);
+  - a pale frost fog tints the model, like the game's frozen statues;
+  - a `"when": "frozen"` ride becomes solid;
+  - `wwhd_actor_walk` and `wwhd_actor_set_animation` are refused, but `set_position` and `set_rotation` still work, so
+    a director can float a frozen body.
+- `wwhd_actor_frozen(handle)` returns the remaining 30 Hz logic frames, and `wwhd_actor_get` sets
+  `WWHD_ACTOR_FROZEN` (8).
+- The timer runs on logic steps. Full states keep it, with the spheres and the ride body.
+
+**Other mods (`"shared": true`).**
+- `wwhd_actor_zone_listen(listener)` registers one listener per mod (0 removes it). It receives a 48-byte
+  `wwhd_actor_zone_event_v1` (native actor address, zone, weapon, attack type, flags, sequence, position) for every
+  zone hit on another mod's shared body, before that body's own `on_hit`.
+- `wwhd_actor_freeze_shared(actor, seconds)` freezes or thaws a shared body by that address. This is how an item mod
+  such as the Rime Boomerang reacts to its throw on a boss it does not own. The address is only meaningful during
+  that game step.
+- A listener that faults is removed. All body services deny draw callbacks and scene-owned actors.
+
 ## Original item models in Link's hand (preview)
 
 An inventory item may reference a same-mod static entry from `models` using

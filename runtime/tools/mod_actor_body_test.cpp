@@ -142,7 +142,8 @@ void native_tests(){
     assert(!tick(nullptr,x)&&frozen_frames(A)==1&&tick(nullptr,x)&&!frozen(A)&&releases==1);
     assert(move_ride(nullptr,x)&&moves==2);  // released: no moves
     st16(A+0x110+0xA0,7);tint(A,s);assert(ld16(A+0x110+0xA0)==7);  // not frozen: untouched
-    assert(set_frozen(nullptr,x,30)&&registers==2&&set_frozen(nullptr,x,0)&&releases==2);
+    assert(set_frozen(nullptr,x,30)&&registers==2&&set_frozen(nullptr,x,10)&&frozen_frames(A)==30&&set_frozen(nullptr,x,45)&&frozen_frames(A)==45);  // never shortened
+    assert(set_frozen(nullptr,x,0)&&!frozen(A)&&releases==2);
     clear_hits(nullptr,x);
     // a stale block (another process id) is not this actor's
     st32(A+4,78);assert(block(A)==0&&!frozen(A));

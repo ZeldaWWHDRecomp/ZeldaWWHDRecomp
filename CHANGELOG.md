@@ -20,6 +20,17 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod actors: boss bodies (ride, hit zones, freeze).** A code mod's own actor (SDK v3) can declare a `body`:
+  - a collision box, cylinder or sphere on its root or on one bone. It follows the actor every step, so Link can
+    stand on it and ride along while the code moves the actor;
+  - up to 8 hit spheres on bones (weak points). Each hit tells the mod's `on_hit` which zone was hit and with what:
+    sword, boomerang, arrow, bomb, hookshot, hammer or grappling hook, the ice bit included;
+  - a freeze call (`wwhd_actor_freeze`). It stops the actor's motion and animation, tints it frost blue and can make
+    its ride surface solid only while it is frozen.
+
+  A body marked `shared` also tells other mods (`wwhd_actor_zone_listen`), and they may freeze it: the Rime
+  Boomerang can freeze a boss it doesn't own. (`docs/mod-sdk-v3.md`, "Boss bodies".)
+
 - **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
   Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
   `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),

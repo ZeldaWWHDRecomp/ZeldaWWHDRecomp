@@ -144,7 +144,9 @@ bool frozen(uint32_t actor){const uint32_t b=block(actor);return b&&ld32(b+Froze
 uint32_t frozen_frames(uint32_t actor){const uint32_t b=block(actor);return b?ld32(b+Frozen):0;}
 bool set_frozen(Cpu*c,const Context& x,uint32_t frames){
     const uint32_t b=block(x.actor);if(!b||!x.spec->freeze.enabled||frames>x.spec->freeze.max_frames)return false;
-    const bool was=ld32(b+Frozen)!=0;st32(b+Frozen,frames);
+    const uint32_t left=ld32(b+Frozen);const bool was=left!=0;
+    if(frames&&frames<left)return true;  // a freeze never shortens a longer one (another mod's shorter freeze); 0 thaws
+    st32(b+Frozen,frames);
     if(x.runtime->ride&&x.spec->ride.frozen_only){if(frames&&!was&&!ride_register(c,x))LOG("[mod_actor_body] frozen ride of actor %08X not registered",x.actor);if(!frames&&was)ride_release(c,x);}
     return true;
 }

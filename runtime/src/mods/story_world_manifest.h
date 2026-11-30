@@ -80,6 +80,9 @@ struct ManifestActor {
     ManifestVisualModel distant,shoreline;ManifestChartMarker chart_marker;ManifestArrival arrival;
     story_world_calm::Settings calm_water;  // still water around a sea island (story_world_calm.h)
     bool world_object()const{return !behaviour.empty();}
+    // runs in the world objects' process slot (before Link, as the game's moving platforms): world objects and mod actors
+    // with a ride mesh, so Link standing on one is carried in the same step it moves (mod_actor_body_manifest.h)
+    bool world_profile()const{return world_object()||body.ride.enabled;}
     bool water_object()const{return behaviour=="floating"||behaviour=="drifting";}
     // a body of water (the editor's water tool, docs/world-objects.md "Water"): a static object whose shoreline is a
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)

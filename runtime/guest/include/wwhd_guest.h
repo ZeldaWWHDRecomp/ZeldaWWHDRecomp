@@ -262,7 +262,8 @@ u32 wwhd_actor_walk_quest(wwhd_actor_handle,const char* quest_id,f32 speed);
 u32 wwhd_actor_stop(wwhd_actor_handle);
 /* Boss bodies (manifest "body", docs/mod-sdk-v3.md "Boss bodies"). Freeze stops the actor's runtime path,
  * look-at and animation (a declared freeze clip plays instead), tints it and makes a "when": "frozen" ride mesh
- * solid. seconds 0 thaws; otherwise 0 < seconds <= the declared max_seconds (default 60). While frozen, walk and
+ * solid. seconds 0 thaws; otherwise 0 < seconds <= the declared max_seconds (default 60); a freeze never shortens
+ * a longer running one. While frozen, walk and
  * set_animation are refused; set_position/set_rotation still work (the director moves a frozen body).
  * Mutations deny draw and scene-owned actors. Hit zones: bit i of mask = zone i+1 (all on at creation). */
 u32 wwhd_actor_freeze(wwhd_actor_handle,f32 seconds);
