@@ -1217,7 +1217,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},
-    {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},
+    {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
     {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
     {"wwhd_scene_music_register",svc_scene_music_register},

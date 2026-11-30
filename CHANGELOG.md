@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Code mods: a boss camera.** `wwhd_actor_camera_frame` switches the camera to one of the game's camera types
+  for as long as a code mod asks for it each step, as Nintendo's bosses do: its boss types (`"WindBoss"`,
+  `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
+  the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
+  chooses (a head, a weak spot).
 - **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
   Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
   `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),

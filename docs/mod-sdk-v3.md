@@ -1396,6 +1396,39 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### A boss camera for a big actor
+
+Link's camera stays close behind him, so a large actor (a boss many metres long) is mostly out of the picture.
+Nintendo's bosses switch the camera instead, on every step of the fight: to one of the game's camera types made for
+them, which follow Link from further away and keep the boss as the camera's target, and sometimes to the forced
+lock-on, the Z-targeting look that keeps Link and the boss in view without Link holding Z. A code mod does the same
+for its own actor with
+
+```c
+#define WWHD_CAMERA_LOCK 1u
+u32 wwhd_actor_camera_frame(wwhd_actor_handle actor, const char* camera_type, f32 x, f32 y, f32 z, u32 flags);
+```
+
+- `camera_type`: one of the game's camera types by name, or `NULL` / `""` for the room's own. The boss types:
+  `"Boss01"` (Gohma), `"Boss02"` (Kalle Demos, while it hangs high), `"Boss03"`, `"WindBoss"` (Molgera: the
+  furthest and highest), `"Amoss"`, `"Boss04"`, `"P_Ganon1"`…`"P_Ganon3"`. Any name of
+  the game's table works (`"Dungeon"`, `"Field"`, `"Room"`, …); an unknown one is refused.
+- `flags`: `WWHD_CAMERA_LOCK` adds the forced lock-on. It uses the type's own lock-on style, which keeps Link and
+  the actor in the picture (often closer than the type's follow style). Without it the camera follows Link from the
+  type's distance with the actor as its target.
+- The game's follow cameras settle on a new type as Link moves, as in its boss rooms: while Link stands still the
+  camera stays where it is.
+- (`x`, `y`, `z`): the point the camera and Link's lock-on look at, in the actor's own space (game units: +z ahead,
+  +y up, +x the actor's left; each within 5000): a head, a weak spot, a glowing gem. Change it as the actor's clip
+  moves it. The actor's attention point moves there too.
+- Call it **on every execute step** to keep it: a step without a call ends it, and the room's camera comes back.
+  `NULL` without `WWHD_CAMERA_LOCK`, the actor's removal or its room unloading end it at once. One actor has the
+  camera at a time; another actor's call takes it over.
+- With the lock the actor may be up to 40 m from Link (the game's forced lock-on gives up past 18 m). Link's own
+  lock-on (Z) on something else still wins while he holds it, as in the game.
+- Refused (0) during draw, while a scene owns the actor, for a world object, for an unknown type or a point out of
+  range.
+
 ## Dialogue and actions
 
 An actor's `lines` is a string or an array of at most three strings (240 UTF-8
