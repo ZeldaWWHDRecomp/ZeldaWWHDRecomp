@@ -205,6 +205,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
+  With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
+  rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
+  up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
+  costs about 10 µs per in-between frame.
 - **Mod stages: the lava glows.** A mod stage's `lava` showed only the dark moving crust, without Dragon Roost's
   bright yellow glow. The glow is the game's glowing domes, which it scatters along a room path, and the stage had
   none: the port now gives each lava floor a path over its area, so it looks as the game's lava rooms do.
