@@ -10,10 +10,12 @@
 // template's, and the game's save file only ever stores the stage's entrance, a place of the game.
 #pragma once
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -76,6 +78,20 @@ struct RoomActor {
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     bool operator==(const RoomActor&) const = default;
 };
+// A light (docs/mod-stages.md "Light"): a row of a game stage's light ("stage", "room") and/or palette fields
+// that replace that row's (stage_builder.py PALE_COLOURS / PALE_FOG): colours "#rrggbb", fog distances in metres.
+struct Light {
+    std::string stage;  // a stage of the game whose light row it takes ("" the stage's own light)
+    int room = -1;      // that light's room (-1: the stage light's room, or the room's own row)
+    std::map<std::string, std::string> colours;  // actor_ambient, actor_light, ambient, light_colour, fog_colour -> "#rrggbb"
+    std::optional<double> fog_near, fog_far;     // metres
+    bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far; }
+    bool fields() const { return !colours.empty() || fog_near || fog_far; }
+    bool operator==(const Light&) const = default;
+};
+inline constexpr unsigned kMaxLights = 16, kMaxLightStages = 4;  // stage_builder.py MAX_LIGHTS, MAX_LIGHT_STAGES
+inline constexpr double kFogNear[2] = {-500, 5000}, kFogFar[2] = {1, 10000};  // metres (stage_builder.py FOG_NEAR, FOG_FAR)
+
 struct Room {
     unsigned room = 0, kit = 0;
     std::string kit_stage;  // the kit room's stage ("" the template)
@@ -96,6 +112,8 @@ struct Room {
     std::vector<Exit> exits;
     std::vector<RoomActor> actors;
     int floor = 1;  // the map's floor: 1 (1F) and up, -1 (B1) and down
+    std::string light_name;  // "light": one of the stage's named lights ("" none)
+    Light light;             // "light": a light of its own (empty: light_name's, or the stage's)
     bool operator==(const Room&) const = default;
 };
 struct Door {
@@ -137,6 +155,8 @@ struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
+    Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
+    std::map<std::string, Light> lights;  // "lights": named lights rooms share by name (a family of rooms)
     std::string shaders;  // a code-free shader template (.wwht) in the package: setup prepares its render states
     std::string save_group;  // stages of one group share their save record and dungeon switches (default: the id)
     Place entrance;
@@ -201,6 +221,53 @@ inline std::string unknown_key(const Value& v, std::initializer_list<const char*
 inline bool game_stage_name(const std::string& s) {
     return !s.empty() && s.size() <= 7 &&
            std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+// a light object (stage_builder.py check_light): false and `why` set when it isn't one
+inline bool parse_light(const Value& v, Light& l, std::string& why) {
+    using namespace detail;
+    const std::string rule = "a light has \"stage\" (a stage of the game), \"room\" (0..63), colours \"#rrggbb\" (actor_ambient, actor_light, ambient, "
+                             "light_colour, fog_colour) and fog_near (-500..5000 m) below fog_far (1..10000 m)";
+    l = Light{};
+    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}))
+        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "fog_near", "fog_far"}) + ")", false;
+    if (v.get("stage").type != Value::Null) {
+        if (v.get("stage").type != Value::String || !game_stage_name(v.get("stage").text)) return why = rule, false;
+        l.stage = v.get("stage").text;
+    }
+    unsigned room = 0;
+    if (v.get("room").type != Value::Null) {
+        if (!integer(v.get("room"), 0, 63, room)) return why = rule, false;
+        l.room = int(room);
+    }
+    for (const char* k : {"actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour"}) {
+        const Value& c = v.get(k);
+        if (c.type == Value::Null) continue;
+        const bool ok = c.type == Value::String && c.text.size() == 7 && c.text[0] == '#' &&
+                        std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; });
+        if (!ok) return why = std::string(k) + " is a colour \"#rrggbb\"", false;
+        l.colours[k] = c.text;
+    }
+    double d = 0;
+    if (v.get("fog_near").type != Value::Null) {
+        if (!number(v.get("fog_near"), kFogNear[0], kFogNear[1], d)) return why = "fog_near is -500..5000 (metres)", false;
+        l.fog_near = d;
+    }
+    if (v.get("fog_far").type != Value::Null) {
+        if (!number(v.get("fog_far"), kFogFar[0], kFogFar[1], d)) return why = "fog_far is 1..10000 (metres)", false;
+        l.fog_far = d;
+    }
+    if (l.fog_near && l.fog_far && *l.fog_near >= *l.fog_far) return why = "fog_near must be below fog_far", false;
+    return true;
+}
+inline Value light_value(const Light& l) {
+    Value v;
+    v.type = Value::Object;
+    if (!l.stage.empty()) v["stage"] = l.stage;
+    if (l.room >= 0) v["room"] = Value(double(l.room));
+    for (const auto& [k, c] : l.colours) v[k] = c;
+    if (l.fog_near) v["fog_near"] = Value(*l.fog_near);
+    if (l.fog_far) v["fog_far"] = Value(*l.fog_far);
+    return v;
 }
 // A path in the package: relative, "/"-separated, no "." or ".." parts, ending in `ext` (".glb").
 inline bool package_file(const std::string& s, const char* ext) {
@@ -284,7 +351,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "light", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+        if (!keys(v, {"id", "template", "kind", "music_like", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
@@ -333,11 +400,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (!ok) return why = at + "\"shaders\" is a .wwht file in the package (assets/stage.wwht)", false;
         }
         if (v.get("light").type != Value::Null) {
-            const Value& lv = v.get("light");
-            if (!keys(lv, {"stage", "room"}) || lv.get("stage").type != Value::String || !game_stage_name(lv.get("stage").text) ||
-                (lv.get("room").type != Value::Null && !integer(lv.get("room"), 0, 63, s.light_room)))
-                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)}", false;
-            s.light_stage = lv.get("stage").text;
+            Light l;
+            std::string w;
+            if (!parse_light(v.get("light"), l, w)) return why = at + "light: " + w, false;
+            if (l.stage.empty() && (l.room >= 0 || !l.fields()))
+                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)} and/or colour and fog fields", false;
+            s.light_stage = l.stage;
+            s.light_room = l.room < 0 ? 0 : unsigned(l.room);
+            s.light_fields = l;
+            s.light_fields.stage.clear();
+            s.light_fields.room = -1;
+        }
+        if (v.get("lights").type != Value::Null) {
+            const Value& lv = v.get("lights");
+            if (lv.type != Value::Object || lv.object.size() > kMaxLights) return why = at + "lights maps up to " + std::to_string(kMaxLights) + " names to lights", false;
+            for (const auto& [k, l] : lv.object) {
+                std::string w;
+                if (!id(Value(k))) return why = at + "lights: \"" + k + "\" is not a name (lowercase letters, digits, - _ . (1 to 32))", false;
+                if (!parse_light(l, s.lights[k], w)) return why = at + "light \"" + k + "\": " + w, false;
+            }
         }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
@@ -350,7 +431,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor"})) return why = at + "unknown room field", false;
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light"})) return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
             if (rv.get("floor").type != Value::Null) {
@@ -358,6 +439,18 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (f.type != Value::Number || std::floor(f.number) != f.number || f.number < -5 || f.number > 5 || f.number == 0)
                     return why = rat + "floor is 1..5 (1F..5F) or -1..-5 (B1..B5)", false;
                 r.floor = int(f.number);
+            }
+            if (rv.get("light").type == Value::String) {
+                r.light_name = rv.get("light").text;
+                if (!s.lights.count(r.light_name)) {
+                    std::string names;
+                    for (const auto& [k, l] : s.lights) names += (names.empty() ? "" : ", ") + k;
+                    return why = rat + "light \"" + r.light_name + "\" is none of the stage's lights (" + (names.empty() ? std::string("it has none") : names) + ")", false;
+                }
+            } else if (rv.get("light").type != Value::Null) {
+                std::string w;
+                if (!parse_light(rv.get("light"), r.light, w)) return why = rat + "light: " + w, false;
+                if (r.light.empty()) return why = rat + "light is the name of one of the stage's lights or a light", false;
             }
             const Value& kit = rv.get("kit");
             if (kit.type == Value::Object) {  // a room of any stage of the game
@@ -605,6 +698,15 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             for (const auto& old : s.warps)
                 if (old.id == w.id) return why = at + "duplicate warp id", false;
             s.warps.push_back(w);
+        }
+        {  // the game stages the lights borrow rows from (each one's stage file is read at build time)
+            std::set<std::string> borrowed;
+            if (!s.light_stage.empty()) borrowed.insert(s.light_stage);
+            for (const auto& [k, l] : s.lights)
+                if (!l.stage.empty()) borrowed.insert(l.stage);
+            for (const auto& r : s.rooms)
+                if (!r.light.stage.empty()) borrowed.insert(r.light.stage);
+            if (borrowed.size() > kMaxLightStages) return why = at + "the lights borrow from more than " + std::to_string(kMaxLightStages) + " stages of the game", false;
         }
         out.push_back(std::move(s));
     }
@@ -892,9 +994,17 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
     r["format"] = Value(1);
     r["name"] = name;
     r["template"] = s.template_stage;
-    if (!s.light_stage.empty()) {
-        r["light"]["stage"] = s.light_stage;
-        r["light"]["room"] = Value(double(s.light_room));
+    if (!s.light_stage.empty() || s.light_fields.fields()) {
+        r["light"] = light_value(s.light_fields);
+        if (!s.light_stage.empty()) {
+            r["light"]["stage"] = s.light_stage;
+            r["light"]["room"] = Value(double(s.light_room));
+        }
+    }
+    if (!s.lights.empty()) {
+        Value& lights = r["lights"];
+        lights.type = Value::Object;
+        for (const auto& [k, l] : s.lights) lights[k] = light_value(l);
     }
     r["kind"] = s.kind;
     r["entrance"] = place(s.entrance);
@@ -911,6 +1021,8 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         v["ground"] = room.kit_ground ? std::string() : ground(room.ground);
         v["kit_ground"] = Value(room.kit_ground);
         v["floor"] = Value(double(room.floor));
+        if (!room.light_name.empty()) v["light"] = room.light_name;
+        else if (!room.light.empty()) v["light"] = light_value(room.light);
         if (!room.material.empty()) v["material"] = room.material;
         Value& mats = v["materials"];
         mats.type = Value::Object;

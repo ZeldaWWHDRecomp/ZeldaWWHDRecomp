@@ -18,8 +18,12 @@ namespace window_focus {
 // at all (headless tools and tests; SDL's own filter lets controllers through then too).
 enum class Front { None, TV, GamePad, NoWindows };
 
-// controllers reach the game (buttons, sticks, motion sensors, rumble)
-constexpr bool controllers(Front front, bool background_option) { return front != Front::None || background_option; }
+// controllers reach the game (buttons, sticks, motion sensors, rumble). steam_menu: Steam's menu, Quick
+// Access menu or overlay has the input in Gaming Mode (steam_overlay.h, issue #757); the game window keeps
+// its focus there, so it counts as the background
+constexpr bool controllers(Front front, bool background_option, bool steam_menu = false) {
+    return background_option || (front != Front::None && !steam_menu);
+}
 // keyboard and mouse: only while a game window has the focus, whatever the background option says
 constexpr bool keyboard_and_mouse(Front front) { return front == Front::TV || front == Front::GamePad; }
 

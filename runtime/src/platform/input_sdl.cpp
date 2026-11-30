@@ -24,6 +24,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "keycodes.h"
 #include "mouse_sdl.h"
 #include "window_focus.h"
+#include "steam_overlay.h"
 #include "../input.h"
 #include "../audio_out.h"
 #include "../input_map.h"
@@ -114,8 +115,23 @@ static void apply_background_hint(){
  if(applied>=0||on)LOG("[input] controller input in the background: %s",on?"on":"off");
  applied=on;
 }
-// the controllers reach the game now: a game window has the focus, or the background option is on
-static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers());}
+// Steam's menu, Quick Access menu or overlay has the input (Gaming Mode, steam_overlay.h, issue #757): read
+// once per poll by update_steam_menu(), so a poll sees one answer
+static std::atomic<bool> g_steam_menu{false};
+#ifdef __ANDROID__
+static void update_steam_menu(){}
+#else
+static void update_steam_menu(){
+ const bool open=steam_overlay::open();
+ if(open==g_steam_menu.load(std::memory_order_relaxed))return;
+ g_steam_menu.store(open,std::memory_order_relaxed);
+ if(background_controllers())LOG("[input] Steam overlay %s: controller input continues (Controller input in the background is on)",open?"open":"closed");
+ else LOG("[input] Steam overlay %s: controller input %s",open?"open":"closed",open?"paused":"resumed");
+}
+#endif
+// the controllers reach the game now: a game window has the focus and Steam's menus do not have the input,
+// or the background option is on
+static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed));}
 // controller buttons, sticks and motion samples as SDL delivers them: desktop through controllers_live()
 // (SDL reads them in the background there); Android as before, SDL's own filter only
 #ifdef __ANDROID__
@@ -489,7 +505,7 @@ static void update_sensors(){
  if(focus!=focused){
   focused=focus;
   if(focus)for(auto& [id,t]:g_sensor_seen)t=SDL_GetTicks();  // events were paused: a fresh start for the watchdog
-  if(g_sensors_on)LOG("[gyro] %s",focus?"controller events reach the game again":"the game window lost the focus: SDL pauses controller events until it is back");
+  if(g_sensors_on)LOG("[gyro] %s",focus?"controller events reach the game again":"the game window lost the focus (or Steam's menu is open): controller motion pauses until it is back");
  }
  if(want==g_sensors_on){
   if(!want||!focus||getenv("WWHD_NO_HOST_INPUT"))return;
@@ -873,6 +889,9 @@ void init(){
   SDL_AddEventWatch(rumble_quit_watch,nullptr);
   atexit(stop_rumble_now);  // std::exit: the game's exit(), its main thread returned
   std::thread(rumble_watchdog).detach();
+#ifndef __ANDROID__
+  steam_overlay::start();  // Gaming Mode only (gamescope): Steam's menus over the game pause the controllers
+#endif
  }
 }
 static std::string utf8(const std::u16string& text){
@@ -1148,6 +1167,7 @@ void handle_event(const SDL_Event& event){
 void update(){
  update_overlay_window(SDL_GetKeyboardFocus());
  update_front();  // the game window in front (TV or GamePad), before this poll reads the controllers
+ update_steam_menu();  // Steam's menus over the game (Gaming Mode): the controllers pause like in the background
  const bool own_focus=window_focus::keyboard_and_mouse(g_front.load(std::memory_order_relaxed));
  g_gameplay_focus.store(own_focus&&!text_prompt_active(),std::memory_order_relaxed);
  g_window_focus.store(own_focus,std::memory_order_relaxed);
@@ -1236,7 +1256,13 @@ void update(){
  // the overlay's, so the gates count this poll as captured when the menu was open before or is after;
  // so does a poll whose input a platform shortcut took (overlay/extensions.h)
  overlay::poll_controller_shortcuts(v);
- const bool captured=captured_before||overlay::captures()||overlay::shortcut_took_input();
+ // the first poll after Steam's menu closed (issue #757): what the controller still holds then (B that
+ // closed the Quick Access menu) was Steam's, so it stays from the game until released (release_gate.h)
+ static bool steam_menu_before=false;
+ const bool steam_menu_now=g_steam_menu.load(std::memory_order_relaxed)&&!background_controllers();  // it paused them
+ const bool steam_menu_closed=steam_menu_before&&!steam_menu_now;
+ steam_menu_before=steam_menu_now;
+ const bool captured=captured_before||overlay::captures()||overlay::shortcut_took_input()||steam_menu_closed;
  std::vector<overlay::PadValues> gated;
  g_gates.combine(devices,captured,v,game,&gated);  // a reconnected pad (new id) gets a new gate
  input_map::consume_shortcut_buttons(current,v,game);
