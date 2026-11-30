@@ -1,4 +1,5 @@
 #include "../src/mods/mod_stages_corner.h"
+#include "../src/mods/mod_stages_map_floors.h"
 // SPDX-License-Identifier: MPL-2.0
 // Mod stages: the manifest's "stages" section, the stage names and the builder's recipe (mod_stages_manifest.h).
 #include <cassert>
@@ -74,6 +75,73 @@ int main() {
         assert(corner_markers(stage, 0, true, 1u << 31).size() == 1);
         assert(corner_markers(stage, 1, true, 0).size() == 1);
         assert(corner_markers(stage, 2, true, 0).empty());
+    }
+
+    // the dungeon map's floors: the buttons, the floor shown (Link's on opening, a button's until he moves on)
+    {
+        struct R { unsigned room; int floor; };
+        const std::vector<R> rooms = {{0, 1}, {1, 1}, {2, 2}, {3, -1}, {4, 3}};
+        auto none = [](unsigned) { return false; };
+        auto seen = [](unsigned r) { return r == 3; };
+        assert((map_floors(rooms, true, none, 0) == std::vector<int>{-1, 1, 2, 3}));
+        assert((map_floors(rooms, false, none, 2) == std::vector<int>{2}));
+        assert((map_floors(rooms, false, seen, 0) == std::vector<int>{-1, 1}));
+        const std::vector<R> many = {{0, -2}, {1, -1}, {2, 1}, {3, 2}, {4, 3}, {5, 4}};
+        assert((map_floors(many, true, none, 0) == std::vector<int>{-1, 1, 2, 3, 4}));  // the game's five buttons: the highest five
+
+        // the buttons: stacked, the lowest at the bottom, centred on the column; a touch finds its button
+        for (size_t n = 1; n <= 5; ++n) {
+            const FloorButton lo = floor_button(n, 0), hi = floor_button(n, n - 1);
+            assert((n == 1 || lo.y > hi.y) && std::fabs((lo.y + hi.y) / 2 + kFloorButtonH / 2 - kFloorButtonsMid) < 0.01f && hi.y > 132 && lo.y + lo.h < 422);
+            for (size_t i = 0; i < n; ++i) {
+                const FloorButton b = floor_button(n, i);
+                assert(floor_button_at(n, b.x + b.w / 2, b.y + b.h / 2) == int(i));
+            }
+        }
+        assert(floor_button_at(3, 100, 265) == -1 && floor_button_at(3, 200, 400) == -1 && floor_button_at(0, 200, 265) == -1);
+
+        const std::vector<int> floors = {-1, 1, 2, 3};
+        MapFloorView v;
+        v.press(2);  // closed: no effect
+        assert(v.update(true, 1, 0, floors) == 1);  // opens on Link's floor
+        v.press(0);
+        assert(v.update(true, 1, 0, floors) == -1);  // the lowest button: B1
+        assert(v.update(true, 1, 0, floors) == -1);  // kept
+        v.press(3);
+        assert(v.update(true, 1, 0, floors) == 3);
+        v.press(4);  // a button without a floor
+        assert(v.update(true, 1, 0, floors) == 3);
+        assert(v.update(true, 1, 1, floors) == 1);  // Link goes into another room: his floor again
+        v.press(2);
+        assert(v.update(true, 1, 1, floors) == 2);
+        assert(v.update(true, 2, 2, floors) == 2 && v.update(true, 2, 2, floors) == 2);  // he walks up: his new floor
+        v.press(1);
+        assert(v.update(true, 2, 2, floors) == 1);
+        assert(v.update(false, 2, 2, floors) == 0);  // closed
+        assert(v.update(true, 2, 2, floors) == 2);  // reopens on Link's floor
+        v.press(0);
+        assert(v.update(true, 2, 2, {2}) == 2);  // only his floor shown (no dungeon map): the button is his floor's
+        v.press(1);
+        assert(v.update(true, 2, 2, {2}) == 2);
+        // the D-pad (the TV's page): a floor up or down from the one shown, none past the ends
+        v.step(1);
+        assert(v.update(true, 2, 2, floors) == 3);
+        v.step(1);
+        assert(v.update(true, 2, 2, floors) == 3);
+        v.step(-1);
+        assert(v.update(true, 2, 2, floors) == 2);
+        v.step(-1);
+        assert(v.update(true, 2, 2, floors) == 1);
+        v.step(-1), v.step(-1);  // one step per update
+        assert(v.update(true, 2, 2, floors) == -1 && v.update(true, 2, 2, floors) == -1);
+        v.step(-1);
+        assert(v.update(true, 2, 2, floors) == -1);
+        assert(v.update(true, 2, 3, floors) == 2);  // another room: Link's floor
+
+        Door boss; boss.a = 2; boss.b = 4; boss.lock = "boss";
+        assert(door_on_floor(rooms, boss, 2) && door_on_floor(rooms, boss, 3) && !door_on_floor(rooms, boss, 1));
+        Door inner; inner.a = inner.b = 3;
+        assert(door_on_floor(rooms, inner, -1) && !door_on_floor(rooms, inner, 1));
     }
 
     std::vector<Stage> stages;
