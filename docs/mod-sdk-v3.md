@@ -1857,7 +1857,8 @@ game's texture. The mod declares its PNGs in `manifest.json`:
 
 ```json
 "actor_textures": [
-  {"id": "floe-ice", "png": "assets/floe_ice.png", "target": "Obj_Magmarock"}
+  {"id": "floe-ice", "png": "assets/floe_ice.png", "target": "Obj_Magmarock"},
+  {"id": "floe-ice-a1", "png": "assets/floe_ice_a1.png", "target": "Obj_Magmarock", "sampler": "_a1"}
 ]
 ```
 
@@ -1866,6 +1867,7 @@ game's texture. The mod declares its PNGs in `manifest.json`:
 | `id` | The mod's own name, 1–32 lowercase letters, digits or `-`; unique in the package |
 | `png` | Relative `.png` inside `textures/` or `assets/`; at most 2 MiB, noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512×512 |
 | `target` | `Obj_Magmarock` |
+| `sampler` | Optional: `_a0` (default) the base colour, or `_a1` the rock's second texture (`k_yogan04`, the warm lava colour its material multiplies the base colour by) |
 
 At most four entries per package; they share the session's eight texture
 definitions with owned props. Only `guest` packages may declare them; an invalid
@@ -1879,11 +1881,15 @@ The [guest C header](../runtime/guest/include/wwhd_guest.h) provides:
 s32 wwhd_actor_texture_bind(u32 actor, const char* texture_id);
 ```
 
-It binds one of the calling mod's own declared textures to one live instance.
-For `Obj_Magmarock` it replaces the base colour (`_a0`) of all 12 materials of
-`kyjim_00` (`k_yogan03` on the six `lambert2` materials, `k_yogan01` on the six
-`lambert3` ones); the second sampler (`k_yogan04`), lighting, the rock's colour
-animation (BRK) and its motion (BCK) stay the game's. The write goes to the
+It binds one of the calling mod's own declared textures to one live instance,
+on the texture's sampler in all 12 materials of `kyjim_00`: `_a0` replaces the
+base colour (`k_yogan03` on the six `lambert2` materials, `k_yogan01` on the six
+`lambert3` ones), `_a1` replaces `k_yogan04`. Call it once per texture; an
+instance holds at most one texture per sampler, both from the same mod. The
+rock's material multiplies the base colour by `_a1` (warm lava red), so a
+texture that should keep its own colours (ice, say) binds a plain white `_a1`
+companion too; without it the base texture comes out tinted mauve-brown.
+Lighting, the rock's colour animation (BRK) and its motion (BCK) stay the game's. The write goes to the
 instance's own material references in its solid heap; no shared model, material
 or texture of the game is changed.
 
@@ -1903,13 +1909,16 @@ is forgotten and draws the game's texture.
 | `-2` `WWHD_ACTOR_TEXTURE_OUTSIDE_WINDOW` | Not in the create window (already executing/drawing, no model yet), or called from a draw callback |
 | `-3` `WWHD_ACTOR_TEXTURE_LAYOUT` | The model, its 12 materials or its heap are not the audited private layout |
 | `-4` `WWHD_ACTOR_TEXTURE_UNAVAILABLE` | The texture could not be prepared, or the port's material refresh hook is not available |
-| `-5` `WWHD_ACTOR_TEXTURE_BUSY` | Bound already with another texture, or 32 instances are bound |
+| `-5` `WWHD_ACTOR_TEXTURE_BUSY` | That sampler is bound already with another texture, the instance is bound by another mod, or 32 instances are bound |
 
 ```c
 WWHD_GAME_ORIGINAL(0x0236E964, s32, rock_create_original, (u8* rock));
 WWHD_REPLACE(0x0236E964, s32, rock_create, (u8* rock)) {
     s32 r = rock_create_original(rock);
-    if (r == 4 && my_floe(rock)) wwhd_actor_texture_bind((u32)rock, "floe-ice");
+    if (r == 4 && my_floe(rock)) {
+        wwhd_actor_texture_bind((u32)rock, "floe-ice");     /* "sampler": "_a0" (default) */
+        wwhd_actor_texture_bind((u32)rock, "floe-ice-a1");  /* "sampler": "_a1", plain white */
+    }
     return r;
 }
 ```

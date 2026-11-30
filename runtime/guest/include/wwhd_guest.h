@@ -263,7 +263,10 @@ u32 wwhd_particle_at(const char* effect,f32 x,f32 y,f32 z,f32 scale,u32 alpha);
 /* Shows one of this mod's manifest "actor_textures" (by its id) on one live native
  * actor the mod spawned, for that instance only. Admitted: Obj_Magmarock (0x2A)
  * whose parameter word has (params & 0x00FFFF00) == 0x00F10E00 or 0x00F10F00; the
- * texture replaces the base colour (_a0) of all 12 materials. Call it in the actor's
+ * texture replaces its declared sampler ("sampler": "_a0", the base colour, by
+ * default; "_a1" the rock's warm second texture, which multiplies the base: bind a
+ * white one to keep the base texture's own colours) in all 12 materials, one texture
+ * per sampler, called once per texture. Call it in the actor's
  * create, after the game's create returned 4 (cPhs_COMPLEATE) and before its first
  * execute/draw. The port re-binds it on every draw while the instance lives; after
  * a full-state load an instance restored from the state draws the game's texture.

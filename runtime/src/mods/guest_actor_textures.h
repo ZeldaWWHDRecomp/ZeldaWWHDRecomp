@@ -5,7 +5,7 @@
 // Only audited targets with a typed material mapping are admitted; today Obj_Magmarock (proc 0x2A, archive Kyjim)
 // whose parameter word carries a Rime floe magic ((params & 0x00FFFF00) == 0x00F10E00 or 0x00F10F00). Every other
 // magma rock of the game is refused. A texture is declared for sampler _a0 (base colour, default) or _a1 (the rock's
-// second texture, k_yogan04: the warm lava colour the material mixes in); binding both gives the instance its own look. The binding uses story_actor_textures' per-instance private slot (the
+// second texture, k_yogan04: the warm lava colour the material multiplies the base colour by); binding both gives the instance its own look. The binding uses story_actor_textures' per-instance private slot (the
 // instance's own material references in its solid heap): no shared resource, material or FTEX is written.
 // A bind is admitted only in the native create window (create returned cPhs_COMPLEATE, before the process is
 // queued for its first execute/draw); afterwards the shared refresh observer (native_texture_refresh.h) re-binds
