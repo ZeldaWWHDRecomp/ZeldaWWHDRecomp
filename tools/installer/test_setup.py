@@ -2352,6 +2352,58 @@ class CompilerUnpack(unittest.TestCase):
         self.assertIn("download https://x/y.zip and unpack it yourself", str(e))  # no archive left
 
 
+class DecompStaticTls(unittest.TestCase):
+    """Issue #178: glibc takes an executable's static TLS (PT_TLS) from every thread's stack; ~9 MB of it (gabi.h's
+    guest string tables once per game unit) left Mesa's threads without stack. Setup reads the linked Linux decomp
+    version's PT_TLS (decomp_platform.elf_static_tls) and refuses one above STATIC_TLS_LIMIT."""
+
+    @staticmethod
+    def elf(phdrs, big=False):
+        import struct
+        e = ">" if big else "<"
+        head = bytearray(64)
+        head[:6] = b"\x7fELF" + bytes([2, 2 if big else 1])
+        struct.pack_into(e + "Q", head, 0x20, 64)
+        struct.pack_into(e + "HH", head, 0x36, 56, len(phdrs))
+        table = b"".join(struct.pack(e + "IIQQQQQQ", t, 4, 0, 0, 0, size, size, 8) for t, size in phdrs)
+        return bytes(head) + table
+
+    def size_of(self, data):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "exe")
+            with open(p, "wb") as f:
+                f.write(data)
+            return setup.decomp_setup.decomp_platform.elf_static_tls(p)
+
+    def test_reads_pt_tls(self):
+        self.assertEqual(self.size_of(self.elf([(6, 0x38), (1, 4096), (7, 9044632), (2, 0)])), 9044632)
+        self.assertEqual(self.size_of(self.elf([(7, 61440)], big=True)), 61440)
+        self.assertEqual(self.size_of(self.elf([(1, 4096), (2, 0)])), 0)
+
+    def test_other_files(self):
+        self.assertIsNone(self.size_of(b"\xcf\xfa\xed\xfe" + bytes(60)))  # Mach-O
+        self.assertIsNone(self.size_of(b"MZ" + bytes(100)))  # PE
+        self.assertIsNone(self.size_of(b"\x7fELF\x01\x01" + bytes(58)))  # ELF32
+        self.assertIsNone(self.size_of(b"\x7fELF"))  # truncated
+        self.assertEqual(self.size_of(self.elf([(7, 100)])[:70]), 0)  # program headers cut off
+
+    def test_limit_between_fixed_and_broken_build(self):
+        limit = setup.decomp_setup.decomp_platform.STATIC_TLS_LIMIT
+        self.assertGreater(limit, 64 << 10)  # the fixed fast build: ~60 KB
+        self.assertLess(limit, 9044632)  # the broken one (macOS fast build's __thread_bss, the same units)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "needs a Linux C compiler")
+    def test_real_executable(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, exe = os.path.join(d, "t.c"), os.path.join(d, "t")
+            with open(src, "w") as f:
+                f.write("__thread char table[3 << 20];\nint main(void) { return table[0]; }\n")
+            subprocess.run(["cc", src, "-o", exe], check=True)
+            size = setup.decomp_setup.decomp_platform.elf_static_tls(exe)
+            self.assertGreaterEqual(size, 3 << 20)
+            self.assertGreater(size, setup.decomp_setup.decomp_platform.STATIC_TLS_LIMIT)
+
+
 class DecompOption(unittest.TestCase):
     """Setup's optional decomp version (decomp_setup.py): gates, the bundled source check, the remembered
     option, the link line."""

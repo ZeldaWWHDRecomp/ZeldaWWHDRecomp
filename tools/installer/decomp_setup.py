@@ -623,6 +623,13 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
         link_extra += ["-Wl,--thinlto-jobs=%d" % jobs, "-Wl,--lto-O2"]
     s.say("  Linking the decomp version%s..." % (" (whole-image optimisation, a few minutes)" if lto else ""))
     s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra)
+    tls = None if android else decomp_platform.elf_static_tls(new)  # (Linux; Android's library: bionic's own TLS)
+    if tls is not None:
+        s.LOG.write("decomp version static TLS: %d bytes" % tls)
+        if tls > decomp_platform.STATIC_TLS_LIMIT:  # (glibc takes it from every thread's stack: ZeldaWWHDRecomp#178)
+            os.remove(new)
+            raise s.SetupError("the decomp version has %d KB of thread-local data, which would leave the game's helper "
+                               "threads without stack (please report this)" % (tls >> 10))
     for rf in [] if android else manifest.get("runtime_files", []):  # (Android: the app brings the runtime)
         # (portable: bin/'s, from the recompiled version; when only the decomp version is installed, its own copy)
         dst = os.path.join(os.path.dirname(exe), rf)
