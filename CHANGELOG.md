@@ -205,6 +205,12 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Instant text and No text pauses outside talks** (#753). Both mods (Settings › Mods) only acted while the talk
+  window was the active message window, so item-get, chest and other event messages kept typing letter by letter
+  and kept their built-in pauses (No text pauses only took effect after a first talk). They now act on every message
+  window while a message is shown and as soon as they are switched on; Instant text also shows the rest of an
+  item-get message at once, which the message's own "type the rest" mark had kept typing. Choices and the waits for
+  a button stay. `WWHD_INSTANT_TEXT_LOG=1` now logs every message.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and
