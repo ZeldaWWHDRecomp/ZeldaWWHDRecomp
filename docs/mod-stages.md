@@ -475,7 +475,9 @@ Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m
   a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
   one it pushes through).
 - The pieces start where the switches say whenever the room loads: an elevator whose switch is on is up, a lowered
-  spike wall stays down. A moving platform starts again at `position` each time the room loads.
+  spike wall stays down (a save state taken on a raised elevator loads with Link up there). A moving platform starts
+  again at `position` each time the room loads; a rotating platform starts at its placed angle and, if its switch is on,
+  makes one quarter turn (it doesn't keep count of earlier turns).
 - `spike_wall`: if the switch numbered one above its own is on when the room loads, the game keeps the wall down for
   good. Check warns when that switch is in use; give the wall's switch a number of its own in `switches`.
 - Check reports a piece whose `switch` nothing in the save group sets.
