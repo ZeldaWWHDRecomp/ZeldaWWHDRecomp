@@ -15,6 +15,8 @@
 #include <cstring>
 #include <string>
 
+#include "guest_addr.h"
+
 namespace guest_actor_textures {
 
 struct TargetModel {
@@ -26,7 +28,7 @@ struct Target {
     const char* name;                    // the manifest "target": the stage actor name
     const char* kinds[2];                // mod-stage kinds that place it (a "target" alias)
     uint16_t proc;                       // process name (fopAc_ac_c +0x08)
-    uint32_t vtable;                     // class vtable (fopAc_ac_c +0xB4)
+    uint32_t (*vtable)();                // class vtable (fopAc_ac_c +0xB4), mapped for this build
     uint32_t bytes;                      // class size
     unsigned model_count;
     TargetModel models[2];
@@ -39,32 +41,32 @@ inline constexpr unsigned kMaxTargetTextures = 3;
 
 // The table. The kinds' archives load from the permanent packs (szs_permanent0/2), so each is the one game model.
 inline constexpr Target kTargets[] = {
-    {"Hmlif", {"moving_platform", nullptr}, 0x28, 0x100114F0, 0x5A4, 1, {{0x3E8, {"hmlif"}, {2}}}, {"V_me_lift"}, 0x3EC,
+    {"Hmlif", {"moving_platform", nullptr}, 0x28, [] { return GD(0x100114F0); }, 0x5A4, 1, {{0x3E8, {"hmlif"}, {2}}}, {"V_me_lift"}, 0x3EC,
      "the Tower of the Gods' floating platform"},
-    {"Hbrf1", {"elevator", nullptr}, 0x32, 0x1002A048, 0x400, 1, {{0x3EC, {"hbrf1"}, {1}}}, {"h_kzsabi1"}, 0, "the Wind Temple's lift"},
-    {"Hami1", {"rotating_platform", nullptr}, 0x5E, 0x1000714C, 0x564, 1, {{0x3B4, {"hami1"}, {2}}}, {"h_pb01", "h_pb04"}, 0,
+    {"Hbrf1", {"elevator", nullptr}, 0x32, [] { return GD(0x1002A048); }, 0x400, 1, {{0x3EC, {"hbrf1"}, {1}}}, {"h_kzsabi1"}, 0, "the Wind Temple's lift"},
+    {"Hami1", {"rotating_platform", nullptr}, 0x5E, [] { return GD(0x1000714C); }, 0x564, 1, {{0x3B4, {"hami1"}, {2}}}, {"h_pb01", "h_pb04"}, 0,
      "the Wind Temple's turning grate"},
-    {"Htoge1", {"floor_spikes", nullptr}, 0x7A, 0x100407C4, 0x5A4, 1, {{0x3B4, {"htoge1"}, {2}}}, {"h_kkika01"}, 0,
+    {"Htoge1", {"floor_spikes", nullptr}, 0x7A, [] { return GD(0x100407C4); }, 0x5A4, 1, {{0x3B4, {"htoge1"}, {2}}}, {"h_kkika01"}, 0,
      "the Wind Temple's floor spikes"},
-    {"Trap", {"blade_trap", nullptr}, 0x87, 0x100317B8, 0x614, 1, {{0x3AC, {"htora1"}, {2}}}, {"h_torap01"}, 0, "the Blade Trap"},
-    {"SMtoge", {"spike_wall", nullptr}, 0x132, 0x10015864, 0x3C4, 1, {{0x3B4, {"s_mtoge"}, {1}}}, {"0502_04"}, 0,
+    {"Trap", {"blade_trap", nullptr}, 0x87, [] { return GD(0x100317B8); }, 0x614, 1, {{0x3AC, {"htora1"}, {2}}}, {"h_torap01"}, 0, "the Blade Trap"},
+    {"SMtoge", {"spike_wall", nullptr}, 0x132, [] { return GD(0x10015864); }, 0x3C4, 1, {{0x3B4, {"s_mtoge"}, {1}}}, {"0502_04"}, 0,
      "the Forsaken Fortress' spike barrier"},
-    {"Hmos1", {"beamos", nullptr}, 0xE9, 0x1002630C, 0x89C, 2, {{0x3D0, {"hmos1"}, {2}}, {0x3D4, {"hmosup1"}, {2}}},
+    {"Hmos1", {"beamos", nullptr}, 0xE9, [] { return GD(0x1002630C); }, 0x89C, 2, {{0x3D0, {"hmos1"}, {2}}, {0x3D4, {"hmosup1"}, {2}}},
      {"h_bee1", "h_bee3", "h_bee_me2"}, 0, "the Tower of the Gods' Beamos"},
-    {"Htobi1", {"shutter", nullptr}, 0x70, 0x1003CA3C, 0x458, 2, {{0x3B4, {"htobi1"}, {1}}, {0x3B8, {"htobi1"}, {1}}},
+    {"Htobi1", {"shutter", nullptr}, 0x70, [] { return GD(0x1003CA3C); }, 0x458, 2, {{0x3B4, {"htobi1"}, {1}}, {0x3B8, {"htobi1"}, {1}}},
      {"os_body2"}, 0, "the Tower of the Gods' double shutter"},
-    {"Htobi2", {"shutter", nullptr}, 0x70, 0x1003CA3C, 0x458, 2, {{0x3B4, {"htobi2"}, {1}}, {0x3B8, {"htobi2"}, {1}}},
+    {"Htobi2", {"shutter", nullptr}, 0x70, [] { return GD(0x1003CA3C); }, 0x458, 2, {{0x3B4, {"htobi2"}, {1}}, {0x3B8, {"htobi2"}, {1}}},
      {"h_kkika04"}, 0, "the Wind Temple's shutter"},
-    {"Htobi3", {"shutter", nullptr}, 0x71, 0x1003CC0C, 0x434, 1, {{0x3E8, {"htobi3"}, {2}}}, {"h_pb01", "h_pb04"}, 0,
+    {"Htobi3", {"shutter", nullptr}, 0x71, [] { return GD(0x1003CC0C); }, 0x434, 1, {{0x3E8, {"htobi3"}, {2}}}, {"h_pb01", "h_pb04"}, 0,
      "the Earth Temple's shutter"},
-    {"Htetu1", {"big_gate", nullptr}, 0x89, 0x1002B010, 0x444, 1, {{0x3AC, {"htetu1"}, {1}}}, {"Hsoko_tetu"}, 0,
+    {"Htetu1", {"big_gate", nullptr}, 0x89, [] { return GD(0x1002B010); }, 0x444, 1, {{0x3AC, {"htetu1"}, {1}}}, {"Hsoko_tetu"}, 0,
      "the Tower of the Gods' iron gate"},
-    {"Mhsg", {"drop_ladder", nullptr}, 0x55, 0x1002BEB8, 0x460, 1, {{0x3E8, {"mhsg6", "mhsg9", "mhsg12", "mhsg15", "mhsg4h"}, {1, 1, 1, 1, 1}}},
+    {"Mhsg", {"drop_ladder", nullptr}, 0x55, [] { return GD(0x1002BEB8); }, 0x460, 1, {{0x3E8, {"mhsg6", "mhsg9", "mhsg12", "mhsg15", "mhsg4h"}, {1, 1, 1, 1, 1}}},
      {"Txm_Allhasigo1"}, 0, "the Earth Temple's drop ladder"},
     // the rising stairs are 15 (or 31) step actors (Obj_MsdanSub, proc 0x4F) that Msdan creates: each step is bound
-    {"Msdan", {"rising_stairs", nullptr}, 0x4F, 0x1002D930, 0x400, 1, {{0x3E8, {"msdan"}, {1}}}, {"Txm_GDSdan03"}, 0,
+    {"Msdan", {"rising_stairs", nullptr}, 0x4F, [] { return GD(0x1002D930); }, 0x400, 1, {{0x3E8, {"msdan"}, {1}}}, {"Txm_GDSdan03"}, 0,
      "the Earth Temple's rising stairs (each step)"},
-    {"Gbrg00", {"light_bridge", nullptr}, 0x1AB, 0x10013DB4, 0x55C, 1, {{0x3B4, {"gbrg00"}, {3}}}, {"rainbow00"}, 0,
+    {"Gbrg00", {"light_bridge", nullptr}, 0x1AB, [] { return GD(0x10013DB4); }, 0x55C, 1, {{0x3B4, {"gbrg00"}, {3}}}, {"rainbow00"}, 0,
      "the Tower of the Gods' light bridge"},
 };
 

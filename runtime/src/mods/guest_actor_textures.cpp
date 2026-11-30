@@ -59,7 +59,7 @@ bool identity(uint32_t a, uint32_t pid) {
 // A live instance of a piece target (process id, proc name, class vtable, size; its btp field empty).
 bool piece_identity(uint32_t a, uint32_t pid, const Target& t) {
     return span(a, t.bytes) && pid && pid != 0xFFFFFFFFu && ld32(a + 4) == pid && ld16(a + 8) == t.proc && t.vtable &&
-           ld32(a + 0xB4) == GD(t.vtable) && (!t.btp_field || !ld32(a + t.btp_field));
+           ld32(a + 0xB4) == t.vtable() && (!t.btp_field || !ld32(a + t.btp_field));
 }
 bool live_instance(const Instance& i) {
     uint32_t begin = 0, end = 0;
@@ -398,7 +398,7 @@ int32_t admit(Cpu* c, uint32_t actor, bool late) {
     if (!piece_identity(actor, pid, *t)) {
         // the audit's process facts did not hold (its vtable, btp field or size): the game's look stays
         LOG("[actor_textures] %s: %s actor=%08X refused: proc %X vtable %08X (audited %08X)", owner.c_str(), t->name, actor, unsigned(ld16(actor + 8)),
-            ld32(actor + 0xB4), t->vtable ? GD(t->vtable) : 0);
+            ld32(actor + 0xB4), t->vtable());
         return kNotAdmitted;
     }
     const int8_t state = int8_t(ld8(actor + 0xC));
