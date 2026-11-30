@@ -728,5 +728,19 @@ int main() {
         {auto bad=data;bad["actors"].array[0]["drops"].array[0]["item"]="item:foreign";rejects(bad);}
         {auto bad=data;auto second=bad["actors"].array[0];second["id"]="other";bad["actors"].array.push_back(second);rejects(bad);}
     }
+    { // "body" (boss bodies, mod_actor_body_manifest.h): mod actors only, not world objects or carried actors
+        auto m=mods::json::parse(R"({"models":[{"id":"beast","kind":"skinned","source":"assets/beast.glb"},{"id":"slab","source":"assets/slab.glb"}],
+            "actors":[{"id":"beast","kind":"mod","model":"beast","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"},
+            "body":{"hit_zones":[{"bone":"head","radius":40}],"freeze":{"clip":"frozen"},"shared":true}},
+            {"id":"slab","kind":"mod","model":"slab","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":50,"mode":"solid"},
+            "body":{"ride":{"shape":"box","size":{"x":600,"y":40,"z":600}}}}]})");
+        std::vector<ManifestActor> placed;assert(parse_actors(m,placed,why));
+        assert(placed.size()==2&&placed[0].body.zones.size()==1&&placed[0].body.shared&&!placed[0].world_profile()&&placed[1].body.ride.enabled&&placed[1].world_profile());
+        {auto bad=m;bad["actors"].array[1]["body"]["hit_zones"]=mods::json::parse(R"([{"bone":"head","radius":10}])");placed.clear();assert(!parse_actors(bad,placed,why));}  // static model: no bones
+        {auto bad=m;bad["actors"].array[0]["body"]["spin"]=true;placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;bad["actors"].array[1]["carry"]=mods::json::parse(R"({"break_on_impact":false})");placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;bad["actors"].array[1]["behaviour"]="static";bad["actors"].array[1]["collision"]=mods::json::parse(R"({"shape":"box","size":{"x":1,"y":1,"z":1}})");placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;auto& sign=bad["actors"].array[0];sign=mods::json::parse(R"({"id":"sign","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"body":{"freeze":true}})");placed.clear();assert(!parse_actors(bad,placed,why));}
+    }
     std::cout<<"story world manifest tests passed\n";
 }
