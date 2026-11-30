@@ -503,3 +503,11 @@ overlay, mute and volume, it starts unbound. L3 suits it: the game itself does
 not use the left stick click, and while L3 is held as a shortcut it reaches
 neither the game nor a mod bound to it (for example the move-speed boost, which
 holds L3 by default: bind one of them elsewhere).
+
+**Show HUD** (group Screen (HUD), #453) brings every element the HUD fades
+have hidden (hearts, rupees, magic meter, button icons) back for 5 seconds;
+see Minimal HUD in the README. It starts unbound. The right-stick click is not
+a good choice: the game uses R3 for first person, and while a shortcut's button
+is held it does not reach the game. D-pad Down suits it, since the game does not
+use it while Link plays, as do Capture/Share, a rear paddle or a hold-and-press
+combination.

@@ -48,7 +48,9 @@ same values.
   `controls.prompt-colours`, a choice whose values 0 and 1 are the former toggle's off and on) and coloured face
   button text, rumble, stick dead zone, slow walk speed (#626), skip controller selection.
 - **Screen:** gameplay field of view, the boost bar, song list while conducting (Show / Hide;
-  `screen.auto-pip-song-list`, #694, dimmed unless the GamePad screen is Automatic picture-in-picture).
+  `screen.auto-pip-song-list`, #694, dimmed unless the GamePad screen is Automatic picture-in-picture),
+  Minimal HUD (`screen.minimal-hud`, #453: all HUD fades at once) and the fades one by one
+  (`screen.hud-fade-hearts`, `screen.hud-fade-rupees`, `screen.hud-fade-magic`, `screen.hud-fade-buttons`).
   On Android also the touch buttons and the on-screen controls.
 - **Graphics:** internal resolution, frame rate (30, 40, 60, 90, 120 or 240 fps), dynamic
   resolution, bloom, edge smoothing (FXAA), sharper text, anisotropic filtering, clouds, cloud shadows and

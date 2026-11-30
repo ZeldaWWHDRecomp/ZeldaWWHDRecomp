@@ -20,6 +20,19 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
+  Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
+  turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
+  when needed** fades the button cluster (A, B, X, Y, R and ZR with their action words) and the d-pad's icons while
+  nothing calls for them; they come back while an enemy is locked on or an item is in hand, for 4 seconds after an
+  item is set on X, Y or R, and when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or
+  until the action goes away). The everyday words (Roll while running, Crouch, the sword) don't count, and the
+  game's own prompt at the bottom of the screen ("A Open") always shows. Menus, talks and scenes show the HUD as
+  usual. A new shortcut, **Show HUD** (Settings › Shortcuts, unbound by default; D-pad Down suits it, the
+  right-stick click is the game's first person), brings everything back for 5 seconds. In the settings overlay, the
+  item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
+  for a run.
+
 - **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
   Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
   `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),

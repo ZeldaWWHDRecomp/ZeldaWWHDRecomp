@@ -1475,7 +1475,7 @@ static void test_shortcuts() {
     {
         // #666 follow-up: Switch first-person aiming, unbound by default (no key, no button: nothing changes)
         const Mapping d = Mapping::defaults();
-        CHECK(std::string(shortcut_info(kAimStick).id) == "AimStick" && kAimStick == kShortcutCount - 1);
+        CHECK(std::string(shortcut_info(kAimStick).id) == "AimStick" && kAimStick == kShowHud - 1);
         CHECK(d.shortcuts[kAimStick] == ShortcutBinding{});
         CHECK(shortcut_defaults()[kAimStick] == ShortcutBinding{});
         CHECK(to_json(d).find("\"AimStick\": {\"keys\": [{\"key\": null, \"modifiers\": 0}, {\"key\": null, "
@@ -1522,6 +1522,26 @@ static void test_shortcuts() {
         // a binding another shortcut has is a conflict, as for the others
         a.shortcuts[kMute].button = kPadL3;
         CHECK(shortcut_conflict(a, kAimStick) && shortcut_conflict(a, kMute));
+    }
+    {
+        // #453: Show HUD, unbound by default. The right-stick click the request suggested is not free (the game's R3
+        // toggles first person, and a shortcut's button doesn't reach the game while held); D-pad down is (the game
+        // doesn't use it while Link plays): bound there it keeps the game's own binding, no conflict
+        const Mapping d = Mapping::defaults();
+        CHECK(std::string(shortcut_info(kShowHud).id) == "ShowHud" && kShowHud == kShortcutCount - 1);
+        CHECK(d.shortcuts[kShowHud] == ShortcutBinding{} && shortcut_defaults()[kShowHud] == ShortcutBinding{});
+        CHECK(free_in_play(kDDown) && d.pad[kDDown] == kPadDDown);
+        for (int other = 0; other < kShortcutCount; ++other) CHECK(d.shortcuts[other].button != kPadDDown && d.shortcuts[other].hold != kPadDDown);
+        Mapping a = d;
+        a.shortcuts[kShowHud].button = kPadDDown;
+        CHECK(!shortcut_conflict(a, kShowHud));
+        Mapping back;
+        CHECK(from_json(to_json(a), back) && back == a && back.shortcuts[kShowHud].button == kPadDDown);
+        float r[kPadCount]{}, g[kPadCount]{}; ShortcutPoll p;
+        r[kPadDDown] = 1; std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g) == std::vector<int>{kShowHud} && g[kPadDDown] == 0);
+        std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g).empty());  // held: once per press
     }
 }
 

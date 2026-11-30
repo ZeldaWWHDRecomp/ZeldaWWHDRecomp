@@ -295,6 +295,9 @@ bool one_screen_hidden_pane(const char* name);   // the GamePad's slide-conducti
 // ---- HUD fades (hud_fade.cpp; rules in hud_fade.h): the game's hearts, rupees, magic bar ----
 bool hud_fade_on(int element);  // hudfade::Element
 void set_hud_fade_on(int element, bool on);
+bool hud_minimal_on();                // Minimal HUD (#453): every HUD fade on
+void set_hud_minimal_on(bool on);     // turns every HUD fade on or off (each saved as its own option)
+void hud_show_all();                  // the Show HUD shortcut (input_map::kShowHud): everything back for 5 s
 void hud_fade_step(const playctx::PlayContext& c);  // each logic step, after the context was read
 float hud_fade_alpha_of(uint32_t pane);  // Pane::CalculateMtx: the alpha factor of a faded pane (1: none)
 int hud_pane_hide(uint32_t pane);
