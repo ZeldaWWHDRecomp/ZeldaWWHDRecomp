@@ -229,6 +229,14 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
+  game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
+  also with Controls › Controller input in the background off: Steam draws these menus over the game without
+  taking the window's focus, and since #566 the game also reads the Deck's gyro directly. The game now reads
+  gamescope's focus and pauses the controllers while Steam's menus have the input (held buttons are let go, rumble
+  and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
+  overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
+  off; desktops are unchanged.
 - **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
   picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
   called some functions natively with more arguments than they take, which reads the right values on macOS, Linux
