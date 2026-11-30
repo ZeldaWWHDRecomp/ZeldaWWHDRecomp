@@ -160,7 +160,7 @@ inline uint32_t metres_byte(double m) { return m > 0 ? uint32_t(std::clamp(std::
 // the kinds, for messages
 inline constexpr const char* kKinds =
     "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
-    "and_switch, area_switch, fire or lava_flame";
+    "and_switch, area_switch, fire, lava_flame, shutter, big_gate, drop_ladder, rising_stairs or light_bridge";
 
 // `actor`/`variant` -> the native entry; a chest's `flag` is its chest bit (0..31); `fields` an enemy's own fields
 // (wake radius, notice ranges, switches with their numbers given). False with a reason.
