@@ -3,7 +3,8 @@
 // actor from the Tower of the Gods, the Wind Temple or the Forsaken Fortress, chosen because it moves without ordering
 // a stage event (dungeon-design/MOVING-NINTENDO.md) and loads its archive from the permanent pack szs_permanent2. Their
 // parameter words are decoded from the decomp (wwhd_src d/actor): Hmlif d_a_hmlif, Hbrf1 d_a_obj_hbrf1, Hami1
-// d_a_amiprop, Htoge1 d_a_toge, Trap d_a_obj_trap, Mtoge d_a_mtoge, Hmos d_a_obj_bemos. The platforms are the game's
+// d_a_amiprop, Htoge1 d_a_toge, Trap d_a_obj_trap, SMtoge d_a_mtoge, Hmos1 d_a_obj_bemos. The names are the stage
+// actor names of the RPX's dStage_objectNameInf table (not the archives'). The platforms are the game's
 // moving collision (dBgS_MoveBgActor / dBgW MOVE_BG): Link rides them as he rides the game's.
 // Pure code, unit-tested in runtime/tools/mod_stages_test.cpp.
 #pragma once
@@ -209,14 +210,14 @@ inline bool moving_native(const std::string& actor, const MovingFields& m, const
         // Mtoge (daMtoge_c): switch p & 0xFF. Hidden 300 units below its position while the switch is off; it rises when the
         // switch comes on and sinks when it goes off. If the next switch (number + 1) is on when the room loads it stays
         // down for good (Check warns).
-        n.name = "Mtoge";
+        n.name = "SMtoge";  // its stage actor name (the archive is Mtoge)
         n.params = sw;
         return true;
     }
     if (actor == "beamos") {
         // Hmos (daBemos_c) type (p >> 28) 0, the blue-eyed Beamos: it turns, and fires its laser at Link inside 500 + 100 * (p
         // & 0xFF) units in front of it. Angle z: its drop table & 63 and save bit >> 6 (0x1FFF: none).
-        n.name = "Hmos";
+        n.name = "Hmos1";  // its stage actor name (Hmos2 and Hmos3 are the other types; the archive is Hmos)
         n.params = uint32_t(std::lround(m.range - 5));
         n.angle_z = 0x1FFF;
         return true;

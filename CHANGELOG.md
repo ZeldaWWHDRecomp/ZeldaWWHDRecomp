@@ -20,6 +20,16 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
+  (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
+  `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
+  Link rides it), `elevator` (the Wind Temple's lift: 7.5 m up or down while a switch is on), `rotating_platform`
+  (the Wind Temple's grate: a quarter turn each time its switch changes, as a floor or a wall that tips down),
+  `floor_spikes` (down while a switch is on: a timed crystal lowers them for a while), `blade_trap` (rushes along a
+  line when Link steps in front), `spike_wall` (the Forsaken Fortress' spikes: rise out of the floor on a switch) and
+  `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
+  nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
+  and traps".
 - **Mod SDK: textures on native actors a code mod spawns** (preview). A code mod can declare its own PNGs in
   `manifest.json` (`"actor_textures"`: id, png, target) and show one on a single live instance with
   `wwhd_actor_texture_bind(actor, id)`, in that actor's create. The first audited target is the magma rock

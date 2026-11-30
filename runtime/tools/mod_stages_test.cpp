@@ -560,9 +560,9 @@ int main() {
         assert(name(11) == "Trap" && word(11) == (1u << 8) && acts[11].get("path_byte").number == 0);
         assert(acts[11].get("path").array[1].array[0].number == 1200 && acts[11].get("path").array[1].array[1].number == 0);
         // Mtoge: its switch
-        assert(name(12) == "Mtoge" && word(12) == wall);
+        assert(name(12) == "SMtoge" && word(12) == wall);
         // Hmos type 0: range (9 - 5) m steps, default 7 m; no drop
-        assert(name(13) == "Hmos" && word(13) == 4u && word(14) == 2u && uint32_t(acts[13].get("angle_z").number) == 0x1FFF);
+        assert(name(13) == "Hmos1" && word(13) == 4u && word(14) == 2u && uint32_t(acts[13].get("angle_z").number) == 0x1FFF);
         // Check: all switches set and read; no spike wall warning (the switch after "wall" is unused)
         std::vector<uint8_t> none;
         int errors = 0;
