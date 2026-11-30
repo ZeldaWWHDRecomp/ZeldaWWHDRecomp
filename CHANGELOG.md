@@ -223,6 +223,15 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Mod stages: a hub with many doors loads.** Each room archive of a mod stage carried the kit room's whole room
+  model (all its textures and models, about 22 MB for even the smallest room), and the game loads a room together
+  with every room behind its doors and joins: a hub with six or more of them ran out of the game's memory for room
+  archives and the game halted (`d_s_room.cpp:637 "fileList != (0)"`). A room archive now holds only what the room
+  draws (its ground model, the kit materials and textures it uses, new pictures with their mip chains, the shader
+  archives), so its size follows the room: the Rime Observatory's rooms went from 22 MB to 7 to 15 MB, and its hub
+  with eight loaded rooms now loads. `check_stage` warns about a room whose loaded rooms are estimated over the
+  limit (about 96 MiB with the stage archive), and the game's log gives each room's built size. See
+  docs/mod-stages.md, "Memory".
 - **Mod stages: the lava glows.** A mod stage's `lava` showed only the dark moving crust, without Dragon Roost's
   bright yellow glow. The glow is the game's glowing domes, which it scatters along a room path, and the stage had
   none: the port now gives each lava floor a path over its area, so it looks as the game's lava rooms do.

@@ -858,6 +858,39 @@ int main() {
         }
         assert(!glb_collision(std::vector<uint8_t>{'g', 'l', 'T', 'F'}, c));
     }
+    // memory: a hub whose room table row loads nine rooms with two 1024 x 1024 texture overrides each is over the room
+    // archive budget (a warning on the hub only); with 256 x 256 overrides it fits
+    {
+        assert(override_bytes(768, 1024) == 3145728 + 1408768 + 0x4000);  // stage_builder.py: base level and mip chain
+        assert(override_bytes(64, 8) == 2048 + 2560 + 0x4000);
+        auto stage = [](unsigned rooms) {
+            std::string t = R"({"stages": [{"id": "hub", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1}, "rooms": [)";
+            for (unsigned k = 0; k < rooms; ++k)
+                t += std::string(k ? ", " : "") + "{\"room\": " + std::to_string(k) + ", \"ground\": \"g.glb\", \"textures\": {\"Txy_koori8\": \"a.png\", \"Txy_koori6\": \"b.png\"}, " +
+                     "\"spawns\": [{\"point\": " + std::to_string(k) + ", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}]}";
+            t += R"(], "doors": [)";
+            for (unsigned k = 1; k < rooms; ++k)
+                t += std::string(k > 1 ? ", " : "") + "{\"position\": {\"x\": " + std::to_string(100 * k) + ", \"y\": 0, \"z\": 0}, \"angle\": 0, \"rooms\": [0, " + std::to_string(k) + "]}";
+            return t + "]}]}";
+        };
+        auto png = [](uint32_t w, uint32_t h) {
+            std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+            for (uint32_t v : {w, h})
+                for (int k = 3; k >= 0; --k) b.push_back(uint8_t(v >> (8 * k)));
+            b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
+            return b;
+        };
+        for (uint32_t side : {1024u, 256u}) {
+            std::vector<Stage> m;
+            assert(parse(parse_json(stage(10)), m, why));
+            assert((loaded_rooms(m[0], 0) == std::vector<unsigned>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) && (loaded_rooms(m[0], 4) == std::vector<unsigned>{0, 4}));
+            unsigned hub = 0, others = 0;
+            for (const auto& pr : check(parse_json(stage(10)), [&](const std::string& p) { return p == "g.glb" ? std::vector<uint8_t>{} : png(side, side); }))
+                if (pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos) (pr.field == "rooms/0" ? hub : others)++;
+            if (hub != (side == 1024u) || others) fprintf(stderr, "memory warnings: hub %u others %u (side %u)\n", hub, others, side);
+            assert(hub == (side == 1024u) && !others);
+        }
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

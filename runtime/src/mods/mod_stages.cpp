@@ -296,12 +296,18 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
     LOG("[mod-stages] %s: stage %s is %s (%zu rooms, %s)", mod.c_str(), s.id.c_str(), name.c_str(), s.rooms.size(),
         result.get("cached").boolean ? "from the stage cache" : "built from the game files");
     for (const auto& room : result.get("rooms").array) {
-        LOG("[mod-stages] %s room %d: %d visible and %d collision triangles", name.c_str(), int(room.get("room").number),
-            int(room.get("visible_triangles").number), int(room.get("collision_triangles").number));
+        LOG("[mod-stages] %s room %d: %d visible and %d collision triangles, archive %.1f MiB, %.1f MiB loaded with its rooms", name.c_str(),
+            int(room.get("room").number), int(room.get("visible_triangles").number), int(room.get("collision_triangles").number),
+            room.get("archive_bytes").number / 1048576.0, room.get("loaded_bytes").number / 1048576.0);
         for (const auto& note : room.get("spawn_notes").array) {
             LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
             b.notes.push_back(note.string());
         }
+    }
+    // the builder's other remarks (the room archives loaded together against the game's memory for them)
+    for (const auto& note : result.get("notes").array) {
+        LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
+        b.notes.push_back(note.string());
     }
     return true;
 }

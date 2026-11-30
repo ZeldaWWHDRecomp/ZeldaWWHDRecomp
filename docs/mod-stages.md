@@ -624,8 +624,9 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
  "textures": {"Txy_koori8": "assets/ice_floor.png", "Txy_koori6": "assets/frost_wall.png"}}
 ```
 
-- The picture goes into **this room's own copy** of the kit room's archive (in the stage cache, built on the
-  player's machine). The game's kit room, and every other room and stage, keep their pictures.
+- The picture goes into **this room's own archive** (in the stage cache, built on the player's machine). The game's
+  kit room, and every other room and stage, keep their pictures. A texture none of the room's materials samples
+  is left out of the room, with its picture (the build's metadata lists it under `unused_textures`).
 - The texture keeps its name, so **every kit material that samples it** shows the new picture, with the
   material's shader, its samplers (repeat or clamp) and its texture animations as they are. Your model's UVs
   decide where the picture lands; the size of the kit's texture doesn't matter.
@@ -633,13 +634,34 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
   multiple of 8), up to 8 MiB. It is stored as it is (RGBA8, sRGB when the kit's texture is) with a full
   mip chain down to 1 x 1 that the builder makes for you (each level the mean of four texels, in linear
   light for sRGB), like the kit's own textures, so a picture far away doesn't shimmer. Don't make it larger
-  than the room needs (about 64 to 128 pixels per metre): a 1024 x 1024 picture takes 5.3 MiB of the room.
+  than the room needs (about 64 to 128 pixels per metre): a 1024 x 1024 picture takes 5.6 MiB of the room, a
+  512 x 512 one 1.4 MiB, and every room that uses it carries its own copy (see [Memory](#memory)).
 - Only colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit). A material's other textures
   (masks, the second layer of the sea's edge) stay the kit's.
 - Pick a kit material that behaves as the surface should: opaque, cut out or see-through is the material's,
   not the picture's.
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`
   reports a missing picture or a size the builder refuses; the builder reports a name the kit room doesn't have.
+
+### Memory
+
+The game keeps the room Link is in **and every room its room table lists** (each room behind one of its doors,
+and each room joined to it) loaded at once, each room archive whole, next to the stage archive. A hub with many
+doors loads many rooms. They share the game's memory for room archives: when they don't fit, a room's load fails
+and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
+
+- A room archive holds only what the room draws: its ground model, the kit materials it uses, the kit textures
+  those sample (or their new pictures) and the kit's shader archives. So its size follows the room: a small room
+  with the kit's own pictures takes 1 to 2 MiB; new pictures take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512)
+  each, in every room that uses them (each room archive is separate: a picture several rooms share is in each).
+- **Keep each room's loaded rooms under 96 MiB** together with the stage archive (about 6 MiB). The guideline:
+  rooms loaded together x their typical size. Nine rooms of 10 MiB (six 512 x 512 and two 1024 x 1024 pictures
+  each) fit; nine rooms with six 1024 x 1024 pictures each (35 MiB) do not.
+- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, the
+  ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
+  archive and what it loads with its rooms, and the result's notes name a room over the limit.
+- Over the limit: give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
+  its two neighbours), use smaller pictures where they are seen from afar, or the kit's own textures in some rooms.
 
 ## The dungeon map
 
@@ -762,6 +784,8 @@ prepared yet.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
   most 16 actors, and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
+- The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
+  the stage archive; see [Memory](#memory).
 - Ballad of Gales and the blue warp don't lead to or from a mod stage.
 
 Corner-map guest mods can reuse a mod dungeon's current-room image, world bounds
