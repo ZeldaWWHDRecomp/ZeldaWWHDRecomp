@@ -270,6 +270,63 @@ int main() {
         }
     }
 
+    // per-room light: named lights ("lights") a room names, a room's own light, the stage light's colour fields
+    {
+        const std::string lights =
+            "\"lights\": {\"warm\": {\"ambient\": \"#402010\", \"light_colour\": \"#ffc080\", \"fog_colour\": \"#301808\", \"fog_near\": 0, \"fog_far\": 40}, "
+            "\"dark\": {\"stage\": \"M_NewD2\", \"room\": 4}}, ";
+        std::string text = kValid;
+        text.replace(text.find("\"music_like\": \"Cave01\","), 0, lights);
+        text.replace(text.find("\"spawns\""), 0, "\"light\": \"warm\", ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why));
+        assert(m[0].lights.size() == 2 && m[0].lights["warm"].colours["ambient"] == "#402010" && *m[0].lights["warm"].fog_far == 40);
+        assert(m[0].lights["dark"].stage == "M_NewD2" && m[0].lights["dark"].room == 4 && !m[0].lights["dark"].fields());
+        assert(m[0].rooms[0].light_name == "warm" && m[0].rooms[0].light.empty());
+        Value lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
+        assert(lr.get("light").type == Value::Null);  // no stage light
+        assert(lr.get("lights").get("warm").get("light_colour").string() == "#ffc080" && lr.get("lights").get("warm").get("fog_far").number == 40);
+        assert(lr.get("lights").get("dark").get("stage").string() == "M_NewD2" && lr.get("lights").get("dark").get("room").number == 4);
+        assert(lr.get("rooms").array[0].get("light").string() == "warm");
+        // a room's own light, inline
+        std::string own = kValid;
+        own.replace(own.find("\"spawns\""), 0, "\"light\": {\"fog_colour\": \"#0a1830\", \"fog_far\": 25}, ");
+        assert(parse(parse_json(own), m, why) && m[0].rooms[0].light.colours["fog_colour"] == "#0a1830" && m[0].rooms[0].light_name.empty());
+        lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
+        assert(lr.get("rooms").array[0].get("light").get("fog_far").number == 25 && lr.get("lights").type == Value::Null);
+        // the stage light's colour fields, with or without a stage
+        std::string st = kValid;
+        st.replace(st.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"ambient\": \"#101010\"}, ");
+        assert(parse(parse_json(st), m, why) && m[0].light_stage.empty() && m[0].light_fields.colours.size() == 1);
+        lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
+        assert(lr.get("light").get("ambient").string() == "#101010" && lr.get("light").get("stage").type == Value::Null);
+        // without any light the recipe has none (the output is the old one)
+        assert(recipe(s, "Zaaaaaa", names, [](const std::string& p) { return p; }).get("lights").type == Value::Null);
+        const std::pair<const char*, const char*> bad[] = {
+            {"\"light\": \"warm\", ", "\"light\": \"cold\", "},  // an unknown name
+            {"\"fog_far\": 40", "\"fog_far\": 0"},              // out of range
+            {"\"fog_near\": 0", "\"fog_near\": 50"},            // near beyond far
+            {"#402010", "#40201"},                              // not a colour
+            {"#402010", "red"},
+            {"\"fog_near\": 0", "\"fog_start\": 0"},            // an unknown field
+            {"\"dark\": {", "\"Dark\": {"},                     // not a name
+            {"\"room\": 4}", "\"room\": 64}"},
+        };
+        for (const auto& [from, to] : bad) {
+            std::string t = text;
+            t.replace(t.find(from), std::strlen(from), to);
+            assert(!parse(parse_json(t), m, why) && why.find("light") != std::string::npos);
+        }
+        std::string room_only = kValid;  // a stage light's room needs its stage
+        room_only.replace(room_only.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"room\": 3}, ");
+        assert(!parse(parse_json(room_only), m, why));
+        std::string many = kValid;  // more than 4 borrowed stages
+        many.replace(many.find("\"music_like\": \"Cave01\","), 0,
+                     "\"light\": {\"stage\": \"sea\"}, \"lights\": {\"a\": {\"stage\": \"M_NewD2\"}, \"b\": {\"stage\": \"kindan\"}, \"c\": {\"stage\": \"Siren\"}, "
+                     "\"d\": {\"stage\": \"M_Dai\"}}, ");
+        assert(!parse(parse_json(many), m, why) && why.find("stages") != std::string::npos);
+    }
+
     // the game's trees: variants, a large tree's size (into the scaled-actor table), refusals
     {
         mod_stages::NativeActor n;
