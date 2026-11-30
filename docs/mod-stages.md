@@ -861,15 +861,15 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   sets the Switch). The door's lock list has `enemies` and `sealed` (a sealed door to the room's own number stands
   in that room), and **Back bars switch** gives the next door back bars; the chest's list makes it appear on the
   switch, appear when the enemies are defeated or wait locked for the switch.
-- **Gates (open on the Switch, with a camera shot)**: **Shutter**, **Small shutter**, **Rising shutter**, **Big gate**,
-  **Drop ladder**, **Rising stairs** and **Light bridge**, 3 m ahead of Link with their front towards him, opening
-  on the **Switch** above.
 - **Decoration**: **Fire ahead**, **Lava flame ahead**, **Light here**.
 - **Lava**: **Lava floor here** puts the game's lava floor at Link's feet (its size in the fields next to the
   button) and **Heat shimmer here** the heat haze. In the picture a lava floor shows as an orange outline with
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it
   shows its size in the Stages tab, and **Remove this lava floor**. Give the room's model a `col_lava` surface at
   the same height and **Rebuild**.
+- **Gates (open on the Switch, with a camera shot)**: **Shutter**, **Small shutter**, **Rising shutter**, **Big gate**,
+  **Drop ladder**, **Rising stairs** and **Light bridge**, 3 m ahead of Link with their front towards him, opening
+  on the **Switch** of the puzzle section.
 - **Where Link stands**: inside the stage, a spawn, a return warp, an exit (to the sea outside the lava cave
   or to a spawn of the stage), a door to another room with its lock, a chest with its item, an enemy or a
   pot. In a room of the game, the stage's entry.

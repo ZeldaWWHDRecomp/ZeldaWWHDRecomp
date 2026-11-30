@@ -846,11 +846,11 @@ request ID with `pending:true`. Poll `read_state.state_load` for `pending:false`
 
 The **Stages** tab builds new caves and dungeons from your own room models: a new stage from a `.glb`,
 Rebuild, Warp in, Check, and placing spawns, exits, doors, chests, enemies and the puzzle kit (crystal and floor
-switches, torches, ANDs, area switches, fire, lava flames, lights, wired by switch names) and gates that open on a
-switch with the game's camera shot (shutters, the big gate, drop ladders, rising stairs, the light bridge) where Link
-stands. See
+switches, torches, ANDs, area switches, fire, lava flames, lights, wired by switch names) where Link stands. See
 [Mod stages](mod-stages.md#editor), and [Building a dungeon with an AI assistant](mod-stages-ai.md) for the
 same with Claude and Blender.
+It also places gates that open on a switch with the game's camera shot (shutters, the big gate, drop ladders, rising
+stairs, the light bridge; [Gates and camera shots](mod-stages.md#gates-and-camera-shots)).
 
 ## Using Claude or another MCP client
 

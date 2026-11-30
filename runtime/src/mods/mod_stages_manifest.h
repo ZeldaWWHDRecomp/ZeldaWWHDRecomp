@@ -22,8 +22,8 @@
 
 #include "mod_json.h"
 #include "mod_stages_actors.h"
-#include "mod_stages_events.h"
 #include "story_world_manifest.h"
+#include "mod_stages_events.h"
 
 namespace mod_stages {
 
@@ -512,10 +512,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors), false;
             for (const auto& av : actors.array) {
                 RoomActor a;
-                const auto actor_keys = {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
+                const auto actor_keys = {"switch", "camera", "cutscene", "length_m", "tall", "stops_on",  // a gate's (mod_stages_events.h), a fire's
+                                         "id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path", "switch", "camera", "cutscene", "length_m", "tall", "stops_on"};
+                                         "leash_m", "path"};
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -545,13 +546,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
-                if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 if (std::string w; !parse_gate(a.actor, av, a.gate, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 if (gate_kind(a.actor)) {  // the gates with their camera shots (mod_stages_events.h)
+                    if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                     if (av.get("scale").type != Value::Null) return why = rat + "actor " + a.id + ": a " + a.actor + " has no \"scale\"", false;
                     r.actors.push_back(a);
                     continue;
                 }
+                if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 NativeActor n;
                 std::string reason;
                 if (puzzle_kind(a.actor)) {
@@ -1027,11 +1029,10 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         }
         Value& actors = v["actors"];
         actors.type = Value::Array;
-        for (size_t ai = 0; ai < room.actors.size(); ++ai) {
-            const RoomActor& a = room.actors[ai];
-            NativeActor n;
-            std::string why;
+        for (const auto& a : room.actors) {
             if (gate_kind(a.actor)) {  // a gate (mod_stages_events.h): its map event's number goes in by the builder
+                const size_t ai = size_t(&a - room.actors.data());
+                std::string why;
                 GateNative g;
                 if (!gate_native(a.actor, a.variant, a.gate, g, why)) continue;  // parse checked it
                 Value e;
@@ -1050,6 +1051,8 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 actors.array.push_back(e);
                 continue;
             }
+            NativeActor n;
+            std::string why;
             if (puzzle_kind(a.actor)) {  // the puzzle kit and the decoration (mod_stages_puzzle.h)
                 PuzzleNative pn;
                 if (!puzzle_native(a.actor, a.puzzle, pn, why)) continue;  // parse checked it

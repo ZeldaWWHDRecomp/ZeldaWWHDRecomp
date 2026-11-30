@@ -160,7 +160,7 @@ inline uint32_t metres_byte(double m) { return m > 0 ? uint32_t(std::clamp(std::
 // the kinds, for messages
 inline constexpr const char* kKinds =
     "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
-    "and_switch, area_switch, fire, lava_flame, shutter, big_gate, drop_ladder, rising_stairs or light_bridge";
+    "and_switch, area_switch, fire or lava_flame";
 
 // `actor`/`variant` -> the native entry; a chest's `flag` is its chest bit (0..31); `fields` an enemy's own fields
 // (wake radius, notice ranges, switches with their numbers given). False with a reason.
@@ -200,7 +200,7 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
     if (!variant.empty() && (actor == "pot" || actor == "big_pot")) return why = actor + " has no variants", false;
     if (actor == "pot") return out.name = "kotubo", out.params = 0x707FFF3Fu, true;
     if (actor == "big_pot") return out.name = "ootubo1", out.params = 0x717FFF3Fu, true;
-    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + ")", false;
+    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + "; the gates: shutter, big_gate, drop_ladder, rising_stairs or light_bridge)", false;
     auto variants_of = [&](const std::string& kind) {
         std::string list;
         for (const auto& v : kStageVariants)

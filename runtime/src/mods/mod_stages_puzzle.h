@@ -166,10 +166,10 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
     };
-    static const std::set<std::string> all = {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
+    static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
-                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "stops_on"};
+                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
