@@ -266,6 +266,12 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
+  Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
+  version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about
+  9 MB of per-thread data in all, and on Linux that is taken out of every thread's stack, so threads the driver
+  starts with a normal stack had almost none left. The tables are now made when a thread first needs them, the
+  per-thread data is a few dozen KB, and setup refuses a decomp build whose per-thread data would still be too big.
 - **A code mod with a dungeon was skipped for its room pictures.** A code (guest) mod's package counted every PNG
   in `assets/` and `textures/` as a HUD texture (at most 32 and 16 MiB decoded), so a mod stage's room pictures
   pushed it over and the manager skipped the whole package ("Guest package HUD textures exceed 16 MiB decoded").
