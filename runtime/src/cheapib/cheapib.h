@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+struct Cpu;
 namespace cheapib {
 int mode();  // WWHD_CHEAPIB (0 off)
 inline bool on() { return mode() != 0; }
@@ -161,6 +162,14 @@ void b2_ext(uint32_t code, const std::byte* bytes, size_t size, bool execute);
 // outside the replay emits the withheld part first
 extern bool g_b2_guard;
 void b2_guard(const void* stream, uint32_t opcode);
+
+// the HD shadow prepass's camera on replayed in-betweens (cheapib_shadow.cpp, #745; stage 1, WWHD_CHEAPIB_SHADOW):
+// interp_fx hook_02736C10 notes each painted drawShadowPass(layer, info) (PASS: info->mPass); cheapib_models.h
+// replay() runs pass 2 again for the layers whose view moved
+bool shadow_on();
+void shadow_note(uint32_t layer, uint32_t pass);
+void shadow_rerun(Cpu* c);
+std::string shadow_report();
 
 // debug (hang hunt, part 5; any mode, fast build, WWHD_CHEAPIB_QNOTE=1): the J3D pipeline queue's worker queues noted at pass points (WHERE:
 // 0 pass entry, 1 frame begin, 2 frame end, 3 before the patch's drain, 4 after it); the watchdog prints the last notes

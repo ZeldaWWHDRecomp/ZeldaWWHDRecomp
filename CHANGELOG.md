@@ -205,6 +205,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
+  With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
+  rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
+  up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
+  costs about 10 µs per in-between frame.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and

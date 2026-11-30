@@ -29,8 +29,10 @@
 // to the update_ubo thread. The logic pass's active indices are noted with each call and set back before the call
 // again, so the upload goes into the buffer the logic lists bind; after the patch the queue is drained
 // (PipelineFrameQueue::finishFrame 027F9994: the completion message after every queued upload), so every upload has
-// landed before the painter's calls snapshot the blocks. Shadow environment (the 672 B block hdShadowEnvironment-
-// Parameters_l): kept at the logic pass's cascades (not patched).
+// landed before the painter's calls snapshot the blocks. Shadows (cheapib_shadow.cpp): the shadow maps and the
+// environment block (the 672 B hdShadowEnvironmentParameters_l, world-space cascade matrices) stay the logic pass's;
+// the screen-space shadow prepass's uniforms (view-space: the camera's view times the cascades) are filled again
+// with this pass's camera.
 #pragma once
 #include "cheapib/cheapib.h"
 #include "cheapib/cheapib_s2.h"
@@ -207,7 +209,10 @@ inline void logic_done() {
         if (count[k.jnt] > 1) k.multi = true;
     }
     static uint64_t steps = 0;
-    if (++steps % 300 == 0) LOG("[cheapib] %s", report().c_str());
+    if (++steps % 300 == 0) {
+        LOG("[cheapib] %s", report().c_str());
+        LOG("[cheapib] %s", cheapib::shadow_report().c_str());
+    }
 }
 // a replayed hold pass, after its per-frame function (before the painter's calls)
 inline void replay(Cpu* c) {
@@ -293,6 +298,7 @@ inline void replay(Cpu* c) {
     }
     g_patching = false;
     for (auto& f : finals) memcpy(ppc_ptr(f.first), f.second.data(), 4 * f.second.size());
+    cheapib::shadow_rerun(c);  // (the shadow prepass at this pass's camera, cheapib_shadow.cpp)
     cheapib::s2_ptcl_rerun(c);  // (stage 2: particles, cheapib_s2_particles.cpp; their queued uploads land with the drain)
     cheapib::qnote(3);
     drain(c);  // (the queued u2 uploads land before the verify's view closes and before the painter)

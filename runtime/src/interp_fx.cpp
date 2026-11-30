@@ -51,6 +51,7 @@
 #include "runtime.h"
 #ifdef WWHD_DECOMP_FAST
 #include "cheapib/cheapib_s2.h"  // (stage 2: material animations noted on the logic pass)
+#include "cheapib/cheapib.h"  // (stage 1: the shadow prepass's view, cheapib_shadow.cpp)
 #endif
 #if WWHD_DECOMP
 #include "t60/t60_particles.h"  // (true 60: the particle calc on every step)
@@ -3460,8 +3461,14 @@ extern "C" void f_02736C10_orig(Cpu*);
 extern "C" void hook_02736C10(Cpu* c) {
     const bool saved = g_in_shadow_pass;
     g_in_shadow_pass = true;
+#ifdef WWHD_DECOMP_FAST
+    const uint32_t layer = c->r[3], pass = ld32(c->r[4]);  // (hdFilterRenderInfo_c::mPass)
+#endif
     f_02736C10_orig(c);
     g_in_shadow_pass = saved;
+#ifdef WWHD_DECOMP_FAST
+    cheapib::shadow_note(layer, pass);  // (cheapib: the view the shadow prepass's uniforms now hold)
+#endif
     for (const auto& [a, v] : g_split_put_back) st32(a, v);
     g_split_put_back.clear();
 }
