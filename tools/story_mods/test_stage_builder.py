@@ -491,6 +491,39 @@ class PuzzleKit(unittest.TestCase):
             sb.check_recipe(r)  # a room the stage doesn't have
 
 
+class Moving(unittest.TestCase):
+    """the moving platforms and traps (mod_stages_moving.h): a moving platform's path number in byte 1 (d_a_hmlif) and its
+    loop flag, a blade trap's in byte 0 (d_a_obj_trap), the rest of each word kept"""
+
+    def test_path_bytes_and_loop(self):
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x8005FFFF, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[0, 0, 0, 0], [1000, 0, 0, 0], [1000, 500, 800, 0]], 'path_byte': 1, 'path_loop': True},
+                                   {'tag': 'ACTR', 'name': 'Trap', 'params': 0x000001FF, 'position': [-1200, 0, -300], 'angle': 0,
+                                    'path': [[-1200, 0, -300, 0], [1200, 0, -300, 0]], 'path_byte': 0},
+                                   {'tag': 'ACTR', 'name': 'Hbrf1', 'params': 0x00FF0103, 'position': [0, 0, 0], 'angle': 90}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        actr = sb.chunk(rc, 'ACTR')[2]
+        # path 0 in the platform's byte 1 (its speed, smooth bit and path switch kept), path 1 in the trap's byte 0 (its
+        # speed type kept), the elevator's word as given
+        self.assertEqual([struct.unpack_from('>I', actr, 0x20 * i + 8)[0] for i in range(3)], [0x800500FF, 0x00000101, 0x00FF0103])
+        rpat = sb.chunk(rc, 'RPAT')
+        self.assertEqual(rpat[1], 2)
+        # the platform's path closes (byte 5 of its entry), the trap's doesn't
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 0), (3, 0xFFFF, 0xFF, 1, 0xFFFF, 0))
+        self.assertEqual(struct.unpack_from('>HHBBHI', rpat[2], 12), (2, 0xFFFF, 0xFF, 0, 0xFFFF, 3 * 16))
+        for bad_field in ({'path_byte': 2}, {'path_loop': 'yes'}):
+            bad = recipe(1)
+            bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], **bad_field)]
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(bad)
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][2], path_loop=True)]  # a loop without a path
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
+
+
 class Enemies(unittest.TestCase):
     """the enemies' words come from the port's manifest (mod_stages_actors.h); a Wizzrobe's room path goes into its
     word's byte 3 (d_a_wz), a sealed door gets a wall the bars can't let a fast Link past"""

@@ -20,6 +20,7 @@
 
 #include "mod_json.h"
 #include "mod_stages_actors.h"
+#include "mod_stages_moving.h"
 #include "story_world_manifest.h"
 
 namespace mod_stages {
@@ -71,6 +72,7 @@ struct RoomActor {
     std::string then;   // story actions (JSON) when the chest is opened or the enemy defeated ("" none)
     unsigned defeat_switch = 0;  // an enemy with "then": the stage switch its defeat sets (given by parse)
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
+    MovingFields moving;         // a moving platform's or trap's fields (mod_stages_moving.h)
     bool operator==(const RoomActor&) const = default;
 };
 struct Room {
@@ -420,7 +422,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 const auto actor_keys = {"id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path"};
+                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"};
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -450,6 +452,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
+                if (moving_kind(a.actor)) {  // the moving platforms and traps (mod_stages_moving.h)
+                    if (std::string w; !parse_moving(a.actor, av, a.moving, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                    r.actors.push_back(a);
+                    continue;
+                }
+                for (const char* k : {"switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"})
+                    if (av.get(k).type != Value::Null)
+                        return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")", false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 NativeActor n;
                 std::string reason;
@@ -635,6 +645,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (auto& r : s.rooms)
                     for (auto& a : r.actors) {
                         for (SwitchRef* ref : switch_refs(a.puzzle)) plan.refs.push_back(ref);
+                        for (SwitchRef* ref : moving_switch_refs(a.moving)) plan.refs.push_back(ref);
                         if (a.actor == "and_switch") {
                             std::vector<SwitchRef*> row;
                             for (auto& in : a.puzzle.inputs) row.push_back(&in);
@@ -907,6 +918,32 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         for (const auto& a : room.actors) {
             NativeActor n;
             std::string why;
+            if (moving_kind(a.actor)) {  // the moving platforms and traps (mod_stages_moving.h)
+                MovingNative mn;
+                if (!moving_native(a.actor, a.moving, {a.position.x, a.position.y, a.position.z}, mn, why)) continue;  // parse checked it
+                Value e;
+                e["tag"] = "ACTR";
+                e["name"] = mn.name;
+                e["params"] = Value(double(mn.params));
+                e["position"] = vec(a.position);
+                e["angle"] = Value(mn.keep_angle ? a.angle : 0.0);
+                e["angle_x"] = Value(double(mn.angle_x));
+                e["angle_z"] = Value(double(mn.angle_z));
+                if (!mn.path.empty()) {  // its room path, absolute points
+                    Value& path = e["path"];
+                    path.type = Value::Array;
+                    for (const auto& pt : mn.path) {
+                        Value q;
+                        q.type = Value::Array;
+                        q.array = {Value(std::round(pt[0])), Value(std::round(pt[1])), Value(std::round(pt[2])), Value(pt[3])};
+                        path.array.push_back(q);
+                    }
+                    e["path_byte"] = Value(double(mn.path_byte));
+                    if (mn.path_loop) e["path_loop"] = Value(true);
+                }
+                actors.array.push_back(e);
+                continue;
+            }
             if (puzzle_kind(a.actor)) {  // the puzzle kit and the decoration (mod_stages_puzzle.h)
                 PuzzleNative pn;
                 if (!puzzle_native(a.actor, a.puzzle, pn, why)) continue;  // parse checked it
