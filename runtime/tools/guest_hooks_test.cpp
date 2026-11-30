@@ -361,6 +361,23 @@ uint32_t declare_png(const std::string&,std::span<const uint8_t>,std::string&){r
 bool allocate_session(){return true;}
 bool declared(){return false;}
 }
+namespace guest_actor_textures {
+bool declare(const std::string&,const std::string&,const std::string&,unsigned,uint32_t,std::string&){return false;}
+size_t checkpoint(){return 0;}
+void rollback(size_t) noexcept{}
+bool declared(){return false;}
+int32_t bind(Cpu*,const std::string&,uint32_t,const std::string&){return kUnknownTexture;}
+bool binding_valid(const story_actor_textures::Binding&){return false;}
+void refreshed(Cpu*,uint32_t){}
+void state_loaded(){}
+}
+namespace native_texture_refresh {
+uint32_t address(){return 0x027F50F8;}
+void configure(void(*)(Cpu*,uint32_t)){}
+bool add(Observer){return false;}
+bool install(const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){return false;}
+bool installed(){return false;}
+}
 namespace story_prop_textures {
 bool configure(VerifyContext){return false;}
 bool apply(Cpu*,const Context&,uint32_t,const std::vector<Replacement>&,bool){return false;}
