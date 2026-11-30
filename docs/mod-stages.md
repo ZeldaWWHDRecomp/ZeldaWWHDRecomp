@@ -307,6 +307,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
 | `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link. `stops_on`: it goes out while that switch is on and lights again when it goes off, each time with the game's short camera shot of the fire (`fire_off_cam`, see [Gates and camera shots](#gates-and-camera-shots)); without it, it burns for good. |
 | `shutter`, `big_gate`, `drop_ladder`, `rising_stairs`, `light_bridge` | Gates that open on a `switch`, with the game's camera shot: see [Gates and camera shots](#gates-and-camera-shots). |
+| `moving_platform`, `elevator`, `rotating_platform`, `floor_spikes`, `blade_trap`, `spike_wall`, `beamos` | See [Moving platforms and traps](#moving-platforms-and-traps). |
 | `lava_flame` | The game's lava flame (`Yfire00`): a pillar of fire that bursts from the lava every few seconds and burns Link. `timing`: `a` (default) or `b` (the other beat: two flames side by side take turns) or `steady` (on its own clock, every four seconds or so). Place it on the lava's surface. |
 
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
@@ -468,7 +469,7 @@ switches are kept in the save group's save, so a switch stays on across visits (
 
 | Producer (sets a switch) | Consumer (waits for one) |
 |---|---|
-| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, a gate's `switch`, a fire's `stops_on` |
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`), a gate's `switch`, a fire's `stops_on` |
 
 A chest waits in one of three ways:
 
@@ -574,6 +575,45 @@ Limits:
   front of it.
 - The Wind Temple's hinged and sliding grates (`Hami2`, `Hami3`, `Hami4`) are not offered: they are the Wind Temple's
   big set pieces, 15 m and more across.
+
+### Moving platforms and traps
+
+```json
+{"id": "ferry", "actor": "moving_platform", "position": {"x": 600, "y": 300, "z": -1400},
+ "path": [{"x": 2600, "y": 300, "z": -1400}], "speed": 2},
+{"id": "lift", "actor": "elevator", "switch": "lift-up", "position": {"x": 700, "y": 0, "z": 300}, "angle": 90}
+```
+
+The game's own moving pieces, chosen from Nintendo's dungeons because they move without a scene of their own (see
+`dungeon-design/MOVING-NINTENDO.md` in the design notes for what each dungeon uses). The platforms are the game's
+moving collision: Link stands on them and rides along, turns with a turning floor, and the camera follows him as in
+the game's rooms. A piece driven by a switch takes the puzzle kit's switch (`"switch"`: a name or a number, see
+[Switches and puzzles](#switches-and-puzzles)): a crystal switch, a floor switch, a torch, an area switch or an AND
+sets it.
+
+| `actor` | |
+|---|---|
+| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows to a stop at each point; `"smooth": true` glides through them, turning to face its way. |
+| `elevator` | The Wind Temple's lift (`Hbrf1`): the 3 m square top of a brick pillar, its top at `position` (the pillar goes on below the floor). `switch`: while it is on the lift rises 7.5 m (in about 2.5 s) and stays up; when it goes off it comes down. `"starts": "up"`: it waits 7.5 m above `position` and sinks while the switch is on. Also a block that rises out of a pit, or sinks to open a way. |
+| `rotating_platform` | The Wind Temple's turning grate (`Hami1`, about 12 m square). Each time `switch` changes (on, and off again) it makes a quarter turn. `axis`: `vertical` (default: a floor that turns about its middle; it lies flat with heading 0, `angle` is not used) or `horizontal` (it stands as a wall facing `angle`, and the first turn lays it flat like a drawbridge, the next tips it on). |
+| `floor_spikes` | One 1.5 m tile of the Wind Temple's floor spikes (`Htoge1`). While `switch` is off they stand, pulse up and down and hurt Link; while it is on they are down. A timed crystal switch (`seconds`) lowers them for that long. `"sound": false` silences a tile (the game gives one tile of a group the sound). |
+| `blade_trap` | The Wind Temple's Blade Trap (`Trap`). It waits at `position`; when Link is within 4 m in front of it on its line it rushes to `to` (or to the first wall or block in the way) and goes back; it hurts Link. `speed`: `normal` (default: 15 m/s, a second's rest), `fast` (24 m/s) or `fastest` (30 m/s, no rest). |
+| `spike_wall` | The Forsaken Fortress' spike barrier (`SMtoge`): a row of wooden spikes about 6 m wide and 1.5 m high, facing `angle` (the row runs across that direction). Hidden 3 m under the floor at `position` while `switch` is off; it rises (in about half a second) when the switch comes on and sinks when it goes off. Its collision moves with it. |
+| `beamos` | The Tower of the Gods' Beamos (`Hmos1`): it turns and fires its laser at Link inside `range_m` metres in front of it (5 to 30, default 7). |
+
+None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
+Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m tile.
+
+- A piece that moves takes room to move: leave the ground model open where a platform travels, an elevator rises or
+  a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
+  one it pushes through).
+- The pieces start where the switches say whenever the room loads: an elevator whose switch is on is up, a lowered
+  spike wall stays down (a save state taken on a raised elevator loads with Link up there). A moving platform starts
+  again at `position` each time the room loads; a rotating platform starts at its placed angle and, if its switch is on,
+  makes one quarter turn (it doesn't keep count of earlier turns).
+- `spike_wall`: if the switch numbered one above its own is on when the room loads, the game keeps the wall down for
+  good. Check warns when that switch is in use; give the wall's switch a number of its own in `switches`.
+- Check reports a piece whose `switch` nothing in the save group sets.
 
 ### Return warps
 

@@ -462,8 +462,10 @@ def build_dzr(kit_dzr, room, recipe_room):
 
 def actor_paths(actors):
     """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads; a Wizzrobe's
-    points) gets the room path of its own: its number goes into the parameter word's low 16 bits, or into the byte
-    `path_byte` names (3: a Wizzrobe's, d_a_wz). Returns the actors (copies where changed) and the paths in order"""
+    points; a moving platform's or blade trap's line) gets the room path of its own: its number goes into the parameter
+    word's low 16 bits, or into the byte `path_byte` names (3: a Wizzrobe's, d_a_wz; 1: a moving platform's, d_a_hmlif;
+    0: a blade trap's, d_a_obj_trap). `path_loop` closes the path (the moving platform goes round). Returns the actors
+    (copies where changed) and the paths in order, each (points, loop)"""
     out, paths = [], []
     for a in actors:
         if a.get('path'):
@@ -473,17 +475,19 @@ def actor_paths(actors):
                 a['params'] = (int(a['params']) & ~(0xFF << shift) & 0xFFFFFFFF) | (len(paths) << shift)
             else:
                 a['params'] = (int(a['params']) & 0xFFFF0000) | len(paths)
-            paths.append(a['path'])
+            paths.append((a['path'], bool(a.get('path_loop'))))
         out.append(a)
     return out, paths
 
 
 def path_chunks(paths):
-    """the room's path table: RPAT entries (point count, no next path, no switch, not a loop, the first point's offset
-    in RPPN's data) and RPPN points (three argument bytes 0xFF, the fourth, x, y, z), as the game's rooms have them"""
+    """the room's path table: RPAT entries (point count, no next path, no switch, its loop flag, the first point's offset
+    in RPPN's data) and RPPN points (three argument bytes 0xFF, the fourth, x, y, z), as the game's rooms have them.
+    `paths` holds point lists, or (points, loop) pairs"""
     rpat, rppn, n = b'', b'', 0
     for path in paths:
-        rpat += struct.pack('>HHBBHI', len(path), 0xFFFF, 0xFF, 0, 0xFFFF, n * 16)
+        path, loop = path if isinstance(path, tuple) else (path, False)
+        rpat += struct.pack('>HHBBHI', len(path), 0xFFFF, 0xFF, 1 if loop else 0, 0xFFFF, n * 16)
         for x, y, z, arg in path:
             rppn += struct.pack('>4B3f', 0xFF, 0xFF, 0xFF, max(0, min(255, int(arg))), x, y, z)
         n += len(path)
@@ -1564,7 +1568,8 @@ def check_recipe(r):
             require(path is None or (isinstance(path, list) and 2 <= len(path) <= 255 and
                                      all(isinstance(q, list) and len(q) == 4 and all(isinstance(v, (int, float)) for v in q) for q in path)),
                     'room %d: invalid actor path' % x['room'])
-            require(a.get('path_byte') in (None, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
+            require(a.get('path_byte') in (None, 0, 1, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
+            require(a.get('path_loop') in (None, True, False) and (not a.get('path_loop') or path), 'room %d: invalid actor path loop' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
         for s in spawns:

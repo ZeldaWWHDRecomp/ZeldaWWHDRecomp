@@ -29,6 +29,16 @@ what is on `devel` and not released yet (also in the
   optional `camera` (`position`, `target`, `seconds`) moves it, and `"cutscene": false` leaves it out for a ladder or
   the stairs. Check reports gates of one kind whose shots differ (they share the game's event); the editor's Stages
   tab places them. (`docs/mod-stages.md`, "Gates and camera shots".)
+- **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
+  (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
+  `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
+  Link rides it), `elevator` (the Wind Temple's lift: 7.5 m up or down while a switch is on), `rotating_platform`
+  (the Wind Temple's grate: a quarter turn each time its switch changes, as a floor or a wall that tips down),
+  `floor_spikes` (down while a switch is on: a timed crystal lowers them for a while), `blade_trap` (rushes along a
+  line when Link steps in front), `spike_wall` (the Forsaken Fortress' spikes: rise out of the floor on a switch) and
+  `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
+  nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
+  and traps".
 - **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
   entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
   one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light

@@ -364,6 +364,28 @@ void stages_area(const Value& m) {
         p["sets"] = std::string(U.sw_name);
         place("and_switch", p);
     }
+    // the moving platforms and traps (docs/mod-stages.md "Moving platforms and traps"): driven by the Switch above
+    ImGui::TextColored(kHead, "Moving platforms and traps");
+    auto driven = [&](const char* label, const char* what, const char* tip) {
+        if (ImGui::Button(label)) {
+            Value p;
+            if (std::strcmp(what, "moving_platform") && std::strcmp(what, "blade_trap") && std::strcmp(what, "beamos")) p["switch"] = std::string(U.sw_name);
+            place(what, p);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    };
+    driven("Moving platform here", "moving_platform", "The Tower of the Gods' platform: back and forth 5 m ahead of Link, 2 m/s (its path and speed: the manifest)");
+    ImGui::SameLine();
+    driven("Elevator here", "elevator", "The Wind Temple's lift: rises 7.5 m while the Switch is on");
+    ImGui::SameLine();
+    driven("Rotating floor here", "rotating_platform", "The Wind Temple's grate: a quarter turn each time the Switch changes");
+    driven("Floor spikes here", "floor_spikes", "One 1.5 m tile of the Wind Temple's spikes: up until the Switch is on");
+    ImGui::SameLine();
+    driven("Spike wall here", "spike_wall", "The Forsaken Fortress' spike wall: rises 3 m while the Switch is on");
+    ImGui::SameLine();
+    driven("Blade trap ahead", "blade_trap", "The Wind Temple's Blade Trap: rushes 12 m across Link's way when he comes in front");
+    ImGui::SameLine();
+    driven("Beamos ahead", "beamos", "The Tower of the Gods' Beamos: its laser fires at Link in sight (7 m)");
     // the gates with the game's camera shot (docs/mod-stages.md "Gates and camera shots"): they open on the Switch above
     ImGui::TextColored(kHead, "Gates (open on the Switch, with a camera shot)");
     auto gate = [&](const char* label, const char* what, const char* variant, const char* tip) {

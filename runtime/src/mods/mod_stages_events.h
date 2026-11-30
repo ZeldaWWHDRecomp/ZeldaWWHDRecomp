@@ -86,7 +86,8 @@ inline bool parse_gate(const std::string& actor, const mods::json::Value& av, Ga
     using mods::json::Value;
     g = GateFields{};
     auto has = [&](const char* k) { return av.get(k).type != Value::Null; };
-    static const char* const own[] = {"switch", "camera", "cutscene", "length_m", "tall"};
+    // ("switch" is also the moving platforms' field: the manifest refuses it on the other kinds)
+    static const char* const own[] = {"camera", "cutscene", "length_m", "tall"};
     if (!gate_kind(actor)) {
         for (const char* k : own)
             if (has(k)) return why = "\"" + std::string(k) + "\" is a field of a gate (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)", false;

@@ -419,6 +419,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                     if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
                 for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
                 if (gate_kind(a.actor) && a.gate.sw.given()) consumed[a.gate.sw.value].push_back({field, a.actor + " " + a.id}), note(a.gate.sw);
+                if (a.moving.sw.given()) consumed[a.moving.sw.value].push_back({field, a.actor + " " + a.id}), note(a.moving.sw);
             }
         for (size_t di = 0; di < o.doors.size(); ++di) {
             const Door& d = o.doors[di];
@@ -448,6 +449,17 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         if (ls.size() > 1)
             out.push_back({"warning", s.id, "switches",
                            name_of(v) + ": one switch under several names (a name pinned in \"switches\" and a bare number, say): check that is meant"});
+    // a spike wall stays down for good when the switch after its own is on as its room loads (d_a_mtoge.cpp CreateInit)
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& a = s.rooms[ri].actors[ai];
+            if (a.actor != "spike_wall" || !a.moving.sw.given()) continue;
+            const unsigned next = a.moving.sw.value + 1;
+            if (produced.count(next) || consumed.count(next))
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                               "spike_wall " + a.id + ": the game keeps it down for good when " + name_of(next) +
+                                   " (the number after its own) is on as the room loads: give its switch a number whose next one is unused (\"switches\")"});
+        }
     // waiting for enemies in a room without any
     auto enemies_in = [&](unsigned room) {
         if (room >= s.rooms.size()) return false;
