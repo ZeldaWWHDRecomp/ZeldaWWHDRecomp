@@ -595,7 +595,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             kit.type = Value::Object;
             for (const auto& room : s.rooms)
                 for (const auto& a : room.actors)
-                    if (mod_stages::puzzle_kind(a.actor) || (a.actor == "chest" && (a.puzzle.appears_on.given() || a.puzzle.locked_until.given() || a.puzzle.enemies)))
+                    if (mod_stages::puzzle_kind(a.actor) || mod_stages::gate_kind(a.actor) || (a.actor == "chest" && (a.puzzle.appears_on.given() || a.puzzle.locked_until.given() || a.puzzle.enemies)))
                         kit[a.actor == "chest" ? std::string("switch_chest") : a.actor] = kit.get(a.actor == "chest" ? "switch_chest" : a.actor).number + 1;
             for (const auto& d : s.doors)
                 if (d.lock == "enemies" || d.lock == "sealed" || d.lock == "shutter" || d.back.given())
