@@ -70,10 +70,10 @@ const std::vector<CommandInfo> kCommands = {
     {"list_locations", "Warp destinations: the islands, the game's stages and rooms, the installed packages' stages, and the open mod's actors and quest places.", {{"group", "string", "Islands, Rooms, Mod stages or Quest"}}},
     {"warp", "Warps Link with the game's own stage change. Not during a cutscene, dialogue or menu.",
      {{"stage", "string", "the stage name (sea, M_NewD2, ...), or a package's stage: stage:<mod>/<id>", true}, {"room", "integer", "0..63", true}, {"point", "integer", "a spawn point; without it: the room's first spawn point, or \"position\""},
-      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}}},
+      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}, {"play", "boolean", "hand Link the controls once he has arrived (Play), as a script's walk needs"}}},
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
-    {"read_state", "Link's stage, room and position, the fly camera, test mode and the open mod's state.", {}},
+    {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
     {"fly_camera", "The free camera: Link stays where he is and gets no input; fly with the mouse, WASD, Q/E, Shift (faster), or the controller's sticks and shoulder buttons.",
      {{"on", "boolean", "", true}, {"place_link", "boolean", "when turning it off: Link moves to the camera's position"}}},
     {"test_mode", "Test mode: in-game saves go to a separate test save, and the test commands are allowed.", {{"on", "boolean", "", true}}},
@@ -122,11 +122,13 @@ const std::vector<CommandInfo> kCommands = {
       {"to", "object", "an exit's or warp's place"}, {"to_room", "integer", "a door's other room, an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
       {"lock", "string", "none, small_key, boss, shutter, enemies or sealed (to_room: this room)"}, {"switch", "any", "a shutter's switch (a name or 0..63)"},
       {"back_switch", "any", "a door's back bars: the switch that opens them"}, {"item", "string", "a chest's: small_key, map, compass, boss_key, heart_container or a game item (docs/mod-stages.md)"},
-      {"appears_on_switch", "any", "a chest's"}, {"appears_when_enemies_dead", "boolean", "a chest's"}, {"locked_until_switch", "any", "a chest's"},
+      {"appears_on_switch", "any", "a chest's, a wizzrobe's or a star_gyre's"}, {"appears_when_enemies_dead", "boolean", "a chest's"}, {"locked_until_switch", "any", "a chest's"},
       {"sets", "any", "the switch a puzzle piece sets"}, {"inputs", "array", "an and_switch's switches"}, {"seconds", "number", "a timed crystal switch or torch"},
       {"hold", "any", ""}, {"weight", "string", "a floor switch: light or heavy"}, {"stays_down", "boolean", ""}, {"lit", "boolean", ""}, {"mode", "string", "an and_switch: once or while"},
       {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
-      {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut"}, {"variant", "string", ""}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
+      {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut, armos, peahat or wizzrobe"}, {"variant", "string", "an enemy's (rime, star_gyre and astromancer: for a guest mod)"},
+      {"wake_radius", "number", "an armos's, metres"}, {"wakes_on_switch", "any", "an armos sleeps until this switch"}, {"notice_m", "number", "a peahat's, metres across"},
+      {"notice_height_m", "number", "a peahat's, metres up or down"}, {"leash_m", "number", "a star_gyre's (its guest mod)"}, {"path_points", "array", "a wizzrobe's path: points {x, y, z} (the manifest's \"path\")"}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
       {"style", "string", "an entry's: walk (default), updraft (the wind lifts Link first) or hole (Link falls in; the spawn is a fall spawn)"}, {"height", "number", "an updraft's lift in units (200..5000, default 1500)"}, {"after", "string", "a warp's: the chest (its id) that must be open first"}, {"angle", "number", ""}, {"mod", "string", ""}},
      true},
     {"notebook_page", "Opens (or closes) the Story Notebook's page over the game, as the player opens it from the Delivery Bag: the quests, their steps and where; take a screenshot to see it.",
@@ -142,11 +144,11 @@ const std::vector<CommandInfo> kCommands = {
       {"max_texture", "integer", "halve textures larger than this (128..2048; default: full size)"}}},
     {"list_stage_templates", "The stages of the player's game files a mod stage can take as its template: their rooms (kit rooms), whether they have a sky (an open-air stage), the kinds of door they have models of (knob, boss, small_key, shutter), and whether their music can be borrowed (music_like). Filter with sky and door.",
      {{"sky", "boolean", "only stages with (true) or without (false) a sky"}, {"door", "string", "only stages with this kind of door: knob, boss, small_key, shutter"}}},
-    {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, and how to warp in.",
+    {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, its switches by name, the switches the game sets itself (game_switches: doors and enemies, by number) and how to warp in.",
      {{"mod", "string", ""}}},
     {"add_stage", "Adds a stage with one room whose ground is a .glb in the package (named materials and UVs, see the docs). The spawn is the model's middle on its lowest point unless \"spawn\" is given. Then rebuild_stage and warp in.",
      {{"id", "string", "the stage's id", true}, {"ground", "string", "the room's .glb in the package (assets/hall.glb)", true}, {"template", "string", "the game stage it takes its light, camera, doors and kit room from (default Cave01)"},
-      {"kind", "string", "cave or dungeon (default dungeon)"}, {"kit", "integer", "the template's room whose materials the ground uses (default 0)"},
+      {"kind", "string", "cave or dungeon (default dungeon)"}, {"kit", "integer|object", "the template's room whose materials the ground uses (default 0), or {stage, room} of any stage"},
       {"materials", "object", "the model's material names -> kit materials"}, {"material", "string", "the kit material for the rest"},
       {"spawn", "point", "where Link stands in the room"}, {"angle", "number", "the way he faces (degrees)"}, {"title", "string", "the dungeon map's title (gives the stage a map)"},
       {"music_like", "string", "a game stage whose music it plays"}, {"entrance", "object", "{stage, room, point}: where a save made in it continues without the package (default sea 34 point 1)"},
@@ -1795,6 +1797,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             to.position = last_place_.position;
             to.angle = last_place_.angle;
         }
+        to.play = p.get("play").type == Value::Bool && p.get("play").boolean;
         if (!warp_to(to, why)) return r;  // warp_back twice: back and forth between the two places
         r["requested"] = true;
         r["to"] = location_value(to);
@@ -1809,6 +1812,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         r["last_place"] = place_value(last_place_);
         if (host_) {
             r["link"] = place_value(host_->link());
+            if (unsigned life = 0, max = 0; host_->link_life(life, max)) r["link"]["life"] = double(life), r["link"]["max_life"] = double(max);  // quarter hearts
             r["fly"] = host_->fly_state();
             r["test_mode"] = host_->test_mode();
             const auto loaded=host_->load_state_result();

@@ -491,6 +491,76 @@ class PuzzleKit(unittest.TestCase):
             sb.check_recipe(r)  # a room the stage doesn't have
 
 
+class Enemies(unittest.TestCase):
+    """the enemies' words come from the port's manifest (mod_stages_actors.h); a Wizzrobe's room path goes into its
+    word's byte 3 (d_a_wz), a sealed door gets a wall the bars can't let a fast Link past"""
+
+    def test_wizzrobe_path_byte(self):
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'wiz_r', 'params': 0xFF2AFF00, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[-500, 0, 0, 0], [500, 100, 300, 0]], 'path_byte': 3},
+                                   {'tag': 'ACTR', 'name': 'amos2', 'params': 0xFF00FF00, 'position': [100, 0, 0], 'angle': 90},
+                                   {'tag': 'ACTR', 'name': 'wiz_r', 'params': 0xFFFFFF00, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[-500, 0, 0, 0], [500, 100, 300, 0]], 'path_byte': 3}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        actr = sb.chunk(rc, 'ACTR')[2]
+        # paths 0 and 1 in byte 3, the rest of each word kept (its appearing switch 0x2A); the Armos' word as given
+        self.assertEqual([struct.unpack_from('>I', actr, 0x20 * i + 8)[0] for i in range(3)], [0x002AFF00, 0xFF00FF00, 0x01FFFF00])
+        self.assertEqual(sb.chunk(rc, 'RPAT')[1], 2)
+        self.assertEqual(struct.unpack_from('>4B3f', sb.chunk(rc, 'RPPN')[2], 16), (0xFF, 0xFF, 0xFF, 0, 500.0, 100.0, 300.0))
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], path_byte=2)]
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
+
+    def test_sealed_door_wall(self):
+        sealed = {'position': [100, 0, -200], 'angle': 90, 'rooms': [0, 0], 'name': 'door10', 'params': 0x0FFFF0BF}
+        shutter = {'position': [0, 0, 0], 'angle': 0, 'rooms': [0, 1], 'name': 'door10', 'params': 0x0FFFF005}
+        self.assertTrue(sb.sealed(sealed))
+        self.assertFalse(sb.sealed(shutter))
+        self.assertFalse(sb.sealed(dict(sealed, params=0x00CFF0BF)))  # back bars on a switch: it can open
+        vertices, triangles = [(0.0, 0.0, 0.0)], []
+        self.assertEqual(sb.door_walls(vertices, triangles, [sealed, shutter], 0), 1)
+        self.assertEqual(sb.door_walls(vertices, triangles, [sealed], 1), 0)  # not this room's door
+        self.assertEqual((len(vertices), len(triangles)), (5, 4))
+        # in the door's plane (facing +x at 90 degrees: the wall runs along z), 3.2 m wide and both faces of col_wall
+        xs = {round(v[0]) for v in vertices[1:]}
+        zs = sorted({round(v[2]) for v in vertices[1:]})
+        self.assertEqual((xs, zs), ({100}, [-360, -40]))
+        self.assertEqual({t[3] for t in triangles}, {sb.SURFACES.index('col_wall')})
+        normals = []
+        for a, b, c, _, e in triangles:
+            pa, pb, pc = vertices[a], vertices[b], vertices[c]
+            u = [pb[k] - pa[k] for k in range(3)]
+            v = [pc[k] - pa[k] for k in range(3)]
+            normals.append(round(u[1] * v[2] - u[2] * v[1]))
+            self.assertEqual(e, sb.NO_EXIT)
+        self.assertEqual(sorted(n > 0 for n in normals), [False, False, True, True])
+
+    def test_door_jambs(self):
+        # the game's door collision has no sides: every door of the room gets two, at the doorway's edges, both faces
+        door = {'position': [0, 0, 1000], 'angle': 0, 'rooms': [0, 1], 'name': 'door10', 'params': 0x0FFFF005}
+        vertices, triangles = [], []
+        self.assertEqual(sb.door_jambs(vertices, triangles, [door], 1), 1)
+        self.assertEqual(sb.door_jambs(vertices, triangles, [door], 2), 0)
+        self.assertEqual((len(vertices), len(triangles)), (8, 8))
+        self.assertEqual(sorted({round(v[0]) for v in vertices}), [-150, 150])         # facing +z: the sides at x = +-1.5 m
+        self.assertEqual(sorted({round(v[2]) for v in vertices}), [940, 1060])         # deeper than the slab (z +-50)
+        self.assertEqual(sorted({round(v[1]) for v in vertices}), [-20, 300])
+        # turned 90 degrees (facing +x): the sides at z = +-1.5 m round the door
+        vertices, triangles = [], []
+        sb.door_jambs(vertices, triangles, [dict(door, angle=90, position=[500, 0, 0])], 0)
+        self.assertEqual(sorted({round(v[2]) for v in vertices}), [-150, 150])
+        self.assertEqual(sorted({round(v[0]) for v in vertices}), [440, 560])
+        # the passage between them stays free: nothing between the jambs
+        self.assertTrue(all(abs(round(v[2])) == 150 for v in vertices))
+        # the boss door is 5 m wide and 5 m high: its jambs stand at its own edges
+        vertices, triangles = [], []
+        sb.door_jambs(vertices, triangles, [dict(door, name='door20', params=0x0FFFF17E)], 0)
+        self.assertEqual((sorted({round(v[0]) for v in vertices}), max(v[1] for v in vertices)), ([-250, 250], 500))
+
+
 class Mips(unittest.TestCase):
     def test_mip_chain_layout(self):
         # the mip blocks the texture swap writes, against GX2CalcSurfaceSizeAndAlignment (LatteAddrLib) for linear

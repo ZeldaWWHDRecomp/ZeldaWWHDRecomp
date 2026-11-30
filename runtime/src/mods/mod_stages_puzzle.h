@@ -7,6 +7,7 @@
 // runtime/tools/mod_stages_test.cpp.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -50,6 +51,11 @@ struct PuzzleFields {
     std::string timing = "a";      // a lava flame: a, b (the other beat) or steady
     double radius = 200, height = 200;  // an area switch's cylinder
     bool once = true;              // an area switch stays on (false: only while Link is inside)
+    // the enemies' fields (mod_stages_actors.h): an Armos's wake radius and the switch it sleeps until, a Peahat's
+    // notice ranges and a Star Gyre's leash (metres; 0: the game's default), a Wizzrobe's room path (its star points)
+    double wake_radius = 0, notice = 0, notice_height = 0, leash = 0;
+    SwitchRef wakes_on;
+    std::vector<std::array<double, 3>> path;
     bool operator==(const PuzzleFields&) const = default;
 };
 
@@ -153,18 +159,47 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"fire", {}},
         {"lava_flame", {"timing"}},
         {"chest", {"appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}},
+        // the enemies with fields of their own (mod_stages_actors.h)
+        {"armos", {"wake_radius", "wakes_on_switch"}},
+        {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
+        {"wizzrobe", {"appears_on_switch", "path"}},
     };
     static const std::set<std::string> all = {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
-                                              "appears_when_enemies_dead", "locked_until_switch"};
+                                              "appears_when_enemies_dead", "locked_until_switch",
+                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
             return why = "\"" + k + "\" is not a field of a " + actor, false;
     if (it == fields.end()) return true;
     if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("appears_on_switch", p.appears_on) ||
-        !sw("locked_until_switch", p.locked_until))
+        !sw("locked_until_switch", p.locked_until) || !sw("wakes_on_switch", p.wakes_on))
         return false;
+    // the enemies' ranges (metres: the game's parameter bytes count 100 units, 1 m, each)
+    if (!number("wake_radius", 1, 25, p.wake_radius) || !number("notice_m", 1, 25, p.notice) || !number("notice_height_m", 1, 25, p.notice_height) ||
+        !number("leash_m", 1, 25, p.leash))
+        return false;
+    if (actor == "peahat" && av.get("variant").string() != "star_gyre")
+        for (const char* k : {"leash_m", "appears_on_switch"})
+            if (has(k)) return why = "\"" + std::string(k) + "\" is a star_gyre's (the guest mod that makes the Star Gyre reads it): a plain peahat has no leash or switch", false;
+    if (has("path")) {
+        const Value& pv = av.get("path");
+        if (pv.type != Value::Array || pv.array.size() < 2 || pv.array.size() > 16) return why = "\"path\" is a list of 2 to 16 points {x, y, z} in the room", false;
+        for (const auto& q : pv.array) {
+            std::array<double, 3> pt{};
+            int k = 0;
+            bool good = q.type == Value::Object && q.object.size() == 3;
+            for (const char* axis : {"x", "y", "z"}) {
+                const Value& c = q.get(axis);
+                good = good && c.type == Value::Number && std::isfinite(c.number) && std::fabs(c.number) <= 100000;
+                if (good) pt[size_t(k)] = c.number;
+                ++k;
+            }
+            if (!good) return why = "\"path\" is a list of 2 to 16 points {x, y, z} in the room", false;
+            p.path.push_back(pt);
+        }
+    }
     if (!boolean("stays_down", p.stays_down) || !boolean("lit", p.lit) || !boolean("once", p.once) ||
         !boolean("appears_when_enemies_dead", p.enemies))
         return false;
@@ -201,7 +236,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
 
 // Every switch reference of an actor, producers first (sets), for allocation and Check.
 inline std::vector<SwitchRef*> switch_refs(PuzzleFields& p) {
-    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until};
+    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until, &p.wakes_on};
     for (auto& r : p.inputs) out.push_back(&r);
     return out;
 }

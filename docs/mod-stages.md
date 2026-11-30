@@ -87,7 +87,7 @@ A package with stages needs no other package: stages are not story content.
 | `entrance` | A place of the game: `stage`, `room` and spawn `point`. A save made in the stage continues here when the package is not installed (see [Saves](#saves)). Usually the spot in front of the way in. |
 | `rooms` | 1 to 16 rooms, numbered 0, 1, 2, ... in order. |
 | `doors` | Optional, up to 16: the game's doors between two rooms (see [Doors](#doors)). |
-| `joins` | Optional: pairs of rooms joined by an open passage without a door, `[[2, 3]]`. Both rooms are kept loaded and drawn while Link is in either (a room behind a door is loaded but not drawn until the door opens). |
+| `joins` | Optional, up to 32: pairs of rooms joined by an open passage without a door, `[[2, 3]]`. Both rooms are kept loaded and drawn while Link is in either (a room behind a door is loaded but not drawn until the door opens), so count their triangles together. |
 | `entries` | Optional, up to 4: boxes in rooms of the game that take Link into the stage. |
 | `warps` | Optional, up to 4: return warps (see [Return warps](#return-warps)). |
 | `shaders` | Optional: a shader template (`.wwht`) in the package, so the stage's shaders are prepared before play (see [Shaders](#shaders)). |
@@ -127,6 +127,13 @@ the camera and the doors.
 
 A stage in the open reached from the sea (a hall under an island, a mountain top) can take `"light": {"stage":
 "sea", "room": 44}`, so it has the same light as the sea round Outset that Link came from.
+
+Each light comes with its stage's fog, which the game sets for that stage's rooms: an indoor light (a house, a
+cave) fogs from a few metres, so a big room (30 m and more) fades into the fog colour at its far side. There is no
+field for the fog's distances yet: try a few `light` stages in the room and keep the one whose fog the room
+fits (the Rime Observatory's 36 m hub kept Windfall's house `Orichh` room 0). A stage without a light of its own
+can't lend one: the build says "the light stage has no light of its own" (the Rime Observatory's tests met
+`kenroom`, `Hyroom`, `Ekaze` and `Edaichi`).
 
 ### Rooms
 
@@ -211,10 +218,13 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `actor` | |
 |---|---|
 | `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest), or one of [the game's items](#chest-items). Link opens it from its front (the side `angle` faces). Each chest opens once per save. With `appears_on_switch`, `appears_when_enemies_dead` or `locked_until_switch` it waits (see [Switches and puzzles](#switches-and-puzzles)). |
-| `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`. |
+| `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`; `rime` is a green ChuChu for a guest mod (see [Enemy variants for guest mods](#enemy-variants-for-guest-mods)). |
 | `bokoblin` | `variant` `stick` (default), `shield` or `machete`. |
 | `keese` | `variant` `normal` (default) or `fire`. |
 | `darknut` | `variant` `darknut` (default), `shield`, `helmet` or `mighty`. |
+| `armos` | The stone Armos (`amos2`): it wakes when Link comes within `wake_radius` metres (1 to 25, default 6) and in its line of sight, hops after him, and is beaten from behind. `wakes_on_switch`: it sleeps until that switch is on (see [Enemies](#enemies)). |
+| `peahat` | The Peahat (`p_hat`): it hovers where it is placed and dives at Link. `notice_m` (1 to 25, default 10) and `notice_height_m` (1 to 25, default 5): how near across and up or down Link must come. `variant` `star_gyre` is a Peahat for a guest mod. |
+| `wizzrobe` | The red Wizzrobe (`wiz_r`): it appears and vanishes round where it is placed and casts fire at Link. `path`: 2 to 16 points `{x, y, z}` it blinks between instead; `appears_on_switch`: it is not there until that switch is on. `variant` `astromancer` is a red Wizzrobe for a guest mod. |
 | `pot`, `big_pot` | A pot Link can lift and throw. |
 | `tree` | The game's own trees, with their own collision, sway and cutting: `variant` `small` (default; one small tree), `small_3` or `small_5` (a group), `bushy`, `large` (the big leafy tree; `"scale"` 0.5 to 1.5 sizes it) or `palm`. |
 | `lava` | The game's lava: its glowing, moving surface, drawn at the actor's height over an area `size` (`{"x": ..., "z": ...}`, game units, 100 to 25500 each, centred on its position, along the x and z axes: the game ignores `angle`). It is only the picture: give the room's model a `col_lava` surface at the same height (see [Lava](#lava)). |
@@ -231,6 +241,54 @@ A room's `actors` are the game's own actors, created by the game when the room l
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
+
+### Enemies
+
+The enemies are the game's own actors, made by the game from the room's table as in its own rooms: they fight,
+drop their items and count for an `enemies` door or chest as the game's do. Their parameter words are the
+game's (decoded from the decomp: `d_a_cc`, `d_a_bk`, `d_a_ki`, `d_a_tn`, `d_a_am2`, `d_a_ph`, `d_a_wz`); a
+manifest names only the kind, the variant and these fields:
+
+| Kind | Field | The game's parameter |
+|---|---|---|
+| `armos` | `wake_radius` (m) | byte 1: the radius it wakes in, in 100 units (default 6 m) |
+| `armos` | `wakes_on_switch` | byte 2 = 1 (starts asleep), byte 3 the switch: it wakes when the switch comes on (a floor switch, a crystal) |
+| `peahat` | `notice_m`, `notice_height_m` | bytes 1 and 2: how near Link must come before it dives (defaults 10 m and 5 m); it flies home once Link is `notice_m` + 8 m from its place |
+| `wizzrobe` | `appears_on_switch` | byte 2: it is not there until the switch is on |
+| `wizzrobe` | `path` | byte 3: a room path the port writes from the points; it blinks to them at random |
+
+An Armos standing on a light floor switch presses it, as Link does (the game's Armos counts as something riding the
+switch): a sleeping Armos placed on one (`wakes_on_switch`) holds it down from the start. An awake Armos chasing
+Link hops, and in the test it never stood on a switch long enough to press it; a heavy floor switch takes only Link
+with the Iron Boots. Not offered
+in mod stages: the Seahat (it attacks only while Link sails) and the Wizzrobe summoners (their summons are the
+port's world-mod pools).
+
+### Enemy variants for guest mods
+
+A guest mod (a code mod of the [SDK](mod-sdk-v2.md)) can make a new enemy out of a game enemy: hook its
+execute, change what it does, swap its textures. The variants `chuchu` `rime`, `wizzrobe` `astromancer` and
+`peahat` `star_gyre` are placed for such a mod: the game sees a green ChuChu, a red Wizzrobe and a Peahat (a
+Star Gyre's word carries the marker 0x47 in byte 3, which the game never reads), and without the mod they stay
+those. Where the word has no free byte (the ChuChu, the Wizzrobe), the mod asks the port which actor of the
+manifest it is looking at:
+
+```c
+#include "wwhd_guest.h"
+static wwhd_stage_actor_tag_v1 tag;
+WWHD_HOOK(0x0210DD3C, on_chuchu, (u32 actor)) {           /* daCC_Execute */
+    if (wwhd_stage_actor_tag(actor, &tag) == 1 && tag.kind[0] == 'c' && !__builtin_strcmp(tag.variant, "rime")) {
+        /* a Rime ChuChu of a mod stage */
+    }
+}
+```
+
+`wwhd_stage_actor_tag` returns 1 with the actor's package (`mod`), `stage`, `room`, manifest `id`, `kind`,
+`variant` (the kind's default when the manifest names none), its `appears_on_switch` and `wakes_on_switch`
+(0xFF none) and a Star Gyre's `leash_m` (a field the game doesn't read: the mod's); 0 for an actor no mod stage's
+manifest places (the game's own, a spawned one) or outside a mod stage; -1 on an older port. The port finds the
+actor by the room it was made in and its home, the place the room's table gave it, so a moving enemy keeps its
+tag. Call it from the game thread (a hook); it reads the manifest of the stage Link is in.
 
 ### Chest items
 
@@ -295,7 +353,18 @@ AND's inputs as consecutive switches: two ANDs can share an input only at the sa
 
 The doors and chests that set a switch of their own (a small-key door, an enemies door, a chest that appears when
 the enemies are defeated, a darknut with `then`) take theirs from 64 to 127, so they never meet the package's.
-The editor's `set_stage_switch` turns a switch on or off while you test (test mode).
+The editor's `set_stage_switch` turns a switch on or off while you test (test mode), by name or by number.
+
+#### Switch numbers the game sets
+
+The port numbers the game-set switches per save group from 127 down, in this order: the small-key and boss
+doors (in the order of `doors`), the enemies with `then`, the `enemies` doors, then the chests with
+`appears_when_enemies_dead` (in the order of the rooms and their actors). A sealed door's bars read switch 191,
+which never comes on. Slice B of the Rime Observatory, say: its small-key door D4 has 127, the enemies doors D1
+and D3 (2 Red ChuChus, the Slide Gallery's ChuChus) 126 and 125. `list_stages` lists them under
+`game_switches` (`{"switch": 126, "field": "doors/0", "what": "enemies door (rooms 0-1): room 0 cleared, its
+bars open"}`); `set_stage_switch` with that number opens an enemies door by hand while you test. Keep the order
+of a released package's doors and enemies: a save keeps these switches by number.
 
 ### Return warps
 
@@ -479,6 +548,39 @@ Map them with `materials`, for example `"materials": {"col_lava": "E3mYOGAN_v"}`
 its own lava; place `lava` and `heat_shimmer` actors in it as you would in a room of your own (its own are not
 taken over).
 
+### Water
+
+`col_water` faces are swimmable water, as in the game: Link swims on the surface. Give the pool a floor of its own
+under it (the Rime Observatory's is 2.6 m deep), and banks Link can climb out at: he climbs about 0.4 m from the
+water, so a sheer bank 1.4 m over it keeps him in. The game draws its pools with the kit's sea materials, not with
+a water actor; MiniHyo room 0 (Ice Ring Isle's cave) has the recipe the Rime Observatory uses:
+
+| Layer | Kit material (MiniHyo room 0) | Vertex colour |
+|---|---|---|
+| the surface's shade (the sea colour, its wavy edge) | `SC_00_v_2_` | **black** (0, 0, 0): the shader adds the sea colour itself; grey vertex colour draws the water as flat dark ink |
+| foam along each bank (a band about 1.2 m wide, its texture repeated about every 3.8 m) | `SC_00_v` | black |
+| the pool's floor and walls under the surface | `lambert103_v` | a strong blue, darker with depth |
+
+Draw the foam over the shade, and put the `col_water` collision face at the surface's height in a `_col` mesh. Map the GLB's materials with `materials` (`{"water_shade": "SC_00_v_2_",
+"water_edge": "SC_00_v", "water_deep": "lambert103_v"}`). Other kits' sea materials have names of their own:
+`list_kit_materials` shows them (`SC_` names).
+
+### Collision is one-sided
+
+The game's collision stops Link only on a face's front (the side its normal points to). A wall Link can reach from
+both sides needs two faces, back to back (**Solidify** in Blender, or a `_col` copy with flipped normals): with
+one, he walks through it from behind, and a low one (a 1 m parapet of one outward face and a top) he walks into
+from the back and climbs over. A rail Link must not cross needs about **1.8 m of collision** even where it is drawn
+lower (he climbs 1.7 m). Check (`check_stage`) warns about wall faces that are open behind (no solid there) with
+floor behind them that the face stands at least 50 cm over, with up to three places in the room.
+
+**Doors and speed.** The game's door collision is a slab in the doorway with a front and a back but no sides, so
+Link sliding along the wall into a closed door's end (on ice, or running along the wall) got in at its side and out
+through its back, past the bars (the Rime Observatory's slice A playtest saw it three times). The port gives every
+door the two missing sides at the doorway's edges (both faces; 3 m apart for a knob door, 5 m for the boss door), so
+an open door's passage stays free, and a sealed door also an invisible wall in its plane. Make the hole in the
+room's collision the door's width (3 m; 5 m for the boss door) or a little narrower.
+
 ### Kit materials
 
 The materials are the kit room's own: their names are those of the kit room's model. The editor's
@@ -656,6 +758,9 @@ prepared yet.
 - A torch is lit by the game's fire (a burning stick, a fire arrow): a stage whose torch puzzle needs a stick has
   to give Link one the game's way (a Bokoblin's), or use a lit torch next to the unlit ones.
 - The stage's rooms are lit by the template (or by the stage `light` names); a sky only comes with a template that has one.
+  The light's fog distances are its stage's (see [Light](#light)).
+- A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
+  most 16 actors, and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - Ballad of Gales and the blue warp don't lead to or from a mod stage.
 

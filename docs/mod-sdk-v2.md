@@ -685,6 +685,16 @@ unknown key/type, so the guest keeps working with no new import or translator
 requirement. Querying a null buffer with zero capacity reports 808 on hosts that
 support the query. The guest module ABI remains unchanged.
 
+### Which actor of a mod stage an enemy is
+
+A mod that turns a game enemy into a new one (a ChuChu into a Rime ChuChu) finds the ones a mod stage placed for
+it with `wwhd_stage_actor_tag(actor, &tag)`: pass the actor's address from a hook (its execute, say). It returns
+1 and fills `wwhd_stage_actor_tag_v1` (224 bytes: the package, stage, room, manifest id, kind and variant as
+NUL-terminated names, the actor's `appears_on_switch` and `wakes_on_switch`, a Star Gyre's `leash_m`), 0 for an
+actor no mod stage's manifest places, and -1 on an older host. It uses the same query transport (key
+`mod-stage.actor-tag.v1`, structured type 8; a request carries its size and version 1). See
+[Enemy variants for guest mods](mod-stages.md#enemy-variants-for-guest-mods).
+
 ### The game's layout art
 
 A mod can draw with the game's own 2D art without shipping it. The port reads that art from the

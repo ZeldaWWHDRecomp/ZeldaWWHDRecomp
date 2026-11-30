@@ -29,6 +29,8 @@ struct NativeActor {
     // a room path the actor reads (the builder writes it into the room's path table and gives the actor its number in
     // the parameter word's low 16 bits): points x, y, z and their fourth argument byte
     std::vector<std::array<double, 4>> path;
+    // the parameter byte the path's number goes into (-1: the word's low 16 bits, as the lava's; 3: a Wizzrobe's)
+    int path_byte = -1;
 };
 
 // The game's trees: the variants of the stage actor "tree" (their models, collision, sway and cutting are the
@@ -112,16 +114,62 @@ inline const ChestItem* chest_item(const std::string& item) {
     return nullptr;
 }
 
+// The enemies a stage's room holds (the game's own actors, created from the room's table as the game's rooms create
+// theirs). chuchu, bokoblin, keese and darknut take SDK v3's audited variants (story_enemy_variants.h); armos, peahat
+// and wizzrobe are decoded here from the decomp (wwhd_src d/actor); and three variants are the mod stages' own, for a
+// guest mod that changes the enemy (docs/mod-stages.md "Enemy variants for guest mods"): the game sees the base
+// variant's actor and word, and the port tells the guest mod which variant a placed actor is (actor_tag).
+inline bool stage_enemy(const std::string& a) {
+    return a == "chuchu" || a == "bokoblin" || a == "keese" || a == "darknut" || a == "armos" || a == "peahat" || a == "wizzrobe";
+}
+struct StageVariant {
+    const char* kind;
+    const char* name;
+    const char* base;  // the game variant it is placed as ("" the kind has no variants of its own here)
+    const char* label;
+    const char* help;
+};
+inline constexpr StageVariant kStageVariants[] = {
+    {"armos", "armos", "", "Armos", "The stone Armos: it wakes when Link comes near (and in its line of sight), hops after him and is beaten from behind."},
+    {"peahat", "peahat", "", "Peahat", "The flying Peahat: it hovers where it is placed and dives at Link when he comes near."},
+    {"peahat", "star_gyre", "peahat",
+     "Star Gyre (guest mod)", "A Peahat marked for the guest mod that makes it a Star Gyre (its word's byte 3 is 0x47, which the game never reads). Without that mod it is an ordinary Peahat."},
+    {"wizzrobe", "red", "", "Wizzrobe", "The red Wizzrobe: it appears and vanishes around where it was placed (or at the points of its path) and casts fire at Link."},
+    {"wizzrobe", "astromancer", "red", "Astromancer (guest mod)", "A red Wizzrobe the guest mod that makes the Astromancer finds by its tag. Without that mod it is an ordinary red Wizzrobe."},
+    {"chuchu", "rime", "green", "Rime ChuChu (guest mod)", "A green ChuChu the guest mod that makes the Rime ChuChu finds by its tag. Without that mod it is an ordinary green ChuChu."},
+};
+// the variant of a kind of this table ("" the kind's first), or nullptr
+inline const StageVariant* stage_variant(const std::string& kind, const std::string& name) {
+    for (const auto& v : kStageVariants)
+        if (kind == v.kind && (name.empty() || name == v.name)) return &v;
+    return nullptr;
+}
+// The marker a Star Gyre's Peahat carries in its word's byte 3 (d_a_ph reads bytes 0..2 only; checked in daPH_Create
+// and everywhere else the file reads its parameters).
+inline constexpr uint32_t kStarGyreMarker = 0x47;
+// a variant's name as the guest mods' tag gives it: the manifest's, or the kind's default ("green" for a chuchu)
+inline std::string variant_tag(const std::string& actor, const std::string& variant) {
+    if (!variant.empty()) return variant;
+    if (const story_enemy_variants::Variant* v = story_enemy_variants::find(actor, "")) return v->name;
+    if (const StageVariant* v = stage_variant(actor, "")) return v->name;
+    return {};
+}
+// a metre range of an enemy's field as its parameter byte (100 units a step; 0xFF: the game's default)
+inline uint32_t metres_byte(double m) { return m > 0 ? uint32_t(std::clamp(std::lround(m), 1L, 25L)) : 0xFFu; }
+
 // the kinds, for messages
 inline constexpr const char* kKinds =
-    "chuchu, bokoblin, keese, darknut, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, and_switch, "
-    "area_switch, fire or lava_flame";
+    "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
+    "and_switch, area_switch, fire or lava_flame";
 
-// `actor`/`variant` -> the native entry; a chest's `flag` is its chest bit (0..31). False with a reason.
+// `actor`/`variant` -> the native entry; a chest's `flag` is its chest bit (0..31); `fields` an enemy's own fields
+// (wake radius, notice ranges, switches with their numbers given). False with a reason.
 inline bool native_actor(const std::string& actor, const std::string& variant, const std::string& item, unsigned flag, NativeActor& out,
-                         std::string& why, double size_x = 0, double size_z = 0) {
+                         std::string& why, double size_x = 0, double size_z = 0, const PuzzleFields* fields = nullptr) {
     out = NativeActor{};
     out.tag = "ACTR";
+    static const PuzzleFields none;
+    const PuzzleFields& f = fields ? *fields : none;
     if (actor == "lava" || actor == "heat_shimmer") {
         if (!variant.empty()) return why = actor + " has no variants", false;
         if (actor == "heat_shimmer") return out.name = "YkgrON", out.params = kHeatShimmerParams, true;
@@ -152,10 +200,59 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
     if (!variant.empty() && (actor == "pot" || actor == "big_pot")) return why = actor + " has no variants", false;
     if (actor == "pot") return out.name = "kotubo", out.params = 0x707FFF3Fu, true;
     if (actor == "big_pot") return out.name = "ootubo1", out.params = 0x717FFF3Fu, true;
-    if (actor != "chuchu" && actor != "bokoblin" && actor != "keese" && actor != "darknut")
-        return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + ")", false;
-    const story_enemy_variants::Variant* v = story_enemy_variants::find(actor, variant);
-    if (!v) return why = actor + ": unknown variant \"" + variant + "\" (" + story_enemy_variants::names(actor) + ")", false;
+    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + ")", false;
+    auto variants_of = [&](const std::string& kind) {
+        std::string list;
+        for (const auto& v : kStageVariants)
+            if (kind == v.kind) list += (list.empty() ? "" : ", ") + std::string(v.name);
+        return list;
+    };
+    if (actor == "armos") {
+        // amos2 (daAM2_Create): type p & 0xFF (0xFF -> 0), the radius it wakes in (p >> 8) & 0xFF in 100 units (0xFF or 0:
+        // 600), starts inactive (p >> 16) & 0xFF, its switch (p >> 24) & 0xFF: inactive (1) it sleeps until the switch is
+        // on; active (0) with the switch on it isn't created. SDK v3's adapter row Armos proves the word 0xFF00FF00.
+        if (!variant.empty() && variant != "armos") return why = "armos has no variants", false;
+        const uint32_t radius = metres_byte(f.wake_radius);
+        const bool sleeps = f.wakes_on.given();
+        out.name = "amos2";
+        out.params = (sleeps ? f.wakes_on.value & 0xFFu : 0xFFu) << 24 | (sleeps ? 1u : 0u) << 16 | radius << 8 | 0x00u;
+        return true;
+    }
+    if (actor == "peahat") {
+        // p_hat (daPH_Create): type p & 0xFF (0 the Peahat; 1 the Seahat, which attacks only while Link sails: not offered),
+        // its notice ranges (p >> 8) & 0xFF across and (p >> 16) & 0xFF up or down, in 100 units (0xFF: 10 m and 5 m); it
+        // flies back home once Link is the first range + 8 m from it. Byte 3 is never read: a Star Gyre's marker.
+        const StageVariant* v = stage_variant(actor, variant);
+        if (!v) return why = "peahat: unknown variant \"" + variant + "\" (" + variants_of(actor) + ")", false;
+        const uint32_t marker = std::string(v->name) == "star_gyre" ? kStarGyreMarker : 0xFFu;
+        out.name = "p_hat";
+        out.params = marker << 24 | metres_byte(f.notice_height) << 16 | metres_byte(f.notice) << 8 | 0x00u;
+        return true;
+    }
+    if (actor == "wizzrobe") {
+        // wiz_r (d_a_wz create): type p & 0xFF (0 the red one; the summoners need the port's summon pools: not in mod
+        // stages), the switch its defeat sets (p >> 8) & 0xFF (none), the switch it appears on (p >> 16) & 0xFF (0xFF at
+        // once), its room path (p >> 24) & 0xFF (0xFF none): it blinks to the path's points at random
+        const StageVariant* v = stage_variant(actor, variant);
+        if (!v) return why = "wizzrobe: unknown variant \"" + variant + "\" (" + variants_of(actor) + ")", false;
+        const uint32_t appears = f.appears_on.given() ? f.appears_on.value & 0xFFu : 0xFFu;
+        out.name = "wiz_r";
+        out.params = 0xFFu << 24 | appears << 16 | 0xFFu << 8 | 0x00u;
+        if (!f.path.empty()) {
+            for (const auto& q : f.path) out.path.push_back({q[0], q[1], q[2], 0});
+            out.path_byte = 3;
+        }
+        return true;
+    }
+    // chuchu, bokoblin, keese and darknut: SDK v3's variants, and the rime chuchu (placed as the green one)
+    const StageVariant* own = stage_variant(actor, variant);
+    const std::string game_variant = own && !variant.empty() ? own->base : variant;
+    const story_enemy_variants::Variant* v = story_enemy_variants::find(actor, game_variant);
+    if (!v) {
+        std::string list = story_enemy_variants::names(actor);
+        if (!variants_of(actor).empty()) list += " or " + variants_of(actor);
+        return why = actor + ": unknown variant \"" + variant + "\" (" + list + ")", false;
+    }
     out.params = v->params;
     out.angle_x = v->angle_x;
     const std::string name = v->name;

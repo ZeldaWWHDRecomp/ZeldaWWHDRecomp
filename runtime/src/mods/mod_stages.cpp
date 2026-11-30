@@ -6,6 +6,7 @@
 #include <atomic>
 #include <deque>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -875,6 +876,24 @@ bool chest_open(unsigned flag) {
     const uint32_t save = ld32(kSavePtr);
     if (!save || flag > 31 || !by_name(current_stage())) return false;
     return (ld32(save + 0x20 + kWorkingRecord) >> flag) & 1u;  // dSv_memBit_c's chests (u32, bit = flag)
+}
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    const Built* b = by_name(current_stage());
+    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return false;
+    // fopAc_ac_c::home (runtime/guest/include/wwhd/actor.h): pos (3 f32) at 0x2EC, roomNo (s8) at 0x2EC + 0x12
+    const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
+    const float x = ldf32(actor + 0x2EC), y = ldf32(actor + 0x2F0), z = ldf32(actor + 0x2F4);
+    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    const RoomActor* a = placed_actor(b->stage, unsigned(room), x, y, z);
+    if (!a) return false;
+    out.mod = b->info.mod, out.stage = b->info.id, out.id = a->id, out.kind = a->actor;
+    out.variant = variant_tag(a->actor, a->variant);
+    out.room = unsigned(room);
+    out.appears_on_switch = a->puzzle.appears_on.given() ? a->puzzle.appears_on.value : 0xFF;
+    out.wakes_on_switch = a->puzzle.wakes_on.given() ? a->puzzle.wakes_on.value : 0xFF;
+    out.leash_m = a->puzzle.leash;
+    return true;
 }
 // The stage's chests with a "then" (opened) and its darknuts with one (their defeat switch set): a change of the
 // working record while Link is in the stage runs the actions. The record the game takes on entering (or from

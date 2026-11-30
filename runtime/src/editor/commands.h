@@ -54,6 +54,7 @@ struct Location {
     int point = kFirstSpawn;  // >= 0: that spawn point of the stage
     WorldPoint position;
     int angle = 0;
+    bool play = false;  // the warp command's "play": Link gets the controls once he has arrived (a script's walk)
 };
 
 // A record of the story area (story_mail_book.h): what a mod's progress is made of.
@@ -145,6 +146,8 @@ public:
     virtual bool busy(std::string& why) = 0;
     virtual bool fly(bool on, bool place_link, std::string& why) = 0;
     virtual Value fly_state() = 0;  // {"on", "position", "target", "speed", "room"}
+    // Link's hearts in the loaded save, in quarter hearts (a test's evidence: fall damage, a hit); false without a save
+    virtual bool link_life(unsigned& life, unsigned& max) { return life = max = 0, false; }
     virtual bool set_test_mode(bool on, std::string& why) = 0;
     virtual bool test_mode() = 0;
     // Test mode only: erase `own` from the loaded Quest Log's story area, never a record in `shared`.

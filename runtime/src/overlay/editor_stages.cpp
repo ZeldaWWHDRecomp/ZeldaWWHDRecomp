@@ -44,7 +44,7 @@ const char* const kLocks[] = {"none", "small_key", "boss", "shutter", "enemies",
 const char* const kChestRules[] = {"normal", "appears on the switch", "appears when the enemies are defeated", "locked until the switch"};
 const char* const kTorchStyles[] = {"stand", "wooden", "wall"};
 const char* const kItems[] = {"small_key", "map", "compass", "boss_key", "heart_container"};
-const char* const kEnemies[] = {"bokoblin", "chuchu", "keese", "darknut"};
+const char* const kEnemies[] = {"bokoblin", "chuchu", "keese", "darknut", "armos", "peahat", "wizzrobe"};
 // a template's facts for its line in the list: "GTower  (1 room, sky, doors: boss knob)"
 std::string template_line(const Value& t) {
     std::string out = t.get("stage").string() + "  (" + std::to_string(t.get("rooms").array.size()) + (t.get("rooms").array.size() == 1 ? " room" : " rooms");
@@ -302,7 +302,7 @@ void stages_area(const Value& m) {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110);
-    ImGui::Combo("##enemy", &U.enemy, kEnemies, 4);
+    ImGui::Combo("##enemy", &U.enemy, kEnemies, int(std::size(kEnemies)));
     ImGui::SameLine();
     if (ImGui::Button("Enemy ahead")) {
         Value p;

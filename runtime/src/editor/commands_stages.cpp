@@ -220,6 +220,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["id"] = item_id;
                 a["actor"] = what == "enemy" ? (p.get("actor").type == Value::String ? p.get("actor").text : std::string("bokoblin")) : what;
                 if (p.get("variant").type == Value::String) a["variant"] = p.get("variant").text;
+                if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
+                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch"})
+                        if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                    if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
+                }
                 if (what == "chest") {
                     a["item"] = p.get("item").type == Value::String ? p.get("item").text : std::string("small_key");
                     for (const char* k : {"appears_on_switch", "locked_until_switch", "appears_when_enemies_dead"})
@@ -528,6 +533,16 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             Value& sws = v["switches"];
             sws.type = Value::Object;
             for (const auto& [n, no] : s.switches) sws[n] = double(no);
+            // the switches the game sets itself (doors, enemies), by number: set_stage_switch takes them too
+            Value& game = v["game_switches"];
+            game.type = Value::Array;
+            for (const auto& g : mod_stages::game_switches(s)) {
+                Value gv;
+                gv["switch"] = double(g.number);
+                gv["field"] = g.owner;
+                gv["what"] = g.what;
+                game.array.push_back(gv);
+            }
             Value& kit = v["puzzle"];
             kit.type = Value::Object;
             for (const auto& room : s.rooms)
@@ -566,7 +581,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             }
             Value room;
             room["room"] = 0.0;
-            room["kit"] = p.get("kit").type == Value::Number ? p.get("kit").number : 0.0;
+            // a room of the template (its number), or {stage, room} of any stage, as add_room takes it
+            if (p.get("kit").type == Value::Object) room["kit"] = p.get("kit");
+            else room["kit"] = p.get("kit").type == Value::Number ? p.get("kit").number : 0.0;
             room["ground"] = ground;
             if (p.get("materials").type == Value::Object) room["materials"] = p.get("materials");
             if (p.get("material").type == Value::String) room["material"] = p.get("material").text;
@@ -745,6 +762,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!host_->set_stage_switch(pkg->mod, unsigned(no), on, why)) return r;
         r["switch"] = double(no);
         r["on"] = on;
+        if (!why.empty()) {  // queued: the game thread was busy, it sets it at its next step
+            r["note"] = why;
+            r["queued"] = true;
+            why.clear();
+        }
         ok = true;
         return r;
     }

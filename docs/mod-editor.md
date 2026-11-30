@@ -965,6 +965,19 @@ clients use exactly these commands (see [Using Claude or another MCP client](#us
 `--editor`, and `WWHD_EDITOR_SCRIPT` runs commands at given frames: `frame {"command": "...", "params": {...}}`
 separated by `;`, or `@file` with one such line per row. Results go to the log.
 
+A script that plays as Link needs these:
+
+- **`play` after every warp.** A warp brings the editor view back at the destination: Link takes no input until
+  `{"command": "play", "params": {"from": "link"}}` hands him the controls again (give it about 200 frames after
+  the warp, once he has arrived), or the warp has `"play": true`, which does it once he is there.
+- **The stick is camera-relative** (`WWHD_STICK=from-to:x:y`, as a player's): after a warp the camera is behind
+  Link, so `0:1` walks the way he faces. Holding L (Z-targeting) does not lock on in a scripted run; turn Link with
+  the warp's `angle` instead.
+- `read_state` gives Link's place and his hearts (`link.life` and `link.max_life`, in quarter hearts): the evidence
+  of a fall or a hit.
+- Commands that change the game (`set_stage_switch`, `reset_stage_save`) run at once from a script: the script runs
+  on the game thread.
+
 | Command | Parameters | What it does |
 | --- | --- | --- |
 | `help` | `command`? | the commands and their parameters |
@@ -1036,27 +1049,27 @@ separated by `;`, or `@file` with one such line per row. Results go to the log.
 | `export_package` | `path`, `confirm`, `mod`? | check, then write the package into a new or empty folder |
 | `reload_room` | | enter the current room again |
 | `list_locations` | `group`? | warp destinations (`Islands`, `Rooms`, `Mod stages`, `Quest`) |
-| `warp` | `stage`, `room`, `point`?, `position`?, `angle`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"` |
+| `warp` | `stage`, `room`, `point`?, `position`?, `angle`?, `play`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"`; `"play": true` hands Link the controls once he has arrived |
 | `import_ground` | `file`, `as`?, `confirm`?, `mod`? | copy a room's `.glb` into the package (`assets/<name>.glb`), with its parts, the parts without UVs and its material names |
 | `import_texture` | `file`, `as`?, `confirm`?, `mod`? | copy a picture (an 8-bit RGB or RGBA `.png`, 64..1024 wide in steps of 64, 8..1024 high in steps of 8) into the package (`assets/<name>.png`) for a room's `textures`, which replace kit textures' pictures in that room only ([mod-stages.md](mod-stages.md#new-pictures-for-kit-textures)) |
-| `place_in_stage` | `stage`, `what`, `at`?, `position`?, `room`?, `id`?, `point`?, `to`?, `to_room`?, `to_point`?, `lock`?, `switch`?, `back_switch`?, `item`?, `actor`?, `variant`?, `size`?, `style`?, `height`?, `after`?, `angle`?, the puzzle fields?, `mod`? | put a spawn, an exit box, a door (`lock` `none`, `small_key`, `boss`, `shutter` with a `switch` name or number, `enemies`, or `sealed` with `to_room` the room Link is in; `back_switch` its back bars), a return warp, a chest (`item`, `appears_on_switch`, `appears_when_enemies_dead`, `locked_until_switch`), an enemy, a pot, the game's lava floor (`"what": "lava"`, `size` `{x, z}` in game units, default 1000 by 1000, its surface at Link's feet) or the heat haze over it (`heat_shimmer`) of a stage where Link stands; a piece of the puzzle kit or decoration: `crystal_switch`, `floor_switch`, `torch`, `fire` or `lava_flame` 1.5 m ahead facing Link, `and_switch`, `area_switch` or `light` at his feet, with the manifest's fields (`sets`, `inputs`, `seconds`, `hold`, `weight`, `stays_down`, `style`, `lit`, `mode`, `radius`, `height`, `once`, `timing`; [mod stages](mod-stages.md#switches-and-puzzles)); standing in a game room, its entry. A lava floor's size changes with `set_stage_field` (`rooms/<n>/actors/<i>/size`) |
+| `place_in_stage` | `stage`, `what`, `at`?, `position`?, `room`?, `id`?, `point`?, `to`?, `to_room`?, `to_point`?, `lock`?, `switch`?, `back_switch`?, `item`?, `actor`?, `variant`?, `size`?, `style`?, `height`?, `after`?, `angle`?, the puzzle fields?, `mod`? | put a spawn, an exit box, a door (`lock` `none`, `small_key`, `boss`, `shutter` with a `switch` name or number, `enemies`, or `sealed` with `to_room` the room Link is in; `back_switch` its back bars), a return warp, a chest (`item`, `appears_on_switch`, `appears_when_enemies_dead`, `locked_until_switch`), an enemy (`actor`, `variant`, and an Armos's `wake_radius` and `wakes_on_switch`, a Peahat's `notice_m`, `notice_height_m` and a Star Gyre's `leash_m` and `appears_on_switch`, a Wizzrobe's `appears_on_switch` and `path_points`, its `path`; [mod stages](mod-stages.md#enemies)), a pot, the game's lava floor (`"what": "lava"`, `size` `{x, z}` in game units, default 1000 by 1000, its surface at Link's feet) or the heat haze over it (`heat_shimmer`) of a stage where Link stands; a piece of the puzzle kit or decoration: `crystal_switch`, `floor_switch`, `torch`, `fire` or `lava_flame` 1.5 m ahead facing Link, `and_switch`, `area_switch` or `light` at his feet, with the manifest's fields (`sets`, `inputs`, `seconds`, `hold`, `weight`, `stays_down`, `style`, `lit`, `mode`, `radius`, `height`, `once`, `timing`; [mod stages](mod-stages.md#switches-and-puzzles)); standing in a game room, its entry. A lava floor's size changes with `set_stage_field` (`rooms/<n>/actors/<i>/size`) |
 | `notebook_page` | `open`?, `give`? | open (or close with `false`) the Story Notebook's page over the game, as the player opens it; `screenshot` shows it. In test mode `"give": true` first puts the notebook into the loaded save, as its letter would |
 | `set_package_info` | `field` (`name`, `description`, `version`, `author`, `story_notebook`), `value`, `mod`? | the package's name, description, version or author; `story_notebook`: `required`, `optional` (the package plays without it, its story comes with it) or `none` |
 | `list_kit_materials` | `stage`, `room` | a kit room's materials for `materials`: their textures' names, how many of its triangles use each and the texture coordinates the room gives them (a range inside 0..1 marks an atlas); `main` is the default |
 | `export_glb` | `stage` and `room`, or `piece`; `name`?, `collision`?, `actors`?, `max_texture`? | a room of the game or a game piece as a `.glb` for Blender in your own exports folder: a reference only, never for sharing or for a mod ([Export the game's islands](world-objects.md#export-the-games-islands-for-reference)) |
 | `list_stage_templates` | `sky`?, `door`? | the stages of your game files a stage can take as its template: rooms, sky, door kinds, whether their music can be borrowed |
-| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)): rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
-| `add_stage` | `id`, `ground`, `template`?, `kind`?, `kit`?, `materials`?, `material`?, `spawn`?, `angle`?, `title`?, `music_like`?, `entrance`?, `entry`?, `mod`? | a new stage with one room whose ground is a `.glb` in the package |
+| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)): rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number), its `game_switches` (the switches the game sets itself: each door's and enemy's number, `field` and `what`, [Switch numbers](mod-stages.md#switch-numbers-the-game-sets)) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
+| `add_stage` | `id`, `ground`, `template`?, `kind`?, `kit`?, `materials`?, `material`?, `spawn`?, `angle`?, `title`?, `music_like`?, `entrance`?, `entry`?, `mod`? | a new stage with one room whose ground is a `.glb` in the package; `kit` a room number of the template or `{"stage", "room"}` of any stage (as `add_room`) |
 | `add_room` | `stage`, `ground` (a `.glb` or `kit`), `kit`?, `floor`?, `materials`?, `material`?, `spawn`?, `angle`?, `mod`? | one more room |
 | `set_stage_field` | `stage`, `field`, `value`, `mod`? | one field of a stage by its path (`map`, `entrance`, `doors`, `joins`, `entries`, `warps`, `rooms/1/exits`, `rooms/0/actors`, ...); an index one past a list's end adds, `null` removes |
 | `remove_stage` | `stage`, `confirm`, `mod`? | remove a stage |
-| `check_stage` | `stage`?, `mod`? | the stages' problems as a list (`severity`, `stage`, `field`, `message`): rules, rooms that can't be reached with the keys given before each locked door, missing ground files, ground models without UVs or named materials |
+| `check_stage` | `stage`?, `mod`? | the stages' problems as a list (`severity`, `stage`, `field`, `message`): rules, rooms that can't be reached with the keys given before each locked door, missing ground files, ground models without UVs or named materials, one-sided collision walls with floor behind them ([Collision is one-sided](mod-stages.md#collision-is-one-sided)) |
 | `rebuild_stage` | `stage`?, `mod`? | build the stages again from the open manifest and the package's files; the stage Link is in loads again where he stands |
-| `set_stage_switch` | `switch`, `on`?, `stage`?, `mod`? | test mode: turn one of the stage's switches on (default) or off, by its name (as `list_stages` shows) or number, in the stage Link is in: to try a puzzle's later part; the game's log names every switch of a mod stage that changes |
+| `set_stage_switch` | `switch`, `on`?, `stage`?, `mod`? | test mode: turn one of the stage's switches on (default) or off, by its name (as `list_stages` shows) or number (a game-set one too: `game_switches`), in the stage Link is in: to try a puzzle's later part; the game's log names every switch of a mod stage that changes. From a script it is done at once; from MCP, when the game is busy (a scene, a load), the answer has `"queued": true` and the game sets it at its next step |
 | `reset_stage_save` | `stage`?, `confirm`, `mod`? | test mode: forget the stage flags of the loaded Quest Log (chests, doors, keys, map, compass) |
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
-| `read_state` | | Link's place, the camera, test mode, unsaved changes, the open mod's quest steps and flags |
+| `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |

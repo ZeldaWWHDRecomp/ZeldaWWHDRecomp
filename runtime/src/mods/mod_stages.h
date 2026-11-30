@@ -111,5 +111,16 @@ struct CornerMap {
 bool corner_map(CornerMap& out);
 // whether the chest with that flag of the stage Link is in is open (its working record)
 bool chest_open(unsigned flag);
+// Enemy variants for guest mods (docs/mod-stages.md): which actor of a mod stage's manifest the game's actor at `actor`
+// (its fopAc_ac_c address) is, found by the stage Link is in, the actor's home room and place. Game thread. False when
+// it is no actor of a mod stage's manifest (or the address is not one).
+struct ActorTag {
+    std::string mod, stage, id, kind, variant;  // variant: the manifest's, or the kind's default
+    unsigned room = 0;
+    unsigned appears_on_switch = 0xFF;  // its "appears_on_switch" (0xFF none)
+    unsigned wakes_on_switch = 0xFF;    // an Armos's "wakes_on_switch"
+    double leash_m = 0;                 // a Star Gyre's "leash_m" (0 none)
+};
+bool actor_tag(uint32_t actor, ActorTag& out);
 
 }  // namespace mod_stages
