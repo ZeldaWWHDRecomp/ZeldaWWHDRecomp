@@ -13,6 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import stage_builder as sb  # noqa: E402
+import stage_events as se  # noqa: E402
 import notebook_model as base  # noqa: E402
 import game_piece_model as gp  # noqa: E402
 
@@ -541,6 +542,99 @@ class Recipe(unittest.TestCase):
                 sb.check_recipe(r)
 
 
+
+def gate_spec(name='HYSDOOROPEN', **kw):
+    e = {'name': name, 'center': [0, 150, 0], 'eye': [200, 250, 700], 'move': 30, 'hold': 40, 'staff': {'name': 'Htobi1', 'actions': ['OPEN']},
+         'priority': 240, 'jingle': 1}
+    e.update(kw)
+    return e
+
+
+class GateEvents(unittest.TestCase):
+    """the gates' camera events (stage_events.py): the event list written and read back, the map events (EVNT) and the
+    actors' event bytes, the recipe checks"""
+
+    def small_list(self):
+        lst = se.EventList()
+        flags = iter(range(10, 100))
+        lst.add('DEFAULT_TALK', [{'name': 'CAMERA', 'type': 2, 'cuts': [{'name': 'WATCHACTOR', 'set': 1, 'props': [('Timer', [5])]}]}], [1], flags=flags)
+        lst.add('HYSDOOROPEN', [{'name': 'CAMERA', 'type': 2, 'cuts': [{'name': 'FIXEDFRM', 'set': 2, 'props': [('Eye', [(1.0, 2.0, 3.0)])]}]}], [2],
+                flags=flags)
+        return lst.serialize()
+
+    def test_round_trip_and_merge(self):
+        base_list = self.small_list()
+        self.assertEqual(se.EventList(base_list).serialize(), base_list)
+        specs = [gate_spec(), gate_spec('MOD_STAIRS0', staff=None, dummies=['MsdanSb'], map=True, priority=0, jingle=0, hold=90)]
+        merged, idx = se.merge_events(base_list, specs)
+        lst = se.EventList(merged)
+        self.assertEqual(lst.serialize(), merged)
+        # the template's HYSDOOROPEN is replaced: the game finds the new one (by name, first match)
+        self.assertEqual(lst.names(), ['DEFAULT_TALK', 'HYSDOOROPEN', 'MOD_STAIRS0'])
+        self.assertEqual(idx, {'HYSDOOROPEN': 1, 'MOD_STAIRS0': 2})
+        ev = lst.describe('HYSDOOROPEN')
+        self.assertEqual((ev['priority'], ev['jingle']), (240, 1))
+        self.assertEqual([s['name'] for s in ev['staff']], ['CAMERA', 'TIMEKEEPER', 'Link', 'Htobi1'])
+        cam = ev['staff'][0]['cuts'][0]
+        self.assertEqual(cam['name'], 'UNITRANS')
+        self.assertEqual((cam['props']['RelActor'], cam['props']['RelUseMask']), ('@STARTER', '--oo'))
+        self.assertEqual((cam['props']['Center'], cam['props']['Eye'], cam['props']['Timer']), ([(0.0, 150.0, 0.0)], [(200.0, 250.0, 700.0)], [30]))
+        self.assertEqual(ev['staff'][1]['cuts'][0]['name'], 'WAIT')  # (a staff's first cut starts at once: the count waits in the second)
+        keeper = ev['staff'][1]['cuts'][1]
+        gate = ev['staff'][3]['cuts']
+        self.assertEqual([c['name'] for c in gate], ['WAIT', 'OPEN', 'WAIT'])
+        # the hold counts from the shutter's OPEN end (fire_off_cam's shape): the shot never cuts the opening short
+        self.assertEqual((keeper['wait'], keeper['props']['Timer']), ([gate[1]['set']], [40]))
+        self.assertEqual((gate[1]['wait'], gate[2]['wait']), ([cam['set']], [keeper['set']]))
+        self.assertEqual(ev['end'][0], gate[2]['set'])  # the event ends with the shutter's last cut
+        stairs = lst.describe('MOD_STAIRS0')
+        self.assertEqual([(s['name'], s['type']) for s in stairs['staff']], [('CAMERA', 2), ('TIMEKEEPER', 4), ('Link', 0), ('MsdanSb', 1)])
+        self.assertEqual(stairs['end'][0], stairs['staff'][1]['cuts'][1]['set'])
+        self.assertEqual(stairs['staff'][1]['cuts'][1]['wait'], [stairs['staff'][0]['cuts'][0]['set']])  # from the camera's arrival
+        # the new flags are the list's own (none reused)
+        old = se.EventList(base_list).used_flags()
+        new = lst.used_flags() - old
+        self.assertTrue(new and not (new & old))
+
+    def test_map_events_and_actor_bytes(self):
+        r = recipe(1)
+        r['events'] = [gate_spec('MOD_LADDER0', staff=None, map=True), gate_spec()]
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Mhsg', 'params': 0xFFFF0C01, 'position': [0, 0, 0], 'evnt': 'MOD_LADDER0', 'evnt_shift': 16},
+                                   {'tag': 'ACTR', 'name': 'Htobi1', 'params': 0x05, 'position': [0, 0, 0]}]
+        sb.check_recipe(r)
+        tmpl = template_dzs()
+        meta = sb.apply_map_events(r, tmpl)
+        self.assertEqual(meta, {'map': {'MOD_LADDER0': 0}})  # the template has no EVNT: the first entry
+        self.assertEqual(r['rooms'][0]['actors'][0]['params'], 0xFF000C01)
+        evnt = sb.chunk(sb.read_dz(sb.build_dzs(tmpl, r)), 'EVNT')
+        self.assertEqual((evnt[1], se.read_evnt(evnt[2], evnt[1])), (1, ['MOD_LADDER0']))
+        self.assertEqual(evnt[2][:24], se.evnt_entry('MOD_LADDER0'))
+        # after a template's own entries
+        with_evnt = sb.write_dz([(t, c, d) for t, c, d, _ in sb.read_dz(tmpl)] + [('EVNT', 2, se.evnt_entry('moro_warp') + se.evnt_entry('SirenR11'))])
+        r['rooms'][0]['actors'][0]['params'] = 0xFFFF0C01
+        self.assertEqual(sb.apply_map_events(r, with_evnt), {'map': {'MOD_LADDER0': 2}})
+        self.assertEqual(r['rooms'][0]['actors'][0]['params'], 0xFF020C01)
+        evnt = sb.chunk(sb.read_dz(sb.build_dzs(with_evnt, r)), 'EVNT')
+        self.assertEqual(se.read_evnt(evnt[2], evnt[1]), ['moro_warp', 'SirenR11', 'MOD_LADDER0'])
+
+    def test_checks(self):
+        bad = []
+        for e in (gate_spec(name='bad name'), gate_spec(center=[1, 2]), gate_spec(move=0), gate_spec(staff={'name': 'Htobi1', 'actions': ['DANCE']}),
+                  gate_spec(name='A_VERY_LONG_MAP_EVENT', map=True)):
+            r = recipe(1)
+            r['events'] = [e]
+            bad.append(r)
+        r = recipe(1)
+        r['events'] = [gate_spec(), gate_spec()]
+        bad.append(r)
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Mhsg', 'params': 0, 'position': [0, 0, 0], 'evnt': 'NOPE'}]
+        bad.append(r)
+        for r in bad:
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(r)
+
+
 class PuzzleKit(unittest.TestCase):
     """the puzzle kit's actors (their words come from the port's manifest, mod_stages_puzzle.h) as the builder writes
     them, the lava's glow path and the doors' models"""
@@ -811,6 +905,29 @@ class FromGameFiles(unittest.TestCase):
         self.assertNotEqual(old['EnvR'][2][16:24], old['EnvR'][2][32:40])
         p = pale[sb.PALE_SIZE * colo[12 * envr[0]]:][:sb.PALE_SIZE]
         self.assertEqual((p[9:12].hex(), p[6:9].hex(), p[0x1E:0x21].hex()), ('ffb060', '603018', '803c10'))
+
+    def test_gate_events_on_game_lists(self):
+        """every dungeon's event_list.dat reads back byte for byte; with the gates' events added to Cave01's, the
+        template's generic events (the fire's fire_off_cam) keep their place and the new ones are found by name"""
+        game = os.environ['WWHD_TEST_GAME']
+
+        def lists(stage):
+            f = gp.room_files(game, '%s_Stage.szs' % stage)
+            return sb.embedded_files(base.Bfres(f[[n for n in f if n.endswith('.bfres')][0]]))
+        for st in ('Cave01', 'M_NewD2', 'kaze', 'Siren', 'M_Dai', 'kindan'):
+            d = lists(st)['event_list.dat']
+            self.assertEqual(se.EventList(d).serialize(), d, st)
+        # the game's own shutter event (Siren's HYSDOOROPEN): its camera relative to the shutter, its Htobi1 staff's OPEN
+        hys = se.EventList(lists('Siren')['event_list.dat']).describe('HYSDOOROPEN')
+        self.assertEqual([c['name'] for c in hys['staff'][0]['cuts']], ['WAIT', 'OPEN', 'WAIT'])
+        self.assertEqual(hys['staff'][1]['cuts'][0]['props']['RelActor'], '@STARTER')
+        cave = lists('Cave01')['event_list.dat']
+        before = se.EventList(cave).names()
+        merged, idx = se.merge_events(cave, [gate_spec(), gate_spec('R04DOORCLOSE', staff={'name': 'Htobi3', 'actions': ['CLOSE']})])
+        after = se.EventList(merged).names()
+        self.assertEqual(after[:len(before)], before)
+        self.assertEqual(after.index('fire_off_cam'), before.index('fire_off_cam'))
+        self.assertEqual(idx, {'HYSDOOROPEN': len(before), 'R04DOORCLOSE': len(before) + 1})
 
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']

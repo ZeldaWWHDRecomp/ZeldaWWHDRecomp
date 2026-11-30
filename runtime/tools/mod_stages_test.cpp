@@ -1329,6 +1329,116 @@ int main() {
             assert(hub == (shared ? 0u : 1u));
         }
     }
+
+    // the gates with their camera shots (mod_stages_events.h): words, the recipe's events, map events, Check
+    {
+        const char* gates = R"({"stages": [{
+          "id": "gates", "template": "Cave01", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "rooms": [
+            {"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [
+               {"id": "plate", "actor": "floor_switch", "sets": "open-shutter", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "crystal", "actor": "crystal_switch", "sets": "drop", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "door", "actor": "shutter", "switch": "open-shutter", "position": {"x": 1000, "y": 0, "z": 0}, "angle": 90},
+               {"id": "door2", "actor": "shutter", "switch": 9, "position": {"x": -1000, "y": 0, "z": 500}, "angle": 0},
+               {"id": "earth", "actor": "shutter", "variant": "earth", "switch": "open-shutter", "position": {"x": 0, "y": 0, "z": 2000}, "angle": 180},
+               {"id": "gate", "actor": "big_gate", "switch": 9, "position": {"x": 0, "y": 0, "z": -3000}, "camera": {"seconds": 4}},
+               {"id": "ladder", "actor": "drop_ladder", "switch": "drop", "length_m": 9, "position": {"x": 300, "y": 400, "z": 0}, "angle": 90,
+                "camera": {"position": {"x": 300, "y": 600, "z": 1200}, "target": {"x": 300, "y": 300, "z": 0}, "seconds": 2.5}},
+               {"id": "quiet", "actor": "drop_ladder", "switch": "drop", "cutscene": false, "position": {"x": 600, "y": 400, "z": 0}},
+               {"id": "stairs", "actor": "rising_stairs", "switch": 9, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "tall", "actor": "rising_stairs", "switch": 9, "tall": true, "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "bridge", "actor": "light_bridge", "switch": "drop", "position": {"x": 0, "y": 0, "z": 0}},
+               {"id": "fire", "actor": "fire", "stops_on": "drop", "position": {"x": 0, "y": 0, "z": 0}}]}
+          ]
+        }]})";
+        std::vector<Stage> m;
+        std::string w;
+        if (!parse(parse_json(gates), m, w)) fprintf(stderr, "gates: %s\n", w.c_str());
+        assert(parse(parse_json(gates), m, w));
+        const Stage& g = m[0];
+        const unsigned open = g.switches.at("open-shutter"), drop = g.switches.at("drop");
+        const Value r = recipe(g, "Zgate000", {{"gates", "Zgate000"}}, [](const std::string& p) { return p; });
+        const auto& acts = r.get("rooms").array[0].get("actors").array;
+        auto word = [&](size_t i) { return uint32_t(acts[i].get("params").number); };
+        auto name = [&](size_t i) { return acts[i].get("name").string(); };
+        assert(name(2) == "Htobi1" && word(2) == open && name(3) == "Htobi1" && word(3) == 9);   // type 0, the switch
+        assert(name(4) == "Htobi3" && word(4) == open);
+        assert(name(5) == "Htetu1" && word(5) == 9);
+        // Mhsg: type 1 (9 m), the switch at p >> 8, its map event byte at p >> 16 (the builder fills it in)
+        assert(name(6) == "Mhsg9" && word(6) == (0xFFu << 16 | drop << 8 | 1u) && acts[6].get("evnt").string() == "MODGATE00" &&
+               acts[6].get("evnt_shift").number == 16);
+        assert(name(7) == "Mhsg6" && word(7) == (0xFFu << 16 | drop << 8) && acts[7].get("evnt").type == Value::Null);  // no shot: no event
+        assert(name(8) == "Msdan" && word(8) == (0xFFu << 24 | 9u) && acts[8].get("evnt").string() == "MODGATE01" && acts[8].get("evnt_shift").number == 24);
+        assert(word(9) == (0xFFu << 24 | 1u << 16 | 9u) && acts[9].get("evnt").type == Value::Null);  // tall: no shot (as the game's)
+        assert(name(10) == "Gbrg00" && word(10) == drop);
+        // a fire that goes out on a switch: type 0, the switch (its fire_off_cam_ws shot is the template's own event)
+        assert(name(11) == "Fire" && word(11) == (0xFu << 20 | 31u << 12 | 0xF00u | drop));
+        // the events: the shared fixed names once (two tower shutters, one HYSDOOROPEN), the map events per gate
+        std::map<std::string, Value> ev;
+        for (const auto& e : r.get("events").array) ev[e.get("name").string()] = e;
+        assert(ev.size() == 8 && ev.count("HYSDOOROPEN") && ev.count("R04DOOROPEN") && ev.count("R04DOORCLOSE") && ev.count("htetu1_open") &&
+               ev.count("MODGATE00") && ev.count("MODGATE01") && ev.count("EFFAPPEAR") && ev.count("BRIDGE_DISAPPEAR"));
+        assert(ev["HYSDOOROPEN"].get("staff").get("name").string() == "Htobi1" && ev["HYSDOOROPEN"].get("staff").get("actions").array[0].string() == "OPEN");
+        assert(ev["R04DOORCLOSE"].get("staff").get("actions").array[0].string() == "CLOSE" && ev["R04DOOROPEN"].get("priority").number == 240);
+        assert(ev["htetu1_open"].get("staff").type == Value::Null && ev["htetu1_open"].get("hold").number == 120);  // 4 s
+        assert(ev["MODGATE00"].get("map").boolean && ev["MODGATE01"].get("dummies").array[0].string() == "MsdanSb");
+        // the ladder's camera, given in the room, in its frame: the ladder faces +x (angle 90), so the room's +z is its -x
+        const auto& c = ev["MODGATE00"].get("center").array;
+        const auto& e = ev["MODGATE00"].get("eye").array;
+        assert(c[0].number == 0 && c[1].number == -100 && c[2].number == 0 && e[0].number == -1200 && e[1].number == 200 && e[2].number == 0);
+        assert(ev["MODGATE00"].get("hold").number == 75 && ev["MODGATE00"].get("move").number == kCameraFrames);
+        // the frame both ways
+        const auto lp = to_gate_frame({300, 600, 1200}, {300, 400, 0}, 90);
+        const auto wp = from_gate_frame(lp, {300, 400, 0}, 90);
+        assert(std::fabs(wp[0] - 300) < 1e-6 && std::fabs(wp[1] - 600) < 1e-6 && std::fabs(wp[2] - 1200) < 1e-6);
+        // no gates: no events
+        {
+            std::vector<Stage> plain;
+            assert(parse(parse_json(kValid), plain, w));
+            assert(recipe(plain[1], "Zoth0000", {{"chamber", "Zcha0000"}, {"other", "Zoth0000"}}, [](const std::string& p) { return p; }).get("events").type == Value::Null);
+        }
+        // Check: two tower shutters with different shots share HYSDOOROPEN; the same offset from each is fine
+        auto problems = [](const std::string& text) {
+            unsigned n = 0;
+            for (const auto& pr : check(parse_json(text), [](const std::string&) { return std::vector<uint8_t>{}; }))
+                if (pr.message.find("HYSDOOROPEN") != std::string::npos) ++n;
+            return n;
+        };
+        std::string differ = gates;
+        differ.replace(differ.find(R"("switch": 9, "position": {"x": -1000)"), 12, R"("switch": 9, "camera": {"seconds": 3},)");
+        assert(problems(gates) == 0 && problems(differ) == 1);
+        // the gates' own rules
+        auto refused = [&](const std::string& from, const std::string& to, const char* part) {
+            std::string t = gates;
+            const size_t at = t.find(from);
+            assert(at != std::string::npos);
+            t.replace(at, from.size(), to);
+            std::vector<Stage> o;
+            std::string why;
+            const bool ok = parse(parse_json(t), o, why);
+            if (ok || why.find(part) == std::string::npos) fprintf(stderr, "gates: expected \"%s\", got %s\n", part, ok ? "success" : why.c_str());
+            return !ok && why.find(part) != std::string::npos;
+        };
+        assert(refused(R"("actor": "big_gate", "switch": 9,)", R"("actor": "big_gate",)", "needs \"switch\""));
+        assert(refused(R"("actor": "big_gate", "switch": 9,)", R"("actor": "big_gate", "switch": 9, "cutscene": false,)", "camera shot"));
+        assert(refused(R"("length_m": 9)", R"("length_m": 7)", "4.5, 6, 9, 12 or 15"));
+        assert(refused(R"("length_m": 9)", R"("length_m": 9, "speed": 2)", "moving platforms"));
+        assert(refused(R"("variant": "earth")", R"("variant": "fire")", "tower (default), wind or earth"));
+        assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"seconds": 40})", "0.5 to 20"));
+        assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"position": {"x": 0, "y": 0, "z": 0}})", "both position and target"));
+        assert(refused(R"("cutscene": false,)", R"("cutscene": false, "camera": {"seconds": 1},)", "takes no \"camera\""));
+        assert(refused(R"("tall": true,)", R"("tall": true, "cutscene": true,)", "without a camera shot"));
+        assert(refused(R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter",)", R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter", "switch": 3,)",
+                       "and the gates"));
+        assert(refused(R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter",)", R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter", "tall": true,)",
+                       "field of a gate"));
+        // Check names a gate's switch nothing sets (switch 9 here: nothing sets it)
+        bool unset = false;
+        for (const auto& pr : check(parse_json(gates), [](const std::string&) { return std::vector<uint8_t>{}; }))
+            unset = unset || (pr.field.find("rooms/0/actors/3") != std::string::npos && pr.message.find("nothing") != std::string::npos);
+        assert(unset);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

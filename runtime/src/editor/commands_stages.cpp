@@ -335,10 +335,28 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
                 if (what == "and_switch") r["note"] = "an AND runs only while its room is loaded: keep it in the room where its result is needed";
+            } else if (mod_stages::gate_kind(what)) {
+                // a gate that opens on a switch with the game's camera shot (docs/mod-stages.md "Gates and camera shots"):
+                // 3 m ahead of Link, its front (the side the shot looks from) towards him; its fields as given
+                if (p.get("switch").type == Value::Null) return w = "a " + what + " needs \"switch\": the switch that opens it", false;
+                Value a;
+                a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
+                a["actor"] = what;
+                const double ahead = 300;
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
+                a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall"})
+                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                list(*rv, "actors").array.push_back(a);
+                r["added"] = a;
+                if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
             } else
                 return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
                            "light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
-                           "blade_trap, spike_wall or beamos", false;
+                           "blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", false;
             return true;
         });
         return r;
@@ -613,7 +631,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             kit.type = Value::Object;
             for (const auto& room : s.rooms)
                 for (const auto& a : room.actors)
-                    if (mod_stages::puzzle_kind(a.actor) || (a.actor == "chest" && (a.puzzle.appears_on.given() || a.puzzle.locked_until.given() || a.puzzle.enemies)))
+                    if (mod_stages::puzzle_kind(a.actor) || mod_stages::gate_kind(a.actor) || (a.actor == "chest" && (a.puzzle.appears_on.given() || a.puzzle.locked_until.given() || a.puzzle.enemies)))
                         kit[a.actor == "chest" ? std::string("switch_chest") : a.actor] = kit.get(a.actor == "chest" ? "switch_chest" : a.actor).number + 1;
             for (const auto& d : s.doors)
                 if (d.lock == "enemies" || d.lock == "sealed" || d.lock == "shutter" || d.back.given())

@@ -53,7 +53,12 @@ The recipe (format 1; positions in game units, angles in degrees):
               "extra_materials": {"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "/abs/picture.png"}}},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
-   "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}]}
+   "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}],
+   "events": [{"name": "HYSDOOROPEN", "center": [x, y, z], "eye": [x, y, z], "move": 30, "hold": 40, "staff": {"name": "Htobi1", "actions": ["OPEN"]},
+               "dummies": ["MsdanSb"], "map": false}]}
+  a room actor may name a map event: "evnt": "<event name>", "evnt_shift": 16 (its event byte gets the EVNT entry's number).
+  events: the gates' camera events (stage_events.py), added to the template's event_list.dat; "map" ones also get an
+  EVNT entry in stage.dzs. Centre and eye are in the gate's frame (+z the side its angle faces).
   light fields (all optional): "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour" ("#rrggbb"), "fog_near",
   "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
 """
@@ -74,9 +79,10 @@ import notebook_model as base  # noqa: E402  (Bfres, sarc, yaz0_stored, BuildErr
 import game_piece_model as gp  # noqa: E402  (room_files, read_model, Writer, write_model, ATTRIBUTE_CLASS)
 from skinned_actor_model import append_dictionary, append_string  # noqa: E402
 import kit_materials as km  # noqa: E402  (the kit materials: shared with world objects, actor_model.py)
+import stage_events  # noqa: E402  (the gates' camera events: event_list.dat and EVNT)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 11
+VERSION = 12
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -401,10 +407,17 @@ def build_dzs(template_dzs, recipe, light_dzs=None, light_stages=None):
     out = [('STAG', 1, bytes(s)), ('RTBL', n, rtbl(rows)), ('MULT', n, mult), ('EnvR', n, envr), ('SCLS', 1, scls)]
     if doors:
         out.append(('TGDR', len(recipe['doors']), doors))
+    map_events = [e['name'] for e in recipe.get('events', []) if e.get('map')]
     for tag, count, data, _ in chunks:
         if tag in WRITTEN or tag in DROPPED:
             continue
+        if tag == 'EVNT' and map_events:  # the gates' map events after the template's (an actor's event byte indexes them)
+            data = data[:count * stage_events.EVNT_ENTRY] + b''.join(stage_events.evnt_entry(n) for n in map_events)
+            count += len(map_events)
+            map_events = []
         out.append((tag, count, data))
+    if map_events:
+        out.append(('EVNT', len(map_events), b''.join(stage_events.evnt_entry(n) for n in map_events)))
     return write_dz(out)
 
 
@@ -1582,9 +1595,41 @@ def check_recipe(r):
         require(isinstance(rr, list) and len(rr) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in rr),
                 'a door joins two different rooms of the stage')
         require(d.get('name', DOOR_MODEL) in DOOR_MODELS, 'a door is one of the game\'s knob doors')
+    check_events(r)
     for j in r.get('joins', []):
         require(isinstance(j, list) and len(j) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in j) and j[0] != j[1],
                 'a join is two different rooms of the stage')
+
+
+EVENT_NAME = re.compile(r'[A-Za-z0-9_]{1,31}')
+GATE_ACTIONS = ('OPEN', 'CLOSE')
+MAX_EVENTS = 32
+
+
+def check_events(r):
+    """the recipe's gate events (stage_events.gate_event) and the actors' map event names"""
+    events = r.get('events', [])
+    require(isinstance(events, list) and len(events) <= MAX_EVENTS, 'at most %d gate events' % MAX_EVENTS)
+    names = set()
+    for e in events:
+        require(isinstance(e, dict) and isinstance(e.get('name'), str) and EVENT_NAME.fullmatch(e['name']) and e['name'] not in names,
+                'a gate event has a name of its own (letters, digits, _; up to 31)')
+        names.add(e['name'])
+        require(not e.get('map') or len(e['name']) <= 14, 'a map event\'s name is up to 14 characters')
+        require(_point(e.get('center')) and _point(e.get('eye')), 'event %s: center and eye are points' % e['name'])
+        for k, lo, hi in (('move', 1, 900), ('hold', 1, 900), ('fovy', 10, 120), ('priority', 0, 255), ('jingle', 0, 1)):
+            v = e.get(k, lo)
+            require(isinstance(v, (int, float)) and lo <= v <= hi, 'event %s: %s is %d to %d' % (e['name'], k, lo, hi))
+        gs = e.get('staff')
+        require(gs is None or (isinstance(gs, dict) and isinstance(gs.get('name'), str) and 0 < len(gs['name']) <= 31 and isinstance(gs.get('actions'), list) and
+                               0 < len(gs['actions']) <= 4 and all(x in GATE_ACTIONS for x in gs['actions'])), 'event %s: invalid gate staff' % e['name'])
+        d = e.get('dummies', [])
+        require(isinstance(d, list) and len(d) <= 4 and all(isinstance(x, str) and 0 < len(x) <= 31 for x in d), 'event %s: invalid dummies' % e['name'])
+    maps = {e['name'] for e in events if e.get('map')}
+    for x in r.get('rooms', []):
+        for a in x.get('actors', []):
+            if a.get('evnt') is not None:
+                require(a['evnt'] in maps and a.get('evnt_shift', 16) in (0, 8, 16, 24), 'room %d: an actor\'s map event is one of the recipe\'s' % x['room'])
 
 
 def door_models(d):
@@ -1639,6 +1684,26 @@ def memory_notes(rows, stage_bytes):
     return notes
 
 
+def apply_map_events(recipe, template_dzs):
+    """the gates' map events (recipe events with "map": true) go after the template's EVNT entries (build_dzs): each actor
+    that names one ("evnt": its name) gets that entry's number in its parameter byte at "evnt_shift" (a drop ladder's
+    and the rising stairs' event number, (p >> 16) & 0xFF). Changes the recipe's actors; returns {"map": {name: number}}"""
+    names = [e['name'] for e in recipe.get('events', []) if e.get('map')]
+    if not names:
+        return {}
+    ev = chunk(read_dz(template_dzs), 'EVNT')
+    first = ev[1] if ev else 0
+    numbers = {n: first + k for k, n in enumerate(names)}
+    require(first + len(names) < 0xFF, 'too many map events (the template has %d)' % first)
+    for r in recipe['rooms']:
+        for a in r.get('actors', []):
+            if a.get('evnt'):
+                require(a['evnt'] in numbers, 'room %d: actor names map event %s, which the recipe lacks' % (r['room'], a['evnt']))
+                shift = int(a.get('evnt_shift', 16))
+                a['params'] = (int(a['params']) & ~(0xFF << shift) & 0xFFFFFFFF) | (numbers[a['evnt']] << shift)
+    return {'map': numbers}
+
+
 def build(game, recipe_path, out_dir):
     with open(recipe_path, 'rb') as f:
         recipe_bytes = f.read(256 * 1024 + 1)
@@ -1650,7 +1715,7 @@ def build(game, recipe_path, out_dir):
     check_recipe(recipe)
     name = recipe['name']
     digest = hashlib.sha256()
-    for path in (__file__, gp.__file__):
+    for path in (__file__, gp.__file__, stage_events.__file__):
         with open(path, 'rb') as f:
             digest.update(f.read())
     digest.update(recipe_bytes)
@@ -1706,10 +1771,20 @@ def build(game, recipe_path, out_dir):
         require(len(lb) == 1, 'the light stage %s archive has no stage model file' % st)
         light_stages[st] = embedded_files(base.Bfres(room_light_files[st][lb[0]])).get('stage.dzs')
         require(light_stages[st] is not None, 'the light stage %s has no stage.dzs' % st)
+    events_meta = apply_map_events(recipe, stage_embedded['stage.dzs'])
     dzs = build_dzs(stage_embedded['stage.dzs'], recipe, light_dzs, light_stages)
     check_room_table(dzs, recipe.get('doors', []), recipe.get('joins', []))
     stage_members = dict(stage_files)
-    stage_members[stage_bfres[0]] = replace_embedded(stage_files[stage_bfres[0]], 'stage.dzs', dzs)
+    stage_bfres_body = replace_embedded(stage_files[stage_bfres[0]], 'stage.dzs', dzs)
+    if recipe.get('events'):
+        require('event_list.dat' in stage_embedded, 'the template stage has no event list')
+        try:
+            merged, indices = stage_events.merge_events(stage_embedded['event_list.dat'], recipe['events'])
+        except stage_events.EventError as exc:
+            raise BuildError(str(exc)) from exc
+        stage_bfres_body = replace_embedded(stage_bfres_body, 'event_list.dat', merged)
+        events_meta['events'] = indices
+    stage_members[stage_bfres[0]] = stage_bfres_body
     outputs = {'%s_Stage.szs' % name: base.yaz0_stored(base.sarc(stage_members))}
     rooms_meta = []
     floors = {}
@@ -1768,6 +1843,8 @@ def build(game, recipe_path, out_dir):
         meta_room['loaded_rooms'], meta_room['loaded_bytes'] = rooms, total + stage_bytes
     meta = {'ok': True, 'builder_version': VERSION, 'cache_key': key, 'name': name, 'files': files, 'rooms': rooms_meta, 'cached': False,
             'stage_bytes': stage_bytes, 'notes': memory_notes(rows, stage_bytes)}
+    if recipe.get('events'):
+        meta['events'] = events_meta
     # the metadata commits the generation last
     publish(out_dir, meta_path, (json.dumps(meta, sort_keys=True) + '\n').encode())
     return meta

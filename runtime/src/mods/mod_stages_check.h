@@ -415,9 +415,10 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai);
                 const PuzzleFields& p = a.puzzle;
                 if (p.sets.given()) produced[p.sets.value].push_back({field, a.actor + " " + a.id}), note(p.sets);
-                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until, &p.wakes_on})
+                for (const SwitchRef* r : {&p.hold, &p.appears_on, &p.locked_until, &p.wakes_on, &p.stops_on})
                     if (r->given()) consumed[r->value].push_back({field, a.actor + " " + a.id}), note(*r);
                 for (const auto& in : p.inputs) consumed[in.value].push_back({field, a.actor + " " + a.id}), note(in);
+                if (gate_kind(a.actor) && a.gate.sw.given()) consumed[a.gate.sw.value].push_back({field, a.actor + " " + a.id}), note(a.gate.sw);
                 if (a.moving.sw.given()) consumed[a.moving.sw.value].push_back({field, a.actor + " " + a.id}), note(a.moving.sw);
             }
         for (size_t di = 0; di < o.doors.size(); ++di) {
@@ -566,6 +567,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
         if (!only.empty() && s.id != only) continue;
         key_order_problems(s, out);
         switch_problems(stages, s, out);
+        gate_problems(s, out);
         std::map<unsigned, uint64_t> estimate;  // each room's archive, estimated (memory_problems)
         for (size_t i = 0; i < s.rooms.size(); ++i) {
             const Room& r = s.rooms[i];

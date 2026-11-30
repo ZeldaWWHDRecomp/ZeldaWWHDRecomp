@@ -40,6 +40,7 @@ struct PuzzleFields {
     SwitchRef hold;                // a timed crystal or torch stays on for good once this is on
     std::vector<SwitchRef> inputs;  // an AND's inputs
     SwitchRef appears_on, locked_until;  // a chest's appearing / opening switch
+    SwitchRef stops_on;            // a fire that goes out while this switch is on (with the game's fire_off_cam shot)
     bool enemies = false;          // a chest that appears when the room's enemies are defeated
     unsigned enemies_switch = 0xFF;  // that chest's switch (given by parse: the game sets it, so it stays)
     double seconds = 0;            // a timed crystal switch, a torch that burns out (0: stays)
@@ -158,7 +159,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"light", {"brightness"}},
         {"and_switch", {"inputs", "sets", "mode"}},
         {"area_switch", {"sets", "radius", "height", "once"}},
-        {"fire", {}},
+        {"fire", {"stops_on"}},
         {"lava_flame", {"timing"}},
         {"chest", {"appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}},
         // the enemies with fields of their own (mod_stages_actors.h)
@@ -166,7 +167,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
     };
-    static const std::set<std::string> all = {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
+    static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
                                               "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness"};
@@ -176,7 +177,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
             return why = "\"" + k + "\" is not a field of a " + actor, false;
     if (it == fields.end()) return true;
     if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("appears_on_switch", p.appears_on) ||
-        !sw("locked_until_switch", p.locked_until) || !sw("wakes_on_switch", p.wakes_on))
+        !sw("locked_until_switch", p.locked_until) || !sw("wakes_on_switch", p.wakes_on) || !sw("stops_on", p.stops_on))
         return false;
     // the enemies' ranges (metres: the game's parameter bytes count 100 units, 1 m, each)
     if (!number("wake_radius", 1, 25, p.wake_radius) || !number("notice_m", 1, 25, p.notice) || !number("notice_height_m", 1, 25, p.notice_height) ||
@@ -239,7 +240,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
 
 // Every switch reference of an actor, producers first (sets), for allocation and Check.
 inline std::vector<SwitchRef*> switch_refs(PuzzleFields& p) {
-    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until, &p.wakes_on};
+    std::vector<SwitchRef*> out = {&p.sets, &p.hold, &p.appears_on, &p.locked_until, &p.wakes_on, &p.stops_on};
     for (auto& r : p.inputs) out.push_back(&r);
     return out;
 }
@@ -325,10 +326,11 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
     }
     if (actor == "fire") {
         // Fire (daFire_c): switch p & 0xFF (0xFF: it burns for good), its shape (p >> 8) & 15 (15: the pedestal fire), a
-        // chest bit (p >> 12) & 31 that puts it out (31: unused), type (p >> 17) & 7, its sound (p >> 20) & 15 (as Dragon
-        // Roost's). Its switch and enemies types (out on a switch, out when the room's enemies are defeated) order the
-        // stage's fire_off_cam event, which didn't play in a mod stage in the test (the fire kept burning): not offered.
-        const uint32_t type = 0, sw = 0xFF;
+        // chest bit (p >> 12) & 31 that puts it out (31: unused), type (p >> 17) & 7 (0: out while its switch is on), its
+        // sound (p >> 20) & 15 (as Dragon Roost's). Going out and lighting again it orders the stage's fire_off_cam_ws and
+        // fire_on_cam events, which every stage's event list has (the template's, kept by the builder): the camera looks
+        // at the fire (RelActor @STARTER) for a moment, then play goes on.
+        const uint32_t type = 0, sw = p.stops_on.given() ? p.stops_on.value & 0xFFu : 0xFFu;
         n.name = "Fire";
         n.params = 0xFu << 20 | type << 17 | 31u << 12 | 0xFu << 8 | sw;
         n.angle_z = 0;

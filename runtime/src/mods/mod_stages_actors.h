@@ -200,7 +200,7 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
     if (!variant.empty() && (actor == "pot" || actor == "big_pot")) return why = actor + " has no variants", false;
     if (actor == "pot") return out.name = "kotubo", out.params = 0x707FFF3Fu, true;
     if (actor == "big_pot") return out.name = "ootubo1", out.params = 0x717FFF3Fu, true;
-    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + ")", false;
+    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + "; the gates: shutter, big_gate, drop_ladder, rising_stairs or light_bridge)", false;
     auto variants_of = [&](const std::string& kind) {
         std::string list;
         for (const auto& v : kStageVariants)

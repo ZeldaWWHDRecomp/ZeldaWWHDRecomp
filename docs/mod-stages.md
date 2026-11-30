@@ -9,8 +9,9 @@ Mod stages are experimental. A stage has rooms built from your models or taken f
 spawn points, exits, doors (plain, small-key, boss, shutter, enemies and sealed doors, bars on the back side,
 doors out of the stage), chests with small keys, the map, the compass, the boss key and the game's items,
 chests that appear on a switch or when the enemies are defeated, enemies and pots, the puzzle kit (crystal
-switches, floor switches, torches, AND switches, area switches, wired by switch names), the game's fire, lava,
-lava flames and lights, return warps, ways in from the game's rooms, save flags of its own and a dungeon map.
+switches, floor switches, torches, AND switches, area switches, wired by switch names), gates that open on a switch
+with the game's camera shot (shutters, the big gate, a drop ladder, rising stairs, the light bridge), the game's fire,
+lava, lava flames and lights, return warps, ways in from the game's rooms, save flags of its own and a dungeon map.
 
 A larger example, a three-room dungeon with a locked door, a key in a chest and an enemy, is
 `examples/guest-mods/mod-stage-dungeon` in the repository.
@@ -304,7 +305,8 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `ambient` | One of the game's ambient effects: snow, dust motes, fireflies (`variant`, see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
 | `and_switch` | The game's AND (`AND_SW0`): when every switch of `inputs` (1 to 16) is on, it sets `sets`. `mode`: `once` (default: it stays on) or `while` (it goes off again when an input goes off). It runs while its room is loaded: put it in the room where its result is needed. |
 | `area_switch` | An invisible cylinder (`SW_C00`): Link walking into it sets `sets`. `radius` (40 to 2580, default 200) and `height` (10 to 2550, default 200) in game units, its bottom at `position`. `once`: `true` (default: it stays on) or `false` (only while Link is inside). |
-| `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link, for good (a fire that goes out on a switch is not offered yet). |
+| `fire` | The game's pedestal fire (Dragon Roost's, `Fire`): it burns Link. `stops_on`: it goes out while that switch is on and lights again when it goes off, each time with the game's short camera shot of the fire (`fire_off_cam`, see [Gates and camera shots](#gates-and-camera-shots)); without it, it burns for good. |
+| `shutter`, `big_gate`, `drop_ladder`, `rising_stairs`, `light_bridge` | Gates that open on a `switch`, with the game's camera shot: see [Gates and camera shots](#gates-and-camera-shots). |
 | `moving_platform`, `elevator`, `rotating_platform`, `floor_spikes`, `blade_trap`, `spike_wall`, `beamos` | See [Moving platforms and traps](#moving-platforms-and-traps). |
 | `lava_flame` | The game's lava flame (`Yfire00`): a pillar of fire that bursts from the lava every few seconds and burns Link. `timing`: `a` (default) or `b` (the other beat: two flames side by side take turns) or `steady` (on its own clock, every four seconds or so). Place it on the lava's surface. |
 
@@ -467,7 +469,7 @@ switches are kept in the save group's save, so a switch stays on across visits (
 
 | Producer (sets a switch) | Consumer (waits for one) |
 |---|---|
-| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`) |
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`), a gate's `switch`, a fire's `stops_on` |
 
 A chest waits in one of three ways:
 
@@ -509,6 +511,70 @@ and D3 (2 Red ChuChus, the Slide Gallery's ChuChus) 126 and 125. `list_stages` l
 `game_switches` (`{"switch": 126, "field": "doors/0", "what": "enemies door (rooms 0-1): room 0 cleared, its
 bars open"}`); `set_stage_switch` with that number opens an enemies door by hand while you test. Keep the order
 of a released package's doors and enemies: a save keeps these switches by number.
+
+### Gates and camera shots
+
+When a switch opens something out of Link's sight, the game shows it: the camera swings to the gate, the gate
+opens, and play goes on. These gates do the same in a mod stage:
+
+| `actor` | The game's | What it does on its `switch` |
+|---|---|---|
+| `shutter` | `variant` `tower` (default; the Tower of the Gods' double shutter, `Htobi1`) | Its two halves (2.2 m wide together) slide 2 m apart, once: it stays open. |
+| `shutter` | `variant` `wind` (the Wind Temple's small shutter, `Htobi2`) | Opens; closes again (with its shot) when the switch goes off. |
+| `shutter` | `variant` `earth` (the Earth Temple's shutter, `Htobi3`) | Rises 3.5 m; closes again (with its shot) when the switch goes off. |
+| `big_gate` | The Tower of the Gods' iron gate (`Htetu1`, 19 m wide, 23 m high) | Shakes, then sinks 23 m into the floor. Only the camera shot holds Link; the gate goes on sinking after it. |
+| `drop_ladder` | The Earth Temple's ladder (`Mhsg`) | Placed up on a ledge, it shakes and drops to the floor below. `length_m`: 4.5, 6 (default), 9, 12 or 15. |
+| `rising_stairs` | The Earth Temple's stairs (`Msdan`) | 15 steps rise out of the floor in a row along the side its `angle` faces (7.5 m, up 4 m). `"tall": true`: 31 steps up 8 m, without a shot (as the game's). |
+| `light_bridge` | The Tower of the Gods' light bridge (`Gbrg00`, 12 m) | Appears while its switch is on, fades while it is off. |
+
+```json
+"actors": [
+  {"id": "plate", "actor": "floor_switch", "sets": "vault-open", "position": {"x": 2000, "y": 0, "z": -900}},
+  {"id": "vault", "actor": "shutter", "switch": "vault-open", "position": {"x": 2000, "y": 0, "z": -1490}, "angle": 0},
+  {"id": "ledge", "actor": "drop_ladder", "switch": 12, "length_m": 9, "position": {"x": 1500, "y": 900, "z": 1480}, "angle": 180,
+   "camera": {"position": {"x": 1500, "y": 1100, "z": 300}, "target": {"x": 1500, "y": 500, "z": 1400}, "seconds": 2.5}}
+]
+```
+
+`switch` is a switch name or number, as everywhere in the puzzle kit (a floor switch, a crystal, an AND, ...).
+The camera looks at the gate from the side its `angle` faces, a little above and to one side, as the game's
+shots do; Link waits; the gate moves; after the shot the camera returns to Link and he plays on. A gate whose
+switch is already on when the room loads is open from the start, without a shot (after a save, a visit to another
+room, or leaving the stage and coming back).
+
+- `camera` (optional): `position` and `target`, places in the room (the camera stands at `position` and looks at
+  `target`), and/or `seconds` (0.5 to 20): how long the shot stays after the camera arrives (for a shutter: after
+  it has finished opening or closing). The defaults: the tower shutter 1, the other shutters 0.7, the big gate 6, the
+  ladder 2, the stairs 3 and the bridge 2 seconds; the camera takes one second to get there.
+- `"cutscene": false` (a `drop_ladder` or `rising_stairs` only): it moves without the shot. The shutters, the big
+  gate and the bridge move only inside their shot (the game's own way), so they always have it.
+
+How it works: these actors order a stage event when their switch changes, and wait for it. The game's events for
+them are in their own dungeon's event list only, so in another stage a shutter would wait for ever. The port writes
+the events into the stage's event list (the template's, which keeps its generic events: doors, chests, the fire's
+shot): a camera that moves to a point relative to the gate, Link waiting, the gate's own steps and a pause, the
+same shape as the game's. The shutters, the big gate and the bridge look their event up by the game's name, so
+**gates of one kind in a stage share one event**: their camera shots are the same relative to each gate (Check says
+when two of them give different `camera` offsets or seconds). A ladder or stairs gets an event of its own, so its
+`camera` is its own.
+
+Limits:
+
+- A gate (and a fire with `stops_on`) notices its switch only from about a second after its room has loaded, as the
+  game's do: a switch that changes in that first second (Link arriving on a floor switch, an area switch round a
+  spawn point) leaves the gate as it was until the room loads again. Keep spawn points and doors' landings off the
+  switches that drive gates.
+- The light bridge's shot plays once per save file, as the game's: the game marks it seen in a story flag it
+  shares with the Tower of the Gods' bridge (after the Tower of the Gods it never plays). The bridge itself always
+  appears and fades with its switch.
+- The big gate sinks through the floor; it needs nothing below it, but it is 23 m high: in a lower room it shows
+  through the ceiling until it has sunk.
+- The ladder drops to the first floor below its place (its foot 10 units in front of it): put it at the top edge of
+  a ledge, its front (`angle`) facing away from the wall.
+- The camera's place is checked against walls (as the game's shots are): a camera given inside a wall is moved in
+  front of it.
+- The Wind Temple's hinged and sliding grates (`Hami2`, `Hami3`, `Hami4`) are not offered: they are the Wind Temple's
+  big set pieces, 15 m and more across.
 
 ### Moving platforms and traps
 
@@ -977,6 +1043,9 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
   two round marks: the middle one moves it, the corner one sizes it (letting go is one undo step). Selecting it
   shows its size in the Stages tab, and **Remove this lava floor**. Give the room's model a `col_lava` surface at
   the same height and **Rebuild**.
+- **Gates (open on the Switch, with a camera shot)**: **Shutter**, **Small shutter**, **Rising shutter**, **Big gate**,
+  **Drop ladder**, **Rising stairs** and **Light bridge**, 3 m ahead of Link with their front towards him, opening
+  on the **Switch** of the puzzle section.
 - **Where Link stands**: inside the stage, a spawn, a return warp, an exit (to the sea outside the lava cave
   or to a spawn of the stage), a door to another room with its lock, a chest with its item, an enemy or a
   pot. In a room of the game, the stage's entry.
@@ -1013,6 +1082,8 @@ prepared yet.
 ## Limits
 
 - The dungeon map can't be zoomed or moved by touch, and has at most five floors (the highest five).
+- Gates of one kind in a stage share their camera shot relative to the gate (see
+  [Gates and camera shots](#gates-and-camera-shots)).
 - Only the actors listed under [Actors](#actors); no boss actor yet, and no actors of a kit room's own. A mod's own
   items (`item:<id>`) can't be in a stage's chest yet.
 - A torch is lit by the game's fire (a burning stick, a fire arrow): a stage whose torch puzzle needs a stick has

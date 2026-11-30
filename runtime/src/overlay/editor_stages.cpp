@@ -386,6 +386,29 @@ void stages_area(const Value& m) {
     driven("Blade trap ahead", "blade_trap", "The Wind Temple's Blade Trap: rushes 12 m across Link's way when he comes in front");
     ImGui::SameLine();
     driven("Beamos ahead", "beamos", "The Tower of the Gods' Beamos: its laser fires at Link in sight (7 m)");
+    // the gates with the game's camera shot (docs/mod-stages.md "Gates and camera shots"): they open on the Switch above
+    ImGui::TextColored(kHead, "Gates (open on the Switch, with a camera shot)");
+    auto gate = [&](const char* label, const char* what, const char* variant, const char* tip) {
+        if (ImGui::Button(label)) {
+            Value p;
+            p["switch"] = std::string(U.sw_name);
+            if (variant) p["variant"] = variant;
+            place(what, p);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    };
+    gate("Shutter", "shutter", "tower", "The Tower of the Gods' double shutter, 3 m ahead facing you; it opens once");
+    ImGui::SameLine();
+    gate("Small shutter", "shutter", "wind", "The Wind Temple's small shutter; it closes again when the switch goes off");
+    ImGui::SameLine();
+    gate("Rising shutter", "shutter", "earth", "The Earth Temple's shutter, which rises 3.5 m; it closes again when the switch goes off");
+    gate("Big gate", "big_gate", nullptr, "The Tower of the Gods' iron gate (19 m wide), which sinks into the floor");
+    ImGui::SameLine();
+    gate("Drop ladder", "drop_ladder", nullptr, "A 6 m ladder that drops to the floor below it (\"length_m\" in the manifest)");
+    ImGui::SameLine();
+    gate("Rising stairs", "rising_stairs", nullptr, "The Earth Temple's spiral of 15 steps rising 4 m");
+    ImGui::SameLine();
+    gate("Light bridge", "light_bridge", nullptr, "The Tower of the Gods' light bridge (its shot plays once per save file)");
     ImGui::TextColored(kHead, "Decoration");
     if (ImGui::Button("Fire ahead")) place("fire", Value());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's pedestal fire (it burns Link)");

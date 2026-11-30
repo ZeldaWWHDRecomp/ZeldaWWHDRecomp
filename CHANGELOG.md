@@ -20,6 +20,15 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
+  Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
+  `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),
+  `big_gate` (the Tower of the Gods' iron gate, which sinks into the floor), `drop_ladder`, `rising_stairs` and
+  `light_bridge`; a `fire` can go out on a switch (`stops_on`) with its shot. The port writes the events these game
+  actors wait for into the stage's event list, with the camera placed from the gate's position and facing; an
+  optional `camera` (`position`, `target`, `seconds`) moves it, and `"cutscene": false` leaves it out for a ladder or
+  the stairs. Check reports gates of one kind whose shots differ (they share the game's event); the editor's Stages
+  tab places them. (`docs/mod-stages.md`, "Gates and camera shots".)
 - **Mod stages: the dungeon map's floor buttons switch floors.** A stage with `map` and rooms on several floors works as
   Nintendo's dungeons do on the map screen: a touch on a floor button on the GamePad (the D-pad up or down on the
   TV's map page with the Pro Controller) shows that floor's rooms, with its chests and boss door when Link has the
