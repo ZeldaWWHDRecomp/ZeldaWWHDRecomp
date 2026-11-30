@@ -282,6 +282,7 @@ namespace mod_stages {
 static bool fixture_has_corner_map = false;
 static CornerMap fixture_corner_map;
 bool corner_map(CornerMap& out) { if (!fixture_has_corner_map) return false; out = fixture_corner_map; return true; }
+std::string resolve(const std::string&) { return {}; }
 static uint32_t fixture_tag_actor = 0;  // the one actor the fixture's stage has
 bool actor_tag(uint32_t actor, ActorTag& out) {
     out = ActorTag{};
@@ -323,6 +324,7 @@ void set_game_calls(void (*)(Cpu*,uint32_t),uint32_t (*)(Cpu*,uint32_t,std::init
 void set_scratch_memory(uint32_t){}
 void set_scene_start(std::function<bool(const std::string&,const std::string&)>){}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)>){}
+void set_stage_names(std::function<std::string(const std::string&)>){}
 void set_appearance_open(std::function<bool(const std::string&)>){}
 // like the real install: claims a game function, which marks its byte in the hook-flag table
 static unsigned installs=0;

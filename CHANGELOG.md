@@ -25,6 +25,11 @@ what is on `devel` and not released yet (also in the
   `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
   the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
   chooses (a head, a weak spot).
+- **Mod stages: your own models in your stage.** A package's SDK v3 actors (static or skinned models with their
+  paths, combat, talk and code-mod behaviour) and room paths can stand in one of the package's own mod stages:
+  `"stage": "stage:<stage id>"`. The port changes it to the stage's game name when the package loads; the actor
+  walks its path against the stage's built collision and a code mod finds it with `wwhd_actor_find`, as on a game
+  stage. An unbuilt stage leaves the package's world content out with a line in the log.
 - **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
   Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
   `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),
