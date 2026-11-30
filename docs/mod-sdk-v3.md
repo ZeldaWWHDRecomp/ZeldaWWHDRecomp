@@ -1846,6 +1846,81 @@ The preview supports one named base-colour slot for a pot or crate, and the
 barrel's primary base-colour slot; other native objects and material slots are
 not accepted. Up to eight texture definitions can be active in one session.
 
+## Textures on native actors a code mod spawns (preview)
+
+A code (guest) mod that spawns a native actor with a parameter word of its own
+can show its own texture on those instances only. Today one target is audited:
+`Obj_Magmarock` (the magma rock, proc `0x2A`, archive `Kyjim`) whose parameter
+word carries the Rime floe magic: `(params & 0x00FFFF00)` is `0x00F10E00` or
+`0x00F10F00`. Every other magma rock (Dragon Roost, ice arrows on lava) keeps the
+game's texture. The mod declares its PNGs in `manifest.json`:
+
+```json
+"actor_textures": [
+  {"id": "floe-ice", "png": "assets/floe_ice.png", "target": "Obj_Magmarock"}
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The mod's own name, 1–32 lowercase letters, digits or `-`; unique in the package |
+| `png` | Relative `.png` inside `textures/` or `assets/`; at most 2 MiB, noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512×512 |
+| `target` | `Obj_Magmarock` |
+
+At most four entries per package; they share the session's eight texture
+definitions with owned props. Only `guest` packages may declare them; an invalid
+entry keeps the package from being enabled, with the reason. Each texture is
+decoded and declared once at start-up and uploaded as a single sRGB mip (no mip
+chain) when first bound.
+
+The [guest C header](../runtime/guest/include/wwhd_guest.h) provides:
+
+```c
+s32 wwhd_actor_texture_bind(u32 actor, const char* texture_id);
+```
+
+It binds one of the calling mod's own declared textures to one live instance.
+For `Obj_Magmarock` it replaces the base colour (`_a0`) of all 12 materials of
+`kyjim_00` (`k_yogan03` on the six `lambert2` materials, `k_yogan01` on the six
+`lambert3` ones); the second sampler (`k_yogan04`), lighting, the rock's colour
+animation (BRK) and its motion (BCK) stay the game's. The write goes to the
+instance's own material references in its solid heap; no shared model, material
+or texture of the game is changed.
+
+Call it in the actor's create, after the game's create returned `4`
+(`cPhs_COMPLEATE`), before its first execute and draw: for example in a
+`WWHD_REPLACE` of `daObjMagmarock_Create` (`0x0236E964`) right after calling the
+original. Later calls are refused. While the instance lives, the port re-binds
+the texture after each native material refresh of that model (every draw). An
+instance whose process, class, parameter word, model or heap no longer matches
+is forgotten and draws the game's texture.
+
+| Result | Meaning |
+| --- | --- |
+| `1` `WWHD_ACTOR_TEXTURE_BOUND` | Bound (again with the same texture: also `1`) |
+| `0` `WWHD_ACTOR_TEXTURE_NOT_ADMITTED` | Not an admitted instance (another actor, a game magma rock, a stale pointer) |
+| `-1` `WWHD_ACTOR_TEXTURE_UNKNOWN` | This mod declared no texture of that id |
+| `-2` `WWHD_ACTOR_TEXTURE_OUTSIDE_WINDOW` | Not in the create window (already executing/drawing, no model yet), or called from a draw callback |
+| `-3` `WWHD_ACTOR_TEXTURE_LAYOUT` | The model, its 12 materials or its heap are not the audited private layout |
+| `-4` `WWHD_ACTOR_TEXTURE_UNAVAILABLE` | The texture could not be prepared, or the port's material refresh hook is not available |
+| `-5` `WWHD_ACTOR_TEXTURE_BUSY` | Bound already with another texture, or 32 instances are bound |
+
+```c
+WWHD_GAME_ORIGINAL(0x0236E964, s32, rock_create_original, (u8* rock));
+WWHD_REPLACE(0x0236E964, s32, rock_create, (u8* rock)) {
+    s32 r = rock_create_original(rock);
+    if (r == 4 && my_floe(rock)) wwhd_actor_texture_bind((u32)rock, "floe-ice");
+    return r;
+}
+```
+
+Snapshots: the instance bindings are host state. After a full-state load,
+instances restored from the state draw the game's texture until they are deleted
+(a floe lives about 12 seconds); instances created after the load bind again.
+The texture cache itself is snapshot-owned like the owned props' cache. The
+binding writes only guest-side texture references, so it works the same on
+Metal and Vulkan.
+
 Mod-shipped simple JPAC sprites are not registered in this preview. The isolated
 writer is experimental: native draw selectors, private texture-context binding,
 and snapshot-safe bank ownership and retained texture/emitter lifetimes still

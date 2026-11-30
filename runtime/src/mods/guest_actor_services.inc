@@ -177,6 +177,18 @@ void svc_particle_at(Cpu* c){
     *c=caller;
     c->r[3]=story_particles::burst_named(c,name,{position,room},{scale,alpha});
 }
+// wwhd_actor_texture_bind(actor, texture_id): one of this mod's declared "actor_textures" on one admitted live
+// native instance, in its create window (guest_actor_textures.h has the rules and results).
+void svc_actor_texture_bind(Cpu* c){
+    const Cpu caller=*c;
+    auto& mod=owner(c);const uint32_t actor=c->r[3],name_ptr=c->r[4];std::string id;
+    int32_t result=guest_actor_textures::kUnknownTexture;
+    if(g_actor_draw_callback)result=guest_actor_textures::kOutsideWindow;
+    else if(!mod_string(mod,name_ptr,guest_actor_textures::kMaxId,id)||!guest_actor_textures::texture_id_ok(id))result=guest_actor_textures::kUnknownTexture;
+    else if(!native_texture_refresh::installed())result=guest_actor_textures::kTextureUnavailable;
+    else result=guest_actor_textures::bind(c,mod.id,actor,id);
+    *c=caller;c->r[3]=uint32_t(result);
+}
 void svc_scene_music_register(Cpu* c){
     auto& mod=owner(c);const uint32_t callback=c->r[3];c->r[3]=0;if(!callback||!actor_owned_function(mod.id,callback)||g_actor_registry.in_flight())return;
     const std::string owner_id=mod.id;

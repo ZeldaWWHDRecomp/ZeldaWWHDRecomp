@@ -87,6 +87,9 @@
 #include "story_item_get_icon.h"
 #include "story_actor_textures.h"
 #include "story_prop_textures.h"
+#include "guest_actor_textures.h"
+#include "guest_actor_textures_manifest.h"
+#include "native_texture_refresh.h"
 #include "story_props.h"
 #include "story_particles.h"
 #include "mod_hash.h"
@@ -495,6 +498,33 @@ bool prop_texture_binding_valid(const story_actor_textures::Binding& binding){
     story_prop_textures::Context context{binding.actor,binding.pid,binding.epoch,binding.generation,
         ld32(binding.actor+0x790),binding.private_begin,binding.private_end};
     return prop_texture_context_valid(context)&&binding.no_pattern_animation;
+}
+// The one owner verifier of story_actor_textures: owned props (their reserved profile) or a guest-bound native actor.
+bool texture_binding_valid(const story_actor_textures::Binding& binding){
+    if(binding.actor<mem::kMem2Start||binding.actor>mem::kMem2End-0x10)return false;
+    return ld16(binding.actor+0xE)==story_props::kProfile?prop_texture_binding_valid(binding):guest_actor_textures::binding_valid(binding);
+}
+// A code mod's "actor_textures" (guest_actor_textures_manifest.h): each PNG declared once at start-up for its
+// target. All of the package's declarations or none; a refusal is logged and its binds answer "unknown texture".
+void declare_actor_textures(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir){
+    std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
+    if(!guest_actor_textures::parse(manifest,textures,why)){LOG("[actor_textures] %s: not declared: %s",mod.c_str(),why.c_str());return;}
+    if(textures.empty())return;
+    const size_t cache=story_actor_textures::checkpoint(),own=guest_actor_textures::checkpoint();
+    auto refuse=[&](const std::string& texture,const std::string& reason){story_actor_textures::rollback(cache);guest_actor_textures::rollback(own);LOG("[actor_textures] %s:%s: not declared: %s",mod.c_str(),texture.c_str(),reason.c_str());};
+    namespace fs=std::filesystem;
+    for(const auto& t:textures){
+        fs::path path=package_dir;bool linked=false;
+        for(const auto& part:fs::path(t.png)){path/=part;if(fs::is_symlink(path))linked=true;}
+        if(linked)return refuse(t.id,"symlink path denied");
+        std::error_code error;
+        if(!fs::is_regular_file(path,error)||fs::file_size(path,error)>2u*1024u*1024u)return refuse(t.id,"PNG missing or larger than 2 MiB");
+        std::ifstream file(path,std::ios::binary);std::vector<uint8_t> bytes(size_t(fs::file_size(path)));
+        if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))return refuse(t.id,"PNG read failed");
+        const uint32_t token=story_actor_textures::declare_png(mod+":actor-texture:"+t.id+":"+t.target+":"+t.png,bytes,why);
+        if(!token||!guest_actor_textures::declare(mod,t.id,t.target,token,why))return refuse(t.id,why);
+    }
+    LOG("[actor_textures] %s: %zu texture(s) declared",mod.c_str(),textures.size());
 }
 // models a content package's start-up couldn't prepare (mod, words), for the editor's status
 std::mutex g_world_model_notes_mutex;
@@ -1175,7 +1205,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
-    {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},
+    {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
     {"wwhd_scene_music_register",svc_scene_music_register},
     {"wwhd_audio_epoch",svc_audio_epoch},{"wwhd_audio_open",svc_audio_open},
     {"wwhd_audio_available",svc_audio_available},{"wwhd_audio_submit",svc_audio_submit},{"wwhd_audio_close",svc_audio_close},
@@ -1402,6 +1432,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
             LOG("[items] %s: %zu item(s) from the manifest",loaded.id.c_str(),items.size());
         }
         load_world(loaded.id,manifest,pkg.path,pkg.data_path);
+        declare_actor_textures(loaded.id,manifest,pkg.path);
     } catch(const std::exception& e) {LOG("[guestmods] %s: manifest quests not read: %s",loaded.id.c_str(),e.what());}
     g_loaded.push_back(std::move(loaded));
     guard.handle = nullptr; // module functions remain resident for the process lifetime
@@ -1723,11 +1754,12 @@ void init() {
     // residents, props, switches, doors and enemies live even when no package declares one at start-up).
     // Without --editor and without declarations nothing here runs or allocates.
     const bool world_actors=story_actors::declared()||editor::launch_mode();
+    if(story_actor_textures::declared()&&!story_actor_textures::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},
+         [](const story_actor_textures::Texture&){return false;},texture_binding_valid))
+        exception_report::raise("Owned texture binding unavailable");
     if(world_actors) {
         if(story_actor_textures::declared()){
-            if(!story_actor_textures::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},
-                 [](const story_actor_textures::Texture&){return false;},prop_texture_binding_valid)||
-               !story_prop_textures::configure(prop_texture_context_valid))
+            if(!story_prop_textures::configure(prop_texture_context_valid))
                 exception_report::raise("Owned prop texture binding unavailable");
             story_props::set_texture_apply([](Cpu* c,uint32_t prop_token,uint32_t actor,uint32_t pid,uint32_t texture_token,uint32_t begin,uint32_t end,bool ready_only){
                 uint32_t owner=0,epoch=0,generation=0;
@@ -1771,6 +1803,18 @@ void init() {
                 if(world_actor_overlap(n)&&addr==wait_addresses[n])native_wait_known_world_actor[n]=fn;
             set_mod_hook_flag(ordinal);
         });
+    }
+    // Textures a code mod binds to native actors it spawns: re-bound after each native material refresh of an
+    // admitted instance (native_texture_refresh.h, shared with owned props). Nothing installs without a declaration.
+    if(guest_actor_textures::declared()){
+        native_texture_refresh::configure(call_original);
+        auto texture_owner=[](uint32_t addr){auto it=g_chains.find(addr);return it==g_chains.end()?std::string():it->second.replace_mod;};
+        if(!native_texture_refresh::add(guest_actor_textures::refreshed)||!native_texture_refresh::install(texture_owner,[](uint32_t addr,PpcFunc fn){
+            int ordinal=ordinal_of(addr);
+            if(ordinal<0)fatal("[guestmods] actor textures: %08X is not a game function",addr);
+            Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's native actor textures";
+            set_mod_hook_flag(ordinal);
+        }))LOG("[actor_textures] the native material refresh is taken by %s: guest actor textures stay off",texture_owner(native_texture_refresh::address()).c_str());
     }
     if(story_actor_textures::declared()&&!story_actor_textures::allocate_session())exception_report::raise("Owned prop texture snapshot cache allocation failed");
     // 8152/8153 have native visual and finite-emitter proof. Door debris remains a
@@ -2232,6 +2276,7 @@ void state_loaded() {
     story_mail::state_loaded();
     story_scenes::state_loaded();
     story_actors::state_loaded();
+    guest_actor_textures::state_loaded();
     story_treasure_chest::state_loaded();
     story_chart::state_loaded();
     story_notebook::state_loaded();

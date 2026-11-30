@@ -20,6 +20,12 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod SDK: textures on native actors a code mod spawns** (preview). A code mod can declare its own PNGs in
+  `manifest.json` (`"actor_textures"`: id, png, target) and show one on a single live instance with
+  `wwhd_actor_texture_bind(actor, id)`, in that actor's create. The first audited target is the magma rock
+  (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour on that
+  instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
+  Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
 - **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
   switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
   crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches
