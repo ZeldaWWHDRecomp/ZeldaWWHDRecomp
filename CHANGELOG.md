@@ -26,6 +26,14 @@ what is on `devel` and not released yet (also in the
   (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour (or, with
   `"sampler": "_a1"`, its second texture, the lava glow) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
   Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
+- **Mod stages: extra materials, more textures per room.** A room's ground model can now have materials of its own
+  (`"extra_materials"`: `{"wall_lower": {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/lower.png"}}}`):
+  each one a copy of a kit material (its shader, samplers, render state, light and texture animations) that samples
+  new pictures in place of some of its kit textures. So a room is no longer limited to the kit room's texture slots
+  (often one wall slot): a lower wall course, a floor border and pillars can each have their own picture, lit and
+  shaded as the kit's surface. Up to 8 extra materials and 8 different pictures per room, on top of the 8 texture
+  overrides; each picture is stored once per room and `check_stage` counts it in the 96 MiB estimate of the rooms
+  loaded together. (`docs/mod-stages.md`, "Extra materials".)
 - **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
   switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
   crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches

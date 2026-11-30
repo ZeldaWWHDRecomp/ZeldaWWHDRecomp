@@ -145,6 +145,7 @@ can't lend one: the build says "the light stage has no light of its own" (the Ri
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
 | `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
+| `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | Up to 16 of the game's actors (see [Actors](#actors)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
@@ -495,7 +496,8 @@ want it around the origin, and make the spawns, exits and doors fit it.
 
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
   (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
-  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures)). Up to 20000 visible triangles per
+  pictures: [New pictures for kit textures](#new-pictures-for-kit-textures), and have materials of its own:
+  [Extra materials](#extra-materials)). Up to 20000 visible triangles per
   room, with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
@@ -643,6 +645,44 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`
   reports a missing picture or a size the builder refuses; the builder reports a name the kit room doesn't have.
 
+### Extra materials
+
+A texture override changes a kit texture everywhere in the room: all of the room's walls drawn with the kit's wall
+material show the one new wall picture. The game's dungeon rooms use 8 to 15 colour textures each (a lower wall
+course, a floor border, pillars, door frames); a kit room often has one wall material. `extra_materials` gives a room
+**materials of its own**: each one a copy of a kit material that samples new pictures in place of some of its kit
+textures.
+
+```json
+{"room": 0, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "stage-tex/hall.glb",
+ "materials": {"floor": "Y_keyitem_boots_dragon3_lambert108_v", "wall": "lambert5_v", "plinth": "wall_lower"},
+ "textures": {"Txy_koori6": "stage-tex/frost_wall.png"},
+ "extra_materials": {
+   "wall_lower":   {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/wall_lower.png"}},
+   "pillar":       {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/pillar.png"}},
+   "floor_border": {"from": "Y_keyitem_boots_dragon3_lambert108_v", "textures": {"Txy_koori8": "stage-tex/border.png"}}}}
+```
+
+- The key is the new material's name (letters, digits, `_`, `.`, `-`; not a name the kit room's materials have). The
+  ground model's material of that name is drawn with it, as a kit material's name is; `materials` can also map other
+  model materials to it (`"plinth": "wall_lower"` above).
+- `from` is a kit material of the room's kit room (`list_kit_materials`). The copy keeps everything of it: its
+  shader, its samplers (repeat or clamp), its render state (opaque, cut out or see-through), its light and its
+  texture animations. So the new surface is lit and shaded exactly as the kit's surface is; only the picture differs.
+- `textures` maps 1 to 4 of the textures `from` samples to the package's PNGs (the same pictures as for
+  [New pictures for kit textures](#new-pictures-for-kit-textures): colour textures only, 64 to 1024 wide, 8 to 1024
+  high, a full mip chain made for you). The textures it doesn't name stay the kit's.
+- The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
+  change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
+  `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
+- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+  lists it under `unused_extra_materials`).
+- Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
+- Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
+  feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
+  [HUD texture budget](mod-sdk-v2.md#packages-with-content-and-images)). Since this update stage pictures don't count.
+
 ### Memory
 
 The game keeps the room Link is in **and every room its room table lists** (each room behind one of its doors,
@@ -651,14 +691,16 @@ doors loads many rooms. They share the game's memory for room archives: when the
 and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
 
 - A room archive holds only what the room draws: its ground model, the kit materials it uses, the kit textures
-  those sample (or their new pictures) and the kit's shader archives. So its size follows the room: a small room
-  with the kit's own pictures takes 1 to 2 MiB; new pictures take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512)
-  each, in every room that uses them (each room archive is separate: a picture several rooms share is in each).
+  those sample (or their new pictures), its extra materials' pictures and the kit's shader archives. So its size
+  follows the room: a small room with the kit's own pictures takes 1 to 2 MiB; new pictures (texture overrides and
+  extra materials' pictures alike) take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512) each, in every room that uses
+  them (each room archive is separate: a picture several rooms share is in each; inside one room a picture several
+  extra materials use is stored once).
 - **Keep each room's loaded rooms under 96 MiB** together with the stage archive (about 6 MiB). The guideline:
   rooms loaded together x their typical size. Nine rooms of 10 MiB (six 512 x 512 and two 1024 x 1024 pictures
   each) fit; nine rooms with six 1024 x 1024 pictures each (35 MiB) do not.
-- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, the
-  ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
+- `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, texture
+  overrides and extra materials' pictures, the ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
   archive and what it loads with its rooms, and the result's notes name a room over the limit.
 - Over the limit: give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
   its two neighbours), use smaller pictures where they are seen from afar, or the kit's own textures in some rooms.

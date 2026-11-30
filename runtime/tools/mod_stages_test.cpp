@@ -329,6 +329,70 @@ int main() {
         }
     }
 
+    // extra materials: new materials of the room, copies of a kit material sampling package PNGs
+    {
+        std::string text = kValid;
+        text.replace(text.find("\"materials\": {\"wall\": \"wall_v\"}"), 0,
+                     "\"extra_materials\": {\"wall_lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "
+                     "\"pillar\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\", \"Txq_toudo.\": \"stage-tex/brass.png\"}}}, ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why));
+        const auto& xs = m[0].rooms[0].extra_materials;
+        assert(xs.size() == 2 && xs.at("wall_lower").from == "wall_v" && xs.at("wall_lower").textures.at("Txy_koori6") == "stage-tex/lower.png" &&
+               xs.at("pillar").textures.size() == 2 && m[0].rooms[1].extra_materials.empty());
+        const Value tr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; });
+        const Value& rx = tr.get("rooms").array[0].get("extra_materials");
+        assert(rx.get("pillar").get("from").string() == "wall_v" && rx.get("pillar").get("textures").get("Txq_toudo.").string() == "/pkg/stage-tex/brass.png");
+        assert(tr.get("rooms").array[1].get("extra_materials").type == Value::Null);
+        // the shape: a name of letters, digits, _ . -; "from" and 1..4 textures; pictures of the package; nothing else
+        const std::vector<std::pair<std::string, std::string>> bad = {
+            {"\"wall_lower\"", "\"wall lower\""},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"textures\": {}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"from\": \"wall_v\", \"shader\": 1, \"textures\": {\"Txy_koori6\": \"stage-tex/lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"../lower.png\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.jpg\"}}, "},
+            {"\"Txy_koori6\": \"stage-tex/lower.png\"}}, ", "\"Txy_koori6\": \"stage-tex/lower.png\", \"a\": \"x/a.png\", \"b\": \"x/b.png\", \"c\": \"x/c.png\", \"d\": \"x/d.png\"}}, "}};
+        for (const auto& [from, to] : bad) {
+            std::string t = text;
+            t.replace(t.find(from), from.size(), to);
+            assert(!parse(parse_json(t), m, why) && why.find("extra") != std::string::npos);
+        }
+        // up to 8 extra materials and 8 different pictures a room (each texture here a picture of its own)
+        auto many = [&](unsigned materials, unsigned each) {
+            std::string x = "\"extra_materials\": {";
+            for (unsigned k = 0; k < materials; ++k) {
+                x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {";
+                for (unsigned j = 0; j < each; ++j) x += std::string(j ? ", " : "") + "\"T" + std::to_string(j) + "\": \"p/" + std::to_string(k) + "_" + std::to_string(j) + ".png\"";
+                x += "}}";
+            }
+            std::string t = kValid;
+            t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+            return parse(parse_json(t), m, why);
+        };
+        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        // check: a missing picture and a size the builder refuses are errors at the extra material's field
+        auto png = [](uint32_t w, uint32_t h) {
+            std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+            for (uint32_t v : {w, h})
+                for (int k = 3; k >= 0; --k) b.push_back(uint8_t(v >> (8 * k)));
+            b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
+            return b;
+        };
+        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""}}) {
+            const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "stage-tex/lower.png" ? lower : p == "stage-tex/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
+            unsigned found = 0;
+            for (const auto& pr : probs)
+                found += pr.field.rfind("rooms/0/extra_materials/", 0) == 0 && pr.field.find("/textures/Txy_koori6") != std::string::npos && pr.severity == "error" &&
+                         pr.message.find(expect) != std::string::npos;
+            assert(found == (expect.empty() ? 0u : 1u));  // a picture two extra materials share is checked (and counted) once
+        }
+        // a kit room used as it is has none
+        std::string t = text;
+        t.replace(t.find("\"ground\": \"assets/room.glb\""), std::strlen("\"ground\": \"assets/room.glb\""), "\"ground\": \"kit\"");
+        assert(!parse(parse_json(t), m, why) && why.find("extra materials") != std::string::npos);
+    }
+
     // phase 3: the dungeon map's title and the rooms' floors
     {
         std::string text = kValid;
@@ -903,6 +967,19 @@ int main() {
                 if (pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos) (pr.field == "rooms/0" ? hub : others)++;
             if (hub != (side == 1024u) || others) fprintf(stderr, "memory warnings: hub %u others %u (side %u)\n", hub, others, side);
             assert(hub == (side == 1024u) && !others);
+        }
+        // the extra materials' pictures count as overrides do: two 1024 x 1024 pictures per room are over the budget;
+        // the same picture shared by both extra materials of each room is stored (and counted) once and fits
+        for (bool shared : {false, true}) {
+            std::string t = stage(10);
+            const std::string from = "\"textures\": {\"Txy_koori8\": \"a.png\", \"Txy_koori6\": \"b.png\"}";
+            const std::string to = std::string("\"extra_materials\": {\"lower\": {\"from\": \"wall_v\", \"textures\": {\"Txy_koori6\": \"a.png\"}}, ") +
+                                   "\"border\": {\"from\": \"floor_v\", \"textures\": {\"Txy_koori8\": \"" + (shared ? "a" : "b") + ".png\"}}}";
+            for (size_t at; (at = t.find(from)) != std::string::npos;) t.replace(at, from.size(), to);
+            unsigned hub = 0;
+            for (const auto& pr : check(parse_json(t), [&](const std::string& p) { return p == "g.glb" ? std::vector<uint8_t>{} : png(1024, 1024); }))
+                hub += pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos && pr.field == "rooms/0";
+            assert(hub == (shared ? 0u : 1u));
         }
     }
     printf("mod_stages_test: ok\n");

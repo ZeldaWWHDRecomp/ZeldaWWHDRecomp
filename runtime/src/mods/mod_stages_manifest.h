@@ -27,6 +27,9 @@ namespace mod_stages {
 using mods::json::Value;
 
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
+inline constexpr unsigned kMaxExtraMaterials = 8;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS)
+inline constexpr unsigned kMaxExtraPictures = 8;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
+inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxRoomActors = 16, kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
@@ -81,6 +84,14 @@ struct Room {
     std::string material;  // the kit material the ground is drawn with ("" the kit's first)
     std::map<std::string, std::string> materials;  // GLB material name -> kit material
     std::map<std::string, std::string> textures;   // kit texture name -> the package's PNG that replaces its picture
+    // "extra_materials": new materials of the room, each a copy of a kit material ("from") sampling package PNGs in
+    // place of some of its kit textures (stage_builder.py extra_materials)
+    struct ExtraMaterial {
+        std::string from;
+        std::map<std::string, std::string> textures;  // kit texture the copy samples -> the package's PNG
+        bool operator==(const ExtraMaterial&) const = default;
+    };
+    std::map<std::string, ExtraMaterial> extra_materials;
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
     std::vector<RoomActor> actors;
@@ -339,7 +350,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "spawns", "exits", "actors", "floor"})) return why = at + "unknown room field", false;
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor"})) return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
             if (rv.get("floor").type != Value::Null) {
@@ -381,6 +392,32 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "textures maps a kit texture name (as list_kit_materials shows it) to a .png file of the package", false;
                     r.textures[k] = tv.text;
                 }
+            }
+            if (rv.get("extra_materials").type != Value::Null) {  // stage_builder.py extra_materials
+                const Value& xs = rv.get("extra_materials");
+                const std::string shape = "extra_materials maps up to " + std::to_string(kMaxExtraMaterials) +
+                                          " new material names to {\"from\": \"<kit material>\", \"textures\": {\"<kit texture>\": \"<.png of the package>\"}} (1 to " +
+                                          std::to_string(kMaxExtraTextures) + " textures)";
+                if (xs.type != Value::Object || xs.object.size() > kMaxExtraMaterials) return why = rat + shape, false;
+                if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no extra materials", false;
+                std::set<std::string> pictures;
+                for (const auto& [name, xv] : xs.object) {
+                    Room::ExtraMaterial x;
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures"}) || xv.get("from").type != Value::String ||
+                        xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
+                        xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
+                        return why = rat + shape, false;
+                    x.from = xv.get("from").text;
+                    for (const auto& [k, tv] : xv.get("textures").object) {
+                        if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
+                            return why = rat + "extra material " + name + ": textures maps a texture of its kit material (as list_kit_materials shows it) to a .png file of the package", false;
+                        x.textures[k] = tv.text;
+                        pictures.insert(tv.text);
+                    }
+                    r.extra_materials[name] = x;
+                }
+                if (pictures.size() > kMaxExtraPictures)
+                    return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
             }
             const Value& spawns = rv.get("spawns");
             if (spawns.type != Value::Array || spawns.array.empty() || spawns.array.size() > kMaxSpawns) return why = rat + "spawns must be a list of 1 to " + std::to_string(kMaxSpawns), false;
@@ -882,6 +919,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
             Value& tex = v["textures"];
             tex.type = Value::Object;
             for (const auto& [k, png] : room.textures) tex[k] = ground(png);  // the package file on this machine
+        }
+        if (!room.extra_materials.empty()) {
+            Value& xs = v["extra_materials"];
+            xs.type = Value::Object;
+            for (const auto& [name, x] : room.extra_materials) {
+                Value e;
+                e["from"] = x.from;
+                Value& tex = e["textures"];
+                tex.type = Value::Object;
+                for (const auto& [k, png] : x.textures) tex[k] = ground(png);
+                xs[name] = e;
+            }
         }
         Value& spawns = v["spawns"];
         spawns.type = Value::Array;

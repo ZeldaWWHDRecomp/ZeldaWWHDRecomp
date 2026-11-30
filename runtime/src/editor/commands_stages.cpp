@@ -326,7 +326,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         return r;
     }
     if (command == "import_texture") {
-        // a picture for a room's "textures" (stage_builder.py override_textures): the size rules are the builder's
+        // a picture for a room's "textures" or "extra_materials" (stage_builder.py override_textures): the size rules are the builder's
         Package* pkg = package(p, why);
         if (!pkg) return r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
@@ -363,7 +363,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         r["texture"] = as;
         r["width"] = double(width);
         r["height"] = double(height);
-        r["next"] = "set_stage_field rooms/<n>/textures {\"<kit texture>\": \"" + as + "\"} (list_kit_materials names a kit room's textures), then rebuild_stage";
+        r["next"] = "set_stage_field rooms/<n>/textures {\"<kit texture>\": \"" + as + "\"} (list_kit_materials names a kit room's textures), or for a surface of its own "
+                    "rooms/<n>/extra_materials {\"<new material>\": {\"from\": \"<kit material>\", \"textures\": {\"<kit texture>\": \"" + as + "\"}}}, then rebuild_stage";
         ok = true;
         return r;
     }
