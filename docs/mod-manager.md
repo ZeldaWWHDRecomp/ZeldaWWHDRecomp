@@ -650,6 +650,15 @@ randomized game, which adds its own messages for its items, work together
   message over <base>: N messages of the mod, M kept from the base ...`, with
   the labels taken from the base pack (for example `00165, 00191`).
 
+**Missing messages:** if the game still asks for a numbered message no pack
+has (a broken pack, a seed made for other text), it shows a stand-in line,
+"(This message is missing from the game's text.)", in an ordinary message box
+instead of stalling the event, and the log names the message once
+(`runtime/src/mods/message_fallback.{h,cpp}`, a hook on the game's message
+lookup on all three releases). Test aids: `WWHD_MESSAGE_FALLBACK=0` turns it
+off, `WWHD_MESSAGE_FALLBACK_LOG=1` logs every lookup while a stand-in is shown,
+and `WWHD_TEXT_MERGE=0` reads a text mod's pack unmerged.
+
 **For mod authors:** ship your whole pack as before, or only the message
 archives you change; either way only your changed lines replace the game's.
 To remove a line from the game, change its text: a message missing from your
