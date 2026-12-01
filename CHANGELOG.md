@@ -284,6 +284,15 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: the first start after installing or updating a mod no longer waits for its stages.** A mod with a
+  stage of its own (The Rime Observatory has 14 rooms) used to hold the game for about half a minute, with no
+  window, while the port built the stage from your game files. Now the build runs in the background while the code
+  mods compile and the game starts: the title screen comes up as usual, a line at the bottom says "Building The Rime
+  Observatory: room 5 of 14", and only going into the stage waits for it. The build itself is much faster too (the
+  rooms build in parallel, each picture is prepared once for all rooms): The Rime Observatory takes 3 to 5 seconds
+  instead of about 30. An update that changes one room rebuilds only that room. The built stages are the same as
+  before. (`WWHD_MOD_STAGES_SYNC=1` builds before the game starts, as before; docs/mod-stages.md, "Building".)
+
 - **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
   @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
   the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
