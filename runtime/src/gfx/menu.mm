@@ -533,6 +533,24 @@ void install_menu(NSWindow* tv) {
     add(g, @"Full-size torchlight", @selector(toggleFullLight:), @"").toolTip =
         @"Torches and other point lights at the screen's resolution: no blocky, flickering outlines around lit objects";
     [g addItem:[NSMenuItem separatorItem]];
+    // HUD fades (mods/hud_fade.h; #453), as Settings > Display > Screen (HUD)
+    NSMenuItem* hudItem = [g addItemWithTitle:@"Screen (HUD)" action:nil keyEquivalent:@""];
+    NSMenu* hudMenu = [[NSMenu alloc] initWithTitle:@"Screen (HUD)"];
+    hudItem.submenu = hudMenu;
+    toggle(hudMenu, @"Minimal HUD", ^BOOL { return mods::hud_minimal_on(); }, ^(BOOL on) { mods::set_hud_minimal_on(on); },
+           @"All the fades below at once: a clean picture, and less burn-in on OLED screens. The Show HUD shortcut "
+           @"(Settings > Shortcuts) brings everything back for a few seconds");
+    [hudMenu addItem:[NSMenuItem separatorItem]];
+    toggle(hudMenu, @"Hearts only in combat", ^BOOL { return mods::hud_fade_on(0); }, ^(BOOL on) { mods::set_hud_fade_on(0, on); },
+           @"Shown with the sword out, while locked on, after a hit or a heal, and at low life");
+    toggle(hudMenu, @"Rupees only when they change", ^BOOL { return mods::hud_fade_on(1); }, ^(BOOL on) { mods::set_hud_fade_on(1, on); },
+           @"Shown for a few seconds after the count changed, and in shops");
+    toggle(hudMenu, @"Magic only while used", ^BOOL { return mods::hud_fade_on(2); }, ^(BOOL on) { mods::set_hud_fade_on(2, on); },
+           @"Shown for a moment whenever magic is used or refilled");
+    toggle(hudMenu, @"Buttons only when needed", ^BOOL { return mods::hud_fade_on(3); }, ^(BOOL on) { mods::set_hud_fade_on(3, on); },
+           @"The button icons show while locked on or with an item out, and for a few seconds when a button offers a "
+           @"new action (Open, Speak, Climb...) or an item was set on X, Y or R");
+    [g addItem:[NSMenuItem separatorItem]];
     NSMenuItem* bloomItem = [g addItemWithTitle:@"Bloom strength" action:nil keyEquivalent:@""];
     NSMenu* bloomMenu = [[NSMenu alloc] initWithTitle:@"Bloom strength"];
     bloomItem.submenu = bloomMenu;

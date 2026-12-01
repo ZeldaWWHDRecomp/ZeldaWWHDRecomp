@@ -3,15 +3,19 @@
 // per-step reading, and what aspect.cpp's Pane hooks ask.
 //
 // Panes (the game's HUD layout, found with WWHD_PLAYCTX_LOG=2 / WWHD_ASPECT_TRACE_FRAME):
-//   L_HeartAll_00 the hearts, L_Rupy_00 the rupee counter, L_MagicBar_00 the magic bar. Each is faded
-//   through its own alpha (nw::lyt::Pane +0x45) for the matrix calculation, which passes it on to the
-//   children that inherit alpha; fully faded it isn't drawn at all.
+//   L_HeartAll_00 the hearts, L_Rupy_00 the rupee counter, L_MagicBar_00 the magic bar; the buttons (#453):
+//   CommandGuide_00's N_All_00 (the cluster: A, B, X, Y, R, ZR and their words; told apart from the other
+//   N_All_00 by its child P_ZR_00, as aspect_panes.h does) and L_Shortcut_00 (the d-pad's shortcut icons
+//   under the hearts). Each is faded through its own alpha (nw::lyt::Pane +0x45) for the matrix
+//   calculation, which passes it on to the children that inherit alpha; fully faded it isn't drawn at all.
 //   The button cluster hidden while the touch controls show the context buttons (context_touch.cpp):
 //   N_X_00, N_Y_00, N_R_00 (the item buttons), P_B_00, P_ZR_00, L_CommandA_00, W_SetSeatA_00 and
 //   P_SetSeatASpecial_00 (A and its seat): only in TV layouts (the GamePad's own screens keep theirs).
 //
-// Options (settings.ini hudFadeHearts, hudFadeRupees, hudFadeMagic; all off by default; tests:
-// WWHD_HUD_FADE=hearts,rupees,magic, not saved). WWHD_HUD_FADE_LOG=1 logs what each wants on change.
+// Options (settings.ini hudFadeHearts, hudFadeRupees, hudFadeMagic, hudFadeButtons; all off by default; Minimal
+// HUD is all four at once; tests: WWHD_HUD_FADE=hearts,rupees,magic,buttons or =minimal, not saved).
+// WWHD_HUD_FADE_LOG=1 logs what each wants on change. The Show HUD shortcut (input_map::kShowHud) calls
+// hud_show_all(): everything back for 5 s.
 #include "hud_fade.h"
 
 #include <atomic>
@@ -31,19 +35,19 @@ namespace mods {
 namespace {
 using namespace hudfade;
 
-constexpr const char* kKeys[kCount] = {"hudFadeHearts", "hudFadeRupees", "hudFadeMagic"};
-constexpr const char* kNames[kCount] = {"hearts", "rupees", "magic"};
-constexpr const char* kPanes[kCount] = {"L_HeartAll_00", "L_Rupy_00", "L_MagicBar_00"};
+constexpr const char* kKeys[kCount] = {"hudFadeHearts", "hudFadeRupees", "hudFadeMagic", "hudFadeButtons"};
+constexpr const char* kNames[kCount] = {"hearts", "rupees", "magic", "buttons"};
+constexpr const char* kPanes[kCount] = {"L_HeartAll_00", "L_Rupy_00", "L_MagicBar_00", "L_Shortcut_00"};
 constexpr const char* kCluster[] = {"N_X_00", "N_Y_00", "N_R_00", "P_B_00", "P_ZR_00", "L_CommandA_00", "W_SetSeatA_00",
                                     "P_SetSeatASpecial_00"};
 constexpr uint32_t kPaneName = 0x80;
 
-std::atomic<int> g_on[kCount] = {-1, -1, -1};
+std::atomic<int> g_on[kCount] = {-1, -1, -1, -1};
 const char* test_env() { return getenv("WWHD_HUD_FADE"); }
 bool option(int e) {
     int v = g_on[e].load(std::memory_order_relaxed);
     if (v >= 0) return v != 0;
-    if (const char* t = test_env(); t && *t) v = strstr(t, kNames[e]) != nullptr;
+    if (const char* t = test_env(); t && *t) v = strstr(t, kNames[e]) != nullptr || strstr(t, "minimal") != nullptr;
     else {
         std::string s;
         v = hostui::get(kKeys[e], s) && s == "1";
@@ -51,7 +55,8 @@ bool option(int e) {
     g_on[e].store(v, std::memory_order_relaxed);
     return v != 0;
 }
-bool any_on() { return option(kHearts) || option(kRupees) || option(kMagic); }
+bool any_on() { return option(kHearts) || option(kRupees) || option(kMagic) || option(kButtons); }
+std::atomic<bool> g_show_all{false};  // the Show HUD shortcut was pressed (taken by the next step)
 bool log_on() {
     static const bool on = getenv("WWHD_HUD_FADE_LOG") != nullptr;
     return on;
@@ -77,10 +82,23 @@ bool large_picto_option() {
 
 std::mutex g_mu;
 Rules g_rules;
-std::atomic<float> g_alpha[kCount] = {1.f, 1.f, 1.f};
+std::atomic<float> g_alpha[kCount] = {1.f, 1.f, 1.f, 1.f};
 std::chrono::steady_clock::time_point g_last;
 
-int element_of(const char* n) {
+// the button cluster: CommandGuide_00's N_All_00, the one with a P_ZR_00 child (its children: +0x14, a list)
+bool button_cluster(uint32_t pane) {
+    const uint32_t sentinel = pane + 0x14;
+    uint32_t child = ld32(sentinel);
+    for (unsigned guard = 0; child && child != sentinel && guard < 64; guard++, child = ld32(child))
+        if (!strncmp(reinterpret_cast<const char*>(mem::ptr(child + kPaneName)), "P_ZR_00", 24)) return true;
+    return false;
+}
+
+int element_of(uint32_t pane, const char* n) {
+    if (n[0] == 'N') {
+        // (only asked while the buttons fade: N_All_00 is a common name, and its children are walked)
+        return !strncmp(n, "N_All_00", 24) && option(kButtons) && button_cluster(pane) ? kButtons : -1;
+    }
     if (n[0] != 'L') return -1;
     for (int e = 0; e < kCount; e++)
         if (!strncmp(n, kPanes[e], 24)) return e;
@@ -93,6 +111,19 @@ void set_hud_fade_on(int e, bool on) {
     if (e < 0 || e >= kCount) return;
     g_on[e].store(on, std::memory_order_relaxed);
     if (!test_env()) hostui::set(kKeys[e], on ? "1" : "0");
+}
+
+bool hud_minimal_on() {
+    for (int e = 0; e < kCount; e++)
+        if (!option(e)) return false;
+    return true;
+}
+void set_hud_minimal_on(bool on) {
+    for (int e = 0; e < kCount; e++) set_hud_fade_on(e, on);
+}
+void hud_show_all() {
+    g_show_all.store(true, std::memory_order_relaxed);
+    if (log_on()) LOG("[hudfade] Show HUD");
 }
 
 bool large_picto_on() { return large_picto_option(); }
@@ -111,6 +142,7 @@ void hud_fade_step(const playctx::PlayContext& c) {
     }
     g_picto_frame_hidden.store(large_picto_option() && c.has(playctx::kPictoFinder) && !c.has(playctx::kAlbum), std::memory_order_relaxed);
     if (!any_on()) {
+        g_show_all.store(false, std::memory_order_relaxed);  // (nothing is faded: nothing to bring back)
         for (auto& a : g_alpha) a.store(1.f, std::memory_order_relaxed);
         return;
     }
@@ -121,6 +153,9 @@ void hud_fade_step(const playctx::PlayContext& c) {
     in.sword = c.item_in_hand == playctx::kHandSword;
     in.locked = c.has(playctx::kLocked);
     in.shop = c.has(playctx::kShop);
+    in.word[kA] = c.a_action, in.word[kB] = c.b_action, in.word[kZR] = c.zr_action;
+    in.items[0] = c.x_item, in.items[1] = c.y_item, in.items[2] = c.r_item;
+    in.item = playctx::item_in_hand(c) || playctx::aiming(c);
     const uint32_t info = ld32(GD(0x101F84DC));  // the save info (play_context.h Addresses::save_info_ptr)
     if (c.has(playctx::kInGame) && info >= mem::kMem2Start && info <= mem::kMem2End - 0x100) {
         const uint32_t s = info + 0x20;  // dSv_player_c: max life, life, rupees (u16); magic +0x14 (cheats.cpp)
@@ -129,6 +164,7 @@ void hud_fade_step(const playctx::PlayContext& c) {
     }
     bool want[kCount];
     std::lock_guard<std::mutex> lk(g_mu);
+    if (g_show_all.exchange(false, std::memory_order_relaxed)) g_rules.show_all(c.step);
     g_rules.step(in, c.step, want);
     for (int e = 0; e < kCount; e++) {
         const float a = option(e) ? fade(g_alpha[e].load(std::memory_order_relaxed), want[e], seconds) : 1.f;
@@ -139,13 +175,13 @@ void hud_fade_step(const playctx::PlayContext& c) {
 }
 
 float hud_fade_alpha_of(uint32_t pane) {
-    const int e = element_of(reinterpret_cast<const char*>(mem::ptr(pane + kPaneName)));
+    const int e = element_of(pane, reinterpret_cast<const char*>(mem::ptr(pane + kPaneName)));
     return e < 0 ? 1.f : g_alpha[e].load(std::memory_order_relaxed);
 }
 
 int hud_pane_hide(uint32_t pane) {
     const char* n = reinterpret_cast<const char*>(mem::ptr(pane + kPaneName));
-    if (const int e = element_of(n); e >= 0) return g_alpha[e].load(std::memory_order_relaxed) <= 0.f ? 1 : 0;
+    if (const int e = element_of(pane, n); e >= 0) return g_alpha[e].load(std::memory_order_relaxed) <= 0.f ? 1 : 0;
     if (one_screen_hidden_pane(n)) return 1;
     if (n[0] == 'N' && !strncmp(n, "N_Frame_00", 24) && g_picto_frame_hidden.load(std::memory_order_relaxed)) return 1;
     if (!context_touch_hide_cluster()) return 0;

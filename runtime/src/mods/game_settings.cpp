@@ -447,6 +447,28 @@ void register_screen() {
         add(std::move(it));
     }
     {
+        // HUD fades (mods/hud_fade.h; #453): Minimal HUD turns them all on, then each on its own
+        Item it;
+        it.id = "screen.minimal-hud", it.tab = "screen", it.label = "Minimal HUD", it.kind = Kind::Toggle;
+        it.help = "Hearts, rupees, magic and buttons fade out while nothing changes. Show HUD (a shortcut) brings them back.";
+        it.get = [] { return mods::hud_minimal_on() ? 1.0f : 0.0f; };
+        it.set = [](float v) { mods::set_hud_minimal_on(v >= 0.5f); };
+        add(std::move(it));
+        static const struct { const char *id, *label, *help; } fades[] = {
+            {"screen.hud-fade-hearts", "Hearts only in combat", "Shown with the sword out, locked on, after a hit or a heal, or at low life."},
+            {"screen.hud-fade-rupees", "Rupees only when they change", "Shown for a few seconds after the count changed, and in shops."},
+            {"screen.hud-fade-magic", "Magic only while used", "Shown for a moment when magic is used or refilled."},
+            {"screen.hud-fade-buttons", "Buttons only when needed", "Shown while locked on or with an item out, and when a button offers a new action (Open, Speak...)."},
+        };
+        for (int e = 0; e < 4; e++) {
+            Item f;
+            f.id = fades[e].id, f.tab = "screen", f.label = fades[e].label, f.help = fades[e].help, f.kind = Kind::Toggle;
+            f.get = [e] { return mods::hud_fade_on(e) ? 1.0f : 0.0f; };
+            f.set = [e](float v) { mods::set_hud_fade_on(e, v >= 0.5f); };
+            add(std::move(f));
+        }
+    }
+    {
         Item it;
         it.id = "screen.large-picto", it.tab = "screen", it.label = "Large Picto Box view", it.kind = Kind::Toggle;
         it.help = "The finder fills the screen; the photo is what the corner marks frame.";

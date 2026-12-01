@@ -505,11 +505,13 @@ bool texture_binding_valid(const story_actor_textures::Binding& binding){
     if(binding.actor<mem::kMem2Start||binding.actor>mem::kMem2End-0x10)return false;
     return ld16(binding.actor+0xE)==story_props::kProfile?prop_texture_binding_valid(binding):guest_actor_textures::binding_valid(binding);
 }
-// A code mod's "actor_textures" (guest_actor_textures_manifest.h): each PNG declared once at start-up for its
+// A mod's "actor_textures" (guest_actor_textures_manifest.h): each PNG declared once at start-up for its
 // target. All of the package's declarations or none; a refusal is logged and its binds answer "unknown texture".
+// A code mod's Obj_Magmarock textures are bound by the mod; the mod-stage pieces' (code or content mods) by the port.
 void declare_actor_textures(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir){
+    if(manifest.get("actor_textures").type==mods::json::Value::Null)return;
     std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
-    if(!guest_actor_textures::parse(manifest,textures,why)){LOG("[actor_textures] %s: not declared: %s",mod.c_str(),why.c_str());return;}
+    if(!guest_actor_textures::parse(manifest,textures,why,mod)){LOG("[actor_textures] %s: not declared: %s",mod.c_str(),why.c_str());return;}
     if(textures.empty())return;
     const size_t cache=story_actor_textures::checkpoint(),own=guest_actor_textures::checkpoint();
     auto refuse=[&](const std::string& texture,const std::string& reason){story_actor_textures::rollback(cache);guest_actor_textures::rollback(own);LOG("[actor_textures] %s:%s: not declared: %s",mod.c_str(),texture.c_str(),reason.c_str());};
@@ -522,8 +524,10 @@ void declare_actor_textures(const std::string& mod,const mods::json::Value& mani
         if(!fs::is_regular_file(path,error)||fs::file_size(path,error)>2u*1024u*1024u)return refuse(t.id,"PNG missing or larger than 2 MiB");
         std::ifstream file(path,std::ios::binary);std::vector<uint8_t> bytes(size_t(fs::file_size(path)));
         if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))return refuse(t.id,"PNG read failed");
-        const uint32_t token=story_actor_textures::declare_png(mod+":actor-texture:"+t.id+":"+t.target+":"+t.png,bytes,why);
-        if(!token||!guest_actor_textures::declare(mod,t.id,t.target,t.sampler,token,why))return refuse(t.id,why);
+        const uint32_t token=story_actor_textures::declare_png(mod+":actor-texture:"+t.id+":"+t.target+":"+t.texture+":"+t.png,bytes,why);
+        if(!token)return refuse(t.id,why);
+        if(guest_actor_textures::automatic(t.target)?!guest_actor_textures::declare_piece(mod,t.id,t.target,t.texture,t.scope_mod,t.scope_id,token,why)
+                                                    :!guest_actor_textures::declare(mod,t.id,t.target,t.sampler,token,why))return refuse(t.id,why);
     }
     LOG("[actor_textures] %s: %zu texture(s) declared",mod.c_str(),textures.size());
 }
@@ -1624,6 +1628,7 @@ void init() {
             story_scene_needs::story_off().insert(pkg.id);
             LOG("[world] %s: the Story Notebook isn't installed: its quests and letters wait for it; its stages and scenes play",pkg.id.c_str());
             load_world(pkg.id,manifest,path.string(),packages::package_data_directory(pkg.id));
+            declare_actor_textures(pkg.id,manifest,path.string());
             continue;
         }
         if(manifest.get("quests").type!=mods::json::Value::Null||manifest.get("charts").type!=mods::json::Value::Null||
@@ -1637,6 +1642,7 @@ void init() {
             exception_report::raise("World items "+pkg.id+": "+why);
         if(!items.empty()){story_items::note_import();story_notebook::note_import();story_mail::note_import();}
         load_world(pkg.id,manifest,path.string(),packages::package_data_directory(pkg.id));
+        declare_actor_textures(pkg.id,manifest,path.string());
     }
     // The world editor (--editor, #270): mod items and chests that hold them work while the game runs. The item
     // hooks and the chest item hook are there from the start even when no package declared an item or such a
@@ -1839,6 +1845,17 @@ void init() {
             Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's native actor textures";
             set_mod_hook_flag(ordinal);
         }))LOG("[actor_textures] the native material refresh is taken by %s: guest actor textures stay off",texture_owner(native_texture_refresh::address()).c_str());
+        // the mod-stage pieces: the port binds them when their create completes in a mod stage in scope
+        else if(guest_actor_textures::pieces_declared()){
+            guest_actor_textures::set_stage_query([](std::string& mod,std::string& id){return mod_stages::current(mod,id);});
+            guest_actor_textures::configure_create(call_original);
+            if(!guest_actor_textures::install_create(texture_owner,[](uint32_t addr,PpcFunc fn){
+                int ordinal=ordinal_of(addr);
+                if(ordinal<0)fatal("[guestmods] actor textures: %08X is not a game function",addr);
+                Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's mod-stage piece textures";
+                set_mod_hook_flag(ordinal);
+            }))LOG("[actor_textures] the native actor create is taken by %s: mod-stage piece textures stay off",texture_owner(guest_actor_textures::create_address()).c_str());
+        }
     }
     if(story_actor_textures::declared()&&!story_actor_textures::allocate_session())exception_report::raise("Owned prop texture snapshot cache allocation failed");
     // 8152/8153 have native visual and finite-emitter proof. Door debris remains a

@@ -93,6 +93,7 @@ enum Shortcut { kSettings, kFullscreen, kPhoto, kQuit, kSave1, kSave2, kSave3, k
     kLoad1, kLoad2, kLoad3, kLoad4, kLoad5, kResolution, kAO, kAOHires, kAniso,
     kInterpolation, kFXAA, kPiP, kPerformance, kMute, kVolumeDown, kVolumeUp,
     kAimStick,  // switches First-person aiming: Right stick (HD) / Left stick (classic) (#666; unbound)
+    kShowHud,   // brings the faded HUD back for 5 s (#453; unbound; mods::hud_show_all)
     kShortcutCount };
 enum KeyModifier { kModShift = 1, kModCtrl = 2, kModAlt = 4, kModSuper = 8 };
 struct ShortcutKey {

@@ -220,6 +220,7 @@ Manifest manifest(const fs::path& path){
         for(const auto& stage:stages)for(const auto& room:stage.rooms){
             for(const auto& [texture,png]:room.textures)m.world_pictures.insert(png);
             for(const auto& [name,extra]:room.extra_materials)for(const auto& [texture,png]:extra.textures)m.world_pictures.insert(png);
+            if(!room.map_image.empty())m.world_pictures.insert(room.map_image);  // the dungeon map's picture of the room (its own 4 MiB, 2048 x 2048 limit)
             if(room.kit_ground)continue;  // the kit room as it is: no file of the package
             auto checked=path;for(const auto& part:fs::path(room.ground)){checked/=part;require(!fs::is_symlink(checked),"Stage ground paths may not use symlinks");}
             if(m.problem.empty()&&(!fs::is_regular_file(checked)||fs::file_size(checked)>16u*1024*1024))m.problem="Stages: "+stage.id+" room "+std::to_string(room.room)+": the ground model "+room.ground+" is missing or larger than 16 MiB";
@@ -271,24 +272,6 @@ Manifest manifest(const fs::path& path){
         require(elf.gcount()==sizeof header&&std::string(header,6)==std::string("\x7f" "ELF\x01\x02",6),
                 "Guest mod must contain a 32-bit big-endian ELF");
         if(m.problem.empty())m.fingerprint=sha256_file(checked);
-        // textures the code mod shows on native actors it spawns (guest_actor_textures_manifest.h): each PNG a
-        // noninterlaced 8-bit RGBA of 64x8 multiples, at most 512x512 and 2 MiB (decoded again at start-up)
-        if(m.problem.empty()&&v.get("actor_textures").type!=Value::Null){
-            std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
-            if(!guest_actor_textures::parse(v,textures,why))m.problem="Actor textures: "+why;
-            for(const auto& t:textures)m.world_pictures.insert(fs::path(t.png).lexically_normal().generic_string());
-            for(const auto& t:textures){
-                if(!m.problem.empty())break;
-                auto png=path;for(const auto& part:fs::path(t.png)){png/=part;require(!fs::is_symlink(png),"Actor texture paths may not use symlinks");}
-                std::error_code error;
-                if(!fs::is_regular_file(png,error)||fs::file_size(png,error)>2u*1024u*1024u){m.problem="Actor textures: "+t.id+": "+t.png+" is missing or larger than 2 MiB";break;}
-                std::ifstream in(png,std::ios::binary);unsigned char h[29]{};in.read(reinterpret_cast<char*>(h),sizeof h);
-                auto be=[&](int i){return uint32_t(h[i])<<24|uint32_t(h[i+1])<<16|uint32_t(h[i+2])<<8|h[i+3];};
-                const uint32_t w=be(16),hh=be(20);
-                if(in.gcount()!=29||std::memcmp(h,"\x89PNG\r\n\x1a\n",8)||std::memcmp(h+12,"IHDR",4)||!w||!hh||w>512||hh>512||w%64||hh%8||h[24]!=8||h[25]!=6||h[28])
-                    m.problem="Actor textures: "+t.id+": the PNG must be noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512x512";
-            }
-        }
     } else if(m.kind=="cemu") {
         auto folder=string_field(v,"cemu_dir",false,512);
         require(folder.empty()||archive::relative_path(folder),"Invalid Cemu directory");
@@ -298,7 +281,7 @@ Manifest manifest(const fs::path& path){
     } else if(m.kind=="content") {
         // A content package that only declares story content (a chart and its letter, say) needs no
         // content folder: without "content_dir" it replaces no game files.
-        const bool story_only=(story_sections||v.get("stages").type!=Value::Null)&&v.get("content_dir").type==Value::Null;  // or stages only
+        const bool story_only=(story_sections||v.get("stages").type!=Value::Null||v.get("actor_textures").type!=Value::Null)&&v.get("content_dir").type==Value::Null;  // or stages (or piece textures) only
         if(!story_only){
             auto folder=string_field(v,"content_dir",false,512);
             require(archive::relative_path(folder),"Invalid content directory");
@@ -313,7 +296,29 @@ Manifest manifest(const fs::path& path){
         const auto& settings=v.get("settings");require(settings.type==Value::Object&&!settings.object.empty(),"Settings mod has no settings");
         for(const auto& [id,b]:settings.object){require(manager::find(id)&&b.type==Value::Bool,"Unknown built-in setting: "+id);m.settings[id]=b.boolean;}
     }
-    if(m.problem.empty()&&m.kind!="guest"&&v.get("actor_textures").type!=Value::Null)m.problem="Actor textures: only a code (guest) mod can declare actor_textures";
+    // textures a mod shows on native actors (guest_actor_textures_manifest.h): a code mod's on the actors it spawns
+    // (Obj_Magmarock), a code or content mod's on the moving pieces and gates of mod stages. Each PNG a noninterlaced
+    // 8-bit RGBA of 64x8 multiples, at most 512x512 and 2 MiB (decoded again at start-up)
+    if(m.problem.empty()&&v.get("actor_textures").type!=Value::Null){
+        if(m.kind!="guest"&&m.kind!="content")m.problem="Actor textures: only a code (guest) or content mod can declare actor_textures";
+        std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
+        if(m.problem.empty()&&!guest_actor_textures::parse(v,textures,why,m.id))m.problem="Actor textures: "+why;
+        for(const auto& t:textures)
+            if(m.problem.empty()&&m.kind!="guest"&&!guest_actor_textures::automatic(t.target))
+                m.problem="Actor textures: "+t.id+": only a code (guest) mod can declare Obj_Magmarock textures (it binds them itself)";
+        for(const auto& t:textures)m.world_pictures.insert(fs::path(t.png).lexically_normal().generic_string());
+        for(const auto& t:textures){
+            if(!m.problem.empty())break;
+            auto png=path;for(const auto& part:fs::path(t.png)){png/=part;require(!fs::is_symlink(png),"Actor texture paths may not use symlinks");}
+            std::error_code error;
+            if(!fs::is_regular_file(png,error)||fs::file_size(png,error)>2u*1024u*1024u){m.problem="Actor textures: "+t.id+": "+t.png+" is missing or larger than 2 MiB";break;}
+            std::ifstream in(png,std::ios::binary);unsigned char h[29]{};in.read(reinterpret_cast<char*>(h),sizeof h);
+            auto be=[&](int i){return uint32_t(h[i])<<24|uint32_t(h[i+1])<<16|uint32_t(h[i+2])<<8|h[i+3];};
+            const uint32_t w=be(16),hh=be(20);
+            if(in.gcount()!=29||std::memcmp(h,"\x89PNG\r\n\x1a\n",8)||std::memcmp(h+12,"IHDR",4)||!w||!hh||w>512||hh>512||w%64||hh%8||h[24]!=8||h[25]!=6||h[28])
+                m.problem="Actor textures: "+t.id+": the PNG must be noninterlaced 8-bit RGBA, width a multiple of 64, height of 8, at most 512x512";
+        }
+    }
     const auto& deps=v.get("dependencies");require(deps.type==Value::Null||deps.type==Value::Array,"Dependencies must be an array");
     for(const auto& dep:deps.array){
         // an optional dependency: only the Story Notebook, for a package that plays without its story content

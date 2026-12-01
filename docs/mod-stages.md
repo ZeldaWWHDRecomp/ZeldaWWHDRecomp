@@ -216,6 +216,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | Up to 16 of the game's actors (see [Actors](#actors)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
+| `map_image` | Optional: a PNG of the package drawn as the room on the dungeon map in place of the picture made from its floor (see [The dungeon map](#the-dungeon-map)). |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
 
 An exit's box marks floor: the ground's floor triangles whose middle lies in the box take Link to the exit's
@@ -595,6 +596,8 @@ Limits:
   a ledge, its front (`angle`) facing away from the wall.
 - The camera's place is checked against walls (as the game's shots are): a camera given inside a wall is moved in
   front of it.
+- New pictures for the gates: the package's `actor_textures`
+  ([Textures on the moving pieces and gates of mod stages](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages-preview)).
 - The Wind Temple's hinged and sliding grates (`Hami2`, `Hami3`, `Hami4`) are not offered: they are the Wind Temple's
   big set pieces, 15 m and more across.
 
@@ -636,6 +639,9 @@ Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m
 - `spike_wall`: if the switch numbered one above its own is on when the room loads, the game keeps the wall down for
   good. Check warns when that switch is in use; give the wall's switch a number of its own in `switches`.
 - Check reports a piece whose `switch` nothing in the save group sets.
+- The pieces keep their dungeons' pictures unless the package gives them its own: the package's `actor_textures`
+  ([Textures on the moving pieces and gates of mod stages](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages-preview))
+  retexture them in its stages only.
 
 ### Return warps
 
@@ -978,25 +984,37 @@ and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
 ## The dungeon map
 
 A stage with `map` has a dungeon map on the map screen (the GamePad's MAP, or the menu's MAP tab with the
-Pro Controller). The port draws it from the rooms' floors, seen from above, on the game's dungeon map page:
+Pro Controller). It looks like the maps of Nintendo's dungeons: the page is the game's own dungeon map page, set to
+the stage, and the port draws the plan of the floor shown in the style of the game's plans, with the game's map
+icons:
 
-- the rooms Link has been in, and the room he is in, with his place and the way he faces;
-- with the stage's dungeon map (a chest with `"item": "map"`): every room, the ones he hasn't been in lighter;
-- with the compass: the chests (gold while closed, grey once open) and the boss door (a red mark);
-- the title, and a button per floor, the floor Link is on marked (a red dot beside its button).
+- the banner shows the stage's title in the game's font;
+- a floor button per floor (the game's buttons, labelled in the game's font and its own words for the floors,
+  such as "B2" or "1F"); Link's face sits beside the button of his floor, and with the compass the boss skull
+  beside the boss door's floor;
+- the rooms Link has been in, and the room he is in: sand with a brown edge, as the game draws its rooms; his face
+  with the arrow of the way he faces;
+- with the stage's dungeon map (a chest with `"item": "map"`): every room, the ones he hasn't been in faint grey;
+- the doors of the rooms on the map (the game's grey door mark), and the stairs: where a door or a `joins` passage
+  leads to another floor, that floor's label on a blue plate with an arrow up or down;
+- with the compass: the chests still closed (the game's chest icon; opened chests leave the map, as in the game)
+  and the boss skull at the boss door.
 
 The floors are the rooms' `floor` fields (1F to 5F, B1 to B5): a floor gets a button once the map shows a room on
 it (with the dungeon map every floor; without it, the floors Link has been on), the lowest at the bottom. When a
-stage has more than five floors, the buttons show the highest five, as the game's page has five. The port draws
-the buttons and the title itself, over the game's own (those are the template dungeon's).
+stage has more than five floors, the buttons show the highest five, as the game's page has five. A stage with one
+floor shows one button. Floors the game has no text for (B3 to B5, 5F) take the game's word with their number.
 
 The floor buttons switch floors, as in Nintendo's dungeons: touch a button on the GamePad (or, on the TV's map
-page with the Pro Controller, press up or down on the D-pad), and the map shows that floor's rooms, with its
-chests and the boss door when Link has the compass (a door between two floors shows on both). The floor shown
-has the larger yellow button. Link's mark shows only on his own floor. The map opens on Link's floor and goes
-back to it whenever he goes into another room or onto another floor.
+page with the Pro Controller, press up or down on the D-pad), and the map shows that floor's rooms; the floor
+shown has the larger yellow button. Link's face on the plan shows only on his own floor. The map opens on Link's
+floor and goes back to it whenever he goes into another room or onto another floor.
 
-Higher ground shows lighter and pits and basins darker, and a room's edge is drawn where its floor ends.
+The rooms' shapes come from their floors, seen from above. A room can have a picture of its own instead: its
+`map_image` (a PNG of the package, up to 2048 x 2048 and 4 MiB) is drawn over the area of the room's floor as it
+is (faint while only the dungeon map shows the room), for a mod maker who draws the stage's map. Draw it in the
+game's style to match: sand rooms with a brown edge on a transparent background, the room's floor filling the
+picture's area.
 
 ## Saves
 
@@ -1103,7 +1121,8 @@ prepared yet.
 
 ## Limits
 
-- The dungeon map can't be zoomed or moved by touch, and has at most five floors (the highest five).
+- The dungeon map can't be zoomed or moved by touch, and has at most five floors (the highest five). The stairs'
+  plate is the port's (in the game's font and colours); the game draws its own from a layout the port can't place.
 - Gates of one kind in a stage share their camera shot relative to the gate (see
   [Gates and camera shots](#gates-and-camera-shots)).
 - Only the actors listed under [Actors](#actors) and your own SDK v3 actors ([Your own models in your stage](#your-own-models-in-your-stage)); no boss actor yet, and no actors of a kit room's own. A mod's own
