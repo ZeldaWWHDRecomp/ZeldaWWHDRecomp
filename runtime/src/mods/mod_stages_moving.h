@@ -78,7 +78,7 @@ inline bool parse_moving(const std::string& actor, const mods::json::Value& av, 
     // the puzzle kit's and the enemies' fields are not theirs either
     for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing",
                           "appears_on_switch", "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m",
-                          "notice_height_m", "leash_m", "scale", "variant", "radius_m", "height_m", "count", "brightness"})
+                          "notice_height_m", "leash_m", "scale", "variant", "radius_m", "height_m", "width_m", "count", "brightness"})
         if (has(k)) return why = "\"" + std::string(k) + "\" is not a field of a " + actor, false;
     auto boolean = [&](const char* k, bool& b) {
         if (!has(k)) return true;

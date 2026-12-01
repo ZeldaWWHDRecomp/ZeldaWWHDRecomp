@@ -34,6 +34,10 @@ TARGETS = {
     'Mhsg': ('Mhsg', ['Txm_Allhasigo1']),
     'Msdan': ('Msdan', ['Txm_GDSdan03']),
     'Gbrg00': ('Gbrg00', ['rainbow00']),
+    'Kkiba': ('Kkiba_00', ['k_taru02']),
+    'osiBLK0': ('Osiblk', ['Txm_mblk01']),
+    'Hbox2': ('Hbox2', ['V_Kbox']),
+    'Ecube': ('Ecube', ['Ecube']),
 }
 
 

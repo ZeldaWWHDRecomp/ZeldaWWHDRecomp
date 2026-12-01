@@ -672,6 +672,12 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     for(const auto& scene:scenes)for(const auto& step:scene.steps)for(const auto& action:step.then)
         if(action.kind==story_notebook::StoryAction::Kind::Flag)flags.push_back(action.id);
     story_actors::set_stage_names(mod_stages::resolve);  // "stage:<id>" actors: the package's stages are declared above
+    // a scene's room or area trigger in one of the package's own stages ("stage": "stage:<id>"), by the stage's game name
+    for(auto& scene:scenes)if(story_notebook::world_manifest::own_stage_reference(scene.stage)){
+        const std::string name=mod_stages::resolve("stage:"+mod+"/"+scene.stage.substr(6));
+        if(name.empty())exception_report::raise("World content "+mod+": scene "+scene.id+": the package has no built stage "+scene.stage.substr(6));
+        scene.stage=name;
+    }
     if(!story_scenes::declare(mod,scenes,why)||
        !story_actors::load(mod,actors,why,flags))
         exception_report::raise("World content "+mod+": "+why);
