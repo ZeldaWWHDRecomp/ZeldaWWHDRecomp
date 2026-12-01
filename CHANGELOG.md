@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Code mods: a boss camera.** `wwhd_actor_camera_frame` switches the camera to one of the game's camera types
+  for as long as a code mod asks for it each step, as Nintendo's bosses do: its boss types (`"WindBoss"`,
+  `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
+  the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
+  chooses (a head, a weak spot).
 - **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
   Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
   turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
