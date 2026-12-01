@@ -1656,6 +1656,10 @@ pier each time he walks out to the lookout after falling into the sea.
             "radius": 120, "again": true}
 ```
 
+A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
+names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
+package loads. A stage that isn't built leaves the package's world content out, with a line in the log.
+
 A scene plays on one of two routes. The **fallback route** runs the scene's
 `steps` through native compulsory-event admission, the game's camera and message
 functions, and native event teardown. It does not replace the stage's event-list
