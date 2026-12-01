@@ -16,6 +16,7 @@
 #include "window_target.h"
 #endif
 #include "gfx/shader_prebuild.h"
+#include "gfx/post_color.h"
 #include "../audio_out.h"
 #include "guest_hud.h"
 #include "setup_test.h"
@@ -1410,6 +1411,27 @@ void tab_graphics() {
     flow::next(flow::check("Edge smoothing (FXAA)"), 30);
     if (check("Edge smoothing (FXAA)", render::fxaa(), &v, render::feature_available(render::kFeatureFXAA)))
         post_changed([v] { render::set_fxaa(v); });
+    // sharpening and colour saturation (#746, gfx/post_color.h): the 3D picture before the HUD, after FXAA
+    float sharpen = render::sharpen() * 100.0f;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderFloat("Sharpening (CAS)", &sharpen, 0.0f, 100.0f, sharpen < 0.5f ? "Off" : "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+        post_changed([sharpen] { render::set_sharpen(sharpen / 100.0f); });
+    flow::next(flow::button("Off##sharpen"));
+    if (ImGui::Button("Off##sharpen")) post_changed([] { render::set_sharpen(0.0f); });
+    flow::next(flow::button("50%##sharpen"));
+    if (ImGui::Button("50%##sharpen")) post_changed([] { render::set_sharpen(0.5f); });
+    help("AMD's contrast-adaptive sharpening (CAS) on the 3D picture: crisper detail at any resolution, without "
+         "halos. The HUD and text are not touched. Off by default; 30-60% suits most screens. Applies immediately.");
+    float vibrance = render::vibrance() * 100.0f;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderFloat("Colour saturation", &vibrance, 0.0f, post_color::kMaxVibrance * 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+        post_changed([vibrance] { render::set_vibrance(vibrance / 100.0f); });
+    flow::next(flow::button("Original##vibrance"));
+    if (ImGui::Button("Original##vibrance")) post_changed([] { render::set_vibrance(1.0f); });
+    flow::next(flow::button("Vivid##vibrance"));
+    if (ImGui::Button("Vivid##vibrance")) post_changed([] { render::set_vibrance(post_color::kVivid); });
+    help("Stronger or paler colours on the 3D picture. 100% is the original; Vivid (130%) boosts pale colours "
+         "more than strong ones and never clips. The HUD and text are not touched. Works in HDR too.");
     flow::next(flow::check("Sharper text"), 30);
     if (check("Sharper text", render::sharp_text(), &v)) post_changed([v] { render::set_sharp_text(v); });
     help("The game's text (dialogue, the HUD's counters and button words, menus) keeps crisp edges at resolutions "

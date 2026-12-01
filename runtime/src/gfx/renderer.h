@@ -179,6 +179,14 @@ inline void set_aniso(bool v) { g_backend->set_aniso(v); }
 // Bloom intensity multiplier: 0 off, 1 original, 2 double. Shared by both renderers.
 float bloom_strength();
 void set_bloom_strength(float strength);
+// Sharpening (#746): contrast-adaptive sharpening of the TV picture's scene before the HUD, 0 off (default)
+// .. 1 full; WWHD_SHARPEN=0..1. Colour saturation: 1 the original (default), 0 grey, 1.3 "Vivid", 2 at most;
+// WWHD_VIBRANCE=0..2. Both renderers, after FXAA (gfx/post_color.h). post_color_active: either is on.
+float sharpen();
+void set_sharpen(float strength);
+float vibrance();
+void set_vibrance(float saturation);
+bool post_color_active();
 // Tall grass draw distance (Vulkan): patches farther than this from the camera are not drawn; 0 draws all, as the original.
 int grass_distance();
 void set_grass_distance(int distance);

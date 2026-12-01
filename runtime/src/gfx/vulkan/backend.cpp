@@ -3626,6 +3626,11 @@ static void copy_surface_to_scan(Surface* src, uint32_t target) {
   // FXAA before the HUD (#587, reproj.cpp): the picture's scene was smoothed this frame; not again when shown
   s.buildingScan->smoothed = target != 4 && !stereoEye && src->smoothedFrame == R.frame;
   resample(src, s.buildingScan.get(), 1);
+  // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
+  // title, stereo 3D eyes) gets them on its scan, the whole picture, after FXAA (done here too, then)
+  if (target != 4 && render::post_color_active() && src->postFrame != R.frame &&
+      reproj::color_scan(s.buildingScan.get(), render::fxaa_before_hud() && !s.buildingScan->smoothed))
+    s.buildingScan->smoothed = true;
   if (target & 1)
     draw_mod_overlay(*s.buildingScan,s.buildingScanDisplayExtent);
   mark_gpu_written(s.buildingScan.get());

@@ -58,6 +58,8 @@ struct Surface {
  // FXAA before the HUD (#587, reproj.cpp smooth_scene): the frame whose scene was smoothed in this TV picture;
  // smoothed: a scan (or in-between picture) made from such a picture, which the composition does not smooth again
  uint64_t smoothedFrame=~0ull; bool smoothed=false;
+ // sharpening and colour saturation (#746, reproj.cpp color_scene): the frame they were applied in to this picture
+ uint64_t postFrame=~0ull;
  mutable std::shared_ptr<CachedGuestLayout> guestLayout;
  float scale=1,sx=1,sy=1;
  float ax=1,ay=1; // aspect-ratio factors of screen-shaped targets (surfaces.cpp)

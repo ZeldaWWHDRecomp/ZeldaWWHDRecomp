@@ -20,6 +20,13 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Sharpening (CAS) and Vivid colours** (#746, thanks @joonkimdmd and @xXSabrewulfXx). Settings › Graphics has
+  **Sharpening (CAS)**, AMD's contrast-adaptive sharpening (0–100 %, off by default): crisper detail at any
+  internal resolution, without halos. **Colour saturation** (0–200 %, 100 % the original) has a **Vivid** button
+  (130 %) that boosts pale colours more than strong ones and never clips. Both work on the 3D picture after FXAA
+  and before the HUD, so the HUD and text stay as they are, on Metal and Vulkan, in SDR and HDR, and with frame
+  interpolation and generated frames (every shown frame is sharpened once). Also in the item menu's settings
+  page and the macOS Graphics menu; saved, `WWHD_SHARPEN` / `WWHD_VIBRANCE` override them at start.
 - **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
   the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
   the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop

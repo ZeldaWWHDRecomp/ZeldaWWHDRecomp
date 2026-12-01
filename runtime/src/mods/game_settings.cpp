@@ -592,6 +592,26 @@ void register_graphics() {
     }
     {
         Item it;
+        it.id = "graphics.sharpen", it.tab = "graphics", it.label = "Sharpening (CAS)", it.kind = Kind::Number;
+        it.help = "Crisper detail on the 3D picture, without halos; the HUD and text are not touched. 0% is off.";
+        it.min = 0.0f, it.max = 1.0f, it.step = 0.1f;
+        it.get = [] { return render::sharpen(); };
+        it.set = [](float v) { saved([v] { render::set_sharpen(v); }); };
+        it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.vibrance", it.tab = "graphics", it.label = "Colour saturation", it.kind = Kind::Number;
+        it.help = "Stronger or paler colours. 100% is the original; 130% is Vivid. Never clips.";
+        it.min = 0.0f, it.max = 2.0f, it.step = 0.1f;
+        it.get = [] { return render::vibrance(); };
+        it.set = [](float v) { saved([v] { render::set_vibrance(v); }); };
+        it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;
         it.id = "graphics.sharp-text", it.tab = "graphics", it.label = "Sharper text", it.kind = Kind::Toggle;
         it.help = "Crisp text edges above 1x resolution instead of soft, scaled-up letters.";
         it.get = [] { return render::sharp_text() ? 1.0f : 0.0f; };

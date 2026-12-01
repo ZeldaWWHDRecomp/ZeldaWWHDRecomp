@@ -47,6 +47,7 @@ can also be dragged while placement is open. See [GamePad screen modes](gamepad-
 | --- | --- | --- |
 | TV / GamePad windows, full screen, display modes, PiP, automatic PiP | yes | yes |
 | Scaling smooth / sharp / integer, FXAA | yes | yes |
+| Sharpening (CAS) and colour saturation (`gfx/post_color.h`) | yes | yes |
 | Internal resolution, AO modes, full-size AO depth, 16x AF | yes | yes |
 | Dynamic resolution (Settings → Graphics: off, down to 75 % or 50 %) | yes | yes |
 | Aspect ratio (16:9, 4:3, 16:10, 21:9, 32:9, match window) | yes | yes |
@@ -733,6 +734,9 @@ mode takes precedence over the legacy flag, whose value is ignored.
 `WWHD_AO_HIRES` defaults to on (off on Android, where the phone GPU is the limit in heavy views, issue #56); `0` disables it, `1` enables it. `WWHD_FULL_LIGHT` (Full-size torchlight: the point-light buffer at the screen's resolution) defaults to on (off on Android, like `WWHD_AO_HIRES`); `0` disables it, `1` enables it. `WWHD_SHARP_TEXT` (Sharper text: the game's glyphs keep crisp edges above 1x, `runtime/src/gfx/sharp_text.h`, both renderers) defaults to on; `0` disables it, `1` enables it (`WWHD_SHARP_TEXT_LOG=1` logs each text draw's sheet and gain once). `WWHD_SHADOW_EDGES` and `WWHD_SHADOW_RIMS` set Shadow blur (the sun shadow mask's softening at outlines, see `gfx/area_sample.h`), original by default. `WWHD_SHADOW_EDGES=1` (hybrid, with `WWHD_SHADOW_RIMS` on by default): the softening is one-sided, so the background takes nothing from an object in front of it (no outer halo) while the object's edge still takes the light or shadow behind it, approximating the game's blur (its inner halo, the rounded rims on characters). With `WWHD_SHADOW_RIMS=0` (depth-aware) the softening keeps to each surface both ways, so objects keep their own shadow right up to their outline; `WWHD_SHADOW_EDGES=0` (original) keeps the game's blur. `WWHD_SHADOW_RIMS_WEIGHT` sets how much of its weight a sample behind the pixel's surface keeps, for testing, 0 to 1, 0.75 (closest to the game's rims) by default. Enabling Depth-aware or Hybrid uses extra GPU time and VRAM (about 83 MB for the stand-in at 3x, 150 MB at 4x) and compiles new pipelines the first time it is switched on. `WWHD_ANISO` defaults to off and a
 nonzero value enables it. `WWHD_FXAA` defaults to off and its presence enables it,
 including a value of `0`, matching Metal's existing behavior.
+`WWHD_SHARPEN=0..1` (Graphics › Sharpening (CAS), 0 off by default) and `WWHD_VIBRANCE=0..2` (Graphics › Colour
+saturation, 1 the original, 1.3 Vivid) set the colour step of issue #746, described in
+[Sharpening and colour saturation](#sharpening-and-colour-saturation) below.
 `WWHD_SCALE_FILTER=smooth|sharp|integer` selects the initial presentation filter (sharp is pixel perfect:
 each rendered pixel a crisp block of the same size at any scale, only the screen pixels on a block's edge blended);
 smooth is the default. Live settings currently apply to this process.
@@ -1352,3 +1356,54 @@ same menu off (or at 40) so it doesn't hold frames back.
 
 Keep game speed works at 40 fps as at 60 fps: if the Deck can't draw 40 frames a second, it skips
 some in-between frames, never the game's speed.
+
+## Sharpening and colour saturation
+
+Settings › Graphics › **Sharpening (CAS)** (0–100 %, off by default) and **Colour saturation** (0–200 %, 100 %
+the original, the *Vivid* button 130 %), also in the item menu's settings page and the macOS Graphics menu
+(issue #746). Saved with the other graphics options; `WWHD_SHARPEN=0..1` and `WWHD_VIBRANCE=0..2` override them
+at start. Both renderers draw it with the same shader text (`runtime/src/gfx/post_color.h`).
+
+- **What:** sharpening is contrast-adaptive sharpening after AMD FidelityFX CAS (MIT; written from the published
+  algorithm): a cross-shaped negative lobe whose weight shrinks where the 3x3 neighbourhood has little room left,
+  so flat areas, dark and bright parts and hard edges do not ring; the result is kept within the neighbourhood's
+  range (no halos). 100 % is CAS at its full sharpness. Colour saturation scales each pixel's chroma around its
+  Rec. 709 luma (brightness and hue kept); above 100 % pale colours gain more than strong ones (vibrance) and the
+  boost stops where a channel would leave the picture's range, so it never clips.
+- **Where:** on the TV picture's finished 3D scene, at the first HUD layout drawn into it, right after FXAA
+  before the HUD (#587): the HUD and the text stay as they are. A picture without a HUD layout (cutscenes, the
+  title, stereo 3D eyes) gets it on its scan, the whole picture, with FXAA first. The order is the game's frame
+  (with its ambient occlusion and bloom) → FXAA → sharpening → saturation → HUD → window composition (scaling,
+  HDR). In HDR (scRGB or HDR10) the step works on the game's SDR picture before the HDR mapping, so the HDR
+  output gets the same, in-range result and highlights are not sharpened into halos.
+- **Frame generation:** 60 fps (generated) copies the scene after this step; an in-between picture is made from
+  that copy and the real frame's HUD, and is not filtered again, so every presented frame, real or in-between,
+  carries the step exactly once. Frame interpolation draws every frame in full, each with its own step.
+- **Cost:** off, nothing runs. On, one copy and one full-screen pass of the TV picture per frame (about the
+  cost of FXAA before the HUD).
+
+
+## ReShade (Windows)
+
+ReShade can work with the game, but only set up this way (issue #746, where it "doesn't hook in"):
+
+- **Pick the game, not the launcher.** `Wind Waker HD.exe` in the release folder is the setup and launcher: it
+  starts the game built on your computer as a separate program and closes. ReShade installed for the launcher never
+  sees the game. In the ReShade installer pick `data\bin\wwhd.exe` in the release folder (portable releases;
+  `data\bin\wwhd-decomp.exe` for the decomp version), or `bin\wwhd.exe` in the data folder of a non-portable install
+  (`decomp\bin\wwhd.exe` for the decomp version).
+- **Pick Vulkan.** The game draws with Vulkan only and loads no Direct3D, DXGI or OpenGL library, so ReShade's
+  DirectX or OpenGL install (a `dxgi.dll`, `d3d11.dll` or `opengl32.dll` next to the program) never runs. ReShade's
+  Vulkan support is an implicit Vulkan layer that the installer registers for the whole computer (it asks for
+  administrator rights) and that turns itself on only for the programs picked in the installer.
+- **Check the log.** At start the game's log lists the Vulkan layers the loader offers (`[vulkan] layers: ...`;
+  Settings › Graphics › Bug reports › Write a log file). ReShade's layer (`VK_LAYER_reshade...`) must be in that
+  list; if it is not, ReShade's Vulkan layer is not registered: run the ReShade installer again and choose Vulkan.
+- **After an update**, setup replaces the whole `bin` folder with the new build (the old one is moved to
+  `bin.previous`), so a `ReShade.ini`, presets and a `reshade-shaders` folder kept in `bin` are gone: keep them in
+  another folder (ReShade's settings name the preset and effect folders) or run the ReShade installer again.
+- **What it sees.** ReShade works on the window's final picture: the game with its HUD, the GamePad picture-in-
+  picture and the settings overlay. Depth-based effects find no usable depth buffer (the game's depth stays in the
+  renderer's own images at the internal resolution). Colour effects work. For sharpening and colour, the built-in
+  Sharpening (CAS) and Colour saturation (above) work before the HUD and in HDR; for a HUD that steps aside,
+  Display › Screen (HUD) fades it while nothing needs it.
