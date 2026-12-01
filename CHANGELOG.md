@@ -351,8 +351,15 @@ what is on `devel` and not released yet (also in the
     on that side, so it opens only after the gate does. Check names a gate in front of a key, boss or enemies door, or
     behind a boss door, which can't work this way (`docs/mod-stages.md`, "Gates and camera shots").
 
+- **A missing message no longer stalls the game** (#740). When the game asks for a numbered message (an item's
+  "You got ..." message, a talk) that its text doesn't have, for example from a broken or foreign language pack or
+  a seed made for other text, the event waiting for it never ended: a chest closed its message box at once and Link
+  stayed in his get pose without the item. The port now shows a short stand-in line, "(This message is missing from
+  the game's text.)", in an ordinary message box, so the event goes on and the item is given; the log names the
+  missing message once (`[text] message 00165 is missing ...`). USA, EU and JP. Text mods themselves are merged per
+  message (below), so this is only the safety net.
 - **Text mods no longer softlock a randomized game's dungeon-item chests** (#740, thanks
-  @User23333333333333333333333333333333). A content mod that replaces the game's text (a 2D language pack such as
+  the reporter, who found the cause). A content mod that replaces the game's text (a 2D language pack such as
   `permanent_2d_UsEnglish.pack`, for example a player model's gender-adjusted dialogue) replaced the whole file, so
   the messages a randomized game adds for its own items (the dungeon keys, maps and compasses: "You got a Dragon
   Roost Cavern Small Key!") were gone. Opening such a chest closed the message box at once, Link stayed in his get

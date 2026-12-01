@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -377,6 +378,9 @@ void set_cache_dir(const std::filesystem::path& dir) {
 std::string pack_for(const std::string& mod_pack, const std::string& base, const std::string& original) {
     std::error_code ec;
     if (base.empty() || !std::filesystem::is_regular_file(base, ec) || base == mod_pack) return mod_pack;
+    // test aid: WWHD_TEXT_MERGE=0 reads the mod's pack as it is (the behaviour before #740's merge)
+    static const bool off = [] { const char* e = getenv("WWHD_TEXT_MERGE"); return e && std::string(e) == "0"; }();
+    if (off) return mod_pack;
     std::lock_guard lock(g_mu);
     const std::string key = mod_pack + "|" + base + "|" + original;
     if (const auto it = g_served.find(key); it != g_served.end()) return it->second;
