@@ -337,6 +337,21 @@ class Phase2(unittest.TestCase):
         actr = sb.chunk(rc, 'ACTR')
         self.assertEqual((actr[1], actr[2][:5], len(actr[2])), (1, b'swood', 0x20))
 
+    def test_sized_push_block(self):
+        # a sized push block (mod_stages_decor.h): the scaled-actor table with its width on x and z and its height on y,
+        # in tenths, the movebox words as the runtime gives them
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'SCOB', 'name': 'Ecube', 'params': 0x8C7FFF3F, 'position': [100, 0, 0], 'angle': 0, 'angle_x': 0,
+                                    'angle_z': 0xFFFF, 'scale': [7, 4, 7]}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        scob = sb.chunk(rc, 'SCOB')
+        self.assertEqual((scob[1], len(scob[2])), (1, 0x24))
+        self.assertEqual(scob[2][:5], b'Ecube')
+        self.assertEqual(struct.unpack_from('>I', scob[2], 8)[0], 0x8C7FFF3F)
+        self.assertEqual(struct.unpack_from('>H', scob[2], 0x1C)[0], 0xFFFF)  # no path
+        self.assertEqual(scob[2][0x20:], bytes((7, 4, 7, 0xFF)))
+
     def test_kit_collision(self):
         pos, tris = box_room(-10, 10)
         prims = [{'collision': False, 'material': 'rock', 'positions': [tuple(100 * x for x in p) for p in pos], 'triangles': tris}]
@@ -1319,6 +1334,85 @@ class FromGameFiles(unittest.TestCase):
                 sb.build(game, path, os.path.join(d, 'out2'))
             self.assertIn('SC_00_v', str(e.exception))
 
+    def test_parallel_rooms_and_room_cache(self):
+        # three rooms of Ice Ring Isle's cave kit with texture overrides that rooms share: built in worker processes and
+        # in this process the archives are the same bytes; a change of one room's recipe rebuilds only that room, and
+        # the stage cache answers --cached-only
+        game = os.environ['WWHD_TEST_GAME']
+        w, h = 64, 64
+        with tempfile.TemporaryDirectory() as d:
+            pics = []
+            for k in range(2):
+                rows = b''.join(bytes([y % 5]) + bytes(v for x in range(w) for v in ((x * 3 + k * 40) & 255, (y * 7) & 255, (x ^ y) & 255, 255)) for y in range(h))
+                pics.append(os.path.join(d, 'pic%d.png' % k))
+                with open(pics[-1], 'wb') as f:
+                    f.write(sb.png(w, h, rows))
+            r = recipe(3)
+            r['template'] = 'MiniHyo'
+            for k, room in enumerate(r['rooms']):
+                room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+                room['ground'] = os.path.join(d, 'room%d.glb' % k)
+                pos, tris = box_room(-36, -10)
+                write_glb(room['ground'], [('room', 0, pos, tris)], ['ice'])
+                room['materials'] = {'ice': 'Y_keyitem_boots_dragon3_lambert108_v'}
+                room['textures'] = {'Txy_koori8': pics[k % 2]}
+                room['spawns'][0]['position'] = [-3400, 0, 0]
+                room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path = os.path.join(d, 'recipe.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            old = os.environ.get('WWHD_STAGE_JOBS')
+            built = []
+            original = sb.build_rooms
+
+            def counting(kits, todo, doors, progress=None):
+                built.append(sorted(room['room'] for room in todo))
+                return original(kits, todo, doors, progress)
+            sb.build_rooms = counting
+            try:
+                self.assertIsNone(sb.build(game, path, os.path.join(d, 'none'), cached_only=True))  # nothing cached yet
+                os.environ['WWHD_STAGE_JOBS'] = '3'
+                progress = os.path.join(d, 'progress.json')
+                many = sb.build(game, path, os.path.join(d, 'many'), progress)
+                with open(progress) as f:
+                    self.assertEqual(json.load(f), {'name': 'Zabc123', 'rooms': 3, 'done': 3, 'building': 3})
+                os.environ['WWHD_STAGE_JOBS'] = '1'
+                one = sb.build(game, path, os.path.join(d, 'one'))
+                self.assertEqual(many['files'], one['files'])
+                self.assertEqual(many['rooms'], one['rooms'])
+                for name in many['files']:
+                    with open(os.path.join(d, 'many', name), 'rb') as a, open(os.path.join(d, 'one', name), 'rb') as b:
+                        self.assertEqual(a.read(), b.read(), name)
+                self.assertTrue(sb.build(game, path, os.path.join(d, 'many'), cached_only=True)['cached'])
+                # one room changed: only it builds again, the others come from the room cache
+                os.environ['WWHD_STAGE_JOBS'] = '3'
+                r['rooms'][1]['spawns'][0]['angle'] = 45
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                built.clear()
+                again = sb.build(game, path, os.path.join(d, 'many'))
+                self.assertEqual(built, [[1]])
+                self.assertFalse(again['cached'])
+                for k in (0, 2):
+                    self.assertEqual(again['files']['Zabc123_Room%d.szs' % k], many['files']['Zabc123_Room%d.szs' % k])
+                self.assertNotEqual(again['files']['Zabc123_Room1.szs'], many['files']['Zabc123_Room1.szs'])
+                fresh = sb.build(game, path, os.path.join(d, 'fresh'))  # the same as a build from nothing
+                self.assertEqual(again['files'], fresh['files'])
+                self.assertEqual(again['rooms'], fresh['rooms'])
+                # a room archive changed on disk is not trusted: that room builds again
+                with open(os.path.join(d, 'many', 'Zabc123_Room2.szs'), 'ab') as f:
+                    f.write(b'x')
+                os.remove(os.path.join(d, 'many', 'stage.json'))
+                built.clear()
+                self.assertEqual(sb.build(game, path, os.path.join(d, 'many'))['files'], fresh['files'])
+                self.assertEqual(built, [[2]])
+            finally:
+                sb.build_rooms = original
+                if old is None:
+                    os.environ.pop('WWHD_STAGE_JOBS', None)
+                else:
+                    os.environ['WWHD_STAGE_JOBS'] = old
+
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground
         # texture is an atlas (u repeats, v stays inside 0..1); the default is the material most triangles use
@@ -1331,6 +1425,111 @@ class FromGameFiles(unittest.TestCase):
         self.assertEqual(kit['main'], max(kit['materials'], key=lambda m: m['triangles'])['material'])
         # the Tower of the Gods' outside room: its main material is the paving, not the alphabetically first backdrop
         self.assertEqual(sb.kit_room_materials(game, 'GTower', 0)['main'], 'lambert5_v')
+
+
+def slow_yaz0_stored(data):
+    """the builder's first Yaz0 writer (a flag byte before every eight literals), the reference for the fast one"""
+    out = bytearray(b'Yaz0' + struct.pack('>I', len(data)) + b'\0' * 8)
+    for i in range(0, len(data), 8):
+        out.append(0xFF)
+        out += data[i:i + 8]
+    return bytes(out)
+
+
+def slow_unfilter(raw, w, h, bpp):
+    """PNG unfiltering byte by byte (the builder's first decoder), the reference for the fast one"""
+    stride, out, prev = w * bpp, bytearray(), bytearray(w * bpp)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            c = prev[i - bpp] if i >= bpp else 0
+            if f == 1: line[i] = (line[i] + a) & 255
+            elif f == 2: line[i] = (line[i] + prev[i]) & 255
+            elif f == 3: line[i] = (line[i] + ((a + prev[i]) >> 1)) & 255
+            elif f == 4:
+                p = a + prev[i] - c
+                pa, pb, pc = abs(p - a), abs(p - prev[i]), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else prev[i] if pb <= pc else c)) & 255
+        out += line
+        prev = line
+    return bytes(out)
+
+
+class Speed(unittest.TestCase):
+    """the faster writers and readers give the bytes the first ones gave; the room cache's keys"""
+    def test_yaz0_stored(self):
+        import random
+        rnd = random.Random(7)
+        for n in list(range(0, 40)) + [4096, 4099, 100003]:
+            data = bytes(rnd.randrange(256) for _ in range(n))
+            self.assertEqual(base.yaz0_stored(data), slow_yaz0_stored(data))
+
+    def test_unfilter_and_decode(self):
+        import random
+        import zlib
+        rnd = random.Random(11)
+        for bpp, ctype in ((3, 2), (4, 6)):
+            for _ in range(12):
+                w, h = rnd.randint(1, 37), rnd.randint(1, 23)
+                raw = b''.join(bytes([rnd.randint(0, 4)]) + bytes(rnd.randrange(256) for _ in range(w * bpp)) for _ in range(h))
+                self.assertEqual(bytes(base.unfilter_png(raw, w, h, bpp)), slow_unfilter(raw, w, h, bpp))
+
+                def chunk(kind, body):
+                    return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+                png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, ctype, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) +
+                       chunk(b'IEND', b''))
+                lines = slow_unfilter(raw, w, h, bpp)
+                rgba = lines if bpp == 4 else b''.join(lines[i:i + 3] + b'\xff' for i in range(0, len(lines), 3))
+                self.assertEqual(base.decode_png(png), (w, h, rgba))
+        with self.assertRaises(ValueError):  # image data shorter than its rows
+            base.decode_png(sb.png(64, 8, b'\0' * (64 * 4 + 1)))
+
+    def test_room_keys(self):
+        # a room's key changes with its own recipe entry, ground and pictures, the stage's doors and the kit;
+        # never with another room's
+        r = recipe(3, doors=True)
+        code, kit = b'code', b'kit'
+
+        def keys(r, grounds=(b'g0', b'g1', b'g2'), pictures=({}, {}, {}), kit=kit, code=code):
+            return [sb.room_key(code, kit, room, r['doors'], r['name'], grounds[k], pictures[k], {}) for k, room in enumerate(r['rooms'])]
+        base_keys = keys(r)
+        self.assertEqual(len(set(base_keys)), 3)
+        changed = json.loads(json.dumps(r))
+        changed['rooms'][1]['spawns'][0]['angle'] = 180
+        self.assertEqual([a == b for a, b in zip(base_keys, keys(changed))], [True, False, True])
+        self.assertEqual([a == b for a, b in zip(base_keys, keys(r, grounds=(b'g0', b'g1', b'other')))], [True, True, False])
+        self.assertEqual([a == b for a, b in zip(base_keys, keys(r, pictures=({'Tx': b'png'}, {}, {})))], [False, True, True])
+        changed = json.loads(json.dumps(r))
+        changed['doors'][0]['angle'] = 90  # a door changes the rooms' collision (door walls)
+        self.assertFalse(any(a == b for a, b in zip(base_keys, keys(changed))))
+        self.assertFalse(any(a == b for a, b in zip(base_keys, keys(r, kit=b'other kit'))))
+        self.assertFalse(any(a == b for a, b in zip(base_keys, keys(r, code=b'other builder'))))
+        changed = json.loads(json.dumps(r))
+        changed['events'] = [gate_spec()]  # the stage's own parts (events, lights) are no room's input
+        self.assertEqual(base_keys, keys(changed))
+
+    def test_jobs_and_progress(self):
+        old = os.environ.get('WWHD_STAGE_JOBS')
+        try:
+            os.environ['WWHD_STAGE_JOBS'] = '1'
+            self.assertEqual(sb.build_jobs(14), 1)
+            os.environ['WWHD_STAGE_JOBS'] = '3'
+            self.assertEqual((sb.build_jobs(14), sb.build_jobs(2), sb.build_jobs(0)), (3, 2, 1))
+            del os.environ['WWHD_STAGE_JOBS']
+            self.assertEqual(sb.build_jobs(14), min(8, os.cpu_count() or 1))
+        finally:
+            if old is None:
+                os.environ.pop('WWHD_STAGE_JOBS', None)
+            else:
+                os.environ['WWHD_STAGE_JOBS'] = old
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'progress.json')
+            sb.write_progress(path, {'name': 'Zabc123', 'rooms': 3, 'done': 1, 'building': 2})
+            with open(path) as f:
+                self.assertEqual(json.load(f)['done'], 1)
+            sb.write_progress(None, {})  # no file asked: nothing
+            sb.write_progress(os.path.join(d, 'missing', 'progress.json'), {})  # a folder that isn't there: no error
 
 
 if __name__ == '__main__':

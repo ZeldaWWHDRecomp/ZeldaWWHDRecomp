@@ -1618,6 +1618,22 @@ void init() {
         }
         return ids;
     });
+    // the enabled packages' mod stages that the stage cache can't give start building now (mod_stages.h prebuild),
+    // in the background while the code mods below compile; each package's load_world then finds them built or nearly
+    try{
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto python=bridge.tool_python();
+        const auto tool=(std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"stage_builder.py").string();
+        for(const auto& view:packages::list()){
+            if(!view.enabled||!view.compatible||!view.native_confirmed||(view.kind!="guest"&&view.kind!="content"))continue;
+            const auto dir=std::filesystem::path(packages::directory())/view.id;
+            std::ifstream file(dir/"manifest.json",std::ios::binary);
+            const std::string text{std::istreambuf_iterator<char>(file),{}};
+            if(text.find("\"stages\"")==std::string::npos)continue;
+            try{mod_stages::prebuild(view.id,mods::json::parse(text),dir.string(),packages::package_data_directory(view.id),python,tool,config::game_dir);}
+            catch(const std::exception& e){LOG("[mod-stages] %s: the stages aren't built ahead: %s",view.id.c_str(),e.what());}
+        }
+    }catch(const std::exception&){}  // no builder: each package's load_world says so
     packages::start_guests(inspect,[build](const packages::GuestPackage& pkg,uint32_t base) {
         auto result=build(pkg,base);std::string error;
         if(result.module.empty()||!load_one(result.module,error,pkg,base,result.allocation_size))

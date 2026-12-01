@@ -5,11 +5,13 @@
 #include "mods/guest_actor_textures_manifest.h"
 #include "mods/native_texture_refresh.h"
 #include "runtime.h"
+#include <array>
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -188,6 +190,19 @@ int main() {
             assert(G::resolve_target(t.name, "", r, tex, reason) && r == &t && tex == t.textures[0]);
             assert(t.vtable && t.proc && t.model_count >= 1 && t.model_count <= 2 && t.models[0].field >= 0x3AC && t.bytes > t.models[t.model_count - 1].field);
         }
+        // the push blocks: one process (Obj_Movebox), told apart by the model of the type's archive; each by its
+        // decoration variant's name
+        for (const auto& [kind, actor, texture] : std::vector<std::array<const char*, 3>>{
+                 {"crate", "Kkiba", "k_taru02"}, {"black_block", "osiBLK0", "Txm_mblk01"}, {"golden_box", "Hbox2", "V_Kbox"}, {"mossy_block", "Ecube", "Ecube"}}) {
+            const G::Target* r = nullptr; std::string tex, reason;
+            assert(G::resolve_target(kind, "", r, tex, reason) && std::string(r->name) == actor && tex == texture && r->proc == 0x2B && r->models[0].field == 0x418);
+        }
+        assert(G::parse(parse(R"({"stages":[{"id":"rime"}],"actor_textures":[{"id":"stud","png":"assets/stud.png","target":"mossy_block"}]})"), out, why, "obs") &&
+               out[0].target == "Ecube" && out[0].texture == "Ecube" && out[0].scope_mod == "obs");
+        std::set<std::string> models;
+        for (const auto& t : G::kTargets)
+            if (t.proc == 0x2B) assert(models.insert(t.models[0].names[0]).second);  // a model names one target
+        assert(models.size() == 4);
     }
     // ---- the shared refresh hook: original first, then each observer; the caller's registers come back ----
     {
