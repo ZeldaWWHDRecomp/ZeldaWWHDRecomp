@@ -543,6 +543,51 @@ class Recipe(unittest.TestCase):
 
 
 
+class Water(unittest.TestCase):
+    """water that drains and fills on a switch (docs/mod-stages.md "Water that drains and fills"): its col_water triangles
+    get vertices of their own (the port moves them), its modelled height and travel are checked"""
+
+    def test_separate_and_facts(self):
+        # a floor quad and a water triangle sharing two of its corners: the water's become copies, the floor's stay
+        verts = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 0.0, 100.0), (0.0, 0.0, 100.0), (50.0, 0.0, 300.0)]
+        tris = [(0, 1, 2, 0, sb.NO_EXIT), (0, 2, 3, 0, sb.NO_EXIT), (1, 4, 2, sb.WATER, sb.NO_EXIT)]
+        v2, t2 = sb.separate_water(verts, tris)
+        self.assertEqual(t2[:2], tris[:2])
+        a, b, c = t2[2][:3]
+        self.assertEqual((a, b, c), (5, 4, 6))  # 1 and 2 copied; 4 was the water's alone
+        self.assertEqual((v2[5], v2[6]), (verts[1], verts[2]))
+        others = {i for t in t2 if t[3] != sb.WATER for i in t[:3]}
+        self.assertFalse(others & set(t2[2][:3]))
+        facts = sb.water_facts(v2, t2, 2, -150.0)
+        self.assertEqual((facts['height'], facts['travel'], facts['triangles'], facts['vertices']), (0.0, -150.0, 1, 3))
+        with self.assertRaises(sb.BuildError):
+            sb.water_facts(v2, t2, 2, 5.0)      # less than 10 units: it would not move
+        with self.assertRaises(sb.BuildError):
+            sb.water_facts(v2, t2, 2, 6000.0)   # more than 50 m
+        with self.assertRaises(sb.BuildError):
+            sb.water_facts(verts, tris[:2], 2, -150.0)  # no col_water
+        # the dzb keeps the water's triangles in their group with the water bit, on their own vertices
+        d = sb.build_dzb(v2, t2, 2)
+        groups, out = sb.read_dzb_summary(d)
+        self.assertEqual([g for g, _ in out].count(4), 1)
+        self.assertEqual(groups[4][4], 2 | 0x100)
+
+    def test_recipe_checks(self):
+        r = recipe(1)
+        r['rooms'][0]['water'] = {'level': -150}
+        sb.check_recipe(r)
+        for water in ({'level': 'low'}, {'level': -150, 'switch': 3}, {}, [], {'level': 1e9}):
+            r = recipe(1)
+            r['rooms'][0]['water'] = water
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(r)
+        r = recipe(2)
+        r['rooms'][1]['kit_ground'] = True
+        r['rooms'][1]['water'] = {'level': -150}
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+
+
 def gate_spec(name='HYSDOOROPEN', **kw):
     e = {'name': name, 'center': [0, 150, 0], 'eye': [200, 250, 700], 'move': 30, 'hold': 40, 'staff': {'name': 'Htobi1', 'actions': ['OPEN']},
          'priority': 240, 'jingle': 1}
@@ -1224,6 +1269,55 @@ class FromGameFiles(unittest.TestCase):
                     json.dump(r, f)
                 with self.assertRaises(sb.BuildError):
                     sb.build(game, path, os.path.join(d, 'bad'))
+
+    def test_moving_water(self):
+        """Ice Ring Isle's cave (the Rime Observatory's kit) with a pool: the surface drawn with the kit's sea materials
+        (its model1) becomes the room's model 1 and only that; the col_water triangles have vertices of their own; a pool
+        drawn without the kit's water materials is refused"""
+        game = os.environ['WWHD_TEST_GAME']
+        with tempfile.TemporaryDirectory() as d:
+            r = recipe(1)
+            r['template'] = 'MiniHyo'
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            room['materials'] = {'floor': 'lambert104_v', 'wall': 'lambert5_v', 'water_shade': 'SC_00_v_2_', 'water_edge': 'SC_00_v'}
+            room['water'] = {'level': -180}
+            pos, tris = box_room(-36, -10)
+            pool = [(-30, -0.2, -3), (-20, -0.2, -3), (-20, -0.2, 3), (-30, -0.2, 3)]
+            write_glb(room['ground'], [('floor', 0, pos[:8], tris[:4]), ('walls', 1, pos[8:], [(a - 8, b - 8, c - 8) for a, b, c in tris[4:]]),
+                                       ('shade', 2, pool, [(0, 2, 1), (0, 3, 2)]), ('edge', 3, pool, [(0, 2, 1), (0, 3, 2)]),
+                                       ('room_col', 4, pos, tris), ('water_col', 5, pool, [(0, 2, 1), (0, 3, 2)])],
+                      ['floor', 'wall', 'water_shade', 'water_edge', 'col_stone', 'col_water'])
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path = os.path.join(d, 'recipe.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            meta = sb.build(game, path, os.path.join(d, 'out'))
+            self.assertEqual(meta['rooms'][0]['water'], {'height': -20.0, 'level': -180.0, 'travel': -160.0, 'triangles': 2, 'vertices': 4,
+                                                         'surface_triangles': 4})
+            src = base.Bfres(archive(os.path.join(d, 'out', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            self.assertEqual([n for n, _ in src.dict(src.rel(0x20))], ['model', 'model1'])
+            kinds = {n: sorted({sh.material for sh in gp.read_model(src, n)[1]}) for n, _ in src.dict(src.rel(0x20))}
+            self.assertEqual(kinds['model1'], ['SC_00_v', 'SC_00_v_2_'])
+            emb = sb.embedded_files(src)
+            dzb = emb['room.dzb']
+            nv, ov, nt, ot = struct.unpack_from('>4I', dzb, 0)
+            groups, _ = sb.read_dzb_summary(dzb)
+            water, other = set(), set()
+            for i in range(nt):
+                a, b, c, _, grp = struct.unpack_from('>5H', dzb, ot + 10 * i)
+                (water if groups[grp][4] & 0x100 else other).update((a, b, c))
+            self.assertEqual(len(water), 4)
+            self.assertFalse(water & other)
+            # without the kit's water materials (the pool drawn with the floor's): refused, naming them
+            room['materials'] = {'floor': 'lambert104_v', 'wall': 'lambert5_v', 'water_shade': 'lambert104_v', 'water_edge': 'lambert104_v'}
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            with self.assertRaises(sb.BuildError) as e:
+                sb.build(game, path, os.path.join(d, 'out2'))
+            self.assertIn('SC_00_v', str(e.exception))
 
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground

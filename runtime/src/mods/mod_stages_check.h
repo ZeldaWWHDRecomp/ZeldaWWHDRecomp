@@ -421,6 +421,11 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 if (gate_kind(a.actor) && a.gate.sw.given()) consumed[a.gate.sw.value].push_back({field, a.actor + " " + a.id}), note(a.gate.sw);
                 if (a.moving.sw.given()) consumed[a.moving.sw.value].push_back({field, a.actor + " " + a.id}), note(a.moving.sw);
             }
+        for (size_t ri = 0; ri < o.rooms.size(); ++ri)
+            if (o.rooms[ri].water.given)
+                consumed[o.rooms[ri].water.sw.value].push_back({(o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/water",
+                                                               "room " + std::to_string(ri) + "'s water"}),
+                    note(o.rooms[ri].water.sw);
         for (size_t di = 0; di < o.doors.size(); ++di) {
             const Door& d = o.doors[di];
             const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "doors/" + std::to_string(di);
@@ -481,6 +486,21 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                                a.actor + " " + a.id + " waits for the room's enemies, but room " + std::to_string(ri) + " has none"});
         }
     if (lava > 8) out.push_back({"error", s.id, "rooms", "the game draws at most 8 lava floors in a stage; this one has " + std::to_string(lava)});
+    // a water's camera shot plays when its switch comes on with Link within 25.5 m of the shot's target (the event tag's
+    // cylinder, mod_stages_water.h): the pieces of its room that set the switch should stand inside it
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri) {
+        const WaterFields& w = s.rooms[ri].water;
+        if (!w.given || !w.has_camera) continue;
+        for (const auto& a : s.rooms[ri].actors) {
+            if (!a.puzzle.sets.given() || a.puzzle.sets.value != w.sw.value) continue;
+            const double across = std::hypot(a.position.x - w.camera_target[0], a.position.z - w.camera_target[2]), up = std::fabs(a.position.y - w.camera_target[1]);
+            if (across > kWaterTagScale * 10.0 || up > kWaterTagScale * 10.0)
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/water",
+                               "room " + std::to_string(ri) + "'s water: its camera shot plays only while Link is within 25.5 m of the camera's target, and " + a.actor +
+                                   " " + a.id + " that sets its switch is " + std::to_string(int(std::lround(std::max(across, up) / 100))) +
+                                   " m away: move the target nearer (the water still moves; the shot is left out when Link is too far)"});
+        }
+    }
     // the ambient effects whose particles are the template stage's own (docs/mod-stages.md "Decorations and ambient
     // effects"): the heat haze shows only with Dragon Roost's bank
     for (size_t ri = 0; ri < s.rooms.size(); ++ri)
@@ -619,7 +639,23 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
             ground_problems(s, r, unsigned(i), facts, out);
             archive += facts.visible_vertices * kBytesPerVertex;
             GlbCollision collision;
-            if (glb_collision(bytes, collision)) {
+            const bool has_collision = glb_collision(bytes, collision);
+            if (r.water.given && has_collision) {  // moving water: the col_water faces it moves (stage_builder.py water_facts)
+                double top = -1e30;
+                for (size_t t = 0; t < collision.triangles.size(); ++t)
+                    if (collision.surfaces[t] == "col_water")
+                        for (uint32_t v : collision.triangles[t]) top = std::max(top, collision.vertices[v][1]);
+                const std::string field = "rooms/" + std::to_string(i) + "/water";
+                if (top < -1e29)
+                    out.push_back({"error", s.id, field, "room " + std::to_string(r.room) + ": \"water\" moves the room's col_water faces, and " + r.ground + " has none"});
+                else if (std::fabs(r.water.level - top) < kWaterTravelMin || std::fabs(r.water.level - top) > kWaterTravelMax) {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "room %u: the water's level %.0f is %.0f units from its modelled height %.0f (its col_water): it moves %.0f to %.0f units",
+                                  r.room, r.water.level, std::fabs(r.water.level - top), top, kWaterTravelMin, kWaterTravelMax);
+                    out.push_back({"error", s.id, field, b});
+                }
+            }
+            if (has_collision) {
                 const auto walls = one_sided_walls(collision);
                 if (!walls.empty()) {
                     // where: up to three places, 2 m apart

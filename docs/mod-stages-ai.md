@@ -168,6 +168,11 @@ for sharing the mod.
   plan.
 - For a place in the open (an island in the sky, a mountain top), ask for a template with a sky first:
   `{"command": "list_stage_templates", "params": {"sky": true, "door": "boss"}}`.
+- A trench that drains when a switch is set: model the water full (its `col_water` faces and the kit's sea
+  materials at the surface, a floor under it), then give the room a `water` with the switch and the drained level:
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/water", "value": {"switch": "drain", "level": -230,
+  "camera": {"position": {…}, "target": {…}}}}}` ([Water that drains and fills](mod-stages.md#water-that-drains-and-fills)).
+  `set_stage_switch` turns the switch on and off while you test.
 - Keep a room under 20000 triangles. Blocky shapes with bevelled edges read well with the game's textures.
 - If a rebuild fails, its result says why (a material name, an exit box without floor, a room over budget),
   and the assistant can fix that directly.

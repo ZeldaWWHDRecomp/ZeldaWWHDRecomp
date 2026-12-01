@@ -52,10 +52,13 @@ The recipe (format 1; positions in game units, angles in degrees):
               "textures": {"<kit texture>": "/abs/picture.png"},
               "extra_materials": {"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "/abs/picture.png"}}},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
-              "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}]}],
+              "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}],
+              "water": {"level": y}}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}],
    "events": [{"name": "HYSDOOROPEN", "center": [x, y, z], "eye": [x, y, z], "move": 30, "hold": 40, "staff": {"name": "Htobi1", "actions": ["OPEN"]},
                "dummies": ["MsdanSb"], "map": false}]}
+  "water": the room's water moves to that level on a switch (the port moves it, mod_stages_water.h): its col_water triangles
+  get vertices of their own and what the room draws with the kit's water layer (the kit room's model1) is model 1.
   a room actor may name a map event: "evnt": "<event name>", "evnt_shift": 16 (its event byte gets the EVNT entry's number).
   events: the gates' camera events (stage_events.py), added to the template's event_list.dat; "map" ones also get an
   EVNT entry in stage.dzs. Centre and eye are in the gate's frame (+z the side its angle faces).
@@ -82,7 +85,7 @@ import kit_materials as km  # noqa: E402  (the kit materials: shared with world 
 import stage_events  # noqa: E402  (the gates' camera events: event_list.dat and EVNT)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 12
+VERSION = 13
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
@@ -845,6 +848,45 @@ def collision_from(prims, exits):
     return vertices, triangles, taken
 
 
+# ---- water that moves (docs/mod-stages.md "Water that drains and fills") ------------------------------------------
+
+WATER_MODEL = 'model1'   # the kit's water layer (the sea materials): the room's BG model 1, which the port moves
+WATER_SLOT = 1           # daBg_c's model 1 (d_a_bg.cpp): the port moves this model with the water's level
+WATER_TRAVEL = (10.0, 5000.0)  # mod_stages_water.h kWaterTravelMin, kWaterTravelMax
+
+
+def separate_water(vertices, triangles):
+    """the col_water triangles with vertices of their own: the port moves the water's vertices with its level (a vertex a
+    wall or floor shares would drag that along). Returns (vertices, triangles); the others keep theirs"""
+    others = {i for t in triangles if t[3] != WATER for i in t[:3]}
+    vertices, own, out = list(vertices), {}, []
+    for t in triangles:
+        if t[3] == WATER:
+            new = []
+            for i in t[:3]:
+                if i in others:
+                    if i not in own:
+                        own[i] = len(vertices)
+                        vertices.append(vertices[i])
+                    i = own[i]
+                new.append(i)
+            t = (new[0], new[1], new[2], t[3], t[4])
+        out.append(t)
+    return vertices, out
+
+
+def water_facts(vertices, triangles, room, level):
+    """a room's moving water: its modelled height (the col_water faces' top), where it goes and how far; the checks"""
+    points = {i for t in triangles if t[3] == WATER for i in t[:3]}
+    require(points, 'room %d: "water" moves the room\'s col_water faces, and its ground model has none' % room)
+    top = max(vertices[i][1] for i in points)
+    travel = level - top
+    require(WATER_TRAVEL[0] <= abs(travel) <= WATER_TRAVEL[1], 'room %d: the water\'s level %g is %g units from its modelled height %g (its col_water): '
+            'it moves %g to %g units' % (room, level, abs(travel), round(top, 1), WATER_TRAVEL[0], WATER_TRAVEL[1]))
+    return {'height': round(top, 1), 'level': level, 'travel': round(travel, 1), 'triangles': sum(1 for t in triangles if t[3] == WATER),
+            'vertices': len(points)}
+
+
 # ---- the walls behind sealed doors --------------------------------------------------------------------------
 
 SEALED_SWITCH = 0xBF  # mod_stages_puzzle.h kNeverSwitch: the switch of a sealed door's bars (never on)
@@ -1423,6 +1465,15 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
                                    lambda p: mapping.get(p['material']) or (p['material'] if p['material'] in mats else default))
     require(0 < tris <= MAX_TRIANGLES, 'the ground model has more than %d visible triangles' % MAX_TRIANGLES)
     require(len(by_model) <= 4, 'the ground model uses materials of more than four kit models')
+    order = sorted(by_model)
+    if recipe_room.get('water'):
+        # moving water: what the room draws with the kit's water layer (its model1: the sea materials) is the room's model 1,
+        # the model the port moves with the level (daBg_c draws model 1 as the game's water layer)
+        require(WATER_MODEL in by_model, 'room %d: the moving water needs its surface drawn with the kit\'s water materials (the kit room\'s %s: %s)' % (
+            room, WATER_MODEL, ', '.join(sorted(m for m, (km_, _) in kit_mats.items() if km_ == WATER_MODEL)) or 'this kit room has none'))
+        require(len(order) >= 2, 'room %d: the moving water needs the room\'s ground drawn with other kit materials than its water\'s' % room)
+        order.remove(WATER_MODEL)
+        order.insert(WATER_SLOT, WATER_MODEL)
     old = embedded_files(src)
     for name in ('room.dzb', 'room.dzr'):
         require(name in old, 'the kit room has no embedded ' + name)
@@ -1452,7 +1503,8 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
-    for i, (kit_model, shapes) in enumerate(sorted(by_model.items())):
+    for i, kit_model in enumerate(order):
+        shapes = by_model[kit_model]
         name = gp.model_name(i)
         dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures, sources, retexture)
         models.append((name, dst))
@@ -1478,6 +1530,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     members['Room%d.bfres' % room] = bytes(out.b)
     archive = base.yaz0_stored(base.sarc(members))
     return archive, tris, {'textures': names, 'unused_textures': sorted(t for t in overrides if t not in textures),
+                           'water_triangles': sum(len(sh.tris) for sh in by_model.get(WATER_MODEL, [])) if recipe_room.get('water') else 0,
                            'extra_materials': sorted(m for m in used_kit if m in sources),
                            'unused_extra_materials': sorted(m for m in sources if m not in used_kit),
                            'archive_bytes': archive_size(archive)}
@@ -1555,6 +1608,10 @@ def check_recipe(r):
                     'room %d: an extra material is {"from": "<kit material>", "textures": {"<kit texture>": "<png>"}} (1 to %d textures)' % (x['room'], MAX_EXTRA_TEXTURES))
         require(len({v for e in extras.values() for v in e['textures'].values()}) <= MAX_EXTRA_PICTURES,
                 'room %d: the extra materials give up to %d distinct pictures' % (x['room'], MAX_EXTRA_PICTURES))
+        water = x.get('water')
+        require(water is None or (isinstance(water, dict) and set(water) == {'level'} and isinstance(water['level'], (int, float)) and
+                                  abs(water['level']) <= MAX_EXTENT), 'room %d: water is {"level": <height>}' % x['room'])
+        require(water is None or not x.get('kit_ground'), 'room %d: a kit room used as it is has no moving water' % x['room'])
         actors = x.get('actors', [])
         # 16 actors and 24 decorations and ambient effects (runtime/src/mods/mod_stages_decor.h)
         require(isinstance(actors, list) and len(actors) <= MAX_ROOM_ACTORS, 'room %d: at most %d actors' % (x['room'], MAX_ROOM_ACTORS))
@@ -1795,6 +1852,7 @@ def build(game, recipe_path, out_dir):
         kit_embedded = embedded_files(base.Bfres(kit_files[kb[0]]))
         require('room.dzr' in kit_embedded and 'room.dzb' in kit_embedded, 'the kit room has no room.dzr or room.dzb')
         walls = jambs = 0
+        water = None
         if r.get('kit_ground'):
             prims = []
             dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
@@ -1804,6 +1862,9 @@ def build(game, recipe_path, out_dir):
             vertices, triangles, taken = collision_from(prims, r.get('exits', []))
             walls = door_walls(vertices, triangles, recipe.get('doors', []), r['room'])
             jambs = door_jambs(vertices, triangles, recipe.get('doors', []), r['room'])
+            if r.get('water'):  # moving water: its triangles' vertices its own (the port moves them)
+                vertices, triangles = separate_water(vertices, triangles)
+                water = water_facts(vertices, triangles, r['room'], float(r['water']['level']))
             require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
             dzb = build_dzb(vertices, triangles, r['room'])
         for k, n in enumerate(taken):
@@ -1817,6 +1878,9 @@ def build(game, recipe_path, out_dir):
                            'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
                            'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
                            'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])})
+        if water:
+            water['surface_triangles'] = facts.get('water_triangles', 0)
+            rooms_meta[-1]['water'] = water
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:

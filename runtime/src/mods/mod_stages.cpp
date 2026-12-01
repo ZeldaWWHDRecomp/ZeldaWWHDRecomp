@@ -33,6 +33,9 @@
 #include "game_layouts.h"
 #include "game_look.h"
 #include "story_notebook_page.h"
+#if WWHD_DECOMP
+#include "../t60/t60.h"
+#endif
 
 extern "C" void f_020277AC_orig(Cpu* c);
 extern "C" void f_025217F8_orig(Cpu* c);
@@ -330,6 +333,14 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
             LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
             b.notes.push_back(note.string());
         }
+        if (const Value& w = room.get("water"); w.type == Value::Object) {  // its water that drains or fills (mod_stages_water.h)
+            char note[160];
+            std::snprintf(note, sizeof note, "room %d's water: modelled at %.0f, goes to %.0f while its switch is on (%.0f units, %d triangles of its surface)",
+                          int(room.get("room").number), w.get("height").number, w.get("level").number, w.get("travel").number,
+                          int(w.get("surface_triangles").number));
+            LOG("[mod-stages] %s: %s", s.id.c_str(), note);
+            b.notes.push_back(note);
+        }
     }
     // the builder's other remarks (the room archives loaded together against the game's memory for them)
     for (const auto& note : result.get("notes").array) {
@@ -548,11 +559,13 @@ void enter(const std::string& name, unsigned room, unsigned point, uint8_t wipe)
 }
 
 void watch_stage_events();
+void water_tick(Cpu* c);
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
     draw_map(c);
     watch_stage_events();
+    water_tick(c);
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -1015,6 +1028,177 @@ void watch_stage_events() {
         }
     chests = now_chests, switches = now_switches;
 }
+// ---- water that moves on a switch (mod_stages_water.h) ---------------------------------------------------------------
+// A room's water is the col_water group of its own collision (the room's static dBgW, whose vertex table is the room.dzb's
+// own: cBgW::SetVtx) and its BG model 1 (daBg_c). While the room is loaded the port keeps both at the level the switch
+// asks for: the water triangles' vertices (only theirs: the builder gives them vertices of their own) and planes, the
+// game's cBgW::MakeNodeTree for the bounds, and the model's base matrix. The model's height is where the level is: a
+// room that has just loaded (or a save state) is read from it, so a fresh room is put at its level at once.
+namespace {
+constexpr uint32_t kRoomBgW = 0xC;          // dStage_roomStatus_c::mpBgW (0x228) from mFlags (0x21C)
+constexpr uint32_t kBgModels = 0x3B4, kBgModel = 0x14, kBgBgW = 0x404;  // daBg_c::bg[4] {J3DModel*, ...}, daBg_c::bgw
+constexpr uint32_t kModelTransY = 0xC8 + 0x1C;  // J3DModel::mBaseTransformMtx [1][3]
+// cBgW (c_bg_w.h): mFlags, pm_tri (cBgW_TriElm 0x18: normal, D), pm_vtx_tbl, pm_bgd (cBgD: vertices, triangles (0xA:
+// three vertices, info, group), ..., groups (0x34, info at 0x30))
+constexpr uint32_t kBgWFlags = 0x6C, kBgWTri = 0x88, kBgWVtx = 0x90, kBgWBgd = 0x94;
+constexpr uint32_t kWaterBit = 0x100;  // a group's water bit (stage_builder.py build_dzb)
+struct WaterRoom {
+    uint32_t bgw = 0, model = 0;
+    bool bad = false;                  // the room's collision is not one the port can move (said once)
+    std::vector<uint32_t> vertices;    // the water's vertex indices
+    std::vector<float> built;          // their modelled heights
+    std::vector<uint32_t> triangles;   // the water's triangle indices
+    float top = 0;                     // the modelled surface (the vertices' highest)
+    float plane_sign = -1;             // D = sign * (normal . a), as the game's planes have it
+    WaterMotion motion;
+    bool was_on = false;
+    unsigned wait = 0;
+};
+std::map<unsigned, WaterRoom> g_water;  // the current stage's loaded rooms with water, by room
+const Built* g_water_stage = nullptr;
+
+bool guest_range(uint32_t a, uint32_t bytes) { return a >= mem::kMem2Start && bytes <= mem::kMem2End - mem::kMem2Start && a <= mem::kMem2End - bytes; }
+uint32_t stage_record(uint32_t save) { return save + 0x20 + kWorkingRecord; }  // dSv_memBit_c: chests, switches (+4)
+bool record_switch(uint32_t save, unsigned no) { return no < 128 && ((ld32(stage_record(save) + 4 + (no >> 5) * 4) >> (no & 31)) & 1u); }
+void record_switch_on(uint32_t save, unsigned no) {
+    if (no >= 128) return;
+    const uint32_t at = stage_record(save) + 4 + (no >> 5) * 4;
+    st32(at, ld32(at) | 1u << (no & 31));
+}
+// the room's static collision and the BG actor that registered it (dBgS's element table: {bgw, flags, id, actor})
+bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
+    bgw = ld32(GD(0x1047E8E8) + room * kRoomStride + kRoomBgW);
+    if (!guest_range(bgw, 0xA8)) return false;
+    const uint32_t registry = play() + GI(0x12A0), slot = ld32(bgw);
+    if (slot >= 256) return false;
+    const uint32_t entry = registry + slot * 20;
+    if (!guest_range(entry, 20) || ld32(entry) != bgw || !(ld32(entry + 4) & 1)) return false;
+    const uint32_t actor = ld32(entry + 12);
+    if (!guest_range(actor, kBgBgW + 4) || ld32(actor + kBgBgW) != bgw) return false;
+    model = ld32(actor + kBgModels + 1 * kBgModel);
+    return guest_range(model, kModelTransY + 4);
+}
+// reads the water of a freshly seen room: false (and why) when the collision can't be moved
+bool read_water(WaterRoom& w, float offset, std::string& why) {
+    const uint32_t bgd = ld32(w.bgw + kBgWBgd), vtx = ld32(w.bgw + kBgWVtx), planes = ld32(w.bgw + kBgWTri);
+    if (!guest_range(bgd, 0x28) || (ld8(w.bgw + kBgWFlags) & 1)) return why = "its collision is not the room's own", false;
+    const uint32_t nv = ld32(bgd), nt = ld32(bgd + 8), ng = ld32(bgd + 0x20), tris = ld32(bgd + 0xC), groups = ld32(bgd + 0x24);
+    if (vtx != ld32(bgd + 4) || nv > 65535 || nt > 65535 || ng > 64 || !guest_range(vtx, nv * 12) || !guest_range(tris, nt * 10) ||
+        !guest_range(groups, ng * 0x34) || !guest_range(planes, nt * 0x18))
+        return why = "its collision is not one the port knows", false;
+    std::vector<uint8_t> is_water(nv, 0), other(nv, 0);
+    w.vertices.clear(), w.built.clear(), w.triangles.clear();
+    for (uint32_t t = 0; t < nt; ++t) {
+        const uint32_t at = tris + t * 10, g = ld16(at + 8);
+        const bool water = g < ng && (ld32(groups + g * 0x34 + 0x30) & kWaterBit);
+        if (water) w.triangles.push_back(t);
+        for (uint32_t k = 0; k < 3; ++k) {
+            const uint32_t v = ld16(at + k * 2);
+            if (v >= nv) return why = "a triangle names a vertex it hasn't", false;
+            (water ? is_water : other)[v] = 1;
+        }
+    }
+    if (w.triangles.empty()) return why = "its collision has no col_water", false;
+    for (uint32_t v = 0; v < nv; ++v) {
+        if (!is_water[v]) continue;
+        if (other[v]) return why = "its water shares vertices with the ground (a stage built before moving water: rebuild it)", false;
+        w.vertices.push_back(v);
+        w.built.push_back(ldf32(vtx + v * 12 + 4) - offset);
+    }
+    w.top = *std::max_element(w.built.begin(), w.built.end());
+    // the planes' sign (cM3d_CalcPla): D of the first triangle against its first vertex
+    const uint32_t t0 = tris + w.triangles[0] * 10, a = vtx + ld16(t0) * 12, p = planes + w.triangles[0] * 0x18;
+    const float dot = ldf32(p) * ldf32(a) + ldf32(p + 4) * ldf32(a + 4) + ldf32(p + 8) * ldf32(a + 8);
+    w.plane_sign = std::fabs(ldf32(p + 12) - dot) < std::fabs(ldf32(p + 12) + dot) ? 1.f : -1.f;
+    return true;
+}
+// puts the water at `offset` from its modelled height: its vertices and planes, the bounds (the game's own
+// cBgW::MakeNodeTree, as a moving BG's Move ends) and the water model
+void place_water(Cpu* c, WaterRoom& w, float offset) {
+    const uint32_t vtx = ld32(w.bgw + kBgWVtx), planes = ld32(w.bgw + kBgWTri), tris = ld32(ld32(w.bgw + kBgWBgd) + 0xC);
+    for (size_t i = 0; i < w.vertices.size(); ++i) stf32(vtx + w.vertices[i] * 12 + 4, w.built[i] + offset);
+    for (uint32_t t : w.triangles) {
+        const uint32_t a = vtx + ld16(tris + t * 10) * 12, p = planes + t * 0x18;
+        stf32(p + 12, w.plane_sign * (ldf32(p) * ldf32(a) + ldf32(p + 4) * ldf32(a + 4) + ldf32(p + 8) * ldf32(a + 8)));
+    }
+    const Cpu saved = *c;
+    guest_call(c, GC(0x02009B38), {w.bgw});  // cBgW::MakeNodeTree
+    *c = saved;
+    stf32(w.model + kModelTransY, offset);
+}
+}  // namespace
+
+void water_tick(Cpu* c) {
+    // one step per 30 Hz frame: with true 60 Hz logic (decomp build) the rooms' BG and the event tag run on the step that
+    // ends the frame, and so does the water
+#if WWHD_DECOMP
+    if (!wwhd_t60_tick30) return;
+#endif
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) {
+        g_water.clear(), g_water_stage = nullptr;
+        return;
+    }
+    if (b != g_water_stage) g_water.clear(), g_water_stage = b;
+    for (const auto& r : b->stage.rooms) {
+        const WaterFields& f = r.water;
+        if (!f.given) continue;
+        uint32_t bgw = 0, model = 0;
+        const uint8_t flags = room_flags(int(r.room));
+        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model)) {
+            g_water.erase(r.room);
+            continue;
+        }
+        WaterRoom& w = g_water[r.room];
+        const bool on = record_switch(save, f.sw.value);
+        const float now = ldf32(model + kModelTransY);
+        if (w.bgw != bgw || w.model != model || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
+            // a room just loaded (or a save state): read its water and put it where the switch says, at once
+            w = WaterRoom{};
+            w.bgw = bgw, w.model = model;
+            std::string why;
+            if (!std::isfinite(now) || !read_water(w, now, why)) {
+                w.bad = true;
+                LOG("[mod-stages] %s room %u: the water can't move: %s", b->info.id.c_str(), r.room, why.c_str());
+                continue;
+            }
+            w.was_on = on;
+            w.motion.offset = on ? f.level - w.top : 0;
+            place_water(c, w, float(w.motion.offset));
+            // a shot that never played (the switch turned on by hand, or Link far away) doesn't play later
+            if (on && f.has_camera) record_switch_on(save, f.shown_switch);
+            LOG("[mod-stages] %s room %u: water at %.0f (modelled %.0f; switch %u %s; %zu triangles)", b->info.id.c_str(), r.room, w.top + w.motion.offset, w.top,
+                f.sw.value, on ? "on" : "off", w.triangles.size());
+            continue;
+        }
+        if (w.bad) continue;
+        const double target = on ? f.level - w.top : 0;
+        if (on != w.was_on) {
+            w.was_on = on;
+            w.wait = on && f.has_camera ? kWaterCameraWait : 0;  // the camera gets there first
+            LOG("[mod-stages] %s room %u: switch %u %s: the water %s to %.0f", b->info.id.c_str(), r.room, f.sw.value, on ? "on" : "off",
+                target < w.motion.offset ? "drains" : "rises", target + w.top);
+        }
+        if (w.wait) {
+            --w.wait;
+            continue;
+        }
+        if (w.motion.offset == target && w.motion.velocity == 0) continue;
+        const bool moving = water_step(w.motion, target, f.speed);
+        place_water(c, w, float(w.motion.offset));
+        if (moving && f.sound) {
+            const Cpu saved = *c;
+            guest_call(c, GC(0x025E1988), {w.motion.velocity < 0 ? kWaterSoundDown : kWaterSoundUp});  // mDoAud_seStartSystem, as daObjTide each frame
+            *c = saved;
+        }
+        if (!moving) {
+            if (on && f.has_camera) record_switch_on(save, f.shown_switch);
+            LOG("[mod-stages] %s room %u: the water is at %.0f", b->info.id.c_str(), r.room, w.top + w.motion.offset);
+        }
+    }
+}
+
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
     const Built* here = by_name(current_stage());
     const uint32_t save = ld32(kSavePtr);
