@@ -338,6 +338,15 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Mods: the log says what became of every moving-piece texture** (follow-up to #772). A mod stage's
+  `actor_textures` for its moving pieces and gates shared one log budget of 64 lines with every bind, so in a
+  dungeon whose floor spikes are created again on each room change the lines about the moving platform and the
+  Beamos were never written, and a picture that did not show gave no reason. Now each texture gets its own lines
+  per visit of the stage (binds, refusals with the check that failed, a picture lost at a material refresh), and on
+  leaving the stage one line per texture in scope says how often it was bound or why it never was (no instance
+  created, or the refusal). The SDK's targets table now says that the moving platform's glowing orange key pattern
+  is a mask the picture can't change.
+
 - **A missing message no longer stalls the game** (#740). When the game asks for a numbered message (an item's
   "You got ..." message, a talk) that its text doesn't have, for example from a broken or foreign language pack or
   a seed made for other text, the event waiting for it never ended: a chest closed its message box at once and Link

@@ -6,14 +6,36 @@
 #include "mods/native_texture_refresh.h"
 #include "runtime.h"
 #include <cassert>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <map>
+#include <string>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <sys/mman.h>
 #endif
-void log_msg(const char*, ...) {}
+std::vector<std::string> logs;
+void log_msg(const char* f, ...) {
+    char b[1024];
+    va_list a;
+    va_start(a, f);
+    std::vsnprintf(b, sizeof b, f, a);
+    va_end(a);
+    logs.push_back(b);
+}
+// the log lines (since the last clear) that contain every one of the parts
+size_t logged(std::initializer_list<const char*> parts) {
+    size_t n = 0;
+    for (const auto& l : logs) {
+        bool all = true;
+        for (const char* p : parts) all = all && l.find(p) != std::string::npos;
+        n += all;
+    }
+    return n;
+}
 namespace G = guest_actor_textures;
 namespace T = story_actor_textures;
 namespace {
@@ -282,6 +304,47 @@ int main() {
     st32(Refs, Orig); G::refreshed(&c, M); assert(piece_refs(0x60003000));
     G::state_loaded(); st32(A + 4, 502); G::refreshed(&c, M + 4); G::refreshed(&c, M); assert(G::active() == 1);  // a new process at that place: bound as found
     st32(0x101F3328, 0); G::state_loaded();
+    // the log: every texture in scope that never bound gets a line with the reason when Link leaves the stage (or a state
+    // loads), lines about one texture are limited per visit (a spike room must not hide the others), losses are logged
+    {
+        stage_mod = "obs"; stage_id = "rime";
+        logs.clear();
+        piece_fixture(); G::created(&c, A);                                       // spikes bound; the door never created
+        assert(logged({"pictures in scope", "obs:spikes (Htoge1 h_kkika01)", "obs:door (Htobi1 os_body2)"}) == 1);
+        assert(logged({"obs:spikes: Htoge1", "bound in obs/rime"}) == 1);
+        stage_mod.clear(); piece_fixture(); st32(A + 4, 600); G::created(&c, A);  // Link leaves: the summary
+        assert(logged({"obs:door: Htobi1 never bound in obs/rime: no instance was created"}) == 1);
+        assert(logged({"obs:spikes: Htoge1 bound 1 time(s) in obs/rime"}) == 1);
+        assert(logged({"theme:spikes: Htoge1 never bound in obs/rime", "refused: the instance shows obs's pictures"}) == 1);  // "*": in scope, obs first
+        G::state_loaded();
+        // refused: the texture name not in the model; the reason is logged at once and in the summary
+        logs.clear(); stage_mod = "obs";
+        piece_fixture(); rel(Res + 0x80, str("h_kkika02")); G::created(&c, A);
+        assert(logged({"obs:spikes: Htoge1", "not bound: the texture name is not in its model"}) == 1 && G::active() == 0);
+        G::state_loaded();
+        assert(logged({"obs:spikes: Htoge1 never bound in obs/rime: 1 instance(s) created, refused: the texture name is not in its model"}) == 1);
+        // refused by the audit's process facts and by an unaudited model name
+        logs.clear();
+        piece_fixture(); st32(A + 0xB4, 0x1003CA3C); G::created(&c, A);
+        assert(logged({"obs:spikes", "not bound: the audit's process facts do not hold", "vtable 1003CA3C (audited 100407C4)"}) == 1);
+        piece_fixture(); st32(A + 4, 601); rel(Fmdl + 4, str("htoge2")); G::created(&c, A);
+        assert(logged({"obs:spikes", "not bound: its model is not the audited one"}) == 1);
+        G::state_loaded();
+        // lost at a material refresh
+        logs.clear();
+        piece_fixture(); G::created(&c, A); assert(G::active() == 1);
+        st16(M + 0x2A, 3); st32(Refs, Orig); G::refreshed(&c, M); assert(G::active() == 0);
+        assert(logged({"obs:spikes", "lost its picture at a material refresh: its model's material count is not the audited one"}) == 1);
+        G::state_loaded();
+        assert(logged({"obs:spikes: Htoge1 bound 1 time(s) in obs/rime, 1 lost the picture"}) == 1);
+        // many instances of one texture: six lines, then one note; the summary still comes
+        logs.clear();
+        for (uint32_t k = 0; k < 10; ++k) {piece_fixture(); st32(A + 4, 700 + k); G::created(&c, A);}
+        assert(logged({"obs:spikes: Htoge1", "bound in obs/rime"}) == 6 && logged({"obs:spikes: further lines"}) == 1);
+        G::state_loaded();
+        assert(logged({"obs:spikes: Htoge1 bound 10 time(s) in obs/rime"}) == 1 && logged({"obs:door: Htobi1 never bound"}) == 1);
+        logs.clear();
+    }
     // the create observer: the original first; only a completed create binds; the caller's registers come back
     {
         auto owner = [](uint32_t a) {return create_hooks.count(a) ? std::string("port") : std::string();};
