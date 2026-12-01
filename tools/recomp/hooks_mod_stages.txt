@@ -19,3 +19,4 @@
 02377764  # daObjMovebox::Act_c::set_mtx: a sized push block's collision (its background matrix) and culling follow its size
 02376B14  # daObjMovebox::Bgc_c::chk_wall_pre: a sized push block looks for a wall one of its own push steps ahead
 02418E00  # daPy_lk_c::changeFrontWallTypeProc: a sized push block lower than a hop (0.27 to 0.75 m) waits the game's grab delay before Link hops onto it
+0239705C  # daObjSwpush rideCB: a push block standing on a heavy floor switch of a mod stage weighs it down (the game counts only Link in Iron Boots)

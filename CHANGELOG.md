@@ -62,7 +62,7 @@ what is on `devel` and not released yet (also in the
   pushes and pulls like the game's blocks (a block lower than a hop gives him the game's half second to press A
   before he hops onto it). Their collision, the floor and wall checks and the push step follow the size (a push moves
   a block half its width). In a mod stage a floor switch's rim no longer stops a push block, so a block pushed onto a
-  plate presses it. The blocks are `actor_textures` targets too; the mossy block's picture has its sides and its top
+  plate presses it, a heavy plate too (the game counts only Link in Iron Boots there). The blocks are `actor_textures` targets too; the mossy block's picture has its sides and its top
   apart (stone sides, a brass cap). The editor's Check warns of a floor switch off every block's grid and, with the
   room's collision, of a block that doesn't fit, has no floor, can't move or reaches its plate only through a wall.
   Nintendo's stages keep the game's blocks. (`docs/mod-stages.md`, "Push blocks of any size".)

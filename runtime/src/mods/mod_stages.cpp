@@ -49,6 +49,7 @@ extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
 extern "C" void f_02376B14_orig(Cpu* c);
 extern "C" void f_02418E00_orig(Cpu* c);
+extern "C" void f_0239705C_orig(Cpu* c);
 
 namespace mod_stages {
 void draw_map(Cpu* c);
@@ -1294,7 +1295,8 @@ extern "C" void hook_025B9174(Cpu* c) {
 //   - set_mtx: the matrix the block returns for its background (and its culling) carries the size;
 //   - chk_wall_pre: the wall it may not be pushed into is looked for one of its own push steps ahead (the game's 74
 //     units for a 75-unit step); and a floor switch's plate is no wall for any push block of a mod stage.
-//   - Link's changeFrontWallTypeProc: a block lower than 75 cm waits the game's grab delay before he hops onto it.
+//   - Link's changeFrontWallTypeProc: a block lower than 75 cm waits the game's grab delay before he hops onto it;
+//   - the floor switch's ride callback: any push block on a heavy plate weighs it down (the game: Link in Iron Boots only).
 namespace mod_stages {
 namespace {
 constexpr uint16_t kMoveboxProc = 0x2B;  // Obj_Movebox (dStage_objectNameInf)
@@ -1427,6 +1429,29 @@ extern "C" void hook_02376B14(Cpu* c) {
     }
     c->r[3] = wall ? 1 : 0;
 }
+// daObjSwpush rideCB(bg, plate, rider): a rider whose middle is on the plate's top sets its riding mode; a heavy plate
+// (weight "heavy") goes down only for a heavy rider, and the game counts only Link in Iron Boots as one. In a mod stage a
+// push block on the plate counts as heavy too, so a block (a stud of a puzzle) holds a heavy plate down and Link alone
+// does not.
+extern "C" void hook_0239705C(Cpu* c) {
+    const uint32_t plate = c->r[4], rider = c->r[5];
+    constexpr uint32_t kRidingMode = 0x480, kHeavyRiding = 0x485, kSwpushBytes = 0x4B4;
+    const bool block = !g_stages.empty() && plate >= mem::kMem2Start && uint64_t(plate) + kSwpushBytes <= mem::kMem2End && rider >= mem::kMem2Start &&
+                       uint64_t(rider) + 0x10 <= mem::kMem2End && ld16(plate + 8) == kSwpushProc && ld16(rider + 8) == kMoveboxProc &&
+                       by_name(current_stage());
+    if (!block) {
+        f_0239705C_orig(c);
+        return;
+    }
+    // this rider's own verdict: the riding mode from before (another rider this step) kept aside
+    const uint8_t before = ld8(plate + kRidingMode);
+    st8(plate + kRidingMode, 0);
+    f_0239705C_orig(c);
+    const uint8_t mine = ld8(plate + kRidingMode);
+    st8(plate + kRidingMode, std::max(before, mine));
+    if (mine) st8(plate + kHeavyRiding, 1);
+}
+
 // daPy_lk_c::changeFrontWallTypeProc(link): a wall 27 to 75 cm high in front of Link is a ledge he hops onto after
 // pushing the stick into it for 5 steps (front wall type 6, procSmallJump), a higher one he climbs after 14 steps when
 // it is a block he can take hold of (the game's grab delay; 7 otherwise). A sized push block that low (a stud) gets the
