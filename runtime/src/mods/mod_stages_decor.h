@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace mod_stages {
@@ -24,6 +25,7 @@ struct DecorVariant {
     const char* label;
     const char* help;
     double scale_default = 1;     // the size without "scale" (the knight statue: the game's is 9 m tall)
+    bool push = false;            // a push block (d_a_obj_movebox): "scale" or "width_m" / "height_m" size it (below)
 };
 
 // clang-format off
@@ -51,13 +53,18 @@ inline constexpr DecorVariant kDecorVariants[] = {
      "The brown wooden barricade (d_a_saku, one tier, no switches): a sword cuts it, fire burns it. Its collision follows its size."},
     {"decoration", "fence_tall", "Ksaku", 0x00FFFF01u, 0, 0x00FF, 0.5, 2.0, "solid", "Tall wooden barricade (breakable)",
      "The wooden barricade with two tiers (d_a_saku)."},
-    // ---- boxes (pushed or pulled like the game's; movebox bit 31: no buoy)
-    {"decoration", "crate", "Kkiba", 0x807FFF3Fu, 0, 0xFFFF, 0, 0, "solid", "Wooden crate (breakable)",
-     "The wooden crate (d_a_obj_movebox type 0, no item, no switch, no buoy): Link pushes and pulls it; a bomb breaks it."},
-    {"decoration", "black_block", "osiBLK0", 0x817FFF3Fu, 0, 0xFFFF, 0, 0, "solid", "Black stone block",
-     "The black push block of Dragon Roost (d_a_obj_movebox type 1): Link pushes and pulls it."},
-    {"decoration", "golden_box", "Hbox2", 0x857FFF3Fu, 0, 0xFFFF, 0, 0, "solid", "Golden block",
-     "The Tower of the Gods' golden block (d_a_obj_movebox type 5, Nintendo's word): Link pushes and pulls it."},
+    // ---- boxes (pushed or pulled like the game's; movebox bit 31: no buoy). Each is a 1.5 m cube the game pushes 75 cm a
+    // step; "scale" (or "width_m" and "height_m") sizes the block, its collision, its push step and its height together
+    // (the port's sized push blocks, mod_stages.cpp; the game's own size without them)
+    {"decoration", "crate", "Kkiba", 0x807FFF3Fu, 0, 0xFFFF, 0.4, 2.0, "solid", "Wooden crate (breakable)",
+     "The wooden crate (d_a_obj_movebox type 0, no item, no switch, no buoy): Link pushes and pulls it; a bomb breaks it.", 1, true},
+    {"decoration", "black_block", "osiBLK0", 0x817FFF3Fu, 0, 0xFFFF, 0.4, 2.0, "solid", "Black stone block",
+     "The black push block of Dragon Roost (d_a_obj_movebox type 1): Link pushes and pulls it.", 1, true},
+    {"decoration", "golden_box", "Hbox2", 0x857FFF3Fu, 0, 0xFFFF, 0.4, 2.0, "solid", "Golden block",
+     "The Tower of the Gods' golden block (d_a_obj_movebox type 5, Nintendo's word): Link pushes and pulls it.", 1, true},
+    {"decoration", "mossy_block", "Ecube", 0x8C7FFF3Fu, 0, 0xFFFF, 0.4, 2.0, "solid", "Mossy stone block",
+     "The mossy carved stone block (d_a_obj_movebox type 12, archive Ecube): Link pushes and pulls it. Its texture is two "
+     "halves: the left the four sides, the right the top (and bottom), so a picture can give it a top of its own.", 1, true},
     // ---- things Link lifts (d_a_tsubo: type in bits 24-27, as the pots; no item)
     {"decoration", "water_jar", "Kmtub", 0x727FFF3Fu, 0, 0x00FF, 0, 0, "body", "Water jar",
      "Dragon Roost's water jar (d_a_tsubo type 2): Link lifts and throws it; it breaks."},
@@ -116,9 +123,60 @@ inline constexpr unsigned kMaxRoomDecorations = 24, kMaxRoomAmbient = 4;
 inline constexpr double kWeatherRadiusMin = 1, kWeatherRadiusMax = 120, kWeatherHeightMin = 2, kWeatherHeightMax = 120;
 inline constexpr unsigned kFirefliesMax = 16;
 
+// ---- sized push blocks (the decoration variants with push: d_a_obj_movebox; docs/mod-stages.md "Push blocks of any size")
+// The game's push blocks (types 0, 1, 5 and 12) are 150-unit cubes: their attributes (daObjMovebox::Attr_c, the RPX's
+// M_attr) give the box's width (mScaleXZ) and height (mScaleY, mBoxHeight) to its ground and wall checks, and every type
+// moves mGridSize = 75 units a push (half its width). The port sizes a block of a mod stage by its scale (the actor's
+// scale: width on x and z, height on y): the model by the game's own base scale, the collision by the background
+// matrix, and the box's checks and push step by the same factors (mod_stages.cpp, the movebox hooks).
+inline constexpr double kPushBlockUnits = 150, kPushStepUnits = 75;
+// metres: at least 0.6 m wide (a 30 cm step), at most 3 m (twice the game's); at least 0.35 m high: Link's grab needs a
+// wall in front of him at his lowest wall check, 30.1 units above his feet (daPy_lk_c mAcchCir[0].SetWall(30.1, 35),
+// setFrontWallType's lines from the top circle down), so a lower block is a step he can't take hold of
+inline constexpr double kPushWidthMin = 0.6, kPushWidthMax = 3.0, kPushHeightMin = 0.35, kPushHeightMax = 3.0;
+inline constexpr double kGrabWallUnits = 30.1;
+// the width and height scale of a push block's fields (scale_y 0: as wide as high)
+inline double push_height_scale(double scale, double scale_y) { return scale_y > 0 ? scale_y : scale; }
+// a push block's width and height in game units, and the distance one push moves it
+inline double push_width_units(double scale) { return kPushBlockUnits * scale; }
+inline double push_height_units(double scale, double scale_y) { return kPushBlockUnits * push_height_scale(scale, scale_y); }
+inline double push_step_units(double scale) { return kPushStepUnits * scale; }
+// The attribute record of a sized block (Attr_c, 0x9C bytes, big-endian) from its type's: the box's width, height and
+// immersion depth, the push step, the landing smoke and the rider's weight fall-off follow the size; the times, gravity
+// and sounds stay. The culling box stays: the actor's culling matrix carries the size.
+inline constexpr unsigned kMoveboxAttrBytes = 0x9C;
+inline void push_scale_attributes(uint8_t* a, double width, double height) {
+    auto get = [&](unsigned o) {
+        const uint32_t u = uint32_t(a[o]) << 24 | uint32_t(a[o + 1]) << 16 | uint32_t(a[o + 2]) << 8 | a[o + 3];
+        float f;
+        std::memcpy(&f, &u, 4);
+        return double(f);
+    };
+    auto put = [&](unsigned o, double v) {
+        const float f = float(v);
+        uint32_t u;
+        std::memcpy(&u, &f, 4);
+        a[o] = uint8_t(u >> 24), a[o + 1] = uint8_t(u >> 16), a[o + 2] = uint8_t(u >> 8), a[o + 3] = uint8_t(u);
+    };
+    put(0x0C, get(0x0C) * width);   // mGridSize: the push step
+    put(0x10, get(0x10) * width);   // mShadowSize
+    put(0x24, get(0x24) * width);   // mLandSmokeScale
+    put(0x64, get(0x64) * height);  // mScaleY: the wall lines' height
+    put(0x68, get(0x68) * height);  // mBoxHeight: afloat depth, the buoy's height
+    put(0x6C, get(0x6C) / height);  // mImmersionRate (1 / its height)
+    put(0x70, get(0x70) * width);   // mScaleXZ: the ground and wall check points
+    put(0x74, get(0x74) / width);   // mInvRideRadius
+}
+// A scaled actor's scale that the port treats as a sized push block's (a sane range; 1 the game's own block)
+inline bool push_sized(float x, float y, float z) {
+    auto ok = [](float v) { return v >= 0.2f && v <= 2.5f; };
+    return ok(x) && ok(y) && ok(z) && x == z && (std::fabs(x - 1.f) > 1e-4f || std::fabs(y - 1.f) > 1e-4f);
+}
+
 // The decoration's fields as the manifest gives them.
 struct DecorFields {
-    double scale = 1;                  // its size (the variant's range)
+    double scale = 1;                  // its size (the variant's range); a push block's width scale
+    double scale_y = 0;                // a push block's height scale ("width_m" / "height_m"; 0: the same as scale)
     double radius = 10, height = 10;   // a weather tag's cylinder, metres
     unsigned count = 4;                // fireflies
     bool operator==(const DecorFields&) const = default;
@@ -152,6 +210,15 @@ inline bool decor_native(const std::string& kind, const std::string& variant, co
     if (kind == "ambient" && variant == "fireflies") {
         // d_a_ff: bits 0-7 the extra fireflies it spawns within 5 m (the first is the actor itself)
         n.params = uint32_t(std::clamp(f.count, 1u, kFirefliesMax) - 1);
+        return true;
+    }
+    if (d->push) {  // a push block's size in tenths: its width scale on x and z, its height scale on y (the port takes the exact size)
+        const double sy = f.scale_y > 0 ? f.scale_y : f.scale;
+        if (std::fabs(f.scale - 1) > 1e-6 || std::fabs(sy - 1) > 1e-6) {
+            n.tag = "SCOB", n.scaled = true;
+            n.scale[0] = n.scale[2] = uint8_t(std::clamp(std::lround(f.scale * 10), 1L, 255L));
+            n.scale[1] = uint8_t(std::clamp(std::lround(sy * 10), 1L, 255L));
+        }
         return true;
     }
     if (d->scale_max > 0 && std::fabs(f.scale - 1) > 1e-6) {  // (the manifest gives a variant's own default size when "scale" is left out)

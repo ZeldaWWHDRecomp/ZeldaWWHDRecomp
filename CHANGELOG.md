@@ -56,6 +56,16 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: push blocks of any size, with pictures of your own.** The crate, the black block, the golden block
+  and the new mossy stone block can be sized in a mod stage: `scale` (0.4 to 2), or `width_m` (0.6 to 3) and
+  `height_m` (0.35 to 3) apart, so a dungeon can have small studs (1.1 m across, 0.55 m high) that Link takes hold of,
+  pushes and pulls like the game's blocks (a block lower than a hop gives him the game's half second to press A
+  before he hops onto it). Their collision, the floor and wall checks and the push step follow the size (a push moves
+  a block half its width). In a mod stage a floor switch's rim no longer stops a push block, so a block pushed onto a
+  plate presses it, a heavy plate too (the game counts only Link in Iron Boots there). The blocks are `actor_textures` targets too; the mossy block's picture has its sides and its top
+  apart (stone sides, a brass cap). The editor's Check warns of a floor switch off every block's grid and, with the
+  room's collision, of a block that doesn't fit, has no floor, can't move or reaches its plate only through a wall.
+  Nintendo's stages keep the game's blocks. (`docs/mod-stages.md`, "Push blocks of any size".)
 - **Mod stages: water that drains and fills.** A room's water can now move with a switch, as the Tower of the Gods'
   water rises and falls: `"water": {"switch": "trench-drain", "level": -230}` lowers the surface to that height while
   the switch is on (a higher level fills the room) and brings it back when the switch goes off. The room's own
@@ -289,6 +299,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
+  until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
+  stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
+  front of it on one side. `check_stage` now warns about a door whose rooms' collision has a wall within 0.7 m of
+  its centre line, 2 m in front of or behind it (`docs/mod-stages.md`, "Keep the doorway clear").
 - **Mod stages: the first start after installing or updating a mod no longer waits for its stages.** A mod with a
   stage of its own (The Rime Observatory has 14 rooms) used to hold the game for about half a minute, with no
   window, while the port built the stage from your game files. Now the build runs in the background while the code

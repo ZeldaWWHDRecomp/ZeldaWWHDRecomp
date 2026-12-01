@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The audited native actors a mod's "actor_textures" can retexture inside mod stages (docs/mod-sdk-v3.md, "Textures
 // on the moving pieces and gates of mod stages"): the game's moving pieces and gates the mod-stage kinds place
-// (mod_stages_moving.h, mod_stages_events.h). Each entry is the actor's process (proc id from the RPX's
+// (mod_stages_moving.h, mod_stages_events.h) and the push blocks among its decorations (mod_stages_decor.h). Each entry is the actor's process (proc id from the RPX's
 // dStage_objectNameInf table; the class vtable live instances carry at +0xB4, measured in game and equal to the
 // decomp's where it names one; the class size), the model field(s) of its class (decomp wwhd_src
 // include/d/actor/<actor>.h), the model names its archive holds (the archive's BFRES), the material count of each
@@ -68,6 +68,16 @@ inline constexpr Target kTargets[] = {
      "the Earth Temple's rising stairs (each step)"},
     {"Gbrg00", {"light_bridge", nullptr}, 0x1AB, [] { return GD(0x10013DB4); }, 0x55C, 1, {{0x3B4, {"gbrg00"}, {3}}}, {"rainbow00"}, 0,
      "the Tower of the Gods' light bridge"},
+    // the push blocks (decorations, mod_stages_decor.h): daObjMovebox (proc Obj_Movebox, class vtable from Mthd_Create, size
+    // 0x7D8), its one model mpModel at +0x418 (decomp include/d/actor/d_a_obj_movebox.h), one per type's archive
+    {"Kkiba", {"crate", nullptr}, 0x2B, [] { return GD(0x1002D79C); }, 0x7D8, 1, {{0x418, {"kkiba_00"}, {1}}}, {"k_taru02"}, 0,
+     "the wooden crate (a push block)"},
+    {"osiBLK0", {"black_block", nullptr}, 0x2B, [] { return GD(0x1002D79C); }, 0x7D8, 1, {{0x418, {"obm_osihikiblk1"}, {1}}}, {"Txm_mblk01"}, 0,
+     "Dragon Roost's black push block"},
+    {"Hbox2", {"golden_box", nullptr}, 0x2B, [] { return GD(0x1002D79C); }, 0x7D8, 1, {{0x418, {"hbox2"}, {1}}}, {"V_Kbox"}, 0,
+     "the Tower of the Gods' golden block"},
+    {"Ecube", {"mossy_block", nullptr}, 0x2B, [] { return GD(0x1002D79C); }, 0x7D8, 1, {{0x418, {"ecube"}, {1}}}, {"Ecube"}, 0,
+     "the mossy stone push block (the picture's left half the sides, its right half the top)"},
 };
 
 inline const Target* target_named(const std::string& name) {
