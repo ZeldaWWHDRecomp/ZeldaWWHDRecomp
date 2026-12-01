@@ -503,7 +503,19 @@ for example **Select + D-pad Up**. Click a binding to capture it; Esc cancels, r
 **Clear** unbinds it. Conflicting keys (including game controls) and duplicate combinations
 are marked. **Reset to defaults** resets this tab. The GamePad picture-in-picture, performance
 overlay, mute, volume, Switch first-person aiming (Controls › Camera's First-person aiming, with a
-short notice; L3 suits it) and Quit Game actions start unbound. Defaults otherwise stay unchanged.
+short notice; L3 suits it), Show HUD (brings the faded HUD back for 5 seconds; D-pad Down suits it) and
+Quit Game actions start unbound. Defaults otherwise stay unchanged.
+
+**Minimal HUD** (Settings → Display → Screen (HUD), the item menu's settings page, and on macOS
+Graphics → Screen (HUD); #453) fades the hearts, rupees, magic meter and button icons while nothing
+changes, for a clean picture and against burn-in on OLED screens. Each fade can also be turned on alone:
+*Hearts only in combat*, *Rupees only when they change*, *Magic only while used* and *Buttons only when
+needed*. The button icons (A, B, X, Y, R, ZR with their action words, and the d-pad's icons) come back
+while an enemy is locked on or an item is in hand, for 4 seconds after an item is set on X, Y or R, and
+when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or until the action goes
+away). The game's own prompt at the bottom of the screen (such as "A Open") is never faded. In menus,
+talks and scenes the HUD shows as usual. All off by default; `WWHD_HUD_FADE=minimal` (or a list such as
+`hearts,buttons`) turns them on for a run without saving.
 
 **Quit Game** opens the quit confirmation directly, without navigating through Settings. Assign a
 controller combination in **Settings → Shortcuts → General → Quit Game**, for example hold Select

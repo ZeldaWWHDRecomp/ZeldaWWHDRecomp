@@ -1644,6 +1644,11 @@ advancing a synthesis cursor), and `WWHD_AUDIO_QUOTA` (-3). Handles are checked
 against the calling mod and never reused during the process lifetime. Numeric
 handle exhaustion fails explicitly. Submission/query/close use try-locks;
 there are no waits for a device. Open can allocate a bounded owner string.
+Each stream is a lock-free single-producer/single-consumer queue: the mixer never
+takes the service lock, so a service call never makes the mixer skip a frame and
+the mixer never makes a call return busy. `WWHD_AUDIO_BUSY` only means another
+audio call was in progress on another thread at that moment, or (from open) that
+the only free slot was closed during the mix that is running and frees up within it.
 
 The AX producer mixes copied samples into the common stereo output before its
 master gain and dump path. Mixing sums streams in 32-bit precision and saturates

@@ -23,8 +23,8 @@
 namespace pane_name_filter {
 
 inline constexpr std::string_view kNames[] = {
-    // HUD fades (mods/hud_fade.cpp kPanes) and the touch controls' hidden cluster (kCluster)
-    "L_HeartAll_00", "L_Rupy_00", "L_MagicBar_00",
+    // HUD fades (mods/hud_fade.cpp kPanes; the buttons' N_All_00 is below) and the touch controls' hidden cluster (kCluster)
+    "L_HeartAll_00", "L_Rupy_00", "L_MagicBar_00", "L_Shortcut_00",
     "N_X_00", "N_Y_00", "N_R_00", "P_B_00", "P_ZR_00", "L_CommandA_00", "W_SetSeatA_00", "P_SetSeatASpecial_00",
     // the large Picto Box frame (hud_fade.cpp) and One screen's slide guide (mods/one_screen.cpp)
     "N_Frame_00", "N_SlideInput_00",

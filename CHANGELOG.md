@@ -27,6 +27,19 @@ what is on `devel` and not released yet (also in the
   and before the HUD, so the HUD and text stay as they are, on Metal and Vulkan, in SDR and HDR, and with frame
   interpolation and generated frames (every shown frame is sharpened once). Also in the item menu's settings
   page and the macOS Graphics menu; saved, `WWHD_SHARPEN` / `WWHD_VIBRANCE` override them at start.
+- **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
+  Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
+  turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
+  when needed** fades the button cluster (A, B, X, Y, R and ZR with their action words) and the d-pad's icons while
+  nothing calls for them; they come back while an enemy is locked on or an item is in hand, for 4 seconds after an
+  item is set on X, Y or R, and when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or
+  until the action goes away). The everyday words (Roll while running, Crouch, the sword) don't count, and the
+  game's own prompt at the bottom of the screen ("A Open") always shows. Menus, talks and scenes show the HUD as
+  usual. A new shortcut, **Show HUD** (Settings › Shortcuts, unbound by default; D-pad Down suits it, the
+  right-stick click is the game's first person), brings everything back for 5 seconds. In the settings overlay, the
+  item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
+  for a run.
+
 - **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
   the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
   the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop
@@ -309,6 +322,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
+  only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
+  3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,
+  more often with more calls). Each stream is now a lock-free queue between the mod's calls and the mixer, so the
+  mixer never waits and never skips, and the mod's calls no longer get "busy" because the mixer is running.
 - **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
   Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
   version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about
