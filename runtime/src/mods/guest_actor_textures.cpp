@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "guest_addr.h"
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 namespace guest_actor_textures {
@@ -27,7 +28,7 @@ bool create_hooked = false;
 uint32_t epoch = 1, serial = 0;
 // The instance story_actor_textures::bind is verifying right now (its VerifyOwner callback lands in binding_valid).
 const Instance* verifying = nullptr;
-unsigned logged = 0;
+unsigned logged = 0;  // Obj_Magmarock lines this session (the pieces have their own per visit)
 
 // Kyjim (kyjim_00): 12 materials, two samplers each: _a0 the base colour (k_yogan03 on lambert2*, k_yogan01 on
 // lambert3*), _a1 k_yogan04. No texture pattern (BTP) animation in the archive; its BRK/BCK leave the references.
@@ -61,15 +62,20 @@ bool piece_identity(uint32_t a, uint32_t pid, const Target& t) {
     return span(a, t.bytes) && pid && pid != 0xFFFFFFFFu && ld32(a + 4) == pid && ld16(a + 8) == t.proc && t.vtable &&
            ld32(a + 0xB4) == t.vtable() && (!t.btp_field || !ld32(a + t.btp_field));
 }
+// why the last piece check failed (for the log)
+const char* why_failed = "";
+int32_t failed(const char* why, int32_t result) {why_failed = why; return result;}
 bool live_instance(const Instance& i) {
     uint32_t begin = 0, end = 0;
     if (i.target == kMagmarockTarget)
         return identity(i.actor, i.pid) && ld32(i.actor + kMagmarockModel) == i.model[0] && solid_heap(i.actor, kMagmarockModel, begin, end) &&
                begin == i.begin && end == i.end;
     const Target& t = kTargets[i.target];
-    if (!piece_identity(i.actor, i.pid, t)) return false;
-    for (unsigned m = 0; m < t.model_count; ++m)
-        if (ld32(i.actor + t.models[m].field) != i.model[m] || !solid_heap(i.actor, t.models[m].field, begin, end) || begin != i.begin || end != i.end) return false;
+    if (!piece_identity(i.actor, i.pid, t)) return failed("the process is gone or no longer the audited one", 0) != 0;
+    for (unsigned m = 0; m < t.model_count; ++m) {
+        if (ld32(i.actor + t.models[m].field) != i.model[m]) return failed("its model field holds another model", 0) != 0;
+        if (!solid_heap(i.actor, t.models[m].field, begin, end) || begin != i.begin || end != i.end) return failed("its model left its solid heap", 0) != 0;
+    }
     return true;
 }
 // the model's FMDL name among the names the target's model slot may hold: its material count, or 0
@@ -145,30 +151,31 @@ int32_t apply_piece(Cpu* c, const Instance& inst, bool ready_only, uint32_t only
         if (inst.definition[k] == kNone) continue;
         const uint32_t token = definitions[inst.definition[k]].token;
         if (ready_only ? !story_actor_textures::cached_ready(token, texture[k]) : !story_actor_textures::cached(c, token, texture[k]))
-            return kTextureUnavailable;
+            return failed("the picture is not ready in the texture cache", kTextureUnavailable);
     }
     std::array<Pending, 32> pending{};
     unsigned n = 0, found[kMaxTargetTextures] = {};
     for (unsigned mi = 0; mi < t.model_count; ++mi) {
         const uint32_t model = ld32(a + t.models[mi].field);
-        if (model != inst.model[mi]) return kLayoutMismatch;
+        if (model != inst.model[mi]) return failed("its model field holds another model", kLayoutMismatch);
         if (only && model != only) continue;
         const unsigned expected = model_materials(model, t.models[mi]);
         const uint32_t materials = ld32(model + 0x34), count = ld16(model + 0x2A);
-        if (!expected || count != expected || !span(materials, count * 0x3C)) return kLayoutMismatch;
+        if (!expected) return failed("its model is not one of the audited models", kLayoutMismatch);
+        if (count != expected || !span(materials, count * 0x3C)) return failed("its model's material count is not the audited one", kLayoutMismatch);
         for (uint32_t m = 0; m < count; ++m) {
             const uint32_t material = materials + m * 0x3C, resource = ld32(material), refs = ld32(material + 0x2C);
-            if (!span(resource, 0x2C) || ld32(resource) != 0x464D4154) return kLayoutMismatch;
+            if (!span(resource, 0x2C) || ld32(resource) != 0x464D4154) return failed("a material is not an FMAT", kLayoutMismatch);
             const unsigned samplers = ld8(resource + 0x11);
-            if (!samplers || samplers > 8 || ld8(resource + 0x10) != samplers || !span(refs, samplers * 4)) return kLayoutMismatch;
+            if (!samplers || samplers > 8 || ld8(resource + 0x10) != samplers || !span(refs, samplers * 4)) return failed("a material's sampler and texture counts differ", kLayoutMismatch);
             const uint32_t names = relative(resource + 0x28);
-            if (!span(names, samplers * 8)) return kLayoutMismatch;
+            if (!span(names, samplers * 8)) return failed("a material's texture names are out of range", kLayoutMismatch);
             for (unsigned s = 0; s < samplers; ++s) {
                 const uint32_t texture_name = relative(names + s * 8);
                 for (unsigned k = 0; k < kMaxTargetTextures; ++k) {
                     if (inst.definition[k] == kNone || !name(texture_name, t.textures[k])) continue;
                     const uint32_t original = relative(names + s * 8 + 4);
-                    if (!span(original, 0xA0) || ld32(original) != 0x46544558 || n == pending.size()) return kLayoutMismatch;
+                    if (!span(original, 0xA0) || ld32(original) != 0x46544558 || n == pending.size()) return failed("a texture slot's game FTEX is not an FTEX", kLayoutMismatch);
                     auto& p = pending[n++];
                     p.binding = {a, inst.pid, inst.epoch, inst.generation, model, m, s, resource, original, inst.begin, inst.end, true};
                     p.slot = k;
@@ -181,14 +188,14 @@ int32_t apply_piece(Cpu* c, const Instance& inst, bool ready_only, uint32_t only
     }
     if (!only)
         for (unsigned k = 0; k < kMaxTargetTextures; ++k)
-            if (inst.definition[k] != kNone && !found[k]) return kLayoutMismatch;
+            if (inst.definition[k] != kNone && !found[k]) return failed("the texture name is not in its model", kLayoutMismatch);
     const Instance* previous = verifying;
     verifying = &inst;
     for (unsigned i = 0; i < n; ++i)
         if (!story_actor_textures::bind(pending[i].binding, texture[pending[i].slot])) {
             for (unsigned j = 0; j < i; ++j) st32(pending[j].entry, pending[j].prior);
             verifying = previous;
-            return kLayoutMismatch;
+            return failed("the instance no longer verifies (process, model or heap)", kLayoutMismatch);
         }
     verifying = previous;
     return kBound;
@@ -202,8 +209,8 @@ size_t find_definition(const std::string& mod, const std::string& id) {
     return definitions.size();
 }
 void note(const std::string& mod, uint32_t actor, const char* what, int32_t result) {
-    if (logged >= 64) return;
-    ++logged;
+    if (logged > 64) return;
+    if (logged++ == 64) {LOG("[actor_textures] %s: further Obj_Magmarock lines not logged in this session", mod.c_str()); return;}
     LOG("[actor_textures] %s: actor=%08X %s (%d)", mod.c_str(), actor, what, int(result));
 }
 }  // namespace
@@ -328,6 +335,62 @@ const Target* piece_target(uint32_t a) {
 bool in_scope(const Definition& d, const std::string& mod, const std::string& stage) {
     return d.scope_mod == "*" || (d.scope_mod == mod && (d.scope_id.empty() || d.scope_id == stage));
 }
+// What became of each piece texture during one visit of a mod stage (Link entering it until he leaves it or a state
+// is loaded), so the log says for every texture in scope that never bound why not: no instance created, refused (the
+// check that failed) or lost at a material refresh. Lines about one texture are limited per visit, the summary isn't.
+struct Watch {unsigned created = 0, bound = 0, refused = 0, lost = 0, lines = 0; std::string reason;};
+std::vector<Watch> watch;
+std::string visit_mod, visit_stage;
+bool visiting = false;
+constexpr unsigned kLinesPerVisit = 6;
+void piece_log(size_t d, uint32_t actor, const std::string& what) {
+    if (d >= watch.size()) return;
+    Watch& w = watch[d];
+    const Definition& def = definitions[d];
+    if (w.lines > kLinesPerVisit) return;
+    if (w.lines++ == kLinesPerVisit) {LOG("[actor_textures] %s:%s: further lines about it not logged until Link leaves the stage", def.mod.c_str(), def.id.c_str()); return;}
+    LOG("[actor_textures] %s:%s: %s actor=%08X %s", def.mod.c_str(), def.id.c_str(), def.target.c_str(), actor, what.c_str());
+}
+void refuse(size_t d, uint32_t actor, const std::string& why) {
+    if (d >= watch.size()) return;
+    ++watch[d].refused;
+    watch[d].reason = why;
+    piece_log(d, actor, "not bound: " + why);
+}
+void end_visit() {
+    if (!visiting) return;
+    visiting = false;
+    for (size_t d = 0; d < definitions.size() && d < watch.size(); ++d) {
+        const Definition& def = definitions[d];
+        if (def.piece < 0 || !in_scope(def, visit_mod, visit_stage)) continue;
+        const Watch& w = watch[d];
+        const std::string where = visit_mod + "/" + visit_stage;
+        if (!w.bound)
+            LOG("[actor_textures] %s:%s: %s never bound in %s: %s", def.mod.c_str(), def.id.c_str(), def.target.c_str(), where.c_str(),
+                w.created ? (std::to_string(w.created) + " instance(s) created, refused: " + w.reason).c_str()
+                          : "no instance was created while Link was there (none placed in the rooms he was in)");
+        else if (w.lost)
+            LOG("[actor_textures] %s:%s: %s bound %u time(s) in %s, %u lost the picture: %s", def.mod.c_str(), def.id.c_str(), def.target.c_str(), w.bound,
+                where.c_str(), w.lost, w.reason.c_str());
+        else
+            LOG("[actor_textures] %s:%s: %s bound %u time(s) in %s", def.mod.c_str(), def.id.c_str(), def.target.c_str(), w.bound, where.c_str());
+    }
+}
+// called with every completed create: a change of stage ends the visit (its summary) and starts the next
+void visit() {
+    std::string mod, stage;
+    const bool in_mod = stage_query && stage_query(mod, stage);
+    if (in_mod && visiting && mod == visit_mod && stage == visit_stage) return;
+    end_visit();
+    if (!in_mod) return;
+    visiting = true;
+    visit_mod = mod, visit_stage = stage;
+    watch.assign(definitions.size(), Watch{});
+    std::string list;
+    for (const auto& def : definitions)
+        if (def.piece >= 0 && in_scope(def, mod, stage)) list += (list.empty() ? "" : ", ") + def.mod + ":" + def.id + " (" + def.target + " " + kTargets[def.piece].textures[def.slot] + ")";
+    if (!list.empty()) LOG("[actor_textures] %s/%s: pictures in scope: %s", mod.c_str(), stage.c_str(), list.c_str());
+}
 void create_hook(Cpu* c) {
     const uint32_t actor = c->r[3];
     create_original(c, create_address());
@@ -377,32 +440,46 @@ void created(Cpu* c, uint32_t actor) {admit(c, actor, false);}
 namespace {
 int32_t admit(Cpu* c, uint32_t actor, bool late) {
     if (!pieces || !stage_query) return kNotAdmitted;
+    visit();
     const Target* t = piece_target(actor);
-    if (!t) return kNotAdmitted;
     std::string mod, stage;
+    if (!t) {
+        // an instance of a target's process whose model is not an audited one: say so for the textures in scope
+        if (!span(actor, 0x3B0) || !stage_query(mod, stage)) return kNotAdmitted;
+        const uint16_t proc = ld16(actor + 8);
+        for (size_t d = 0; d < definitions.size(); ++d)
+            if (definitions[d].piece >= 0 && kTargets[definitions[d].piece].proc == proc && in_scope(definitions[d], mod, stage)) {
+                if (d < watch.size()) ++watch[d].created;
+                refuse(d, actor, "its model is not the audited one (FMDL name)");
+            }
+        return kNotAdmitted;
+    }
     if (!stage_query(mod, stage)) return kNotAdmitted;  // the game's own stages keep the game's look
     const int target = int(t - kTargets);
     // the textures in scope: the first declared one's mod owns the instance; one texture per game texture
     Instance candidate{};
     std::string owner;
-    bool any = false;
+    std::vector<size_t> scope;
     for (size_t d = 0; d < definitions.size(); ++d) {
         const Definition& def = definitions[d];
         if (def.piece != target || !in_scope(def, mod, stage)) continue;
+        if (d < watch.size()) ++watch[d].created;
         if (owner.empty()) owner = def.mod;
-        if (def.mod != owner) {note(def.mod, actor, ("not bound " + def.id + ": the instance shows " + owner + "'s pictures").c_str(), kBusy); continue;}
-        if (candidate.definition[def.slot] == kNone) {candidate.definition[def.slot] = d; any = true;}
+        if (def.mod != owner) {refuse(d, actor, "the instance shows " + owner + "'s pictures"); continue;}
+        if (candidate.definition[def.slot] == kNone) {candidate.definition[def.slot] = d; scope.push_back(d);}
     }
-    if (!any) return kNotAdmitted;
+    if (scope.empty()) return kNotAdmitted;
+    auto refused = [&](const std::string& why, int32_t r) {for (size_t d : scope) refuse(d, actor, why); return r;};
     const uint32_t pid = ld32(actor + 4);
     if (!piece_identity(actor, pid, *t)) {
         // the audit's process facts did not hold (its vtable, btp field or size): the game's look stays
-        LOG("[actor_textures] %s: %s actor=%08X refused: proc %X vtable %08X (audited %08X)", owner.c_str(), t->name, actor, unsigned(ld16(actor + 8)),
-            ld32(actor + 0xB4), t->vtable());
-        return kNotAdmitted;
+        char facts[96];
+        std::snprintf(facts, sizeof facts, "proc %X vtable %08X (audited %08X), btp field %08X", unsigned(ld16(actor + 8)), ld32(actor + 0xB4), t->vtable(),
+                      t->btp_field ? ld32(actor + t->btp_field) : 0u);
+        return refused(std::string("the audit's process facts do not hold: ") + facts, kNotAdmitted);
     }
     const int8_t state = int8_t(ld8(actor + 0xC));
-    if (!late && (state >= 2 || state < 0)) {note(owner, actor, "refused: outside the create window", kOutsideWindow); return kOutsideWindow;}
+    if (!late && (state >= 2 || state < 0)) return refused("outside the create window", kOutsideWindow);
     for (auto& i : instances)
         if (i.used && !live_instance(i)) forget(i);
     Instance* slot = nullptr;
@@ -410,7 +487,7 @@ int32_t admit(Cpu* c, uint32_t actor, bool late) {
         if (i.used && i.actor == actor && i.pid == pid) return kBound;  // bound already
     for (auto& i : instances)
         if (!i.used) {slot = &i; break;}
-    if (!slot) {note(owner, actor, "refused: 128 instances bound", kBusy); return kBusy;}
+    if (!slot) return refused("128 instances are bound", kBusy);
     candidate.used = true;
     candidate.target = target;
     candidate.actor = actor;
@@ -420,18 +497,19 @@ int32_t admit(Cpu* c, uint32_t actor, bool late) {
     for (unsigned m = 0; m < t->model_count; ++m) {
         uint32_t begin = 0, end = 0;
         candidate.model[m] = ld32(actor + t->models[m].field);
-        if (!candidate.model[m] || !solid_heap(actor, t->models[m].field, begin, end) || (m && (begin != candidate.begin || end != candidate.end))) {
-            note(owner, actor, "refused: model outside its own heap", kLayoutMismatch);
-            return kLayoutMismatch;
-        }
+        if (!candidate.model[m] || !solid_heap(actor, t->models[m].field, begin, end) || (m && (begin != candidate.begin || end != candidate.end)))
+            return refused("its model is outside its own solid heap", kLayoutMismatch);
         candidate.begin = begin;
         candidate.end = end;
     }
     const int32_t r = apply_piece(c, candidate, false, 0);
-    if (r != kBound) {note(owner, actor, r == kTextureUnavailable ? "refused: texture unavailable" : "refused: material layout", r); return r;}
+    if (r != kBound) return refused(why_failed, r);
     *slot = candidate;
     ++live;
-    note(owner, actor, (std::string(late ? "bound (restored) " : "bound ") + t->name + " in " + mod + "/" + stage).c_str(), r);
+    for (size_t d : scope) {
+        if (d < watch.size()) ++watch[d].bound;
+        piece_log(d, actor, std::string(late ? "bound (restored) in " : "bound in ") + mod + "/" + stage);
+    }
     return kBound;
 }
 }  // namespace
@@ -453,12 +531,22 @@ void refreshed(Cpu* c, uint32_t model) {
     for (auto& i : instances) {
         if (!i.used || (i.model[0] != model && i.model[1] != model)) continue;
         // A failed check leaves the native original references the refresh just wrote: the game's own look.
-        if (!live_instance(i) || apply_any(c, i, true, model) != kBound) forget(i);
+        if (!live_instance(i) || apply_any(c, i, true, model) != kBound) {
+            if (i.target != kMagmarockTarget)
+                for (size_t d : i.definition)
+                    if (d != kNone && d < watch.size()) {
+                        ++watch[d].lost;
+                        watch[d].reason = why_failed;
+                        piece_log(d, i.actor, std::string("lost its picture at a material refresh: ") + why_failed);
+                    }
+            forget(i);
+        }
         return;
     }
 }
 
 void state_loaded() {
+    end_visit();
     instances.fill({});
     live = 0;
     restored.clear();
