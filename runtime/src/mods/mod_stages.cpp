@@ -718,7 +718,45 @@ bool enter_stage(const std::string& mod, const std::string& id, unsigned room, u
     return false;
 }
 
+// The rooms of the room Link is in. The game loads them (its room list, the stage.dzs RTBL row: the rooms behind its
+// doors and the rooms joined to it) from the floor under Link: dStage_RoomCheck (025C35E8, from daPy_lk_c's step)
+// takes the floor polygon's room and its group's room-list number, and loadRoom (025C34AC) creates the rooms of that
+// list that are not there yet. On entering a stage only the start room is made. A moving piece's collision (the floor
+// spikes' plates, a platform, a lift: the game's object collision) has no room-list number, so while Link has stood
+// only on such a piece since he arrived (a warp, a continue, a stage change onto it) the rooms behind the doors were
+// never made: a door's scene then waits for its far room for ever (d_a_door10 openProc: the lock opens, the door never
+// rises; the boss door of a mod stage whose landing has floor spikes). In a mod stage the room list of the stay room
+// is loaded here as the game's floor check would (a mod stage's row n is room n: stage_builder.py, rooms 0, 1, ...).
+// Nothing happens while a room is being made or removed, or when the rows' rooms are all there (the game's own check
+// then does the same each step), so walking onto the floor is unchanged.
+constexpr uint32_t kRoomStride = 0x22C;
+uint8_t room_flags(int room) { return ld8(GD(0x1047E8E8) + uint32_t(room) * kRoomStride); }  // 1 loaded, 2 loading, 4 removing, 8 hidden
+void load_stay_rooms(Cpu* c) {
+    const int stay = int8_t(ld8(GD(0x1047E6C8)));  // dStage_roomControl_c::mStayNo
+    if (stay < 0 || stay >= 64 || !by_name(current_stage())) return;
+    for (int i = 0; i < 64; ++i)
+        if (room_flags(i) & 6) return;
+    const uint32_t stage = play() + GI(0x5150);  // play.mStageData (dStage_stageDt_c, vtable first; play at +0x12A0)
+    const uint32_t vtbl = ld32(stage);
+    if (vtbl < mem::kMem2Start || vtbl >= mem::kMem2End) return;
+    const Cpu saved = *c;
+    const uint32_t read = guest_call(c, ld32(vtbl + 0x60 + 4), {stage});  // getRoom: roomRead_class {num, entries}
+    *c = saved;
+    if (read < mem::kMem2Start || read >= mem::kMem2End || stay >= int32_t(ld32(read))) return;
+    const uint32_t entry = ld32(ld32(read + 4) + uint32_t(stay) * 4);  // roomRead_data_class {num, reverb, time, -, rooms}
+    if (entry < mem::kMem2Start || entry >= mem::kMem2End) return;
+    const uint32_t num = ld8(entry), list = ld32(entry + 4);
+    bool missing = false;
+    for (uint32_t k = 0; k < num; ++k) missing |= !(room_flags(ld8(list + k) & 0x3F) & 1);
+    if (!missing) return;
+    static int logged = 0;
+    if (logged++ < 8) LOG("[mod-stages] room %d: its room list loaded (Link on ground without one, a moving piece)", stay);
+    guest_call(c, GC(0x025C34AC), {play() + GI(0x51CC), num, list});  // play.mRoomCtrl: dStage_roomControl_c::loadRoom
+    *c = saved;
+}
+
 void link_step(Cpu* c, uint32_t link, bool before) {
+    if (before && link >= 0x10000 && link <= 0xFFFF9000) load_stay_rooms(c);
     if (!g_lift.on || !before || link < 0x10000 || link > 0xFFFF9000) return;
     if (ld32(link + kLinkProc) != kProcFall) {
         const Cpu saved = *c;

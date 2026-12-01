@@ -596,6 +596,55 @@ class GateEvents(unittest.TestCase):
         new = lst.used_flags() - old
         self.assertTrue(new and not (new & old))
 
+    def test_door_events_survive_gates(self):
+        """a stage with gates keeps every door event working: the doors look their events up by name when they are
+        made (dDoor_info_c::makeEventId: DEFAULT_KNOB_DOOR_F_OPEN, DEFAULT_SHUTTER_DOOR_10, the boss door's
+        DEFAULT_BS_SHUTTER_F, DEFAULT_STOP_OPEN ...); after the gates' events are merged (the template's HYSDOOROPEN
+        between them replaced) each is still there once, with the same staff, cuts, properties and flags, and the gates'
+        events use flags of their own; read back, the merged list is the same bytes"""
+        doors = ['DEFAULT_KNOB_DOOR_F_OPEN', 'DEFAULT_SHUTTER_DOOR_10', 'HYSDOOROPEN', 'DEFAULT_BS_SHUTTER_F', 'DEFAULT_STOP_OPEN',
+                 'DEFAULT_SHUTTER_DOOR_F_STOP']
+        lst = se.EventList()
+        flags = iter(range(10, 400))
+        for k, name in enumerate(doors):
+            lst.add(name, [{'name': 'SHUTTER_DOOR', 'type': 10, 'cuts': [{'name': 'UNLOCK', 'set': next(flags)}, {'name': 'OPEN', 'set': next(flags)},
+                                                                         {'name': 'SETGOAL', 'set': next(flags)}]},
+                           {'name': 'Link', 'type': 0, 'cuts': [{'name': '003n_dash', 'set': next(flags), 'props': [('prm0', [k])]}]},
+                           {'name': 'CAMERA', 'type': 2, 'cuts': [{'name': 'UNITRANS', 'set': next(flags), 'props': [('RelActor', '@PARTNER'),
+                                                                                                            ('Eye', [(100.0, 30.0, 500.0)])]}]}],
+                    [lst.cuts[-1]['set'] if lst.cuts else 0], flags=flags)
+        base_list = lst.serialize()
+        before = se.EventList(base_list)
+        specs = [gate_spec(), gate_spec('htetu1_open', staff=None, priority=50, jingle=0),
+                 gate_spec('MODGATE00', staff=None, map=True, priority=0, jingle=0), gate_spec('MODGATE01', staff=None, dummies=['MsdanSb'], map=True)]
+        merged, idx = se.merge_events(base_list, specs)
+        after = se.EventList(merged)
+        self.assertEqual(after.serialize(), merged)
+        for name in doors:
+            if name == 'HYSDOOROPEN':
+                continue
+            self.assertEqual(after.names().count(name), 1, name)
+            self.assertEqual(after.describe(name), before.describe(name), name)
+        self.assertEqual(after.names().count('HYSDOOROPEN'), 1)
+        self.assertEqual(sorted(idx), sorted(s['name'] for s in specs))
+        for name, i in idx.items():
+            self.assertEqual(after.find(name), i)
+        door_flags = set()
+        for name in doors:
+            if name != 'HYSDOOROPEN':
+                ev = after.events[after.find(name)]
+                door_flags.update(f for f in ev['start'] + ev['end'] if f >= 0)
+                for si in ev['staff']:
+                    door_flags.add(after.staff[si]['set'])
+        new_flags = after.used_flags() - before.used_flags()
+        self.assertTrue(new_flags and not (new_flags & door_flags))
+        # merged again (the gates' events replaced by name): the door events still found, each once, unchanged
+        again = se.EventList(se.merge_events(merged, specs)[0])
+        self.assertEqual(again.names(), after.names())
+        for name in doors:
+            if name != 'HYSDOOROPEN':
+                self.assertEqual(again.describe(name), before.describe(name), name)
+
     def test_map_events_and_actor_bytes(self):
         r = recipe(1)
         r['events'] = [gate_spec('MOD_LADDER0', staff=None, map=True), gate_spec()]
@@ -928,6 +977,19 @@ class FromGameFiles(unittest.TestCase):
         self.assertEqual(after[:len(before)], before)
         self.assertEqual(after.index('fire_off_cam'), before.index('fire_off_cam'))
         self.assertEqual(idx, {'HYSDOOROPEN': len(before), 'R04DOORCLOSE': len(before) + 1})
+        # Siren (the Rime Observatory's template) with every kind of gate: each door event the doors look up by name
+        # (d_door_info.cpp's table, the boss door's DEFAULT_BS_SHUTTER_F, the shutters' DEFAULT_SHUTTER_DOOR_10 / _12)
+        # is there once, as the template's
+        siren = lists('Siren')['event_list.dat']
+        old = se.EventList(siren)
+        merged, idx = se.merge_events(siren, [gate_spec(), gate_spec('R03DOOROPEN', staff={'name': 'Htobi2', 'actions': ['OPEN']}),
+                                              gate_spec('htetu1_open', staff=None), gate_spec('EFFAPPEAR', staff=None),
+                                              gate_spec('MODGATE00', staff=None, map=True)])
+        new = se.EventList(merged)
+        for name in ('DEFAULT_STOP_OPEN', 'DEFAULT_SHUTTER_DOOR_F', 'DEFAULT_SHUTTER_DOOR_F_STOP', 'DEFAULT_BS_SHUTTER_F', 'DEFAULT_KNOB_DOOR_F_OPEN',
+                     'DEFAULT_KNOB_DOOR_B_OPEN', 'DEFAULT_KNOB_TALK', 'HKYO_DOOR', 'SHUTTER_DROP_CARRY', 'DEFAULT_SHUTTER_DOOR_10', 'DEFAULT_SHUTTER_DOOR_12'):
+            self.assertEqual(new.names().count(name), 1, name)
+            self.assertEqual(new.describe(name), old.describe(name), name)
 
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']
