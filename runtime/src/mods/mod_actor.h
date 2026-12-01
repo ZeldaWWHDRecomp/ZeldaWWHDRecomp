@@ -35,7 +35,7 @@ struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_par
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;
-    bool collision_enabled=true,pushable=false,scene_owned=false;std::string animation;float animation_frame=0;
+    bool collision_enabled=true,pushable=false,scene_owned=false,frozen=false;std::string animation;float animation_frame=0;
 };
 struct MotionState {
     std::array<story_notebook::WorldPoint,16> points{};unsigned count=0,next=0;
@@ -43,7 +43,8 @@ struct MotionState {
     bool bounce=false,reverse=false,pauses=false,waiting=false;unsigned timer=0;  // back and forth; strolling pauses (mod_actor_motion.h Pauses)
 };
 enum class BehaviorEvent:uint32_t {CreateNew,CreateRestored,Execute,Draw,TalkBegin,TalkEnd,TalkCancel,Hit,Destroy};
-struct Hit {uint32_t sequence=0,attack_type=0,attack_power=0,source_kind=0,source_process_id=0;story_notebook::WorldPoint position,reaction;};
+// zone: 0 the body cylinder, 1..8 a body hit zone (mod_actor_body); weapon and flags: mod_actor_body::Weapon / HitFlag
+struct Hit {uint32_t sequence=0,attack_type=0,attack_power=0,source_kind=0,source_process_id=0;story_notebook::WorldPoint position,reaction;uint32_t zone=0,weapon=0,flags=0;};
 struct CombatState {
     uint32_t health=0,max_health=0,phase=0,flags=0,last_damage_sequence=0,reward_status=0,native_drop_status=0;
     uint32_t invulnerability_frames=0,reaction_frames=0,attack_active_frames=0,attack_cooldown_frames=0;
@@ -86,6 +87,17 @@ uint32_t userdata_address(Cpu*,const Identity&);
 uint32_t behavior_handle(Cpu*,const Identity&);
 bool set_behavior_handle(Cpu*,const Identity&,uint32_t);
 bool set_hit_notifications(const std::string& mod,const std::string& id,bool);
+// Boss bodies (mod_actor_body.h): freeze for `seconds` (0 thaws; at most the declared max_seconds), the remaining
+// frozen logic frames, which hit zones take hits (bit i = zone i+1). Refused for actors without a body or freeze.
+bool freeze(Cpu*,const Identity&,float seconds);
+uint32_t frozen_frames(Cpu*,const Identity&);
+bool set_hit_zones(Cpu*,const Identity&,uint32_t mask);
+// Another mod's view of a "shared" body: its native actor address (from a zone event) only.
+bool shared_body(uint32_t actor);
+bool freeze_shared(Cpu*,uint32_t actor,float seconds);
+// Zone hits of shared bodies, before the owner's on_hit (guest_mods: the zone listeners). Game thread.
+using ZoneSink=std::function<void(Cpu*,uint32_t actor,const Hit&)>;
+void set_zone_sink(ZoneSink);
 bool get_motion(Cpu*,const Identity&,MotionState&);
 bool set_motion(Cpu*,const Identity&,const MotionState&);
 bool start_path(Cpu*,const Identity&,const std::vector<story_notebook::WorldPoint>&,float speed,bool loop=false);

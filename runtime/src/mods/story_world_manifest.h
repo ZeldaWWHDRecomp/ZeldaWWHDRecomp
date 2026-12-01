@@ -16,6 +16,7 @@
 #include "story_mail_book.h"
 #include "story_scenes_core.h"
 #include "story_mod_combat_manifest.h"
+#include "mod_actor_body_manifest.h"
 #include "story_native_scene_manifest.h"
 #include "story_resident_types.h"
 #include "story_enemy_variants.h"
@@ -79,6 +80,9 @@ struct ManifestActor {
     ManifestVisualModel distant,shoreline;ManifestChartMarker chart_marker;ManifestArrival arrival;
     story_world_calm::Settings calm_water;  // still water around a sea island (story_world_calm.h)
     bool world_object()const{return !behaviour.empty();}
+    // runs in the world objects' process slot (before Link, as the game's moving platforms): world objects and mod actors
+    // with a ride mesh, so Link standing on one is carried in the same step it moves (mod_actor_body_manifest.h)
+    bool world_profile()const{return world_object()||body.ride.enabled;}
     bool water_object()const{return behaviour=="floating"||behaviour=="drifting";}
     // a body of water (the editor's water tool, docs/world-objects.md "Water"): a static object whose shoreline is a
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
@@ -86,6 +90,7 @@ struct ManifestActor {
     ManifestLookAt look_at;ManifestPath path;
     bool carry_enabled=false,carry_break_on_impact=false;
     bool combat_enabled=false,native_heart_drop=false;story_mod_combat::Config combat;
+    mod_actor_body::Spec body;  // "body": ride mesh, hit zones and freeze of a code-driven mod actor (mod_actor_body_manifest.h)
     WorldPoint position,rotation,scale{1,1,1}; uint32_t params=0; std::string variant; std::string hole; bool rat_bomb=false; /* a rat of a rat hole (runtime only) */ unsigned resident=9; // 19 is the seated Ym1 adapter, not a People subtype.
     uint8_t item_game=6;  // a chest's game item number ("parameters": {"item"}); kChestModItem with item_mod
     std::string item_mod; // a chest's "item:<id>": one of the mod's items (the id)
@@ -510,7 +515,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     unsigned need=0;if(m.get("requires").type==Value::Object&&!story_game_objects::required_version(m,std::max(story_game_objects::catalogue().version,story_game_pieces::catalogue().version),need,why))return false;
     unsigned chart_marker_count=0,calm_water_count=0;
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;
@@ -605,12 +610,17 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                 }
                 if(v.object.contains("native_drops")&&!story_mod_combat::parse_native_drops(v.get("native_drops"),a.native_heart_drop,why))return false;
             }
+            if(v.object.contains("body")){
+                if(a.world_object()||v.object.contains("carry"))return why="actor "+a.id+": body is for code-driven mod actors (not world objects or carried actors)",false;
+                if(!mod_actor_body::parse(v.get("body"),skinned_model,a.body,why))return why="actor "+a.id+": "+why,false;
+            }
         }else if(v.object.contains("model")||v.object.contains("animation")||v.object.contains("look_at")||(v.object.contains("path")&&a.actor!="resident"&&a.actor!="bokoblin"&&a.actor!="moblin"&&!story_enemy_variants::takes_room_path(a.actor))||v.object.contains("collision")||v.object.contains("attention")||v.object.contains("behaviour")||v.object.contains("buoyancy")||v.object.contains("drift")||v.object.contains("anchor"))return why="model, animation, look_at, path, collision and attention require kind mod",false;
         if(v.object.contains("carry")){
             const auto& carry=v.get("carry");if(a.kind!="mod"||a.combat_enabled||!keys(carry,{"break_on_impact"})||(carry.object.contains("break_on_impact")&&carry.get("break_on_impact").type!=Value::Bool))return why="carry requires a noncombat mod actor and boolean break_on_impact",false;
             a.carry_enabled=true;a.carry_break_on_impact=carry.get("break_on_impact").boolean;
             if(!v.object.contains("collision")||v.object.contains("attention")||v.object.contains("lines")||v.object.contains("then")||v.object.contains("talks")||v.object.contains("flag")||a.look_at.enabled||a.pushable||a.collision_radius>100||a.collision_height>200)return why="carry actors require a bounded solid body and no talk, look_at or pushable mode",false;
         }
+        if(v.object.contains("body")&&a.kind!="mod")return why="actor "+a.id+": body requires a mod actor (\"kind\": \"mod\")",false;
         if((v.object.contains("combat")||v.object.contains("native_drops"))&&!a.combat_enabled)return why="combat and native_drops require a combat mod actor",false;
         if(a.actor=="kanban"||a.actor=="PROC_KANBAN")a.actor="sign";
         if(a.actor=="Tbox"||a.actor=="takara"||a.actor=="PROC_TBOX")a.actor="chest";
