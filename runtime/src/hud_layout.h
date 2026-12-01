@@ -4,8 +4,9 @@
 // point; the renderer finds the first one on the TV picture with tv_picture():
 //   - 60 fps (generated) (framegen.h; Vulkan reproj.cpp): the scene is copied aside there;
 //   - FXAA (render::fxaa_before_hud, #587; Vulkan reproj.cpp, Metal display.mm): the scene is smoothed
-//     there, so the HUD drawn after it stays sharp.
-// While neither is on nothing is emitted: the command streams are the ones without the features.
+//     there, so the HUD drawn after it stays sharp;
+//   - sharpening and colour saturation (render::post_color_active, #746; gfx/post_color.h): after FXAA, there.
+// While none is on nothing is emitted: the command streams are the ones without the features.
 #pragma once
 #include <cmath>
 #include <cstdint>

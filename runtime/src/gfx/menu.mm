@@ -120,6 +120,8 @@ static void load_prefs() {
     if (saved(@"shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims([pref(@"shadowRims") boolValue]);
     if (saved(@"cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style([pref(@"cloudStyle") intValue]);
     if (saved(@"fxaa", {"WWHD_FXAA"})) render::set_fxaa([pref(@"fxaa") boolValue]);
+    if (saved(@"sharpen", {"WWHD_SHARPEN"})) render::set_sharpen([pref(@"sharpen") floatValue]);
+    if (saved(@"vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance([pref(@"vibrance") floatValue]);
     // frame rate: fps60 is the mode (0 30 fps, 1 frame interpolation; a saved 2, the retired True 60,
     // loads as 60 fps interpolation; the key predates
     // 120/240 fps), interpFps the interpolation's rate (40, 60, 90, 120, 240); "keep game speed" for 60 and for 90/120/240 fps
@@ -152,6 +154,8 @@ static void save_prefs() {
     if (!env_set({"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) set_pref(@"shadowRims", @(render::shadow_rims()));
     if (!env_set({"WWHD_CLOUD_STYLE"})) set_pref(@"cloudStyle", @(render::cloud_style()));
     if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(render::fxaa()));
+    if (!env_set({"WWHD_SHARPEN"})) set_pref(@"sharpen", @(render::sharpen()));
+    if (!env_set({"WWHD_VIBRANCE"})) set_pref(@"vibrance", @(render::vibrance()));
     if (!env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) set_pref(@"fps60", @(interp::mode()));
     if (!env_set({"WWHD_INTERP_FPS"})) set_pref(@"interpFps", @(interp::fps()));
     if (!env_set({"WWHD_FRAMEGEN"})) set_pref(@"fpsGenerated", @(framegen::chosen()));
@@ -311,6 +315,8 @@ static WWStateMenu* g_state_menu;
 }
 - (void)setBloom:(NSMenuItem*)item { render::set_bloom_strength(item.tag / 100.0f); update_title(); }
 - (void)setHaze:(NSMenuItem*)item { render::set_horizon_haze(item.tag / 100.0f); update_title(); }
+- (void)setSharpen:(NSMenuItem*)item { render::set_sharpen(item.tag / 100.0f); update_title(); }
+- (void)setVibrance:(NSMenuItem*)item { render::set_vibrance(item.tag / 100.0f); update_title(); }
 - (void)setCloudStyle:(NSMenuItem*)item { render::set_cloud_style((int)item.tag); update_title(); }
 - (void)toggleCloudShadows:(NSMenuItem*)item { render::set_cloud_shadows(!render::cloud_shadows()); update_title(); }
 - (void)toggleFullLight:(NSMenuItem*)item { render::set_full_light(!render::full_light()); update_title(); }
@@ -415,6 +421,10 @@ static WWStateMenu* g_state_menu;
         item.state = render::full_light() ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleSharpText:))
         item.state = render::sharp_text() ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(setSharpen:))
+        item.state = fabsf(render::sharpen() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(setVibrance:))
+        item.state = fabsf(render::vibrance() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(setHaze:))
         item.state = fabsf(render::horizon_haze() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFxaa:)) {
@@ -577,6 +587,24 @@ void install_menu(NSWindow* tv) {
         @"Soft shadows of the drifting sky clouds on the sea, islands and characters";
     add(g, @"16x anisotropic filtering (N)", @selector(toggleAniso:), @"N");
     add(g, @"Edge smoothing, FXAA", @selector(toggleFxaa:), @"8");
+    NSMenuItem* sharpenItem = [g addItemWithTitle:@"Sharpening (CAS)" action:nil keyEquivalent:@""];
+    sharpenItem.toolTip = @"Contrast-adaptive sharpening of the 3D picture; the HUD and text are not touched. "
+                          @"Any value: Settings > Graphics";
+    NSMenu* sharpenMenu = [[NSMenu alloc] initWithTitle:@"Sharpening (CAS)"];
+    sharpenItem.submenu = sharpenMenu;
+    add(sharpenMenu, @"Off (default)", @selector(setSharpen:), @"", 0);
+    add(sharpenMenu, @"25%", @selector(setSharpen:), @"", 25);
+    add(sharpenMenu, @"50%", @selector(setSharpen:), @"", 50);
+    add(sharpenMenu, @"75%", @selector(setSharpen:), @"", 75);
+    add(sharpenMenu, @"100%", @selector(setSharpen:), @"", 100);
+    NSMenuItem* vibranceItem = [g addItemWithTitle:@"Colour saturation" action:nil keyEquivalent:@""];
+    vibranceItem.toolTip = @"Stronger or paler colours; the HUD and text are not touched. Any value: Settings > Graphics";
+    NSMenu* vibranceMenu = [[NSMenu alloc] initWithTitle:@"Colour saturation"];
+    vibranceItem.submenu = vibranceMenu;
+    add(vibranceMenu, @"Muted (70%)", @selector(setVibrance:), @"", 70);
+    add(vibranceMenu, @"Original (100%, default)", @selector(setVibrance:), @"", 100);
+    add(vibranceMenu, @"Vivid (130%)", @selector(setVibrance:), @"", 130);
+    add(vibranceMenu, @"Extra vivid (160%)", @selector(setVibrance:), @"", 160);
     add(g, @"Sharper text", @selector(toggleSharpText:), @"").toolTip =
         @"The game's text and button words keep crisp edges above 1x resolution instead of being scaled up soft";
     add(g, @"40 fps: frame interpolation (for 40, 80 and 120 Hz screens)", @selector(toggleInterpFps:), @"", 40);

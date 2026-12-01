@@ -53,6 +53,7 @@ struct Surface {
     // and textures of other recent scales kept for the next change (metal_surfaces.mm rescale)
     float dyn = 1.0f;
     uint64_t smoothedFrame = ~0ull;  // FXAA before the HUD (display.mm hud_layout): the frame its scene was smoothed in
+    uint64_t postFrame = ~0ull;      // sharpening and colour saturation (#746, display.mm hud_layout): the frame they were applied in
     bool artisticMips = false;  // hand-drawn mip levels (artistic_mips.h): resolution-aware bias, no forced anisotropy
     struct Kept { id<MTLTexture> tex; float scale, dyn, ax, ay, sx, sy; };
     std::vector<Kept> spares;

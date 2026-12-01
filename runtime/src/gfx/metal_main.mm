@@ -17,6 +17,7 @@
 #include "gx2/gx2.h"
 #include "gx2_texture_regs.h"
 #include "metal.h"
+#include "renderer.h"
 #include "runtime.h"
 #include "dynres.h"
 #include "input.h"
@@ -26,6 +27,8 @@
 namespace mods { void draw_overlay(id<MTLCommandBuffer> cmd, id<MTLTexture> tex); }
 
 namespace gfx {
+// display.mm: sharpening and colour saturation (and FXAA first, fxaa) on a TV scan without a HUD layout (#746)
+bool color_scan(id<MTLTexture> tex, bool fxaa);
 Renderer R;
 // GPU depth peeks for the game's sun visibility test (fork 73b54e1, Metal adaptation).
 // Peek command buffers committed early, with their answer, for peek_retire (render thread only).
@@ -378,6 +381,11 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
             sourceSize:MTLSizeMake(w, h, 1) toTexture:scr.tex destinationSlice:0 destinationLevel:0
      destinationOrigin:MTLOriginMake(0, 0, 0)];
     [b endEncoding];
+    // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
+    // title) gets them on its scan, the whole picture, after FXAA (done here too, then)
+    if ((target & 1) && render::post_color_active() && s->postFrame != R.frame &&
+        color_scan(scr.tex, render::fxaa_before_hud() && !scr.smoothed))
+        scr.smoothed = true;
     if (!(target & 1)) gamepad_backdrop_scan(s);
     if (target & 1) ::mods::draw_overlay(command_buffer(), scr.tex);  // HUD of gameplay mods (stamina wheel)
 }
