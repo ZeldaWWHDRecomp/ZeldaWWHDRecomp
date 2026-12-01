@@ -126,15 +126,6 @@ std::atomic<bool> g_shadow_rims{[] {
 }()};
 bool shadow_rims() { return g_shadow_rims.load(std::memory_order_relaxed); }
 void set_shadow_rims(bool on) { g_shadow_rims.store(on, std::memory_order_relaxed); }
-float shadow_rims_weight() {
-    // WWHD_SHADOW_RIMS_WEIGHT (0 to 1) tries other weights
-    static const float weight = [] {
-        const char* e = std::getenv("WWHD_SHADOW_RIMS_WEIGHT");
-        const float v = e ? float(std::atof(e)) : 0.75f;
-        return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.75f;
-    }();
-    return shadow_edges() && shadow_rims() ? weight : 0.0f;
-}
 void set_cloud_shadows(bool on) { g_cloud_shadows.store(on, std::memory_order_relaxed); }
 float horizon_haze() { return g_haze.load(std::memory_order_relaxed); }
 void set_horizon_haze(float v) {

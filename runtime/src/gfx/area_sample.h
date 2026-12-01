@@ -93,10 +93,10 @@
 // draw writes A; the game's draw keeps the game's mask), and get a negative tex0 scale, with which the
 // Gaussian weighs every sample by how close its key is to the pixel's own surface (rewrite_edge_blur). Each
 // of the game's targets then takes its twin's shadow (G, B) once, from its last step; their size, ambient
-// occlusion (R) and A stay as the game drew them. Hybrid (render::shadow_rims) makes the blur one-sided: an
-// object's edge still takes the light or shadow of the background behind it, close to the game's blur, but
-// the background takes nothing from the object. Off, or wherever else these programs run, the scale stays
-// positive and the original sums are used.
+// occlusion (R) and A stay as the game drew them. Hybrid (render::shadow_rims) keeps the twins pure
+// depth-aware and composites untouched Original shadows on interiors and near sides of outlines with
+// the depth-aware twin where a nearer silhouette would cast an outer halo. Off, or wherever else these
+// programs run, the scale stays positive and the original sums are used.
 #include <bit>
 #include <cmath>
 #include <utility>
@@ -641,17 +641,9 @@ inline bool shadow_key(std::string& src) {
 // 8 bits). This is the twins' translation only (rewrite with twin); the game's own is the console-grid
 // taps alone (Fix::GuestTapsLevel0), as before the option, so Original runs none of it.
 //
-// Hybrid shadow blur (render::shadow_rims): a sample behind the pixel's surface keeps part of its weight, the
-// value the renderers write into the 16 bytes of padding the decompiler puts before uf_tex0Scale
-// (uf_fragCoordScaleCompatPadding, which nothing else uses; rims_offset). An object's edge then takes the
-// light or shadow of the background behind it much as the game's blur gave it (the inner halo): a shaded
-// rim the character materials turn into their rounded shading (a white hood stays lit where it faces the
-// sun and turns blue where it curves away), or a lit edge against the sky. The background still takes
-// nothing from the object in front of it: no lit border on it (the outer halo).
-// Only part of the weight, because the game's background beside an object had already taken some of the
-// object's light in the passes before; at full weight the rims come out wider than the game's. With no
-// weight (depth-aware, or no padding) the blur keeps to the pixel's own surface both ways and objects are
-// lit right up to their outline.
+// Hybrid shadow blur (render::shadow_rims) runs the same pure depth-aware blur on the shadow twins and
+// composites untouched Original soft/level-0 shadow back in draw_shadow_upsample wherever no same-sign
+// foreground silhouette sits within the blur radius.
 inline int rewrite_edge_blur(std::string& src, bool msl) {
     int count = rewrite_area_taps(src, 1u, msl, true, true);
     if (!count || msl) return count;
@@ -661,13 +653,10 @@ inline int rewrite_edge_blur(std::string& src, bool msl) {
     int taps = 0;
     for (size_t at = src.find(call); at != std::string::npos; at = src.find(call, at + 1)) taps++;
     if (ex == std::string::npos || taps != 3) return count;  // another body: the console-grid taps only
-    // the hybrid weight comes in the decompiler's padding before uf_tex0Scale (rims_offset)
-    const bool padding = src.find("uniform vec4 uf_fragCoordScaleCompatPadding;") != std::string::npos;
     src.replace(ex, out.size,
-                detail::colour_output(std::string("uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale), ") +
-                                          (padding ? "clamp(uf_fragCoordScaleCompatPadding.x, 0.0, 1.0)" : "0.0") +
-                                          ") : vec4(R0f.x, R0f.y, R0f.z, R0f.w)",
-                                      out.finite));
+                detail::colour_output(
+                    "uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale)) : vec4(R0f.x, R0f.y, R0f.z, R0f.w)",
+                    out.finite));
     int tap = 0;  // the taps in program order: the centre (weight 0.29), then the two outer ones (0.35)
     for (size_t at = src.find(call); at != std::string::npos; at = src.find(call, at + 1), tap++)
         src.replace(at, call.size(), "wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, " + std::to_string(tap) + ", ");
@@ -699,16 +688,15 @@ inline int rewrite_edge_blur(std::string& src, bool msl) {
                "    return f * b <= 0.0 ? 0.0 : (abs(f) < abs(b) ? f : b) / float(o.x + o.y);\n"
                "}\n"
                "// one texel of the blur, weighted by how well its key continues the pixel's own surface (within a\n"
-               "// 8-bit step of it, nothing from 3 steps); a texel behind that surface keeps at least the rims weight\n"
-               "void wwhdEdgeAdd(sampler2D t, ivec2 q, float w, float own, vec2 slope, float rims, inout vec4 sum, inout float total) {\n"
+               "// 8-bit step of it, nothing from 3 steps)\n"
+               "void wwhdEdgeAdd(sampler2D t, ivec2 q, float w, float own, vec2 slope, inout vec4 sum, inout float total) {\n"
                "    vec4 v = texelFetch(t, clamp(q, ivec2(0), textureSize(t, 0) - 1), 0);\n"
                "    float plain = wwhdKeyOf(v) - own, cont = plain - dot(slope, vec2(q - ivec2(gl_FragCoord.xy)));\n"
-               "    float keep = clamp(1.5 - 127.5 * min(abs(plain), abs(cont)), 0.0, 1.0);\n"
-               "    w *= plain > 0.0 && cont > 0.0 ? max(keep, rims) : keep;\n"
+               "    w *= clamp(1.5 - 127.5 * min(abs(plain), abs(cont)), 0.0, 1.0);\n"
                "    sum += v * w;\n"
                "    total += w;\n"
                "}\n"
-               "vec4 wwhdEdgeBlur(sampler2D t, vec2 scale, float rims) {\n"
+               "vec4 wwhdEdgeBlur(sampler2D t, vec2 scale) {\n"
                "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
                "    vec4 own = texelFetch(t, p, 0);\n"
                "    float key = wwhdKeyOf(own);\n"
@@ -727,14 +715,14 @@ inline int rewrite_edge_blur(std::string& src, bool msl) {
                "            for (float x = 0.5; x < k.x; x += 1.0) {\n"
                "                vec2 f = (wwhdTapUv[i] + (vec2(x, y) - 0.5 * k) * step) * size - 0.5;\n"
                "                if (k.x * k.y > 1.0) {  // at least a sample per texel\n"
-               "                    wwhdEdgeAdd(t, ivec2(floor(f + 0.5)), tapWeight[i], key, slope, rims, sum, total);\n"
+               "                    wwhdEdgeAdd(t, ivec2(floor(f + 0.5)), tapWeight[i], key, slope, sum, total);\n"
                "                } else {  // the console's spacing: the bilinear tap, texel by texel\n"
                "                    ivec2 q = ivec2(floor(f));\n"
                "                    vec2 a = f - floor(f);\n"
-               "                    wwhdEdgeAdd(t, q, tapWeight[i] * (1.0 - a.x) * (1.0 - a.y), key, slope, rims, sum, total);\n"
-               "                    wwhdEdgeAdd(t, q + ivec2(1, 0), tapWeight[i] * a.x * (1.0 - a.y), key, slope, rims, sum, total);\n"
-               "                    wwhdEdgeAdd(t, q + ivec2(0, 1), tapWeight[i] * (1.0 - a.x) * a.y, key, slope, rims, sum, total);\n"
-               "                    wwhdEdgeAdd(t, q + ivec2(1, 1), tapWeight[i] * a.x * a.y, key, slope, rims, sum, total);\n"
+               "                    wwhdEdgeAdd(t, q, tapWeight[i] * (1.0 - a.x) * (1.0 - a.y), key, slope, sum, total);\n"
+               "                    wwhdEdgeAdd(t, q + ivec2(1, 0), tapWeight[i] * a.x * (1.0 - a.y), key, slope, sum, total);\n"
+               "                    wwhdEdgeAdd(t, q + ivec2(0, 1), tapWeight[i] * (1.0 - a.x) * a.y, key, slope, sum, total);\n"
+               "                    wwhdEdgeAdd(t, q + ivec2(1, 1), tapWeight[i] * a.x * a.y, key, slope, sum, total);\n"
                "                }\n"
                "            }\n"
                "    vec4 r = total > 1e-4 ? sum / total : own;\n"
@@ -777,16 +765,6 @@ inline int rewrite_gather_rays(std::string& src, bool msl, bool twin = false) {
         "}\n";
     src.insert(entry, msl ? kMsl : kGlsl);
     return 2;
-}
-
-// Where the renderer writes the hybrid shadow blur weight for a rewritten pixel shader (rewrite_edge_blur):
-// the padding the decompiler declares just before uf_tex0Scale. -1: the shader has none.
-inline int rims_offset(const std::string& glsl, int tex0ScaleOffset) {
-    if (tex0ScaleOffset < 16 || glsl.find("uf_fragCoordScaleCompatPadding.x") == std::string::npos) return -1;
-    if (glsl.find("uniform vec4 uf_fragCoordScaleCompatPadding;\nuniform vec2 uf_tex0Scale;") == std::string::npos &&
-        glsl.find("uniform vec4 uf_fragCoordScaleCompatPadding;\r\nuniform vec2 uf_tex0Scale;") == std::string::npos)
-        return -1;
-    return tex0ScaleOffset - 16;
 }
 
 // Whether the twins' translation of this rewritten mask (Vulkan GLSL) gets the depth key.

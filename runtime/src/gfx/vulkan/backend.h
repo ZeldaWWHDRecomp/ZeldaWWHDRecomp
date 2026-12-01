@@ -351,12 +351,18 @@ void create_surface_image(Surface*,bool forRendering,VkExtent3D explicitExtent =
                           uint32_t sharedQueueFamily = VK_QUEUE_FAMILY_IGNORED);
 void reset_ao_private_cache();
 // depth-aware shadow softening (draw.cpp shadow_twin): G and B of a step of the sun shadow mask's chain from its
-// twin, averaged over each pixel of the game's target; its R and A stay (surfaces.cpp)
-void draw_shadow_merge(Surface* twin, Surface* dst, uint32_t dstSlice);
+// twin, averaged over each pixel of the game's target; its R and A stay (surfaces.cpp). When orig and guide are
+// provided (Hybrid), composites untouched Original orig with the depth-aware merge using the cached front pyramid.
+void draw_shadow_merge(Surface* twin, Surface* dst, uint32_t dstSlice, Surface* orig = nullptr,
+                       Surface* guide = nullptr, bool sharpLevel = false, uint64_t frontKey = 0);
 // the full-resolution shadow read's stand-in (draw.cpp full_shadow_image): src (the chain's 240x135 twin) per pixel
-// of dst from dstX on, guided by the light buffer's twin's key and the scene depth
-void draw_shadow_upsample(Surface* src, Surface* guide, Surface* dst, uint32_t dstSlice, float rims, uint32_t dstX = 0,
-                          float nearStep = 0.0f, Surface* depth = nullptr);
+// of dst from dstX on, guided by the light buffer's twin's key and the scene depth; in Hybrid mode (hybridMode > 0),
+// composites untouched Original shadows (origSoft, and origL0 when available) with depth-aware softening where a
+// nearer foreground silhouette of matching sign would cast an outer halo.
+void draw_shadow_upsample(Surface* src, Surface* guide, Surface* dst, uint32_t dstSlice, uint32_t dstX = 0,
+                          float hybridMode = 0.0f, Surface* depth = nullptr, Surface* origSoft = nullptr,
+                          Surface* origL0 = nullptr, uint64_t frontKey = 0);
+void release_shadow_upsample_scratch(int eye = -1);
 void destroy_surface_image(Surface*);
 // once per frame (swap): the texture budget's sweep (WWHD_VK_TEXTURE_BUDGET)
 void texture_budget_step();

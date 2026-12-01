@@ -34,7 +34,6 @@ struct Shader {
     uint64_t pipelineId = 0;  // portable canonical GLSL+metadata identity, stable before SPIR-V
     bool vertex = false;
     uint32_t gatherUnits = 0;  // pixel: the units it gathers from (area_sample::gathered_units)
-    int rimsOffset = -1;       // pixel: where its hybrid shadow blur weight goes (area_sample::rims_offset)
     bool edgeBlur = false;     // pixel: the shadow mask with a twin translation, or the chain's edge-aware blur
     bool shadowTwin = false;   // pixel: translated for the shadow twins' draws (area_sample::rewrite twin)
     bool fracGrid = false;     // pixel: fractional console-grid tap variant (area_sample::rewrite fractional)
@@ -95,7 +94,7 @@ bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fs
                       uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin = false,
                       bool fracGrid = true);
 // Set by the draw around translate_stages for a lit material that reads the light buffer (draw.cpp
-// full_shadow_variant): (unit + 1) | the shadow's components << 8 | 1 + Hybrid's flag component << 12 |
+// full_shadow_variant): (unit + 1) | the shadow's components << 8 |
 // 1 + G's component << 16 | 1 + R's component << 20; its reads of that unit go through the full-resolution stand-in
 extern uint32_t g_fullShadowVariant;
 // Generation must advance for every shader-relevant register write (every register the key

@@ -593,6 +593,489 @@ void fractional_grid_selection_check() {
  flush();
  fprintf(stderr,"[renderer smoke] fractional-grid surface selection (near-integer, retained transition, HalfSBS) PASS\n");
 }
+// Hybrid shadow upsample + merge (draw_shadow_upsample, draw_shadow_merge): verifies on the GPU that foreground
+// silhouettes preserve untouched Original inner bleed, suppress same-sign outer halos (soft and level-0), handle
+// midtone silhouettes and disagreeing G/B channels, reject sloped foreground self-classification, seed thin strips
+// present only in high-res guide, preserve guest-texel reach under 32:9 physical extent, composite L0 in the
+// twin-sized (depth == nullptr) fallback, apply Hybrid during draw_shadow_merge, and isolate stereo eye scratch.
+void hybrid_shadow_upsample_check() {
+ constexpr uint32_t W=480,H=270;
+ auto makeRgba=[&](uint32_t w,uint32_t h,const std::vector<uint8_t>& pixels) {
+  SurfaceDesc d;d.addr=mem::host_alloc(w*h*4,256);d.width=d.pitch=w;d.height=h;d.format=0x1a;d.tileMode=1;d.dim=1;
+  memcpy(mem::ptr(d.addr),pixels.data(),pixels.size());
+  Surface* s=find_or_create_surface(d,false);
+  s->gpuWritten=false;s->dirty=true;s->lastCheckedFrame=~uint64_t{0};
+  upload_surface(s);
+  return std::pair<uint32_t,Surface*>{d.addr,s};
+ };
+ auto eraseAddr=[](uint32_t addr) {
+  for(auto it=R.surfaces.find(addr);it!=R.surfaces.end();it=R.surfaces.find(addr)) {
+   Surface* s=it->second.get();
+   std::erase(R.linearTargets,s);
+   destroy_surface_image(s);
+   R.surfaces.erase(it);
+  }
+  ++g_surface_epoch;
+ };
+ const float oldScale=res_scale();
+ set_frame_aspect(16.0f/9.0f);set_res_scale(1.0f);latch_res_scale();
+ std::vector<uint8_t> twinPx(W*H*4),origSoftPx(W*H*4),origL0Px(W*H*4);
+ std::vector<uint32_t> depthPx(W*H);
+ for(uint32_t y=0;y<H;++y) for(uint32_t x=0;x<W;++x) {
+  const size_t i=(size_t(y)*W+x)*4;
+  const bool brightFg=(x>=40&&x<80);      // bright G=240, dark B=15 (disagreeing G/B contrasts)
+  const bool midtoneFg=(x>=180&&x<220);   // midtone G=B=112 vs bright bg=230
+  const bool darkFg=(x>=240&&x<280);      // dark G=B=15 vs bright bg=230
+  const bool slopedFg=(x>=360&&x<420);    // sloped foreground: key ramps 100..159 (1 step/texel)
+  const bool nearObj=brightFg||midtoneFg||darkFg||slopedFg;
+  uint8_t twinG=230,twinB=230,keyA=200;
+  if(brightFg)       { twinG=240; twinB=15;  keyA=20; }
+  else if(midtoneFg) { twinG=112; twinB=112; keyA=20; }
+  else if(darkFg)    { twinG=15;  twinB=15;  keyA=20; }
+  else if(slopedFg)  { twinG=220; twinB=220; keyA=uint8_t(100+(x-360)); }
+  else if(x<160)     { twinG=30;  twinB=230; keyA=200; }  // bg behind brightFg: dark G=30, bright B=230
+  else if(x>=340)    { twinG=30;  twinB=30;  keyA=240; }  // far bg behind slopedFg
+  twinPx[i+0]=0;twinPx[i+1]=twinG;twinPx[i+2]=twinB;twinPx[i+3]=keyA;
+  depthPx[size_t(y)*W+x]=nearObj?0x00400000u:0x00C00000u;
+  if(brightFg)       { origSoftPx[i+0]=0;origSoftPx[i+1]=140;origSoftPx[i+2]=140;origSoftPx[i+3]=255; }
+  else if(midtoneFg) { origSoftPx[i+0]=0;origSoftPx[i+1]=110;origSoftPx[i+2]=110;origSoftPx[i+3]=255; }
+  else if(darkFg)    { origSoftPx[i+0]=0;origSoftPx[i+1]=110;origSoftPx[i+2]=110;origSoftPx[i+3]=255; }
+  else if(slopedFg)  { origSoftPx[i+0]=0;origSoftPx[i+1]=150;origSoftPx[i+2]=150;origSoftPx[i+3]=255; }
+  else if(x<160)     { origSoftPx[i+0]=0;origSoftPx[i+1]=210;origSoftPx[i+2]=250;origSoftPx[i+3]=255; }
+  else if(x>=340)    { origSoftPx[i+0]=0;origSoftPx[i+1]=200;origSoftPx[i+2]=200;origSoftPx[i+3]=255; }
+  else               { origSoftPx[i+0]=0;origSoftPx[i+1]=40; origSoftPx[i+2]=250;origSoftPx[i+3]=255; }
+  origL0Px[i+0]=0;origL0Px[i+1]=brightFg?160:(x<160?220:230);origL0Px[i+2]=origL0Px[i+1];origL0Px[i+3]=255;
+ }
+ auto [twinAddr,twin]=makeRgba(W,H,twinPx);
+ auto [softAddr,origSoft]=makeRgba(W,H,origSoftPx);
+ auto [l0Addr,origL0]=makeRgba(W,H,origL0Px);
+ SurfaceDesc depthDesc;depthDesc.addr=mem::host_alloc(W*H*4,256);depthDesc.width=depthDesc.pitch=W;
+ depthDesc.height=H;depthDesc.format=0x11;depthDesc.isDepth=true;depthDesc.tileMode=1;depthDesc.dim=1;
+ memcpy(mem::ptr(depthDesc.addr),depthPx.data(),depthPx.size()*4);
+ Surface* depth=find_or_create_surface(depthDesc,false);
+ depth->gpuWritten=false;depth->dirty=true;depth->lastCheckedFrame=~uint64_t{0};
+ upload_surface(depth);
+
+ // Higher-res guide (960x540) with an extra 1-texel bright foreground strip at gx=240 (x=120 in 480x270)
+ // that is completely absent from src (twin) to test high-res guide silhouette seeding.
+ constexpr uint32_t GW=W*2,GH=H*2;
+ std::vector<uint8_t> guidePx(GW*GH*4);
+ for(uint32_t gy=0;gy<GH;++gy) for(uint32_t gx=0;gx<GW;++gx) {
+  const size_t srcI=(size_t(gy/2)*W+(gx/2))*4, dstI=(size_t(gy)*GW+gx)*4;
+  memcpy(guidePx.data()+dstI,twinPx.data()+srcI,4);
+  if(gx==240) { guidePx[dstI+0]=0;guidePx[dstI+1]=240;guidePx[dstI+2]=240;guidePx[dstI+3]=20; }
+ }
+ auto [guideAddr,guide]=makeRgba(GW,GH,guidePx);
+
+ Image dst(W*2,H,0x1a);
+ const float sentinel[4]={0.25f,0.5f,0.75f,1.0f};
+ clear_image(dst.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,depth,origSoft,origL0,0);
+ auto out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ auto at=[&](uint32_t x,uint32_t y,int c)->int { return int(out[(size_t(y)*W*2+x)*4+c]); };
+ const uint32_t y=H/2;
+ // Left half must remain untouched by the right-half upsample pass.
+ require(std::abs(at(60,y,0)-64)<=1&&std::abs(at(60,y,1)-128)<=1&&std::abs(at(60,y,2)-191)<=1,
+         "hybrid shadow upsample modified left half of stand-in");
+ // Foreground (x=60, 79): preserves untouched Original inner bleed in soft (G/B) and L0 (R).
+ require(std::abs(at(W+60,y,1)-140)<=2&&std::abs(at(W+60,y,2)-140)<=2&&std::abs(at(W+60,y,0)-160)<=2,
+         "hybrid shadow upsample did not preserve foreground inner shadow");
+ require(std::abs(at(W+79,y,1)-140)<=2&&std::abs(at(W+79,y,0)-160)<=2,
+         "hybrid shadow upsample clipped foreground silhouette edge");
+ // Background 2 texels behind bright-G / dark-B fg (x=81): upward G halo suppressed to 30,
+ // upward B bleed preserved at 250 because fg B is dark (15 < 230). Continuous falloff ramps smoothly across d=2..7.
+ require(std::abs(at(W+81,y,1)-30)<=2,"hybrid shadow upsample failed to suppress bright-fg outer halo");
+ require(std::abs(at(W+81,y,2)-250)<=2,"hybrid shadow upsample used G mask to suppress disagreeing B channel");
+ require(at(W+81,y,1)<at(W+84,y,1)&&at(W+84,y,1)<at(W+87,y,1)&&std::abs(at(W+87,y,1)-210)<=2,
+         "hybrid shadow upsample did not smoothly ramp soft halo suppression over d=2..7");
+ // Level-0 behind bright fg: suppressed within r=1 (x=80 -> 30), preserved outside r=1 (x=86 -> 220).
+ require(std::abs(at(W+80,y,0)-30)<=2,"hybrid shadow upsample failed to suppress level-0 outer halo");
+ require(std::abs(at(W+86,y,0)-220)<=2,"hybrid shadow upsample over-suppressed level-0 beyond r=1");
+ // Thin 1-texel bright strip present only in high-res guide (x=120): suppresses upward halo at x=122.
+ require(std::abs(at(W+122,y,1)-30)<=2,"hybrid shadow upsample missed thin silhouette present only in guide");
+ // Far background (x=145): untouched Original preserved in soft and L0.
+ require(std::abs(at(W+145,y,1)-210)<=2&&std::abs(at(W+145,y,0)-220)<=2,
+         "hybrid shadow upsample altered far background");
+ // Midtone fg (G=B=112, x=180..219) in front of bright bg (230): suppresses downward G halo (40 -> 230)
+ // while preserving upward B bleed (250) because midtone 112 < 230 cannot cause upward bleed.
+ require(std::abs(at(W+221,y,1)-230)<=2,"hybrid shadow upsample failed to suppress midtone-fg downward halo");
+ require(std::abs(at(W+221,y,2)-250)<=2,"hybrid shadow upsample let midtone fg suppress upward bleed");
+ // Dark fg (G=B=15, x=240..279) in front of bright bg (230): suppresses downward G halo, preserves upward B bleed.
+ require(std::abs(at(W+281,y,1)-230)<=2,"hybrid shadow upsample failed to suppress dark-fg outer halo");
+ require(std::abs(at(W+281,y,2)-250)<=2,"hybrid shadow upsample suppressed opposite-sign light bleed behind dark fg");
+ // Sloped foreground (x=360..419): contour seed at x=360 must NOT classify x=363 on the same sloped face as bg.
+ require(std::abs(at(W+363,y,1)-150)<=2,"hybrid shadow upsample self-classified sloped foreground as background");
+ // Background 2 texels outside sloped foreground (x=358): outer halo IS still suppressed.
+ require(std::abs(at(W+358,y,1)-30)<=2,"hybrid shadow upsample failed to suppress halo behind sloped foreground");
+
+ // Twin-sized fallback (depth == nullptr): must still composite origL0 into right-half R.
+ clear_image(dst.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,nullptr,origSoft,origL0,0);
+ out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ require(std::abs(at(W+60,y,0)-160)<=2&&std::abs(at(W+80,y,0)-30)<=2&&std::abs(at(W+86,y,0)-220)<=2,
+         "hybrid twin-sized fallback dropped level-0 composite");
+
+ // Depth-aware mode (hybridMode=0): ignores origSoft/origL0 and keeps pure depth-aware twin on fg.
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,0.0f,depth,origSoft,origL0,0);
+ out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ require(std::abs(at(W+60,y,1)-240)<=2&&std::abs(at(W+60,y,0)-240)<=2,
+         "depth-aware mode did not ignore Hybrid original shadow snapshots");
+
+ // Hybrid draw_shadow_merge (L0 960x540 + soft 480x270 sharing one 480x270 pyramid via frontKey=77):
+ // preserves R/A, keeps fg inner bleed, suppresses outer halos, and cached stand-in matches uncached.
+ Image merged(W,H,0x1a),mergedL0(GW,GH,0x1a);
+ std::vector<uint8_t> origL0HiPx(GW*GH*4);
+ for(uint32_t gy=0;gy<GH;++gy) for(uint32_t gx=0;gx<GW;++gx)
+  memcpy(origL0HiPx.data()+(size_t(gy)*GW+gx)*4,origL0Px.data()+(size_t(gy/2)*W+(gx/2))*4,4);
+ auto [l0HiAddr,origL0Hi]=makeRgba(GW,GH,origL0HiPx);
+ const float aoSentinel[4]={0.5f,0.0f,0.0f,0.25f};
+ clear_image(merged.s,aoSentinel);
+ clear_image(mergedL0.s,aoSentinel);
+ draw_shadow_merge(guide,&mergedL0.s,0,origL0Hi,guide,true,77);
+ draw_shadow_merge(twin,&merged.s,0,origSoft,guide,false,77);
+ auto mOut=read_image(merged.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ auto mAt=[&](uint32_t x,uint32_t y,int c)->int { return int(mOut[(size_t(y)*W+x)*4+c]); };
+ require(std::abs(mAt(60,y,0)-128)<=1&&std::abs(mAt(60,y,3)-64)<=1,"hybrid shadow merge clobbered R or A");
+ require(std::abs(mAt(60,y,1)-140)<=2,"hybrid shadow merge did not preserve foreground inner shadow");
+ require(std::abs(mAt(81,y,1)-30)<=2,"hybrid shadow merge failed to suppress bright-fg outer halo");
+ require(mAt(81,y,1)<mAt(84,y,1)&&mAt(84,y,1)<mAt(87,y,1)&&std::abs(mAt(87,y,1)-210)<=2,
+         "hybrid shadow merge did not smoothly ramp soft halo suppression over d=2..7");
+ auto mL0Out=read_image(mergedL0.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ auto mL0At=[&](uint32_t x,uint32_t y,int c)->int { return int(mL0Out[(size_t(y)*GW+x)*4+c]); };
+ require(std::abs(mL0At(60*2,y*2,1)-160)<=2&&std::abs(mL0At(80*2,y*2,1)-30)<=2&&std::abs(mL0At(86*2,y*2,1)-220)<=2,
+         "hybrid L0 shadow merge did not composite sharp level-0 shadow");
+ Image dstCached(W*2,H,0x1a);
+ clear_image(dstCached.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dstCached.s,0,W,1.0f,depth,origSoft,origL0,77);
+ auto cachedOut=read_image(dstCached.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ clear_image(dst.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,depth,origSoft,origL0,0);
+ auto uncachedOut=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ require(cachedOut==uncachedOut,"cached front-pyramid upsample differed from uncached run");
+ eraseAddr(l0HiAddr);
+
+ // Joint candidate + directional 2D slope counterexamples (each fails under the old decoupled/isotropic math):
+ // 1. Decoupled contours: receiver (x=84, key=140, G=153, orig=184) beside nearer dark-mid contour (x=80, key=38, G=89)
+ //    and farther bright contour (x=88, key=204, G=242, next to key=250 sky at x=89 so it actually seeds!) must
+ //    preserve orig=184.
+ // 2. Low-brightness foreground (x=140..159, key=38, G=B=46) against dark bg (G=B=10, orig=31) must suppress at x=163.
+ // 3. Vertical silhouette (x=219, key=100, G=240) next to unclamped vertically-sloping bg (x=220..260,
+ //    key=108+2*(y-115) so y=135 has key=148 and nonzero vertical slope 2/255, fg key=140 -> gap 8/255 = 0.031,
+ //    G=30, orig=210) must still suppress horizontally at (223, 135) despite orthogonal vertical slope.
+ // 4. Diagonal sloped face (x=300..360, y=100..160, key=80+2*(x-300)+2*(y-100), G=220 at (305,105) with darker
+ //    contour corner G=40 at (300,100) so contrast WOULD trigger downward suppression if depth failed, orig=150)
+ //    surrounded by far sky (key=250) must NOT self-classify at (305, 105).
+ // 5. Same-cell multi-texel split (at 2x guide 960x540): cell x=400 contains both a dark strip (key=38, G=89) and a
+ //    farther bright strip (key=204, G=242) next to key=250 sky; receiver at x=403 (key=140, G=153, orig=184) must
+ //    preserve orig=184 without borrowing bright contrast from the farther strip in the same cell.
+ {
+  std::vector<uint8_t> cTwinPx(W*H*4),cSoftPx(W*H*4),cGuidePx(GW*GH*4);
+  for(uint32_t cy=0;cy<H;++cy) for(uint32_t cx=0;cx<W;++cx) {
+   const size_t i=(size_t(cy)*W+cx)*4;
+   uint8_t g=153,b=153,k=140,og=184,ob=184;
+   if(cx>=60&&cx<=80)       { g=89;  b=89;  k=38;  og=89;  ob=89; }   // nearer darker contour
+   else if(cx==88)          { g=242; b=242; k=204; og=242; ob=242; }  // farther brighter contour (seeds against x=89 sky)
+   else if(cx>=89&&cx<=110) { g=242; b=242; k=250; og=242; ob=242; }  // far sky behind x=88
+   else if(cx>=140&&cx<160) { g=46;  b=46;  k=38;  og=46;  ob=46; }   // 0.18 low-brightness fg
+   else if(cx>=160&&cx<195) { g=10;  b=10;  k=200; og=31;  ob=31; }   // 0.04 dark bg with 0.12 halo
+   else if(cx>=200&&cx<220) { g=240; b=240; k=140; og=240; ob=240; }  // vertical silhouette (0.031 in front of y=135 bg)
+   else if(cx>=220&&cx<260) {
+    const int kv=std::clamp(108+2*(int(cy)-115),108,250);             // unclamped vertical ramp around y=135 (kv=148)
+    g=30; b=30; k=uint8_t(kv); og=210; ob=210;
+   } else if(cx>=300&&cx<360&&cy>=100&&cy<160) {
+    const int kv=std::clamp(80+2*(int(cx)-300)+2*(int(cy)-100),80,245);
+    const bool corner=(cx<=301&&cy<=101);
+    g=corner?40:220; b=g; k=uint8_t(kv); og=150; ob=150;              // darker contour corner provides downward contrast
+   } else if(cx>=280&&cx<380) {
+    g=30; b=30; k=250; og=200; ob=200;                                // far sky around diagonal face
+   } else if(cx>=380&&cx<400) {
+    g=242; b=242; k=250; og=242; ob=242;                              // far sky behind cell x=400
+   }
+   cTwinPx[i+0]=0;cTwinPx[i+1]=g;cTwinPx[i+2]=b;cTwinPx[i+3]=k;
+   cSoftPx[i+0]=0;cSoftPx[i+1]=og;cSoftPx[i+2]=ob;cSoftPx[i+3]=255;
+  }
+  for(uint32_t gy=0;gy<GH;++gy) for(uint32_t gx=0;gx<GW;++gx) {
+   const size_t srcI=(size_t(gy/2)*W+(gx/2))*4, dstI=(size_t(gy)*GW+gx)*4;
+   memcpy(cGuidePx.data()+dstI,cTwinPx.data()+srcI,4);
+   // Cell x=400 (gx=800, 801): dark strip at gx=800 (key=38, G=89) + farther bright strip at gx=801 (key=204, G=242)
+   if(gx==800)      { cGuidePx[dstI+0]=0;cGuidePx[dstI+1]=89; cGuidePx[dstI+2]=89; cGuidePx[dstI+3]=38; }
+   else if(gx==801) { cGuidePx[dstI+0]=0;cGuidePx[dstI+1]=242;cGuidePx[dstI+2]=242;cGuidePx[dstI+3]=204; }
+  }
+  auto [cTwinAddr,cTwin]=makeRgba(W,H,cTwinPx);
+  auto [cGuideAddr,cGuide]=makeRgba(GW,GH,cGuidePx);
+  auto [cSoftAddr,cSoft]=makeRgba(W,H,cSoftPx);
+  Image cDst(W*2,H,0x1a);
+  clear_image(cDst.s,sentinel);
+  draw_shadow_upsample(cTwin,cGuide,&cDst.s,0,W,1.0f,nullptr,cSoft,nullptr,0);
+  auto cOut=read_image(cDst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  auto cAt=[&](uint32_t x,uint32_t cy,int c)->int { return int(cOut[(size_t(cy)*W*2+x)*4+c]); };
+  require(std::abs(cAt(W+84,135,1)-184)<=2,"decoupled nearer/farther contours falsely suppressed receiver");
+  require(std::abs(cAt(W+161,135,1)-10)<=2,"low-brightness foreground (0.18) missed upward halo over 0.04 bg");
+  require(std::abs(cAt(W+221,135,1)-30)<=2,"orthogonal vertical slope hid horizontal silhouette suppression");
+  require(std::abs(cAt(W+305,105,1)-150)<=2,"diagonal sloped face self-classified as background");
+  require(std::abs(cAt(W+403,135,1)-184)<=2,"same-cell dark/bright strips cross-borrowed depth and contrast");
+  eraseAddr(cTwinAddr);eraseAddr(cGuideAddr);eraseAddr(cSoftAddr);
+ }
+ // Round 4 counterexamples:
+ // 1. Disjoint G bucketing: nearer silhouette (x=60, key=30, G=0, B=255) must NOT occupy the bright bucket and hide
+ //    a slightly farther bright silhouette (x=62, key=45, G=255, B=255) from a receiver at x=65 (key=200, G=51, orig=89).
+ // 2. Exact per-axis sub-cell bound: when guide == pyramid height (1 texel/row), a vertical silhouette (x=140, key=124)
+ //    beside a receiver (x=143, key=127 at y=135) with vertical slope 5/255 per row has zero vertical sub-cell uncertainty
+ //    and must still suppress the horizontal outer halo (orig=210 -> 30).
+ {
+  std::vector<uint8_t> r4TwinPx(W*H*4),r4SoftPx(W*H*4);
+  for(uint32_t cy=0;cy<H;++cy) for(uint32_t cx=0;cx<W;++cx) {
+   const size_t i=(size_t(cy)*W+cx)*4;
+   uint8_t g=51,b=51,k=200,og=89,ob=89;
+   if(cx==60)               { g=0;   b=255; k=30;  og=0;   ob=255; }  // nearer dark-G, bright-B silhouette
+   else if(cx==62)          { g=255; b=255; k=45;  og=255; ob=255; }  // slightly farther bright-G, bright-B silhouette
+   else if(cx>=120&&cx<=140){ g=240; b=240; k=124; og=240; ob=240; }  // vertical silhouette (key=0.486)
+   else if(cx>=141&&cx<=180){
+    const int kv=std::clamp(127+5*(int(cy)-135),10,250);              // 5/255 (~0.020) per-row vertical slope
+    g=30; b=30; k=uint8_t(kv); og=210; ob=210;
+   } else if(cx==260&&cy==140) {
+    g=240; b=240; k=40; og=240; ob=240;                              // (0,4) contour inside circular r=5 disk from (260,136)
+   } else if(cx==257&&cy==141) {
+    g=240; b=240; k=20; og=240; ob=240;                              // nearer (-3,5) corner (d2=34 > 25) must NOT steal r=5
+   } else if(cx>=248&&cx<=272&&cy>=128&&cy<=148) {
+    g=30; b=30; k=200; og=210; ob=210;
+   }
+   r4TwinPx[i+0]=0;r4TwinPx[i+1]=g;r4TwinPx[i+2]=b;r4TwinPx[i+3]=k;
+   r4SoftPx[i+0]=0;r4SoftPx[i+1]=og;r4SoftPx[i+2]=ob;r4SoftPx[i+3]=255;
+  }
+  auto [r4TwinAddr,r4Twin]=makeRgba(W,H,r4TwinPx);
+  auto [r4SoftAddr,r4Soft]=makeRgba(W,H,r4SoftPx);
+  Image r4Dst(W*2,H,0x1a);
+  clear_image(r4Dst.s,sentinel);
+  draw_shadow_upsample(r4Twin,r4Twin,&r4Dst.s,0,W,1.0f,nullptr,r4Soft,nullptr,0);
+  auto r4Out=read_image(r4Dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  auto r4At=[&](uint32_t x,uint32_t cy,int c)->int { return int(r4Out[(size_t(cy)*W*2+x)*4+c]); };
+  require(std::abs(r4At(W+64,135,1)-51)<=2,"G=0,B=1 silhouette hid G=1,B=1 silhouette in bright bucket");
+  require(std::abs(r4At(W+142,135,1)-30)<=2,"single-texel-row sub-cell bound suppressed orthogonal horizontal halo");
+  require(r4At(W+260,136,1)<=105,"square-corner silhouette (-3,5) stole circular r=5 band from (0,4) silhouette");
+  eraseAddr(r4TwinAddr);eraseAddr(r4SoftAddr);
+ }
+ // Round 5 fractional-scale sub-cell probe: 1.5x guide (720x405 -> 1.5 rows per 480x270 pyramid cell).
+ // Cell 99 scans guide rows 148..149; a sloped face starting at row 148 (slope 5/255 per guide row, contour seed
+ // at row 148 with G=40 vs face G=220, orig=150) must NOT self-classify at row 153 (cell 102).
+ {
+  constexpr uint32_t FW=720,FH=405;
+  std::vector<uint8_t> fGuidePx(FW*FH*4),fSoftPx(W*H*4);
+  for(uint32_t fy=0;fy<FH;++fy) for(uint32_t fx=0;fx<FW;++fx) {
+   const size_t i=(size_t(fy)*FW+fx)*4;
+   uint8_t g=30,k=250;
+   if(fy>=148&&fy<=175) {
+    const int kv=std::clamp(40+5*(int(fy)-148),40,240);
+    g=(fy==148)?40:220; k=uint8_t(kv);
+   }
+   fGuidePx[i+0]=0;fGuidePx[i+1]=g;fGuidePx[i+2]=g;fGuidePx[i+3]=k;
+  }
+  for(uint32_t sy=0;sy<H;++sy) for(uint32_t sx=0;sx<W;++sx) {
+   const size_t i=(size_t(sy)*W+sx)*4;
+   fSoftPx[i+0]=0;fSoftPx[i+1]=150;fSoftPx[i+2]=150;fSoftPx[i+3]=255;
+  }
+  auto [fGuideAddr,fGuide]=makeRgba(FW,FH,fGuidePx);
+  auto [fSoftAddr,fSoft]=makeRgba(W,H,fSoftPx);
+  Surface fDst{};fDst.width=FW;fDst.height=FH;fDst.slices=1;fDst.mips=1;fDst.format=0x1a;fDst.dim=1;
+  fDst.fmt=format_info(0x1a,false);fDst.gpuWritten=true;create_surface_image(&fDst,false,{FW*2,FH,1});
+  clear_image(fDst,sentinel);
+  draw_shadow_upsample(fGuide,fGuide,&fDst,0,FW,1.0f,nullptr,fSoft,nullptr,0);
+  auto fOut=read_image(fDst,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  destroy_surface_image(&fDst);
+  const int got=int(fOut[(size_t(153)*FW*2+(FW+FW/2))*4+1]);
+  require(std::abs(got-150)<=2,"fractional-scale sloped face self-classified as background");
+  eraseAddr(fGuideAddr);eraseAddr(fSoftAddr);
+ }
+ // Thin-beam sandwich probe: 3x guide (1440x810 -> 3 guide rows per 480x270 cell). A 4-row shadowed beam
+ // (rows 402..405, k=154, G=0) sandwiched between far sky/sea (rows <402, k=183) and a near bright rail
+ // (rows >=406, k=151, G=255) must NOT hallucinate a cross-edge slope from a multi-texel step and leak orig=200.
+ {
+  constexpr uint32_t SW=1440,SH=810;
+  std::vector<uint8_t> sGuidePx(SW*SH*4),sSoftPx(W*H*4);
+  for(uint32_t sy=0;sy<SH;++sy) for(uint32_t sx=0;sx<SW;++sx) {
+   const size_t i=(size_t(sy)*SW+sx)*4;
+   uint8_t g=255,k=183;
+   if(sy>=402&&sy<=405){g=0;k=154;}
+   else if(sy>=406){g=255;k=151;}
+   sGuidePx[i+0]=0;sGuidePx[i+1]=g;sGuidePx[i+2]=g;sGuidePx[i+3]=k;
+  }
+  for(uint32_t sy=0;sy<H;++sy) for(uint32_t sx=0;sx<W;++sx) {
+   const size_t i=(size_t(sy)*W+sx)*4;
+   sSoftPx[i+0]=0;sSoftPx[i+1]=200;sSoftPx[i+2]=200;sSoftPx[i+3]=255;
+  }
+  auto [sGuideAddr,sGuide]=makeRgba(SW,SH,sGuidePx);
+  auto [sSoftAddr,sSoft]=makeRgba(W,H,sSoftPx);
+  Surface sDst{};sDst.width=SW;sDst.height=SH;sDst.slices=1;sDst.mips=1;sDst.format=0x1a;sDst.dim=1;
+  sDst.fmt=format_info(0x1a,false);sDst.gpuWritten=true;create_surface_image(&sDst,false,{SW*2,SH,1});
+  clear_image(sDst,sentinel);
+  draw_shadow_upsample(sGuide,sGuide,&sDst,0,SW,1.0f,nullptr,sSoft,nullptr,0);
+  auto sOut=read_image(sDst,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  destroy_surface_image(&sDst);
+  const int got=int(sOut[(size_t(404)*SW*2+(SW+SW/2))*4+1]);
+  require(got<=2,"thin shadowed beam sandwiched between foreground rail and far background leaked outer halo");
+  // Also verify L0 band-0 r=1 reach: at 3x guide (3 guide rows per 480x270 cell), a receiver 2 cells away
+  // (row 401 -> cell 133 vs rail cell 135) preserves L0 inner bleed (origL0=180), while 1 cell away (row 404) suppresses.
+  Surface sDstL0{};sDstL0.width=SW;sDstL0.height=SH;sDstL0.slices=1;sDstL0.mips=1;sDstL0.format=0x1a;sDstL0.dim=1;
+  sDstL0.fmt=format_info(0x1a,false);sDstL0.gpuWritten=true;create_surface_image(&sDstL0,false,{SW*2,SH,1});
+  std::vector<uint8_t> sL0Px(W*2*H*2*4);
+  for(size_t p=0;p<W*2*H*2;++p){sL0Px[p*4+0]=0;sL0Px[p*4+1]=180;sL0Px[p*4+2]=180;sL0Px[p*4+3]=255;}
+  auto [sL0Addr,sL0]=makeRgba(W*2,H*2,sL0Px);
+  // Make rows 398..405 shadowed beam (k=154, G=0) so row 401 (cell 133) is 2 cells away from rail cell 135.
+  for(uint32_t sy=398;sy<=401;++sy) for(uint32_t sx=0;sx<SW;++sx) {
+   const size_t i=(size_t(sy)*SW+sx)*4;
+   sGuidePx[i+0]=0;sGuidePx[i+1]=0;sGuidePx[i+2]=0;sGuidePx[i+3]=154;
+  }
+  auto [sGuide2Addr,sGuide2]=makeRgba(SW,SH,sGuidePx);
+  clear_image(sDstL0,sentinel);
+  draw_shadow_upsample(sGuide2,sGuide2,&sDstL0,0,SW,1.0f,nullptr,sSoft,sL0,0);
+  auto sL0Out=read_image(sDstL0,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  destroy_surface_image(&sDstL0);
+  require(int(sL0Out[(size_t(404)*SW*2+(SW+SW/2))*4+0])<=2,"L0 band-0 r=1 failed to suppress near-edge L0 halo");
+  require(std::abs(int(sL0Out[(size_t(401)*SW*2+(SW+SW/2))*4+0])-180)<=2,"L0 band-0 r=1 over-suppressed at offset 2");
+  eraseAddr(sGuide2Addr);eraseAddr(sL0Addr);
+  eraseAddr(sGuideAddr);eraseAddr(sSoftAddr);
+ }
+ // Fresh-panel F1 + F2 probes:
+ // 1. Two-silhouette L0 T-junction (F1): nearer bright contour at offset 2 (x=102, k=20) must NOT hide a slightly
+ //    farther bright contour at offset 1 (x=101, k=40) from receiver at x=100 (k=200, G=30, origL0=180) in BOTH
+ //    draw_shadow_upsample and draw_shadow_merge(..., sharp=true).
+ // 2. Two-row flat strip (F2): quantized depth keys [145, 145, 155, 155, 165, 165] (rows 198..203) must NOT trigger
+ //    the 2-texel ramp fallback on row 201 (k=155, G=0, orig=180) and leak the bright 145 foreground's outer halo.
+ // 3. Cropped screen-edge doubled ramp: rows 0..15 with keys 100,100,105,105,... (dark contour on rows 0..1) must
+ //    treat the out-of-bounds backward 4-texel sample at row 3 as unavailable and preserve orig=180.
+ {
+  std::vector<uint8_t> fpTwinPx(W*H*4),fpSoftPx(W*H*4),fpL0Px(GW*GH*4);
+  for(uint32_t cy=0;cy<H;++cy) for(uint32_t cx=0;cx<W;++cx) {
+   const size_t i=(size_t(cy)*W+cx)*4;
+   uint8_t g=30,k=200;
+   if(cx==101){g=240;k=40;}       // offset 1 bright contour (in L0 support)
+   else if(cx==102){g=240;k=20;}  // offset 2 nearer bright contour (outside r=1)
+   fpTwinPx[i+0]=0;fpTwinPx[i+1]=g;fpTwinPx[i+2]=g;fpTwinPx[i+3]=k;
+   fpSoftPx[i+0]=0;fpSoftPx[i+1]=180;fpSoftPx[i+2]=180;fpSoftPx[i+3]=255;
+  }
+  for(uint32_t gy=0;gy<GH;++gy) for(uint32_t gx=0;gx<GW;++gx) {
+   const size_t dstI=(size_t(gy)*GW+gx)*4;
+   memcpy(fpL0Px.data()+dstI,fpSoftPx.data()+(size_t(gy/2)*W+(gx/2))*4,4);
+  }
+  std::vector<uint8_t> fpGuidePx(GW*GH*4);
+  for(uint32_t gy=0;gy<GH;++gy) for(uint32_t gx=0;gx<GW;++gx) {
+   const size_t dstI=(size_t(gy)*GW+gx)*4;
+   if(gx>=500&&gx<560&&gy<24) {
+    // Cropped top-edge doubled ramp: 100,100,105,105,110,110,115,115,... with dark contour at rows 0..1.
+    const uint8_t k=uint8_t(100+5*(gy/2));
+    const uint8_t g=(gy<2)?40:220;
+    fpGuidePx[dstI+0]=0;fpGuidePx[dstI+1]=g;fpGuidePx[dstI+2]=g;fpGuidePx[dstI+3]=k;
+   } else if(gx>=400&&gx<460) {
+    // F2 flat-strip stack: rows <200 bright fg (k=145, G=240), rows 200..201 flat shadowed strip (k=155, G=0),
+    // rows >=202 flat shadowed bg (k=165, G=0) — immediate diffs are 0 and 10, 2-texel diffs are both 10.
+    uint8_t g=0,k=165;
+    if(gy<200){g=240;k=145;}
+    else if(gy<=201){g=0;k=155;}
+    fpGuidePx[dstI+0]=0;fpGuidePx[dstI+1]=g;fpGuidePx[dstI+2]=g;fpGuidePx[dstI+3]=k;
+   } else {
+    memcpy(fpGuidePx.data()+dstI,fpTwinPx.data()+(size_t(gy/2)*W+(gx/2))*4,4);
+   }
+  }
+  auto [fpTwinAddr,fpTwin]=makeRgba(W,H,fpTwinPx);
+  auto [fpGuideAddr,fpGuide]=makeRgba(GW,GH,fpGuidePx);
+  auto [fpSoftAddr,fpSoft]=makeRgba(W,H,fpSoftPx);
+  auto [fpL0Addr,fpL0]=makeRgba(GW,GH,fpL0Px);
+  Image fpDst(GW*2,GH,0x1a),fpMergeL0(GW,GH,0x1a);
+  clear_image(fpDst.s,sentinel);
+  clear_image(fpMergeL0.s,sentinel);
+  draw_shadow_upsample(fpGuide,fpGuide,&fpDst.s,0,GW,1.0f,nullptr,fpSoft,fpL0,0);
+  draw_shadow_merge(fpGuide,&fpMergeL0.s,0,fpL0,fpGuide,true,0);
+  auto fpUpOut=read_image(fpDst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  auto fpMgOut=read_image(fpMergeL0.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  // F1: receiver cell x=100 (gx=201 -> nearest to cell 101) must suppress L0 halo to 30 in BOTH readers.
+  require(std::abs(int(fpUpOut[(size_t(y*2)*GW*2+(GW+201))*4+0])-30)<=2,
+          "nearer offset-2 silhouette hid offset-1 L0 contour in draw_shadow_upsample");
+  require(std::abs(int(fpMgOut[(size_t(y*2)*GW+201)*4+1])-30)<=2,
+          "nearer offset-2 silhouette hid offset-1 L0 contour in draw_shadow_merge");
+  // F2: second row of two-row flat strip (gy=201, gx=430) must suppress soft halo from bright 145 fg to 0.
+  require(int(fpUpOut[(size_t(201)*GW*2+(GW+430))*4+1])<=2,
+          "2-texel slope fallback invented fake ramp on 2-row flat strip [145,155,155,165,165]");
+  // Cropped top-edge doubled ramp (gy=3, gx=530) must preserve orig=180 despite backward 4-texel clamp.
+  require(std::abs(int(fpUpOut[(size_t(3)*GW*2+(GW+530))*4+1])-180)<=2,
+          "4-texel continuation check rejected genuine doubled ramp near top screen edge");
+  eraseAddr(fpTwinAddr);eraseAddr(fpGuideAddr);eraseAddr(fpSoftAddr);eraseAddr(fpL0Addr);
+ }
+
+ // 32:9 ultrawide physical extent (960x270) over logical 480x270 guest grid: 2 guest texels (4 physical px, x=163)
+ // behind bright fg (x=80..159) achieves full core suppression and 5 guest texels (10 physical px, x=169) stays
+ // suppressed along the smooth falloff curve (whereas halved horizontal reach would leave x=169 near orig=210).
+ set_frame_aspect(32.0f/9.0f);set_res_scale(1.0f);latch_res_scale();
+ Image uwTwin(W,H,0x1a),uwSoft(W,H,0x1a);
+ Surface uwDst{};uwDst.width=W;uwDst.height=H;uwDst.slices=1;uwDst.mips=1;uwDst.format=0x1a;uwDst.dim=1;
+ uwDst.fmt=format_info(0x1a,false);uwDst.gpuWritten=true;
+ create_surface_image(&uwDst,false,{W*4,H,1});
+ require(uwTwin.s.extent.width==W*2&&uwSoft.s.extent.width==W*2,"32:9 ultrawide fixture did not double extent width");
+ resample(twin,&uwTwin.s,1);
+ resample(origSoft,&uwSoft.s,1);
+ clear_image(uwDst,sentinel);
+ draw_shadow_upsample(&uwTwin.s,&uwTwin.s,&uwDst,0,W*2,1.0f,nullptr,&uwSoft.s,nullptr,0);
+ auto uwOut=read_image(uwDst,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ destroy_surface_image(&uwDst);
+ auto uwAt=[&](uint32_t x,uint32_t y,int c)->int { return int(uwOut[(size_t(y)*W*4+x)*4+c]); };
+ require(std::abs(uwAt(W*2+163,y,1)-30)<=3&&uwAt(W*2+169,y,1)<150,
+         "ultrawide 32:9 halved horizontal halo suppression reach");
+ set_frame_aspect(16.0f/9.0f);set_res_scale(1.0f);latch_res_scale();
+
+ // True deferred stereo isolation: enable HalfSBS, record distinct eye 0 and eye 1 fixtures interleaved before
+ // stereo_flush(), and assert both eyes' readbacks match their own fixtures with zero cross-eye corruption.
+ {
+  const auto oldFrame=stereo::frame;
+  const int oldMode=stereo::requestedMode.load();
+  stereo::set_mode(stereo::HalfSBS);stereo_latch();
+  SurfaceDesc e1TwinDesc,e1SoftDesc;
+  std::vector<uint8_t> e1TwinPx(W*H*4),e1SoftPx(W*H*4);
+  for(uint32_t sy=0;sy<H;++sy) for(uint32_t sx=0;sx<W;++sx) {
+   const size_t i=(size_t(sy)*W+sx)*4;
+   const bool dark=(sx>=40&&sx<80);
+   e1TwinPx[i+0]=0;e1TwinPx[i+1]=dark?15:230;e1TwinPx[i+2]=e1TwinPx[i+1];e1TwinPx[i+3]=dark?20:200;
+   e1SoftPx[i+0]=0;e1SoftPx[i+1]=dark?95:45;e1SoftPx[i+2]=dark?95:250;e1SoftPx[i+3]=255;
+  }
+  stereo_select_eye(1);
+  e1TwinDesc.addr=mem::host_alloc(W*H*4,256);e1TwinDesc.width=e1TwinDesc.pitch=W;e1TwinDesc.height=H;e1TwinDesc.format=0x1a;e1TwinDesc.tileMode=1;e1TwinDesc.dim=1;
+  memcpy(mem::ptr(e1TwinDesc.addr),e1TwinPx.data(),e1TwinPx.size());
+  Surface* e1Twin=find_or_create_surface(e1TwinDesc,false);
+  e1Twin->gpuWritten=false;e1Twin->dirty=true;e1Twin->lastCheckedFrame=~uint64_t{0};upload_surface(e1Twin);
+  e1SoftDesc=e1TwinDesc;e1SoftDesc.addr=mem::host_alloc(W*H*4,256);
+  memcpy(mem::ptr(e1SoftDesc.addr),e1SoftPx.data(),e1SoftPx.size());
+  Surface* e1Soft=find_or_create_surface(e1SoftDesc,false);
+  e1Soft->gpuWritten=false;e1Soft->dirty=true;e1Soft->lastCheckedFrame=~uint64_t{0};upload_surface(e1Soft);
+  Surface e1Dst{};e1Dst.width=W;e1Dst.height=H;e1Dst.slices=1;e1Dst.mips=1;e1Dst.format=0x1a;e1Dst.dim=1;
+  e1Dst.fmt=format_info(0x1a,false);e1Dst.gpuWritten=true;create_surface_image(&e1Dst,false,{W*2,H,1});
+  stereo_select_eye(0);
+  clear_image(dst.s,sentinel);
+  draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,nullptr,origSoft,nullptr,101);
+  stereo_select_eye(1);
+  clear_image(e1Dst,sentinel);
+  draw_shadow_upsample(e1Twin,e1Twin,&e1Dst,0,W,1.0f,nullptr,e1Soft,nullptr,101);
+  stereo_select_eye(0);
+  stereo_flush();flush();
+  auto e0Out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  auto e1Out=read_image(e1Dst,VK_IMAGE_ASPECT_COLOR_BIT,4);
+  auto e0At=[&](uint32_t x,int c)->int { return int(e0Out[(size_t(y)*W*2+x)*4+c]); };
+  auto e1At=[&](uint32_t x,int c)->int { return int(e1Out[(size_t(y)*W*2+x)*4+c]); };
+  require(std::abs(e0At(W+60,1)-140)<=2&&std::abs(e0At(W+81,1)-30)<=2,"deferred stereo corrupted eye 0 Hybrid output");
+  require(std::abs(e1At(W+60,1)-95)<=2&&std::abs(e1At(W+81,1)-230)<=2&&std::abs(e1At(W+81,2)-250)<=2,
+          "deferred stereo corrupted eye 1 Hybrid output");
+  destroy_surface_image(&e1Dst);
+  release_shadow_upsample_scratch(1);
+  stereo_select_eye(1);eraseAddr(e1TwinDesc.addr);eraseAddr(e1SoftDesc.addr);
+  stereo_select_eye(0);
+  stereo::set_mode(stereo::Off);stereo_latch();
+  stereo::set_mode(oldFrame.mode);stereo_latch();
+  stereo::frame=oldFrame;stereo::requestedMode=oldMode;
+ }
+
+ set_res_scale(oldScale);latch_res_scale();
+ release_shadow_upsample_scratch(-1);
+ eraseAddr(twinAddr);eraseAddr(guideAddr);eraseAddr(softAddr);eraseAddr(l0Addr);eraseAddr(depthDesc.addr);
+ flush();
+ fprintf(stderr,"[renderer smoke] hybrid shadow upsample/merge sign-aware composite PASS\n");
+}
 // Full-size torchlight: the point-light buffer's depth copy gets twice the internal resolution once the
 // lights claim it, keeps it while only its own pass draws it (no light on screen, the pause menu), and
 // returns to the internal resolution once only other passes draw it. A clear of the light buffer
@@ -1735,6 +2218,7 @@ int renderer_smoke_test() {
    volume_target_check();
    bloom_chain_size_check();
    fractional_grid_selection_check();
+   hybrid_shadow_upsample_check();
    light_target_size_check();
    dynres_kept_views_check();
    completed_scan_retention_check();
