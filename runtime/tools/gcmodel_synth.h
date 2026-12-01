@@ -170,6 +170,29 @@ inline std::array<std::array<double, 4>, 3> j3d_world(const J3DModel& m, int j) 
     return {{{1, 0, 0, t[0]}, {0, 1, 0, t[1]}, {0, 0, 1, t[2]}}};
 }
 
+// RGBA8 (GX format 6): 4x4 blocks, AR then GB
+inline void rgba8_blocks(Buf& c, const J3DTexture& t) {
+    for (int by = 0; by < t.h; by += 4)
+        for (int bx = 0; bx < t.w; bx += 4) {
+            uint8_t ar[32], gb[32];
+            for (int k = 0; k < 16; k++) {
+                const int x = bx + k % 4, y = by + k / 4;
+                const uint8_t* p = &t.rgba[((size_t)y * t.w + x) * 4];
+                ar[2 * k] = p[3], ar[2 * k + 1] = p[0], gb[2 * k] = p[1], gb[2 * k + 1] = p[2];
+            }
+            c.bytes(ar, 32, 1), c.bytes(gb, 32, 1);
+        }
+}
+
+// a .bti of its own (the casual clothes' linktexbci4.bti next to the models): the header, then the RGBA8 data
+inline Bytes bti(const J3DTexture& t) {
+    Buf c;
+    c.reserve(0x20);
+    rgba8_blocks(c, t);
+    c.u8(0, 6), c.u16(2, (uint16_t)t.w), c.u16(4, (uint16_t)t.h), c.u32(0x1C, 0x20);
+    return c.d;
+}
+
 inline Bytes j3d(const J3DModel& m) {
     std::vector<Bytes> chunks;
     // INF1: the joint tree, then each shape under its material
@@ -378,16 +401,7 @@ inline Bytes j3d(const J3DModel& m) {
             const size_t h = ho + 0x20 * i;
             c.align(0x20);
             const size_t data = c.size();
-            for (int by = 0; by < t.h; by += 4)
-                for (int bx = 0; bx < t.w; bx += 4) {
-                    uint8_t ar[32], gb[32];
-                    for (int k = 0; k < 16; k++) {
-                        const int x = bx + k % 4, y = by + k / 4;
-                        const uint8_t* p = &t.rgba[((size_t)y * t.w + x) * 4];
-                        ar[2 * k] = p[3], ar[2 * k + 1] = p[0], gb[2 * k] = p[1], gb[2 * k + 1] = p[2];
-                    }
-                    c.bytes(ar, 32, 1), c.bytes(gb, 32, 1);
-                }
+            rgba8_blocks(c, t);
             c.u8(h, 6), c.u16(h + 2, (uint16_t)t.w), c.u16(h + 4, (uint16_t)t.h), c.u32(h + 0x1C, (uint32_t)(data - h));
         }
         c.align(4);

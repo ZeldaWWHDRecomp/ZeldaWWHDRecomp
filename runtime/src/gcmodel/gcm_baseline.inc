@@ -171,3 +171,35 @@ static const std::pair<const char*, double> kBaseTexture[] = {
     {"zel_wp_tsubu_i4_00", 15.4},
     {"zel_wp_tsubu_i4_01", 13.5},
 };
+// (#783) the original GameCube Link.arc's own distance to HD's texture, measured with this converter on the USA
+// disc, for the textures whose survey number above is the custom packs' (their faces) rather than the original's:
+// a texture counts as painted over by a pack only when it is clearly further than this (gcmodel.cpp repainted())
+static const std::pair<const char*, double> kOriginalTexture[] = {
+    {"SHMSCCI8", 177.3},
+    {"VamuY", 3.8},
+    {"eyeh.1", 1.4},
+    {"eyeh.2", 1.1},
+    {"eyeh.3", 0.8},
+    {"eyeh.4", 1.2},
+    {"eyeh.5", 0.2},
+    {"eyeh.6", 1.1},
+    {"eyeh.7", 1.2},
+    {"handsS3TC", 0.0},
+    {"hitomi", 0.5},
+    {"linktexS3TC", 2.5},
+    {"mayuh.1", 0.6},
+    {"mayuh.2", 0.4},
+    {"mayuh.3", 0.7},
+    {"mayuh.4", 0.6},
+    {"mayuh.5", 0.6},
+    {"mayuh.6", 1.1},
+    {"mouthS3TC.1", 0.7},
+    {"mouthS3TC.2", 1.0},
+    {"mouthS3TC.3", 1.5},
+    {"mouthS3TC.4", 0.5},
+    {"mouthS3TC.5", 0.6},
+    {"mouthS3TC.6", 0.3},
+    {"mouthS3TC.7", 1.6},
+    {"mouthS3TC.8", 0.5},
+    {"mouthS3TC.9", 1.0},
+};
