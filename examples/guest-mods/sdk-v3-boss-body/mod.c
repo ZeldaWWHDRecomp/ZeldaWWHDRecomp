@@ -58,6 +58,8 @@ static void creature_execute(wwhd_actor_handle handle,void* data,f32 dt){
         f32 fx=sin_angle(link_angle),fz=sin_angle(link_angle+0x4000),yaw=(f32)(s32)(link_angle)*180.f/32768.f+180.f;
         if(wwhd_actor_set_position(handle,link_x+fx*130.f,link_y,link_z+fz*130.f)&&wwhd_actor_set_rotation(handle,0,yaw,0)){l->placed=1;wwhd_log("lab: creature in front of Link");}
     }else if(!l->placed)wwhd_actor_set_position(handle,base_x,base_y-2000.f,base_z); /* out of the way until then */
+    /* while the slab carries Link, a boss camera frames him and the creature (wwhd_actor_camera_frame each step) */
+    if(l->placed&&step>=420&&step<900&&!wwhd_actor_camera_frame(handle,"Boss01",0,70.f,0,WWHD_CAMERA_LOCK)&&step==420)wwhd_log("lab: boss camera refused");
     u32 frozen=wwhd_actor_frozen(handle);
     if(frozen&&step%30==0)wwhd_log_int("lab: creature frozen frames left",(s32)frozen);
 }

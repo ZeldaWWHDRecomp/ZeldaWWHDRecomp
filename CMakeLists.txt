@@ -632,13 +632,13 @@ target_link_libraries(guest_png_test PRIVATE ZLIB::ZLIB)
 add_test(NAME guest_png COMMAND guest_png_test "${CMAKE_SOURCE_DIR}/examples/guest-mods")
 
 # Synthetic integration tests call the real guest filesystem HLE handlers.
-add_executable(mod_content_fs_test runtime/tools/mod_content_fs_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/link_appearance.cpp runtime/src/mods/link_appearance_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
+add_executable(mod_content_fs_test runtime/tools/mod_content_fs_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/link_appearance.cpp runtime/src/mods/link_appearance_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c runtime/src/mods/text_merge.cpp runtime/src/mods/item_icons.cpp runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp)
 target_include_directories(mod_content_fs_test PRIVATE runtime/src runtime/include)
 target_compile_options(mod_content_fs_test PRIVATE -UNDEBUG)
 target_link_libraries(mod_content_fs_test PRIVATE ZLIB::ZLIB Threads::Threads)
 
 # language sources: synthetic European/Japanese packs read through the guest file system (game_languages.h)
-add_executable(language_source_test runtime/tools/language_source_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/link_appearance.cpp runtime/src/mods/link_appearance_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c)
+add_executable(language_source_test runtime/tools/language_source_test.cpp runtime/src/hle/fs.cpp runtime/src/hle/os_time.cpp runtime/src/mods/save_folder.cpp runtime/src/mods/mod_stages_files.cpp runtime/src/mods/actor_model_cache.cpp runtime/tools/fs_story_stub.cpp runtime/src/mods/story_mail.cpp runtime/src/mods/story_store.cpp runtime/src/mods/long_name.cpp runtime/src/mods/link_appearance.cpp runtime/src/mods/link_appearance_store.cpp runtime/src/mods/content.cpp runtime/src/mods/mod_archive.cpp runtime/src/game_languages.cpp runtime/src/guest_addr_identity.c runtime/src/mods/text_merge.cpp runtime/src/mods/item_icons.cpp runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp)
 target_include_directories(language_source_test PRIVATE runtime/src runtime/include)
 target_compile_options(language_source_test PRIVATE -UNDEBUG)
 target_link_libraries(language_source_test PRIVATE ZLIB::ZLIB Threads::Threads)
@@ -849,6 +849,13 @@ target_include_directories(item_icons_test PRIVATE runtime/include runtime/src r
 target_compile_options(item_icons_test PRIVATE -UNDEBUG)
 target_link_libraries(item_icons_test PRIVATE ZLIB::ZLIB)
 add_test(NAME item_icons COMMAND item_icons_test)
+# text mods merged per message over the game's or a seed's 2D pack (runtime/src/mods/text_merge.cpp, #740)
+add_executable(text_merge_test runtime/tools/text_merge_test.cpp runtime/src/mods/text_merge.cpp runtime/src/mods/item_icons.cpp
+               runtime/src/mods/lyt_build.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
+target_include_directories(text_merge_test PRIVATE runtime/include runtime/src runtime/src/mods)
+target_compile_options(text_merge_test PRIVATE -UNDEBUG)
+target_link_libraries(text_merge_test PRIVATE ZLIB::ZLIB)
+add_test(NAME text_merge COMMAND text_merge_test)
 # Link pose icons on the touch buttons (runtime/src/mods/link_poses.cpp, controls plan P8): the pose table,
 # the rasteriser and the outline; with WWHD_GAME_DIR set it also renders every pose from the player's files
 add_executable(link_poses_test runtime/tools/link_poses_test.cpp runtime/src/mods/link_poses.cpp runtime/src/mods/game_layouts.cpp
@@ -2073,6 +2080,10 @@ add_executable(mod_actor_motion_test runtime/tools/mod_actor_motion_test.cpp)
 target_include_directories(mod_actor_motion_test PRIVATE runtime/src)
 target_compile_options(mod_actor_motion_test PRIVATE -UNDEBUG)
 add_test(NAME mod_actor_motion COMMAND mod_actor_motion_test)
+add_executable(mod_actor_camera_test runtime/tools/mod_actor_camera_test.cpp)
+target_include_directories(mod_actor_camera_test PRIVATE runtime/src)
+target_compile_options(mod_actor_camera_test PRIVATE -UNDEBUG)
+add_test(NAME mod_actor_camera COMMAND mod_actor_camera_test)
 add_executable(mod_actor_behavior_core_test runtime/tools/mod_actor_behavior_core_test.cpp)
 target_include_directories(mod_actor_behavior_core_test PRIVATE runtime/src)
 target_compile_options(mod_actor_behavior_core_test PRIVATE -UNDEBUG)

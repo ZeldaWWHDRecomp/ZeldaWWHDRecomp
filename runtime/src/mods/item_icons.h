@@ -38,6 +38,9 @@ std::map<std::string, Bytes> read_sarc(const Bytes& sarc);
 Bytes yaz0_decode(const Bytes& data);
 // Yaz0 with a greedy LZ search (item_icons.py yaz0_compress: the same bytes).
 Bytes yaz0_compress(const Bytes& data);
+// A SARC with every member aligned to 0x2000, as the game lays out its 2D language pack and the message
+// archives in it (*_msbt.szs).
+Bytes pack_archive(const std::map<std::string, Bytes>& members);
 // The 2D language pack with BtnItemIcon_00.szs extended (Yaz0); the other members as they were.
 Bytes extend_pack(const Bytes& pack, const std::vector<Bytes>& icons);
 

@@ -115,6 +115,10 @@ void svc_actor_attack_begin(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&m
 void svc_actor_attack_cancel(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::attack_cancel(c,*id);}
 void svc_actor_set_position(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::set_position(c,*id,{float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)});}
 void svc_actor_set_rotation(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::set_rotation(c,*id,{float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)});}
+void svc_actor_camera_frame(Cpu* c){
+    auto& mod=owner(c);const uint32_t name=c->r[4],flags=c->r[5];const auto id=actor_mutable(c);std::string type;
+    c->r[3]=id&&!(flags&~1u)&&(!name||mod_string(mod,name,24,type))&&mod_actor::camera_frame(c,*id,type,{float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)},flags&1);
+}
 void svc_actor_set_collision(Cpu* c){const uint32_t flags=c->r[4];const auto id=actor_mutable(c);c->r[3]=id&&!(flags&~3u)&&mod_actor::set_collision(c,*id,float(c->f[1].ps0),float(c->f[2].ps0),flags&1,flags&2);}
 void svc_actor_set_animation(Cpu* c){
     auto& mod=owner(c);const auto id=actor_mutable(c);std::string clip;const float blend=float(c->f[1].ps0);const uint32_t loop=c->r[5];

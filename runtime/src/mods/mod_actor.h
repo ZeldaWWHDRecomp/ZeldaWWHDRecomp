@@ -78,6 +78,10 @@ bool set_rotation(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_collision(Cpu*,const Identity&,float radius,float height,bool enabled,bool pushable);
 bool has_animation(Cpu*,const Identity&,const std::string& clip);
 bool set_animation(Cpu*,const Identity&,const std::string& clip,float blend_frames=6,bool loop=true);
+// The boss camera (mod_actor_camera.h): this step the camera takes the game's camera type `type` ("" keeps the
+// room's) with the actor as its target, and/or the forced lock-on (lock), looking at `local` (a point in the actor's
+// space); asked again every step, or it ends. No type and no lock ends it now. False: unknown type, bad point.
+bool camera_frame(Cpu*,const Identity&,const std::string& type,story_notebook::WorldPoint local,bool lock);
 uint32_t hit_event_address(Cpu*,const Identity&);
 uint32_t userdata_address(Cpu*,const Identity&);
 uint32_t behavior_handle(Cpu*,const Identity&);

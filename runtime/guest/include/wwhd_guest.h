@@ -254,6 +254,14 @@ u32 wwhd_actor_set_position(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_rotation(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_collision(wwhd_actor_handle,f32 radius,f32 height,u32 flags);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
+/* Boss camera: this step the camera takes the game's camera type `camera_type` (its boss types "Boss01", "Boss02",
+ * "Boss03", "WindBoss", "Amoss", ... follow from further away; NULL or "" keeps the room's) with this actor as its
+ * target, and with WWHD_CAMERA_LOCK the game's forced lock-on keeps Link and the actor in view; the camera looks at
+ * (x, y, z) in the actor's own space (game units; +z ahead, +y up; within 5000). Call it on every execute step to
+ * keep it (a step without a call ends it); NULL type without WWHD_CAMERA_LOCK ends it now. Link's own lock-on (Z)
+ * still wins while he holds it. Not during draw or a scene; 0 for an unknown type. */
+#define WWHD_CAMERA_LOCK 1u
+u32 wwhd_actor_camera_frame(wwhd_actor_handle,const char* camera_type,f32 x,f32 y,f32 z,u32 flags);
 /* Points/state buffers must lie in this mod's region or its live actor userdata.
  * Paths use game units, 2..16 points, speed>0..1500, loop=0/1. Native collision
  * and ground checks can refuse movement. A quest place uses current-room X/Z. */
