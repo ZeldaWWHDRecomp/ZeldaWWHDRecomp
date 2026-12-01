@@ -728,6 +728,14 @@ skeleton, materials and animations stay, the pack's meshes are moved onto HD's
 joints and its textures upscaled to HD's sizes and formats. Nothing is
 downloaded; the port ships only the converter.
 
+A texture goes along with the converted meshes when the pack painted it over:
+further from HD's picture than the game's own GameCube texture is. A family of
+frames goes as a whole (the eye shapes `eyeh.1` .. `eyeh.12` that a blink
+swaps), and so does a repainted pupil (`hitomi`): the pack's UVs meet the pack's
+pictures. A pack that lays the body out anew (its `linktexS3TC` in another shape)
+but leaves the game's own casual clothes texture `linktexbci4` gets the hero
+clothes' texture in the island clothes too; `conversion.txt` says so.
+
 A player model is not switched on like other mods. Its page has a switch per
 save file: each save file shows one model or HD Link, and the game changes at
 once, no restart. The choices are kept in the current mod profile. A new game in
