@@ -997,6 +997,8 @@ Its guest behavior requests attacks; the runtime owns health and reactions.
 The example was exercised at 30 fps against native Link combat, including
 guarded and unguarded attacks, Link's damage invulnerability, sword flinch and
 defeat, boomerang stun, lock-on priority, and native heart pickup.
+A combat actor is a Boomerang target like the game's enemies: sweeping the aim over several
+locks them all (up to five) for one throw.
 
 Add these fields to a placed `kind: "mod"` actor using a declared skinned model:
 
@@ -1656,6 +1658,10 @@ pier each time he walks out to the lookout after falling into the sea.
             "radius": 120, "again": true}
 ```
 
+A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
+names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
+package loads. A stage that isn't built leaves the package's world content out, with a line in the log.
+
 A scene plays on one of two routes. The **fallback route** runs the scene's
 `steps` through native compulsory-event admission, the game's camera and message
 functions, and native event teardown. It does not replace the stage's event-list
@@ -2067,7 +2073,9 @@ need integration and native proof before custom effects can be loaded.
 ## Textures on the moving pieces and gates of mod stages (preview)
 
 The moving pieces and gates a [mod stage](mod-stages.md) places are the game's own actors from the Tower of the
-Gods, the Wind Temple, the Earth Temple and the Forsaken Fortress, drawn with their gold, turquoise and wood. A
+Gods, the Wind Temple, the Earth Temple and the Forsaken Fortress, drawn with their gold, turquoise and wood; so are
+its push blocks (the `crate`, `black_block`, `golden_box` and `mossy_block` decorations, of any size:
+[Push blocks of any size](mod-stages.md#push-blocks-of-any-size)). A
 package can give them pictures of its own with the same `actor_textures` section. The port binds these
 textures itself, with no code: each instance of the target that the game creates **in a mod stage in the
 texture's scope** shows the picture, and Nintendo's own stages never do. A **content** package with `stages`
@@ -2106,6 +2114,10 @@ can declare them for its own stages, and so can a code (guest) package.
 | `Mhsg` (`drop_ladder`) | the Earth Temple's ladder | `Txm_Allhasigo1` | the ladder (every length) |
 | `Msdan` (`rising_stairs`) | the Earth Temple's rising stairs | `Txm_GDSdan03` | each step (the stairs are 15 or 31 step actors, `Obj_MsdanSub`: every one is bound) |
 | `Gbrg00` (`light_bridge`) | the Tower of the Gods' light bridge | `rainbow00` | the bridge's shimmer; the bridge's own light (`k1`, `grad00`, `marumaru05`) is masks coloured by its animation and stays |
+| `Kkiba` (`crate`) | the wooden crate (a push block decoration) | `k_taru02` | every face of the crate |
+| `osiBLK0` (`black_block`) | Dragon Roost's black push block | `Txm_mblk01` | every face (each face shows nearly the whole picture: the carving on the right half, the light band along the top and bottom rows) |
+| `Hbox2` (`golden_box`) | the Tower of the Gods' golden block | `V_Kbox` | every face |
+| `Ecube` (`mossy_block`) | the mossy stone push block | `Ecube` | the sides and the top apart: the left half is the four sides (top row at their top edge, each side mirrored about its middle), the right half the top and the bottom (its left edge the top's middle line, mirrored to both sides; its right edge the top's rim). A stone-and-brass stud is one picture: stone on the left, brass on the right |
 
 Only the colour textures are offered (BC1 in the archive); the masks and toon ramps a material also samples keep the
 game's. The picture is mapped with the game model's own texture coordinates, so it replaces the game texture as a

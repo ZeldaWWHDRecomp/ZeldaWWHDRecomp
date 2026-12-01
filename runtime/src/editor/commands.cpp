@@ -133,7 +133,7 @@ const std::vector<CommandInfo> kCommands = {
       {"hold", "any", ""}, {"weight", "string", "a floor switch: light or heavy"}, {"stays_down", "boolean", ""}, {"lit", "boolean", ""}, {"mode", "string", "an and_switch: once or while"},
       {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
       {"scale", "number", "a decoration's size (its variant's range)"}, {"radius_m", "number", "a snow or dust area's radius (m)"},
-      {"height_m", "number", "that area's height (m)"}, {"count", "integer", "fireflies: 1 to 16"}, {"brightness", "number", "a light's: 0.5 to 3"},
+      {"height_m", "number", "that area's height (m); a push block's height (m)"}, {"width_m", "number", "a push block's width (m)"}, {"count", "integer", "fireflies: 1 to 16"}, {"brightness", "number", "a light's: 0.5 to 3"},
       {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut, armos, peahat or wizzrobe"}, {"variant", "string", "an enemy's (rime, star_gyre and astromancer: for a guest mod); a shutter's: tower, wind or earth"},
       {"wake_radius", "number", "an armos's, metres"}, {"wakes_on_switch", "any", "an armos sleeps until this switch"}, {"notice_m", "number", "a peahat's, metres across"},
       {"notice_height_m", "number", "a peahat's, metres up or down"}, {"leash_m", "number", "a star_gyre's (its guest mod)"}, {"path_points", "array", "a wizzrobe's or moving_platform's path: points {x, y, z} (the manifest's \"path\")"}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
