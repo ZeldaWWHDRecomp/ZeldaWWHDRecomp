@@ -541,6 +541,61 @@ static int deck_gyro(){
 // window (GAMESCOPE_FOCUSED_APP / GAMESCOPE_FOCUSED_APP_GFX, platform/steam_overlay.h). The controllers
 // pause then like in the background (with Controller input in the background off), held inputs are let go,
 // and the press still held when the menu closes stays Steam's until released.
+// Issue #757 follow-up: in Steam's Gaming Mode the Home / Guide button is Steam's (Steam on a Steam Deck) and
+// Steam lets it through to the game, where it opened Settings over Steam's menu. Controls > "Home / Guide
+// button" (Automatic) sets it aside there; Gaming Mode is the environment gaming_mode.h reads (simulated).
+static int home_button_test(){
+ for(const char* v:{"XDG_CURRENT_DESKTOP","WAYLAND_DISPLAY","GAMESCOPE_WAYLAND_DISPLAY","WINE_HOST_XDG_CURRENT_DESKTOP"})set_env(v,nullptr);
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-757-home";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ keepLog=true;logLines.clear();
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+ d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="Steam Virtual Gamepad";
+ d.vendor_id=0x28DE;d.product_id=0x11FF;
+ const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);
+ auto pump=[&]{SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();return input::read();};
+ pump();auto* pad=SDL_OpenJoystick(id);assert(pad);pump();
+ auto button=[&](SDL_GamepadButton b,bool down){assert(SDL_SetJoystickVirtualButton(pad,b,down));return pump();};
+ auto home=[&]{float v[input_map::kPadCount];input::host_controller_values(v);return v[input_map::kPadHome];};
+ // a Home press (down, then up): whether it changed the menu
+ auto press=[&]{const bool before=overlayOpen;button(SDL_GAMEPAD_BUTTON_GUIDE,true);const bool held=home()>0.5f;
+  button(SDL_GAMEPAD_BUTTON_GUIDE,false);return std::make_pair(overlayOpen!=before,held);};
+ using H=input_map::Mapping::HomeButton;
+ auto choose=[](H h){auto m=input_map::Mapping::defaults();m.home_button=h;input_map::set_current(m,false);};
+ // a desktop (Automatic): Home opens and closes Settings, as before
+ overlayOpen=false;
+ auto r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ assert(logCount("Home / Guide button")==0);  // nothing to say on a desktop
+ // Steam's Gaming Mode (Automatic): the button is set aside, the menu stays closed, the game doesn't see it
+ set_env("XDG_CURRENT_DESKTOP","gamescope");
+ r=press();assert(!r.first&&!r.second&&!overlayOpen);
+ assert(logCount("Home / Guide button ignored")==1&&logCount("Steam's Gaming Mode")==1);
+ r=press();assert(!r.first&&logCount("Home / Guide button ignored")==1);  // logged once
+ // Settings is still there: held Select (View) opens it, a press closes it
+ button(SDL_GAMEPAD_BUTTON_BACK,true);shortcutClock+=0.6;pump();assert(overlayOpen);
+ button(SDL_GAMEPAD_BUTTON_BACK,false);button(SDL_GAMEPAD_BUTTON_BACK,true);assert(!overlayOpen);
+ button(SDL_GAMEPAD_BUTTON_BACK,false);shortcutClock+=0.2;pump();
+ // Proton in Gaming Mode: Wine's prefixed desktop name or gamescope's Wayland display alone count too
+ set_env("XDG_CURRENT_DESKTOP",nullptr);set_env("GAMESCOPE_WAYLAND_DISPLAY","gamescope-0");
+ r=press();assert(!r.first&&!r.second);
+ // On: read in Gaming Mode too
+ choose(H::kOn);
+ r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ assert(logCount("Home / Guide button read (On)")==1);
+ // Off: never read, on a desktop either
+ set_env("GAMESCOPE_WAYLAND_DISPLAY",nullptr);choose(H::kOff);
+ r=press();assert(!r.first&&!r.second&&!overlayOpen);
+ // Automatic on the desktop again: read
+ choose(H::kAuto);
+ r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ SDL_CloseJoystick(pad);assert(SDL_DetachVirtualJoystick(id));pump();
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ std::error_code ec;std::filesystem::remove_all(userDir,ec);
+ puts("Home / Guide button: read on a desktop, set aside in Steam's Gaming Mode (Automatic), On / Off, held Select still opens Settings: passed");
+ return 0;
+}
 static int steam_overlay_test(){
  using steam_overlay::Focus;using steam_overlay::steam_has_input;
  // the decision (steam_overlay.h)
@@ -646,6 +701,7 @@ int main(int argc,char** argv){
  if(argc>1&&std::string(argv[1])=="--focus")return focus_rule();
  if(argc>1&&std::string(argv[1])=="--deck-gyro")return deck_gyro();
  if(argc>1&&std::string(argv[1])=="--steam-overlay")return steam_overlay_test();
+ if(argc>1&&std::string(argv[1])=="--home-button")return home_button_test();
  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
  assert(SDL_Init(SDL_INIT_EVENTS|SDL_INIT_VIDEO));
  SDL_Event device{};device.type=SDL_EVENT_AUDIO_DEVICE_REMOVED;device.adevice.recording=false;

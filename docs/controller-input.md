@@ -296,6 +296,22 @@ resumed` (and `[input] Steam overlay: gamescope focus app ..., shown app ...` wh
 changes). `WWHD_STEAM_OVERLAY=0` turns the watching off; `WWHD_GAMESCOPE_DISPLAY=:N` names gamescope's
 first X display if it is not `:0`. Outside gamescope nothing changes.
 
+The **Steam button** is Steam's in Gaming Mode, but Steam also passes it to the game as the controller's Home /
+Guide button, which would open Settings over Steam's menu. The port therefore ignores the Home / Guide button in
+Gaming Mode (issue #757; Gaming Mode is detected as above: `XDG_CURRENT_DESKTOP` or `WAYLAND_DISPLAY` naming
+gamescope, or `GAMESCOPE_WAYLAND_DISPLAY` set, also under Proton). Settings opens there with:
+
+- the **View** button (Select) held for half a second (a press closes it again);
+- Esc or F1 on a keyboard;
+- any other button or combination bound to **Settings** in **Settings → Shortcuts**;
+- Start + D-pad right with the GameCube preset (its HOME binding).
+
+**Controls → Controller → Home / Guide button** changes this: **Automatic** (the default) ignores the button in
+Gaming Mode and reads it everywhere else (the Steam Deck's desktop mode included), **On** always reads it and
+**Off** never does. While ignored, the button neither opens Settings nor reaches the game's HOME. It is saved
+with your controls (`"home_button": "on"` / `"off"`); the log says `[input] Home / Guide button ignored: ...`
+when the button is set aside.
+
 ## Mouse and keyboard
 
 On Windows, Linux and macOS, click a key or alternate-key field in **Controls**,
@@ -479,7 +495,9 @@ to choose manually. Unavailable options and controller-disconnect prompts remain
 ## App shortcuts and extra buttons
 
 Open **Settings → Shortcuts** to change app actions. **Settings** shows Home as its default
-controller button. You can replace it with another button or a hold-and-press combination.
+controller button (ignored in Steam's Gaming Mode, see
+[Steam's menus in Gaming Mode](#steams-menus-in-gaming-mode-steam-deck)). You can replace it with another
+button or a hold-and-press combination.
 The key, alternate key and controller binding are saved together. Esc (or F1) opens Settings.
 With a captured mouse, the first Esc frees the mouse and a second one opens Settings. Inside
 Settings, Esc closes it when you are not recording an input. If you already changed the

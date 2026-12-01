@@ -3429,6 +3429,15 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
     }
     help("Controllers always work while the TV or the GamePad window is in front. Turn this on to keep them\n"
          "working while another app is in front (streaming, remote play). Keyboard and mouse still need a game window in front.");
+    // issue #757: Automatic leaves the button to Steam in Steam's Gaming Mode (input_map.h, input_sdl.cpp)
+    int home = (int)m.home_button;
+    if (combo("Home / Guide button", &home, "Automatic\0On\0Off\0")) {
+        m.home_button = (input_map::Mapping::HomeButton)home;
+        edit_set(m);
+    }
+    help("Whether the controller's Home / Guide button opens Settings (and reaches the game). Automatic: off in\n"
+         "Steam's Gaming Mode (Steam Deck), where it is Steam's button; on elsewhere. Without it, hold Select\n"
+         "(View) or press Esc to open Settings, or bind Settings to another button in Shortcuts.");
 #endif
 }
 

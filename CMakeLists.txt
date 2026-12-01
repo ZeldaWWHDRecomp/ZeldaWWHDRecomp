@@ -1383,7 +1383,7 @@ if(WWHD_SDL_HOST)
   set_tests_properties(overlay_trace_positive PROPERTIES ENVIRONMENT "WWHD_NO_AUDIO=1;WWHD_OVERLAY_TRACE=1;WWHD_OVERLAY_MOUSE_HANDOFF=0")
   add_executable(input_sdl_test runtime/tools/input_sdl_test.cpp runtime/src/input_map.cpp runtime/src/rumble.cpp runtime/src/fixed_seed.cpp runtime/src/platform/input_sdl.cpp runtime/src/platform/window_focus.cpp runtime/src/platform/steam_overlay.cpp runtime/src/platform/mouse_sdl.cpp ${MOTION_SOURCES})
   target_include_directories(input_sdl_test PRIVATE ${IMGUI_DIR} runtime/src runtime/include ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
-  target_compile_definitions(input_sdl_test PRIVATE WWHD_HAS_VULKAN=1 WWHD_SDL_HOST=1 WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION=1 WWHD_TEST_WINDOW_FOCUS=1 WWHD_TEST_STEAM_OVERLAY=1)
+  target_compile_definitions(input_sdl_test PRIVATE WWHD_HAS_VULKAN=1 WWHD_SDL_HOST=1 WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION=1 WWHD_TEST_WINDOW_FOCUS=1 WWHD_TEST_STEAM_OVERLAY=1 WWHD_TEST_GAMESCOPE=1)
   target_link_libraries(input_sdl_test PRIVATE SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS})  # (dlopen: steam_overlay.cpp)
   if(WIN32)
     target_link_libraries(input_sdl_test PRIVATE ws2_32)
@@ -3101,6 +3101,7 @@ if(WWHD_SDL_HOST)
   add_test(NAME sdl_controller_focus COMMAND input_sdl_test --focus)  # issue #406: TV or GamePad window focused
   add_test(NAME sdl_deck_gyro COMMAND input_sdl_test --deck-gyro)  # issue #566: Steam Deck gyro under Steam Input
   add_test(NAME sdl_steam_overlay COMMAND input_sdl_test --steam-overlay)  # issue #757: Steam's menus over the game (Gaming Mode)
+  add_test(NAME sdl_home_button COMMAND input_sdl_test --home-button)  # issue #757: Steam's Home / Guide button in Gaming Mode
 endif()
 # Issue #757: the Steam overlay watcher over its X connection, against a stand-in libxcb (no X server needed)
 if(WWHD_SDL_HOST AND UNIX AND NOT ANDROID)
