@@ -425,6 +425,14 @@ what is on `devel` and not released yet (also in the
   program's own functions and texts for game addresses: a game constructor handed to the game's array helper
   arrived as a number that is no game function. They are now told apart by where the program starts; macOS,
   Windows and Android were not affected.
+- **Steam Deck and Linux: the decomp version stopped at start with signal 4** (#178, thanks @krittinen). With the
+  fix above, the game got as far as starting its audio threads and then stopped with `CRASH: signal 4` (an illegal
+  instruction). Two decompiled functions (the shadow set-up and the debug parameter tree) passed a game text's game address as if it were one
+  of the program's own texts. Below 4 GB the program could not tell the two apart, looked for a text that doesn't
+  exist and stopped on purpose. Both functions now pass the text itself. Setup also links the Linux decomp version
+  as a position-independent program, which Linux loads above 4 GB as on the other systems, so the program's own
+  addresses and the game's never overlap again (should that link fail, setup links as before and notes it in
+  setup.log). macOS, Windows and Android were not affected.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and

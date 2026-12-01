@@ -277,6 +277,25 @@ def unit_flags_extra(tc, fast):
     return ["-flto=thin"] if toolchain_kind(tc) == "llvm-mingw" and not fast else []
 
 
+def link_flags_extra(tc):
+    """more link options for the decomp version. Linux (zig): a position-independent executable. zig links a non-PIE
+    image at 16 MB by default, so the program's code, data and brk heap lie below 4 GB, where the decompiled code's
+    raw guest addresses (02000000-50000000) live too and gabi.h cannot tell one from the other (ZeldaWWHDRecomp#178:
+    a guest string address taken for a host literal stopped the game with SIGILL). The kernel loads a PIE above
+    4 GB, as on macOS, Windows and Android. zig compiles position-independent code by default, so the release's
+    runtime objects and setup's own link the same way."""
+    return ["-pie"] if toolchain_kind(tc) == "zig" else []
+
+
+def elf_type(path):
+    """an ELF64 file's e_type (2 executable, 3 shared object / PIE), None when it is not ELF64"""
+    with open(path, "rb") as f:
+        head = f.read(18)
+    if len(head) < 18 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] not in (1, 2):
+        return None
+    return struct.unpack_from("<H" if head[5] == 1 else ">H", head, 16)[0]
+
+
 def merge_commands(tc, pkg, out, objs, fast, lto=False, liblto=None, python=None):
     """The commands that make one game unit's object `out` from its objects `objs`, hidden symbols local (see the
     module text). lto/liblto: macOS fast mode's whole-image link (decomp_setup.whole_lto). python: the interpreter for

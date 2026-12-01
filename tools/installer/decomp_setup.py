@@ -622,7 +622,19 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     if lto and android:  # (ld.lld: as cmake/Decomp.cmake's Android whole-image link, one backend thread per job)
         link_extra += ["-Wl,--thinlto-jobs=%d" % jobs, "-Wl,--lto-O2"]
     s.say("  Linking the decomp version%s..." % (" (whole-image optimisation, a few minutes)" if lto else ""))
-    s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra)
+    # Linux (zig): a position-independent executable, loaded above 4 GB (decomp_platform.link_flags_extra, #178); if a
+    # runtime object of the release cannot go into one, the link is repeated as before (the decomp source keeps no raw
+    # guest addresses in host-pointer arguments, so that image works too) and the log says so
+    pie = [] if android else decomp_platform.link_flags_extra(tc)
+    try:
+        s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra + pie)
+    except s.SetupError as e:
+        if not pie:
+            raise
+        s.LOG.write("decomp version: the position-independent link failed, linking without %s:\n%s\n" % (" ".join(pie), e))
+        s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra)
+    if not android and decomp_platform.elf_type(new) is not None:
+        s.LOG.write("decomp version image: %s" % ("PIE" if decomp_platform.elf_type(new) == 3 else "non-PIE executable"))
     tls = None if android else decomp_platform.elf_static_tls(new)  # (Linux; Android's library: bionic's own TLS)
     if tls is not None:
         s.LOG.write("decomp version static TLS: %d bytes" % tls)
