@@ -1263,10 +1263,13 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         // switch), 0 with a switch the stop bars of a shutter (a sealed door: a switch that never comes on); the switch
         // p & 0xFF keeps a locked door open once unlocked; (p >> 20) & 0xFF the bars on the back side (room b's) until
         // that switch is on, 0xFF none; (p >> 12) & 0xFF its event (none)
-        const uint32_t sw = d.switch_no & 0xFF, back = d.back.given() ? d.back.value & 0xFF : 0xFF;
+        // a shutter or big gate before the door: its switch bars the door on that side (mod_stages_events.h gate_bars)
+        const GateBars gb = gate_bars(s, d);
+        const uint32_t sw = d.lock == "none" ? gb.front : d.switch_no & 0xFF;
+        const uint32_t back = d.back.given() ? d.back.value & 0xFF : gb.back;
         const uint32_t type = d.lock == "small_key" ? 4 : d.lock == "boss" ? 1 : d.lock == "enemies" ? 2 : 0;
         v["name"] = d.lock == "boss" ? "door20" : "door10";
-        v["params"] = Value(double(back << 20 | 0xFFu << 12 | type << 8 | (d.lock == "none" ? 0xFFu : sw)));
+        v["params"] = Value(double(back << 20 | 0xFFu << 12 | type << 8 | sw));
         doors.array.push_back(v);
     }
     Value& joins = r["joins"];

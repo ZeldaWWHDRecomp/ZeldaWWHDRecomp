@@ -1453,6 +1453,52 @@ int main() {
             unset = unset || (pr.field.find("rooms/0/actors/3") != std::string::npos && pr.message.find("nothing") != std::string::npos);
         assert(unset);
     }
+
+    // a gate before a door (mod_stages_events.h gate_bars): the door takes the gate's switch as its bars on that side,
+    // so it offers no A while the gate is shut (else Link is walked into the gate and the door's scene never ends)
+    {
+        const char* barred = R"({"stages": [{
+          "id": "barred", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "rooms": [
+            {"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [
+               {"id": "seal", "actor": "crystal_switch", "sets": "seal", "position": {"x": 0, "y": 0, "z": 500}},
+               {"id": "front", "actor": "shutter", "switch": "seal", "position": {"x": 0, "y": 0, "z": 1820}, "angle": 0}]},
+            {"room": 1, "ground": "assets/b.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": 3000}}],
+             "actors": [
+               {"id": "lever", "actor": "crystal_switch", "sets": "lever", "position": {"x": 0, "y": 0, "z": 3000}},
+               {"id": "back", "actor": "big_gate", "switch": "lever", "position": {"x": 2000, "y": 0, "z": -380}, "angle": 270},
+               {"id": "distant", "actor": "shutter", "switch": "lever", "position": {"x": 4000, "y": 0, "z": 4000}}]},
+            {"room": 2, "ground": "assets/c.glb", "spawns": [{"point": 2, "position": {"x": 0, "y": 0, "z": 0}}]}
+          ],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 1800}, "angle": 0, "rooms": [0, 1]},
+                    {"position": {"x": 2000, "y": 0, "z": 0}, "angle": 0, "rooms": [2, 1]},
+                    {"position": {"x": -3000, "y": 0, "z": 0}, "angle": 0, "rooms": [0, 2]}]
+        }]})";
+        std::vector<Stage> b;
+        std::string w;
+        if (!parse(parse_json(barred), b, w)) fprintf(stderr, "barred: %s\n", w.c_str());
+        assert(parse(parse_json(barred), b, w));
+        const unsigned seal = b[0].switches.at("seal"), lever = b[0].switches.at("lever");
+        const auto doors = recipe(b[0], "Zbar0000", {{"barred", "Zbar0000"}}, [](const std::string& p) { return p; }).get("doors").array;
+        // the shutter in room 0 (room a's side): the front bars on its switch (type 0, p & 0xFF)
+        assert(uint32_t(doors[0].get("params").number) == (0xFFu << 20 | 0xFFu << 12 | seal));
+        // the big gate in room 1, behind door 2 (room b's side): the back bars ((p >> 20) & 0xFF); the distant shutter bars nothing
+        assert(uint32_t(doors[1].get("params").number) == (lever << 20 | 0xFFu << 12 | 0xFFu));
+        assert(uint32_t(doors[2].get("params").number) == 0x0FFFF0FFu);  // no gate near: as before
+        auto door_errors = [](const std::string& text) {
+            unsigned n = 0;
+            for (const auto& pr : check(parse_json(text), [](const std::string&) { return std::vector<uint8_t>{}; }))
+                if (pr.severity == "error" && pr.field.rfind("doors/", 0) == 0 && pr.message.find("softlock") != std::string::npos) ++n;
+            return n;
+        };
+        assert(door_errors(barred) == 0);
+        // a gate before a door whose own lock holds that side, or behind a boss door: Check refuses it
+        std::string keyed = barred;
+        keyed.replace(keyed.find(R"("angle": 0, "rooms": [0, 1]})"), 28, R"("angle": 0, "rooms": [0, 1], "lock": "small_key"})");
+        keyed.replace(keyed.find(R"({"id": "seal",)"), 14, R"({"id": "key", "actor": "chest", "item": "small_key", "position": {"x": 0, "y": 0, "z": 0}}, {"id": "seal",)");
+        assert(door_errors(keyed) == 1);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

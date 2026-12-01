@@ -328,9 +328,73 @@ inline mods::json::Value gate_events_value(const GatePlan& p) {
     return out;
 }
 
-// Check (mod_stages_check.h): gates of one shared event whose shots differ. ProblemT: mod_stages::Problem.
+// ---- a gate in front of a door ------------------------------------------------------------------------------
+// The game's doors (d_a_door10) offer A whenever Link stands in front of them; they know nothing of a shutter or big
+// gate placed before them. Behind a shut gate, A starts the door's scene: the door rises, Link is sent through and
+// walks into the gate, and the scene waits for him for ever (a softlock). So a door with a gate standing before it
+// (within kGateDoorAhead in front of or behind the door, kGateDoorSide to either side, kGateDoorHeight up or down)
+// takes the gate's switch as its own bars on that side (door10: p & 0xFF the front's, room a's, for a door of type 0;
+// (p >> 20) & 0xFF the back's, room b's): while the gate is shut the bars are down and the door offers nothing; when
+// the switch comes on the gate opens with its shot and the bars rise behind it (DEFAULT_STOP_OPEN).
+inline constexpr double kGateDoorAhead = 400, kGateDoorSide = 300, kGateDoorHeight = 300;
+inline bool gate_blocks_doors(const std::string& actor) { return actor == "shutter" || actor == "big_gate"; }
+struct GateBars {
+    unsigned front = 0xFF, back = 0xFF;  // the switches of the gates before the door on room a's / room b's side
+    std::string front_gate, back_gate;   // their ids
+    std::string conflict;                // why a gate can't bar the door ("" none)
+};
+// lock, back_given/back_value: the door's own; a, b its rooms; position and angle its place.
+template <class StageT, class DoorT>
+inline GateBars gate_bars(const StageT& s, const DoorT& d) {
+    GateBars g;
+    const double a = d.angle * 3.14159265358979323846 / 180.0, fx = std::sin(a), fz = std::cos(a);
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri) {
+        if (ri != d.a && ri != d.b) continue;
+        for (const auto& act : s.rooms[ri].actors) {
+            if (!gate_blocks_doors(act.actor)) continue;
+            const double dx = act.position.x - d.position.x, dz = act.position.z - d.position.z;
+            const double ahead = dx * fx + dz * fz, side = dx * fz - dz * fx;
+            if (std::fabs(ahead) > kGateDoorAhead || std::fabs(side) > kGateDoorSide || std::fabs(act.position.y - d.position.y) > kGateDoorHeight)
+                continue;
+            // the side: the gate's room, or (a door within one room) where it stands
+            const bool front = d.a != d.b ? ri == d.a : ahead >= 0;
+            const unsigned sw = act.gate.sw.value & 0xFFu;
+            if (front) {
+                if (d.lock == "shutter" || d.lock == "sealed") continue;  // barred on its own switch already
+                if (d.lock != "none")
+                    g.conflict = act.actor + " " + act.id + " stands before a " + d.lock + " door (rooms " + std::to_string(d.a) + ", " +
+                                 std::to_string(d.b) + "), whose own lock holds that side: move the gate, or put it on the other side";
+                else if (g.front != 0xFF && g.front != sw)
+                    g.conflict = "two gates with different switches stand before the door (rooms " + std::to_string(d.a) + ", " + std::to_string(d.b) + ")";
+                else
+                    g.front = sw, g.front_gate = act.id;
+            } else {
+                if (d.lock == "boss" || d.lock == "sealed")
+                    g.conflict = act.actor + " " + act.id + " stands behind a " + d.lock + " door (rooms " + std::to_string(d.a) + ", " +
+                                 std::to_string(d.b) + "), which has no back bars: move the gate away from the door";
+                else if (d.back.given() && (d.back.value & 0xFFu) != sw)
+                    g.conflict = act.actor + " " + act.id + " stands behind the door (rooms " + std::to_string(d.a) + ", " + std::to_string(d.b) +
+                                 ") whose back_switch is another: give the door the gate's switch or none";
+                else if (g.back != 0xFF && g.back != sw)
+                    g.conflict = "two gates with different switches stand behind the door (rooms " + std::to_string(d.a) + ", " + std::to_string(d.b) + ")";
+                else if (!d.back.given())
+                    g.back = sw, g.back_gate = act.id;
+            }
+        }
+    }
+    return g;
+}
+
+// Check (mod_stages_check.h): gates of one shared event whose shots differ; a gate before a door that can't take its
+// switch as bars. ProblemT: mod_stages::Problem.
 template <class StageT, class ProblemT>
 inline void gate_problems(const StageT& s, std::vector<ProblemT>& out) {
+    for (size_t di = 0; di < s.doors.size(); ++di) {
+        const GateBars g = gate_bars(s, s.doors[di]);
+        if (!g.conflict.empty())
+            out.push_back({"error", s.id, "doors/" + std::to_string(di),
+                           g.conflict + " (A at a door behind a shut gate would walk Link into the gate: a softlock)"});
+    }
     const GatePlan p = gate_plan(s);
     for (const auto& c : p.conflicts) {
         const auto& a = s.rooms[c.room].actors[c.actor];

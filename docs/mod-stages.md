@@ -581,6 +581,15 @@ same shape as the game's. The shutters, the big gate and the bridge look their e
 when two of them give different `camera` offsets or seconds). A ladder or stairs gets an event of its own, so its
 `camera` is its own.
 
+A gate may stand in front of a door, as the Tower of the Gods' shutters stand in front of a passage. The game's doors
+know nothing of gates: behind a shut gate, A at the door would start the door's scene and walk Link into the gate, and
+the scene would never end. So a plain door (`"lock": "none"`) with a `shutter` or `big_gate` in front of it (in one of
+its two rooms, up to 4 m in front of or behind the door and 3 m to either side) gets the gate's switch as its bars on
+that side. While the gate is shut the door's bars are down behind it and the door can't be opened. When the switch
+comes on the gate opens with its shot and the bars rise after it. On the side of room b this is the door's
+`back_switch` (one given must be the gate's switch). A gate in front of a key, boss or enemies door, or behind a boss
+door, can't bar the door this way: Check names it as an error.
+
 Limits:
 
 - A gate (and a fire with `stops_on`) notices its switch only from about a second after its room has loaded, as the

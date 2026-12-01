@@ -343,6 +343,18 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Mod stages: two door softlocks.**
+  - **A door opened from a moving piece.** When Link came into a mod stage (a warp, a continue, a stage change) onto
+    a moving piece such as floor spikes, a platform or a lift, and opened a door from there before stepping on the
+    room's floor, the door's scene never ended. The lock opened, but the door stayed shut and Link stayed in front of
+    it (the Rime Observatory's boss door, whose landing has floor spikes). The game loads the rooms behind a room's
+    doors from the floor under Link, and a moving piece's collision doesn't say which room it belongs to. In a mod
+    stage the rooms of the room Link is in are now loaded while he stands on such a piece (the log says
+    `[mod-stages] room N: its room list loaded`).
+  - **A door behind a shut gate.** A plain door with a shutter or big gate in front of it offered A while the gate was
+    shut, and Link walked into the gate and the scene never ended. Such a door now takes the gate's switch as its bars
+    on that side, so it opens only after the gate does. Check names a gate in front of a key, boss or enemies door, or
+    behind a boss door, which can't work this way (`docs/mod-stages.md`, "Gates and camera shots").
 - **Mods: the log says what became of every moving-piece texture** (follow-up to #772). A mod stage's
   `actor_textures` for its moving pieces and gates shared one log budget of 64 lines with every bind, so in a
   dungeon whose floor spikes are created again on each room change the lines about the moving platform and the
