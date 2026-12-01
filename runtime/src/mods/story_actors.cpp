@@ -69,6 +69,7 @@ uint32_t(*g_call)(Cpu*,uint32_t,std::initializer_list<uint32_t>)=nullptr;
 uint32_t g_scratch=0; bool g_installed=false,g_resident_hooks=false,g_ym1_hooks=false,g_goron_hooks=false;
 std::function<bool(const std::string&,const std::string&)> g_scene;
 std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> g_stage;  // mod_stages::enter_stage
+std::function<std::string(const std::string&)> g_stage_name;  // mod_stages::resolve ("stage:<mod>/<id>" -> game name)
 std::function<bool(const std::string&)> g_appearance;  // link_appearance::request_page
 const uint32_t kRoom=GC(0x025C2E8C),kCreate=GC(0x025D5834),kSearch=GC(0x025D54C4),kSearchName=GC(0x025C109C);
 const uint32_t kPlay=GC(0x025200D4),kDelete=GC(0x025D57E0),kCreateChild=GC(0x025D5A20);
@@ -605,8 +606,14 @@ mod_actor::TalkProvider mod_talk_provider(const std::string&mod,const std::strin
 }
 bool load(const std::string& mod,const std::vector<ManifestActor>& actors,std::string& why) {return load(mod,actors,why,{});}
 bool load(const std::string& mod,const std::vector<ManifestActor>& declared,std::string& why,const std::vector<std::string>& scene_flags) {
-    const std::vector<ManifestActor> actors=expand_rat_holes(declared);
+    std::vector<ManifestActor> actors=expand_rat_holes(declared);
     if(g_installed)return why="world actors require startup declaration",false;
+    // "stage": "stage:<id>": an actor in one of the package's own mod stages, by the stage's game name from now on
+    for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
+        const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
+        if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        a.stage=name;
+    }
     if(!check_specs(mod,actors,false,why))return false;
     if(g_actors.capacity()<128)g_actors.reserve(128);  // the world editor adds actors later: their addresses stay put
     std::vector<std::string> flags=scene_flags;
@@ -688,6 +695,7 @@ void set_game_calls(void(*original)(Cpu*,uint32_t),uint32_t(*call)(Cpu*,uint32_t
 void set_scratch_memory(uint32_t guest){g_scratch=guest;story_mail::set_say_restore_record(guest?guest+0x320:0,128);for(size_t i=0;i<g_actors.size();++i)st32(g_scratch+128+uint32_t(i)*4,0xFFFFFFFFu);std::memset(mem::ptr(g_scratch+0x300),0,28);std::memset(mem::ptr(g_scratch+0x400),0,256);std::memset(mem::ptr(g_scratch+kIdentityScratchOffset),0,128*identity::kRecordBytes);std::memset(mem::ptr(g_scratch+kEnemyProfilesScratchOffset),0,kScratchBytes-kEnemyProfilesScratchOffset);for(size_t i=0;i<g_actors.size();++i)if(g_actors[i].enemy_token)st32(g_scratch+kEnemyEpochScratchOffset+uint32_t(i)*4,1);}
 void set_scene_start(std::function<bool(const std::string&,const std::string&)> start){g_scene=std::move(start);}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter){g_stage=std::move(enter);}
+void set_stage_names(std::function<std::string(const std::string&)> resolve){g_stage_name=std::move(resolve);}
 void set_appearance_open(std::function<bool(const std::string&)> open){g_appearance=std::move(open);}
 void native_room_loaded(Cpu* c,int room){
     if(!g_scratch||room<0||room>63)return;

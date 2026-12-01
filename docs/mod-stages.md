@@ -436,6 +436,28 @@ manifest places (the game's own, a spawned one) or outside a mod stage; -1 on an
 actor by the room it was made in and its home, the place the room's table gave it, so a moving enemy keeps its
 tag. Call it from the game thread (a hook); it reads the manifest of the stage Link is in.
 
+### Your own models in your stage
+
+The package's own SDK v3 actors ([mod SDK v3](mod-sdk-v3.md): static or skinned models, with their paths, combat,
+talk and code-mod behaviour) and room paths can stand in one of the package's stages: name the stage as
+`"stage:<stage id>"` instead of a game stage.
+
+```json
+"models": [{"id": "creature", "kind": "skinned", "source": "assets/creature.glb"}],
+"actors": [
+  {"id": "wanderer", "kind": "mod", "model": "creature", "stage": "stage:keep", "room": 0,
+   "position": {"x": -600, "y": 0, "z": 800}, "collision": {"radius": 35, "height": 140, "mode": "solid"},
+   "path": {"points": [{"x": -600, "y": 0, "z": 800}, {"x": 600, "y": 0, "z": 800}], "speed": 150, "mode": "back_and_forth"}}
+]
+```
+
+When the package loads, the port changes `stage:<id>` to the stage's game name, and from then on the actor is like
+one on a game stage: it is made when Link enters its room, walks its path against the room's collision (your
+ground model's, as the stage was built: it stops at your walls), and a code mod finds it with `wwhd_actor_find`.
+Only the declaring package's own stages can be named; a stage that is not built (the player's game files can't make
+it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. The
+editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
+
 ### Chest items
 
 Besides `small_key`, `map`, `compass`, `boss_key` and `heart_container`, a chest can hold these items of the game
@@ -1084,7 +1106,7 @@ prepared yet.
 - The dungeon map can't be zoomed or moved by touch, and has at most five floors (the highest five).
 - Gates of one kind in a stage share their camera shot relative to the gate (see
   [Gates and camera shots](#gates-and-camera-shots)).
-- Only the actors listed under [Actors](#actors); no boss actor yet, and no actors of a kit room's own. A mod's own
+- Only the actors listed under [Actors](#actors) and your own SDK v3 actors ([Your own models in your stage](#your-own-models-in-your-stage)); no boss actor yet, and no actors of a kit room's own. A mod's own
   items (`item:<id>`) can't be in a stage's chest yet.
 - A torch is lit by the game's fire (a burning stick, a fire arrow): a stage whose torch puzzle needs a stick has
   to give Link one the game's way (a Bokoblin's), or use a lit torch next to the unlit ones.

@@ -303,7 +303,18 @@ template<class Condition> inline bool actor_condition(const Value&m,const Value&
         if(when.get("time").type!=Value::Null){out.time=when.get("time").string();if(out.time!="day"&&out.time!="night")return why="actor time must be day or night",false;}
     return true;
 }
+// A stage name of the game (8 letters, digits or _), or "stage:<id>": one of the package's own mod stages
+// (mod-stages.md), kept as written and resolved to the stage's game name when the package's actors load.
+inline bool own_stage_reference(const std::string& stage) {
+    if(stage.rfind("stage:",0)!=0)return false;
+    const std::string sid=stage.substr(6);bool good=!sid.empty()&&sid.size()<=32;
+    for(char c:sid)good=good&&((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.');
+    return good;
+}
 inline bool place(const Value& v,std::string& stage,unsigned& room) {
+    if(v.get("stage").type==Value::String&&own_stage_reference(v.get("stage").text)&&integer(v.get("room"),0,63)){
+        stage=v.get("stage").text;room=unsigned(v.get("room").number);return true;
+    }
     if(v.get("stage").type!=Value::String||v.get("stage").text.empty()||v.get("stage").text.size()>8||!integer(v.get("room"),0,63)) return false;
     stage=v.get("stage").text;
     for(char c:stage) if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_')) return false;

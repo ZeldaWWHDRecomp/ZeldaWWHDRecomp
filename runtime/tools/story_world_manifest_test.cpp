@@ -17,6 +17,15 @@ static Value example() {
 }
 int main() {
     std::string why;std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
+    { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
+        using story_notebook::world_manifest::own_stage_reference;
+        assert(own_stage_reference("stage:lab")&&own_stage_reference("stage:rime-observatory.r_7"));
+        assert(!own_stage_reference("stage:")&&!own_stage_reference("stage:Lab")&&!own_stage_reference("stage:a/b")&&!own_stage_reference("sea"));
+        auto m=mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[{"id":"eel","kind":"mod","model":"creature","stage":"stage:lab","room":0,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"}}]})");
+        assert(parse_actors(m,actors,why)&&actors.size()==1&&actors[0].stage=="stage:lab"&&actors[0].room==0);
+        auto bad=mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[{"id":"eel","kind":"mod","model":"creature","stage":"stage:Lab!","room":0,"position":{"x":0,"y":0,"z":0}}]})");
+        assert(!parse_actors(bad,actors,why));actors.clear();
+    }
     { // Completion actions share the same strict parser in actor and scene lists.
         auto m=mods::json::parse(R"({"quests":[{"id":"delivery"}]})");
         auto action=mods::json::parse(R"([{"action":"quest_done","id":"delivery"}])");
