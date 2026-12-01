@@ -339,7 +339,7 @@ what is on `devel` and not released yet (also in the
 ### Fixed
 
 - **Text mods no longer softlock a randomized game's dungeon-item chests** (#740, thanks
-  @User23333333333333333333333333333333). A content mod that replaces the game's text (a 2D language pack such as
+  the reporter, who found the cause). A content mod that replaces the game's text (a 2D language pack such as
   `permanent_2d_UsEnglish.pack`, for example a player model's gender-adjusted dialogue) replaced the whole file, so
   the messages a randomized game adds for its own items (the dungeon keys, maps and compasses: "You got a Dragon
   Roost Cavern Small Key!") were gone. Opening such a chest closed the message box at once, Link stayed in his get
