@@ -275,6 +275,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
+  @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
+  the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
+  (`WWHD_CHEAPIB_B1=1` turns it on for tests); the rest of "Faster rendering" stays on.
+
 - **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
   letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
   `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the
