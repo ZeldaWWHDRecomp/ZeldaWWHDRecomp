@@ -31,6 +31,13 @@ what is on `devel` and not released yet (also in the
   A body marked `shared` also tells other mods (`wwhd_actor_zone_listen`), and they may freeze it: the Rime
   Boomerang can freeze a boss it doesn't own. (`docs/mod-sdk-v3.md`, "Boss bodies".)
 
+- **Sharpening (CAS) and Vivid colours** (#746, thanks @joonkimdmd and @xXSabrewulfXx). Settings › Graphics has
+  **Sharpening (CAS)**, AMD's contrast-adaptive sharpening (0–100 %, off by default): crisper detail at any
+  internal resolution, without halos. **Colour saturation** (0–200 %, 100 % the original) has a **Vivid** button
+  (130 %) that boosts pale colours more than strong ones and never clips. Both work on the 3D picture after FXAA
+  and before the HUD, so the HUD and text stay as they are, on Metal and Vulkan, in SDR and HDR, and with frame
+  interpolation and generated frames (every shown frame is sharpened once). Also in the item menu's settings
+  page and the macOS Graphics menu; saved, `WWHD_SHARPEN` / `WWHD_VIBRANCE` override them at start.
 - **Code mods: a boss camera.** `wwhd_actor_camera_frame` switches the camera to one of the game's camera types
   for as long as a code mod asks for it each step, as Nintendo's bosses do: its boss types (`"WindBoss"`,
   `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds

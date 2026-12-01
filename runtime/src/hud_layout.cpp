@@ -6,6 +6,6 @@
 
 namespace hud_layout {
 
-bool marked() { return framegen::requested() || render::fxaa_before_hud(); }
+bool marked() { return framegen::requested() || render::fxaa_before_hud() || render::post_color_active(); }
 
 }  // namespace hud_layout

@@ -40,6 +40,7 @@
 #include "stereo.h"
 #include "framegen.h"
 #include "fxaa_glsl.h"
+#include "gfx/post_color.h"
 #include "gfx/renderer.h"
 #include "hud_layout.h"
 #include "runtime.h"
@@ -632,6 +633,10 @@ layout(location=0) out vec4 result;
 )glsl" WWHD_FXAA_GLSL R"glsl(void main() { result = vec4(fxaa(uv), textureLod(image, uv, 0.0).a); }
 )glsl";
 
+// sharpening (CAS) and colour saturation (#746, gfx/post_color.h), after FXAA: a.x the strength (0: none),
+// a.y the saturation (1: unchanged); from a copy of the picture, back into it, same size; alpha as it was
+const char* kPostColor = WWHD_POST_COLOR_GLSL;
+
 struct Push { float r0[4], r1[4], r2[4], t[4], z[4], rect[4], a[4]; };
 static_assert(sizeof(Push) == 112, "push constants: 7 vec4");
 // every pass's push constants and samplers are visible to both stages (the mesh's vertex shader
@@ -661,7 +666,7 @@ struct State {
     uint64_t cameras = 0;
     // the frame whose first layout on the TV picture was seen (layout(): once a frame)
     uint64_t layoutFrame = ~0ull;
-    // FXAA before the HUD: the copy of the TV picture it smooths from
+    // FXAA before the HUD, sharpening and colour saturation: the copy of the TV picture they work from
     std::unique_ptr<Surface> fxaaSrc;
     // the TV picture before the HUD, and the scene's depth buffer, of this frame
     std::unique_ptr<Surface> scene;
@@ -825,7 +830,8 @@ const char* shader_name(const char* src) {
     return src == kWarp ? "the warp" : src == kHudMask ? "the HUD mask" : src == kGridFragment ? "the warped mesh" : src == kCompose ? "the composition"
          : src == kWarpCov ? "the warp with the HUD's coverage" : src == kFlow ? "the block movement" : src == kFilter ? "the movement filter"
          : src == kSelect ? "the movement choice" : src == kSpread ? "the movement spread" : src == kDepthMerge ? "the depth merge"
-         : src == kQuarter ? "the quarter-size scene" : src == kFxaa ? "FXAA before the HUD" : "?";
+         : src == kQuarter ? "the quarter-size scene" : src == kFxaa ? "FXAA before the HUD"
+         : src == kPostColor ? "sharpening and colour saturation" : "?";
 }
 
 // the pipeline of fragment shader `src` drawing into `format`: a full-screen triangle (kVertex), or with
@@ -1157,17 +1163,15 @@ void note_camera(const uint32_t* words, uint32_t n) {
 }
 
 namespace {
-// FXAA before the HUD (#587, render::fxaa_before_hud): the TV picture `color`, its scene complete, smoothed
-// in place (copied aside, FXAA back into it) before the first HUD layout draws; the open pass ends here and
-// the HUD's draws start a new one. Marks the picture (Surface::smoothedFrame): its scan is not smoothed again
-// when shown (present.cpp). Not with stereo 3D (each eye's picture; FXAA stays at the present).
-void smooth_scene(Surface* color) {
-    if (!color->linearFiltering || !(color->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || !make_layout()) return;
+// The TV picture `color` filtered in place by fragment shader `src`: copied aside (fxaaSrc), the shader
+// draws it back. The open pass ends here; the draws after it start a new one.
+bool filter_in_place(Surface* color, const char* src, const Push& pc, bool linear) {
+    if ((linear && !color->linearFiltering) || !(color->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || !make_layout()) return false;
     if (!ensure_image(S.fxaaSrc, color->format, color->fmt, color->extent.width, color->extent.height,
                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
-        return;
-    const VkPipeline pipe = pipeline_for(kFxaa, color->fmt.pixel);
-    if (!pipe) return;
+        return false;
+    const VkPipeline pipe = pipeline_for(src, color->fmt.pixel);
+    if (!pipe) return false;
     transition_image(color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
     transition_image(S.fxaaSrc.get(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     VkImageCopy r{};
@@ -1176,14 +1180,40 @@ void smooth_scene(Surface* color) {
     record::vkCmdCopyImage(command_buffer(), color->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, S.fxaaSrc->image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
     mark_gpu_written(S.fxaaSrc.get());
-    const Input in[] = {{S.fxaaSrc.get(), S.linear}};
-    run_pass(*color, pipe, in, 1, Push{});
+    const Input in[] = {{S.fxaaSrc.get(), linear ? S.linear : S.nearest}};
+    run_pass(*color, pipe, in, 1, pc);
+    return true;
+}
+
+// FXAA before the HUD (#587, render::fxaa_before_hud): the TV picture `color`, its scene complete, smoothed
+// in place (copied aside, FXAA back into it) before the first HUD layout draws; the open pass ends here and
+// the HUD's draws start a new one. Marks the picture (Surface::smoothedFrame): its scan is not smoothed again
+// when shown (present.cpp). Not with stereo 3D (each eye's picture; FXAA stays at the present).
+bool smooth_scene(Surface* color) {
+    if (!filter_in_place(color, kFxaa, Push{}, true)) return false;
     color->smoothedFrame = R.frame;
     static int logged = 0;
     if (logged < 2) {
         logged++;
         LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%ux%u) format %d", color->addr, color->width, color->height,
             color->extent.width, color->extent.height, int(color->fmt.pixel));
+    }
+    return true;
+}
+
+// Sharpening and colour saturation (#746, render::post_color_active), after FXAA, on the same picture.
+// Marks it (Surface::postFrame): its scan is not filtered again (backend.cpp copy_surface_to_scan).
+void color_scene(Surface* color, const char* what) {
+    Push pc{};
+    pc.a[0] = post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f;
+    pc.a[1] = post_color::vibrance_on(render::vibrance()) ? render::vibrance() : 1.0f;
+    if (!filter_in_place(color, kPostColor, pc, false)) return;
+    color->postFrame = R.frame;
+    static int logged = 0;
+    if (logged < 2) {
+        logged++;
+        LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %08X %ux%u format %d", pc.a[0] * 100.0f, pc.a[1] * 100.0f, what,
+            color->addr, color->extent.width, color->extent.height, int(color->fmt.pixel));
     }
 }
 
@@ -1234,8 +1264,9 @@ void scene_copy(Surface* color, uint32_t width, uint32_t height, uint32_t depthB
 }  // namespace
 
 // render thread (OP_HUD_LAYOUT, hud_layout.h): a layout is about to be drawn into the target bound now. At
-// the first one on the TV picture this frame the scene is complete: FXAA smooths it (fxaa_before_hud), and
-// 60 fps (generated) copies it aside and notes its depth buffer.
+// the first one on the TV picture this frame the scene is complete: FXAA smooths it (fxaa_before_hud),
+// sharpening and colour saturation follow (post_color_active), and 60 fps (generated) copies it aside and
+// notes its depth buffer.
 void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase) {
     if (S.layoutFrame == R.frame || stereo::frame.mode != stereo::Off) return;
     // the TV picture: 16:9 at the console's size (the GamePad's 854x480 family is not it)
@@ -1243,8 +1274,17 @@ void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthB
     Surface* color = find_surface(colorBase, width, height, false);
     if (!color || color->fmt.depth || color->fmt.kind != FormatInfo::FLOAT) return;
     S.layoutFrame = R.frame;
-    if (render::fxaa_before_hud()) smooth_scene(color);  // (before the copy: the in-between frame's scene is smoothed too)
+    // (before the copy: the in-between frame's scene is smoothed, sharpened and coloured too, once; the
+    // in-between picture is not filtered again)
+    if (render::fxaa_before_hud()) smooth_scene(color);
+    if (render::post_color_active()) color_scene(color, "before the HUD");
     if (framegen::requested()) scene_copy(color, width, height, depthBase);
+}
+
+bool color_scan(Surface* scan, bool fxaa) {
+    const bool smoothed = fxaa && smooth_scene(scan);
+    if (render::post_color_active()) color_scene(scan, "whole picture");
+    return smoothed;
 }
 
 int64_t real_presented(bool shown, int64_t now) {

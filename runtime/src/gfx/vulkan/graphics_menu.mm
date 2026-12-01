@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #include <SDL3/SDL.h>
 #include "settings.h"
+#include "../renderer.h"
 #include "../shader_prebuild.h"
 #include "../../savestate.h"
 #include "../../crashrec.h"
@@ -77,6 +78,8 @@ static constexpr float scales[]={1,1.5f,2,3};
 - (void)hires:(NSMenuItem*)i { gfxvk::set_ao_hires(!gfxvk::ao_hires_enabled()); }
 - (void)aniso:(NSMenuItem*)i { gfxvk::set_aniso(!gfxvk::aniso_enabled()); }
 - (void)fxaa:(NSMenuItem*)i { gfxvk::set_fxaa(!gfxvk::fxaa_enabled()); }
+- (void)sharpen:(NSMenuItem*)i { render::set_sharpen(i.tag/100.0f); }
+- (void)vibrance:(NSMenuItem*)i { render::set_vibrance(i.tag/100.0f); }
 - (void)filter:(NSMenuItem*)i { gfxvk::set_scale_filter((int)i.tag); }
 // 40/60/120/240: frame interpolation at that rate
 - (void)interpolation:(NSMenuItem*)i { interp::toggle_fps((int)i.tag); }
@@ -94,6 +97,8 @@ static constexpr float scales[]={1,1.5f,2,3};
     if(i.action==@selector(hires:)){on=gfxvk::ao_hires_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AOHires);}
     if(i.action==@selector(aniso:)){on=gfxvk::aniso_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::Anisotropy);}
     if(i.action==@selector(fxaa:)){on=gfxvk::fxaa_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::FXAA);}
+    if(i.action==@selector(sharpen:))on=std::fabs(render::sharpen()*100.0f-i.tag)<0.5f;
+    if(i.action==@selector(vibrance:))on=std::fabs(render::vibrance()*100.0f-i.tag)<0.5f;
     if(i.action==@selector(filter:)){on=gfxvk::scale_filter()==i.tag;available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::ScaleFilter);}
 #if WWHD_DECOMP
     if(i.action==@selector(interpolation:))on=interp::mode()==1&&interp::fps()==i.tag&&t60::requested_n()<=1;
@@ -129,6 +134,11 @@ void install_graphics_menu(SDL_Window* window) {
     add(@"AO full-size depth — M",@selector(hires:),0);
     add(@"16× anisotropic filtering — N",@selector(aniso:),0);
     add(@"FXAA — 8",@selector(fxaa:),0);
+    add(@"Sharpening: Off",@selector(sharpen:),0);
+    add(@"Sharpening: 50%",@selector(sharpen:),50);
+    add(@"Sharpening: 100%",@selector(sharpen:),100);
+    add(@"Colours: Original",@selector(vibrance:),100);
+    add(@"Colours: Vivid (130%)",@selector(vibrance:),130);
     [menu addItem:NSMenuItem.separatorItem];
     add(@"Scaling: Smooth",@selector(filter:),0);
     add(@"Scaling: Sharp",@selector(filter:),1);

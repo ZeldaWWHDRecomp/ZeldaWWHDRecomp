@@ -2,6 +2,7 @@
 // registry (renderer_ext.h).
 #include "renderer.h"
 #include "renderer_ext.h"
+#include "post_color.h"
 #include "../screenshot.h"
 #include "../audio_out.h"
 #include "../mods/save_folder_writes.h"
@@ -65,7 +66,21 @@ std::atomic<int> g_grass{[] {
     const char* e = std::getenv("WWHD_GRASS_DISTANCE");
     return e ? std::clamp(std::atoi(e), 0, 100000) : 0;
 }()};
+// sharpening (CAS) 0..1 and colour saturation (1 original), #746: WWHD_SHARPEN, WWHD_VIBRANCE (gfx/post_color.h)
+std::atomic<float> g_sharpen{[] {
+    const char* e = std::getenv("WWHD_SHARPEN");
+    return post_color::clamp_sharpen(e ? std::strtof(e, nullptr) : 0.0f);
+}()};
+std::atomic<float> g_vibrance{[] {
+    const char* e = std::getenv("WWHD_VIBRANCE");
+    return post_color::clamp_vibrance(e ? std::strtof(e, nullptr) : 1.0f);
+}()};
 }  // namespace
+float sharpen() { return g_sharpen.load(std::memory_order_relaxed); }
+void set_sharpen(float v) { g_sharpen.store(post_color::clamp_sharpen(v), std::memory_order_relaxed); }
+float vibrance() { return g_vibrance.load(std::memory_order_relaxed); }
+void set_vibrance(float v) { g_vibrance.store(post_color::clamp_vibrance(v), std::memory_order_relaxed); }
+bool post_color_active() { return post_color::sharpen_on(sharpen()) || post_color::vibrance_on(vibrance()); }
 int grass_distance() { return g_grass.load(std::memory_order_relaxed); }
 void set_grass_distance(int d) { g_grass.store(std::clamp(d, 0, 100000), std::memory_order_relaxed); }
 std::atomic<bool> g_cloud_shadows{[] {

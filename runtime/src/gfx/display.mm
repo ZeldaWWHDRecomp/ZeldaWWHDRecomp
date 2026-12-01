@@ -54,6 +54,7 @@
 #include "input.h"
 #include "metal.h"
 #include "renderer.h"
+#include "post_color.h"
 #include "../hud_layout.h"
 #include "runtime.h"
 #include "../interp.h"
@@ -718,6 +719,9 @@ fragment float4 solid_fs(VOut in [[stage_in]], constant float4& color [[buffer(0
 fragment float4 fxaa_fs(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
     return float4(fxaa(tex, s, in.uv), tex.sample(s, in.uv).a);
 }
+// sharpening (CAS) and colour saturation (#746, gfx/post_color.h), after FXAA: k.x the strength (0: none),
+// k.y the saturation (1: unchanged); from a copy of the picture, back into it, same size; alpha as it was
+)" WWHD_POST_COLOR_MSL R"(
 )";
 
 static id<MTLLibrary> g_lib;
@@ -752,24 +756,81 @@ static id<MTLRenderPipelineState> pipeline(MTLPixelFormat fmt, bool solid, bool 
 // the TV picture of a frame (OP_HUD_LAYOUT) its scene is complete; it is smoothed there (copied aside, FXAA
 // back into it), the open encoder ends and the HUD's draws start a new one, so the HUD and text stay sharp.
 // The picture is marked (Surface::smoothedFrame): its scan is not smoothed again when shown (Screen::smoothed).
-// Frames without a layout on the TV picture keep FXAA when shown.
-static id<MTLRenderPipelineState> fxaa_pipeline(MTLPixelFormat fmt) {
-    static std::map<int, id<MTLRenderPipelineState>> cache;
-    auto it = cache.find((int)fmt);
+// Frames without a layout on the TV picture keep FXAA when shown. Sharpening and colour saturation (#746,
+// render::post_color_active) follow FXAA there (Surface::postFrame); a picture without a layout gets them
+// on its scan (color_scan, metal_main.mm copy_to_scan).
+static id<MTLRenderPipelineState> filter_pipeline(MTLPixelFormat fmt, NSString* fragment) {
+    static std::map<std::pair<int, bool>, id<MTLRenderPipelineState>> cache;
+    const auto key = std::make_pair((int)fmt, [fragment isEqualToString:@"fxaa_fs"]);
+    auto it = cache.find(key);
     if (it != cache.end()) return it->second;
     MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = [g_lib newFunctionWithName:@"present_vs"];
-    d.fragmentFunction = [g_lib newFunctionWithName:@"fxaa_fs"];
+    d.fragmentFunction = [g_lib newFunctionWithName:fragment];
     d.colorAttachments[0].pixelFormat = fmt;
     NSError* err = nil;
     id<MTLRenderPipelineState> p = [R.device newRenderPipelineStateWithDescriptor:d error:&err];
-    if (!p) LOG("[gfx] FXAA before the HUD: no pipeline for format %d: %s", (int)fmt, err.localizedDescription.UTF8String);
-    cache[(int)fmt] = p;  // (nil: not tried again; FXAA stays at the present)
+    if (!p) LOG("[gfx] %s: no pipeline for format %d: %s", fragment.UTF8String, (int)fmt, err.localizedDescription.UTF8String);
+    cache[key] = p;  // (nil: not tried again; FXAA stays at the present)
     return p;
+}
+// `tex` filtered in place by `fragment`: copied aside, drawn back (k: the fragment's buffer 0, or none)
+static bool filter_in_place(id<MTLTexture> tex, NSString* fragment, const float* k, size_t kSize) {
+    if (!g_lib || !(tex.usage & MTLTextureUsageRenderTarget)) return false;
+    id<MTLRenderPipelineState> pipe = filter_pipeline(tex.pixelFormat, fragment);
+    if (!pipe) return false;
+    static id<MTLTexture> src = nil;
+    if (!src || src.width != tex.width || src.height != tex.height || src.pixelFormat != tex.pixelFormat) {
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:tex.pixelFormat width:tex.width
+                                                                                    height:tex.height mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        src = [R.device newTextureWithDescriptor:d];
+        if (!src) return false;
+    }
+    end_encoder();
+    id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
+    [b copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+            sourceSize:MTLSizeMake(tex.width, tex.height, 1) toTexture:src destinationSlice:0 destinationLevel:0
+     destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [b endEncoding];
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = tex;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;  // (every pixel is written)
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
+    const float rect[4] = {0, 0, 1, 1};
+    [e setRenderPipelineState:pipe];
+    [e setVertexBytes:rect length:sizeof rect atIndex:0];
+    [e setFragmentTexture:src atIndex:0];
+    [e setFragmentSamplerState:R.linearClamp atIndex:0];
+    if (k) [e setFragmentBytes:k length:kSize atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    return true;
+}
+// sharpening and colour saturation on `tex` (render::post_color_active), after FXAA
+static bool color_in_place(id<MTLTexture> tex, const char* what) {
+    const float k[2] = {post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f,
+                        post_color::vibrance_on(render::vibrance()) ? render::vibrance() : 1.0f};
+    if (!filter_in_place(tex, @"post_color_fs", k, sizeof k)) return false;
+    static int logged = 0;
+    if (logged < 2) {
+        logged++;
+        LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %lux%lu format %d", k[0] * 100.0f, k[1] * 100.0f, what,
+            (unsigned long)tex.width, (unsigned long)tex.height, (int)tex.pixelFormat);
+    }
+    return true;
+}
+bool color_scan(id<MTLTexture> tex, bool fxaa) {
+    const bool smoothed = fxaa && filter_in_place(tex, @"fxaa_fs", nullptr, 0);
+    if (render::post_color_active()) color_in_place(tex, "whole picture");
+    return smoothed;
 }
 void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
     static uint64_t seenFrame = ~0ull;
-    if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !render::fxaa_before_hud() || !g_lib) return;
+    const bool aa = render::fxaa_before_hud(), color = render::post_color_active();
+    if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
     // the TV picture: the newest colour surface of that guest size at that address
     Surface* s = nullptr;
     auto range = R.surfaces.equal_range(colorBase);
@@ -780,43 +841,17 @@ void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
     }
     if (!s || s->fmt.depth || s->fmt.kind != FormatInfo::FLOAT || s->fmt.compressed || !(s->tex.usage & MTLTextureUsageRenderTarget)) return;
     seenFrame = R.frame;
-    id<MTLRenderPipelineState> pipe = fxaa_pipeline(s->tex.pixelFormat);
-    if (!pipe) return;
-    static id<MTLTexture> src = nil;
-    if (!src || src.width != s->tex.width || src.height != s->tex.height || src.pixelFormat != s->tex.pixelFormat) {
-        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:s->tex.pixelFormat width:s->tex.width
-                                                                                    height:s->tex.height mipmapped:NO];
-        d.usage = MTLTextureUsageShaderRead;
-        d.storageMode = MTLStorageModePrivate;
-        src = [R.device newTextureWithDescriptor:d];
-        if (!src) return;
+    if (aa && filter_in_place(s->tex, @"fxaa_fs", nullptr, 0)) {
+        s->smoothedFrame = R.frame;
+        static int logged = 0;
+        if (logged < 2) {
+            logged++;
+            LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%lux%lu) format %d", s->addr, s->width, s->height,
+                (unsigned long)s->tex.width, (unsigned long)s->tex.height, (int)s->tex.pixelFormat);
+        }
     }
-    end_encoder();
-    id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
-    [b copyFromTexture:s->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
-            sourceSize:MTLSizeMake(s->tex.width, s->tex.height, 1) toTexture:src destinationSlice:0 destinationLevel:0
-     destinationOrigin:MTLOriginMake(0, 0, 0)];
-    [b endEncoding];
-    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
-    rp.colorAttachments[0].texture = s->tex;
-    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;  // (every pixel is written)
-    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
-    const float rect[4] = {0, 0, 1, 1};
-    [e setRenderPipelineState:pipe];
-    [e setVertexBytes:rect length:sizeof rect atIndex:0];
-    [e setFragmentTexture:src atIndex:0];
-    [e setFragmentSamplerState:R.linearClamp atIndex:0];
-    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
-    [e endEncoding];
+    if (color && color_in_place(s->tex, "before the HUD")) s->postFrame = R.frame;
     mark_gpu_written(s);
-    s->smoothedFrame = R.frame;
-    static int logged = 0;
-    if (logged < 2) {
-        logged++;
-        LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%lux%lu) format %d", s->addr, s->width, s->height,
-            (unsigned long)s->tex.width, (unsigned long)s->tex.height, (int)s->tex.pixelFormat);
-    }
 }
 
 static void create_present_pipeline() {
