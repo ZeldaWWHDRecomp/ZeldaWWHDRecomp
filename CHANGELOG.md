@@ -275,12 +275,10 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
-- **Decomp version: "Faster rendering" no longer replays the frames between game steps** (#745, thanks
-  @radialmonster). The replayed in-between frames could leave shadows and other per-frame values a game step behind
-  during camera pans, so they are no longer part of the setting: those frames are drawn in full again. "Faster
-  rendering" stays on by default for the rest (the game doesn't wait for the GPU before its next step, and plans no
-  more in-between frames than the GPU can draw in time). The cheap in-between frames can still be turned on for tests
-  with `WWHD_CHEAPIB=1` and its related switches.
+- **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
+  @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
+  the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
+  (`WWHD_CHEAPIB_B1=1` turns it on for tests); the rest of "Faster rendering" stays on.
 
 - **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
   letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
