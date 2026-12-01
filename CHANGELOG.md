@@ -352,6 +352,18 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,
+  Last session) now also keeps the progress of the installed story mods at the moment it is made: a mod dungeon's
+  opened chests, doors, switches, keys and dungeon items (including the room Link is in, not saved anywhere yet), mod
+  items such as the Rime Boomerang with their bag places and buttons, quests, letters and charts, and where a Quest
+  Log continues in a mod stage. Before, a state made in a mod dungeon came back with the dungeon as last saved in
+  the Quest Log, so a run without an in-game save was lost. The progress goes into a small file beside the state
+  (`slotN.wwstate.records`); loading puts it back after the state's own progress. As with the game's progress, the
+  Quest Log in `cking.sav` only changes when you save in game. Progress of a mod that isn't installed is kept (it
+  comes back once the mod is installed and you save) and a notice names the mod. An older state without the file
+  still loads; mod progress is then as last saved in the Quest Log, and a notice says so once per session.
+  "Copy save for bug report" lists the file too. (`docs/portable-save-states.md`, "Mod progress".)
+
 - **Mod stages: two door softlocks.**
   - **A door opened from a moving piece.** When Link came into a mod stage (a warp, a continue, a stage change) onto
     a moving piece such as floor spikes, a platform or a lift, and opened a door from there before stepping on the

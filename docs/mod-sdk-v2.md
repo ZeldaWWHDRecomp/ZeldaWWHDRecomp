@@ -1175,8 +1175,12 @@ after the game's own bytes:
   block: the game save stays intact, the story progress is lost);
 - it is written with every game save (the block follows the game's write, through a temporary file
   that replaces the save in one step), so story progress always matches the game save: progress not
-  saved is undone by loading, like the game's own. Full save states carry it; portable save states
-  don't;
+  saved is undone by loading, like the game's own. Full save states carry it, and portable save
+  states keep the loaded Quest Log's records as they are at that moment (a mod stage's live save
+  group record included) in a file beside the state, `slotN.wwstate.records`
+  ([portable-save-states.md](portable-save-states.md#mod-progress)). Loading a state puts them into
+  the Quest Log in memory only: `cking.sav` changes with the next game save, as for the game's own
+  progress;
 - without any story progress nothing is appended: a save stays byte for byte the game's;
 - the block ends with a footer (magic, length, format version, checksum). A block whose checksum
   doesn't match is not used: the log says so and the file is copied once to

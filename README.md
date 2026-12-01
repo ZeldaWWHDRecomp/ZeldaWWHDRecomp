@@ -589,7 +589,8 @@ The **Save States** menu (and the Saves tab of the settings overlay) saves to on
 loads it back (**Shift+F1–F5** save, **F2–F5** load; F6 loads slot 1);
 each slot shows its time and area. Slots are kept in `~/Library/Application Support/wwhd/states/`
 and survive restarts. By default a slot holds a **portable state** (`slotN.wwstate`, a few KB):
-your progress and Link's place, no game data, safe to attach to bug reports. Loading one works
+your progress and Link's place, no game data, safe to attach to bug reports (with story mods, their
+progress goes into `slotN.wwstate.records` beside it). Loading one works
 once a Quest Log is being played (it waits until then): the progress is put into the game and Link
 enters the saved stage at the saved spot (on the boat if he was on it). It is not an exact snapshot:
 enemies, cutscenes and other actors start fresh. A portable state can only be saved while you

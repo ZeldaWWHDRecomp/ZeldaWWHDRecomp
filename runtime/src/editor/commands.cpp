@@ -23,6 +23,7 @@
 
 #include "../mods/story_items_core.h"
 #include "../mods/story_mail_book.h"
+#include "../mods/story_record_keys.h"
 #include "../mods/story_manifest.h"
 #include "../mods/story_reload.h"
 
@@ -974,43 +975,8 @@ std::vector<Location> build_locations(const std::vector<std::pair<std::string, s
 
 // ---------------------------------------------------------------- story records
 std::vector<Record> mod_records(const std::string& mod, const Value& manifest) {
-    using namespace story_mail;
     std::vector<Record> out;
-    auto add = [&](uint8_t kind, uint16_t key) {
-        Record r{kind, key};
-        if (std::find(out.begin(), out.end(), r) == out.end()) out.push_back(r);
-    };
-    auto flag = [&](const std::string& id) {
-        if (!id.empty()) add(kRecordActorFlag, letter_key(mod, "actor-flag:" + id));
-    };
-    auto actions = [&](const Value& then) {
-        for (const auto& a : then.array)
-            if (a.get("action").string() == "flag") flag(a.get("id").string());
-    };
-    for (const auto& a : manifest.get("actors").array) {
-        flag(a.get("flag").string());
-        actions(a.get("then"));
-        for (const auto& talk : a.get("talks").array) actions(talk.get("then"));
-    }
-    for (const auto& s : manifest.get("scenes").array)
-        for (const auto& st : s.get("steps").array) actions(st.get("then"));
-    for (const auto& q : manifest.get("quests").array) {
-        const uint16_t key = letter_key(mod, q.get("id").string());  // story_notebook_list.h quest_key
-        for (uint8_t kind : {kRecordQuest, kRecordTracked, kRecordCarried, kRecordQuestFlags, kRecordSailLine, kRecordQuestOrder,
-                             kRecordQuestActionReward, story_items::kRecordQuestRewardItem}) add(kind, key);
-        if (q.get("letter").get("id").type == Value::String) {
-            add(kRecordLetter, letter_key(mod, q.get("letter").get("id").text));
-            add(kRecordLetterEnclosures, letter_key(mod, q.get("letter").get("id").text));
-        }
-    }
-    for (const auto& l : manifest.get("letters").array)
-        for (uint8_t kind : {kRecordLetter, kRecordLetterEnclosures, kRecordLetterDayLow, kRecordLetterDayHigh}) add(kind, letter_key(mod, l.get("id").string()));
-    // the mod's charts (owned, opened, finished: story_chart.h) and items (how many, their place in the bag,
-    // the game number lent to them, their buttons: story_items_core.h)
-    for (const auto& c : manifest.get("charts").array) add(kRecordMarker, letter_key(mod, c.get("id").string()));
-    for (const auto& it : manifest.get("items").array)
-        for (uint8_t kind : {story_items::kRecordItemCount, story_items::kRecordItemPlace, story_items::kRecordItemNumber, story_items::kRecordItemButtons})
-            add(kind, story_items::item_key(mod, it.get("id").string()));
+    for (const auto& k : story_record_keys::story_keys(mod, manifest)) out.push_back(Record{k.kind, k.key});
     return out;
 }
 

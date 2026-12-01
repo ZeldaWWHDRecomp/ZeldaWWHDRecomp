@@ -4,6 +4,7 @@
 #include "mods/story_mail.h"
 #include "mods/story_mail_book.h"
 #include "mods/story_store.h"
+#include "portable_mod_progress.h"
 #include "runtime.h"
 
 #include <cassert>
@@ -417,6 +418,64 @@ void test_owned_restore_text(){
     set_say_restore_record(record,128);std::memcpy(mem::ptr(record),saved.data(),saved.size());state_loaded();assert(resume_say(0x2CF3,&text,owner));unsay();assert(!restore_say_owner(0x2CF3,restored));
 }
 
+
+// Portable save states keep the mod progress (portable_mod_progress.h): a mod stage's save group record and a mod
+// item's count set in the loaded Quest Log's area, the state written, the area cleared (another Quest Log, a
+// restart), the state loaded: the area matches the moment of the save, and the saved copy (cking.sav) is not
+// written. A state without the file: the area is the Quest Log as last saved.
+void test_portable_mod_progress() {
+    using story_record_keys::Owner;
+    mods::json::Value manifest = mods::json::parse(
+        R"({"id":"rime-observatory","version":"0.10.1","items":[{"id":"rime-boomerang"}],"stages":[{"id":"rime"}]})");
+    const std::vector<Owner> owners{story_record_keys::owner("rime-observatory", manifest)};
+    const uint16_t group = mod_stages::save_key("rime-observatory", "group:rime"), stage = mod_stages::save_key("rime-observatory", "rime");
+    const uint16_t boomerang = story_items::item_key("rime-observatory", "rime-boomerang");
+    // Quest Log 1 as last saved: an empty dungeon, no boomerang, the save file's long name
+    memset(story_store::memory_block(), 0, story_store::kMemoryBytes);
+    uint8_t* saved = const_cast<uint8_t*>(story_store::saved_area(0));
+    Book(saved, story_block::kAreaRecords).set(kRecordLongName, 0x100, 9);
+    memcpy(story_store::area(), saved, story_block::kAreaSize);
+    const std::vector<uint8_t> saved_before(saved, saved + story_block::kAreaSize);
+    // played on without saving: chest 0 and switch 5 of save group rime (slot 1), a small key, the boomerang
+    Book live = story_store::book();
+    assert(live.set(kRecordStageGroup, group, 1));
+    assert(live.set(kRecordStageMemory, 1 << 8 | 0x03, 0x01) && live.set(kRecordStageMemory, 1 << 8 | 0x04, 0x20));
+    assert(live.set(kRecordStageMemory, 1 << 8 | 0x20, 1));
+    assert(live.set(story_items::kRecordItemCount, boomerang, 1) && live.set(story_items::kRecordItemPlace, boomerang, 3));
+    assert(live.set(kRecordStageResume, stage, 6) && live.set(kRecordStageResumePoint, stage, 21));
+    assert(live.set(kRecordQuest, letter_key("other-mod", "q"), 2));  // a package not installed
+    const std::vector<uint8_t> at_save(story_store::area(), story_store::area() + story_block::kAreaSize);
+    // the state is written
+    const pmods::Progress made = pmods::capture(story_store::area(), owners, 0x12345678);
+    assert(made.mods.size() == 1 && made.mods[0].id == "rime-observatory" && made.mods[0].version == "0.10.1");
+    assert(made.mods[0].records.size() == 8 && made.other.size() == 1 && made.records() == 9);  // (not the long name)
+    const std::string text = pmods::write(made);
+    // cleared, then loaded
+    memset(story_store::area(), 0, story_block::kAreaSize);
+    pmods::Progress read;
+    std::string why;
+    assert(pmods::read(text, read, why) && read.state_crc == 0x12345678);
+    std::vector<uint8_t> area(story_block::kAreaSize);
+    assert(pmods::build_area(read, story_store::saved_area(0), area.data(), why));
+    story_store::load_area(area.data());
+    Book back = story_store::book();
+    for (unsigned r = 0; r < story_block::kAreaRecords; ++r) {
+        const Book was(const_cast<uint8_t*>(at_save.data()), story_block::kAreaRecords);
+        if (was.record_kind(r) != kRecordFree)
+            assert(back.has(was.record_kind(r), was.record_key(r)) && back.get(was.record_kind(r), was.record_key(r)) == was.record_value(r));
+    }
+    assert(back.records() - back.free_records() == 10);
+    assert(back.get(kRecordStageMemory, 1 << 8 | 0x03) == 0x01 && back.get(story_items::kRecordItemCount, boomerang) == 1);
+    assert(back.get(kRecordLongName, 0x100) == 9);  // the save file's own record stays
+    assert(memcmp(story_store::saved_area(0), saved_before.data(), story_block::kAreaSize) == 0);  // cking.sav not written
+    assert(pmods::missing(read, {"rime-observatory"}).empty());
+    assert(pmods::missing(read, {}) == std::vector<std::string>{"rime-observatory"});
+    // a state without the file: the Quest Log as last saved
+    story_store::load_area(story_store::saved_area(0));
+    assert(memcmp(story_store::area(), saved_before.data(), story_block::kAreaSize) == 0);
+    assert(story_store::book().get(story_items::kRecordItemCount, boomerang) == 0 && !story_store::book().has(kRecordStageGroup, group));
+}
+
 }  // namespace
 
 int main() {
@@ -429,6 +488,7 @@ int main() {
     test_hooks();
     test_bag_gate();
     test_owned_restore_text();
+    test_portable_mod_progress();
     std::puts("story_mail_test: ok");
     return 0;
 }

@@ -18,6 +18,7 @@
 #include "link_appearance.h"
 #include "../editor/editor_game.h"
 #include "story_native_canonical_code_id.h"
+#include "story_record_keys.h"
 #include "../exception_report.h"
 #include "guest_mods.h"
 #include "mods.h"
@@ -534,7 +535,17 @@ void declare_actor_textures(const std::string& mod,const mods::json::Value& mani
 // models a content package's start-up couldn't prepare (mod, words), for the editor's status
 std::mutex g_world_model_notes_mutex;
 std::vector<std::pair<std::string,std::string>> g_world_model_notes;
+// the packages' story record keys (story_record_owners)
+std::mutex g_owners_mu;
+std::vector<story_record_keys::Owner> g_owners;
+void note_record_owner(const std::string& mod,const mods::json::Value& manifest) {
+    story_record_keys::Owner owner=story_record_keys::owner(mod,manifest);
+    std::lock_guard lock(g_owners_mu);
+    for(auto& o:g_owners)if(o.mod==mod){o=std::move(owner);return;}
+    g_owners.push_back(std::move(owner));
+}
 void load_world(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir,const std::string& data_dir) {
+    note_record_owner(mod,manifest);
     mod_actor::configure_world_objects(config::game_dir);
     // Mod stages (mod_stages.h): built from the player's game files into the stage cache (or taken from it) and
     // served to the game; a stage the player's files can't make is left out with a line in the log
@@ -2074,6 +2085,11 @@ std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std:
     const auto bridge=BuildBridge::installed(std::string(),false);
     const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_piece_model.py";
     return story_game_pieces::build(id,cache_dir,bridge.tool_python(),tool.string(),config::game_dir);
+}
+
+std::vector<story_record_keys::Owner> story_record_owners() {
+    std::lock_guard lock(g_owners_mu);
+    return g_owners;
 }
 
 std::vector<ModIdentity> enabled_mods() {
