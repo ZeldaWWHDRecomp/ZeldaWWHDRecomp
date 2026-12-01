@@ -111,6 +111,8 @@ struct CornerMap {
 bool corner_map(CornerMap& out);
 // whether the chest with that flag of the stage Link is in is open (its working record)
 bool chest_open(unsigned flag);
+// The mod stage Link is in (its package and stage id; game thread): false in the game's own stages.
+bool current(std::string& mod, std::string& id);
 // Enemy variants for guest mods (docs/mod-stages.md): which actor of a mod stage's manifest the game's actor at `actor`
 // (its fopAc_ac_c address) is, found by the stage Link is in, the actor's home room and place. Game thread. False when
 // it is no actor of a mod stage's manifest (or the address is not one).

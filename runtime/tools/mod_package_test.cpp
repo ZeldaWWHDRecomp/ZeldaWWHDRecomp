@@ -507,7 +507,12 @@ int main(int argc, char** argv) {
         assert(!install(package("tex-rgb","guest",one,png(256,256,2)),error)&&error.find("Actor textures")!=std::string::npos);
         assert(!install(package("tex-missing","guest",R"([{"id":"floe-ice","png":"assets/none.png","target":"Obj_Magmarock"}])",png(64,8,6)),error)&&error.find("missing")!=std::string::npos);
         assert(!install(package("tex-target","guest",R"([{"id":"floe-ice","png":"assets/ice.png","target":"Obj_Tsubo"}])",png(64,8,6)),error)&&error.find("unsupported target")!=std::string::npos);
-        assert(!install(package("tex-content","content",one,png(64,8,6)),error)&&error.find("only a code (guest) mod")!=std::string::npos);
+        assert(!install(package("tex-content","content",one,png(64,8,6)),error)&&error.find("only a code (guest) mod can declare Obj_Magmarock")!=std::string::npos);
+        // the mod-stage pieces: a content (or code) package, bound by the port in the stage it names
+        assert(install(package("tex-piece","content",R"([{"id":"lift","png":"assets/ice.png","target":"moving_platform","stage":"obs/rime"}])",png(256,256,6)),error)&&view("tex-piece").compatible);
+        assert(install(package("tex-piece-guest","guest",R"([{"id":"door","png":"assets/ice.png","target":"shutter","texture":"h_pb01","stage":"*"}])",png(256,256,6)),error)&&view("tex-piece-guest").compatible);
+        assert(!install(package("tex-piece-scope","content",R"([{"id":"lift","png":"assets/ice.png","target":"Hmlif"}])",png(256,256,6)),error)&&error.find("stage")!=std::string::npos);
+        assert(!install(package("tex-piece-mask","content",R"([{"id":"lift","png":"assets/ice.png","target":"Hmlif","texture":"e3","stage":"*"}])",png(256,256,6)),error)&&error.find("e3")!=std::string::npos);
         fs::remove_all(root);return 0;
     }
     if(argc==2&&std::string(argv[1])=="--game-id") {
