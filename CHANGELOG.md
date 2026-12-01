@@ -376,6 +376,10 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
+  locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
+  a straight throw hit them.
+
 - **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,
   Last session) now also keeps the progress of the installed story mods at the moment it is made: a mod dungeon's
   opened chests, doors, switches, keys and dungeon items (including the room Link is in, not saved anywhere yet), mod

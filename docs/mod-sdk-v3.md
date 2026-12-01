@@ -997,6 +997,8 @@ Its guest behavior requests attacks; the runtime owns health and reactions.
 The example was exercised at 30 fps against native Link combat, including
 guarded and unguarded attacks, Link's damage invulnerability, sword flinch and
 defeat, boomerang stun, lock-on priority, and native heart pickup.
+A combat actor is a Boomerang target like the game's enemies: sweeping the aim over several
+locks them all (up to five) for one throw.
 
 Add these fields to a placed `kind: "mod"` actor using a declared skinned model:
 
