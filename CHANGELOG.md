@@ -275,6 +275,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
+  @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
+  the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
+  (`WWHD_CHEAPIB_B1=1` turns it on for tests); the rest of "Faster rendering" stays on.
+
 - **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
   letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
   `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the
@@ -351,6 +356,15 @@ what is on `devel` and not released yet (also in the
     on that side, so it opens only after the gate does. Check names a gate in front of a key, boss or enemies door, or
     behind a boss door, which can't work this way (`docs/mod-stages.md`, "Gates and camera shots").
 
+- **GameCube player models: a pack's own eyes and casual clothes** (#783, thanks @Tommy-See). The converter
+  (Mods › Install from a file or folder) now also takes a pack's repainted pupil (`hitomi`) and all the eye shapes
+  of a blink when a pack paints them over only a little: before, a custom pupil such as the Wolf Link pack's blue
+  one stayed the game's dark one and sat in the wrong place in the pack's eyes, and some blink frames showed the
+  game's eye shapes. A pack that lays Link's body out anew but leaves the game's own casual clothes texture with it
+  (a "hero clothes only" pack such as Wolf Link "Without Shirt") no longer shows scrambled colours in the island
+  clothes: the hero clothes' texture is used for both, and the conversion report says so. Packs that keep the
+  game's own pictures convert exactly as before (checked with the original `Link.arc`). Packs converted with an
+  older version take the fix with **Convert again** on their page.
 - **A missing message no longer stalls the game** (#740). When the game asks for a numbered message (an item's
   "You got ..." message, a talk) that its text doesn't have, for example from a broken or foreign language pack or
   a seed made for other text, the event waiting for it never ended: a chest closed its message box at once and Link
