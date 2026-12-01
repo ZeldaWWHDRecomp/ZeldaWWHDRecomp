@@ -361,6 +361,15 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
+  Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
+  it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:
+  26 instead of 30 game steps a second). Now it works there too: a moment that doesn't fit in time runs as one
+  30 fps step instead of two steps (the converted actors take one full step, as in menus and stage changes), so the game keeps
+  its speed and only that moment is shown at 30 fps. Measured on a Mac with an added render load (about 50 fps): 30.0
+  instead of 24.8 game steps a second, the same frame rate. 120 fps (true logic) runs all four steps of a frame or
+  one. Settings explains it under the option.
+
 - **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,
   Last session) now also keeps the progress of the installed story mods at the moment it is made: a mod dungeon's
   opened chests, doors, switches, keys and dungeon items (including the room Link is in, not saved anywhere yet), mod

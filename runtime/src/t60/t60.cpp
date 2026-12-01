@@ -436,7 +436,7 @@ double next_pass_step_offset(bool interp_on, bool hold_next, int next_phase, int
 // WWHD_T60_AT_STEP=k: before the k-th 30 Hz step the run is a 30 Hz run, frame interpolation included (switched on at
 // 30 N fps from step k; before, a whole N 4 boot ran its title / file-select presses at 120 fps passes and did not start
 // the game in time: a test pair)
-bool wants_unpaced() { return selected_n() > 1; }
+bool paced_per_frame() { return selected_n() > 1; }
 // (a pending settings change counts already: frame interpolation is switched to its rate, or no longer held at 30 N, on
 // the passes before the frame boundary takes it; the step decision itself waits for that boundary)
 int wants_fps() {
