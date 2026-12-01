@@ -4,7 +4,10 @@ the decompilation's real gabi.h compiled with the game-build options, the unit m
 commands (tools/installer/decomp_platform.merge_commands), the program linked with the toolchain's compiler driver and
 run where it can run (guest_ptr_test.cpp says what it checks). #178: setup's Linux toolchain (zig) links a non-PIE
 image at 16 MB, below 4 GB, where gabi.h took every host address for a NULL guest object's member, so a decompiled
-function passed by name reached the guest as its host address cut to 32 bits.
+function passed by name reached the guest as its host address cut to 32 bits; with that fixed, a raw guest address in
+a char pointer (a format string's guest copy) counted as a host literal and guest_str stopped the game (SIGILL).
+Setup now links the Linux decomp version as a PIE (loaded above 4 GB, decomp_platform.link_flags_extra), so both
+kinds stay apart; the program here is linked the same way.
 
 usage: test_guest_ptr.py --toolchain NAME [--toolchain-dir DIR] [--decomp DIR] [--mode fast|plain|both] [--work DIR]
                          [--no-run]
@@ -66,13 +69,14 @@ def one_mode(tc, work, decomp, fast, run_it):
     main_o = os.path.join(work, "main.o")
     tum.run(tc.cxx + ["-std=c++20", "-O2", "-c", main_src, "-o", main_o], env)
     exe = os.path.join(work, "guest_ptr" + (".exe" if decomp_platform.toolchain_kind(tc) == "llvm-mingw" else ""))
-    tum.run(tc.cxx + [main_o, unit, "-o", exe], env)
+    # linked as setup links the decomp version (decomp_platform.link_flags_extra: Linux, a PIE)
+    tum.run(tc.cxx + [main_o, unit, "-o", exe] + decomp_platform.link_flags_extra(tc), env)
     what = "fast (ThinLTO bitcode)" if fast else "plain"
     img = elf_image(exe)
     where = ""
     if img:
-        where = " (%s image at %#x%s)" % ("non-PIE" if img[0] == 2 else "PIE", img[1],
-                                           ", below 4 GB: the #178 case" if img[0] == 2 and img[1] < 1 << 32 else "")
+        where = (" (PIE: loaded above 4 GB)" if img[0] == 3 else
+                 " (non-PIE image at %#x%s)" % (img[1], ", below 4 GB: the #178 case" if img[1] < 1 << 32 else ""))
     if not run_it:
         print("ok %s: unit built, merged and linked%s (not run on this host)" % (what, where))
         return
