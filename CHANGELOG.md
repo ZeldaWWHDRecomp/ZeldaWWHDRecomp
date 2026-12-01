@@ -275,10 +275,12 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
-- **Decomp version: "Faster rendering (replays unchanged draws)" is off by default** (#745, thanks @radialmonster).
-  Its replayed in-between frames can leave shadows and some effects a game step behind during camera pans, which
-  hasn't been fixed reliably yet, so frames are now drawn in full again unless you turn it on (Settings › Graphics ›
-  Frame rate). A saved "on" from before stays on; `WWHD_RENDER_REPLAY=1` turns it on for one start.
+- **Decomp version: "Faster rendering" no longer replays the frames between game steps** (#745, thanks
+  @radialmonster). The replayed in-between frames could leave shadows and other per-frame values a game step behind
+  during camera pans, so they are no longer part of the setting: those frames are drawn in full again. "Faster
+  rendering" stays on by default for the rest (the game doesn't wait for the GPU before its next step, and plans no
+  more in-between frames than the GPU can draw in time). The cheap in-between frames can still be turned on for tests
+  with `WWHD_CHEAPIB=1` and its related switches.
 
 - **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
   letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;

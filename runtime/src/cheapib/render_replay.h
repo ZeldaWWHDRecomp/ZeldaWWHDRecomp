@@ -1,8 +1,9 @@
-// Settings > Graphics > Frame rate "Faster rendering (replays unchanged draws)": the decomp build's fast mode turns on
-// cheap in-between frames and the DrawDone wait off the critical path as one set (decomp build, fast mode only; the
+// Settings > Graphics > Frame rate "Faster rendering (replays unchanged draws)": the decomp build's fast mode turns
+// the DrawDone wait off the critical path (c2) and the GPU cap on as one set. The cheap in-between frames (WWHD_CHEAPIB,
+// _S2, _B1, _B1_SKIP) were part of it until 2026-12-01 and are now off for everyone (#745: their replayed in-betweens
+// left the shadow prepass a step behind); only their own environment variables turn them on (decomp build, fast mode only; the
 // normal build and the decomp build's other modes have no such setting and keep their defaults):
-//   WWHD_CHEAPIB=1, WWHD_CHEAPIB_S2=0xFFF (stages 1 and 2, every moving part), WWHD_CHEAPIB_B1=1 and
-//   WWHD_CHEAPIB_B1_SKIP=1 (replayed Vulkan commands, the held slot), WWHD_DRAWOFF=2 (c2), WWHD_DRAWOFF_GPU_CAP=1 (a
+//   WWHD_DRAWOFF=2 (c2), WWHD_DRAWOFF_GPU_CAP=1 (a
 //   step plans no more in-betweens than the GPU draws with its logic frame in the step). Their own defaults with
 //   these on stay as measured: WWHD_CHEAPIB_B1_FAST 31, WWHD_DRAWOFF_FLIP_TIME 1, WWHD_DRAWOFF_SLOT_AHEAD 1,
 //   WWHD_DRAWOFF_RENDER_COST 1, WWHD_DRAWOFF_GRID_KEEP 1.
@@ -16,7 +17,7 @@
 //
 // Precedence (each read once): a set environment variable of the list above wins for itself; else
 // WWHD_RENDER_REPLAY=0/1 (tests: the whole set off or on, not saved); else the saved setting (hostui key
-// "renderReplay", default off).
+// "renderReplay", default on).
 #pragma once
 
 namespace cheapib::render_replay {

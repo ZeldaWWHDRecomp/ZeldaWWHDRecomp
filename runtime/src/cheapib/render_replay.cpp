@@ -17,10 +17,9 @@ namespace {
 
 struct Value { const char* name; const char* value; };
 constexpr Value kSet[] = {
-    {"WWHD_CHEAPIB", "1"},
-    {"WWHD_CHEAPIB_S2", "0xFFF"},
-    {"WWHD_CHEAPIB_B1", "1"},
-    {"WWHD_CHEAPIB_B1_SKIP", "1"},
+    // (cheap in-between frames, WWHD_CHEAPIB / _S2 / _B1 / _B1_SKIP, are no longer part of the set: their replayed
+    // in-betweens left per-frame values such as the shadow prepass a step behind, #745; user 2026-12-01: off for
+    // everyone, only their own environment variables turn them on)
     {"WWHD_DRAWOFF", "2"},
     {"WWHD_DRAWOFF_GPU_CAP", "1"},  // (drawoff/gpu_cap.h: no more in-betweens than the GPU draws in a step)
 };
@@ -30,7 +29,7 @@ const char* g_reason = nullptr;
 bool read_chosen() {
     if (const char* e = getenv("WWHD_RENDER_REPLAY")) return atoi(e) != 0;
     std::string value;
-    return hostui::get("renderReplay", value) && value == "1";  // default off (user 2026-12-01: replay artefacts, #745)
+    return !hostui::get("renderReplay", value) || value != "0";  // default on (with the GPU cap, user 2026-11-20)
 }
 
 bool read_active() {
