@@ -14,8 +14,8 @@ struct Point {float x=0,y=0,z=0;};
 // (SetTypeForce's m524/m528, HD 0x528/0x52C, read and cleared by nextType every step), and dCamSetup_c's
 // mForceLockOffDist (mCamSetup at 0x73C, field 0x78); the game's distance is 1800 units (rodata 0x1004481C)
 inline constexpr uint32_t LockId=0x130,LockActor=0x134,LockTimer=0x138,ForcedType=0x528,ForcedTarget=0x52C,LockOffDistance=0x73C+0x78;
-// the game's camera types (dCamera_c::types: 0x40 each, the name in the first 24 bytes; type_num before it)
-inline constexpr uint32_t TypeTable=0x10049350,TypeCount=0x10049348,TypeStride=0x40,TypeNameBytes=24,NoType=0xFF;
+// the game's camera types (dCamera_c::types at 0x10049350, type_num at 0x10049348; 0x40 each, the name in the first 24 bytes; GD() at the use in mod_actor.cpp)
+inline constexpr uint32_t TypeStride=0x40,TypeNameBytes=24,NoType=0xFF;
 inline constexpr float kFrameDistance=4000;   // while framed: the actor may be up to 40 m from Link
 inline constexpr float kLocalLimit=5000;      // a focus point within 50 m of the actor's origin
 inline bool valid_local(Point p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::fabs(p.x)<=kLocalLimit&&std::fabs(p.y)<=kLocalLimit&&std::fabs(p.z)<=kLocalLimit;}

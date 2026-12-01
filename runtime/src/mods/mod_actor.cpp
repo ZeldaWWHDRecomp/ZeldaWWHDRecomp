@@ -134,8 +134,8 @@ void camera_release(uint32_t play,uint32_t process){
 // a camera type of the game by its name (dCamera_c::GetCameraTypeFromCameraName), or NoType
 uint32_t camera_type_index(const std::string& name){
     if(name.empty()||name.size()>=camera::TypeNameBytes)return camera::NoType;
-    const uint32_t count=ld32(GD(camera::TypeCount));if(count==0||count>=camera::NoType)return camera::NoType;
-    for(uint32_t i=0;i<count;++i){const uint32_t at=GD(camera::TypeTable)+i*camera::TypeStride;bool same=true;
+    const uint32_t count=ld32(GD(0x10049348));if(count==0||count>=camera::NoType)return camera::NoType;
+    for(uint32_t i=0;i<count;++i){const uint32_t at=GD(0x10049350)+i*camera::TypeStride;bool same=true;
         for(size_t k=0;k<=name.size()&&same;++k)same=ld8(at+uint32_t(k))==(k<name.size()?uint8_t(name[k]):0);if(same)return i;}
     return camera::NoType;
 }
