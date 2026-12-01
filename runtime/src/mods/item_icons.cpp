@@ -424,6 +424,10 @@ Bytes extend_pack(const Bytes& pack, const std::vector<Bytes>& icons) {
     auto it = members.find(kMember);
     if (it == members.end()) fail(std::string("no ") + kMember + " in the pack");
     it->second = yaz0_compress(archive(extend(read_sarc(yaz0_decode(it->second)), icons)));
+    return pack_archive(members);
+}
+
+Bytes pack_archive(const std::map<std::string, Bytes>& members) {
     return sarc_with(members, [](const std::string&, const Bytes&) -> uint32_t { return 0x2000; });
 }
 

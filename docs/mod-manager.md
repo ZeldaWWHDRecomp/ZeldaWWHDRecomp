@@ -622,6 +622,39 @@ by the port itself (docs/rtl-text.md); a Cemu code patch that such a
 translation ships for that purpose is not needed. Install only its `content`
 folder: a package with a code patch is refused as a whole (see below).
 
+### Text mods: merged per message
+
+A content mod's 2D language pack is not used as a whole file: it is merged per
+message over the pack the game would read without it (a randomized game's own
+pack, a language source's, or the installed game's), so a text mod and a
+randomized game, which adds its own messages for its items, work together
+(#740; `runtime/src/mods/text_merge.{h,cpp}`).
+
+* **Message files** (`<name>_msbt.szs` in the pack, holding `<name>.msbt`) are
+  merged by message label. A message the mod changed (it differs from the
+  installed game's own) or added is the mod's. A message the mod left as the game
+  has it keeps the base pack's line, so a seed's changed line is not undone by the
+  mod's copy of the game's line. Messages the mod's file lacks are kept from the
+  base pack. Attributes and styles stay with their message.
+* **Other members** (fonts, layouts) the mod changed are the mod's; members it
+  left as the game has them, and members only the base pack has, are the base's.
+* **Safety net:** a message file or archive of the mod that can't be read (not
+  a big-endian UTF-16 MSBT with the usual `LBL1`/`ATR1`/`TSY1`/`TXT2` sections)
+  is taken from the base pack, so no message the game asks for goes missing. A
+  mod pack that is not a pack at all is read as it is.
+* The merged pack is built once on the player's machine and kept in
+  `ModManager/TextCache` (it is built again when the mod, the seed or the game
+  file changes). When the mod's pack already has every message of the base
+  pack, the mod's file is read unchanged.
+* The log says what happened: `[text] <pack>: the content mod's text merged per
+  message over <base>: N messages of the mod, M kept from the base ...`, with
+  the labels taken from the base pack (for example `00165, 00191`).
+
+**For mod authors:** ship your whole pack as before, or only the message
+archives you change; either way only your changed lines replace the game's.
+To remove a line from the game, change its text: a message missing from your
+pack is the game's (or the seed's).
+
 These conventions follow the upstream [SDCafiine documentation](https://github.com/wiiu-env/sdcafiine_plugin)
 and [Cemu graphic-pack format](https://github.com/cemu-project/cemu_graphic_packs/wiki/How-to-create-Graphic-Packs).
 Support here covers **content file replacement only**. The importer rejects

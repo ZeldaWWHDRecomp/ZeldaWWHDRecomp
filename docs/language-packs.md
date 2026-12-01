@@ -95,8 +95,9 @@ folder).
   "local" file device, as `/vol/content/Cafe/JP/Pack/permanent_2d_EuGerman.pack` (a folder no disc
   has; the redirect and the content mods match the pack under any `Pack/` folder).
 * **File system** (`hle/fs.cpp`): a read of the active source's pack name (any case, any prefix) is
-  served from the language source; a content mod's file of the same name still comes first;
-  writers are never redirected. Nothing else is redirected.
+  served from the language source; a content mod's file of the same name still comes first,
+  merged per message over the language source's pack (docs/mod-manager.md, "Text mods: merged per
+  message"); writers are never redirected. Nothing else is redirected.
 * The name prompt reads its allowed characters from the active pack's `CKingMsg` font
   (`overlay/game_font.cpp`).
 
