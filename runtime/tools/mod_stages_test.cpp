@@ -1,5 +1,6 @@
 #include "../src/mods/mod_stages_corner.h"
 #include "../src/mods/mod_stages_map_floors.h"
+#include "../src/mods/mod_stages_map_style.h"
 // SPDX-License-Identifier: MPL-2.0
 // Mod stages: the manifest's "stages" section, the stage names and the builder's recipe (mod_stages_manifest.h).
 #include <cassert>
@@ -77,7 +78,7 @@ int main() {
         assert(corner_markers(stage, 2, true, 0).empty());
     }
 
-    // the dungeon map's floors: the buttons, the floor shown (Link's on opening, a button's until he moves on)
+    // the dungeon map's floors: which get a button, the game's buttons, floor numbers and labels
     {
         struct R { unsigned room; int floor; };
         const std::vector<R> rooms = {{0, 1}, {1, 1}, {2, 2}, {3, -1}, {4, 3}};
@@ -89,59 +90,59 @@ int main() {
         const std::vector<R> many = {{0, -2}, {1, -1}, {2, 1}, {3, 2}, {4, 3}, {5, 4}};
         assert((map_floors(many, true, none, 0) == std::vector<int>{-1, 1, 2, 3, 4}));  // the game's five buttons: the highest five
 
-        // the buttons: stacked, the lowest at the bottom, centred on the column; a touch finds its button
-        for (size_t n = 1; n <= 5; ++n) {
-            const FloorButton lo = floor_button(n, 0), hi = floor_button(n, n - 1);
-            assert((n == 1 || lo.y > hi.y) && std::fabs((lo.y + hi.y) / 2 + kFloorButtonH / 2 - kFloorButtonsMid) < 0.01f && hi.y > 132 && lo.y + lo.h < 422);
+        // the game's buttons: stacked from the bottom, the lowest floor's at the bottom; a touch finds its button
+        for (size_t n = 1; n <= 5; ++n)
             for (size_t i = 0; i < n; ++i) {
-                const FloorButton b = floor_button(n, i);
+                const FloorButton b = floor_button(i);
                 assert(floor_button_at(n, b.x + b.w / 2, b.y + b.h / 2) == int(i));
+                assert(i == 0 || floor_button(i).y < floor_button(i - 1).y);
             }
-        }
-        assert(floor_button_at(3, 100, 265) == -1 && floor_button_at(3, 200, 400) == -1 && floor_button_at(0, 200, 265) == -1);
+        assert(std::fabs(floor_button(0).y + kFloorButtonH / 2 - 345) < 0.01f && std::fabs(floor_button(4).y + kFloorButtonH / 2 - 161) < 0.01f);
+        assert(floor_button_at(3, 100, 345) == -1 && floor_button_at(3, 200, 400) == -1 && floor_button_at(0, 200, 345) == -1);
+        assert(floor_button_at(2, 200, 253) == -1);  // the third slot: no button of two
 
-        const std::vector<int> floors = {-1, 1, 2, 3};
-        MapFloorView v;
-        v.press(2);  // closed: no effect
-        assert(v.update(true, 1, 0, floors) == 1);  // opens on Link's floor
-        v.press(0);
-        assert(v.update(true, 1, 0, floors) == -1);  // the lowest button: B1
-        assert(v.update(true, 1, 0, floors) == -1);  // kept
-        v.press(3);
-        assert(v.update(true, 1, 0, floors) == 3);
-        v.press(4);  // a button without a floor
-        assert(v.update(true, 1, 0, floors) == 3);
-        assert(v.update(true, 1, 1, floors) == 1);  // Link goes into another room: his floor again
-        v.press(2);
-        assert(v.update(true, 1, 1, floors) == 2);
-        assert(v.update(true, 2, 2, floors) == 2 && v.update(true, 2, 2, floors) == 2);  // he walks up: his new floor
-        v.press(1);
-        assert(v.update(true, 2, 2, floors) == 1);
-        assert(v.update(false, 2, 2, floors) == 0);  // closed
-        assert(v.update(true, 2, 2, floors) == 2);  // reopens on Link's floor
-        v.press(0);
-        assert(v.update(true, 2, 2, {2}) == 2);  // only his floor shown (no dungeon map): the button is his floor's
-        v.press(1);
-        assert(v.update(true, 2, 2, {2}) == 2);
-        // the D-pad (the TV's page): a floor up or down from the one shown, none past the ends
-        v.step(1);
-        assert(v.update(true, 2, 2, floors) == 3);
-        v.step(1);
-        assert(v.update(true, 2, 2, floors) == 3);
-        v.step(-1);
-        assert(v.update(true, 2, 2, floors) == 2);
-        v.step(-1);
-        assert(v.update(true, 2, 2, floors) == 1);
-        v.step(-1), v.step(-1);  // one step per update
-        assert(v.update(true, 2, 2, floors) == -1 && v.update(true, 2, 2, floors) == -1);
-        v.step(-1);
-        assert(v.update(true, 2, 2, floors) == -1);
-        assert(v.update(true, 2, 3, floors) == 2);  // another room: Link's floor
+        // the game's floor numbers and the buttons' labels
+        assert(floor_code(1) == 0x80 && floor_code(2) == 0x81 && floor_code(-1) == 0x7F && floor_code(-3) == 0x7D && floor_code(5) == 0x84);
+        for (int f : {-5, -4, -3, -2, -1, 1, 2, 3, 4, 5}) assert(floor_of_code(floor_code(f)) == f);
+        assert(floor_of_code(10) == 0 && floor_of_code(0x85) == 0);
+        auto english = [](const std::string& n) { return n == "B2" || n == "B1" || n == "1F" || n == "2F" || n == "3F" || n == "4F" ? n : std::string(); };
+        auto spanish = [](const std::string& n) {  // (made-up words: what matters is where the number sits)
+            return n == "B2" ? std::string("S2") : n == "B1" ? std::string("S1") : n == "1F" ? std::string("P1") : n == "2F" ? std::string("P2") : std::string();
+        };
+        auto none_text = [](const std::string&) { return std::string(); };
+        assert(floor_label(-2, english) == "B2" && floor_label(-3, english) == "B3" && floor_label(5, english) == "5F" && floor_label(4, english) == "4F");
+        assert(floor_label(-1, spanish) == "S1" && floor_label(-5, spanish) == "S5" && floor_label(3, spanish) == "P3" && floor_label(5, spanish) == "P5");
+        assert(floor_label(-3, none_text) == "B3" && floor_label(2, none_text) == "2F");
 
         Door boss; boss.a = 2; boss.b = 4; boss.lock = "boss";
         assert(door_on_floor(rooms, boss, 2) && door_on_floor(rooms, boss, 3) && !door_on_floor(rooms, boss, 1));
         Door inner; inner.a = inner.b = 3;
         assert(door_on_floor(rooms, inner, -1) && !door_on_floor(rooms, inner, 1));
+    }
+
+    // a room of the dungeon map in the game's style: a hatched dark inside, a light band along the edge, a soft rim
+    {
+        const uint32_t w = 10, h = 8;
+        std::vector<uint8_t> pic(w * h * 4, 0);
+        for (uint32_t y = 2; y < 6; ++y)
+            for (uint32_t x = 2; x < 8; ++x) pic[(y * w + x) * 4 + 3] = 255;  // a 6 x 4 floor
+        uint32_t ow = 0, oh = 0;
+        const std::vector<uint8_t> la = room_shape(pic.data(), w, h, 2, ow, oh, 3, 2);
+        assert(ow == 26 && oh == 22 && la.size() == size_t(ow) * oh * 2);
+        auto at = [&](uint32_t x, uint32_t y) { return std::pair<int, int>{la[(y * ow + x) * 2], la[(y * ow + x) * 2 + 1]}; };
+        const uint32_t pad = 3, x0 = pad + 4, y0 = pad + 4;   // the floor's first output pixel
+        assert(at(x0, y0 + 3).first > 200 && at(x0, y0 + 3).second == 255);     // the band along the edge: light
+        assert(at(x0 + 6, y0 + 4).first < 120 && at(x0 + 6, y0 + 4).second == 255);  // the inside: dark
+        assert(at(x0 - 1, y0 + 4).second > 0 && at(x0 - 1, y0 + 4).second < 255);   // the rim just outside
+        assert(at(0, 0).second == 0 && at(x0 - 4, y0 + 4).second == 0);               // further out: nothing
+        const RoomPicture seen = colour_room(la, ow, oh, kRoomVisited), faint = colour_room(la, ow, oh, kRoomUnvisited);
+        auto px = [&](const RoomPicture& p, uint32_t x, uint32_t y) { return &p.rgba[(y * ow + x) * 4]; };
+        const uint8_t* inside = px(seen, x0 + 6, y0 + 4);
+        assert(inside[0] > 200 && inside[2] < inside[1] && inside[3] == 180);  // sand at the material's alpha
+        const uint8_t* edge = px(seen, x0, y0 + 3);
+        assert(edge[0] < inside[0] && edge[2] < 40 && edge[3] == 180);         // the brown edge
+        assert(px(faint, x0 + 6, y0 + 4)[3] == 100 && px(faint, x0 + 6, y0 + 4)[0] < 120);  // faint grey
+        assert(px(seen, 0, 0)[3] == 0);
     }
 
     std::vector<Stage> stages;
@@ -417,6 +418,19 @@ int main() {
             if (std::string(bad) == "\"scale\": 1.3") t.replace(t.find("\"large\""), 7, "\"small\"");  // a small tree has no size
             else t.replace(t.find("\"scale\": 1.3"), 12, bad);
             assert(!parse(parse_json(t), m, why) && why.find("scale") != std::string::npos);
+        }
+    }
+
+    // a room's own picture on the dungeon map ("map_image")
+    {
+        std::string text = kValid;
+        text.replace(text.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, "\"map_image\": \"map/chamber.png\", ");
+        std::vector<Stage> m;
+        assert(parse(parse_json(text), m, why) && m[0].rooms[0].map_image == "map/chamber.png" && m[0].rooms[1].map_image.empty());
+        for (const char* bad : {"\"map/chamber.jpg\"", "\"../chamber.png\"", "\"/abs/chamber.png\"", "7"}) {
+            std::string t = text;
+            t.replace(t.find("\"map/chamber.png\""), std::strlen("\"map/chamber.png\""), bad);
+            assert(!parse(parse_json(t), m, why) && why.find("map_image") != std::string::npos);
         }
     }
 

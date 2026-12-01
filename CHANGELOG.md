@@ -25,6 +25,28 @@ what is on `devel` and not released yet (also in the
   `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
   the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
   chooses (a head, a weak spot).
+- **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
+  Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
+  turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
+  when needed** fades the button cluster (A, B, X, Y, R and ZR with their action words) and the d-pad's icons while
+  nothing calls for them; they come back while an enemy is locked on or an item is in hand, for 4 seconds after an
+  item is set on X, Y or R, and when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or
+  until the action goes away). The everyday words (Roll while running, Crouch, the sword) don't count, and the
+  game's own prompt at the bottom of the screen ("A Open") always shows. Menus, talks and scenes show the HUD as
+  usual. A new shortcut, **Show HUD** (Settings › Shortcuts, unbound by default; D-pad Down suits it, the
+  right-stick click is the game's first person), brings everything back for 5 seconds. In the settings overlay, the
+  item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
+  for a run.
+
+- **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
+  the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
+  the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop
+  ladder, the rising stairs and the light bridge (`"target"`: the game actor or the mod-stage kind, `"texture"`: which
+  of its game textures). The port binds them itself, without code, to every instance in the package's own stages
+  (or the `"stage"` named: another package's stage, or every mod stage); Nintendo's dungeons keep their look. Content
+  packages with stages can declare them too, up to eight per package. `tools/story_mods/actor_textures.py` writes the
+  pieces' game textures from your own files as PNGs to paint over. (`docs/mod-sdk-v3.md`, "Textures on the moving
+  pieces and gates of mod stages".)
 - **Mod stages: your own models in your stage.** A package's SDK v3 actors (static or skinned models with their
   paths, combat, talk and code-mod behaviour) and room paths can stand in one of the package's own mod stages:
   `"stage": "stage:<stage id>"`. The port changes it to the stage's game name when the package loads; the actor
@@ -45,6 +67,13 @@ what is on `devel` and not released yet (also in the
   compass. The map opens on Link's floor and goes back to it when he moves into another room; his mark shows only
   on his floor, whose button keeps a red dot. The port now draws the floor buttons and the title itself: the game's
   own showed the template dungeon's floors and name under the stage's. The floors are the rooms' `floor` fields.
+- **Mod stages: the dungeon map looks like Nintendo's.** A mod stage's map page is now the game's own page set to
+  the stage: the game's floor buttons with the stage's floors (B5 to 5F) in the game's font and words, Link's face
+  beside his floor's button, the boss skull beside the boss floor with the compass, and the stage's title on the
+  banner in the game's font. The plan is drawn as the game draws its dungeons: sand rooms with a brown edge, faint
+  grey rooms that only the dungeon map shows, the game's door marks, stair plates with the floor they lead to, the
+  game's chest icon (closed chests; opened ones leave the map) and boss skull, and Link's face with his arrow. A
+  room can have a picture of its own on the map (`map_image`). (`docs/mod-stages.md`, "The dungeon map".)
 - **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
   (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
   `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
@@ -291,6 +320,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
+  only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
+  3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,
+  more often with more calls). Each stream is now a lock-free queue between the mod's calls and the mixer, so the
+  mixer never waits and never skips, and the mod's calls no longer get "busy" because the mixer is running.
 - **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
   Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
   version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about

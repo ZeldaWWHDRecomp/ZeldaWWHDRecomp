@@ -278,7 +278,9 @@ u32 wwhd_particle_at(const char* effect,f32 x,f32 y,f32 z,f32 scale,u32 alpha);
  * create, after the game's create returned 4 (cPhs_COMPLEATE) and before its first
  * execute/draw. The port re-binds it on every draw while the instance lives; after
  * a full-state load an instance restored from the state draws the game's texture.
- * Returns WWHD_ACTOR_TEXTURE_BOUND (1) or a refusal below; nothing is changed then. */
+ * Returns WWHD_ACTOR_TEXTURE_BOUND (1) or a refusal below; nothing is changed then.
+ * Textures for the moving pieces and gates of mod stages (a target other than
+ * Obj_Magmarock) are bound by the port itself; this call answers UNKNOWN for them. */
 enum { WWHD_ACTOR_TEXTURE_BOUND=1, WWHD_ACTOR_TEXTURE_NOT_ADMITTED=0,
        WWHD_ACTOR_TEXTURE_UNKNOWN=-1, WWHD_ACTOR_TEXTURE_OUTSIDE_WINDOW=-2,
        WWHD_ACTOR_TEXTURE_LAYOUT=-3, WWHD_ACTOR_TEXTURE_UNAVAILABLE=-4,

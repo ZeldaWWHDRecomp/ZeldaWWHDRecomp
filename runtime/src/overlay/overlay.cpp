@@ -1963,6 +1963,10 @@ void tab_display() {
 #endif
     // HUD fades (mods/hud_fade.h): every platform
     heading("Screen (HUD)");
+    if (check("Minimal HUD", mods::hud_minimal_on(), &v)) hostui::post([v] { mods::set_hud_minimal_on(v); });
+    help("Turns on all the fades below at once (hearts, rupees, magic and buttons), for a clean picture and "
+         "against burn-in on OLED screens. The Show HUD shortcut (Settings > Shortcuts) brings everything back "
+         "for a few seconds.");
     if (check("Hearts only in combat", mods::hud_fade_on(0), &v)) hostui::post([v] { mods::set_hud_fade_on(0, v); });
     help("The hearts fade out unless the sword is drawn, an enemy is locked on, Link was hit or healed in the "
          "last 5 seconds, or his life is low.");
@@ -1970,6 +1974,10 @@ void tab_display() {
     help("The rupee counter shows for a few seconds after the count changed, and in shops.");
     if (check("Magic only while used", mods::hud_fade_on(2), &v)) hostui::post([v] { mods::set_hud_fade_on(2, v); });
     help("The magic bar shows for a moment whenever magic is used or refilled.");
+    if (check("Buttons only when needed", mods::hud_fade_on(3), &v)) hostui::post([v] { mods::set_hud_fade_on(3, v); });
+    help("The button icons (A, B, X, Y, R, ZR and the d-pad's) fade out unless an enemy is locked on, an item is "
+         "in hand, an item was set on X, Y or R, or a button shows a new action such as Open, Speak or Climb: "
+         "then for a few seconds, or until the action goes away. In menus, talks and scenes they show as usual.");
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
     help("The Picto Box's finder fills the screen instead of its small window. The photo is still what the "
          "corner marks frame.");
@@ -4137,6 +4145,7 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kVolumeDown: audio::set_master_volume(std::max(0.0f, audio::master_volume() - 0.05f)); break;
         case kVolumeUp: audio::set_master_volume(std::min(1.0f, audio::master_volume() + 0.05f)); break;
         case kAimStick: ss::notice(mods::switch_aim_stick()); break;  // #666: saved; the next pad read uses it
+        case kShowHud: mods::hud_show_all(); break;  // #453: the faded HUD for 5 s (the next logic step)
         default: break;
         }
         hostui::graphics_changed();

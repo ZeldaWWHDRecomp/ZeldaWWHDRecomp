@@ -209,6 +209,8 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
     {"VolumeUp", "Volume up", "Display and audio", {}, {}},
     // #666 follow-up: unbound by default (no key, no button); overlay::activate_shortcut flips the saved choice
     {"AimStick", "Switch first-person aiming", "Controls", {}, {}},
+    // #453: unbound by default; overlay::activate_shortcut brings the HUD fades' elements back for 5 s
+    {"ShowHud", "Show HUD", "Screen (HUD)", {}, {}},
 };
 const ShortcutInfo& shortcut_info(int a) { return kShortcuts[a]; }
 std::array<ShortcutBinding, kShortcutCount> shortcut_defaults() {
