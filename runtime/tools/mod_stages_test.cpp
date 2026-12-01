@@ -719,7 +719,7 @@ int main() {
                {"id": "crystal", "actor": "crystal_switch", "sets": "turn", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "zone", "actor": "area_switch", "sets": "wall", "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "ride", "actor": "moving_platform", "path": [{"x": 1000, "y": 0, "z": 0}, {"x": 1000, "y": 500, "z": 800}], "speed": 3, "loop": true,
-                "position": {"x": 100, "y": 0, "z": 200}, "angle": 90},
+                "dwell_s": 2.5, "position": {"x": 100, "y": 0, "z": 200}, "angle": 90},
                {"id": "glide", "actor": "moving_platform", "path": [{"x": 0, "y": 0, "z": 900}], "smooth": true, "position": {"x": 0, "y": 0, "z": 0}},
                {"id": "lift", "actor": "elevator", "switch": "lift", "position": {"x": 0, "y": 0, "z": 0}, "angle": 90},
                {"id": "sink", "actor": "elevator", "switch": "lift", "starts": "up", "position": {"x": 0, "y": 0, "z": 0}},
@@ -750,6 +750,10 @@ int main() {
         const auto& path = acts[3].get("path").array;
         assert(path.size() == 3 && path[0].array[0].number == 100 && path[0].array[2].number == 200 && path[2].array[1].number == 500);
         assert(acts[3].get("angle").number == 90);
+        // its rest (dwell_s 2.5): 25 tenths in each point's fourth byte (the port's hook waits 75 frames at each stop)
+        for (const auto& q : path) assert(q.array[3].number == 25);
+        assert(k.rooms[0].actors[3].moving.dwell == 2.5 && platform_dwell_frames(25) == 75);
+        for (const auto& q : acts[4].get("path").array) assert(q.array[3].number == 0);  // none given: no rest
         // smooth (bit 31), the default speed 2 m/s (index 3), back and forth (no loop flag)
         assert(word(4) == (1u << 31 | 3u << 16 | 0xFFu) && acts[4].get("path_loop").type == Value::Null && acts[4].get("path").array.size() == 2);
         // Hbrf1: no event (0xFF at p >> 16), type 1 (rises on the switch) / 0 (sinks), its switch
@@ -799,6 +803,31 @@ int main() {
         bad += !refuse("\"actor\": \"beamos\", \"range_m\": 9", "\"actor\": \"beamos\", \"switch\": 3", "not a field of a beamos");
         bad += !refuse("\"actor\": \"crystal_switch\", \"sets\": \"turn\"", "\"actor\": \"crystal_switch\", \"sets\": \"turn\", \"switch\": 4", "moving platforms and traps");
         bad += !refuse("\"loop\": true", "\"loop\": 1", "true or false");
+        bad += !refuse("\"dwell_s\": 2.5", "\"dwell_s\": 10.5", "0 to 10");
+        bad += !refuse("\"dwell_s\": 2.5", "\"dwell_s\": -1", "0 to 10");
+        bad += !refuse("\"dwell_s\": 2.5", "\"dwell_s\": 1.25", "steps of 0.1");
+        bad += !refuse("\"dwell_s\": 2.5", "\"dwell_s\": \"2\"", "0 to 10");
+        bad += !refuse("\"smooth\": true", "\"smooth\": true, \"dwell_s\": 1", "no \"dwell_s\"");
+        bad += !refuse("\"actor\": \"beamos\", \"range_m\": 9", "\"actor\": \"beamos\", \"dwell_s\": 1", "not a field of a beamos");
+        bad += !refuse("\"actor\": \"crystal_switch\", \"sets\": \"turn\"", "\"actor\": \"crystal_switch\", \"sets\": \"turn\", \"dwell_s\": 1", "moving platforms and traps");
+        {  // a smooth platform with no rest is fine; 0 and 10 are the ends of the range
+            std::string text = mv;
+            text.replace(text.find("\"smooth\": true"), 14, "\"smooth\": true, \"dwell_s\": 0");
+            text.replace(text.find("\"dwell_s\": 2.5"), 14, "\"dwell_s\": 10");
+            std::vector<Stage> o;
+            std::string why2;
+            assert(parse(parse_json(text), o, why2) && o[0].rooms[0].actors[3].moving.dwell == 10 && platform_dwell_tenths(10) == 100);
+        }
+        {  // coming to rest: on at the slow speed, then exactly on the point
+            float pos[3] = {0, 0, 0};
+            const float target[3] = {30, 0, 40};
+            assert(!platform_arrive(pos, target, 20) && std::fabs(pos[0] - 12) < 1e-4f && std::fabs(pos[2] - 16) < 1e-4f);
+            assert(!platform_arrive(pos, target, 20) && std::fabs(pos[0] - 24) < 1e-4f);
+            assert(platform_arrive(pos, target, 20) && pos[0] == 30 && pos[1] == 0 && pos[2] == 40);
+            assert(platform_arrive(pos, target, 0));  // already there
+            float stuck[3] = {0, 0, 0};
+            assert(!platform_arrive(stuck, target, 0) && stuck[0] == 0);
+        }
         bad += !refuse("\"actor\": \"floor_spikes\", \"switch\": 9", "\"actor\": \"floor_spikes\", \"switch\": 70", "0..63");
         assert(!bad);
         // Check: a spike wall whose next switch is in use; a driven kind whose switch nothing sets

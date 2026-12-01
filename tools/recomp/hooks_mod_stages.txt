@@ -14,3 +14,4 @@
 026564D4  # hdDungeonMap_c::updatePlayerFloorPane: the boss icon beside a mod stage's boss floor (compass)
 02657B48  # hdDungeonMap_c::updateCaption: a mod stage's map title on the banner
 0265739C  # hdDungeonMap_c::updateMarkers: the template dungeon's map markers hidden on a mod stage
+02175C34  # daHmlif_c::lift_normal_move: a mod stage's moving platform rests at its stops (dwell_s)

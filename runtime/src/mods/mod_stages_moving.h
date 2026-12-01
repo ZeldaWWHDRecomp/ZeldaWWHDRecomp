@@ -30,6 +30,7 @@ struct MovingFields {
     double speed = 2;                           // a moving platform's speed (m/s, 0.5 to 4.5 in steps of 0.5)
     bool loop = false;                          // its path closes (back to its position) instead of going back and forth
     bool smooth = false;                        // it glides through the points and turns to face its way, without stopping
+    double dwell = 0;                           // a moving platform's rest at each stop (s, 0 to 10 in steps of 0.1; 0 none)
     std::string starts = "down";                // an elevator: down (rises while the switch is on) or up (sinks)
     std::string axis = "vertical";              // a rotating platform's axis
     std::array<double, 3> to{};                 // a blade trap's far end
@@ -48,12 +49,28 @@ inline bool moving_kind(const std::string& a) {
 inline constexpr const char* kMovingKinds = "moving_platform, elevator, rotating_platform, floor_spikes, blade_trap, spike_wall or beamos";
 
 // The manifest keys only the moving kinds take (the manifest's actor_keys lists them too).
-inline constexpr const char* kMovingKeys[] = {"switch", "path", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"};
+inline constexpr const char* kMovingKeys[] = {"switch", "path", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"};
 
 // Hmlif's speed table (d_a_hmlif.cpp hmlifSpeeds): index i moves (i + 1) * 5/3 units a frame, 0.5 m/s steps at 30
 // frames a second; the actor caps the index at 8.
 inline unsigned platform_speed_index(double metres_per_second) {
     return unsigned(std::clamp(std::lround(metres_per_second / 0.5) - 1, 0L, 8L));
+}
+// A moving platform's rest at its stops ("dwell_s"): tenths of a second in the fourth argument byte of each of its room
+// path's points (d_a_hmlif reads none of them), which the port's hook on daHmlif_c::lift_normal_move waits out at 30
+// frames a second (mod_stages.cpp). 0: no rest, the game's own move.
+inline constexpr double kMaxPlatformDwell = 10;
+inline uint8_t platform_dwell_tenths(double seconds) { return uint8_t(std::clamp(std::lround(seconds * 10), 0L, long(kMaxPlatformDwell * 10))); }
+inline unsigned platform_dwell_frames(uint8_t tenths) { return unsigned(tenths) * 3; }
+// One step of a platform coming to rest on its stop at the game's slow speed (cLib_addCalcPos2 with scale 1, as the
+// game's own move): true when it is there.
+inline bool platform_arrive(float pos[3], const float target[3], float speed) {
+    const float d[3] = {target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]};
+    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (len <= speed || len < 0.01f) return std::copy(target, target + 3, pos), true;
+    if (!(speed > 0)) return false;
+    for (int k = 0; k < 3; ++k) pos[k] += d[k] * (speed / len);
+    return false;
 }
 inline constexpr double kElevatorTravel = 750;  // Hbrf1: 7.5 m at 10 units a frame
 inline constexpr double kSpikeWallTravel = 300;  // Mtoge: hidden 3 m below its position
@@ -64,7 +81,7 @@ inline bool parse_moving(const std::string& actor, const mods::json::Value& av, 
     m = MovingFields{};
     auto has = [&](const char* k) { return av.get(k).type != Value::Null; };
     static const std::map<std::string, std::set<std::string>> fields = {
-        {"moving_platform", {"path", "speed", "loop", "smooth"}},
+        {"moving_platform", {"path", "speed", "loop", "smooth", "dwell_s"}},
         {"elevator", {"switch", "starts"}},
         {"rotating_platform", {"switch", "axis"}},
         {"floor_spikes", {"switch", "sound"}},
@@ -126,6 +143,13 @@ inline bool parse_moving(const std::string& actor, const mods::json::Value& av, 
         }
         if (!boolean("loop", m.loop) || !boolean("smooth", m.smooth)) return false;
         if (m.loop && m.path.size() < 2) return why = "a looping moving_platform needs at least 2 points in \"path\" (with its position, a triangle)", false;
+        if (has("dwell_s")) {
+            const Value& d = av.get("dwell_s");
+            if (d.type != Value::Number || !(d.number >= 0 && d.number <= kMaxPlatformDwell) || std::fabs(d.number * 10 - std::round(d.number * 10)) > 1e-6)
+                return why = "a moving_platform's \"dwell_s\" is 0 to 10 (seconds it rests at each stop, in steps of 0.1)", false;
+            m.dwell = d.number;
+            if (m.smooth && m.dwell > 0) return why = "a smooth moving_platform glides through its points without stopping: it has no \"dwell_s\"", false;
+        }
     }
     if (!text("starts", m.starts, {"down", "up"}) || !text("axis", m.axis, {"vertical", "horizontal"}) || !boolean("sound", m.sound)) return false;
     if (actor == "blade_trap") {
@@ -160,11 +184,14 @@ inline bool moving_native(const std::string& actor, const MovingFields& m, const
         // Hmlif (daHmlif_c::Create): its path switch p & 0xFF (0xFF none: the path never changes), room path (p >> 8) & 0xFF,
         // speed index (p >> 16) & 15, direction (p >> 20) & 3 (0 forwards), start point (p >> 22) & 31 (0: its position),
         // type (p >> 27) & 15 (0 the platform; 1 and 2 the tall ones with an eye), smooth bit 31. It always moves: an open
-        // path back and forth, a closed one round; it slows to a stop at each point unless smooth.
+        // path back and forth, a closed one round; it slows at each point unless smooth, and turns back or on without a
+        // rest (Nintendo's tower platforms never wait). Its rest (dwell_s) goes into each point's fourth byte, in tenths of a
+        // second, for the port's hook (platform_dwell_tenths).
         n.name = "Hmlif";
         n.params = (m.smooth ? 1u : 0u) << 31 | uint32_t(platform_speed_index(m.speed)) << 16 | 0xFFu;
-        n.path.push_back({position[0], position[1], position[2], 0});
-        for (const auto& q : m.path) n.path.push_back({q[0], q[1], q[2], 0});
+        const double rest = platform_dwell_tenths(m.dwell);
+        n.path.push_back({position[0], position[1], position[2], rest});
+        for (const auto& q : m.path) n.path.push_back({q[0], q[1], q[2], rest});
         n.path_byte = 1, n.path_loop = m.loop;
         return true;
     }

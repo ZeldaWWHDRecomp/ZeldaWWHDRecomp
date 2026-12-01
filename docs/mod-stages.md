@@ -628,13 +628,26 @@ sets it.
 
 | `actor` | |
 |---|---|
-| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows to a stop at each point; `"smooth": true` glides through them, turning to face its way. |
+| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows at each point and goes straight on or back, as the tower's platforms do; `"dwell_s"` (0 to 10 seconds in steps of 0.1, default 0) makes it come to rest on each point, its `position` included, and wait there that long before it moves on, as a lift waits at its landings, so Link can walk on and off. `"smooth": true` glides through the points without slowing, turning to face its way (it takes no `dwell_s`). |
 | `elevator` | The Wind Temple's lift (`Hbrf1`): the 3 m square top of a brick pillar, its top at `position` (the pillar goes on below the floor). `switch`: while it is on the lift rises 7.5 m (in about 2.5 s) and stays up; when it goes off it comes down. `"starts": "up"`: it waits 7.5 m above `position` and sinks while the switch is on. Also a block that rises out of a pit, or sinks to open a way. |
 | `rotating_platform` | The Wind Temple's turning grate (`Hami1`, about 12 m square). Each time `switch` changes (on, and off again) it makes a quarter turn. `axis`: `vertical` (default: a floor that turns about its middle; it lies flat with heading 0, `angle` is not used) or `horizontal` (it stands as a wall facing `angle`, and the first turn lays it flat like a drawbridge, the next tips it on). |
 | `floor_spikes` | One 1.5 m tile of the Wind Temple's floor spikes (`Htoge1`). While `switch` is off they stand, pulse up and down and hurt Link; while it is on they are down. A timed crystal switch (`seconds`) lowers them for that long. `"sound": false` silences a tile (the game gives one tile of a group the sound). |
 | `blade_trap` | The Wind Temple's Blade Trap (`Trap`). It waits at `position`; when Link is within 4 m in front of it on its line it rushes to `to` (or to the first wall or block in the way) and goes back; it hurts Link. `speed`: `normal` (default: 15 m/s, a second's rest), `fast` (24 m/s) or `fastest` (30 m/s, no rest). |
 | `spike_wall` | The Forsaken Fortress' spike barrier (`SMtoge`): a row of wooden spikes about 6 m wide and 1.5 m high, facing `angle` (the row runs across that direction). Hidden 3 m under the floor at `position` while `switch` is off; it rises (in about half a second) when the switch comes on and sinks when it goes off. Its collision moves with it. |
 | `beamos` | The Tower of the Gods' Beamos (`Hmos1`): it turns and fires its laser at Link inside `range_m` metres in front of it (5 to 30, default 7). |
+
+A platform Link has to board on foot (a tower's lift beside an empty shaft) needs a rest: without one it never
+stands still at a landing.
+
+```json
+{"id": "tower-lift", "actor": "moving_platform", "position": {"x": 0, "y": 0, "z": 0},
+ "path": [{"x": 0, "y": 1500, "z": 0}], "speed": 2, "dwell_s": 2.0}
+```
+
+The game's platform has no rest of its own (d_a_hmlif reads no wait from its path): the stage keeps the rest in the
+fourth argument byte of each of the platform's path points, in tenths of a second, and the port's hook on the
+platform's move (`daHmlif_c::lift_normal_move`) brings it onto the point at its slow speed, holds it there and lets
+the game's move start it again from a standstill. The rest counts 30 Hz frames, so it is the same at every frame rate.
 
 None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
 Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m tile.

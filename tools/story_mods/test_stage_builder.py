@@ -854,6 +854,26 @@ class Moving(unittest.TestCase):
         with self.assertRaises(sb.BuildError):
             sb.check_recipe(bad)
 
+    def test_platform_rest_in_point_bytes(self):
+        """a moving platform's rest (dwell_s, mod_stages_moving.h): tenths of a second in the fourth argument byte of each
+        of its path's points, the other three 0xFF; the port's hook on daHmlif_c::lift_normal_move reads it"""
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x0003FFFF, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[0, 0, 0, 20], [0, 900, 0, 20]], 'path_byte': 1},
+                                   {'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x0003FFFF, 'position': [500, 0, 0], 'angle': 0,
+                                    'path': [[500, 0, 0, 0], [500, 0, 900, 0]], 'path_byte': 1}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        rppn = sb.chunk(rc, 'RPPN')
+        self.assertEqual(rppn[1], 4)
+        points = [struct.unpack_from('>4B3f', rppn[2], 16 * i) for i in range(4)]
+        self.assertEqual([p[:4] for p in points], [(0xFF, 0xFF, 0xFF, 20)] * 2 + [(0xFF, 0xFF, 0xFF, 0)] * 2)
+        self.assertEqual(points[1][4:], (0.0, 900.0, 0.0))
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], path=[[0, 0, 0, 20], [0, 900, 0, 'x']])]
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
+
 
 class Enemies(unittest.TestCase):
     """the enemies' words come from the port's manifest (mod_stages_actors.h); a Wizzrobe's room path goes into its
