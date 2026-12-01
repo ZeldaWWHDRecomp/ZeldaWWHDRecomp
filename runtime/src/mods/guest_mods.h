@@ -13,6 +13,7 @@ namespace story_game_pieces {struct BuiltSet;}
 #include "story_native_manager_cancel_dispatch_guard.h"
 struct Cpu;
 namespace input { struct PadState; }
+namespace story_record_keys { struct Owner; }
 namespace story_native_event_depth {class Tracker;struct Call;}
 namespace story_native_outer_return {class OuterReturn;}
 namespace story_native_restore_resume {class Boundary;}
@@ -72,6 +73,9 @@ bool touch_claims();                      // a mod claims some part of the pictu
 void pad_filter(Cpu* c, input::PadState& p, bool repeat);
 inline constexpr uint32_t kRegionStart=0x7F000000,kRegionSize=0x01000000;
 std::vector<ModIdentity> enabled_mods();
+// the installed packages with story records or stages (story_record_keys.h: their record keys, from the manifest),
+// in load order; portable save states say with it whose progress they hold
+std::vector<story_record_keys::Owner> story_record_owners();
 void init(); // after dispatch::init, before guest threads start
 // Called for each loaded package with world content or quests (the world editor's inspector); set before init.
 using PackageObserver=void(*)(const std::string& mod,const std::string& name,const std::string& dir,const mods::json::Value& manifest);

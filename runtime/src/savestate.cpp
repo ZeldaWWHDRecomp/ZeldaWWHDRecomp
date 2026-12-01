@@ -30,6 +30,9 @@ void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's dr
 #include "state_load_result.h"
 #include "mods/fast_forward.h"
 #include "mods/story_store.h"
+#include "mods/story_block.h"
+#include "mods/story_record_keys.h"
+#include "portable_mod_progress.h"
 #include "mods/mod_stages.h"
 #include "editor/stage_files.h"
 #include "mods/mods.h"
@@ -269,6 +272,14 @@ void message(const char* fmt, ...) {
     LOG("[savestate] %s", buf);
     std::lock_guard<std::mutex> lk(g_mu);
     g_message = buf;
+    g_message_time = std::chrono::steady_clock::now();
+}
+
+void append_message(const std::string& more) {
+    if (more.empty()) return;
+    LOG("[savestate] %s", more.c_str());
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_message += g_message.empty() ? more : "; " + more;
     g_message_time = std::chrono::steady_clock::now();
 }
 
@@ -1175,6 +1186,104 @@ std::string now_text() {
 
 float be_f32(const uint8_t* p) { return u32_as_f32((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]); }
 
+// ---- mod progress beside a portable state (portable_mod_progress.h): `<state file>.records`
+// What loading found beside the state: nothing (a state from before, or from a session without story mods), the
+// state's own mod progress, a file of another state (stale), or a file that can't be read.
+struct ModProgressFile {
+    enum Kind { None, Valid, Stale, Damaged } kind = None;
+    pmods::Progress progress;
+    std::string why;  // (Damaged)
+};
+std::string mod_progress_path(const std::string& state_path) { return state_path + pmods::kSuffix; }
+
+// the loaded Quest Log's story area as the state's mod progress (main thread, right after capture_portable: its
+// putSave has put a mod stage's working record into the area); empty without story mods
+bool capture_mod_progress(uint32_t state_crc, pmods::Progress& out) {
+    if (!story_store::ready()) return false;
+    out = pmods::capture(story_store::area(), guestmods::story_record_owners(), state_crc);
+    return true;
+}
+
+std::string mod_progress_summary(const pmods::Progress& p) {
+    std::string text;
+    for (const auto& m : p.mods)
+        text += (text.empty() ? "" : ", ") + m.id + (m.version.empty() ? "" : " " + m.version) + ": " + std::to_string(m.records.size()) + " records";
+    if (!p.other.empty()) text += (text.empty() ? "" : ", ") + std::to_string(p.other.size()) + " records of no installed package";
+    return text.empty() ? "no records" : text;
+}
+
+// reads the file beside a state (`state_text`: the state's text, whose CRC-32 the file names)
+ModProgressFile read_mod_progress(const std::string& state_path, const std::string& state_text) {
+    ModProgressFile f;
+    const std::string path = mod_progress_path(state_path);
+    FILE* in = fopen(path.c_str(), "rb");
+    if (!in) return f;
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0 && text.size() <= pmods::kMaxFileSize) text.append(buf, n);
+    fclose(in);
+    if (!pmods::read(text, f.progress, f.why)) {
+        f.kind = ModProgressFile::Damaged;
+        LOG("[savestate] %s: not used (%s)", path.c_str(), f.why.c_str());
+        return f;
+    }
+    const uint32_t crc = pstate::crc32(state_text.data(), state_text.size());
+    if (f.progress.state_crc != crc) {
+        f.kind = ModProgressFile::Stale;
+        LOG("[savestate] %s: belongs to another state (crc32 %08X, this state %08X); not used", path.c_str(), f.progress.state_crc, crc);
+        return f;
+    }
+    f.kind = ModProgressFile::Valid;
+    return f;
+}
+
+// Puts the state's mod progress into the loaded Quest Log's story area (main thread, inside apply_portable, after
+// the state's card_to_memory and before getSave). `log`: the Quest Log the state goes into. Without the state's own
+// file the area is that Quest Log's as last saved. Only the area in memory changes: the Quest Logs' saved copies
+// and cking.sav wait for the game save, as the game's own progress from a portable state does. Returns a notice for
+// the player ("" none).
+std::string apply_mod_progress(const ModProgressFile* f, int log) {
+    if (!story_store::ready()) {
+        if (f && f->kind == ModProgressFile::Valid && f->progress.records())
+            return "This state holds mod progress, but no story mod is active: it was not loaded";
+        return "";
+    }
+    const unsigned quest_log = log >= 0 && log < int(story_block::kQuestLogs) ? unsigned(log) : 0;
+    std::string why;
+    if (f && f->kind == ModProgressFile::Valid) {
+        std::vector<uint8_t> area(story_block::kAreaSize);
+        if (pmods::build_area(f->progress, story_store::saved_area(quest_log), area.data(), why)) {
+            story_store::load_area(area.data());
+            LOG("[savestate] portable load: mod progress loaded (%s)", mod_progress_summary(f->progress).c_str());
+            std::vector<std::string> installed;
+            for (const auto& o : guestmods::story_record_owners()) installed.push_back(o.mod);
+            const auto missing = pmods::missing(f->progress, installed);
+            if (missing.empty()) return "";
+            std::string names;
+            for (const auto& m : missing) names += (names.empty() ? "" : ", ") + m;
+            return "Mod progress of " + names + " is kept aside: " + (missing.size() == 1 ? "that mod isn't" : "those mods aren't") +
+                   " installed (install it and save in game to keep it)";
+        }
+        LOG("[savestate] portable load: the mod progress does not fit (%s)", why.c_str());
+    }
+    story_store::load_area(story_store::saved_area(quest_log));
+    const std::string from = "mod progress is as last saved in Quest Log " + std::to_string(quest_log + 1);
+    LOG("[savestate] portable load: %s (%s)", from.c_str(),
+        !f || f->kind == ModProgressFile::None ? "no mod progress beside the state"
+        : f->kind == ModProgressFile::Stale    ? "the file beside it belongs to another state"
+        : f->kind == ModProgressFile::Damaged  ? f->why.c_str()
+                                               : why.c_str());
+    if (f && f->kind == ModProgressFile::Stale) return "This state's mod progress file belongs to another state: " + from;
+    if (f && f->kind == ModProgressFile::Damaged) return "This state's mod progress could not be read: " + from;
+    if (f && f->kind == ModProgressFile::Valid) return "This state's mod progress does not fit: " + from;
+    // a state from before mod progress was kept: said once per session
+    static bool said = false;
+    if (said) return "";
+    said = true;
+    return "This state has no mod progress (made by an older version): " + from;
+}
+
 // the current game as a portable state (main thread, frame boundary)
 bool capture_portable(Cpu* c, pstate::State& s, std::string& why) {
     mods::quick_use_reset();
@@ -1198,7 +1307,7 @@ bool capture_portable(Cpu* c, pstate::State& s, std::string& why) {
     memset(mem::ptr(buf), 0, pstate::kSaveDataSize);
     int32_t r;
     {
-        story_store::Quiet quiet;  // a scratch buffer: not a game save (story progress stays as it is)
+        story_store::Quiet quiet;  // a scratch buffer: not a game save (the mod progress goes beside the state: write_portable)
         r = (int32_t)guest_call(c, fn_memory_to_card, {info, buf, 0});
     }
     memcpy(mem::ptr(sv + kReturnPlace), rp, sizeof rp);
@@ -1259,7 +1368,7 @@ void apply_hd_sections(Cpu* c, const pstate::State& s) {
 }
 
 // puts a portable state into the running game; false + retry when the game is not ready yet
-bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retry) {
+bool apply_portable(Cpu* c, const pstate::State& s, const ModProgressFile* mods, std::string& notice, std::string& why, bool& retry) {
     if(!mods::save_profile::portable_compatible(s.save_profile,g_save_profile.namespace_key())) {
         why="portable state belongs to another save profile";retry=false;return false;
     }
@@ -1326,9 +1435,11 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     const uint32_t sv = ld32(kSaveInfoPtr), info = sv + kInfo, buf = scratch();
     memcpy(mem::ptr(buf), s.savedata.data(), pstate::kSaveDataSize);
     {
-        story_store::Quiet quiet;  // story progress is not part of a portable state
+        story_store::Quiet quiet;  // the mod progress comes from beside the state (below), not from the card
         if ((int32_t)guest_call(c, fn_card_to_memory, {info, buf, 0}) == -1) { why = "the game refused the save data"; return false; }
     }
+    // the mod progress before getSave: a mod stage's working record is then the state's (mod_stages.cpp getSave)
+    notice = apply_mod_progress(mods, from_title ? s.file_slot : ld8(sv + kDataNum));
     int stage_no = current_stage_no(c);
     if (stage_no >= 0 && stage_no < 16) guest_call(c, fn_getSave, {info, (uint32_t)stage_no});
     guest_call(c, fn_danInit, {info + 0x79C, 0xFFFFFFFFu});  // dSv_danBit_c::init(-1): the next stage starts fresh
@@ -1410,10 +1521,11 @@ bool read_text(const std::string& path, std::string& out, std::string& why) {
     return true;
 }
 
-bool read_portable(const std::string& path, pstate::State& s, std::string& why) {
+bool read_portable(const std::string& path, pstate::State& s, std::string& why, ModProgressFile* mods = nullptr) {
     std::string text;
     if (!read_text(path, text, why)) return false;
     if (!pstate::read(text, s, why)) return false;
+    if (mods) *mods = read_mod_progress(path, text);
     if (s.title_id != title_id()) { why = "made with another game (title " + s.title_id + ")"; return false; }
     if(!mods::save_profile::portable_compatible(s.save_profile,g_save_profile.namespace_key())) {
         why="portable state belongs to another save profile";return false;
@@ -1421,21 +1533,53 @@ bool read_portable(const std::string& path, pstate::State& s, std::string& why) 
     return true;
 }
 
-bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
-    std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
-    if (text.empty()) return false;
-    std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) { why = "cannot write " + tmp; return false; }
+bool write_text(const std::string& path, const std::string& text) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
-    if (ok) ok = host::replace_file(tmp, path);
-    else remove(tmp.c_str());
-    if (!ok) why = "write failed";
+    if (!ok) remove(path.c_str());
     return ok;
 }
 
-struct PendingPortable { std::shared_ptr<pstate::State> s; int slot = 0; std::string path; LoadResult result; };
+// the state, and its mod progress beside it (`<path>.records`, portable_mod_progress.h). Called on the main thread
+// right after capture_portable, so the mod progress is that same moment's. Both are written to temporary files
+// first: when either fails, the slot keeps its previous pair. Without story mods a file left beside the slot is
+// removed (it would belong to another state anyway).
+bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
+    std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
+    if (text.empty()) return false;
+    const std::string records = mod_progress_path(path), tmp = path + ".tmp", records_tmp = records + ".tmp";
+    pmods::Progress progress;
+    const bool with_mods = capture_mod_progress(pstate::crc32(text.data(), text.size()), progress);
+    if (with_mods && !write_text(records_tmp, pmods::write(progress))) { why = "cannot write " + records_tmp; return false; }
+    if (!write_text(tmp, text)) {
+        if (with_mods) remove(records_tmp.c_str());
+        why = "cannot write " + tmp;
+        return false;
+    }
+    if (!host::replace_file(tmp, path)) {
+        remove(tmp.c_str());
+        if (with_mods) remove(records_tmp.c_str());
+        why = "write failed";
+        return false;
+    }
+    if (with_mods) {
+        if (!host::replace_file(records_tmp, records)) {
+            remove(records_tmp.c_str());
+            why = "the mod progress could not be written";
+            LOG("[savestate] %s: %s", records.c_str(), why.c_str());
+            return false;
+        }
+        LOG("[savestate] mod progress written beside the state: %s (%s)", records.c_str(), mod_progress_summary(progress).c_str());
+    } else {
+        std::error_code ec;
+        if (std::filesystem::remove(std::filesystem::u8path(records), ec)) LOG("[savestate] %s removed (no story mods in this session)", records.c_str());
+    }
+    return true;
+}
+
+struct PendingPortable { std::shared_ptr<pstate::State> s; int slot = 0; std::string path; LoadResult result; std::shared_ptr<ModProgressFile> mods; };
 std::atomic<int> g_psave_req{0};
 PendingPortable g_pload;          // under g_mu
 bool g_pload_waiting = false;     // the "waiting for gameplay" message was shown
@@ -1564,7 +1708,8 @@ void service_portable_load(Cpu* c) {
     const uint32_t sv0 = ld32(kSaveInfoPtr);
     const int current_log = in_mem2(sv0) ? ld8(sv0 + kDataNum) : -1;
     const bool from_title = direct_start_on() && stage_name() == "sea_T";  // (a direct start: the state's own Quest Log)
-    if (!apply_portable(c, *p.s, why, retry)) {
+    std::string notice;
+    if (!apply_portable(c, *p.s, p.mods.get(), notice, why, retry)) {
         if (retry) {
             if (!g_pload_waiting) message("%s: waiting to load (%s)", portable_label(p.slot).c_str(), why.c_str());
             g_pload_waiting = true;
@@ -1603,6 +1748,7 @@ void service_portable_load(Cpu* c) {
                     area_label(p.s->stage.c_str()).c_str());
         }
         append_mod_warning(guestmods::different_mods(p.s->guest_mods,guestmods::enabled_mods()));
+        append_message(notice);
         g_arrival.result.complete(false,"superseded by a newer portable load");
         // the Link being replaced (fpcBs mBsPcId), if any: none at the title screen (a direct start; the pointer can
         // be stale after quitting to the title), where 0xFFFFFFFF (fpcM_ERROR_PROCESS_ID) is no Link's id
@@ -1858,8 +2004,9 @@ void request_load_portable_file(const std::string& path) { request_load_portable
 void request_load_portable_file(const std::string& path, std::function<void(bool,const std::string&)> done) {
     LoadResult result(std::move(done));
     auto s = std::make_shared<pstate::State>();
+    auto mods = std::make_shared<ModProgressFile>();
     std::string why;
-    if (!read_portable(path, *s, why)) {
+    if (!read_portable(path, *s, why, mods.get())) {
         message("Portable state: %s", why.c_str());
         result.complete(false,why);return;
     }
@@ -1875,7 +2022,7 @@ void request_load_portable_file(const std::string& path, std::function<void(bool
     {
         std::lock_guard<std::mutex> lk(g_mu);
         replaced=g_pload.result;
-        g_pload = PendingPortable{s, slot, path, result};
+        g_pload = PendingPortable{s, slot, path, result, mods};
     }
     replaced.complete(false,"superseded by a newer load request");
 }
@@ -2009,6 +2156,11 @@ std::string bug_report_text() {
     save = absolute(save);
     std::string out;
     if (!pstate_path.empty()) out += "Portable save state (attach): " + pstate_path + "\n";
+    if (!pstate_path.empty()) {
+        std::error_code ec;
+        const std::string records = mod_progress_path(pstate_path);
+        if (std::filesystem::exists(std::filesystem::u8path(records), ec)) out += "Its mod progress (attach): " + records + "\n";
+    }
     else out += "Portable save state: none yet (Save a state first: it is small and contains no game data)\n";
     out += "Save file (attach): " + save + "\n";
     out += "Never attach full save states (.bin): they contain game data.\n";
