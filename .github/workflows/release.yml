@@ -477,8 +477,9 @@ jobs:
         run: python3 tools/decomp_build/test_unit_merge.py --toolchain "$TOOLCHAIN" --toolchain-dir "$ZIG_DIR"
 
       - name: Decomp version host/guest pointers with the pinned zig (gabi.h in a game unit, test_guest_ptr.py)
-        # zig links a non-PIE image at 16 MB, below 4 GB: a decompiled function passed by name must still reach the
-        # guest as its WWHD address, never its host address (#178: __construct_array called 05760CB0)
+        # linked as setup links the decomp version (a PIE, loaded above 4 GB): a decompiled function passed by name
+        # must reach the guest as its WWHD address (#178: __construct_array called 05760CB0) and a raw guest address
+        # in a char / function pointer unchanged (#178: SIGILL in guest_str)
         run: python3 tools/decomp_build/test_guest_ptr.py --toolchain "$TOOLCHAIN" --toolchain-dir "$ZIG_DIR"
 
       - name: Unit tests

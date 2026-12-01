@@ -2092,7 +2092,7 @@ can declare them for its own stages, and so can a code (guest) package.
 
 | `target` (kind) | Actor | `texture` (default first) | What the picture covers |
 | --- | --- | --- | --- |
-| `Hmlif` (`moving_platform`) | the Tower of the Gods' floating platform | `V_me_lift` | the whole platform: an atlas of the gold top band, the blue sides and the gold rim (its glowing edge line `e3` is a mask and stays) |
+| `Hmlif` (`moving_platform`) | the Tower of the Gods' floating platform | `V_me_lift` | the platform's colour: an atlas of the gold top band, the blue sides and the gold rim. The orange key pattern and bands that glow on the sides are not in it: they are the mask `e3`, which the shader lights orange over the picture, and they stay (a picture changes the colour around them) |
 | `Hbrf1` (`elevator`) | the Wind Temple's lift | `h_kzsabi1` | the brick pillar and its top (a tall atlas: the carved bands one under the other) |
 | `Hami1` (`rotating_platform`) | the Wind Temple's turning grate | `h_pb01`, `h_pb04` | `h_pb01` the grate's crossed bars (a cut-out: transparent texels are holes), `h_pb04` the frame |
 | `Htoge1` (`floor_spikes`) | the Wind Temple's floor spikes | `h_kkika01` | the tile and its four holes (the spikes are drawn from `h_xkikai5`, a mask) |
@@ -2119,8 +2119,15 @@ target completes while Link's stage is a mod stage in scope, it writes the pictu
 references (in its solid heap) in the same create window, and binds it again after every native material refresh
 of its model, as for `Obj_Magmarock` above; no shared model, material or texture of the game is changed. The
 audit checks each instance's process (proc, class vtable, size), its model names and their material counts, and
-each replaced slot's texture name and FTEX; an instance that doesn't match keeps the game's look (the game's log
-says why, `[actor_textures]`).
+each replaced slot's texture name and FTEX; an instance that doesn't match keeps the game's look.
+
+The game's log (`[actor_textures]`) says what became of each texture: on entering a mod stage the textures in scope
+there, then each bind and each refusal with its reason (the check that failed: the process facts, a model that is
+not the audited one, the texture name not in the model, the solid heap, the texture cache, the create window, 128
+instances bound, another package's pictures on the instance), and a picture lost at a material refresh. Up to six
+lines per texture until Link leaves the stage, so a room of spike tiles doesn't hide the others. When he leaves the
+stage (or a state is loaded) one line per texture in scope sums it up: bound how often, or never bound and why
+("no instance was created while Link was there" when none of its rooms was entered).
 
 - **One package per instance.** When two packages give the same target a picture in the same stage, the first
   declared (in start-up order) shows its pictures on that instance; the other's are left out there (logged).

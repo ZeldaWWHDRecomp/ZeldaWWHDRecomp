@@ -3393,6 +3393,24 @@ class DecompDesktop(unittest.TestCase):
                         deepest = max(deepest, len("decomp-work\\gen\\hinc\\" + rel[len("wwhd_src/include/"):]) + 4)
         self.assertLessEqual(deepest, self.dp.DEEPEST_DECOMP_PATH)
 
+    def test_link_flags_extra(self):
+        """#178: setup's Linux decomp version is a PIE (above 4 GB, apart from the guest addresses); the others as before"""
+        dp = self.dp
+        zig = setup.Toolchain(["/z/zig", "cc", "-target", "x86_64-linux-gnu.2.35"], self.ZIG, ["/z/zig", "ar"], kind="zig")
+        mac = setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], kind="xcode-clt")
+        mingw = setup.Toolchain(["c"], ["c++"], ["ar"], rsp=True, kind="llvm-mingw")
+        self.assertEqual(dp.link_flags_extra(zig), ["-pie"])
+        self.assertEqual(dp.link_flags_extra(mac), [])
+        self.assertEqual(dp.link_flags_extra(mingw), [])
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "exe")
+            for data, want in ((b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00", 3), (b"\x7fELF\x02\x01" + bytes(10) + b"\x02\x00", 2),
+                               (b"\x7fELF\x02\x02" + bytes(10) + b"\x00\x03", 3), (b"\xcf\xfa\xed\xfe" + bytes(20), None),
+                               (b"\x7fELF\x01\x01" + bytes(12), None), (b"\x7fELF", None)):
+                with open(p, "wb") as f:
+                    f.write(data)
+                self.assertEqual(dp.elf_type(p), want, data)
+
     def test_merge_commands(self):
         dp = self.dp
         objs = ["/w/a.o", "/w/b.o"]

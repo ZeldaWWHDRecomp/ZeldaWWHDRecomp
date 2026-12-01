@@ -355,6 +355,14 @@ what is on `devel` and not released yet (also in the
     shut, and Link walked into the gate and the scene never ended. Such a door now takes the gate's switch as its bars
     on that side, so it opens only after the gate does. Check names a gate in front of a key, boss or enemies door, or
     behind a boss door, which can't work this way (`docs/mod-stages.md`, "Gates and camera shots").
+- **Mods: the log says what became of every moving-piece texture** (follow-up to #772). A mod stage's
+  `actor_textures` for its moving pieces and gates shared one log budget of 64 lines with every bind, so in a
+  dungeon whose floor spikes are created again on each room change the lines about the moving platform and the
+  Beamos were never written, and a picture that did not show gave no reason. Now each texture gets its own lines
+  per visit of the stage (binds, refusals with the check that failed, a picture lost at a material refresh), and on
+  leaving the stage one line per texture in scope says how often it was bound or why it never was (no instance
+  created, or the refusal). The SDK's targets table now says that the moving platform's glowing orange key pattern
+  is a mask the picture can't change.
 
 - **GameCube player models: a pack's own eyes and casual clothes** (#783, thanks @Tommy-See). The converter
   (Mods › Install from a file or folder) now also takes a pack's repainted pupil (`hitomi`) and all the eye shapes
@@ -438,6 +446,14 @@ what is on `devel` and not released yet (also in the
   program's own functions and texts for game addresses: a game constructor handed to the game's array helper
   arrived as a number that is no game function. They are now told apart by where the program starts; macOS,
   Windows and Android were not affected.
+- **Steam Deck and Linux: the decomp version stopped at start with signal 4** (#178, thanks @krittinen). With the
+  fix above, the game got as far as starting its audio threads and then stopped with `CRASH: signal 4` (an illegal
+  instruction). Two decompiled functions (the shadow set-up and the debug parameter tree) passed a game text's game address as if it were one
+  of the program's own texts. Below 4 GB the program could not tell the two apart, looked for a text that doesn't
+  exist and stopped on purpose. Both functions now pass the text itself. Setup also links the Linux decomp version
+  as a position-independent program, which Linux loads above 4 GB as on the other systems, so the program's own
+  addresses and the game's never overlap again (should that link fail, setup links as before and notes it in
+  setup.log). macOS, Windows and Android were not affected.
 - **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
   stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
   linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and
