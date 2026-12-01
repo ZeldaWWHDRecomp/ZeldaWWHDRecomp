@@ -48,6 +48,7 @@
 #include "background_shaders.h"
 #include "mods/cemu_pack.h"
 #include "mods/content.h"
+#include "mods/text_merge.h"
 #include "gx2/gx2.h"
 #include "recomp_table.h"
 #include "report_header.h"
@@ -911,6 +912,9 @@ int main(int argc, char** argv) {
         LOG("[code mods] off (setting or WWHD_CODE_MODS): guest code mods are not loaded; the port's own services keep their hooks");
     try { mods::packages::initialize(); }
     catch(const std::exception& e) { fatal("Cannot start mods: %s\n%s",e.what(),mod_recovery); }
+    // text mods merged per message over the game's or a seed's text (#740): the built packs next to the mods
+    if (const std::string mods_dir = mods::packages::directory(); !mods_dir.empty())
+        mods::text_merge::set_cache_dir(std::filesystem::path(mods_dir).parent_path() / "TextCache");
     // GameCube player models: the save files' choices (mod manager) to the runtime, live (mods/player_models.h)
     player_models::set_resolver([](const std::string& id) { return mods::packages::player_model_szs(id); });
     player_models::set_new_game_listener([](int file) { mods::packages::player_model_new_game(file); });

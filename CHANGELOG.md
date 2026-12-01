@@ -315,6 +315,16 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Text mods no longer softlock a randomized game's dungeon-item chests** (#740, thanks
+  @User23333333333333333333333333333333). A content mod that replaces the game's text (a 2D language pack such as
+  `permanent_2d_UsEnglish.pack`, for example a player model's gender-adjusted dialogue) replaced the whole file, so
+  the messages a randomized game adds for its own items (the dungeon keys, maps and compasses: "You got a Dragon
+  Roost Cavern Small Key!") were gone. Opening such a chest closed the message box at once, Link stayed in his get
+  pose and the item was never given. A text mod's pack is now merged per message over the pack the game would read
+  without it (the seed's, a language source's or the installed game's): the lines the mod changed win, every other
+  message stays, and the mod's copy of a game line doesn't undo a seed's change. A message file of the mod that
+  can't be read is taken from that pack instead. The merged pack is built once and kept in
+  `ModManager/TextCache`; the log says `[text] ... merged per message`.
 - **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
   only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
   3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,
