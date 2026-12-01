@@ -924,6 +924,15 @@ door the two missing sides at the doorway's edges (both faces; 3 m apart for a k
 an open door's passage stays free, and a sealed door also an invisible wall in its plane. Make the hole in the
 room's collision the door's width (3 m; 5 m for the boss door) or a little narrower.
 
+**Keep the doorway clear.** A door's scene walks Link through on his own, from where he pressed A (up to about 1.1 m
+in front of the door) to about 2.5 m past it, and waits until he gets there. Collision in his way (a post, the end of
+a rail, a wall of the room's model across the doorway) stops him, and the scene never ends: the game is stuck in it,
+and the editor reports "a cutscene or event is running" for good. The Rime Observatory's D5 had a gallery post
+(collision 30 cm round) 32 cm in front of the door on room 8's side: A at D5 from room 8 never ended. Check
+(`check_stage`) warns about a door whose rooms' collision has a wall face within 0.7 m of the door's centre line,
+2 m in front of or behind it, between 40 cm and 1.5 m over its foot (either room's ground; a sealed door is left
+out).
+
 ### Kit materials
 
 The materials are the kit room's own: their names are those of the kit room's model. The editor's

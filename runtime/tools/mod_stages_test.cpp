@@ -1295,6 +1295,42 @@ int main() {
             add_quad(p, t, -2, 2, 0, 1, 0, true);
             assert(glb_collision(glb(p, t, "col_water"), c) && one_sided_walls(c).empty());
         }
+        {  // a door's passage (Check's warning): a post 30 cm in front of a door at z = 0 facing +z stops the door's scene
+            auto post = [&](float x, float z, float r) {  // a closed square post, 3 m high
+                auto p = pos;
+                auto t = floor;
+                add_quad(p, t, x - r, x + r, 0, 3, z + r, true);
+                add_quad(p, t, x - r, x + r, 0, 3, z - r, false);
+                const uint32_t b = uint32_t(p.size() / 3);
+                p.insert(p.end(), {x + r, 0, z - r, x + r, 0, z + r, x + r, 3, z + r, x + r, 3, z - r, x - r, 0, z - r, x - r, 0, z + r, x - r, 3, z + r, x - r, 3, z - r});
+                t.insert(t.end(), {b, b + 2, b + 1, b, b + 3, b + 2, b + 4, b + 5, b + 6, b + 4, b + 6, b + 7});
+                return glb(p, t);
+            };
+            const Point door{0, 0, 0};
+            auto blocks = [&](const std::vector<uint8_t>& bytes, double angle) {
+                assert(glb_collision(bytes, c));
+                return door_passage_blocks(c, door, angle).size();
+            };
+            const auto in_way = post(0.2f, -0.6f, 0.3f);  // the Rime Observatory's D5: its centre 0.6 m behind the door, 20 cm aside
+            assert(blocks(in_way, 0) > 0);
+            const auto aside = post(0.2f, -1.4f, 0.3f);
+            assert(blocks(aside, 0) > 0 && blocks(aside, 90) == 0);  // a door facing +x: the post stands beside its passage
+            assert(blocks(post(1.2f, -0.6f, 0.3f), 0) == 0);  // by the doorway's edge (the jamb's place)
+            assert(blocks(post(0, -2.6f, 0.3f), 0) == 0);     // 2.3 m and more from the door
+            assert(blocks(glb(pos, floor), 0) == 0);          // the floor alone
+            // in Check: a warning on the door, naming the room whose ground has it
+            const std::string two = R"({"stages": [{"id": "p", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 44, "point": 0},
+              "rooms": [{"room": 0, "ground": "a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 300}}]},
+                        {"room": 1, "ground": "b.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": -300}}]}],
+              "doors": [{"position": {"x": 0, "y": 0, "z": 0}, "angle": 0, "rooms": [0, 1]}]}]})";
+            const auto clear = glb(pos, floor);
+            bool warned = false;
+            for (const auto& pr : check(parse_json(two), [&](const std::string& path) { return path == "b.glb" ? in_way : clear; }))
+                warned |= pr.severity == "warning" && pr.field == "doors/0" && pr.message.find("room 1's ground in its passage") != std::string::npos &&
+                          pr.message.find("never ends") != std::string::npos;
+            assert(warned);
+            for (const auto& pr : check(parse_json(two), [&](const std::string&) { return clear; })) assert(pr.message.find("passage") == std::string::npos);
+        }
         assert(!glb_collision(std::vector<uint8_t>{'g', 'l', 'T', 'F'}, c));
     }
     // memory: a hub whose room table row loads nine rooms with two 1024 x 1024 texture overrides each is over the room

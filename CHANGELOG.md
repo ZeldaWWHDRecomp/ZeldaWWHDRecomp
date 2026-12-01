@@ -284,6 +284,12 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
+  until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
+  stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
+  front of it on one side. `check_stage` now warns about a door whose rooms' collision has a wall within 0.7 m of
+  its centre line, 2 m in front of or behind it (`docs/mod-stages.md`, "Keep the doorway clear").
+
 - **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
   @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
   the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
