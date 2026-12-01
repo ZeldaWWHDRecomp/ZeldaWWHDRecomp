@@ -710,7 +710,8 @@ In Gaming Mode the Steam button belongs to Steam and there is no keyboard, so ke
 (and a menu key set to a keyboard key) can't reach the game (issue #112):
 
 - **Settings overlay:** hold the **View** button (two squares, left of the screen) for half a second.
-  Save states are in its first tab (Saves).
+  Save states are in its first tab (Saves). The Steam button opens Steam's menu only: the game ignores it in
+  Gaming Mode (Controls → Controller → **Home / Guide button**, Automatic by default).
 - **Save-state shortcuts:** in Steam, open the game's controller settings and map the back buttons
   (L4/R4/L5/R5) to keyboard keys: **Shift+F1** saves slot 1, **F6** loads slot 1, **F2–F5** load slots 2–5,
   **Shift+F2–F5** save them. Steam sends those keys to the game.

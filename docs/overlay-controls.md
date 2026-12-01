@@ -1,7 +1,9 @@
 # Settings overlay controls
 
 Press Esc (or F1) to open Settings. With a captured mouse, the first Esc frees the mouse and a
-second one opens Settings. On a controller, press Home or hold Select / Minus.
+second one opens Settings. On a controller, press Home or hold Select / Minus. In Steam's Gaming Mode
+(Steam Deck) the Steam / Home button is Steam's, so hold Select (View) there; **Controls → Controller →
+Home / Guide button** (Automatic / On / Off) changes that.
 On macOS, Cmd+, (or **Settings…** in the app menu) also opens and closes Settings. This
 shortcut is fixed: it is not listed in Shortcuts, and it still opens Settings if you bind Cmd+,
 to another action.

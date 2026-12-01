@@ -435,6 +435,13 @@ what is on `devel` and not released yet (also in the
   and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
   overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
   off; desktops are unchanged.
+- **Steam Deck: the Steam button no longer opens Settings in Gaming Mode** (#757, thanks @krittinen). In Steam's
+  Gaming Mode the Steam button reached the game as the controller's Home / Guide button, so it opened the port's
+  Settings over Steam's own menu. The port now leaves the button to Steam there (Gaming Mode is detected as for
+  the fix above, through gamescope). Settings still opens with the **View** button held for half a second, Esc /
+  F1, or any button bound to Settings in Shortcuts. The new **Controls › Controller › Home / Guide button**
+  (Automatic / On / Off) changes this: Automatic (default) is off in Gaming Mode and on everywhere else; it is
+  saved with the controls. The log says `[input] Home / Guide button ignored ...` when the button is set aside.
 - **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
   picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
   called some functions natively with more arguments than they take, which reads the right values on macOS, Linux

@@ -202,7 +202,7 @@ static bool device_values(GCController* c, float* v) {
         b(g.buttonA, kPadA); b(g.buttonB, kPadB); b(g.buttonX, kPadX); b(g.buttonY, kPadY);
         b(g.leftShoulder, kPadLB); b(g.rightShoulder, kPadRB);
         b(g.leftTrigger, kPadLT); b(g.rightTrigger, kPadRT);
-        b(g.buttonMenu, kPadMenu); b(g.buttonOptions, kPadOptions); b(g.buttonHome, kPadHome);
+        b(g.buttonMenu, kPadMenu); b(g.buttonOptions, kPadOptions); if (input_map::home_button() != input_map::Mapping::HomeButton::kOff) b(g.buttonHome, kPadHome);  // #757: no Gaming Mode here
         if (@available(macOS 12.0, *)) b(c.physicalInputProfile.buttons[GCInputButtonShare], kPadCapture);
         if (@available(macOS 11.0, *)) {
             b(c.physicalInputProfile.buttons[GCInputXboxPaddleOne], kPadRightPaddle1);

@@ -144,6 +144,12 @@ struct Mapping {
     // focus loss. Off by default; the host applies it (SDL's background-events hint, GameController's
     // shouldMonitorBackgroundEvents).
     bool background_controllers = false;
+    // Controls > Controller > "Home / Guide button" (issue #757): Automatic (the default) reads the
+    // controller's Home / Guide button except in Steam's Gaming Mode (gamescope, platform/gaming_mode.h),
+    // where it is Steam's button (Steam on a Steam Deck) and opened Settings over Steam's own menu; On
+    // and Off read it always / never. "home_button": "on" / "off", written when not Automatic.
+    enum class HomeButton : uint8_t { kAuto, kOn, kOff };
+    HomeButton home_button = HomeButton::kAuto;
     // Camera only (issue #167): applied where the game's camera reads the right stick
     // (camera_invert.h, mods/camera.cpp), never to the stick itself, so the baton is not inverted
     bool invert_camera_y = false;
@@ -501,6 +507,13 @@ void set_current(const Mapping& m, bool save = true);  // applies immediately; s
 uint32_t generation();  // bumps on every set_current, a new pad family and a new controller in use
 bool skip_controller_selection();
 bool background_controllers();  // current().background_controllers, any thread (hosts poll it)
+// The hosts read the controller's Home / Guide button (kPadHome) as an input: the choice above, with
+// gaming = Steam's Gaming Mode (gaming_mode::active()). Off, the button opens neither Settings nor the
+// game's HOME; Settings stays on hold Select, Esc / F1 and any other binding (issue #757).
+constexpr bool home_button_read(Mapping::HomeButton choice, bool gaming) {
+    return choice == Mapping::HomeButton::kOn || (choice == Mapping::HomeButton::kAuto && !gaming);
+}
+Mapping::HomeButton home_button();  // current().home_button, any thread (hosts poll it)
 bool file_select_quit();
 bool invert_camera_y();  // current().invert_camera_y without copying the mapping (camera hooks)
 bool invert_camera_x();  // current().invert_camera_x, the same (issue #604)

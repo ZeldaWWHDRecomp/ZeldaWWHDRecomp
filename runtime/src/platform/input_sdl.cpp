@@ -24,6 +24,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "keycodes.h"
 #include "mouse_sdl.h"
 #include "window_focus.h"
+#include "gaming_mode.h"
 #include "steam_overlay.h"
 #include "../input.h"
 #include "../audio_out.h"
@@ -131,6 +132,19 @@ static void update_steam_menu(){
 #endif
 // the controllers reach the game now: a game window has the focus and Steam's menus do not have the input,
 // or the background option is on
+// issue #757: the controller's Home / Guide button as an input (Controls > Home / Guide button). In Steam's
+// Gaming Mode it is Steam's button (Steam on a Steam Deck), and Steam lets it through to the game too: read,
+// it opened Settings over Steam's own menu. Automatic sets it aside there; one log line per change.
+static bool read_home_button(input_map::Mapping::HomeButton choice){
+ const bool gaming=gaming_mode::active(),read=input_map::home_button_read(choice,gaming);
+ static int last=-1;
+ if(last!=(int)read&&(last>=0||!read))
+  LOG("[input] Home / Guide button %s (%s%s)",read?"read":"ignored: Settings opens with hold Select or Esc / F1",
+      choice==input_map::Mapping::HomeButton::kAuto?"Automatic":choice==input_map::Mapping::HomeButton::kOn?"On":"Off",
+      choice==input_map::Mapping::HomeButton::kAuto?(gaming?", Steam's Gaming Mode":", not Gaming Mode"):"");
+ last=read;
+ return read;
+}
 static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed));}
 // controller buttons, sticks and motion samples as SDL delivers them: desktop through controllers_live()
 // (SDL reads them in the background there); Android as before, SDL's own filter only
@@ -1222,6 +1236,7 @@ void update(){
  std::vector<std::pair<SDL_JoystickID,overlay::PadValues>> devices;
  // no game window in front and the background option off: the controllers are idle (window_focus.h)
  const bool live=controller_values_live();
+ const bool home=read_home_button(current.home_button);
  for(auto [id,pad]:g_controllers){
   if(!SDL_GamepadConnected(pad))continue;
   std::array<float,kPadCount> d{};
@@ -1229,7 +1244,7 @@ void update(){
   auto button=[&](SDL_GamepadButton b,int p){put(p,SDL_GetGamepadButton(pad,b)?1.f:0.f);};
   button(SDL_GAMEPAD_BUTTON_SOUTH,kPadA);button(SDL_GAMEPAD_BUTTON_EAST,kPadB);button(SDL_GAMEPAD_BUTTON_WEST,kPadX);button(SDL_GAMEPAD_BUTTON_NORTH,kPadY);
   button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,kPadLB);button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,kPadRB);
-  button(SDL_GAMEPAD_BUTTON_START,kPadMenu);button(SDL_GAMEPAD_BUTTON_BACK,kPadOptions);button(SDL_GAMEPAD_BUTTON_GUIDE,kPadHome);
+  button(SDL_GAMEPAD_BUTTON_START,kPadMenu);button(SDL_GAMEPAD_BUTTON_BACK,kPadOptions);if(home)button(SDL_GAMEPAD_BUTTON_GUIDE,kPadHome);
   button(SDL_GAMEPAD_BUTTON_MISC1,kPadCapture);
   button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,kPadRightPaddle1);button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,kPadLeftPaddle1);
   button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2,kPadRightPaddle2);button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE2,kPadLeftPaddle2);

@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "input_map.h"
+#include "platform/gaming_mode.h"
 #include "mouse_bindings.h"
 #include "camera_invert.h"
 #include "controller_selection.h"
@@ -2490,6 +2491,41 @@ int main() {
     CHECK(background_controllers());
     set_current(Mapping::defaults(), false);
     CHECK(!background_controllers());
+    // issue #757: the Home / Guide button: Automatic (default) sets it aside in Steam's Gaming Mode only,
+    // saved only when not Automatic
+    {
+        using H = Mapping::HomeButton;
+        static_assert(home_button_read(H::kAuto, false) && !home_button_read(H::kAuto, true));
+        static_assert(home_button_read(H::kOn, false) && home_button_read(H::kOn, true));
+        static_assert(!home_button_read(H::kOff, false) && !home_button_read(H::kOff, true));
+        // Gaming Mode as the hosts detect it (gaming_mode.h): the Steam Deck's Gaming Mode session
+        // (XDG_CURRENT_DESKTOP=gamescope), Proton there (WINE_HOST_XDG_CURRENT_DESKTOP), the Deck's desktop
+        // (KDE Plasma on Wayland) and a non-Linux platform
+        using gaming_mode::Platform;
+        auto read = [](H h, Platform p, gaming_mode::Environment e) { return home_button_read(h, gaming_mode::detect(p, e) != nullptr); };
+        CHECK(!read(H::kAuto, Platform::Linux, {"gamescope", "gamescope-0", "gamescope-0"}));
+        CHECK(!read(H::kAuto, Platform::Linux, {nullptr, nullptr, "gamescope-0"}));
+        CHECK(!read(H::kAuto, Platform::Windows, {nullptr, nullptr, nullptr, "gamescope"}));
+        CHECK(read(H::kAuto, Platform::Linux, {"KDE", "wayland-0", nullptr}));
+        CHECK(read(H::kAuto, Platform::Windows, {}));
+        CHECK(read(H::kAuto, Platform::Other, {"gamescope", "gamescope-0", "gamescope-0"}));
+        CHECK(read(H::kOn, Platform::Linux, {"gamescope", nullptr, nullptr}));
+        CHECK(!read(H::kOff, Platform::Linux, {"KDE", nullptr, nullptr}));
+        Mapping home = Mapping::defaults();
+        CHECK(home.home_button == H::kAuto && home_button() == H::kAuto);
+        CHECK(to_json(home).find("home_button") == std::string::npos);
+        CHECK(from_json("{\"options\":{}}", parsed) && parsed.home_button == H::kAuto);
+        for (H h : {H::kOn, H::kOff}) {
+            home.home_button = h;
+            CHECK(to_json(home).find(h == H::kOn ? "\"home_button\": \"on\"" : "\"home_button\": \"off\"") != std::string::npos);
+            CHECK(from_json(to_json(home), parsed) && parsed == home);
+            set_current(home, false);
+            CHECK(home_button() == h);
+        }
+        CHECK(from_json("{\"options\":{\"home_button\":\"sometimes\"}}", parsed) && parsed.home_button == H::kAuto);
+        set_current(Mapping::defaults(), false);
+        CHECK(home_button() == H::kAuto);
+    }
     test_files();
     test_virtual_actions();
     test_slow_walk();
