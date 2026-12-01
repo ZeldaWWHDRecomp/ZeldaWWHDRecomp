@@ -572,6 +572,153 @@ inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& 
     }
 }
 
+// ---- push blocks (docs/mod-stages.md "Push blocks of any size") ----
+// A segment p -> q crosses one of the collision's triangles (either side)
+inline bool segment_hits(const GlbCollision& c, const std::array<double, 3>& p, const std::array<double, 3>& q) {
+    const std::array<double, 3> d{q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+    for (const auto& t : c.triangles) {
+        const auto &a = c.vertices[t[0]], &b = c.vertices[t[1]], &v = c.vertices[t[2]];
+        const std::array<double, 3> e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2{v[0] - a[0], v[1] - a[1], v[2] - a[2]};
+        const std::array<double, 3> h{d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+        const double det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+        if (std::fabs(det) < 1e-9) continue;
+        const double inv = 1 / det;
+        const std::array<double, 3> sv{p[0] - a[0], p[1] - a[1], p[2] - a[2]};
+        const double u = inv * (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2]);
+        if (u < 0 || u > 1) continue;
+        const std::array<double, 3> qv{sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2], sv[0] * e1[1] - sv[1] * e1[0]};
+        const double w = inv * (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]);
+        if (w < 0 || u + w > 1) continue;
+        const double tt = inv * (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]);
+        if (tt >= 0 && tt <= 1) return true;
+    }
+    return false;
+}
+// A push block's place in the room's units: its position, its own axes (x and z after its angle), half width, height
+// and push step (mod_stages_decor.h), and its grid point (i, j) steps away
+struct PushBlockShape {
+    double x = 0, y = 0, z = 0, ax = 1, az = 0, half = 75, height = 150, step = 75;  // ax, az: cos and sin of its angle
+    std::array<double, 3> at(double i, double j, double up = 0) const {
+        return {x + (i * ax + j * az) * step, y + up, z + (-i * az + j * ax) * step};
+    }
+};
+inline PushBlockShape push_block_shape(const RoomActor& a) {
+    PushBlockShape b;
+    const double r = a.angle * 3.14159265358979 / 180;
+    b.x = a.position.x, b.y = a.position.y, b.z = a.position.z;
+    b.ax = std::cos(r), b.az = std::sin(r);  // the actor's x axis (cos, 0, -sin) and z axis (sin, 0, cos), as at() uses them
+    b.half = push_width_units(a.decor.scale) / 2;
+    b.height = push_height_units(a.decor.scale, a.decor.scale_y);
+    b.step = push_step_units(a.decor.scale);
+    return b;
+}
+// the game's wall check for a push from grid point (i, j) one step along (di, dj) (Bgc_c::wall_pos, M_lin5): five lines
+// from the block's middle plane, at the middle of its face and at its four corners (1 unit in: the bottom ones 1 unit
+// over its floor), each a half width and 74/75 of a step long
+inline bool push_blocked(const GlbCollision& c, const PushBlockShape& b, double i, double j, int di, int dj) {
+    const double side = (b.half - 1) / b.step, reach = (b.half + b.step * 74 / 75) / b.step;
+    const double lateral[5] = {0, -side, -side, side, side}, up[5] = {b.height / 2, b.height - 1, 1, 1, b.height - 1};
+    for (int k = 0; k < 5; ++k) {
+        const double si = i - dj * lateral[k], sj = j + di * lateral[k];  // across the push: (-dj, di)
+        if (segment_hits(c, b.at(si, sj, up[k]), b.at(si + di * reach, sj + dj * reach, up[k]))) return true;
+    }
+    return false;
+}
+// The problems of a room's push blocks: a floor switch none of its blocks' grids reaches; with the room's collision, a
+// block that doesn't fit where it is, has no floor under it, can't be pushed or pulled at all, or whose grid reaches a
+// floor switch only through a wall.
+inline void push_block_problems(const Stage& s, const Room& r, unsigned ri, const GlbCollision* col, std::vector<Problem>& out) {
+    struct Block {
+        size_t index;
+        const RoomActor* a;
+        PushBlockShape shape;
+    };
+    std::vector<Block> blocks;
+    for (size_t ai = 0; ai < r.actors.size(); ++ai) {
+        const RoomActor& a = r.actors[ai];
+        const DecorVariant* d = a.actor == "decoration" ? decor_variant(a.actor, a.variant) : nullptr;
+        if (d && d->push) blocks.push_back({ai, &a, push_block_shape(a)});
+    }
+    if (blocks.empty()) return;
+    const std::string room = "room " + std::to_string(r.room) + ": ";
+    auto field = [&](size_t ai) { return "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai); };
+    char b[400];
+    // the floor switches: each one on some block's grid (a block that comes to rest there holds it down); a plate
+    // counts what stands within about 0.4 m of its middle at scale 1 (floor_switch), a block's grid point must be closer
+    for (size_t ai = 0; ai < r.actors.size(); ++ai) {
+        const RoomActor& p = r.actors[ai];
+        if (p.actor != "floor_switch") continue;
+        const double reach = 30 * p.puzzle.plate_scale;
+        double best = 1e30;
+        const Block* nearest = nullptr;
+        for (const auto& k : blocks) {
+            const PushBlockShape& g = k.shape;
+            if (std::fabs(p.position.y - g.y) > 100) continue;  // another floor
+            const double dx = p.position.x - g.x, dz = p.position.z - g.z;
+            const double li = (dx * g.ax - dz * g.az) / g.step, lj = (dx * g.az + dz * g.ax) / g.step;
+            const double miss = std::hypot(li - std::round(li), lj - std::round(lj)) * g.step;
+            if (miss < best) best = miss, nearest = &k;
+            if (miss > reach || !col) continue;
+            // the grid path: along its x steps then its z steps, or the other way round, each push free of walls
+            const int ti = int(std::lround(li)), tj = int(std::lround(lj));
+            auto free_path = [&](bool x_first) {
+                int i = 0, j = 0;
+                for (int leg = 0; leg < 2; ++leg) {
+                    const bool along_x = (leg == 0) == x_first;
+                    const int target = along_x ? ti : tj;
+                    int& at = along_x ? i : j;
+                    const int dir = target > at ? 1 : -1;
+                    while (at != target) {
+                        if (push_blocked(*col, g, i, j, along_x ? dir : 0, along_x ? 0 : dir)) return false;
+                        at += dir;
+                    }
+                }
+                return true;
+            };
+            if ((ti || tj) && !free_path(true) && !free_path(false)) {
+                std::snprintf(b, sizeof b, "push block %s: its grid reaches floor switch %s (%d and %d pushes along its sides) only through the room's walls: "
+                              "pushed either way round, it stops at a wall first", k.a->id.c_str(), p.id.c_str(), std::abs(ti), std::abs(tj));
+                out.push_back({"warning", s.id, field(k.index), room + b});
+            }
+        }
+        if (nearest && best > reach) {
+            std::snprintf(b, sizeof b, "floor switch %s is off every push block's grid: %s moves %.0f cm a push from where it stands and comes no closer "
+                          "than %.0f cm to the plate's middle (a block holds a plate down only within about %.0f cm). If a block is meant to hold it, "
+                          "put the plate a whole number of pushes from the block along its sides",
+                          p.id.c_str(), nearest->a->id.c_str(), nearest->shape.step, best, reach);
+            out.push_back({"warning", s.id, field(ai), room + b});
+        }
+    }
+    if (!col) return;
+    for (const auto& k : blocks) {
+        const PushBlockShape& g = k.shape;
+        // where it stands: the room's collision inside its box (edges and diagonals at a quarter and three quarters up)
+        const double c = (g.half - 2) / g.step;
+        bool inside = false;
+        for (double up : {g.height / 4, g.height * 3 / 4}) {
+            const std::array<double, 3> q[4] = {g.at(-c, -c, up), g.at(c, -c, up), g.at(c, c, up), g.at(-c, c, up)};
+            for (int e = 0; e < 4 && !inside; ++e) inside = segment_hits(*col, q[e], q[(e + 1) % 4]);
+            inside = inside || segment_hits(*col, q[0], q[2]) || segment_hits(*col, q[1], q[3]);
+        }
+        if (inside) {
+            std::snprintf(b, sizeof b, "push block %s (%.2f m wide, %.2f m high) doesn't fit where it stands: the room's collision runs through it",
+                          k.a->id.c_str(), g.half * 2 / 100, g.height / 100);
+            out.push_back({"warning", s.id, field(k.index), room + b});
+            continue;
+        }
+        if (!segment_hits(*col, g.at(0, 0, 40), g.at(0, 0, -40))) {
+            out.push_back({"warning", s.id, field(k.index), room + "push block " + k.a->id + " has no floor under it (within 40 cm): it drops when the room loads"});
+            continue;
+        }
+        bool any = false;
+        for (const auto& d : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) any = any || !push_blocked(*col, g, 0, 0, d[0], d[1]);
+        if (!any) {
+            std::snprintf(b, sizeof b, "push block %s can't move: a wall is within one push (%.0f cm) on each of its four sides", k.a->id.c_str(), g.step);
+            out.push_back({"warning", s.id, field(k.index), room + b});
+        }
+    }
+}
+
 // Every problem of the package's stages. `ground`: a room's ground file's bytes (empty: missing).
 inline std::vector<Problem> check(const Value& manifest, const std::function<std::vector<uint8_t>(const std::string& path)>& ground,
                                   const std::string& only = {}) {
@@ -625,7 +772,10 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                     if (counted.insert(png).second)
                         picture(png, "rooms/" + std::to_string(i) + "/extra_materials/" + name + "/textures/" + tex,
                                 "room " + std::to_string(r.room) + ": extra material " + name + ": texture " + tex + ": ");
-            if (r.kit_ground) continue;
+            if (r.kit_ground) {
+                push_block_problems(s, r, unsigned(i), nullptr, out);  // the kit room's collision is the game's: the grid only
+                continue;
+            }
             const auto bytes = ground(r.ground);
             if (bytes.empty()) {
                 out.push_back({"error", s.id, "rooms/" + std::to_string(i) + "/ground", "room " + std::to_string(r.room) + ": the ground model " + r.ground + " is missing"});
@@ -640,6 +790,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
             archive += facts.visible_vertices * kBytesPerVertex;
             GlbCollision collision;
             const bool has_collision = glb_collision(bytes, collision);
+            push_block_problems(s, r, unsigned(i), has_collision ? &collision : nullptr, out);
             if (r.water.given && has_collision) {  // moving water: the col_water faces it moves (stage_builder.py water_facts)
                 double top = -1e30;
                 for (size_t t = 0; t < collision.triangles.size(); ++t)

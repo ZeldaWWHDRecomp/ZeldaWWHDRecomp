@@ -1073,7 +1073,8 @@ int main() {
         bad += !refused(at("x", "decoration", ""), "needs \"variant\"");
         bad += !refused(at("x", "decoration", "\"variant\": \"dragon\""), "unknown variant");
         bad += !refused(at("x", "ambient", "\"variant\": \"crate\""), "unknown variant");
-        bad += !refused(at("x", "decoration", "\"variant\": \"crate\", \"scale\": 2"), "has no \"scale\"");
+        bad += !refused(at("x", "decoration", "\"variant\": \"crate\", \"scale\": 2.5"), "0.4 to 2");
+        bad += !refused(at("x", "decoration", "\"variant\": \"pillar\", \"scale\": 2"), "has no \"scale\"");
         bad += !refused(at("x", "decoration", "\"variant\": \"tapestry\", \"scale\": 3"), "0.5 to 2");
         bad += !refused(at("x", "decoration", "\"variant\": \"crate\", \"radius_m\": 3"), "field of an ambient effect");
         bad += !refused(at("x", "ambient", "\"variant\": \"fireflies\", \"radius_m\": 3"), "snow or dust area");
@@ -1106,6 +1107,111 @@ int main() {
         for (const auto& pr : check(parse_json(text), [&](const std::string&) { return none; }))
             template_warning |= pr.severity == "warning" && pr.field == "rooms/0/actors/0" && pr.message.find("M_NewD2's particle bank") != std::string::npos;
         assert(template_warning);
+
+        // sized push blocks: "scale" or "width_m" / "height_m", the table's tenths, the attribute record, the grab's
+        // minimum height and Check's grid and collision rules
+        assert(decor_variant("decoration", "mossy_block") && decor_variant("decoration", "mossy_block")->push &&
+               std::string(decor_variant("decoration", "mossy_block")->name) == "Ecube");
+        assert(decor_native("decoration", "mossy_block", {}, n, w) && n.params == 0x8C7FFF3Fu && n.tag == "ACTR" && n.angle_z == 0xFFFF);
+        DecorFields stud;
+        stud.scale = 110 / kPushBlockUnits, stud.scale_y = 55 / kPushBlockUnits;
+        assert(decor_native("decoration", "mossy_block", stud, n, w) && n.tag == "SCOB" && n.scale[0] == 7 && n.scale[1] == 4 && n.scale[2] == 7);
+        DecorFields half;
+        half.scale = 0.5;
+        assert(decor_native("decoration", "golden_box", half, n, w) && n.tag == "SCOB" && n.scale[0] == 5 && n.scale[1] == 5);
+        assert(std::fabs(push_step_units(stud.scale) - 55) < 1e-9 && std::fabs(push_height_units(stud.scale, stud.scale_y) - 55) < 1e-9 &&
+               std::fabs(push_width_units(stud.scale) - 110) < 1e-9 && push_height_units(0.5, 0) == 75);
+        assert(kPushHeightMin * 100 > kGrabWallUnits);  // Link's lowest wall check must meet the block
+        assert(push_sized(0.7333f, 0.3667f, 0.7333f) && !push_sized(1, 1, 1) && !push_sized(0.7f, 0.4f, 0.8f) && !push_sized(7.3f, 3.7f, 7.3f));
+        {   // the attribute record: Osiblk's (type 1) words, sized for the stud
+            uint8_t rec[kMoveboxAttrBytes] = {};
+            auto put = [&](unsigned o, float v) { uint32_t u; std::memcpy(&u, &v, 4); rec[o] = uint8_t(u >> 24), rec[o + 1] = uint8_t(u >> 16), rec[o + 2] = uint8_t(u >> 8), rec[o + 3] = uint8_t(u); };
+            auto get = [&](unsigned o) { const uint32_t u = uint32_t(rec[o]) << 24 | uint32_t(rec[o + 1]) << 16 | uint32_t(rec[o + 2]) << 8 | rec[o + 3]; float v; std::memcpy(&v, &u, 4); return v; };
+            put(0x0C, 75), put(0x14, -5), put(0x64, 150), put(0x68, 150), put(0x6C, 0.007f), put(0x70, 150), put(0x74, 0.007f);
+            rec[0x02] = 0, rec[0x03] = 4;  // the push moment count stays
+            push_scale_attributes(rec, stud.scale, stud.scale_y);
+            assert(std::fabs(get(0x0C) - 55) < 1e-3 && std::fabs(get(0x70) - 110) < 1e-3 && std::fabs(get(0x64) - 55) < 1e-3 && std::fabs(get(0x68) - 55) < 1e-3);
+            assert(get(0x14) == -5 && rec[0x03] == 4 && std::fabs(get(0x74) - 0.007f * 150 / 110) < 1e-6 && std::fabs(get(0x6C) - 0.007f * 150 / 55) < 1e-6);
+        }
+        const std::string sized = at("stud", "decoration", "\"variant\": \"mossy_block\", \"width_m\": 1.1, \"height_m\": 0.55") + "," +
+                                  at("cube", "decoration", "\"variant\": \"crate\", \"scale\": 0.6");
+        assert(parse(parse_json(room(sized)), m, w));
+        assert(std::fabs(m[0].rooms[0].actors[0].decor.scale - 110 / kPushBlockUnits) < 1e-9 && std::fabs(m[0].rooms[0].actors[0].decor.scale_y - 55 / kPushBlockUnits) < 1e-9);
+        {
+            const Value rs = recipe(m[0], "Zdeco000", {{"deco", "Zdeco000"}}, [](const std::string& p) { return p; });
+            const auto& sa = rs.get("rooms").array[0].get("actors").array;
+            assert(sa[0].get("name").string() == "Ecube" && sa[0].get("tag").string() == "SCOB" && sa[0].get("scale").array[0].number == 7 &&
+                   sa[0].get("scale").array[1].number == 4 && sa[0].get("scale").array[2].number == 7);
+            assert(sa[1].get("name").string() == "Kkiba" && sa[1].get("scale").array[1].number == 6);
+        }
+        bad += !refused(at("x", "decoration", "\"variant\": \"mossy_block\", \"height_m\": 0.3"), "0.35 to 3");
+        bad += !refused(at("x", "decoration", "\"variant\": \"black_block\", \"width_m\": 3.5"), "0.6 to 3");
+        bad += !refused(at("x", "decoration", "\"variant\": \"black_block\", \"width_m\": 1, \"scale\": 0.5"), "not both");
+        bad += !refused(at("x", "decoration", "\"variant\": \"tapestry\", \"width_m\": 1"), "push block's");
+        bad += !refused(at("x", "decoration", "\"variant\": \"tapestry\", \"height_m\": 1"), "snow or dust area's");
+        bad += !refused(at("x", "pot", "\"width_m\": 1"), "push block's");
+        bad += !refused(at("x", "pot", "\"height_m\": 1"), "field of an ambient effect");
+        assert(!bad);
+        {   // Check: a 3x plate on the stud's grid (5 pushes of 55 cm) and one off it; the grid path through a wall; a stud
+            // inside a wall; one boxed in; one over nothing
+            auto stage_with = [&](const std::string& actors) {
+                std::vector<Stage> st;
+                std::string why2;
+                if (!parse(parse_json(room(actors)), st, why2)) fprintf(stderr, "push check: %s\n", why2.c_str());
+                assert(st.size() == 1);
+                return st[0];
+            };
+            auto stud_at = [&](const std::string& id, double x, double z) {
+                return "{\"id\": \"" + id + "\", \"actor\": \"decoration\", \"variant\": \"mossy_block\", \"width_m\": 1.1, \"height_m\": 0.55, \"position\": {\"x\": " +
+                       std::to_string(x) + ", \"y\": 0, \"z\": " + std::to_string(z) + "}}";
+            };
+            auto plate_at = [&](const std::string& id, double x, double z, int scale = 3) {
+                return "{\"id\": \"" + id + "\", \"actor\": \"floor_switch\", \"sets\": \"" + id + "-on\", \"scale\": " + std::to_string(scale) + ", \"position\": {\"x\": " + std::to_string(x) +
+                       ", \"y\": 0, \"z\": " + std::to_string(z) + "}}";
+            };
+            auto has = [](const std::vector<Problem>& ps, const std::string& part) {
+                for (const auto& p : ps)
+                    if (p.message.find(part) != std::string::npos) return true;
+                return false;
+            };
+            // the room: a floor 40 x 40 m and a wall across x = 2000 (z -2000..2000, 0..3 m)
+            GlbCollision col;
+            col.vertices = {{-2000, 0, -2000}, {2000, 0, -2000}, {2000, 0, 2000}, {-2000, 0, 2000}, {600, 0, -2000}, {600, 0, 2000}, {600, 300, 2000}, {600, 300, -2000}};
+            col.triangles = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}};
+            col.surfaces.assign(col.triangles.size(), "floor");
+            std::vector<Problem> ps;
+            // a 3x plate counts a block within 90 cm of its middle: anywhere on a 55 cm grid; a plate of scale 1 within 30 cm
+            Stage st = stage_with(stud_at("a", 0, 0) + "," + plate_at("on", 0, 275) + "," + plate_at("big", 27, 302) + "," + plate_at("off", 27, 302, 1));
+            push_block_problems(st, st.rooms[0], 0, &col, ps);
+            assert(!has(ps, "floor switch on ") && !has(ps, "floor switch big ") && has(ps, "floor switch off is off every push block's grid") &&
+                   !has(ps, "doesn't fit") && !has(ps, "can't move"));
+            ps.clear();
+            st = stage_with(stud_at("b", 300, 0) + "," + plate_at("distant", 300 + 8 * 55, 0));  // 8 pushes along x, through the wall at x 600
+            push_block_problems(st, st.rooms[0], 0, &col, ps);
+            assert(has(ps, "push block b: its grid reaches floor switch distant") && !has(ps, "off every push block's grid"));
+            ps.clear();
+            st = stage_with(stud_at("c", 600, 0));  // the wall runs through it
+            push_block_problems(st, st.rooms[0], 0, &col, ps);
+            assert(has(ps, "push block c (1.10 m wide, 0.55 m high) doesn't fit"));
+            ps.clear();
+            st = stage_with(stud_at("d", 0, 3000));  // past the floor's edge
+            push_block_problems(st, st.rooms[0], 0, &col, ps);
+            assert(has(ps, "push block d has no floor under it"));
+            ps.clear();
+            GlbCollision box = col;  // four walls 40 cm from each side of a stud at the origin
+            for (const auto& [x0, z0, x1, z1] : std::vector<std::array<double, 4>>{{-95, -95, 95, -95}, {95, -95, 95, 95}, {95, 95, -95, 95}, {-95, 95, -95, -95}}) {
+                const uint32_t b0 = uint32_t(box.vertices.size());
+                box.vertices.push_back({x0, 0, z0}), box.vertices.push_back({x1, 0, z1}), box.vertices.push_back({x1, 300, z1}), box.vertices.push_back({x0, 300, z0});
+                box.triangles.push_back({b0, b0 + 1, b0 + 2}), box.triangles.push_back({b0, b0 + 2, b0 + 3});
+                box.surfaces.push_back("wall"), box.surfaces.push_back("wall");
+            }
+            st = stage_with(stud_at("e", 0, 0));
+            push_block_problems(st, st.rooms[0], 0, &box, ps);
+            assert(has(ps, "push block e can't move"));
+            ps.clear();
+            push_block_problems(st, st.rooms[0], 0, nullptr, ps);  // without the collision: the grid rules only
+            assert(ps.empty());
+        }
     }
     // the enemies of the Rime Observatory (dungeon-design DESIGN-v3 section 6): the Armos, the Peahat and the Wizzrobe as
     // the decomp reads their words, and the three variants a guest mod makes (the game sees the base variant)

@@ -569,7 +569,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "count", "brightness"};
+                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness"};
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -622,7 +622,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                      (std::string(k) == "switch" ? " and the gates (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" : ""), false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 for (const char* k : {"radius_m", "height_m", "count"})
-                    if (av.get(k).type != Value::Null && a.actor != "ambient") return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of an ambient effect", false;
+                    if (av.get(k).type != Value::Null && a.actor != "ambient" && !(std::strcmp(k, "height_m") == 0 && a.actor == "decoration"))
+                        return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of an ambient effect", false;
+                if (av.get("width_m").type != Value::Null && a.actor != "decoration")
+                    return why = rat + "actor " + a.id + ": \"width_m\" is a push block's (a crate, black_block, golden_box or mossy_block decoration)", false;
                 NativeActor n;
                 std::string reason;
                 if (decor_kind(a.actor)) {
@@ -631,12 +634,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     const DecorVariant* d = decor_variant(a.actor, a.variant);
                     if (!d) return why = rat + "actor " + a.id + ": " + a.actor + ": unknown variant \"" + a.variant + "\" (" + decor_variant_names(a.actor) + ")", false;
                     const bool weather = a.actor == "ambient" && decor_weather(a.variant);
-                    if ((av.get("radius_m").type != Value::Null || av.get("height_m").type != Value::Null) && !weather)
-                        return why = rat + "actor " + a.id + ": \"radius_m\" and \"height_m\" are a snow or dust area's", false;
+                    if ((av.get("radius_m").type != Value::Null || (av.get("height_m").type != Value::Null && !d->push)) && !weather)
+                        return why = rat + "actor " + a.id + ": \"radius_m\" and \"height_m\" are a snow or dust area's (\"width_m\" and \"height_m\": a push block's size)", false;
+                    if (av.get("width_m").type != Value::Null && !d->push)
+                        return why = rat + "actor " + a.id + ": \"width_m\" is a push block's (a crate, black_block, golden_box or mossy_block decoration)", false;
                     if (av.get("count").type != Value::Null && a.variant != "fireflies") return why = rat + "actor " + a.id + ": \"count\" is for fireflies", false;
                     if (av.get("radius_m").type != Value::Null && !number(av.get("radius_m"), kWeatherRadiusMin, kWeatherRadiusMax, a.decor.radius))
                         return why = rat + "actor " + a.id + ": \"radius_m\" is 1 to 120 (metres)", false;
-                    if (av.get("height_m").type != Value::Null && !number(av.get("height_m"), kWeatherHeightMin, kWeatherHeightMax, a.decor.height))
+                    if (weather && av.get("height_m").type != Value::Null && !number(av.get("height_m"), kWeatherHeightMin, kWeatherHeightMax, a.decor.height))
                         return why = rat + "actor " + a.id + ": \"height_m\" is 2 to 120 (metres)", false;
                     if (av.get("count").type != Value::Null) {
                         double c = 0;
@@ -644,6 +649,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         a.decor.count = unsigned(c);
                     }
                     a.decor.scale = d->scale_default;
+                    if (d->push && (av.get("width_m").type != Value::Null || av.get("height_m").type != Value::Null)) {
+                        // a push block's size in metres: width (x and z) and height, each its own scale of the game's 1.5 m cube
+                        if (av.get("scale").type != Value::Null) return why = rat + "actor " + a.id + ": a push block takes \"scale\" or \"width_m\" and \"height_m\", not both", false;
+                        double width = kPushBlockUnits / 100, height = kPushBlockUnits / 100;
+                        if (av.get("width_m").type != Value::Null && !number(av.get("width_m"), kPushWidthMin, kPushWidthMax, width))
+                            return why = rat + "actor " + a.id + ": a push block's \"width_m\" is 0.6 to 3 (metres)", false;
+                        if (av.get("height_m").type != Value::Null && !number(av.get("height_m"), kPushHeightMin, kPushHeightMax, height))
+                            return why = rat + "actor " + a.id + ": a push block's \"height_m\" is 0.35 to 3 (metres): Link takes hold of a block only when it reaches his lowest wall check, 30 cm above his feet", false;
+                        a.decor.scale = width * 100 / kPushBlockUnits;
+                        a.decor.scale_y = height * 100 / kPushBlockUnits;
+                    }
                     if (av.get("scale").type != Value::Null) {
                         if (!(d->scale_max > 0)) return why = rat + "actor " + a.id + ": a " + a.variant + " has no \"scale\" (its collision would not follow)", false;
                         if (!number(av.get("scale"), d->scale_min, d->scale_max, a.decor.scale)) {
