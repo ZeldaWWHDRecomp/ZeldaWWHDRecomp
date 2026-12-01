@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <random>
 
 #include "gcmodel/gcm_image.h"
@@ -216,6 +217,136 @@ static void convert_scene() {
     CHECK(err.empty() && link_szs(pack) == szs && sarc_read(pack).at("Other.szs") == Bytes(40, 7));
 }
 
+// ---- #783: textures painted over in a converted part, and a casual texture left for the original body
+
+static s::J3DTexture flat_tex(const std::string& name, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
+    s::J3DTexture t;
+    t.name = name, t.w = w, t.h = h;
+    for (int i = 0; i < w * h; i++) t.rgba.insert(t.rgba.end(), {r, g, b, 255});
+    return t;
+}
+
+static s::HDTexture flat_hd(const std::string& name, uint8_t v) {
+    s::HDTexture t;
+    t.name = name;
+    Image im = solid(16, 16, v, v, v);
+    const Bytes lin = bc_encode(0x31, im);
+    Bytes mip;
+    gx2_tile(0x31, 16, 16, 1, 4, 0, lin, t.image, mip, surface_size(0x31, 16, 16, 4), 0);
+    return t;
+}
+
+// the test model with its body textured `body` and the hat with `hat`; `extra` more textures in TEX1 (a family's
+// other frames, as in Link's eyes: only the first is on a material, an animation swaps the rest in)
+static s::J3DModel model_with(const s::J3DTexture& body, const s::J3DTexture& hat, const std::vector<s::J3DTexture>& extra) {
+    s::J3DModel m = gc_model();
+    m.textures = {body, hat};
+    for (auto& t : extra) m.textures.push_back(t);
+    m.materialTexture = {0, 1};
+    return m;
+}
+
+static Bytes hd_with(const std::vector<std::pair<std::string, std::vector<std::string>>>& materials,
+                     const std::vector<s::HDTexture>& textures) {
+    s::HDModel cl;
+    cl.name = "cl";
+    cl.bones = {{"root", -1, 0, -1, {0, 0, 0}}, {"arm", 0, 1, 0, {0, 20, 0}}};
+    s::HDShape body;
+    body.name = "body__skin";
+    body.material = 0, body.bone = 0, body.skin = 2, body.vertices = 4, body.indexFormat = 9;
+    body.attrs = {{"_p0", 0x811}, {"_n0", 0x811}, {"_u0", 0x80D}, {"_i0", 0x10C}, {"_w0", 0x80D}};
+    s::HDShape hat;
+    hat.name = "hat";
+    hat.material = 1, hat.bone = 1, hat.skin = 0, hat.vertices = 3, hat.indexFormat = 0;
+    hat.attrs = {{"_p0", 0x811}, {"_u0", 0x80D}};
+    cl.shapes = {body, hat};
+    cl.materials = materials;
+    return s::bfres({cl}, textures);
+}
+
+// converts and gives each HD texture's first texel (after the conversion) by name
+static std::map<std::string, std::array<int, 3>> convert_texels(const Bytes& hd, const Bytes& arc, std::string& report) {
+    const Bytes pack = s::sarc({{"Link.szs", yaz0_encode(s::sarc({{"Link.bfres", hd}}), 0x2000)}});
+    Bytes szs;
+    const Result r = convert(arc, pack, szs);
+    if (!r.error.empty()) fprintf(stderr, "convert: %s\n", r.error.c_str());
+    CHECK(r.error.empty());
+    report = r.report;
+    std::map<std::string, std::array<int, 3>> out;
+    if (!r.error.empty()) return out;
+    Out o{sarc_read(yaz0_decode(szs)).at("Link.bfres")};
+    const size_t g = o.rel(0x24);
+    for (uint32_t i = 0; i < o.u32(g + 4); i++) {
+        const size_t t = o.entry(g, (int)i);
+        std::string name;
+        for (size_t q = o.rel(g + 8 + 16 * (i + 1) + 8); o.f[q]; q++) name += (char)o.f[q];
+        const Image px = bc_decode(0x31, 16, 16, gx2_untile_level0(0x31, 16, 16, 4, 0, &o.f[o.rel(t + 0xB0)], o.u32(t + 0x24)));
+        out[name] = {px.px[0], px.px[1], px.px[2]};
+    }
+    return out;
+}
+
+// HD's own texture's texel as the game has it (flat_hd, BC1)
+static std::array<int, 3> hd_texel(uint8_t v) {
+    const Image px = bc_decode(0x31, 16, 16, bc_encode(0x31, solid(16, 16, v, v, v)));
+    return {px.px[0], px.px[1], px.px[2]};
+}
+
+static bool grey_near(const std::array<int, 3>& c, int v, int tol = 6) {
+    return std::abs(c[0] - v) <= tol && std::abs(c[1] - v) <= tol && std::abs(c[2] - v) <= tol;
+}
+
+static void repainted_textures() {
+    // HD's own: all grey 100. The pack: the body's texture as it was (red, well off: replaced as before), a pupil
+    // repainted a little (112: further than the game's own, under the survey's margin of 15), the eye shapes'
+    // first frame repainted the same, their second frame and an unrelated texture only slightly off (104)
+    const std::vector<std::pair<std::string, std::vector<std::string>>> mats = {{"body", {"testtex"}}, {"hat", {"pupil", "eyes.1"}}};
+    const Bytes hd = hd_with(mats, {flat_hd("testtex", 100), flat_hd("pupil", 100), flat_hd("eyes.1", 100), flat_hd("eyes.2", 100),
+                                    flat_hd("keep", 100)});
+    const s::J3DModel m = model_with(flat_tex("testtex", 8, 8, 255, 0, 0), flat_tex("pupil", 8, 8, 112, 112, 112),
+                                     {flat_tex("eyes.1", 8, 8, 112, 112, 112), flat_tex("eyes.2", 8, 8, 104, 104, 104),
+                                      flat_tex("keep", 8, 8, 104, 104, 104)});
+    std::string report;
+    auto px = convert_texels(hd, s::rarc({{"cl.bdl", s::j3d(m)}}), report);
+    CHECK(px.size() == 5);
+    CHECK(px["testtex"][0] > 240 && px["testtex"][1] < 16);
+    CHECK(grey_near(px["pupil"], 112));   // the pack's pupil (#783: was HD's)
+    CHECK(grey_near(px["eyes.1"], 112));  // the pack's eye shape
+    CHECK(grey_near(px["eyes.2"], 104, 4) && px["eyes.2"] != hd_texel(100));  // its other frame along with it
+    CHECK(px["keep"] == hd_texel(100));  // close to HD's and in no repainted family: HD's own
+    CHECK(report.find("texture pupil") != std::string::npos && report.find("texture eyes.2") != std::string::npos);
+    CHECK(report.find("texture keep") == std::string::npos);
+    // the same pack with the pictures left as the game's (within 3 of HD's): nothing but the body's texture changes
+    const s::J3DModel same = model_with(flat_tex("testtex", 8, 8, 255, 0, 0), flat_tex("pupil", 8, 8, 101, 101, 101),
+                                        {flat_tex("eyes.1", 8, 8, 101, 101, 101), flat_tex("eyes.2", 8, 8, 104, 104, 104),
+                                         flat_tex("keep", 8, 8, 104, 104, 104)});
+    px = convert_texels(hd, s::rarc({{"cl.bdl", s::j3d(same)}}), report);
+    for (const char* t : {"pupil", "eyes.1", "eyes.2", "keep"}) CHECK(px[t] == hd_texel(100));
+    CHECK(report.find("texture pupil") == std::string::npos && report.find("texture eyes") == std::string::npos);
+}
+
+static void casual_layout() {
+    // HD's hero and casual body textures (grey 100); the pack paints the hero clothes red on a body laid out anew
+    // (16x8: another shape than the original's 8x8)
+    const std::vector<std::pair<std::string, std::vector<std::string>>> mats = {{"body", {"linktexS3TC"}}, {"hat", {}}};
+    const Bytes hd = hd_with(mats, {flat_hd("linktexS3TC", 100), flat_hd("linktexbci4", 100)});
+    const Bytes bdl = s::j3d(model_with(flat_tex("linktexS3TC", 16, 8, 255, 0, 0), flat_tex("unused", 8, 8, 0, 0, 0), {}));
+    std::string report;
+    // the game's own casual texture (the original's shape, as HD's) left with it: the hero clothes' texture for both
+    auto px = convert_texels(hd, s::rarc({{"cl.bdl", bdl}, {"linktexbci4.bti", s::bti(flat_tex("linktexbci4", 8, 8, 100, 100, 100))}}), report);
+    CHECK(px["linktexS3TC"][0] > 240 && px["linktexS3TC"][1] < 16);
+    CHECK(px["linktexbci4"][0] > 240 && px["linktexbci4"][1] < 16);
+    CHECK(report.find("casual clothes:") != std::string::npos);
+    // the pack's own casual texture (painted blue) in the original's shape: kept as the pack has it
+    px = convert_texels(hd, s::rarc({{"cl.bdl", bdl}, {"linktexbci4.bti", s::bti(flat_tex("linktexbci4", 8, 8, 0, 0, 255))}}), report);
+    CHECK(px["linktexbci4"][2] > 240 && px["linktexbci4"][0] < 16);
+    CHECK(report.find("casual clothes:") == std::string::npos);
+    // the game's colours but in the body's shape (16x8, laid out for this body): kept
+    px = convert_texels(hd, s::rarc({{"cl.bdl", bdl}, {"linktexbci4.bti", s::bti(flat_tex("linktexbci4", 16, 8, 100, 100, 100))}}), report);
+    CHECK(grey_near(px["linktexbci4"], 100, 3));
+    CHECK(report.find("casual clothes:") == std::string::npos);
+}
+
 static void refusals() {
     const Scene sc = scene();
     Bytes out;
@@ -328,6 +459,8 @@ int main() {
     textures();
     j3d_reader();
     convert_scene();
+    repainted_textures();
+    casual_layout();
     refusals();
     in_memory();
     if (g_fail) {
