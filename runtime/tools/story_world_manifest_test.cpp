@@ -17,6 +17,11 @@ static Value example() {
 }
 int main() {
     std::string why;std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
+    { // a scene's room trigger in the package's own mod stage keeps "stage:<id>" for the loader to resolve
+        auto m=mods::json::parse(R"({"scenes":[{"id":"intro","trigger":{"type":"room","stage":"stage:rime","room":5},"steps":[{"type":"wait","frames":30},{"type":"end"}]}]})");
+        std::vector<ManifestScene> sc;std::string w;
+        assert(parse_scenes(m,sc,w)&&sc.size()==1&&sc[0].stage=="stage:rime"&&sc[0].room==5);
+    }
     { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
         using story_notebook::world_manifest::own_stage_reference;
         assert(own_stage_reference("stage:lab")&&own_stage_reference("stage:rime-observatory.r_7"));

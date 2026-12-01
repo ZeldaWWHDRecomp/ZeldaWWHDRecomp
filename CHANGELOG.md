@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: scenes in your own stage.** A package scene's room or area trigger can name one of the package's
+  own mod stages (`"stage": "stage:<stage id>"`), as its actors and room paths already can: an intro camera
+  when Link enters a room of your dungeon, say.
 - **Mod actors: boss bodies (ride, hit zones, freeze).** A code mod's own actor (SDK v3) can declare a `body`:
   - a collision box, cylinder or sphere on its root or on one bone. It follows the actor every step, so Link can
     stand on it and ride along while the code moves the actor;
