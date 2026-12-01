@@ -1031,6 +1031,11 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
 #ifdef WWHD_NATIVE_DRAW
     case OP_PACKET_DRAW: kind = rprof::kOpDraw; rprof::classify_draw(); break;
+    // a described J3D draw is a draw (D1: native_j3d_desc_draw.h); the other modes only describe it, the draw follows
+    case OP_J3D_DESC_DRAW:
+        if (native_draw::j3ddesc::d1::on()) { kind = rprof::kOpDraw; rprof::classify_draw(); }
+        else kind = rprof::kOpOther;
+        break;
 #endif
     case OP_CLEAR_COLOR: case OP_CLEAR_DEPTH: case OP_CLEAR_BUFFERS: kind = rprof::kOpClear; break;
     case OP_COPY_SURFACE: kind = rprof::kOpCopy; break;
@@ -1053,6 +1058,16 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
             ++due_ticks::g_converted;  // (logged once per mark: 1 -> 2, 1000 -> 1001)
         }
     }
+    rprof::g_op_code = op;
+#ifdef WWHD_NATIVE_DRAW
+    rprof::g_draw_kind = op == OP_J3D_DESC_DRAW ? rprof::kDrawKindJ3dDesc
+                         : op != OP_PACKET_DRAW ? rprof::kDrawKindTranslated
+                         : n >= 2 && p[1] != native_draw::kNoDraw ? rprof::kDrawKindPacket : rprof::kDrawKindPacketNoDraw;
+    if (rprof::g_draw_kind == rprof::kDrawKindPacket && rprof::enabled()) {
+        const native_draw::Packet* pk = native_draw::packet(p[0]);
+        rprof::g_draw_site = pk ? pk->site : 0;
+    }
+#endif
     const uint64_t started = rprof::op_begin(kind);
     execute_op(op, p, n);
     rprof::op_end(kind, started);

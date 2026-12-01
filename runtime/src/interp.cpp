@@ -2602,7 +2602,7 @@ extern "C" void hook_0203593C(Cpu* c) {
     }
     if (!g_models_before.empty()) g_models_before.clear();
     fader_between_passes();
-    perf::game_frame();
+    perf::game_frame(g_phase > 0, enabled());  // (g_phase > 0: the pass that ended was an in-between pass)
     fx_pass_start();
     kankyo_pass_start();
     if (enabled() && !g_hold_next) fx_anm_settle(c);  // (a logic pass follows)

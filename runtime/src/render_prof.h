@@ -80,6 +80,19 @@ inline void set_draw_class(int c) {
 }
 
 // op timing around execute_one: begin() returns 0 when this call is not timed
+// g_op_code: the command (gx2::Op, below kOpCodes) of the op about to be timed, set by execute_one before op_begin; "other"
+// ops are also summed per command, and draws per kind (kDrawKind*: a translated draw, a native packet instance with a
+// draw, one without a draw, a described J3D draw of the decomp build), so the report says which commands the "other"
+// bucket holds and where draw time goes (only translated draws mark the phases)
+constexpr uint32_t kOpCodes = 0x60;
+enum DrawKind : int { kDrawKindTranslated, kDrawKindPacket, kDrawKindPacketNoDraw, kDrawKindJ3dDesc, kDrawKinds };
+extern uint32_t g_op_code;
+extern int g_draw_kind;
+// native packet instances also per draw site (decomp build, fast mode: native_draw.h kSite*; g_draw_site below
+// kDrawSites, named by set_draw_site_names)
+constexpr int kDrawSites = 32;
+extern uint32_t g_draw_site;
+void set_draw_site_names(const char* const* names, int count);
 uint64_t op_begin(Op op);
 void op_end(Op op, uint64_t started);
 
