@@ -337,6 +337,21 @@ class Phase2(unittest.TestCase):
         actr = sb.chunk(rc, 'ACTR')
         self.assertEqual((actr[1], actr[2][:5], len(actr[2])), (1, b'swood', 0x20))
 
+    def test_sized_push_block(self):
+        # a sized push block (mod_stages_decor.h): the scaled-actor table with its width on x and z and its height on y,
+        # in tenths, the movebox words as the runtime gives them
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'SCOB', 'name': 'Ecube', 'params': 0x8C7FFF3F, 'position': [100, 0, 0], 'angle': 0, 'angle_x': 0,
+                                    'angle_z': 0xFFFF, 'scale': [7, 4, 7]}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        scob = sb.chunk(rc, 'SCOB')
+        self.assertEqual((scob[1], len(scob[2])), (1, 0x24))
+        self.assertEqual(scob[2][:5], b'Ecube')
+        self.assertEqual(struct.unpack_from('>I', scob[2], 8)[0], 0x8C7FFF3F)
+        self.assertEqual(struct.unpack_from('>H', scob[2], 0x1C)[0], 0xFFFF)  # no path
+        self.assertEqual(scob[2][0x20:], bytes((7, 4, 7, 0xFF)))
+
     def test_kit_collision(self):
         pos, tris = box_room(-10, 10)
         prims = [{'collision': False, 'material': 'rock', 'positions': [tuple(100 * x for x in p) for p in pos], 'triangles': tris}]

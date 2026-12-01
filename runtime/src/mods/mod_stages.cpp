@@ -44,6 +44,11 @@ extern "C" void f_0273AA24_orig(Cpu* c);
 extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
+extern "C" void f_0237A468_orig(Cpu* c);
+extern "C" void f_0237A6D4_orig(Cpu* c);
+extern "C" void f_02377764_orig(Cpu* c);
+extern "C" void f_02376B14_orig(Cpu* c);
+extern "C" void f_02418E00_orig(Cpu* c);
 
 namespace mod_stages {
 void draw_map(Cpu* c);
@@ -1275,6 +1280,180 @@ extern "C" void hook_025B9174(Cpu* c) {
     if (!g_stages.empty() && c->r[4] == 15)
         if (const Built* b = loading_stage()) c->r[4] = 0x20 + b->group_index;
     f_025B9174_orig(c);
+}
+
+// ---- sized push blocks ----------------------------------------------------------------------------------------
+// A push block of a mod stage (the decoration variants with push, mod_stages_decor.h) with "scale" or "width_m" /
+// "height_m" is placed in the scaled-actor table (its size in tenths); daObjMovebox scales only its model by the
+// actor's scale, while its collision (the background), its ground and wall checks and its push step keep the 150-unit
+// cube's. The port sizes the rest by the same factors, for these blocks only (proc Obj_Movebox, a sane scale, Link's
+// stage a mod stage): Nintendo's stages and unscaled blocks run the game's code unchanged.
+//   - Mthd_Create, its first call: the actor's scale becomes the manifest's exact size (the table's tenths are close);
+//   - Mthd_Create and Mthd_Execute: the type's attribute record (M_attr) holds the sized values while the call runs
+//     (the box's width and height, the push step; push_scale_attributes) and the game's again after;
+//   - set_mtx: the matrix the block returns for its background (and its culling) carries the size;
+//   - chk_wall_pre: the wall it may not be pushed into is looked for one of its own push steps ahead (the game's 74
+//     units for a 75-unit step); and a floor switch's plate is no wall for any push block of a mod stage.
+//   - Link's changeFrontWallTypeProc: a block lower than 75 cm waits the game's grab delay before he hops onto it.
+namespace mod_stages {
+namespace {
+constexpr uint16_t kMoveboxProc = 0x2B;  // Obj_Movebox (dStage_objectNameInf)
+constexpr uint16_t kSwpushProc = 0x1B;   // Obj_Swpush: the floor switch Kbota_A
+constexpr uint32_t kMoveboxBytes = 0x7D8, kMoveboxTypes = 13, kMoveboxMtx = 0x3E8, kMoveboxGrid = 0x740, kBgcWallPos = 0x64;
+constexpr uint32_t kWallWorkBytes = 0x6C, kWallPolyActor = 0x14 + 8;  // dBgS_ObjLinChk; its cBgS_PolyInfo at 0x14, mActorId at 8
+uint32_t movebox_attributes() { return GD(0x101CB424); }  // daObjMovebox::Act_c::M_attr: 13 records of 0x9C bytes
+uint32_t movebox_wall_work() { return GD(0x1046A77C) + 0x7DC; }  // Bgc_c::M_wall_work: l_collisionWork.mWall[23]
+// the block's width and height scale when the port sizes it
+bool sized_block(uint32_t a, float& width, float& height) {
+    if (g_stages.empty() || a < mem::kMem2Start || uint64_t(a) + kMoveboxBytes > mem::kMem2End || ld16(a + 8) != kMoveboxProc) return false;
+    width = float(ldf32(a + 0x330)), height = float(ldf32(a + 0x334));  // fopAc_ac_c::scale
+    return push_sized(width, height, float(ldf32(a + 0x338))) && by_name(current_stage()) != nullptr;
+}
+// Mthd_Create's first call (actor_condition bit 3 not yet set): the manifest's size, found by the block's home room
+// and place among the stage's push block decorations
+void exact_size(uint32_t a) {
+    const Built* b = by_name(current_stage());
+    if (!b) return;
+    const int8_t room = int8_t(ld8(a + 0x2EC + 0x12));
+    const double x = ldf32(a + 0x2EC), y = ldf32(a + 0x2F0), z = ldf32(a + 0x2F4);
+    for (const auto& r : b->stage.rooms) {
+        if (int(r.room) != room) continue;
+        for (const auto& ra : r.actors) {
+            const DecorVariant* d = ra.actor == "decoration" ? decor_variant(ra.actor, ra.variant) : nullptr;
+            if (!d || !d->push || std::hypot(ra.position.x - x, ra.position.y - y, ra.position.z - z) > 2) continue;
+            const double w = ra.decor.scale, h = push_height_scale(ra.decor.scale, ra.decor.scale_y);
+            if (!push_sized(float(w), float(h), float(w))) return;
+            stf32(a + 0x330, w), stf32(a + 0x334, h), stf32(a + 0x338, w);
+            LOG("[mod-stages] %s/%s: push block %s: %.2f m wide, %.2f m high, %.0f cm a push", b->info.mod.c_str(), b->info.id.c_str(), ra.id.c_str(),
+                push_width_units(w) / 100, push_height_units(w, ra.decor.scale_y) / 100, push_step_units(w));
+            return;
+        }
+    }
+}
+// the sized attribute record in place of the type's while the block's call runs
+struct AttrSwap {
+    uint32_t at = 0;
+    uint8_t saved[kMoveboxAttrBytes] = {};
+    bool begin(uint32_t a) {
+        float w = 1, h = 1;
+        const uint32_t type = (ld32(a + 0xB0) >> 24) & 15;  // the parameter word's type (Mthd_Create: prm(4, 24))
+        if (type >= kMoveboxTypes || !sized_block(a, w, h)) return false;
+        at = movebox_attributes() + type * kMoveboxAttrBytes;
+        std::memcpy(saved, mem::ptr(at), kMoveboxAttrBytes);
+        uint8_t sized[kMoveboxAttrBytes];
+        std::memcpy(sized, saved, kMoveboxAttrBytes);
+        push_scale_attributes(sized, w, h);
+        std::memcpy(mem::ptr(at), sized, kMoveboxAttrBytes);
+        return true;
+    }
+    void end() {
+        if (at) std::memcpy(mem::ptr(at), saved, kMoveboxAttrBytes);
+        at = 0;
+    }
+};
+}  // namespace
+}  // namespace mod_stages
+
+// daObjMovebox Mthd_Create(actor)
+extern "C" void hook_0237A468(Cpu* c) {
+    const uint32_t a = c->r[3];
+    if (!g_stages.empty() && a >= mem::kMem2Start && uint64_t(a) + kMoveboxBytes <= mem::kMem2End && ld16(a + 8) == kMoveboxProc &&
+        !(ld32(a + 0x2E4) & 8))
+        exact_size(a);
+    AttrSwap swap;
+    const bool sized = swap.begin(a);
+    f_0237A468_orig(c);
+    if (sized) swap.end();
+}
+// daObjMovebox Mthd_Execute(actor): its whole step (the background's execute, its modes, its ground and wall checks)
+extern "C" void hook_0237A6D4(Cpu* c) {
+    const uint32_t a = c->r[3];
+    AttrSwap swap;
+    const bool sized = swap.begin(a);
+    const uint32_t gx = sized ? ld32(a + kMoveboxGrid) : 0, gz = sized ? ld32(a + kMoveboxGrid + 4) : 0;
+    f_0237A6D4_orig(c);
+    if (!sized) return;
+    swap.end();
+    // a finished push (mGridX, mGridZ step by one): where the block came to rest, for the author (a few per session)
+    static unsigned logged = 0;
+    if ((ld32(a + kMoveboxGrid) != gx || ld32(a + kMoveboxGrid + 4) != gz) && logged < 200)
+        LOG("[mod-stages] push block at room %d: pushed to step (%d, %d) from its place, at (%.0f, %.0f, %.0f)%s", int(int8_t(ld8(a + 0x2EC + 0x12))),
+            int32_t(ld32(a + kMoveboxGrid)), int32_t(ld32(a + kMoveboxGrid + 4)), ldf32(a + 0x314), ldf32(a + 0x318), ldf32(a + 0x31C),
+            ++logged == 200 ? " (further pushes not logged)" : "");
+}
+// daObjMovebox::Act_c::set_mtx(this): mMtx (its background's and culling matrix, 3 x 4 row-major) times the size
+extern "C" void hook_02377764(Cpu* c) {
+    const uint32_t a = c->r[3];
+    f_02377764_orig(c);
+    float w = 1, h = 1;
+    if (!sized_block(a, w, h)) return;
+    for (uint32_t row = 0; row < 3; ++row) {
+        const uint32_t m = a + kMoveboxMtx + row * 16;
+        stf32(m, ldf32(m) * w), stf32(m + 4, ldf32(m + 4) * h), stf32(m + 8, ldf32(m + 8) * w);
+    }
+}
+// daObjMovebox::Bgc_c::chk_wall_pre(bgc, actor, lines, count, angle): whether a wall is in the way of a push, from the
+// box's five wall lines (Bgc_c::wall_pos: its middle and its corners 1 unit in, the bottom ones 1 unit over the floor,
+// each reaching a half width and 74 units ahead). In a mod stage the port asks wall_pos itself: a sized block one of
+// its own steps ahead (74 times its width), and a floor switch (Kbota_A, its plate's rim 2.8 units high) is no wall,
+// so any push block can be pushed onto a plate; Nintendo's stages keep the game's check.
+extern "C" void hook_02376B14(Cpu* c) {
+    const uint32_t bgc = c->r[3], a = c->r[4], count = c->r[6];
+    if (g_stages.empty() || a < mem::kMem2Start || uint64_t(a) + kMoveboxBytes > mem::kMem2End || ld16(a + 8) != kMoveboxProc || count > 23 ||
+        !by_name(current_stage())) {
+        f_02376B14_orig(c);
+        return;
+    }
+    float w = 1, h = 1;
+    if (!sized_block(a, w, h)) w = 1;
+    c->f[1].ps0 = double(float(74.0 * w));
+    guest_call(c, GC(0x023765D0), {bgc, a, c->r[5], count, c->r[7]});  // Bgc_c::wall_pos
+    bool wall = false;
+    for (uint32_t i = 0; i < count && !wall; ++i) {
+        const uint32_t at = bgc + kBgcWallPos + i * 12;  // mWallPos[i]: the line's hit, (0, 0, 0) when it met nothing
+        if (!ld32(at) && !ld32(at + 4) && !ld32(at + 8)) continue;
+        const uint32_t pid = ld32(movebox_wall_work() + i * kWallWorkBytes + kWallPolyActor);  // the hit polygon's actor
+        bool plate = false;
+        uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+        for (unsigned k = 0; pid && n && k < 4096; ++k, n = ld32(n + 8)) {
+            if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) break;
+            const uint32_t o = ld32(n + 0xC);
+            if (o >= mem::kMem2Start && o + 0x10 <= mem::kMem2End && ld32(o + 4) == pid) {
+                plate = ld16(o + 8) == kSwpushProc;
+                break;
+            }
+        }
+        wall = !plate;
+    }
+    c->r[3] = wall ? 1 : 0;
+}
+// daPy_lk_c::changeFrontWallTypeProc(link): a wall 27 to 75 cm high in front of Link is a ledge he hops onto after
+// pushing the stick into it for 5 steps (front wall type 6, procSmallJump), a higher one he climbs after 14 steps when
+// it is a block he can take hold of (the game's grab delay; 7 otherwise). A sized push block that low (a stud) gets the
+// grab delay too, so he takes hold of it with A as of the game's blocks and hops onto it only when he keeps walking into
+// it: while the block is in front, his front wall type reads 1 (nothing to climb) until the 15th step.
+extern "C" void hook_02418E00(Cpu* c) {
+    const uint32_t link = c->r[3];
+    constexpr uint32_t kFrontWallType = 0x68D5, kFrontWallTimer = 0x6994, kResetFlg0 = 0x3C0, kPolyActor = 0xCE0 + 8, kGrabDelay = 14;
+    if (!g_stages.empty() && by_name(current_stage())) {
+        guest_call(c, GC(0x023E3850), {link});  // daPy_lk_c::setFrontWallType: once a step (the original's own call returns at once)
+        c->r[3] = link;
+        if (ld8(link + kFrontWallType) == 6 && (ld32(link + kResetFlg0) & 8) && int16_t(ld16(link + kFrontWallTimer)) + 1 <= int(kGrabDelay)) {
+            // the push-pull wall's actor (mPolyInfo's process id): a sized push block of this stage
+            const uint32_t pid = ld32(link + kPolyActor);
+            uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+            for (unsigned k = 0; n && k < 4096; ++k, n = ld32(n + 8)) {
+                if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) break;
+                const uint32_t a = ld32(n + 0xC);
+                float w = 1, h = 1;
+                if (a >= mem::kMem2Start && a + 8 <= mem::kMem2End && ld32(a + 4) == pid && sized_block(a, w, h)) {
+                    st8(link + kFrontWallType, 1);
+                    break;
+                }
+            }
+        }
+    }
+    f_02418E00_orig(c);
 }
 
 // ---- the dungeon map ------------------------------------------------------------------------------------------

@@ -346,9 +346,10 @@ a cylinder, *none* means he walks through it.
 | `pennant` | The small red flag on a pole (the flight platform's). It flutters. | body | 0.5 to 2 |
 | `table`, `long_table` | Brown wooden tables. They drop onto the floor below. | solid | |
 | `fence`, `fence_tall` | Dragon Roost's wooden barricade, one or two tiers. A sword cuts it and fire burns it. | solid | 0.5 to 2 |
-| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. | solid | |
-| `black_block` | Dragon Roost's carved black push block. | solid | |
-| `golden_box` | The Tower of the Gods' carved golden block, pushed and pulled. | solid | |
+| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. | solid | 0.4 to 2, or a size: [push blocks](#push-blocks-of-any-size) |
+| `black_block` | Dragon Roost's carved black push block. | solid | 0.4 to 2, or a size |
+| `golden_box` | The Tower of the Gods' carved golden block, pushed and pulled. | solid | 0.4 to 2, or a size |
+| `mossy_block` | A carved stone block edged with moss (`Ecube`), pushed and pulled. Its picture has the sides and the top apart, so a package's own picture can give it a top of its own. | solid | 0.4 to 2, or a size |
 | `water_jar`, `barrel`, `stool`, `skull`, `bucket` | Things Link lifts, throws and breaks, as the pots. | body | |
 | `rock` | A small rock Link lifts and throws. | body | |
 | `ice_block` | A green block of ice. Fire melts it away. | solid | 0.5 to 2 |
@@ -365,10 +366,56 @@ Ambient effects:
 Things that move are the game's, with the game's rules:
 
 - Link can push a crate or block onto a `floor_switch`, or carry a jar or barrel there, and it may hold the switch
-  down as a pot does. Keep liftable and pushable decorations out of a room whose puzzle is a floor switch, unless
+  down as a pot does (a sized block too: [Push blocks of any size](#push-blocks-of-any-size)). Keep liftable and pushable decorations out of a room whose puzzle is a floor switch, unless
   they are the answer.
 - They have no save flag, so a broken pillar, crate or fence, a burnt tapestry or a melted ice block is back the
   next time the room loads.
+
+#### Push blocks of any size
+
+```json
+{"id": "stud-1", "actor": "decoration", "variant": "mossy_block", "position": {"x": -2400, "y": 0, "z": -300}, "width_m": 1.1, "height_m": 0.55},
+{"id": "small-crate", "actor": "decoration", "variant": "crate", "position": {"x": 600, "y": 0, "z": 0}, "scale": 0.6}
+```
+
+The game's push blocks (`crate`, `black_block`, `golden_box`, `mossy_block`) are 1.5 m cubes that move 75 cm, half
+their width, with each push or pull. In a mod stage they can be any size from 0.6 to 3 m wide and 0.35 to 3 m high:
+
+- `scale` (0.4 to 2) sizes the whole cube: 0.6 is a 90 cm block.
+- `width_m` and `height_m` give the width (on both sides) and the height in metres, each on its own: a 1.1 m wide,
+  0.55 m high stud. A block takes `scale` or the two sizes, not both; a size left out is the game's 1.5 m.
+
+The port sizes everything of the block by the same factors: its model, its collision (Link stands on it and bumps into
+it), the game's checks for the floor under it and for walls in its way, and its push step. **A push moves it half its
+width**: a 1.1 m stud moves 55 cm a push and stops when a wall is less than one of its own steps ahead. Link takes hold
+of it and pushes and pulls it as he does the game's blocks (by the stick, holding A); the block has no save flag, so
+it is back at its place the next time the room loads, while a latched floor switch it pressed stays down.
+
+- **Height.** Link takes hold of a block only when it reaches his lowest wall check, 30 cm above his feet (the
+  game's player code), so a block is at least 0.35 m high; a lower one would be a step he walks over without a grip.
+  A wall from 27 to 75 cm high is a ledge he hops onto when he walks into it for a sixth of a second; a higher block
+  he climbs only after about half a second, the game's delay that leaves time to press A. A sized push block lower
+  than 75 cm (a stud) gets the same half second: Link walks into it, A takes hold of it, and only when he keeps
+  walking into it does he hop onto it (and stands on it, as on any ledge).
+- **Floor switches.** A sized block standing on a `floor_switch` presses it as the game's blocks do (a light or a heavy
+  one). The game's blocks look for walls in their way with lines from their middle and their corners, the bottom ones
+  1 cm over the floor, so the floor switch's rim (3 cm high) stops a block at the plate's edge; in a mod stage the port
+  takes a floor switch for no wall, so any push block (sized or not) can be pushed or pulled onto a plate.
+  A block pushed onto a plate steps up onto its raised middle and sinks with it as the plate goes down; the plate's
+  own short moment when it latches makes Link let go, so he takes hold again to push or pull on. The plate counts what stands near its middle (`floor_switch` above), so put it a whole number of pushes from
+  the block along its sides. Check takes a block's grid point within 0.3 m of the middle at `scale` 1 and 0.9 m at 3,
+  a little inside what the game takes: a plate with `scale` 3 holds any block up to 2.5 m wide wherever its grid falls.
+- **Check** warns of a floor switch that is off every push block's grid in its room (with the distance), and, with the
+  room's collision, of a block that doesn't fit where it stands, has no floor under it, can't move at all (a wall
+  within one push on all four sides), or whose grid reaches a floor switch only through a wall.
+- **Pictures.** The push blocks are `actor_textures` targets (the decoration's variant or the game actor:
+  [mod-sdk-v3.md](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages)). `mossy_block` has the
+  picture split in two: the left half is the four sides (the top row along their top edge), the right half the top
+  (its left edge is the top's middle line, mirrored to both sides) and the bottom; so stone sides and a brass cap are
+  one picture. The other blocks show one picture on every face.
+- A sized block keeps the game's weight (it sinks and floats as the game's block of its kind). Its size is given in the
+  scaled-actor table in tenths (the stage builder's room file); the port takes the manifest's exact size when the block
+  is created, and Nintendo's stages, and blocks without a size, run the game's code unchanged.
 
 **Light colour.** No light of the game takes its colour from its placement. The `light` actor and the torches
 (`bonbori`) and the `lamp` use the game's fixed warm colour. The fireflies' light is a fixed cyan. The goddess
