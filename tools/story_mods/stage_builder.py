@@ -42,6 +42,13 @@ archives all come from the player's game files at build time.
   inside it take that exit (Link takes exits from the ground he stands on).
 
 usage: stage_builder.py --game GAME --recipe RECIPE.json --out DIR      prints the metadata (one JSON line)
+       [--cached-only]   only what the stage cache has: its metadata, or {"ok": false, "stale": true}
+       [--progress FILE] the build's progress in FILE ({"name", "rooms", "done", "building"}) for the port's screen
+
+  Speed: the rooms build in worker processes (WWHD_STAGE_JOBS: their number, 1 none; default one per core up to
+  8), each package picture decoded and mip-chained once per build however many rooms use it, and each room's
+  archive is kept with the key of its inputs (<out>/.rooms: room_key), so a changed recipe rebuilds only the
+  rooms whose inputs changed. The archives are the same bytes whichever way they are built.
 
 The recipe (format 1; positions in game units, angles in degrees):
   {"format": 1, "name": "Zab12cd", "template": "Cave01", "kind": "cave"|"dungeon",
@@ -1225,7 +1232,7 @@ def mip_chain(w, h, rgba, srgb):
     """[(width, height, RGBA8 bytes)] for levels 1.. of a w x h picture: box-filtered in linear light when the
     texture is sRGB (16-bit working values, so the small levels don't drift), alpha linear."""
     lut = _SRGB_TO_LINEAR if srgb else [v * 257 for v in range(256)]
-    cur = [lut[v] for v in rgba]
+    cur = list(map(lut.__getitem__, rgba))
     cur[3::4] = [v * 257 for v in rgba[3::4]]
     back = _linear_to_srgb() if srgb else bytes((v + 128) // 257 for v in range(65536))
     alpha = bytes((v + 128) // 257 for v in range(65536))
@@ -1233,8 +1240,8 @@ def mip_chain(w, h, rgba, srgb):
     sw, sh = w, h
     for _ in range(1, mip_count(w, h)):
         cur, sw, sh = _half(cur, sw, sh)
-        texels = bytearray(back[v] for v in cur)
-        texels[3::4] = bytes(alpha[v] for v in cur[3::4])
+        texels = bytearray(map(back.__getitem__, cur))
+        texels[3::4] = bytes(map(alpha.__getitem__, cur[3::4]))
         levels.append((sw, sh, bytes(texels)))
     return levels
 
@@ -1271,11 +1278,10 @@ def pack_mips(w, h, levels):
 def override_picture(name, fmt, body):
     """(width, height, RGBA8) of the picture replacing kit texture `name` (of GX2 format `fmt`), or a BuildError"""
     require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
-    try:
-        w, h, rgba = base.decode_png(body)
-    except (BuildError, struct.error, zlib.error, ValueError, IndexError, UnboundLocalError) as exc:
-        raise BuildError('the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name) from exc
-    require(64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0,
+    got = decoded_picture(body)
+    require(got is not None, 'the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name)
+    w, h, rgba = got
+    require(picture_size_ok(w, h),
             'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
             % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
     return w, h, rgba
@@ -1296,11 +1302,9 @@ def override_textures(out, overrides):
         fmt = out.u32(surf + 0x14)
         w, h, rgba = override_picture(name, fmt, overrides[name])
         srgb = COLOUR_FORMATS[fmt]
-        levels = mip_chain(w, h, rgba, srgb)
-        mips, offsets = pack_mips(w, h, levels)
+        mips, offsets, count = prepared_mips(overrides[name], w, h, rgba, srgb)
         at = out.append(rgba, 0x2000)
         mip_at = out.append(mips, 0x2000)
-        count = 1 + len(levels)
         out.put('I', surf + 0x04, w)
         out.put('I', surf + 0x08, h)
         out.put('I', surf + 0x10, count)                               # mip levels
@@ -1536,6 +1540,255 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
                            'archive_bytes': archive_size(archive)}
 
 
+def source_digest():
+    """the builder's own code (this file and the modules whose output is in the archives): part of every cache key"""
+    digest = hashlib.sha256()
+    for path in (__file__, gp.__file__, stage_events.__file__):
+        with open(path, 'rb') as f:
+            digest.update(f.read())
+    return digest
+
+
+def build_room(kit_files, r, doors):
+    """one room of the recipe: (room archive, the room's metadata, its room.dzb). Each room's archive comes from its
+    kit room, its recipe entry, the stage's doors and its package files only (room_key gives the same inputs), so
+    the rooms build in any order and in other processes. The room's pictures: read_overrides, read_extra_pictures."""
+    kb = [n for n in kit_files if n.endswith('.bfres')]
+    require(len(kb) == 1, 'the kit room archive has no room model file')
+    kit_embedded = embedded_files(base.Bfres(kit_files[kb[0]]))
+    require('room.dzr' in kit_embedded and 'room.dzb' in kit_embedded, 'the kit room has no room.dzr or room.dzb')
+    walls = jambs = 0
+    water = None
+    if r.get('kit_ground'):
+        prims = []
+        dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
+        triangles = range(struct.unpack_from('>I', dzb, 8)[0])
+    else:
+        prims = read_glb(r['ground'])
+        vertices, triangles, taken = collision_from(prims, r.get('exits', []))
+        walls = door_walls(vertices, triangles, doors, r['room'])
+        jambs = door_jambs(vertices, triangles, doors, r['room'])
+        if r.get('water'):  # moving water: its triangles' vertices its own (the port moves them)
+            vertices, triangles = separate_water(vertices, triangles)
+            water = water_facts(vertices, triangles, r['room'], float(r['water']['level']))
+        require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
+        dzb = build_dzb(vertices, triangles, r['room'])
+    for k, n in enumerate(taken):
+        require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
+    snapped = snap_spawns(r, floor_triangles(dzb))
+    dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
+    archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, read_overrides(r), read_extra_pictures(r))
+    meta = {'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
+            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
+            'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
+            'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
+            'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])}
+    if water:
+        water['surface_triangles'] = facts.get('water_triangles', 0)
+        meta['water'] = water
+    return archive, meta, dzb
+
+
+# ---- rooms in parallel -----------------------------------------------------------------------------------------
+# A stage's rooms are independent (build_room), so the ones the room cache can't give build in worker processes,
+# each picture decoded and mip-chained once for the whole build first (most rooms share the package's pictures).
+
+_DECODED = {}    # PNG bytes -> (width, height, RGBA8) or None (not an 8-bit RGB/RGBA PNG): each picture decoded once
+_PREPARED = {}   # (PNG bytes, sRGB) -> (mip data, mip offsets, mip levels) of override_textures
+_KITS = {}       # a worker's kit rooms: (stage, room) -> {name: bytes}
+
+
+def decoded_picture(body):
+    got = _DECODED.get(body, False)
+    if got is False:
+        try:
+            got = base.decode_png(body)
+        except (BuildError, struct.error, zlib.error, ValueError, IndexError, UnboundLocalError):
+            got = None
+        _DECODED[body] = got
+    return got
+
+
+def prepared_mips(body, w, h, rgba, srgb):
+    got = _PREPARED.get((body, srgb))
+    if got is None:
+        levels = mip_chain(w, h, rgba, srgb)
+        mips, offsets = pack_mips(w, h, levels)
+        got = _PREPARED[(body, srgb)] = (mips, offsets, 1 + len(levels))
+    return got
+
+
+def picture_size_ok(w, h):
+    return 64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0
+
+
+def _prepare_picture(body, srgbs):
+    """a worker's job: one picture decoded and given the mip chains of the colour spaces it is used in"""
+    got = decoded_picture(body)
+    chains = {}
+    if got is not None and picture_size_ok(got[0], got[1]):
+        for srgb in srgbs:
+            chains[srgb] = prepared_mips(body, got[0], got[1], got[2], srgb)
+    return got, chains
+
+
+def _start_worker(kits):
+    _KITS.update(kits)
+
+
+def _room_job(kit, r, doors, pictures):
+    """a worker's job: one room (build_room) with the pictures _prepare_picture made for it"""
+    for body, (got, chains) in pictures.items():
+        _DECODED[body] = got
+        for srgb, chain in chains.items():
+            _PREPARED[(body, srgb)] = chain
+    try:
+        return build_room(_KITS[kit], r, doors)
+    finally:
+        _DECODED.clear()
+        _PREPARED.clear()
+
+
+def room_pictures(kit_files, r):
+    """{PNG bytes: {sRGB flags}} of a room's pictures: the colour space each is used in (its kit texture's format;
+    a picture of a texture the kit room lacks is left to build_room's checks)"""
+    kb = [n for n in kit_files if n.endswith('.bfres')]
+    out = {}
+    if len(kb) != 1:
+        return out
+    src = base.Bfres(kit_files[kb[0]])
+    kit_textures = dict(src.dict(src.rel(0x24))) if src.rel(0x24) else {}
+    uses = list(read_overrides(r).items())
+    pictures = read_extra_pictures(r)
+    for x in r.get('extra_materials', {}).values():
+        uses += [(t, pictures[path]) for t, path in x['textures'].items()]
+    for t, body in uses:
+        if t in kit_textures:
+            fmt = src.u32(kit_textures[t] + 4 + 0x14)
+            if fmt in COLOUR_FORMATS:
+                out.setdefault(body, set()).add(COLOUR_FORMATS[fmt])
+    return out
+
+
+def build_jobs(count):
+    """the worker processes for `count` jobs: WWHD_STAGE_JOBS (1: none, all in this process), else one per core up to 8"""
+    try:
+        jobs = int(os.environ.get('WWHD_STAGE_JOBS', '0'))
+    except ValueError:
+        jobs = 0
+    if jobs <= 0:
+        jobs = min(8, os.cpu_count() or 1)
+    return max(1, min(jobs, count))
+
+
+def build_rooms(kits, todo, doors, progress=None):
+    """{room: (archive, metadata, room.dzb)} of the recipe rooms `todo`, in worker processes when there are cores to
+    spare (the same bytes as in this process: build_room); a room that fails raises the first error in recipe order.
+    progress(room) after each room."""
+    results = {}
+    pictures = {r['room']: room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r) for r in todo}
+    uses = {}
+    for r in todo:
+        for body, flags in pictures[r['room']].items():
+            uses.setdefault(body, set()).update(flags)
+    jobs = build_jobs(max(len(todo), len(uses)) if todo else 0)
+    pool = None
+    if jobs > 1:
+        try:
+            import concurrent.futures
+            import multiprocessing
+            used = {(r['kit']['stage'], r['kit']['room']) for r in todo}
+            pool = concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context('spawn'), initializer=_start_worker,
+                                                          initargs=({k: kits[k] for k in used},))
+        except (ImportError, OSError, NotImplementedError, ValueError):
+            pool = None  # no processes here (a sandbox, a platform without them): the rooms one after another
+    if pool is None:
+        for r in todo:
+            results[r['room']] = build_room(kits[(r['kit']['stage'], r['kit']['room'])], r, doors)
+            if progress:
+                progress(r['room'])
+        return results
+    with pool:
+        # every picture decoded and mip-chained once (most rooms share them), then the rooms with theirs
+        prepared = {body: pool.submit(_prepare_picture, body, sorted(flags)) for body, flags in uses.items()}
+        prepared = {body: f.result() for body, f in prepared.items()}
+        futures = []
+        for r in todo:
+            kit = (r['kit']['stage'], r['kit']['room'])
+            futures.append((r['room'], pool.submit(_room_job, kit, r, doors, {body: prepared[body] for body in pictures[r['room']]})))
+        if progress:
+            rooms = {f: room for room, f in futures}
+            for f in concurrent.futures.as_completed(rooms):
+                if f.exception() is None:
+                    progress(rooms[f])
+        for room, f in futures:
+            results[room] = f.result()
+    return results
+
+
+# ---- the room cache --------------------------------------------------------------------------------------------
+# Each room's archive is kept with the key of its inputs (room_key), so a changed recipe rebuilds only the rooms
+# whose inputs changed: <out>/.rooms/room<n>.json (the key, the archive's and room.dzb's SHA-256, the room's
+# metadata) and room<n>.dzb (the map and the stage archive's notes need every room's floors).
+
+def room_key(code, kit, r, doors, name, ground, overrides, extras):
+    digest = hashlib.sha256(b'room\0%d\0' % VERSION)
+    digest.update(code)
+    digest.update(kit)
+    digest.update(json.dumps({'room': r, 'doors': doors, 'name': name}, sort_keys=True).encode())
+    digest.update(b'ground\0' + (ground or b''))
+    for n in sorted(overrides):
+        digest.update(b'texture/' + n.encode() + b'\0' + hashlib.sha256(overrides[n]).digest())
+    for n in sorted(extras):
+        digest.update(b'extra/' + n.encode() + b'\0' + hashlib.sha256(extras[n]).digest())
+    return digest.hexdigest()
+
+
+def cached_room(out_dir, name, room, key):
+    """(metadata, room.dzb, archive SHA-256) of the room's earlier build when its key is the same and its files are unchanged, else None"""
+    folder = os.path.join(out_dir, '.rooms')
+    try:
+        path = os.path.join(folder, 'room%d.json' % room)
+        if os.path.getsize(path) > 256 * 1024:
+            return None
+        with open(path) as f:
+            entry = json.load(f)
+        if entry.get('key') != key or entry.get('builder_version') != VERSION:
+            return None
+        with open(os.path.join(folder, 'room%d.dzb' % room), 'rb') as f:
+            dzb = f.read()
+        if hashlib.sha256(dzb).hexdigest() != entry['dzb']:
+            return None
+        with open(os.path.join(out_dir, '%s_Room%d.szs' % (name, room)), 'rb') as f:
+            if hashlib.sha256(f.read()).hexdigest() != entry['archive']:
+                return None
+        meta = entry['meta']
+        if not isinstance(meta, dict) or meta.get('room') != room:
+            return None
+        return meta, dzb, entry['archive']
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+
+
+def keep_room(out_dir, room, key, archive_sha, meta, dzb):
+    folder = os.path.join(out_dir, '.rooms')
+    os.makedirs(folder, exist_ok=True)
+    publish(folder, os.path.join(folder, 'room%d.dzb' % room), dzb)
+    entry = {'key': key, 'builder_version': VERSION, 'archive': archive_sha, 'dzb': hashlib.sha256(dzb).hexdigest(), 'meta': meta}
+    publish(folder, os.path.join(folder, 'room%d.json' % room), (json.dumps(entry, sort_keys=True) + '\n').encode())
+
+
+def write_progress(path, state):
+    """the build's progress for the port's screen (one JSON object, replaced as a whole): stage name, rooms, done"""
+    if not path:
+        return
+    try:
+        directory = os.path.dirname(os.path.abspath(path))
+        publish(directory, path, json.dumps(state, sort_keys=True).encode())
+    except OSError:
+        pass  # the progress is only a courtesy
+
+
 # ---- the recipe --------------------------------------------------------------------------------------------
 
 def _point(v):
@@ -1761,7 +2014,7 @@ def apply_map_events(recipe, template_dzs):
     return {'map': numbers}
 
 
-def build(game, recipe_path, out_dir):
+def build(game, recipe_path, out_dir, progress_path=None, cached_only=False):
     with open(recipe_path, 'rb') as f:
         recipe_bytes = f.read(256 * 1024 + 1)
     require(len(recipe_bytes) <= 256 * 1024, 'recipe too large')
@@ -1771,10 +2024,8 @@ def build(game, recipe_path, out_dir):
         raise BuildError('the recipe is not JSON') from exc
     check_recipe(recipe)
     name = recipe['name']
-    digest = hashlib.sha256()
-    for path in (__file__, gp.__file__, stage_events.__file__):
-        with open(path, 'rb') as f:
-            digest.update(f.read())
+    digest = source_digest()
+    code = digest.digest()
     digest.update(recipe_bytes)
     stage_files = gp.room_files(game, '%s_Stage.szs' % recipe['template'])
     light_files = gp.room_files(game, '%s_Stage.szs' % recipe['light']['stage']) if (recipe.get('light') or {}).get('stage') else {}
@@ -1785,27 +2036,38 @@ def build(game, recipe_path, out_dir):
         k = (r['kit']['stage'], r['kit']['room'])
         if k not in kits:
             kits[k] = gp.room_files(game, '%s_Room%d.szs' % k)
+    kit_digests = {}
     for label, files in ([('stage', stage_files), ('light', light_files)] + [('light/' + st, room_light_files[st]) for st in room_light_stages] +
                          [('kit/%s/%d' % k, v) for k, v in sorted(kits.items())]):
+        part = hashlib.sha256()
         for n in sorted(files):
-            digest.update(label.encode() + b'/' + n.encode() + b'\0' + hashlib.sha256(files[n]).digest())
-    overrides, extra_pictures = {}, {}
+            line = label.encode() + b'/' + n.encode() + b'\0' + hashlib.sha256(files[n]).digest()
+            digest.update(line)
+            part.update(line)
+        kit_digests[label] = part.digest()
+    room_keys = {}
     for r in recipe['rooms']:
+        ground = None
         if not r.get('kit_ground'):
             with open(r['ground'], 'rb') as f:
-                digest.update(hashlib.sha256(f.read()).digest())
-        overrides[r['room']] = read_overrides(r)
-        for n in sorted(overrides[r['room']]):
-            digest.update(b'texture/' + n.encode() + b'\0' + hashlib.sha256(overrides[r['room']][n]).digest())
-        extra_pictures[r['room']] = read_extra_pictures(r)
-        for n in sorted(extra_pictures[r['room']]):
-            digest.update(b'extra/' + n.encode() + b'\0' + hashlib.sha256(extra_pictures[r['room']][n]).digest())
+                ground = hashlib.sha256(f.read()).digest()
+            digest.update(ground)
+        overrides = read_overrides(r)
+        for n in sorted(overrides):
+            digest.update(b'texture/' + n.encode() + b'\0' + hashlib.sha256(overrides[n]).digest())
+        extras = read_extra_pictures(r)
+        for n in sorted(extras):
+            digest.update(b'extra/' + n.encode() + b'\0' + hashlib.sha256(extras[n]).digest())
+        room_keys[r['room']] = room_key(code, kit_digests['kit/%s/%d' % (r['kit']['stage'], r['kit']['room'])], r, recipe.get('doors', []),
+                                        name, ground, overrides, extras)
     key = digest.hexdigest()
     meta_path = os.path.join(out_dir, 'stage.json')
     cached = cached_meta(out_dir, meta_path, key)
     if cached:
         cached['cached'] = True
         return cached
+    if cached_only:
+        return None
     stage_bfres = [n for n in stage_files if n.endswith('.bfres')]
     require(len(stage_bfres) == 1, 'the template stage archive has no stage model file')
     sb = base.Bfres(stage_files[stage_bfres[0]])
@@ -1845,42 +2107,30 @@ def build(game, recipe_path, out_dir):
     outputs = {'%s_Stage.szs' % name: base.yaz0_stored(base.sarc(stage_members))}
     rooms_meta = []
     floors = {}
+    # the rooms: from the room cache when their inputs are unchanged (room_key), the others built (in parallel)
+    reused, todo = {}, []
     for r in recipe['rooms']:
-        kit_files = kits[(r['kit']['stage'], r['kit']['room'])]
-        kb = [n for n in kit_files if n.endswith('.bfres')]
-        require(len(kb) == 1, 'the kit room archive has no room model file')
-        kit_embedded = embedded_files(base.Bfres(kit_files[kb[0]]))
-        require('room.dzr' in kit_embedded and 'room.dzb' in kit_embedded, 'the kit room has no room.dzr or room.dzb')
-        walls = jambs = 0
-        water = None
-        if r.get('kit_ground'):
-            prims = []
-            dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
-            triangles = range(struct.unpack_from('>I', dzb, 8)[0])
+        got = cached_room(out_dir, name, r['room'], room_keys[r['room']])
+        if got:
+            reused[r['room']] = got
         else:
-            prims = read_glb(r['ground'])
-            vertices, triangles, taken = collision_from(prims, r.get('exits', []))
-            walls = door_walls(vertices, triangles, recipe.get('doors', []), r['room'])
-            jambs = door_jambs(vertices, triangles, recipe.get('doors', []), r['room'])
-            if r.get('water'):  # moving water: its triangles' vertices its own (the port moves them)
-                vertices, triangles = separate_water(vertices, triangles)
-                water = water_facts(vertices, triangles, r['room'], float(r['water']['level']))
-            require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
-            dzb = build_dzb(vertices, triangles, r['room'])
-        for k, n in enumerate(taken):
-            require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
-        snapped = snap_spawns(r, floor_triangles(dzb))
-        dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
-        archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, overrides[r['room']], extra_pictures[r['room']])
-        outputs['%s_Room%d.szs' % (name, r['room'])] = archive
-        rooms_meta.append({'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
-                           'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
-                           'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
-                           'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
-                           'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])})
-        if water:
-            water['surface_triangles'] = facts.get('water_triangles', 0)
-            rooms_meta[-1]['water'] = water
+            todo.append(r)
+    state = {'name': name, 'rooms': len(recipe['rooms']), 'done': len(reused), 'building': len(todo)}
+    write_progress(progress_path, state)
+
+    def room_done(room):
+        state['done'] += 1
+        write_progress(progress_path, state)
+    built = build_rooms(kits, todo, recipe.get('doors', []), room_done)
+    kept = {}
+    for r in recipe['rooms']:
+        if r['room'] in built:
+            archive, meta_room, dzb = built[r['room']]
+            outputs['%s_Room%d.szs' % (name, r['room'])] = archive
+            kept[r['room']] = (copy.deepcopy(meta_room), dzb)
+        else:
+            meta_room, dzb = reused[r['room']][:2]
+        rooms_meta.append(meta_room)
         floors[r['room']] = floor_triangles(dzb)
     # the map: one picture per room, every room at the same scale (the stage's floors fit 400 pixels)
     if recipe.get('map_mode') == 1:
@@ -1901,6 +2151,11 @@ def build(game, recipe_path, out_dir):
     for fname, body in sorted(outputs.items()):
         publish(out_dir, os.path.join(out_dir, fname), body)
         files[fname] = hashlib.sha256(body).hexdigest()
+    for room, (meta_room, dzb) in sorted(kept.items()):
+        keep_room(out_dir, room, room_keys[room], files['%s_Room%d.szs' % (name, room)], meta_room, dzb)
+    for room, (_, _, archive_sha) in reused.items():
+        files['%s_Room%d.szs' % (name, room)] = archive_sha
+    files = dict(sorted(files.items()))
     stage_bytes = archive_size(outputs['%s_Stage.szs' % name])
     rows = loaded_rows(dzs, {m['room']: m['archive_bytes'] for m in rooms_meta})
     for meta_room, (_, rooms, total) in zip(sorted(rooms_meta, key=lambda m: m['room']), rows):
@@ -1994,6 +2249,9 @@ def main():
     parser.add_argument('--kit-materials', metavar='STAGE:ROOM', help='list a kit room\'s materials')
     parser.add_argument('--recipe')
     parser.add_argument('--out')
+    parser.add_argument('--cached-only', action='store_true',
+                        help='only the stage cache\'s build: its metadata, or {"ok": false, "stale": true} when the stage must be built')
+    parser.add_argument('--progress', metavar='FILE', help='keep the build\'s progress in FILE (JSON: name, rooms, done, building)')
     args = parser.parse_args()
     if args.templates:
         try:
@@ -2013,11 +2271,11 @@ def main():
     if not args.recipe or not args.out:
         parser.error('--recipe and --out (or --templates)')
     try:
-        meta = build(args.game, args.recipe, args.out)
+        meta = build(args.game, args.recipe, args.out, args.progress, args.cached_only)
     except (BuildError, OSError, KeyError, IndexError, struct.error, ValueError, TypeError) as exc:
         print(json.dumps({'ok': False, 'error': str(exc)}))
         sys.exit(1)
-    print(json.dumps(meta, sort_keys=True))
+    print(json.dumps(meta if meta is not None else {'ok': False, 'stale': True}, sort_keys=True))
 
 
 if __name__ == '__main__':
