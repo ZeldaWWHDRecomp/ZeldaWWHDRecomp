@@ -33,6 +33,15 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
+  the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
+  the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop
+  ladder, the rising stairs and the light bridge (`"target"`: the game actor or the mod-stage kind, `"texture"`: which
+  of its game textures). The port binds them itself, without code, to every instance in the package's own stages
+  (or the `"stage"` named: another package's stage, or every mod stage); Nintendo's dungeons keep their look. Content
+  packages with stages can declare them too, up to eight per package. `tools/story_mods/actor_textures.py` writes the
+  pieces' game textures from your own files as PNGs to paint over. (`docs/mod-sdk-v3.md`, "Textures on the moving
+  pieces and gates of mod stages".)
 - **Mod stages: your own models in your stage.** A package's SDK v3 actors (static or skinned models with their
   paths, combat, talk and code-mod behaviour) and room paths can stand in one of the package's own mod stages:
   `"stage": "stage:<stage id>"`. The port changes it to the stage's game name when the package loads; the actor

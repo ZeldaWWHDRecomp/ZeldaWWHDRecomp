@@ -1871,7 +1871,7 @@ game's texture. The mod declares its PNGs in `manifest.json`:
 | `target` | `Obj_Magmarock` |
 | `sampler` | Optional: `_a0` (default) the base colour, or `_a1` the rock's second texture (`k_yogan04`, the lava glow its material adds while its colour animation glows) |
 
-At most four entries per package; they share the session's eight texture
+At most eight entries per package; they share the session's eight texture
 definitions with owned props. Only `guest` packages may declare them; an invalid
 entry keeps the package from being enabled, with the reason. Each texture is
 decoded and declared once at start-up and uploaded as a single sRGB mip (no mip
@@ -1915,7 +1915,7 @@ is forgotten and draws the game's texture.
 | `-2` `WWHD_ACTOR_TEXTURE_OUTSIDE_WINDOW` | Not in the create window (already executing/drawing, no model yet), or called from a draw callback |
 | `-3` `WWHD_ACTOR_TEXTURE_LAYOUT` | The model, its 12 materials or its heap are not the audited private layout |
 | `-4` `WWHD_ACTOR_TEXTURE_UNAVAILABLE` | The texture could not be prepared, or the port's material refresh hook is not available |
-| `-5` `WWHD_ACTOR_TEXTURE_BUSY` | That sampler is bound already with another texture, the instance is bound by another mod, or 32 instances are bound |
+| `-5` `WWHD_ACTOR_TEXTURE_BUSY` | That sampler is bound already with another texture, the instance is bound by another mod, or 128 instances are bound |
 
 ```c
 WWHD_GAME_ORIGINAL(0x0236E964, s32, rock_create_original, (u8* rock));
@@ -1940,3 +1940,70 @@ Mod-shipped simple JPAC sprites are not registered in this preview. The isolated
 writer is experimental: native draw selectors, private texture-context binding,
 and snapshot-safe bank ownership and retained texture/emitter lifetimes still
 need integration and native proof before custom effects can be loaded.
+
+## Textures on the moving pieces and gates of mod stages (preview)
+
+The moving pieces and gates a [mod stage](mod-stages.md) places are the game's own actors from the Tower of the
+Gods, the Wind Temple, the Earth Temple and the Forsaken Fortress, drawn with their gold, turquoise and wood. A
+package can give them pictures of its own with the same `actor_textures` section. The port binds these
+textures itself, with no code: each instance of the target that the game creates **in a mod stage in the
+texture's scope** shows the picture, and Nintendo's own stages never do. A **content** package with `stages`
+can declare them for its own stages, and so can a code (guest) package.
+
+```json
+"stages": [{"id": "rime", "...": "..."}],
+"actor_textures": [
+  {"id": "brass-lift", "png": "assets/brass_lift.png", "target": "moving_platform"},
+  {"id": "frost-grate", "png": "assets/frost_grate.png", "target": "rotating_platform", "texture": "h_pb01"},
+  {"id": "frost-frame", "png": "assets/frost_frame.png", "target": "Hami1", "texture": "h_pb04"},
+  {"id": "brass-spikes", "png": "assets/brass_spikes.png", "target": "floor_spikes", "stage": "rime"}
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `png` | As above (a PNG of at most 512×512, noninterlaced 8-bit RGBA, width a multiple of 64, height of 8) |
+| `target` | The game actor (`Hmlif`, ...) or the mod-stage kind that places it (`moving_platform`, ...): the table below |
+| `texture` | Optional: the game texture the picture replaces (default: the target's first in the table). A `shutter` is one of three actors: name the texture (it tells them apart) or the actor |
+| `stage` | Optional: where the port binds it. Left out: in every stage of this package. `"<stage>"`: that stage of this package. `"<package>/<stage>"`: another package's mod stage (a theme for someone else's dungeon). `"*"`: every mod stage. A package without stages must give it |
+
+| `target` (kind) | Actor | `texture` (default first) | What the picture covers |
+| --- | --- | --- | --- |
+| `Hmlif` (`moving_platform`) | the Tower of the Gods' floating platform | `V_me_lift` | the whole platform: an atlas of the gold top band, the blue sides and the gold rim (its glowing edge line `e3` is a mask and stays) |
+| `Hbrf1` (`elevator`) | the Wind Temple's lift | `h_kzsabi1` | the brick pillar and its top (a tall atlas: the carved bands one under the other) |
+| `Hami1` (`rotating_platform`) | the Wind Temple's turning grate | `h_pb01`, `h_pb04` | `h_pb01` the grate's crossed bars (a cut-out: transparent texels are holes), `h_pb04` the frame |
+| `Htoge1` (`floor_spikes`) | the Wind Temple's floor spikes | `h_kkika01` | the tile and its four holes (the spikes are drawn from `h_xkikai5`, a mask) |
+| `Trap` (`blade_trap`) | the Blade Trap | `h_torap01` | the whole trap (an atlas: the octagons, the metal blade band) |
+| `SMtoge` (`spike_wall`) | the Forsaken Fortress' spike barrier | `0502_04` | the wooden spikes |
+| `Hmos1` (`beamos`) | the Tower of the Gods' Beamos (the blue one) | `h_bee1`, `h_bee3`, `h_bee_me2` | `h_bee1` the body, `h_bee3` the head, `h_bee_me2` the eye |
+| `Htobi1` (`shutter`, `tower`) | the Tower of the Gods' double shutter | `os_body2` | both halves |
+| `Htobi2` (`shutter`, `wind`) | the Wind Temple's shutter | `h_kkika04` | both halves |
+| `Htobi3` (`shutter`, `earth`) | the Earth Temple's shutter | `h_pb01`, `h_pb04` | the bars (a cut-out) and the frame |
+| `Htetu1` (`big_gate`) | the Tower of the Gods' iron gate | `Hsoko_tetu` | the gate |
+| `Mhsg` (`drop_ladder`) | the Earth Temple's ladder | `Txm_Allhasigo1` | the ladder (every length) |
+| `Msdan` (`rising_stairs`) | the Earth Temple's rising stairs | `Txm_GDSdan03` | each step (the stairs are 15 or 31 step actors, `Obj_MsdanSub`: every one is bound) |
+| `Gbrg00` (`light_bridge`) | the Tower of the Gods' light bridge | `rainbow00` | the bridge's shimmer; the bridge's own light (`k1`, `grad00`, `marumaru05`) is masks coloured by its animation and stays |
+
+Only the colour textures are offered (BC1 in the archive); the masks and toon ramps a material also samples keep the
+game's. The picture is mapped with the game model's own texture coordinates, so it replaces the game texture as a
+whole: for an atlas, paint over the game's layout (`tools/story_mods/actor_textures.py --game <game folder> --out
+<folder>` writes the targets' game textures from your own game files as PNGs to start from; they stay on your
+machine). A texture of the game whose alpha cuts holes (the grates' bars) cuts them from the picture's alpha. The
+model's shader, lighting and animations (the platform's glow, the bridge's fade) stay the game's.
+
+How it works: the port watches the game's actor create (`fopAc_Create`). When the create of an instance of a
+target completes while Link's stage is a mod stage in scope, it writes the picture into that instance's own material
+references (in its solid heap) in the same create window, and binds it again after every native material refresh
+of its model, as for `Obj_Magmarock` above; no shared model, material or texture of the game is changed. The
+audit checks each instance's process (proc, class vtable, size), its model names and their material counts, and
+each replaced slot's texture name and FTEX; an instance that doesn't match keeps the game's look (the game's log
+says why, `[actor_textures]`).
+
+- **One package per instance.** When two packages give the same target a picture in the same stage, the first
+  declared (in start-up order) shows its pictures on that instance; the other's are left out there (logged).
+- `wwhd_actor_texture_bind` is for `Obj_Magmarock`; it answers `WWHD_ACTOR_TEXTURE_UNKNOWN` for these textures.
+- The pictures are on while the package is enabled; turning it off (and restarting) brings the game's back.
+- Save states: after a state load, the pieces already in the room get their pictures again at their next draw.
+- Up to 128 bound instances at once (all targets and `Obj_Magmarock` together): a room with many spike tiles
+  counts one per tile.
+- Each picture is uploaded once as a single mip (no mip chain): keep it at the size it is seen at (256 or 512).

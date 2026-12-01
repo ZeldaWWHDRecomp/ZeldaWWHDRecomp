@@ -70,6 +70,7 @@ TOOL_FILES = [
     "tools/story_mods/stage_builder.py",  # mod stages, list_kit_materials and stage templates from the player's own files
     "tools/story_mods/stage_events.py",  # mod stages: the gates' camera events (event_list.dat) that stage_builder writes
     "tools/story_mods/export_glb.py",  # the editor's export_glb: a game room or piece as a GLB in the player's own exports folder
+    "tools/story_mods/actor_textures.py",  # the mod-stage pieces' game textures as PNGs to paint actor_textures over (player's own files)
     "tools/story_mods/skinned_actor_model.py",  # original rigged GLB and player-local skin material
     "tools/story_mods/actor_animation.py",  # original skeletal clips in the native format
     "tools/savegame/gc2hd.py",
