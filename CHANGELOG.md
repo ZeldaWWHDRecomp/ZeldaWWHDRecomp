@@ -27,6 +27,11 @@ what is on `devel` and not released yet (also in the
   and before the HUD, so the HUD and text stay as they are, on Metal and Vulkan, in SDR and HDR, and with frame
   interpolation and generated frames (every shown frame is sharpened once). Also in the item menu's settings
   page and the macOS Graphics menu; saved, `WWHD_SHARPEN` / `WWHD_VIBRANCE` override them at start.
+- **Code mods: a boss camera.** `wwhd_actor_camera_frame` switches the camera to one of the game's camera types
+  for as long as a code mod asks for it each step, as Nintendo's bosses do: its boss types (`"WindBoss"`,
+  `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
+  the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
+  chooses (a head, a weak spot).
 - **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
   Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
   turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
@@ -322,6 +327,16 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Text mods no longer softlock a randomized game's dungeon-item chests** (#740, thanks
+  @User23333333333333333333333333333333). A content mod that replaces the game's text (a 2D language pack such as
+  `permanent_2d_UsEnglish.pack`, for example a player model's gender-adjusted dialogue) replaced the whole file, so
+  the messages a randomized game adds for its own items (the dungeon keys, maps and compasses: "You got a Dragon
+  Roost Cavern Small Key!") were gone. Opening such a chest closed the message box at once, Link stayed in his get
+  pose and the item was never given. A text mod's pack is now merged per message over the pack the game would read
+  without it (the seed's, a language source's or the installed game's): the lines the mod changed win, every other
+  message stays, and the mod's copy of a game line doesn't undo a seed's change. A message file of the mod that
+  can't be read is taken from that pack instead. The merged pack is built once and kept in
+  `ModManager/TextCache`; the log says `[text] ... merged per message`.
 - **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
   only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
   3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,

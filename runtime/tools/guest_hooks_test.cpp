@@ -429,6 +429,8 @@ bool attack_cancel(Cpu*,const Identity&i){if(!live(i)||!combat_available)return 
 void quarantine_combat(Cpu*,const Identity&i){assert(live(i));++combat_quarantines;quarantined_token=i.token;(i.token==other.token?other_attack_live:attack_live)=false;}
 bool set_position(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.position=p;return true;}
 bool set_rotation(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.rotation=p;return true;}
+story_notebook::WorldPoint camera_focus{};int camera_on=-1;std::string camera_type;
+bool camera_frame(Cpu*,const Identity&i,const std::string&type,story_notebook::WorldPoint p,bool lock){if(!live(i)||current.scene_owned||(!type.empty()&&type!="WindBoss"))return false;camera_type=type;camera_focus=p;camera_on=lock;return true;}
 bool set_collision(Cpu*,const Identity&i,float r,float h,bool e,bool p){if(!live(i)||current.scene_owned)return false;current.collision_radius=r;current.collision_height=h;current.collision_enabled=e;current.pushable=p;return true;}
 bool has_animation(Cpu*,const Identity&i,const std::string&clip){return live(i)&&clip=="wave";}
 bool set_animation(Cpu*c,const Identity&i,const std::string&clip,float,bool){if(!has_animation(c,i,clip))return false;current.animation=clip;return true;}
@@ -1267,6 +1269,13 @@ int main() {
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_attack_begin(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     c.r[3]=first_handle;c.f[1].ps0=1;c.f[2].ps0=2;c.f[3].ps0=3;guestmods::svc_actor_set_position(&c);assert(c.r[3]==1&&mod_actor::current.position.x==1);
     c.r[3]=first_handle;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;guestmods::svc_actor_set_rotation(&c);assert(c.r[3]==1&&mod_actor::current.rotation.x==10&&mod_actor::current.rotation.z==30);
+    // the boss camera: a camera type by name (or none) and/or the lock flag, a point in the actor's space
+    std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"WindBoss");
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=5;c.f[2].ps0=400;c.f[3].ps0=70;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type=="WindBoss"&&mod_actor::camera_on==0&&mod_actor::camera_focus.y==400&&mod_actor::camera_focus.z==70);
+    c.r[3]=first_handle;c.r[4]=0;c.r[5]=1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type.empty()&&mod_actor::camera_on==1);
+    c.r[3]=first_handle;c.r[4]=0;c.r[5]=2;mod_actor::camera_on=-1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
+    std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"Nowhere");c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
+    c.r[3]=0xDEADu;c.r[4]=0;c.r[5]=1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
     c.r[3]=first_handle;c.r[4]=3;c.f[1].ps0=24;c.f[2].ps0=80;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==1&&mod_actor::current.collision_radius==24&&mod_actor::current.collision_height==80&&mod_actor::current.pushable);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
