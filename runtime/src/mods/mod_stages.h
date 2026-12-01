@@ -109,6 +109,18 @@ struct CornerMap {
     std::vector<CornerMarker> markers;
 };
 bool corner_map(CornerMap& out);
+// The game's dungeon map page (hdDungeonMap_c, mod_stages_map.cpp) on a mod stage with a map: its floor buttons,
+// Link's face, the boss icon and the banner are the game's own, set to the stage's floors and title. Game thread;
+// false when Link is not on a mod stage with a map.
+struct DungeonMapFloors {
+    std::vector<int> floors;  // the floors with a button, lowest first (1..5 = 1F..5F, -1..-5 = B1..B5), at most five
+    int link_floor = 1, link_room = -1;
+    int boss_floor = 0;       // the boss door's floor (with the compass, 0 none)
+    std::string title;
+};
+bool dungeon_map_floors(DungeonMapFloors& out);
+// a floor's label as the game's page words it (its own text for B2..4F in the game's language, mod_stages_map_floors.h)
+std::string map_floor_label(int floor);
 // whether the chest with that flag of the stage Link is in is open (its working record)
 bool chest_open(unsigned flag);
 // The mod stage Link is in (its package and stage id; game thread): false in the game's own stages.

@@ -9,3 +9,8 @@
 025B9D24  # dSv_info_c::putSave: the same, back; slot 15 of the save file stays as it is
 025B9174  # dSv_danBit_c::init: each mod stage save group has its own dungeon switches
 026876F4  # hdMapDisplayCoordinator_c::updateMapKind: the GamePad map's state, for a mod stage's dungeon map
+026598CC  # hdDungeonMap_c::refreshFloorLabels: a mod stage's floor buttons (count, labels) on the game's map page
+02655040  # hdDungeonMap_c::updateLinkedFloor: Link's floor on a mod stage (his face beside its button)
+026564D4  # hdDungeonMap_c::updatePlayerFloorPane: the boss icon beside a mod stage's boss floor (compass)
+02657B48  # hdDungeonMap_c::updateCaption: a mod stage's map title on the banner
+0265739C  # hdDungeonMap_c::updateMarkers: the template dungeon's map markers hidden on a mod stage

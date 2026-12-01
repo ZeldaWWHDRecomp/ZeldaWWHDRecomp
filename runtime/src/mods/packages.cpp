@@ -220,6 +220,7 @@ Manifest manifest(const fs::path& path){
         for(const auto& stage:stages)for(const auto& room:stage.rooms){
             for(const auto& [texture,png]:room.textures)m.world_pictures.insert(png);
             for(const auto& [name,extra]:room.extra_materials)for(const auto& [texture,png]:extra.textures)m.world_pictures.insert(png);
+            if(!room.map_image.empty())m.world_pictures.insert(room.map_image);  // the dungeon map's picture of the room (its own 4 MiB, 2048 x 2048 limit)
             if(room.kit_ground)continue;  // the kit room as it is: no file of the package
             auto checked=path;for(const auto& part:fs::path(room.ground)){checked/=part;require(!fs::is_symlink(checked),"Stage ground paths may not use symlinks");}
             if(m.problem.empty()&&(!fs::is_regular_file(checked)||fs::file_size(checked)>16u*1024*1024))m.problem="Stages: "+stage.id+" room "+std::to_string(room.room)+": the ground model "+room.ground+" is missing or larger than 16 MiB";

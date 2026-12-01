@@ -119,6 +119,7 @@ struct Room {
     std::vector<Exit> exits;
     std::vector<RoomActor> actors;
     int floor = 1;  // the map's floor: 1 (1F) and up, -1 (B1) and down
+    std::string map_image;   // "map_image": the package's own picture of the room for the dungeon map ("" generated)
     std::string light_name;  // "light": one of the stage's named lights ("" none)
     Light light;             // "light": a light of its own (empty: light_name's, or the stage's)
     bool operator==(const Room&) const = default;
@@ -438,7 +439,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light"})) return why = at + "unknown room field", false;
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image"})) return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
             if (rv.get("floor").type != Value::Null) {
@@ -483,6 +484,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
                 }
+            }
+            if (rv.get("map_image").type != Value::Null) {  // the dungeon map's picture of the room, drawn over its floor's area
+                if (rv.get("map_image").type != Value::String || !package_png(rv.get("map_image").text))
+                    return why = rat + "map_image is a .png file of the package (the room's picture on the dungeon map)", false;
+                r.map_image = rv.get("map_image").text;
             }
             if (rv.get("textures").type != Value::Null) {  // stage_builder.py override_textures: this room's kit copy only
                 if (rv.get("textures").type != Value::Object || rv.get("textures").object.size() > kMaxTextures)
