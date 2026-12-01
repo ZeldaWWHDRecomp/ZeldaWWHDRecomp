@@ -1126,6 +1126,27 @@ kept one is used. A stage the player's game can't make (another game version wit
 wrong kit material, an exit box that covers no floor) is left out with the reason in the game's log; the
 rest of the package works.
 
+The first start after a package is installed or updated doesn't wait for its stages:
+
+- **In the background.** The build starts before the code mods compile and goes on while the game starts. The
+  title screen comes up at once, and a line at the bottom of the picture says how far the build is ("Building
+  The Rime Observatory: room 5 of 14", then "The Rime Observatory is ready"). Only going into the stage (an
+  entry, a warp, a Quest Log or save state saved in it) waits for its files: the game's loading screen stays
+  until they are written, and the line adds "the stage opens once it is built". A stage the builder fails on is
+  left out once the build ends (the line and the log say why). `WWHD_MOD_STAGES_SYNC=1` builds every stage
+  before the game starts, as earlier versions did.
+- **Room by room.** Each room's archive is kept with the key of everything it is made of (its entry in the
+  recipe, its ground model and pictures, the stage's doors, the kit room of the player's game and the builder's
+  version). An update that changes one room rebuilds that room only; a change of the stage's own parts (events,
+  lights, the entrance) rebuilds the stage archive only, which takes a moment.
+- **In parallel.** The rooms that need building build at the same time (one worker process per core, up to
+  eight; `WWHD_STAGE_JOBS=n` sets the number, `1` builds them one after another), and each picture is decoded
+  and given its mip chain once however many rooms use it. The archives are the same bytes whichever way they
+  are built.
+
+The Rime Observatory (14 rooms) on an M3 Max: the stage built from nothing in about 3 to 5 seconds instead of
+about 30, ready before the title screen; an update that changes one room, about 2 seconds.
+
 Nothing from the game goes into a package: ship your models, the manifest and your own files only.
 
 ## Editor

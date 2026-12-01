@@ -2,8 +2,9 @@
 // Mod stages in the running game (docs/mod-stages.md; the manifest, names and recipe are mod_stages_manifest.h).
 //
 // At start-up a package's stages are built (tools/story_mods/stage_builder.py) from the player's own game
-// files into the player's stage cache (<manager>/Data/.mod-stages/<name>), or reused from it when nothing
-// changed, and the game's file reads of Stage/<name>_Stage.szs and Stage/<name>_Room<n>.szs are served from
+// files into the player's stage cache (<manager>/Data/.mod-stages/<name>; in the background while the game
+// starts, see declare), or reused from it when nothing changed (each room by itself: the builder's room cache), and
+// the game's file reads of Stage/<name>_Stage.szs and Stage/<name>_Room<n>.szs are served from
 // there (hle/fs.cpp). A stage the player's files can't make is left out with a line in the log; the rest of
 // the package works.
 //
@@ -36,8 +37,16 @@ namespace mod_stages {
 // A package's stages: checked, named, built (or taken from the cache) and served. Throws with a player-facing
 // reason when the manifest's "stages" section is invalid; a stage the player's files can't make is logged and
 // left out. game_dir: the player's game folder; python and tool: the builder.
+// A stage the stage cache can't give (the package is new or changed) is registered at once and built in the
+// background while the game starts (WWHD_MOD_STAGES_SYNC=1: before, as it was): the overlay shows how far the
+// build is ("Building <package>: room 5 of 14"), and a read of its files waits until they are written. A stage
+// the builder then fails on is left out (logged, and said over the game).
 void declare(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
              const std::vector<std::string>& python, const std::string& tool, const std::string& game_dir);
+// Before the packages load (guest_mods init, while code mods compile): a package's stages that the stage cache
+// can't give start building in the background, so its declare finds them built or nearly. Nothing is registered.
+void prebuild(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
+              const std::vector<std::string>& python, const std::string& tool, const std::string& game_dir);
 bool declared();  // any stage was built this session
 
 // The editor's rebuild: a package's stages (or the one with id `only`) built again from its manifest (unsaved
