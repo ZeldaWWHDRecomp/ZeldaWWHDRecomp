@@ -520,6 +520,49 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
 // estimate a room's archive (stage_builder.py: the texture overrides exactly, as linear RGBA8 with their mip chains;
 // the ground model by its vertices; the kit's textures and shader archives by an allowance); rebuild_stage notes the
 // built sizes. docs/mod-stages.md "Memory".
+// A room's camera zones against its collision (stage_builder.py camera_ids): a zone whose box holds no upward-facing
+// collision triangle (water and lava aside) never switches the camera, and the builder refuses it; boxes that overlap
+// share floor the first zone takes; a path eye whose "at" is outside its box is never the nearest for any of the box's floor.
+inline void camera_problems(const Stage& s, const Room& r, unsigned room_index, const GlbCollision* c, std::vector<Problem>& out) {
+    const std::string rf = "rooms/" + std::to_string(room_index) + "/cameras/";
+    const std::string at = "room " + std::to_string(r.room) + ": camera zone ";
+    auto inside = [](const CameraZone& z, const std::array<double, 3>& p) {
+        for (int k = 0; k < 3; ++k)
+            if (p[k] < z.min[k] || p[k] > z.max[k]) return false;
+        return true;
+    };
+    for (size_t i = 0; i < r.cameras.size(); ++i) {
+        const CameraZone& z = r.cameras[i];
+        const std::string field = rf + std::to_string(i);
+        if (c) {
+            size_t floors = 0;
+            for (size_t t = 0; t < c->triangles.size(); ++t) {
+                if (c->surfaces[t] == "col_water" || c->surfaces[t] == "col_lava") continue;
+                const auto& pa = c->vertices[c->triangles[t][0]];
+                const auto& pb = c->vertices[c->triangles[t][1]];
+                const auto& pc = c->vertices[c->triangles[t][2]];
+                const double ny = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+                const std::array<double, 3> mid = {(pa[0] + pb[0] + pc[0]) / 3, (pa[1] + pb[1] + pc[1]) / 3, (pa[2] + pb[2] + pc[2]) / 3};
+                if (ny > 1e-6 && inside(z, mid)) ++floors;
+            }
+            if (!floors)
+                out.push_back({"error", s.id, field + "/box", at + z.id + ": its box holds no floor of " + r.ground +
+                                                                  " (the camera switches while the ground under Link is a floor triangle whose middle is inside the box)"});
+        }
+        for (size_t j = 0; j < i; ++j) {
+            const CameraZone& o = r.cameras[j];
+            bool overlap = true;
+            for (int k = 0; k < 3; ++k) overlap = overlap && z.min[k] < o.max[k] && o.min[k] < z.max[k];
+            if (overlap)
+                out.push_back({"warning", s.id, field + "/box", at + z.id + " overlaps camera zone " + o.id + ": the floor in both takes " + o.id + "'s camera (the first in the list)"});
+        }
+        for (size_t e = 0; e < z.path.size(); ++e)
+            if (!inside(z, z.path[e].at))
+                out.push_back({"warning", s.id, field + "/path/" + std::to_string(e) + "/at",
+                               at + z.id + ": path eye " + std::to_string(e) + "'s \"at\" is outside the box: each floor triangle of the box takes the eye whose \"at\" is nearest"});
+    }
+}
+
 inline constexpr uint64_t kRoomArchiveBudget = 96ull << 20;  // stage_builder.py ROOM_ARCHIVE_BUDGET
 inline constexpr uint64_t kKitAllowance = 2ull << 20;        // a grafted room: the kit textures it samples, the shader archives
 inline constexpr uint64_t kKitGroundAllowance = 10ull << 20; // a room drawn with the kit room's own models: a whole game room
@@ -625,7 +668,10 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                     if (counted.insert(png).second)
                         picture(png, "rooms/" + std::to_string(i) + "/extra_materials/" + name + "/textures/" + tex,
                                 "room " + std::to_string(r.room) + ": extra material " + name + ": texture " + tex + ": ");
-            if (r.kit_ground) continue;
+            if (r.kit_ground) {
+                camera_problems(s, r, unsigned(i), nullptr, out);
+                continue;
+            }
             const auto bytes = ground(r.ground);
             if (bytes.empty()) {
                 out.push_back({"error", s.id, "rooms/" + std::to_string(i) + "/ground", "room " + std::to_string(r.room) + ": the ground model " + r.ground + " is missing"});
@@ -655,6 +701,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                     out.push_back({"error", s.id, field, b});
                 }
             }
+            camera_problems(s, r, unsigned(i), has_collision ? &collision : nullptr, out);
             if (has_collision) {
                 const auto walls = one_sided_walls(collision);
                 if (!walls.empty()) {

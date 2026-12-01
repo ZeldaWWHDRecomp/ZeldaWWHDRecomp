@@ -60,12 +60,16 @@ The recipe (format 1; positions in game units, angles in degrees):
               "extra_materials": {"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "/abs/picture.png"}}},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}],
-              "water": {"level": y}}],
+              "water": {"level": y},
+              "cameras": [{"min": [x, y, z], "max": [x, y, z], "shots": [{"type": "FixdFrm", "eye": [x, y, z], "angle": [down, heading],
+                           "fov": 55, "frames": 20, "at": [x, y, z]}]}]}],
    "doors": [{"position": [x, y, z], "angle": 90, "rooms": [0, 1]}],
    "events": [{"name": "HYSDOOROPEN", "center": [x, y, z], "eye": [x, y, z], "move": 30, "hold": 40, "staff": {"name": "Htobi1", "actions": ["OPEN"]},
                "dummies": ["MsdanSb"], "map": false}]}
   "water": the room's water moves to that level on a switch (the port moves it, mod_stages_water.h): its col_water triangles
   get vertices of their own and what the room draws with the kit's water layer (the kit room's model1) is model 1.
+  "cameras": camera zones (camera_chunks, camera_ids): the room's camera list and arrows, one entry per shot, and the floor
+  triangles in each box naming the entry of their zone's shot (the one whose "at" is nearest); see CAMERA_TYPES.
   a room actor may name a map event: "evnt": "<event name>", "evnt_shift": 16 (its event byte gets the EVNT entry's number).
   events: the gates' camera events (stage_events.py), added to the template's event_list.dat; "map" ones also get an
   EVNT entry in stage.dzs. Centre and eye are in the gate's frame (+z the side its angle faces).
@@ -92,12 +96,21 @@ import kit_materials as km  # noqa: E402  (the kit materials: shared with world 
 import stage_events  # noqa: E402  (the gates' camera events: event_list.dat and EVNT)
 from kit_materials import kit_materials, main_material  # noqa: E402
 
-VERSION = 13
+VERSION = 14
 FORMAT = 1
 BuildError = base.BuildError
 MAX_ROOMS = 16
 MAX_SPAWNS = 8
 MAX_EXITS = 8
+MAX_CAMERA_ZONES = 8       # camera zones per room (docs/mod-stages.md "Camera zones")
+MAX_CAMERA_SHOTS = 32      # the room's camera list (RCAM) and its arrows (RARO): the shots of all its zones
+# The game's camera types a zone may switch to (dCamera_c::types, by name; the room's camera list names them). Those of
+# CAMERA_ARROW need the shot's arrow (RARO): FixdFrm the eye and its view direction, the FixdPos ones the eye that turns to
+# follow Link, the Tower ones the tower's middle; the rest are the game's follow cameras with other distances and heights.
+CAMERA_ARROW = ('FixdFrm', 'FixdPos', 'SmoothFixdPos', 'SmoothFixdPosC', 'Tower', 'TowerUp', 'MajTower')
+CAMERA_TYPES = CAMERA_ARROW + ('Corridor', 'DungeonPassage', 'SmallRoom', 'Room', 'Dungeon', 'DungeonWide', 'DungeonDown', 'DungeonUp', 'DStairs',
+                               'OverLook')
+NO_CAMERA = 0xFF
 MAX_DOORS = 16
 MAX_TRIANGLES = 20000      # per room, collision and visible model each
 MAX_VERTICES = 65535
@@ -458,6 +471,8 @@ def build_dzr(kit_dzr, room, recipe_room):
     lgtv = chunk(kit, 'LGTV')
     if lgtv:
         out.append(('LGTV', lgtv[1], lgtv[2][:0x1C * lgtv[1]]))
+    if recipe_room.get('cameras'):  # the camera zones' list and arrows (camera_chunks)
+        out += camera_chunks(recipe_room['cameras'])
     actors, paths = actor_paths(recipe_room.get('actors', []))
     if paths:
         out += path_chunks(paths)
@@ -537,28 +552,34 @@ def surface_codes():
     return out
 
 
-def surface_info(surface, exit_id):
-    """the four info words of a triangle: as the port's world-object collision writes them, with the exit"""
+def surface_info(surface, exit_id, camera=NO_CAMERA):
+    """the four info words of a triangle: as the port's world-object collision writes them, with the exit and the
+    room camera (info word 2 bits 8-15: the entry of the room's camera list, dBgS::GetRoomCamId)"""
     code = surface_codes()[surface]
     if surface == LAVA:
         return (LAVA_INFO[0], (LAVA_INFO[1] & ~(0x1F << 16)) | (code << 16), LAVA_INFO[2], LAVA_INFO[3])
     w0 = (0x07FFE0FF & ~0x7E000) | ((exit_id & 0x3F) << 13)
     w1 = 0xFF | (0x100 if surface == CLIMB else 0) | (code << 16) | ((4 << 21) if surface == VOID else 0)
     w3 = 0xED if surface == OBJECTS else 0x10 if surface == HOOKSHOT else 0
-    return (w0, w1, 0xFFFFFFFF, w3)
+    return (w0, w1, with_camera(0xFFFFFFFF, camera), w3)
+
+
+def with_camera(w2, camera):
+    return (w2 & ~0xFF00) | ((camera & 0xFF) << 8)
 
 
 LEAF = 32
 
 
-def build_dzb(vertices, triangles, room):
+def build_dzb(vertices, triangles, room, cameras=None):
     """vertices [(x,y,z)], triangles [(a, b, c, surface, exit)] -> room.dzb. Groups, as the game's rooms have them:
     0 the room (its number), 1 the ground (child of 0), 2 the ground triangles (child of 1; group info: the room table
     row); then, as the ground's siblings, the swimmable water (3, with the game's water bit, and its triangles, 4) and
     the lava (with the game's lava bit, and its surface's triangles; its bottom, LAVA_DEPTH lower, is ground). The
     game's special-group filters look at the room's children (depth two: dBgW::ChkGrpThrough): there the water and
     lava groups carry their bits, so only water and lava checks see them and ordinary ground checks pass through.
-    Each triangle group has its own tree; a triangle's room is its group's grandparent's."""
+    Each triangle group has its own tree; a triangle's room is its group's grandparent's. cameras: per triangle, the
+    entry of the room's camera list its floor switches to (camera_ids; None: none)"""
     lava_tris = [t for t in triangles if t[3] == LAVA]
     lava_points = sorted({v for t in lava_tris for v in t[:3]})
     require(0 < len(triangles) + len(lava_tris) <= MAX_TRIANGLES, 'collision exceeds %d triangles (lava counts twice)' % MAX_TRIANGLES)
@@ -574,8 +595,8 @@ def build_dzb(vertices, triangles, room):
     WATER_G, LAVA_G = 4, 6 if has_water else 4
     infos, info_of = [], {}
     tris = []
-    for a, b, c, surface, exit_id in triangles:
-        key = (surface, exit_id if surface != LAVA else NO_EXIT)
+    for i, (a, b, c, surface, exit_id) in enumerate(triangles):
+        key = (surface, exit_id if surface != LAVA else NO_EXIT, cameras[i] if cameras and surface not in (WATER, LAVA) else NO_CAMERA)
         if key not in info_of:
             info_of[key] = len(infos)
             infos.append(surface_info(*key))
@@ -855,6 +876,72 @@ def collision_from(prims, exits):
     return vertices, triangles, taken
 
 
+# ---- camera zones (docs/mod-stages.md "Camera zones") ---------------------------------------------------------------
+# The game's own camera areas: a room's camera list (RCAM: a camera type by name, the arrow it uses, a field of view and a
+# blend time) and its arrows (RARO: a position and angles), and floor triangles whose info word 2 names an entry of the
+# list (bits 8-15). While the ground under Link is such a triangle, the camera takes that entry's type and arrow
+# (dCamera_c::GetCameraTypeFromMapToolID, d_camera_bg.cpp mRoomMapToolCameraIdx); off it, the stage's own camera again.
+
+def camera_shots(zones):
+    """the room's camera list in order: [(zone index, shot)]"""
+    return [(k, shot) for k, z in enumerate(zones) for shot in z['shots']]
+
+
+def camera_of(centre, zones, first):
+    """the camera list entry of a floor triangle with this centre: the first zone whose box holds it, and of its shots
+    the one whose "at" (where Link stands for it) is nearest; (entry, zone) or (NO_CAMERA, None)"""
+    for k, z in enumerate(zones):
+        if all(z['min'][j] <= centre[j] <= z['max'][j] for j in range(3)):
+            shots = z['shots']
+            best = 0
+            if len(shots) > 1:
+                best = min(range(len(shots)), key=lambda i: sum((shots[i]['at'][j] - centre[j]) ** 2 for j in range(3)))
+            return first[k] + best, k
+    return NO_CAMERA, None
+
+
+def camera_ids(vertices, triangles, zones):
+    """per triangle the camera list entry its floor switches to (NO_CAMERA none), and how many triangles each zone took.
+    Upward-facing triangles count (the camera reads the ground under Link's head, steep stair ramps included); water
+    and lava keep the game's camera (the swim camera reads another word)"""
+    first, n = [], 0
+    for z in zones:
+        first.append(n)
+        n += len(z['shots'])
+    out, taken = [], [0] * len(zones)
+    for t in triangles:
+        cam = NO_CAMERA
+        if zones and t[3] not in (WATER, LAVA):
+            pa, pb, pc = (vertices[i] for i in t[:3])
+            u = [pb[k] - pa[k] for k in range(3)]
+            v = [pc[k] - pa[k] for k in range(3)]
+            if u[2] * v[0] - u[0] * v[2] > 1e-6:  # the normal's y: upward
+                cam, k = camera_of([(pa[j] + pb[j] + pc[j]) / 3 for j in range(3)], zones, first)
+                if k is not None:
+                    taken[k] += 1
+        out.append(cam)
+    return out, taken
+
+
+def camera_chunks(zones):
+    """the room's RCAM and RARO chunks: one camera list entry per shot (type name, its arrow or 0xFF, field of view in
+    degrees or 0xFF the type's own, blend frames or 0xFF the type's own) and an arrow per shot that has an eye or a
+    middle (position, angles x (down) and y (towards +z 0, +x 90) in the game's 16-bit units)"""
+    rcam, raro, arrows = b'', b'', 0
+    for _, shot in camera_shots(zones):
+        arrow = NO_CAMERA
+        if 'eye' in shot:
+            ax, ay = shot.get('angle', [0, 0])
+            raro += struct.pack('>3f3hh', *shot['eye'], angle16(ax), angle16(ay), 0, -1)
+            arrow = arrows
+            arrows += 1
+        rcam += struct.pack('>16s4B', shot['type'].encode('ascii'), arrow, 0xFF, int(shot.get('fov', 0xFF)), int(shot.get('frames', 0xFF)))
+    out = [('RCAM', len(camera_shots(zones)), rcam)]
+    if arrows:
+        out.append(('RARO', arrows, raro))
+    return out
+
+
 # ---- water that moves (docs/mod-stages.md "Water that drains and fills") ------------------------------------------
 
 WATER_MODEL = 'model1'   # the kit's water layer (the sea materials): the room's BG model 1, which the port moves
@@ -965,16 +1052,18 @@ def door_walls(vertices, triangles, doors, room):
 
 # ---- a kit room's own collision ------------------------------------------------------------------------------
 
-def kit_collision(dzb, room, exits):
+def kit_collision(dzb, room, exits, cameras=()):
     """the kit room's room.dzb for room `room` of the new stage: every group's room number and room table row
-    are the new room's, the game's exits are gone (they lead to the game's places), and the floor triangles in
-    the exit boxes take the stage's exits. Returns (dzb, triangles each exit took)."""
+    are the new room's, the game's exits and room cameras are gone (they lead to the game's places and name the kit
+    room's camera list), the floor triangles in the exit boxes take the stage's exits and those in the camera zones
+    the zones' cameras (camera_ids). Returns (dzb, triangles each exit took, triangles each camera zone took)."""
     nv, ov, nt, ot, nb, ob, nn, on, ng, og, ni, oi = struct.unpack_from('>12I', dzb, 0)
     verts = [struct.unpack_from('>3f', dzb, ov + 12 * i) for i in range(nv)]
     tris = [list(struct.unpack_from('>5H', dzb, ot + 10 * i)) for i in range(nt)]
     infos = [list(struct.unpack_from('>4I', dzb, oi + 16 * i)) for i in range(ni)]
     for inf in infos:
         inf[0] = (inf[0] & ~0x7E000) | (NO_EXIT << 13)
+        inf[2] = with_camera(inf[2], NO_CAMERA)
     groups = []
     for i in range(ng):
         g = bytearray(dzb[og + 52 * i:og + 52 * i + 52])
@@ -988,26 +1077,31 @@ def kit_collision(dzb, room, exits):
         groups.append((g, name))
     taken = [0] * len(exits)
     extra = {}
-    for t in tris:
+    cams, cam_taken = camera_ids(verts, [(a, b, c, 0) for a, b, c, *_ in tris], list(cameras))
+    for t, cam in zip(tris, cams):
         pa, pb, pc = verts[t[0]], verts[t[1]], verts[t[2]]
         u = [pb[k] - pa[k] for k in range(3)]
         v = [pc[k] - pa[k] for k in range(3)]
         n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
         ln = math.sqrt(sum(x * x for x in n))
-        if ln < 1e-6 or n[1] / ln <= 0.5:
+        exit_id = NO_EXIT
+        if ln >= 1e-6 and n[1] / ln > 0.5:
+            centre = [(pa[k] + pb[k] + pc[k]) / 3 for k in range(3)]
+            for k, x in enumerate(exits):
+                if all(x['min'][j] <= centre[j] <= x['max'][j] for j in range(3)):
+                    exit_id = k
+                    taken[k] += 1
+                    break
+        if exit_id == NO_EXIT and cam == NO_CAMERA:
             continue
-        centre = [(pa[k] + pb[k] + pc[k]) / 3 for k in range(3)]
-        for k, x in enumerate(exits):
-            if all(x['min'][j] <= centre[j] <= x['max'][j] for j in range(3)):
-                key = (t[3], k)
-                if key not in extra:
-                    extra[key] = len(infos)
-                    w = list(infos[t[3]])
-                    w[0] = (w[0] & ~0x7E000) | (k << 13)
-                    infos.append(w)
-                t[3] = extra[key]
-                taken[k] += 1
-                break
+        key = (t[3], exit_id, cam)
+        if key not in extra:
+            extra[key] = len(infos)
+            w = list(infos[t[3]])
+            w[0] = (w[0] & ~0x7E000) | (exit_id << 13)
+            w[2] = with_camera(w[2], cam)
+            infos.append(w)
+        t[3] = extra[key]
     # the same layout, the info table grown and the names after it
     head = bytearray(dzb[:og])
     body = bytearray(head)
@@ -1024,7 +1118,7 @@ def kit_collision(dzb, room, exits):
         body += name
     body += bytes(-len(body) % 4)
     struct.pack_into('>12I', body, 0, nv, ov, nt, ot, nb, ob, nn, on, ng, group_at, len(infos), info_at)
-    return bytes(body), taken
+    return bytes(body), taken, cam_taken
 
 
 # ---- the map (the port draws a stage's dungeon map from these; nothing of it goes to the game) -------------
@@ -1561,7 +1655,7 @@ def build_room(kit_files, r, doors):
     water = None
     if r.get('kit_ground'):
         prims = []
-        dzb, taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []))
+        dzb, taken, cam_taken = kit_collision(kit_embedded['room.dzb'], r['room'], r.get('exits', []), r.get('cameras', []))
         triangles = range(struct.unpack_from('>I', dzb, 8)[0])
     else:
         prims = read_glb(r['ground'])
@@ -1572,14 +1666,17 @@ def build_room(kit_files, r, doors):
             vertices, triangles = separate_water(vertices, triangles)
             water = water_facts(vertices, triangles, r['room'], float(r['water']['level']))
         require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
-        dzb = build_dzb(vertices, triangles, r['room'])
+        cams, cam_taken = camera_ids(vertices, triangles, r.get('cameras', []))
+        dzb = build_dzb(vertices, triangles, r['room'], cams)
     for k, n in enumerate(taken):
         require(n > 0, 'room %d: exit %d covers no floor of the ground model' % (r['room'], k))
+    for k, n in enumerate(cam_taken):
+        require(n > 0, 'room %d: camera zone %d covers no floor of the ground model' % (r['room'], k))
     snapped = snap_spawns(r, floor_triangles(dzb))
     dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
     archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, read_overrides(r), read_extra_pictures(r))
     meta = {'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
-            'exit_triangles': taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
+            'exit_triangles': taken, 'camera_triangles': cam_taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
             'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
             'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
             'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])}
@@ -1891,6 +1988,7 @@ def check_recipe(r):
         for e in exits:
             require(_point(e.get('min')) and _point(e.get('max')) and all(e['min'][k] < e['max'][k] for k in range(3)), 'room %d: an exit box needs min < max' % x['room'])
             require(_place(e.get('to'), r['name']), 'room %d: an exit leads to a stage, room and point' % x['room'])
+        check_cameras(x)
     light_stages = {v.get('stage') for v in [light or {}] + list(lights.values()) + [x.get('light') for x in rooms if isinstance(x.get('light'), dict)]} - {None}
     require(len(light_stages) <= MAX_LIGHT_STAGES, 'the lights borrow from more than %d stages of the game' % MAX_LIGHT_STAGES)
     for e in (e for x in rooms for e in x.get('exits', [])):
@@ -1909,6 +2007,28 @@ def check_recipe(r):
     for j in r.get('joins', []):
         require(isinstance(j, list) and len(j) == 2 and all(isinstance(v, int) and 0 <= v < len(rooms) for v in j) and j[0] != j[1],
                 'a join is two different rooms of the stage')
+
+
+def check_cameras(x):
+    """a room's camera zones: {"min", "max", "shots": [{"type", "eye"?, "angle"? [x, y] degrees, "fov"?, "frames"?, "at"?}]}"""
+    zones = x.get('cameras', [])
+    room = x['room']
+    require(isinstance(zones, list) and len(zones) <= MAX_CAMERA_ZONES, 'room %d: at most %d camera zones' % (room, MAX_CAMERA_ZONES))
+    for z in zones:
+        require(isinstance(z, dict) and set(z) <= {'min', 'max', 'shots'} and _point(z.get('min')) and _point(z.get('max')) and
+                all(z['min'][k] < z['max'][k] for k in range(3)), 'room %d: a camera zone is a box (min < max) and its shots' % room)
+        shots = z.get('shots')
+        require(isinstance(shots, list) and 0 < len(shots), 'room %d: a camera zone has shots' % room)
+        for shot in shots:
+            require(isinstance(shot, dict) and set(shot) <= {'type', 'eye', 'angle', 'fov', 'frames', 'at'} and shot.get('type') in CAMERA_TYPES,
+                    'room %d: a camera shot is one of the game\'s camera types (%s)' % (room, ', '.join(CAMERA_TYPES)))
+            require((shot['type'] in CAMERA_ARROW) == ('eye' in shot) and ('eye' not in shot or _point(shot['eye'])),
+                    'room %d: camera %s %s' % (room, shot['type'], 'needs its eye (the arrow)' if shot['type'] in CAMERA_ARROW else 'has no eye'))
+            ang = shot.get('angle', [0, 0])
+            require(isinstance(ang, list) and len(ang) == 2 and all(isinstance(v, (int, float)) and abs(v) <= 360 for v in ang), 'room %d: a camera angle is [x, y] in degrees' % room)
+            require(all(isinstance(shot.get(k, 1), int) and 1 <= shot.get(k, 1) <= 254 for k in ('fov', 'frames')), 'room %d: a camera fov and frames are 1..254' % room)
+            require(len(shots) == 1 or _point(shot.get('at')), 'room %d: the shots of a zone with several each have an "at"' % room)
+    require(sum(len(z['shots']) for z in zones) <= MAX_CAMERA_SHOTS, 'room %d: at most %d camera shots' % (room, MAX_CAMERA_SHOTS))
 
 
 EVENT_NAME = re.compile(r'[A-Za-z0-9_]{1,31}')

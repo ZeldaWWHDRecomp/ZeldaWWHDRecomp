@@ -56,6 +56,15 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: camera zones.** A room's `cameras` gives a box of its floor a camera of its own while Link stands in
+  it, as Nintendo's dungeons handle tight places: a `fixed` shot (an eye and a target), a `look_at_link` eye or a
+  `path` of eyes that follows Link from eye to eye (a spiral stair or a shaft), the game's `tower` camera, or one of its
+  closer `follow` cameras (`corridor`, `small_room`, `down`, ...). It is the game's own camera data (the room's camera
+  list and arrows, and the floor's camera entries), so the game's camera does the rest. Fixed cameras keep Link's
+  heading across a cut while the stick is held, as in the game; `"stick_follows_camera": true` lets the stick follow
+  the camera instead, so a steady stick takes Link round and down a spiral stair. Check reports a zone without floor,
+  overlapping zones and path eyes outside their box; the editor draws the zones and their eyes with move handles.
+  (`docs/mod-stages.md`, "Camera zones".)
 - **Mod stages: water that drains and fills.** A room's water can now move with a switch, as the Tower of the Gods'
   water rises and falls: `"water": {"switch": "trench-drain", "level": -230}` lowers the surface to that height while
   the switch is on (a higher level fills the room) and brings it back when the switch goes off. The room's own

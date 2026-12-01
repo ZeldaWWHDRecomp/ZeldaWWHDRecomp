@@ -608,6 +608,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 spawns.type = Value::Array;
                 for (const auto& sp : room.spawns) spawns.array.push_back(Value(double(sp.point)));
                 rv["exits"] = double(room.exits.size());
+                rv["cameras"] = double(room.cameras.size());
                 rv["actors"] = double(room.actors.size());
                 rooms.array.push_back(rv);
             }

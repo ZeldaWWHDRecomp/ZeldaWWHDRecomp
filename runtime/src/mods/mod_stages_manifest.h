@@ -28,6 +28,7 @@
 #include "story_world_manifest.h"
 #include "mod_stages_events.h"
 #include "mod_stages_water.h"
+#include "mod_stages_cameras.h"
 
 namespace mod_stages {
 
@@ -124,6 +125,7 @@ struct Room {
     std::string light_name;  // "light": one of the stage's named lights ("" none)
     Light light;             // "light": a light of its own (empty: light_name's, or the stage's)
     WaterFields water;       // "water": its water's level on a switch (mod_stages_water.h; given false: none)
+    std::vector<CameraZone> cameras;  // "cameras": floor boxes where the camera takes a set-up of its own (mod_stages_cameras.h)
     bool operator==(const Room&) const = default;
 };
 struct Door {
@@ -441,7 +443,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image", "water"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -684,6 +686,20 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
                 if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;
+            }
+            if (const Value& cams = rv.get("cameras"); cams.type != Value::Null) {  // camera zones (mod_stages_cameras.h)
+                if (cams.type != Value::Array || cams.array.size() > kMaxCameraZones)
+                    return why = rat + "cameras must be a list of up to " + std::to_string(kMaxCameraZones) + " camera zones", false;
+                unsigned shots = 0;
+                for (const auto& cv : cams.array) {
+                    CameraZone z;
+                    if (std::string w; !parse_camera_zone(cv, z, w)) return why = rat + w, false;
+                    for (const auto& old : r.cameras)
+                        if (old.id == z.id) return why = rat + "duplicate camera zone id " + z.id, false;
+                    shots += camera_shot_count(z);
+                    r.cameras.push_back(std::move(z));
+                }
+                if (shots > kMaxCameraShots) return why = rat + "the camera zones have more than " + std::to_string(kMaxCameraShots) + " eyes in all", false;
             }
             s.rooms.push_back(std::move(r));
         }
@@ -1284,6 +1300,11 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (!around) e["path_byte"] = Value(double(n.path_byte));
             }
             actors.array.push_back(e);
+        }
+        if (!room.cameras.empty()) {  // the camera zones as the game's camera list (stage_builder.py camera_chunks)
+            Value& cams = v["cameras"];
+            cams.type = Value::Array;
+            for (const auto& z : room.cameras) cams.array.push_back(camera_recipe(z));
         }
         if (room.water.given) {  // the level the builder checks against its col_water, and the shot's event tag
             v["water"]["level"] = Value(room.water.level);
