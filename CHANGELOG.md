@@ -294,6 +294,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
+  until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
+  stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
+  front of it on one side. `check_stage` now warns about a door whose rooms' collision has a wall within 0.7 m of
+  its centre line, 2 m in front of or behind it (`docs/mod-stages.md`, "Keep the doorway clear").
 - **Mod stages: the first start after installing or updating a mod no longer waits for its stages.** A mod with a
   stage of its own (The Rime Observatory has 14 rooms) used to hold the game for about half a minute, with no
   window, while the port built the stage from your game files. Now the build runs in the background while the code

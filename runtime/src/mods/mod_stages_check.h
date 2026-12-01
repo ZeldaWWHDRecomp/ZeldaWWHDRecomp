@@ -309,6 +309,65 @@ inline std::vector<std::array<double, 3>> one_sided_walls(const GlbCollision& c,
     return out;
 }
 
+// A door's passage (docs/mod-stages.md "Doors and speed"): the door's scene sends Link through on his own, from
+// where he pressed A (up to 1.1 m in front of the door, d_door.cpp checkArea) to about 2.5 m past it
+// (dDoor_info_c::setGoal), and waits until he gets there. A solid collision face in his way (a post, a rail, a wall
+// of the room's model across the doorway) stops him, and the scene never ends: the game is stuck in it (the Rime
+// Observatory's D5: a gallery post 32 cm in front of the door). A face counts when it is a wall (not a floor or a
+// ceiling: |normal y| up to 0.7), solid (not water, lava, the void or a waterfall) and meets the box along the
+// door's centre line: kPassageSide to either side (Link and a little room; the doorway's edges and the port's jambs
+// stay out), kPassageAlong in front of and behind the door, from kPassageLow (a step Link takes) to kPassageHigh
+// over its foot. Returns the faces' centres (game units).
+inline constexpr double kPassageSide = 70, kPassageAlong = 200, kPassageLow = 40, kPassageHigh = 150;
+inline std::vector<std::array<double, 3>> door_passage_blocks(const GlbCollision& c, const Point& door, double angle_degrees) {
+    std::vector<std::array<double, 3>> out;
+    const double a = angle_degrees * 3.14159265358979323846 / 180.0;
+    const double fx = std::sin(a), fz = std::cos(a);  // the door's facing
+    const double rx = std::cos(a), rz = -std::sin(a);  // along the door
+    // the box in the door's frame (side, up, along): centre and half extents
+    const std::array<double, 3> centre = {0, (kPassageLow + kPassageHigh) / 2, 0};
+    const std::array<double, 3> half = {kPassageSide, (kPassageHigh - kPassageLow) / 2, kPassageAlong};
+    auto sub = [](const std::array<double, 3>& p, const std::array<double, 3>& q) { return std::array<double, 3>{p[0] - q[0], p[1] - q[1], p[2] - q[2]}; };
+    auto cross = [](const std::array<double, 3>& p, const std::array<double, 3>& q) {
+        return std::array<double, 3>{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+    };
+    auto dot = [](const std::array<double, 3>& p, const std::array<double, 3>& q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
+    for (size_t i = 0; i < c.triangles.size(); ++i) {
+        const std::string& s = c.surfaces[i];
+        if (s == "col_water" || s == "col_lava" || s == "col_void" || s == "col_waterfall") continue;
+        std::array<std::array<double, 3>, 3> v;  // the triangle in the box's frame, relative to its centre
+        for (int k = 0; k < 3; ++k) {
+            const auto& p = c.vertices[c.triangles[i][k]];
+            const double dx = p[0] - door.x, dz = p[2] - door.z;
+            v[k] = sub({dx * rx + dz * rz, p[1] - door.y, dx * fx + dz * fz}, centre);
+        }
+        const std::array<std::array<double, 3>, 3> e = {sub(v[1], v[0]), sub(v[2], v[1]), sub(v[0], v[2])};
+        const auto n = cross(e[0], e[1]);
+        const double len = std::sqrt(dot(n, n));
+        if (len < 1e-6 || std::fabs(n[1]) / len > 0.7) continue;  // degenerate, a floor or a ceiling
+        // separating axes (Akenine-Moller): the box's three, the triangle's normal, and the nine edge crosses
+        auto separated = [&](const std::array<double, 3>& axis) {
+            const double p0 = dot(v[0], axis), p1 = dot(v[1], axis), p2 = dot(v[2], axis);
+            const double r = half[0] * std::fabs(axis[0]) + half[1] * std::fabs(axis[1]) + half[2] * std::fabs(axis[2]);
+            return std::min({p0, p1, p2}) >= r || std::max({p0, p1, p2}) <= -r;
+        };
+        bool apart = separated({1, 0, 0}) || separated({0, 1, 0}) || separated({0, 0, 1}) || separated(n);
+        for (int k = 0; k < 3 && !apart; ++k)
+            for (int j = 0; j < 3 && !apart; ++j) {
+                std::array<double, 3> unit = {0, 0, 0};
+                unit[j] = 1;
+                const auto axis = cross(unit, e[k]);
+                if (dot(axis, axis) > 1e-12) apart = separated(axis);
+            }
+        if (apart) continue;
+        const auto& p0 = c.vertices[c.triangles[i][0]];
+        const auto& p1 = c.vertices[c.triangles[i][1]];
+        const auto& p2 = c.vertices[c.triangles[i][2]];
+        out.push_back({(p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3});
+    }
+    return out;
+}
+
 // The problems of one room's ground: missing texture coordinates; one material for everything, or materials
 // without names, which the port can't tell apart (it draws them all with one kit material).
 inline void ground_problems(const Stage& s, const Room& r, unsigned room_index, const GlbFacts& f, std::vector<Problem>& out) {
@@ -736,6 +795,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
         switch_problems(stages, s, out);
         gate_problems(s, out);
         std::map<unsigned, uint64_t> estimate;  // each room's archive, estimated (memory_problems)
+        std::map<size_t, GlbCollision> collisions;  // each room's ground collision (door_passage_blocks), by room index
         for (size_t i = 0; i < s.rooms.size(); ++i) {
             const Room& r = s.rooms[i];
             uint64_t& archive = estimate[r.room];
@@ -807,6 +867,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 }
             }
             if (has_collision) {
+                collisions[i] = collision;
                 const auto walls = one_sided_walls(collision);
                 if (!walls.empty()) {
                     // where: up to three places, 2 m apart
@@ -826,6 +887,27 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                                        "low one. Give every wall Link can reach from both sides two faces (Solidify in Blender), and a rail he must not cross "
                                        "about 1.8 m of collision"});
                 }
+            }
+        }
+        // the doors' passages: a wall of either room's collision in the path the door's scene walks Link along
+        for (size_t di = 0; di < s.doors.size(); ++di) {
+            const Door& d = s.doors[di];
+            if (d.lock == "sealed") continue;  // never opens (the builder walls it off)
+            for (const unsigned room : {d.a, d.b}) {
+                const auto it = collisions.find(room);
+                if (it == collisions.end()) continue;
+                const auto blocks = door_passage_blocks(it->second, d.position, d.angle);
+                if (blocks.empty()) continue;
+                char at[64];
+                std::snprintf(at, sizeof at, "(%.0f, %.0f, %.0f)", blocks[0][0], blocks[0][1], blocks[0][2]);
+                char span[96];
+                std::snprintf(span, sizeof span, "%.1f m to either side of its centre line and %.0f m", kPassageSide / 100, kPassageAlong / 100);
+                out.push_back({"warning", s.id, "doors/" + std::to_string(di),
+                               "the door between rooms " + std::to_string(d.a) + " and " + std::to_string(d.b) + " has collision of room " + std::to_string(s.rooms[room].room) +
+                                   "'s ground in its passage (" + std::to_string(blocks.size()) + " wall face" + (blocks.size() == 1 ? "" : "s") + ", near " + at +
+                                   "): the door's scene walks Link straight through and waits until he is past, so a post, rail or wall there stops him and "
+                                   "the scene never ends (a softlock). Keep the doorway clear " + span + " in front of and behind the door"});
+                if (d.a == d.b) break;
             }
         }
         memory_problems(s, estimate, out);
