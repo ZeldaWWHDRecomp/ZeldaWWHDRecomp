@@ -30,7 +30,7 @@ const char* g_reason = nullptr;
 bool read_chosen() {
     if (const char* e = getenv("WWHD_RENDER_REPLAY")) return atoi(e) != 0;
     std::string value;
-    return !hostui::get("renderReplay", value) || value != "0";  // default on (with the GPU cap, user 2026-11-20)
+    return hostui::get("renderReplay", value) && value == "1";  // default off (user 2026-12-01: replay artefacts, #745)
 }
 
 bool read_active() {

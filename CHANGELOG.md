@@ -275,6 +275,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Decomp version: "Faster rendering (replays unchanged draws)" is off by default** (#745, thanks @radialmonster).
+  Its replayed in-between frames can leave shadows and some effects a game step behind during camera pans, which
+  hasn't been fixed reliably yet, so frames are now drawn in full again unless you turn it on (Settings › Graphics ›
+  Frame rate). A saved "on" from before stays on; `WWHD_RENDER_REPLAY=1` turns it on for one start.
+
 - **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
   letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
   `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the

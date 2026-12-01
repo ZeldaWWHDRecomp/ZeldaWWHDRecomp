@@ -1102,7 +1102,8 @@ void tab_graphics() {
             renderReplay = on;
             hostui::post([on] { hostui::set("renderReplay", on ? "1" : "0"); });
         }
-        help("Applies after restarting the game. On by default. With 40-240 fps, the frames between two game\n"
+        help("Applies after restarting the game. Off by default (it can make shadows and some effects\n"
+             "lag behind in camera pans). With 40-240 fps, the frames between two game\n"
              "steps replay the step's draws and update only what moves, instead of drawing everything again,\n"
              "and no more of them are planned than the GPU can draw in time: faster, steadier rendering (on a\n"
              "phone at 120 fps about a quarter less render time, up to a tenth more frames, fewer late frames).\n"
