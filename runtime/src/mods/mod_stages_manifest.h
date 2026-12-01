@@ -27,6 +27,7 @@
 #include "mod_stages_decor.h"
 #include "story_world_manifest.h"
 #include "mod_stages_events.h"
+#include "mod_stages_water.h"
 
 namespace mod_stages {
 
@@ -122,6 +123,7 @@ struct Room {
     std::string map_image;   // "map_image": the package's own picture of the room for the dungeon map ("" generated)
     std::string light_name;  // "light": one of the stage's named lights ("" none)
     Light light;             // "light": a light of its own (empty: light_name's, or the stage's)
+    WaterFields water;       // "water": its water's level on a switch (mod_stages_water.h; given false: none)
     bool operator==(const Room&) const = default;
 };
 struct Door {
@@ -439,7 +441,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image"})) return why = at + "unknown room field", false;
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image", "water"}))
+                return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
             if (rv.get("floor").type != Value::Null) {
@@ -678,6 +681,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     return why = rat + "actor " + a.id + ": \"scale\" (0.5 to 1.5) is for a large tree", false;
                 r.actors.push_back(a);
             }
+            if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
+                if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
+                if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;
+            }
             s.rooms.push_back(std::move(r));
         }
         const Value& doors = v.get("doors");
@@ -833,6 +840,12 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors and enemies chests", false;
                         a.puzzle.enemies_switch = sw--;
                     }
+            // a water's camera shot: the event tag's own switch (it plays once; mod_stages_water.h), after the others
+            for (auto& r : s.rooms)
+                if (r.water.given && r.water.has_camera) {
+                    if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors, enemies chests and water shots", false;
+                    r.water.shown_switch = sw--;
+                }
         }
     }
     // the package's own switches: names and numbers 0..63, per save group (switch_plan)
@@ -862,6 +875,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         }
                     }
                 for (auto& d : s.doors) plan.refs.push_back(&d.shutter), plan.refs.push_back(&d.back);
+                for (auto& r : s.rooms)
+                    if (r.water.given) plan.refs.push_back(&r.water.sw);
             }
             std::map<std::string, unsigned> names;
             if (std::string w; !allocate_switches(plan, names, w)) return why = "save group " + g + ": " + w, false;
@@ -1002,6 +1017,9 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
             if (a.defeat_switch) out.push_back({a.defeat_switch, field, a.actor + " " + a.id + ": defeated (its \"then\")"});
             if (a.actor == "chest" && a.puzzle.enemies) out.push_back({a.puzzle.enemies_switch, field, "chest " + a.id + ": appeared (room " + std::to_string(r) + "'s enemies defeated)"});
         }
+    for (size_t r = 0; r < s.rooms.size(); ++r)
+        if (s.rooms[r].water.given && s.rooms[r].water.has_camera)
+            out.push_back({s.rooms[r].water.shown_switch, "rooms/" + std::to_string(r) + "/water", "room " + std::to_string(r) + "'s water: its camera shot shown"});
     std::sort(out.begin(), out.end(), [](const GameSwitch& x, const GameSwitch& y) { return x.number > y.number; });
     return out;
 }
@@ -1093,6 +1111,26 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
     r["map_mode"] = Value(s.map ? 1 : 0);
     const GatePlan gates = gate_plan(s);
     if (!gates.events.empty()) r["events"] = gate_events_value(gates);
+    for (const auto& room : s.rooms) {  // the water shots (mod_stages_water.h): a map event each, seen from the tag at the target
+        if (!room.water.given || !room.water.has_camera) continue;
+        const WaterFields& w = room.water;
+        Value e;
+        e["name"] = water_event_name(room.room);
+        Value center, eye;
+        center.type = eye.type = Value::Array;
+        center.array = {Value(0.0), Value(0.0), Value(0.0)};
+        const auto local = to_gate_frame(w.camera_position, w.camera_target, 0);
+        eye.array = {Value(local[0]), Value(local[1]), Value(local[2])};
+        e["center"] = center;
+        e["eye"] = eye;
+        e["move"] = Value(double(kCameraFrames));
+        e["hold"] = Value(double(std::max(1L, std::lround(w.seconds * 30))));
+        e["priority"] = Value(0.0);
+        e["jingle"] = Value(0.0);
+        e["map"] = Value(true);
+        if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
+        r["events"].array.push_back(e);
+    }
     Value& rooms = r["rooms"];
     rooms.type = Value::Array;
     for (const auto& room : s.rooms) {
@@ -1246,6 +1284,25 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (!around) e["path_byte"] = Value(double(n.path_byte));
             }
             actors.array.push_back(e);
+        }
+        if (room.water.given) {  // the level the builder checks against its col_water, and the shot's event tag
+            v["water"]["level"] = Value(room.water.level);
+            if (room.water.has_camera) {
+                Value e;
+                e["tag"] = "SCOB";
+                e["name"] = "TagEv";
+                e["params"] = Value(double(water_tag_params(room.water)));
+                e["position"] = vec(Point{room.water.camera_target[0], room.water.camera_target[1], room.water.camera_target[2]});
+                e["angle"] = Value(0.0);
+                e["angle_x"] = Value(0.0);
+                e["angle_z"] = Value(65535.0);  // no event bit to wait for
+                Value& sc = e["scale"];
+                sc.type = Value::Array;
+                for (int i = 0; i < 3; ++i) sc.array.push_back(Value(double(kWaterTagScale)));
+                e["evnt"] = water_event_name(room.room);
+                e["evnt_shift"] = Value(24.0);
+                actors.array.push_back(e);
+            }
         }
         rooms.array.push_back(v);
     }

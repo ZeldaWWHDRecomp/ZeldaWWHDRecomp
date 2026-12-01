@@ -56,6 +56,15 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: water that drains and fills.** A room's water can now move with a switch, as the Tower of the Gods'
+  water rises and falls: `"water": {"switch": "trench-drain", "level": -230}` lowers the surface to that height while
+  the switch is on (a higher level fills the room) and brings it back when the switch goes off. The room's own
+  `col_water` and its water drawn with the kit's sea materials move together, smoothly (`speed`, 0.25 to 5 m/s); Link
+  swims while there is water under him and walks the trench floor once it has drained. The Tower of the Gods' water
+  sound plays while it moves (`"sound": false` leaves it out), and an optional `camera` (`position`, `target`,
+  `seconds`) shows it with the game's own switch-event shot. The level is kept across saves, other rooms and save
+  states. Check reports a room's water without `col_water`, a level too close to its modelled height, a switch nothing
+  sets, and a shot whose switch is set too far from its target. (`docs/mod-stages.md`, "Water that drains and fills".)
 - **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
   the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
   the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop

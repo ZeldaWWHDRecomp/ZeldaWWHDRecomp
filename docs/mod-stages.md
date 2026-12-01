@@ -492,7 +492,7 @@ switches are kept in the save group's save, so a switch stays on across visits (
 
 | Producer (sets a switch) | Consumer (waits for one) |
 |---|---|
-| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`), a gate's `switch`, a fire's `stops_on` |
+| `crystal_switch`, `floor_switch`, `torch` (lit), `area_switch` (Link inside), `and_switch` (all its inputs on) | `and_switch` `inputs`, a door's `switch` (`shutter`) and `back_switch`, a chest's `appears_on_switch` and `locked_until_switch`, a timed piece's `hold`, the `switch` of a moving piece (`elevator`, `rotating_platform`, `floor_spikes`, `spike_wall`), a gate's `switch`, a fire's `stops_on`, a room's `water` |
 
 A chest waits in one of three ways:
 
@@ -527,8 +527,9 @@ The editor's `set_stage_switch` turns a switch on or off while you test (test mo
 #### Switch numbers the game sets
 
 The port numbers the game-set switches per save group from 127 down, in this order: the small-key and boss
-doors (in the order of `doors`), the enemies with `then`, the `enemies` doors, then the chests with
-`appears_when_enemies_dead` (in the order of the rooms and their actors). A sealed door's bars read switch 191,
+doors (in the order of `doors`), the enemies with `then`, the `enemies` doors, the chests with
+`appears_when_enemies_dead` (in the order of the rooms and their actors), then the rooms' water shots (a `water`
+with a `camera`, in the order of the rooms). A sealed door's bars read switch 191,
 which never comes on. Slice B of the Rime Observatory, say: its small-key door D4 has 127, the enemies doors D1
 and D3 (2 Red ChuChus, the Slide Gallery's ChuChus) 126 and 125. `list_stages` lists them under
 `game_switches` (`{"switch": 126, "field": "doors/0", "what": "enemies door (rooms 0-1): room 0 cleared, its
@@ -651,6 +652,60 @@ Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m
 - The pieces keep their dungeons' pictures unless the package gives them its own: the package's `actor_textures`
   ([Textures on the moving pieces and gates of mod stages](mod-sdk-v3.md#textures-on-the-moving-pieces-and-gates-of-mod-stages-preview))
   retexture them in its stages only.
+
+### Water that drains and fills
+
+```json
+{"room": 3, "ground": "assets/trench_hall.glb", "materials": {"water_shade": "SC_00_v_2_", "water_edge": "SC_00_v"},
+ "actors": [{"id": "plate", "actor": "floor_switch", "sets": "trench-drain", "position": {"x": 600, "y": 0, "z": 0}}],
+ "water": {"switch": "trench-drain", "level": -230, "speed": 1,
+           "camera": {"position": {"x": 400, "y": 500, "z": 900}, "target": {"x": -400, "y": -150, "z": 0}, "seconds": 3}}}
+```
+
+A room's `water` makes its water move with a switch, as the Tower of the Gods' water rises and falls: while
+`switch` is on, the surface goes to `level` (a height in the room, game units); when it goes off, it goes back to the
+height it is modelled at. A `level` below the modelled water drains it (the classic "the water drains away and the
+trench floor can be walked"), one above fills the room. The water is the room's own: its `col_water` faces (see
+[Water](#water)) and everything the room draws with the kit's water layer, the kit room's `model1` (in MiniHyo room 0
+the sea materials `SC_00_v` and `SC_00_v_2_`; `list_kit_materials` shows each material's model). Both move together;
+Link swims while the surface is above the floor under him, and stands on the floor once it has drained (he climbs out
+or drops to the floor as the water leaves him). The pool's floor and walls stay where they are: draw the drained
+floor with a ground material (`lambert103_v`, the deep water's blue, is part of the room's `model` and stays).
+
+- `switch` (required): the switch name or number, as everywhere in the puzzle kit (a floor switch, a crystal switch,
+  an AND, ...).
+- `level` (required): where the surface goes while the switch is on. It moves 0.1 to 50 m from the modelled height.
+  To drain a trench, give a level a little below its floor (the surface hides under the floor).
+- `speed`: metres a second at most, 0.25 to 5 (default 1). The water speeds up and slows down at the ends, as the
+  game's does.
+- `sound` (default true): the Tower of the Gods' water sound while the level moves.
+- `camera` (optional): the game's camera shot when the switch comes on: `position` and `target` (the camera stands at
+  `position` and looks at `target`), and `seconds` (0.5 to 20, default 3) it holds after the camera arrives (one second's
+  travel). Link waits during the shot, and the water starts moving when the camera has arrived. The shot plays once per
+  save file (the switch going off and on again moves the water without it).
+
+The water keeps its level across saves, visits to other rooms and save states: the switch is kept in the save group's
+record, and a room that loads with its switch on has its water at `level` from the start (without the shot).
+
+How it works: the port moves the water as the game's own moving water does (the Tower of the Gods' `daObjTide`): the
+water's collision triangles, which carry the game's water bit (Link's swimming reads them each step), and its model.
+The builder gives the water's triangles vertices of their own (a wall's corner at the waterline stays put) and draws the
+kit's water layer as the room's model 1. The shot is the game's switch-gated event tag (`TagEv`, as Nintendo's
+dungeons place one), with a map event of the stage written as the gates' are (see
+[Gates and camera shots](#gates-and-camera-shots)).
+
+- The shot plays when the switch comes on with Link within 25.5 m of the camera's `target` (across and up or down):
+  the event tag's reach. Check warns when a piece in the room that sets the switch is farther away. Out of its reach
+  the water moves without the shot. Like the game's tag, it also waits out the first moments after Link arrives in the
+  room: a switch that comes on as he lands (a floor switch under a spawn point) moves the water without the shot, and
+  the shot never plays later (the water has already moved).
+- One water per room, and the room's water all moves together (every `col_water` face and the kit's water layer).
+- Not in a kit room used as it is (`"ground": "kit"`): its water is the game's own.
+- Check reports a room's water without `col_water`, a `level` too close to (or too far from) the modelled height, and a
+  switch nothing sets. `rebuild_stage` notes each room's water: its modelled height, its level and how far it
+  moves.
+- The shot's event tag sets a switch of the game-set numbers (see [Switch numbers the game sets](#switch-numbers-the-game-sets)):
+  `list_stages` lists it as `room <n>'s water: its camera shot shown`.
 
 ### Return warps
 
@@ -848,7 +903,8 @@ a water actor; MiniHyo room 0 (Ice Ring Isle's cave) has the recipe the Rime Obs
 | foam along each bank (a band about 1.2 m wide, its texture repeated about every 3.8 m) | `SC_00_v` | black |
 | the pool's floor and walls under the surface | `lambert103_v` | a strong blue, darker with depth |
 
-Draw the foam over the shade, and put the `col_water` collision face at the surface's height in a `_col` mesh. Map the GLB's materials with `materials` (`{"water_shade": "SC_00_v_2_",
+Draw the foam over the shade, and put the `col_water` collision face at the surface's height in a `_col` mesh. Water whose
+level moves on a switch (a trench that drains): see [Water that drains and fills](#water-that-drains-and-fills). Map the GLB's materials with `materials` (`{"water_shade": "SC_00_v_2_",
 "water_edge": "SC_00_v", "water_deep": "lambert103_v"}`). Other kits' sea materials have names of their own:
 `list_kit_materials` shows them (`SC_` names).
 

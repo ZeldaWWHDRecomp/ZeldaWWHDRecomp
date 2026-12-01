@@ -1499,6 +1499,125 @@ int main() {
         keyed.replace(keyed.find(R"({"id": "seal",)"), 14, R"({"id": "key", "actor": "chest", "item": "small_key", "position": {"x": 0, "y": 0, "z": 0}}, {"id": "seal",)");
         assert(door_errors(keyed) == 1);
     }
+    // water that drains and fills on a switch (mod_stages_water.h): the room's "water", its switch, the camera shot's event
+    // tag (TagEv) and map event, Check against the col_water faces, and the level's eased motion
+    {
+        auto glb = [](const std::vector<float>& pos, const std::vector<uint32_t>& idx, const char* material = "col_stone") {
+            std::vector<uint8_t> bin;
+            auto put = [&](uint32_t v) { for (int k = 0; k < 4; ++k) bin.push_back(uint8_t(v >> (8 * k))); };
+            for (float f : pos) { uint32_t u; std::memcpy(&u, &f, 4); put(u); }
+            for (uint32_t i : idx) put(i);
+            char json[1024];
+            std::snprintf(json, sizeof json,
+                          R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"room_col"}],"meshes":[{"name":"room_col","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"materials":[{"name":"%s"}],"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3"},{"bufferView":1,"componentType":5125,"count":%zu,"type":"SCALAR"}]})",
+                          material, bin.size(), pos.size() * 4, pos.size() * 4, idx.size() * 4, pos.size() / 3, idx.size());
+            std::string j = json;
+            while (j.size() % 4) j += ' ';
+            std::vector<uint8_t> b = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+            auto put32 = [&](uint32_t v) { for (int k = 0; k < 4; ++k) b.push_back(uint8_t(v >> (8 * k))); };
+            put32(uint32_t(j.size()));
+            for (char c : std::string("JSON")) b.push_back(uint8_t(c));
+            b.insert(b.end(), j.begin(), j.end());
+            put32(uint32_t(bin.size()));
+            b.insert(b.end(), {'B', 'I', 'N', 0});
+            b.insert(b.end(), bin.begin(), bin.end());
+            const uint32_t total = uint32_t(b.size());
+            for (int k = 0; k < 4; ++k) b[8 + k] = uint8_t(total >> (8 * k));
+            return b;
+        };
+        const char* pool = R"({"stages": [{
+          "id": "pool", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 44, "point": 0},
+          "rooms": [
+            {"room": 0, "ground": "assets/pool.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [{"id": "plate", "actor": "floor_switch", "sets": "drain", "position": {"x": 300, "y": 0, "z": 0}}],
+             "water": {"switch": "drain", "level": -150, "speed": 1.5,
+                       "camera": {"position": {"x": 0, "y": 600, "z": 1200}, "target": {"x": 0, "y": -100, "z": 0}, "seconds": 4}}},
+            {"room": 1, "ground": "assets/b.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": 0}}],
+             "water": {"switch": "drain", "level": 300, "sound": false}}],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 900}, "rooms": [0, 1]}]}]})";
+        std::vector<Stage> ws;
+        std::string w;
+        if (!parse(parse_json(pool), ws, w)) fprintf(stderr, "pool: %s\n", w.c_str());
+        assert(parse(parse_json(pool), ws, w));
+        const WaterFields& f = ws[0].rooms[0].water;
+        const unsigned drain = ws[0].switches.at("drain");
+        assert(f.given && f.sw.value == drain && f.level == -150 && f.speed == 1.5 && f.sound && f.has_camera && f.seconds == 4);
+        assert(f.shown_switch == 127);  // the shot's tag sets a switch of the game's numbers (it plays once)
+        const WaterFields& g = ws[0].rooms[1].water;
+        assert(g.given && !g.has_camera && !g.sound && g.shown_switch == 0xFF && g.speed == kWaterSpeedDefault);
+        const auto gsw = game_switches(ws[0]);
+        assert(gsw.size() == 1 && gsw[0].number == 127 && gsw[0].owner == "rooms/0/water");
+        // the recipe: the level for the builder, the tag at the camera's target (its cylinder the largest) and the map event
+        const Value rec = recipe(ws[0], "Zpool000", {{"pool", "Zpool000"}}, [](const std::string& p) { return p; });
+        assert(rec.get("rooms").array[0].get("water").get("level").number == -150);
+        const auto& acts = rec.get("rooms").array[0].get("actors").array;
+        const Value& tag = acts.back();
+        assert(tag.get("name").string() == "TagEv" && tag.get("tag").string() == "SCOB" && tag.get("evnt").string() == "MODWATER00" && tag.get("evnt_shift").number == 24);
+        assert(uint32_t(tag.get("params").number) == (0xFFu << 24 | drain << 16 | 127u << 8 | 0xFFu));
+        assert(tag.get("position").array[1].number == -100 && tag.get("angle_z").number == 65535 && tag.get("scale").array[0].number == 255);
+        assert(rec.get("rooms").array[1].get("actors").array.empty() && rec.get("rooms").array[1].get("water").get("level").number == 300);
+        const auto& evs = rec.get("events").array;
+        assert(evs.size() == 1 && evs[0].get("name").string() == "MODWATER00" && evs[0].get("map").boolean);
+        assert(evs[0].get("eye").array[0].number == 0 && evs[0].get("eye").array[1].number == 700 && evs[0].get("eye").array[2].number == 1200);
+        assert(evs[0].get("center").array[1].number == 0 && evs[0].get("hold").number == 120);
+        // the manifest's rules
+        auto refused = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string t = pool;
+            t.replace(t.find(from), from.size(), to);
+            std::vector<Stage> o;
+            std::string why;
+            const bool ok = parse(parse_json(t), o, why);
+            if (ok || why.find(part) == std::string::npos) fprintf(stderr, "water: expected \"%s\", got %s\n", part.c_str(), ok ? "success" : why.c_str());
+            return !ok && why.find(part) != std::string::npos;
+        };
+        assert(refused(R"("level": 300, "sound": false)", R"("sound": false)", "needs \"level\""));
+        assert(refused(R"("switch": "drain", "level": 300)", R"("level": 300)", "needs \"switch\""));
+        assert(refused(R"("speed": 1.5)", R"("speed": 9)", "0.25 to 5"));
+        assert(refused(R"("sound": false)", R"("sound": false, "rate": 2)", "not \"rate\""));
+        assert(refused(R"("seconds": 4)", R"("seconds": 40)", "0.5 to 20"));
+        assert(refused(R"("target": {"x": 0, "y": -100, "z": 0})", R"("target": {"x": 0, "y": 590, "z": 1200})", "50 units"));
+        assert(refused(R"("ground": "assets/b.glb")", R"("ground": "kit")", "kit room"));
+        // Check: the water's switch is read (no "nothing reads" warning on the plate); its col_water and how far it moves
+        std::vector<float> pos = {-5, 0, -5, 5, 0, -5, 5, 0, 5, -5, 0, 5};
+        const std::vector<uint32_t> quad = {0, 2, 1, 0, 3, 2};
+        const auto water = glb(pos, quad, "col_water"), stone = glb(pos, quad, "col_stone");
+        auto water_errors = [&](const std::string& text, const std::vector<uint8_t>& bytes) {
+            std::string all;
+            for (const auto& pr : check(parse_json(text), [&](const std::string&) { return bytes; })) {
+                assert(!(pr.message.find("which nothing reads") != std::string::npos && pr.field == "rooms/0/actors/0"));
+                if (pr.severity == "error" && pr.field.find("/water") != std::string::npos) all += pr.message + "\n";
+            }
+            return all;
+        };
+        assert(water_errors(pool, water).empty());
+        assert(water_errors(pool, stone).find("has none") != std::string::npos);
+        std::string shallow = pool;
+        shallow.replace(shallow.find(R"("level": -150)"), 13, R"("level": -5)");
+        assert(water_errors(shallow, water).find("modelled height 0") != std::string::npos);
+        // a plate that sets the switch farther than 25.5 m from the shot's target: a warning (the tag would not see Link)
+        std::string far_plate = pool;
+        far_plate.replace(far_plate.find(R"("x": 300, "y": 0, "z": 0})"), 25, R"("x": 4000, "y": 0, "z": 0})");
+        bool warned = false;
+        for (const auto& pr : check(parse_json(far_plate), [&](const std::string&) { return water; }))
+            warned |= pr.severity == "warning" && pr.field == "rooms/0/water" && pr.message.find("25.5 m") != std::string::npos;
+        assert(warned);
+        // the motion: up to `speed` m/s, eased in and out, it ends exactly at its target, and it turns back smoothly
+        WaterMotion m;
+        unsigned steps = 0;
+        double fastest = 0;
+        while (water_step(m, -200, 1) && steps < 1000) ++steps, fastest = std::max(fastest, std::fabs(m.velocity));
+        assert(m.offset == -200 && m.velocity == 0 && fastest <= 100.0 / 30 + 1e-9 && fastest > 3);
+        assert(steps > 60 && steps < 90);  // 2 m at 1 m/s: a little over 2 s with its easing
+        m = WaterMotion{};
+        for (int i = 0; i < 20; ++i) water_step(m, -500, 2);
+        const double v = m.velocity;
+        assert(v < 0);
+        water_step(m, 0, 2);  // the switch goes off on the way down: it slows first
+        assert(m.velocity > v && m.velocity < 0);
+        while (water_step(m, 0, 2)) {}
+        assert(m.offset == 0);
+        assert(water_event_name(3) == "MODWATER03");
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }
