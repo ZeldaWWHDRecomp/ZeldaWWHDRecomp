@@ -407,7 +407,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
-
+- **"Hearts only in combat" works with few hearts** (#797, thanks @hazeinhead). The hearts stay on the screen while life is low,
+  and three hearts or less counted as low, so early in the game they never went away. Now low is a quarter of the hearts
+  or less, or one heart.
 - **macOS app made by setup outside a portable release** (a source build's setup): the game looked for its randomized
   games and code-mod builds inside `Wind Waker HD.app` instead of its data folder. Settings › Randomizer listed no games,
   a randomized game or a code-mod build chosen for the next start never started, and a restart into a new one failed.
