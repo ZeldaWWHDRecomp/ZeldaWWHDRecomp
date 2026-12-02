@@ -2765,6 +2765,8 @@ struct ShadowTwin {
   std::vector<Surface> kept;  // dynamic resolution (dynres.h): its images of the last other sizes
 };
 static std::vector<std::unique_ptr<ShadowTwin>> g_shadowTwins;
+static bool g_hasShadowScratch = false;  // true while any twin, stand-in, or Hybrid scratch exists
+static bool g_hasHybridScratch = false;  // true while any Hybrid snapshot or front-silhouette pyramid exists
 // Each of the game's targets takes its twin once, from its last step, just before the first draw outside the
 // chain (flush_shadow_merges). The game's own steps between read only the game's targets, whose G and B that
 // merge replaces and whose R and A never depend on them (the game's steps blur each channel alone).
@@ -2849,6 +2851,7 @@ static Surface* shadow_twin(Surface* game) {
     t = g_shadowTwins.back().get();
     t->key = sun_chain_key(game->addr);
     t->eye = stereoEye;
+    g_hasShadowScratch = true;
   }
   t->used = R.frame;
   Surface& d = t->surface;
@@ -3015,6 +3018,8 @@ static void copy_shadow_snapshot(Surface* dst, uint32_t slice, Surface& s, std::
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
   snapFrame = R.frame;
   snapGen = gen;
+  g_hasShadowScratch = true;
+  g_hasHybridScratch = true;
 }
 static void prepare_hybrid_shadow_merge(Surface* twin, Surface* dst, uint32_t slice, Surface*& orig,
                                         Surface*& guide, bool& sharpLevel, uint64_t& frontKey) {
@@ -3045,7 +3050,8 @@ struct FullShadowPlan {
 // shared by full_shadow_image and full_shadow_variant so both agree on whether the stand-in exists and
 // whether it carries the scene-depth sharp channel (a 2x-wide image can exceed maxImageDimension2D at 4x + 32:9)
 static FullShadowPlan full_shadow_plan(const FullShadow& f) {
-  if (f.frame != R.frame || !f.chainGen || f.softGen != f.chainGen || !f.source || !f.guide || !f.guide->image)
+  if (f.frame != R.frame || !f.source || !f.guide || !f.guide->image ||
+      (f.hybrid && (!f.chainGen || f.softGen != f.chainGen)))
     return {};
   const uint32_t limit = R.properties.limits.maxImageDimension2D;
   auto fits = [&](uint32_t half, uint32_t height) {
@@ -3079,7 +3085,7 @@ static Surface* full_shadow_image(Surface* c) {
   const FullShadowPlan plan = full_shadow_plan(f);
   if (!plan.extent.width) return nullptr;
   Surface& d = f.image;
-  if (f.builtFrame == R.frame && f.builtGen == f.chainGen && f.builtTwinSeq == f.twinWriteSeq &&
+  if (f.builtFrame == R.frame && (!f.hybrid || (f.builtGen == f.chainGen && f.builtTwinSeq == f.twinWriteSeq)) &&
       f.builtFrom == c && d.image)
     return &d;
   // the right half at the scene depth's size when it fits (the twins are smaller), each pixel taking the twin
@@ -3130,16 +3136,21 @@ static Surface* full_shadow_image(Surface* c) {
     static bool loggedMissingSnap = false;
     if (!loggedMissingSnap) {
       loggedMissingSnap = true;
-      LOG("[shadow full] Hybrid Original snapshot missing; falling back to depth-aware blur");
+      LOG("[shadow full] Hybrid Original snapshot missing; falling back to depth-aware soft blur");
     }
   }
-  draw_shadow_upsample(f.source, guide, &d, 0, half, origSoft ? 1.0f : 0.0f, depth, origSoft, origL0,
-                       origSoft ? f.twinWriteSeq : 0ull);
+  const bool useHybrid = origSoft != nullptr || origL0 != nullptr;
+  draw_shadow_upsample(f.source, guide, &d, 0, half, useHybrid ? 1.0f : 0.0f, depth, origSoft, origL0,
+                       useHybrid ? f.twinWriteSeq : 0ull);
   f.builtFrame = R.frame;
   f.builtGen = f.chainGen;
   f.builtTwinSeq = f.twinWriteSeq;
   f.builtFrom = c;
-  if (origSoft) f.lastHybridUseFrame = R.frame;
+  g_hasShadowScratch = true;
+  if (useHybrid) {
+    f.lastHybridUseFrame = R.frame;
+    g_hasHybridScratch = true;
+  }
   return &d;
 }
 // the variant a pixel shader takes when one of its units reads the light buffer (Shader::fullShadow), or 0
@@ -3185,6 +3196,7 @@ static void release_full_shadow(int eye) {
   release_shadow_upsample_scratch(eye & 1);
 }
 static void release_hybrid_shadow_scratch(int eye = -1) {
+  if (!g_hasHybridScratch) return;
   bool ended = false;
   const int lo = eye < 0 ? 0 : (eye & 1), hi = eye < 0 ? 1 : (eye & 1);
   for (int e = lo; e <= hi; ++e) {
@@ -3202,8 +3214,10 @@ static void release_hybrid_shadow_scratch(int eye = -1) {
     }
   }
   release_shadow_upsample_scratch(eye);
+  if (eye < 0) g_hasHybridScratch = false;
 }
 static void release_shadow_twins() {
+  if (!g_hasShadowScratch && !g_hasHybridScratch) return;
   if (!g_shadowTwins.empty() || g_fullShadow[0].image.image || g_fullShadow[1].image.image ||
       g_fullShadow[0].origSoft.image || g_fullShadow[1].origSoft.image ||
       !g_fullShadow[0].origSoftKept.empty() || !g_fullShadow[1].origSoftKept.empty() ||
@@ -3216,6 +3230,8 @@ static void release_shadow_twins() {
     release_full_shadow(1);
   }
   release_shadow_upsample_scratch(-1);
+  g_hasShadowScratch = false;
+  g_hasHybridScratch = false;
 }
 // once a frame: the twins no step drew into for a while (a scene without the sun's shadow) are released,
 // and the kept sizes once dynamic resolution is off; Hybrid snapshots and front scratch evict independently
@@ -3242,6 +3258,8 @@ static void evict_shadow_twins() {
   if (ended && g_shadowTwins.empty()) {
     release_full_shadow(0);
     release_full_shadow(1);
+    g_hasShadowScratch = false;
+    g_hasHybridScratch = false;
     return;
   }
   for (int e = 0; e < 2; ++e) {
@@ -3293,9 +3311,9 @@ bool resolve_targets(const uint32_t* r, vk::Shader* ps, DrawTargets& t) {
   if (eyeSize != stereo_eye_size_generation()) return resolve_targets(r, ps, t);
   if (t.depth && t.depth->width == 1280 && t.depth->height == 720) R.mainDepthAddr = t.depth->addr;
   if (!frame_shadow_edges()) {
-    release_shadow_twins();
+    if (g_hasShadowScratch || g_hasHybridScratch) release_shadow_twins();
   } else if (!aoPrivateReplay && !shadowTwinReplay) {
-    if (!frame_shadow_rims()) release_hybrid_shadow_scratch();
+    if (!frame_shadow_rims() && g_hasHybridScratch) release_hybrid_shadow_scratch();
     evict_shadow_twins();
     t.sunChain = sun_chain_track(r, ps, t.colors.data());
   }
@@ -6409,7 +6427,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
           g_fullShadow[stereoEye & 1].twinWriteSeq = ++g_shadowTwinWriteSeq;
           const bool enlarging = guide && source && source->width < colors[i]->width && guide != twin;
           defer_shadow_merge(twin, colors[i], slices[i]);
-          if (ps->kind == gfx::ProgramKind::SunShadowMask && colors[i]->width >= 960) {
+          if (frame_shadow_rims() && ps->kind == gfx::ProgramKind::SunShadowMask && colors[i]->width >= 960) {
             FullShadow& f = g_fullShadow[stereoEye & 1];
             f.chainGen = ++g_shadowChainGen;
             f.l0Key = sun_chain_key(colors[i]->addr);

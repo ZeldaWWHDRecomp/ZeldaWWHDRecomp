@@ -1378,7 +1378,7 @@ void tab_graphics() {
             "characters. Costs extra GPU time and VRAM (about 83 MB at 3x, 150 MB at 4x), and switching on compiles "
             "new pipelines the first time. (Vulkan)",
             "No outer halo on backgrounds behind objects, while keeping the original inner shadow softening and "
-            "rounded character shading. Costs extra GPU time and VRAM (about 110 MB at 3x, 195 MB at 4x), and "
+            "rounded character shading. Costs extra GPU time and VRAM (about 120 MB at 3x, 205 MB at 4x), and "
             "switching on compiles new pipelines the first time. (Vulkan)"};
         const char* label = "Shadow blur";
         // Vulkan only: off on the Metal renderer (a disabled combo never opens, so its popup is never inside)

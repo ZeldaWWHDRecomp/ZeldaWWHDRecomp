@@ -752,6 +752,20 @@ void hybrid_shadow_upsample_check() {
  draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,depth,origSoft,origL0,0);
  auto uncachedOut=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
  require(cachedOut==uncachedOut,"cached front-pyramid upsample differed from uncached run");
+ // origL0-only Hybrid consistency: when origSoft is absent, right-half R still composites origL0
+ // (matching the merged light buffer) while G/B fall back to depth-aware soft blur (both depth and fallback paths).
+ clear_image(dst.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,depth,nullptr,origL0Hi,0);
+ out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ require(std::abs(at(W+60,y,1)-240)<=2&&std::abs(at(W+60,y,0)-160)<=2&&
+         std::abs(at(W+80,y,0)-30)<=2&&std::abs(at(W+86,y,0)-220)<=2,
+         "origL0-only Hybrid upsample with depth dropped L0 composite or corrupted depth-aware soft G");
+ clear_image(dst.s,sentinel);
+ draw_shadow_upsample(twin,guide,&dst.s,0,W,1.0f,nullptr,nullptr,origL0Hi,0);
+ out=read_image(dst.s,VK_IMAGE_ASPECT_COLOR_BIT,4);
+ require(std::abs(at(W+60,y,1)-240)<=2&&std::abs(at(W+60,y,0)-160)<=2&&
+         std::abs(at(W+80,y,0)-30)<=2&&std::abs(at(W+86,y,0)-220)<=2,
+         "origL0-only Hybrid upsample fallback dropped L0 composite or corrupted depth-aware soft G");
  eraseAddr(l0HiAddr);
 
  // Joint candidate + directional 2D slope counterexamples (each fails under the old decoupled/isotropic math):
@@ -826,7 +840,7 @@ void hybrid_shadow_upsample_check() {
   std::vector<uint8_t> r4TwinPx(W*H*4),r4SoftPx(W*H*4);
   for(uint32_t cy=0;cy<H;++cy) for(uint32_t cx=0;cx<W;++cx) {
    const size_t i=(size_t(cy)*W+cx)*4;
-   uint8_t g=51,b=51,k=200,og=89,ob=89;
+   uint8_t r=0,g=51,b=51,k=200,og=89,ob=89;
    if(cx==60)               { g=0;   b=255; k=30;  og=0;   ob=255; }  // nearer dark-G, bright-B silhouette
    else if(cx==62)          { g=255; b=255; k=45;  og=255; ob=255; }  // slightly farther bright-G, bright-B silhouette
    else if(cx>=120&&cx<=140){ g=240; b=240; k=124; og=240; ob=240; }  // vertical silhouette (key=0.486)
@@ -839,8 +853,20 @@ void hybrid_shadow_upsample_check() {
     g=240; b=240; k=20; og=240; ob=240;                              // nearer (-3,5) corner (d2=34 > 25) must NOT steal r=5
    } else if(cx>=248&&cx<=272&&cy>=128&&cy<=148) {
     g=30; b=30; k=200; og=210; ob=210;
+   } else if(cx==340&&cy==140) {
+    g=240; b=240; k=60; og=240; ob=240;                              // same-row (0,4) contour inside circular r=5 (d2=16)
+   } else if(cx==344&&cy==140) {
+    g=240; b=240; k=20; og=240; ob=240;                              // same-row nearer (4,4) contour outside r=5 (d2=32)
+   } else if(cx>=328&&cx<=356&&cy>=128&&cy<=148) {
+    g=30; b=30; k=200; og=210; ob=210;
+   } else if(cx==420&&cy==140) {
+    r=10; g=250; b=250; k=200; og=250; ob=250;                       // nearer fine key (w=200,x=10), d=4, suppressing G=250
+   } else if(cx==422&&cy==139) {
+    r=20; g=140; b=140; k=200; og=140; ob=140;                       // 10 fine steps farther (w=200,x=20), closer d=3.61, non-suppressing G=140
+   } else if(cx>=408&&cx<=432&&cy>=128&&cy<=148) {
+    g=180; b=180; k=230; og=240; ob=240;
    }
-   r4TwinPx[i+0]=0;r4TwinPx[i+1]=g;r4TwinPx[i+2]=b;r4TwinPx[i+3]=k;
+   r4TwinPx[i+0]=r;r4TwinPx[i+1]=g;r4TwinPx[i+2]=b;r4TwinPx[i+3]=k;
    r4SoftPx[i+0]=0;r4SoftPx[i+1]=og;r4SoftPx[i+2]=ob;r4SoftPx[i+3]=255;
   }
   auto [r4TwinAddr,r4Twin]=makeRgba(W,H,r4TwinPx);
@@ -853,6 +879,8 @@ void hybrid_shadow_upsample_check() {
   require(std::abs(r4At(W+64,135,1)-51)<=2,"G=0,B=1 silhouette hid G=1,B=1 silhouette in bright bucket");
   require(std::abs(r4At(W+142,135,1)-30)<=2,"single-texel-row sub-cell bound suppressed orthogonal horizontal halo");
   require(r4At(W+260,136,1)<=105,"square-corner silhouette (-3,5) stole circular r=5 band from (0,4) silhouette");
+  require(r4At(W+340,136,1)<=105,"same-row out-of-circle silhouette (4,4) hid in-circle (0,4) silhouette in r=5");
+  require(r4At(W+420,136,1)<=210,"FP16 key quantization collapsed fine depth keys and picked closer farther-depth silhouette");
   eraseAddr(r4TwinAddr);eraseAddr(r4SoftAddr);
  }
  // Round 5 fractional-scale sub-cell probe: 1.5x guide (720x405 -> 1.5 rows per 480x270 pyramid cell).

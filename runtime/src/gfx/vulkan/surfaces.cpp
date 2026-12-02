@@ -1470,7 +1470,7 @@ void draw_shadow_merge(Surface* twin,Surface* dst,uint32_t dstSlice,Surface* ori
 }
 namespace {
 struct FrontScratch {
-    Surface seedKey, seedVal, keyH, dxH, bright, brightOff, dark, darkOff;
+    Surface seedKey, seedVal, keyHA, dxHA, keyHB, dxHB, bright, brightOff, dark, darkOff;
     uint64_t cachedFrame = ~0ull;
     uint64_t cachedKey = 0;
     Surface* cachedGuide = nullptr;
@@ -1492,6 +1492,7 @@ struct ShadowUpsampleResources {
     VkPipeline frontSeedPipe=VK_NULL_HANDLE;
     VkPipeline frontHPipe=VK_NULL_HANDLE;
     VkPipeline frontVPipe=VK_NULL_HANDLE;
+    bool frontAllocated=false;
     FrontScratch front[2];
 } shadowUpsample;
 // The full-resolution shadow read's stand-in (draw.cpp full_shadow_image), right half: each pixel takes the source
@@ -1594,14 +1595,16 @@ vec2 decodeOff(float code) {
 // Evaluate one silhouette bucket jointly for depth, signed 2D slope continuation (with exact floor/ceil cell bounds),
 // band radius, and that winning guide texel's own (G, B) shadow values from seedVal. Returns vec3(fmG, fmB, fmL0).
 vec3 evalFrontBucket(sampler2D offTex, bool isBright, ivec2 gp, float own, ivec2 cell, vec4 mk, vec2 sGuide,
-                     vec2 origGB, vec2 curGB, bool doL0, float origL0Val, float curL0Val) {
-    if (mk.w >= 1.5 || 127.5 * (own - mk.w) - 0.5 <= 0.0) return vec3(0.0);
+                     bool doSoft, vec2 origGB, vec2 curGB, bool doL0, float origL0Val, float curL0Val) {
+    float checkK = doSoft ? mk.w : mk.x;
+    if (checkK >= 1.5 || 127.5 * (own - checkK) - 0.5 <= 0.0) return vec3(0.0);
     ivec2 gs = textureSize(guide, 0), gl = gs - 1;
     ivec2 fs = textureSize(frontBright, 0), fl = fs - 1;
     vec2 scaleG = vec2(gs) / vec2(fs);
     vec4 oc = texelFetch(offTex, cell, 0);
     float fmG = 0.0, fmB = 0.0, fmL0 = 0.0;
-    for (int i = 0; i < 4; i++) {
+    int maxBand = doSoft ? 4 : 1;
+    for (int i = 0; i < maxBand; i++) {
         float k = mk[i];
         if (k >= 1.5) continue;
         float plain = own - k;
@@ -1616,7 +1619,7 @@ vec3 evalFrontBucket(sampler2D offTex, bool isBright, ivec2 gp, float own, ivec2
         if (e <= 0.0) continue;
         vec2 nearestG = clamp(vec2(gp), loG, hiG);
         float dCell = length((vec2(gp) - nearestG) / scaleG);
-        float softFalloff = smoothstep(7.0, 2.0, dCell);
+        float softFalloff = doSoft ? smoothstep(7.0, 2.0, dCell) : 0.0;
         if (softFalloff <= 0.0 && !(i == 0 && doL0)) continue;
         vec4 sv = texelFetch(seedVal, sCell, 0);
         vec2 fg = isBright ? sv.xy : sv.zw;
@@ -1714,26 +1717,41 @@ void main() {
     vec2 per = vec2(textureSize(guide, 0)) / p.dstSize;
     vec2 origin = floor(gl_FragCoord.xy - vec2(p.dstX, 0.0)) * per;
     vec2 uv = (floor(gl_FragCoord.xy - vec2(p.dstX, 0.0)) + 0.5) / p.dstSize;
+    int hm = int(round(p.hybridMode));
+    bool doSoft = (hm & 1) != 0;
+    bool doL0 = (hm & 2) != 0;
     if (p.useDepth > 0.5) {
-        if (p.hybridMode > 0.5) {
-            vec4 origCol = textureLod(origSoft, uv, 0.0);
-            bool doL0 = p.hybridMode > 1.5;
+        if (hm != 0) {
+            vec4 origCol = doSoft ? textureLod(origSoft, uv, 0.0) : vec4(0.0);
             ivec2 fs = textureSize(frontBright, 0), fl = fs - 1;
             ivec2 cell = clamp(ivec2(uv * vec2(fs)), ivec2(0), fl);
             vec4 mkA = texelFetch(frontBright, cell, 0);
             vec4 mkB = texelFetch(frontDark, cell, 0);
-            float minK = min(mkA.w, mkB.w);
+            float minK = doSoft ? min(mkA.w, mkB.w) : min(mkA.x, mkB.x);
             if (minK >= 1.5) {
-                float sharpD = doL0 ? textureLod(origL0, uv, 0.0).g
-                                    : sharpAt(origin + 0.5 * per, pickGuide(origin + 0.5 * per));
-                colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
+                if (doSoft) {
+                    float sharpD = doL0 ? textureLod(origL0, uv, 0.0).g
+                                        : sharpAt(origin + 0.5 * per, pickGuide(origin + 0.5 * per));
+                    colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
+                } else {
+                    ivec2 gp = pickGuide(origin + 0.5 * per);
+                    colour = shadeAt(gp, origin + 0.5 * per);
+                    colour.r = textureLod(origL0, uv, 0.0).g;
+                    colour.a = 0.0;
+                }
                 return;
             }
             ivec2 gp = pickGuide(origin + 0.5 * per);
             float own = keyOf(texelFetch(guide, gp, 0));
             if (127.5 * (own - minK) - 0.5 <= 0.0) {
-                float sharpD = doL0 ? textureLod(origL0, uv, 0.0).g : sharpAt(origin + 0.5 * per, gp);
-                colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
+                if (doSoft) {
+                    float sharpD = doL0 ? textureLod(origL0, uv, 0.0).g : sharpAt(origin + 0.5 * per, gp);
+                    colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
+                } else {
+                    colour = shadeAt(gp, origin + 0.5 * per);
+                    colour.r = textureLod(origL0, uv, 0.0).g;
+                    colour.a = 0.0;
+                }
                 return;
             }
             colour = shadeAt(gp, origin + 0.5 * per);
@@ -1741,11 +1759,13 @@ void main() {
             bool needL0 = doL0 && 127.5 * (own - min(mkA.x, mkB.x)) - 0.5 > 0.0;
             float sharpD = (!doL0 || needL0) ? sharpAt(origin + 0.5 * per, gp) : origSharp;
             vec2 sg = frontSlopeGuide(gp, own);
-            vec3 mA = evalFrontBucket(frontBrightOff, true, gp, own, cell, mkA, sg, origCol.gb, colour.gb, needL0, origSharp, sharpD);
-            vec3 mB = evalFrontBucket(frontDarkOff, false, gp, own, cell, mkB, sg, origCol.gb, colour.gb, needL0, origSharp, sharpD);
+            vec3 mA = evalFrontBucket(frontBrightOff, true, gp, own, cell, mkA, sg, doSoft, origCol.gb, colour.gb, needL0, origSharp, sharpD);
+            vec3 mB = evalFrontBucket(frontDarkOff, false, gp, own, cell, mkB, sg, doSoft, origCol.gb, colour.gb, needL0, origSharp, sharpD);
             vec3 fm = max(mA, mB);
-            colour.g = mix(origCol.g, colour.g, fm.x);
-            colour.b = mix(origCol.b, colour.b, fm.y);
+            if (doSoft) {
+                colour.g = mix(origCol.g, colour.g, fm.x);
+                colour.b = mix(origCol.b, colour.b, fm.y);
+            }
             colour.r = needL0 ? mix(origSharp, sharpD, fm.z) : sharpD;
             colour.a = 0.0;
             return;
@@ -1758,27 +1778,36 @@ void main() {
     }
     vec2 k = clamp(ceil(per - 0.001), vec2(1.0), vec2(4.0));
     ivec2 gl = textureSize(guide, 0) - 1;
-    if (p.dstX > 0.0 && p.hybridMode > 0.5) {
-        vec4 origCol = textureLod(origSoft, uv, 0.0);
-        bool doL0 = p.hybridMode > 1.5;
+    if (p.dstX > 0.0 && hm != 0) {
+        vec4 origCol = doSoft ? textureLod(origSoft, uv, 0.0) : vec4(0.0);
         ivec2 fs = textureSize(frontBright, 0), fl = fs - 1;
         ivec2 cell = clamp(ivec2(uv * vec2(fs)), ivec2(0), fl);
         vec4 mkA = texelFetch(frontBright, cell, 0);
         vec4 mkB = texelFetch(frontDark, cell, 0);
-        float minK = min(mkA.w, mkB.w);
+        float minK = doSoft ? min(mkA.w, mkB.w) : min(mkA.x, mkB.x);
         ivec2 gp = clamp(ivec2(origin + 0.5 * per), ivec2(0), gl);
         float own = minK < 1.5 ? keyOf(texelFetch(guide, gp, 0)) : 0.0;
         if (minK >= 1.5 || 127.5 * (own - minK) - 0.5 <= 0.0) {
-            float sharpD = 0.0;
-            if (doL0) {
-                sharpD = textureLod(origL0, uv, 0.0).g;
+            if (doSoft) {
+                float sharpD = 0.0;
+                if (doL0) {
+                    sharpD = textureLod(origL0, uv, 0.0).g;
+                } else {
+                    for (float y = 0.5; y < k.y; y += 1.0)
+                        for (float x = 0.5; x < k.x; x += 1.0)
+                            sharpD += texelFetch(guide, clamp(ivec2(origin + vec2(x, y) / k * per), ivec2(0), gl), 0).y;
+                    sharpD /= (k.x * k.y);
+                }
+                colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
             } else {
+                vec4 sum = vec4(0.0);
                 for (float y = 0.5; y < k.y; y += 1.0)
                     for (float x = 0.5; x < k.x; x += 1.0)
-                        sharpD += texelFetch(guide, clamp(ivec2(origin + vec2(x, y) / k * per), ivec2(0), gl), 0).y;
-                sharpD /= (k.x * k.y);
+                        sum += shadeAt(clamp(ivec2(origin + vec2(x, y) / k * per), ivec2(0), gl));
+                colour = sum / (k.x * k.y);
+                colour.r = textureLod(origL0, uv, 0.0).g;
+                colour.a = 0.0;
             }
-            colour = vec4(sharpD, origCol.g, origCol.b, 0.0);
             return;
         }
         vec4 sum = vec4(0.0);
@@ -1794,11 +1823,13 @@ void main() {
         float origSharp = doL0 ? textureLod(origL0, uv, 0.0).g : 0.0;
         float sharpD = (!doL0 || needL0) ? sharpSum / (k.x * k.y) : origSharp;
         vec2 sg = frontSlopeGuide(gp, own);
-        vec3 mA = evalFrontBucket(frontBrightOff, true, gp, own, cell, mkA, sg, origCol.gb, colour.gb, needL0, origSharp, sharpD);
-        vec3 mB = evalFrontBucket(frontDarkOff, false, gp, own, cell, mkB, sg, origCol.gb, colour.gb, needL0, origSharp, sharpD);
+        vec3 mA = evalFrontBucket(frontBrightOff, true, gp, own, cell, mkA, sg, doSoft, origCol.gb, colour.gb, needL0, origSharp, sharpD);
+        vec3 mB = evalFrontBucket(frontDarkOff, false, gp, own, cell, mkB, sg, doSoft, origCol.gb, colour.gb, needL0, origSharp, sharpD);
         vec3 fm = max(mA, mB);
-        colour.g = mix(origCol.g, colour.g, fm.x);
-        colour.b = mix(origCol.b, colour.b, fm.y);
+        if (doSoft) {
+            colour.g = mix(origCol.g, colour.g, fm.x);
+            colour.b = mix(origCol.b, colour.b, fm.y);
+        }
         colour.r = needL0 ? mix(origSharp, sharpD, fm.z) : sharpD;
         colour.a = 0.0;
         return;
@@ -1903,50 +1934,97 @@ void main() {
 const char* frontHFragment=R"glsl(#version 450
 layout(set=0,binding=0) uniform sampler2D seedTex;
 layout(push_constant) uniform Params { vec2 dstSize; float chan; float pad; } p;
-layout(location=0) out vec4 outMin;
-layout(location=1) out vec4 outDx;
+layout(location=0) out vec4 outMinA;  // exact horizontal min keys for |dx| <= 0, 1, 2, 3
+layout(location=1) out vec4 outDxA;
+layout(location=2) out vec4 outMinB;  // exact horizontal min keys for |dx| <= 4, 5, 6, 7
+layout(location=3) out vec4 outDxB;
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(seedTex, 0) - 1;
-    vec4 m = vec4(2.0), bestDx = vec4(0.0);
-    for (int dx = -7; dx <= 7; dx++) {
-        ivec2 pos = clamp(q + ivec2(dx, 0), ivec2(0), last);
-        float realDx = float(pos.x - q.x);
-        vec2 s = texelFetch(seedTex, pos, 0).xy;
-        float k = p.chan < 0.5 ? s.x : s.y;
-        int ad = abs(dx);
-        if (ad <= 1 && (k < m.x || (k == m.x && abs(realDx) < abs(bestDx.x)))) { m.x = k; bestDx.x = realDx; }
-        if (ad <= 3 && (k < m.y || (k == m.y && abs(realDx) < abs(bestDx.y)))) { m.y = k; bestDx.y = realDx; }
-        if (ad <= 5 && (k < m.z || (k == m.z && abs(realDx) < abs(bestDx.z)))) { m.z = k; bestDx.z = realDx; }
-        if (k < m.w || (k == m.w && abs(realDx) < abs(bestDx.w))) { m.w = k; bestDx.w = realDx; }
+    float mk[8], md[8];
+    vec2 s0 = texelFetch(seedTex, q, 0).xy;
+    mk[0] = p.chan < 0.5 ? s0.x : s0.y;
+    md[0] = 0.0;
+    for (int r = 1; r <= 7; r++) {
+        float bestK = mk[r - 1], bestD = md[r - 1];
+        ivec2 posL = clamp(q - ivec2(r, 0), ivec2(0), last);
+        float dxL = float(posL.x - q.x);
+        vec2 sL = texelFetch(seedTex, posL, 0).xy;
+        float kL = p.chan < 0.5 ? sL.x : sL.y;
+        if (kL < bestK || (kL == bestK && abs(dxL) < abs(bestD))) { bestK = kL; bestD = dxL; }
+        ivec2 posR = clamp(q + ivec2(r, 0), ivec2(0), last);
+        float dxR = float(posR.x - q.x);
+        vec2 sR = texelFetch(seedTex, posR, 0).xy;
+        float kR = p.chan < 0.5 ? sR.x : sR.y;
+        if (kR < bestK || (kR == bestK && abs(dxR) < abs(bestD))) { bestK = kR; bestD = dxR; }
+        mk[r] = bestK;
+        md[r] = bestD;
     }
-    outMin = m;
-    outDx = bestDx;
+    outMinA = vec4(mk[0], mk[1], mk[2], mk[3]);
+    outDxA = vec4(md[0], md[1], md[2], md[3]);
+    outMinB = vec4(mk[4], mk[5], mk[6], mk[7]);
+    outDxB = vec4(md[4], md[5], md[6], md[7]);
 }
 )glsl";
 const char* frontVFragment=R"glsl(#version 450
-layout(set=0,binding=0) uniform sampler2D horizKey;
-layout(set=0,binding=1) uniform sampler2D horizDx;
+layout(set=0,binding=0) uniform sampler2D horizKeyA;
+layout(set=0,binding=1) uniform sampler2D horizDxA;
+layout(set=0,binding=2) uniform sampler2D horizKeyB;
+layout(set=0,binding=3) uniform sampler2D horizDxB;
 layout(push_constant) uniform Params { vec2 dstSize; float chan; float pad; } p;
 layout(location=0) out vec4 outMin;
 layout(location=1) out vec4 outOff;
+void pickH(int hr, vec4 kA, vec4 dA, vec4 kB, vec4 dB, out float k, out float dx) {
+    if (hr < 4) { k = kA[hr]; dx = dA[hr]; }
+    else { k = kB[hr - 4]; dx = dB[hr - 4]; }
+}
 void main() {
-    ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(horizKey, 0) - 1;
+    // Exact per-row horizontal radii floor(sqrt(R^2 - dy^2)) for circular disks R = 3, 5, 7 (and 3x3 for L0 R = 1).
+    const int hr3[4] = int[4](3, 2, 2, 0);
+    const int hr5[6] = int[6](5, 4, 4, 4, 3, 0);
+    const int hr7[8] = int[8](7, 6, 6, 6, 5, 4, 3, 0);
+    ivec2 q = ivec2(gl_FragCoord.xy), last = textureSize(horizKeyA, 0) - 1;
     vec4 m = vec4(2.0), bestOff = vec4(144.0), bestD2 = vec4(1e9);
     for (int dy = -7; dy <= 7; dy++) {
         ivec2 pos = clamp(q + ivec2(0, dy), ivec2(0), last);
         float realDy = float(pos.y - q.y);
-        vec4 h = texelFetch(horizKey, pos, 0);
-        vec4 d = round(texelFetch(horizDx, pos, 0));
-        vec4 d2 = d * d + realDy * realDy;
+        float dy2 = realDy * realDy;
         int ad = abs(dy);
-        if (ad <= 1 && (h.x < m.x || (h.x == m.x && d2.x < bestD2.x))) { m.x = h.x; bestD2.x = d2.x; bestOff.x = (d.x + 8.0) + (realDy + 8.0) * 17.0; }
-        if (d2.y <= 9.0 && (h.y < m.y || (h.y == m.y && d2.y < bestD2.y))) { m.y = h.y; bestD2.y = d2.y; bestOff.y = (d.y + 8.0) + (realDy + 8.0) * 17.0; }
-        if (d2.z <= 25.0 && (h.z < m.z || (h.z == m.z && d2.z < bestD2.z))) { m.z = h.z; bestD2.z = d2.z; bestOff.z = (d.z + 8.0) + (realDy + 8.0) * 17.0; }
-        if (d2.w <= 49.0 && (h.w < m.w || (h.w == m.w && d2.w < bestD2.w))) { m.w = h.w; bestD2.w = d2.w; bestOff.w = (d.w + 8.0) + (realDy + 8.0) * 17.0; }
+        vec4 kA = texelFetch(horizKeyA, pos, 0);
+        vec4 dA = round(texelFetch(horizDxA, pos, 0));
+        vec4 kB = vec4(2.0), dB = vec4(0.0);
+        if (ad <= 5) {
+            kB = texelFetch(horizKeyB, pos, 0);
+            dB = round(texelFetch(horizDxB, pos, 0));
+        }
+        if (ad <= 1) {
+            float d2 = dA.y * dA.y + dy2;
+            if (kA.y < m.x || (kA.y == m.x && d2 < bestD2.x)) {
+                m.x = kA.y; bestD2.x = d2; bestOff.x = (dA.y + 8.0) + (realDy + 8.0) * 17.0;
+            }
+        }
+        if (ad <= 3) {
+            int hr = hr3[ad];
+            float k = kA[hr], dx = dA[hr];
+            float d2 = dx * dx + dy2;
+            if (k < m.y || (k == m.y && d2 < bestD2.y)) {
+                m.y = k; bestD2.y = d2; bestOff.y = (dx + 8.0) + (realDy + 8.0) * 17.0;
+            }
+        }
+        if (ad <= 5) {
+            float k, dx; pickH(hr5[ad], kA, dA, kB, dB, k, dx);
+            float d2 = dx * dx + dy2;
+            if (k < m.z || (k == m.z && d2 < bestD2.z)) {
+                m.z = k; bestD2.z = d2; bestOff.z = (dx + 8.0) + (realDy + 8.0) * 17.0;
+            }
+        }
+        {
+            float k, dx; pickH(hr7[ad], kA, dA, kB, dB, k, dx);
+            float d2 = dx * dx + dy2;
+            if (k < m.w || (k == m.w && d2 < bestD2.w)) {
+                m.w = k; bestD2.w = d2; bestOff.w = (dx + 8.0) + (realDy + 8.0) * 17.0;
+            }
+        }
     }
-    if (m.x < m.y) { m.y = m.x; bestOff.y = bestOff.x; }
-    if (m.y < m.z) { m.z = m.y; bestOff.z = bestOff.y; }
-    if (m.z < m.w) { m.w = m.z; bestOff.w = bestOff.z; }
     outMin = m;
     outOff = bestOff;
 }
@@ -1963,7 +2041,7 @@ VkPipeline make_front_pipeline(const char* fragSrc, const VkFormat* formats, uin
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.lineWidth=1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        VkPipelineColorBlendAttachmentState blends[2]{};
+        VkPipelineColorBlendAttachmentState blends[4]{};
         for(uint32_t i=0;i<colorCount;++i) blends[i].colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
         VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};bs.attachmentCount=colorCount;bs.pAttachments=blends;
         VkDynamicState states[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
@@ -1991,48 +2069,46 @@ void ensure_front_surface(Surface& s, uint32_t w, uint32_t h, VkFormat format) {
     destroy_surface_image(&s);
     s=Surface{};
     s.width=w;s.height=h;s.slices=1;s.mips=1;s.dim=uint32_t(Latte::E_DIM::DIM_2D);
-    s.fmt={};s.fmt.pixel=format;s.fmt.bytesPerBlock=(format==VK_FORMAT_R16G16B16A16_SFLOAT)?8:4;
+    s.fmt={};s.fmt.pixel=format;
+    s.fmt.bytesPerBlock=(format==VK_FORMAT_R32G32B32A32_SFLOAT)?16:
+                        (format==VK_FORMAT_R32G32_SFLOAT||format==VK_FORMAT_R16G16B16A16_SFLOAT)?8:4;
     s.gpuWritten=true;
     create_surface_image(&s,false,{w,h,1});
 }
-void run_front_pass(Surface* in0, Surface* in1, Surface* out0, Surface* out1, VkPipeline pipe, float chan = 0.0f) {
+void run_front_pass(Surface* const* ins, uint32_t inCount, Surface* const* outs, uint32_t outCount,
+                    VkPipeline pipe, float chan = 0.0f) {
     auto& u=shadowUpsample;
-    transition_image(in0,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
-    if(in1) transition_image(in1,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
-    transition_image(out0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-    if(out1) transition_image(out1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                              VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    for(uint32_t i=0;i<inCount;++i)
+        transition_image(ins[i],VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
+    for(uint32_t i=0;i<outCount;++i)
+        transition_image(outs[i],VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     auto cmd=command_buffer();
     VkDescriptorSet set=VK_NULL_HANDLE;
-    VkDescriptorSetLayout descLayout = in1 ? u.frontVDesc : u.frontDesc;
-    VkPipelineLayout pipeLayout = in1 ? u.frontVLayout : u.frontLayout;
+    VkDescriptorSetLayout descLayout = inCount > 1 ? u.frontVDesc : u.frontDesc;
+    VkPipelineLayout pipeLayout = inCount > 1 ? u.frontVLayout : u.frontLayout;
     VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};allocation.descriptorPool=descriptor_pool();
     allocation.descriptorSetCount=1;allocation.pSetLayouts=&descLayout;
     check_vk(vkAllocateDescriptorSets(R.device,&allocation,&set),"allocate front pass descriptor");
-    VkDescriptorImageInfo imgs[2]={{u.sampler,identity_sampled_view(in0),VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                   {u.sampler,in1?identity_sampled_view(in1):VK_NULL_HANDLE,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkDescriptorImageInfo imgs[4]{};
+    for(uint32_t i=0;i<inCount;++i)
+        imgs[i]={u.sampler,identity_sampled_view(ins[i]),VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=set;write.dstBinding=0;
-    write.descriptorCount=in1?2u:1u;
+    write.descriptorCount=inCount;
     write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=imgs;
     vkUpdateDescriptorSets(R.device,1,&write,0,nullptr);
-    const uint32_t w=out0->extent.width,h=out0->extent.height;
-    const uint32_t count=out1?2u:1u;
-    VkRenderingAttachmentInfo attachments[2]{};
-    attachments[0]={VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    attachments[0].imageView=layer_view(out0,0);attachments[0].imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[0].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachments[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
-    if(out1) {
-        attachments[1]={VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        attachments[1].imageView=layer_view(out1,0);attachments[1].imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[1].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachments[1].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+    const uint32_t w=outs[0]->extent.width,h=outs[0]->extent.height;
+    VkRenderingAttachmentInfo attachments[4]{};
+    for(uint32_t i=0;i<outCount;++i) {
+        attachments[i]={VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        attachments[i].imageView=layer_view(outs[i],0);attachments[i].imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[i].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
     }
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};rendering.renderArea={{0,0},{w,h}};rendering.layerCount=1;
-    rendering.colorAttachmentCount=count;rendering.pColorAttachments=attachments;
+    rendering.colorAttachmentCount=outCount;rendering.pColorAttachments=attachments;
     begin_pass(cmd,rendering,[&] {
-        PassBegin pass;pass.formats.colorCount=count;
-        pass.formats.colors[0]=out0->fmt.pixel;pass.layouts[0]=out0->layout;
-        if(out1){pass.formats.colors[1]=out1->fmt.pixel;pass.layouts[1]=out1->layout;}
+        PassBegin pass;pass.formats.colorCount=outCount;
+        for(uint32_t i=0;i<outCount;++i){pass.formats.colors[i]=outs[i]->fmt.pixel;pass.layouts[i]=outs[i]->layout;}
         return pass;
     });++R.renderPassCount;
     VkViewport viewport{0,0,float(w),float(h),0,1};VkRect2D area{{0,0},{w,h}};
@@ -2077,9 +2153,9 @@ void build_front_min_keys(Surface* guide, uint32_t gridW, uint32_t gridH, uint64
         check_vk(vkCreatePipelineLayout(R.device,&ci,nullptr,&u.frontLayout),"create front layout");
     }
     if(!u.frontVDesc) {
-        VkDescriptorSetLayoutBinding b[2]={{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
-                                           {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
-        VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};ci.bindingCount=2;ci.pBindings=b;
+        VkDescriptorSetLayoutBinding b[4]{};
+        for(uint32_t i=0;i<4;++i) b[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};ci.bindingCount=4;ci.pBindings=b;
         check_vk(vkCreateDescriptorSetLayout(R.device,&ci,nullptr,&u.frontVDesc),"create front V desc");
     }
     if(!u.frontVLayout) {
@@ -2088,24 +2164,36 @@ void build_front_min_keys(Surface* guide, uint32_t gridW, uint32_t gridH, uint64
         ci.pushConstantRangeCount=1;ci.pPushConstantRanges=&push;
         check_vk(vkCreatePipelineLayout(R.device,&ci,nullptr,&u.frontVLayout),"create front V layout");
     }
-    const VkFormat seedFormats[2]={VK_FORMAT_R16G16_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM};
-    const VkFormat pairFormats[2]={VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT};
+    const VkFormat seedFormats[2]={VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM};
+    const VkFormat hFormats[4]={VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT,
+                                VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT};
+    const VkFormat vFormats[2]={VK_FORMAT_R32G32B32A32_SFLOAT,VK_FORMAT_R16G16B16A16_SFLOAT};
     if(!u.frontSeedPipe) u.frontSeedPipe=make_front_pipeline(frontSeedFragment,seedFormats,2,u.frontLayout);
-    if(!u.frontHPipe) u.frontHPipe=make_front_pipeline(frontHFragment,pairFormats,2,u.frontLayout);
-    if(!u.frontVPipe) u.frontVPipe=make_front_pipeline(frontVFragment,pairFormats,2,u.frontVLayout);
-    ensure_front_surface(f.seedKey,fw,fh,VK_FORMAT_R16G16_SFLOAT);
+    if(!u.frontHPipe) u.frontHPipe=make_front_pipeline(frontHFragment,hFormats,4,u.frontLayout);
+    if(!u.frontVPipe) u.frontVPipe=make_front_pipeline(frontVFragment,vFormats,2,u.frontVLayout);
+    ensure_front_surface(f.seedKey,fw,fh,VK_FORMAT_R32G32_SFLOAT);
     ensure_front_surface(f.seedVal,fw,fh,VK_FORMAT_R8G8B8A8_UNORM);
-    ensure_front_surface(f.keyH,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
-    ensure_front_surface(f.dxH,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
-    ensure_front_surface(f.bright,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
+    ensure_front_surface(f.keyHA,fw,fh,VK_FORMAT_R32G32B32A32_SFLOAT);
+    ensure_front_surface(f.dxHA,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
+    ensure_front_surface(f.keyHB,fw,fh,VK_FORMAT_R32G32B32A32_SFLOAT);
+    ensure_front_surface(f.dxHB,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
+    ensure_front_surface(f.bright,fw,fh,VK_FORMAT_R32G32B32A32_SFLOAT);
     ensure_front_surface(f.brightOff,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
-    ensure_front_surface(f.dark,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
+    ensure_front_surface(f.dark,fw,fh,VK_FORMAT_R32G32B32A32_SFLOAT);
     ensure_front_surface(f.darkOff,fw,fh,VK_FORMAT_R16G16B16A16_SFLOAT);
-    run_front_pass(guide,nullptr,&f.seedKey,&f.seedVal,u.frontSeedPipe,0.0f);
-    run_front_pass(&f.seedKey,nullptr,&f.keyH,&f.dxH,u.frontHPipe,0.0f);
-    run_front_pass(&f.keyH,&f.dxH,&f.bright,&f.brightOff,u.frontVPipe,0.0f);
-    run_front_pass(&f.seedKey,nullptr,&f.keyH,&f.dxH,u.frontHPipe,1.0f);
-    run_front_pass(&f.keyH,&f.dxH,&f.dark,&f.darkOff,u.frontVPipe,1.0f);
+    u.frontAllocated=true;
+    Surface* seedIn[1]={guide};
+    Surface* seedOut[2]={&f.seedKey,&f.seedVal};
+    Surface* hIn[1]={&f.seedKey};
+    Surface* hOut[4]={&f.keyHA,&f.dxHA,&f.keyHB,&f.dxHB};
+    Surface* vIn[4]={&f.keyHA,&f.dxHA,&f.keyHB,&f.dxHB};
+    Surface* brightOut[2]={&f.bright,&f.brightOff};
+    Surface* darkOut[2]={&f.dark,&f.darkOff};
+    run_front_pass(seedIn,1,seedOut,2,u.frontSeedPipe,0.0f);
+    run_front_pass(hIn,1,hOut,4,u.frontHPipe,0.0f);
+    run_front_pass(vIn,4,brightOut,2,u.frontVPipe,0.0f);
+    run_front_pass(hIn,1,hOut,4,u.frontHPipe,1.0f);
+    run_front_pass(vIn,4,darkOut,2,u.frontVPipe,1.0f);
     f.cachedFrame=R.frame; f.cachedKey=frontKey; f.cachedGuide=guide; f.cachedImage=guide->image;
     f.cachedW=fw; f.cachedH=fh;
     outBright=&f.bright; outBrightOff=&f.brightOff;
@@ -2182,23 +2270,31 @@ VkImageView identity_sampled_view(Surface* s) {
 }
 void release_shadow_upsample_scratch(int eye) {
     auto& u=shadowUpsample;
-    if(u.device!=R.device) return;
+    if(!u.frontAllocated||u.device!=R.device) return;
     const int lo = eye < 0 ? 0 : (eye & 1), hi = eye < 0 ? 1 : (eye & 1);
     bool ended = false;
     for(int e=lo;e<=hi;++e) {
         FrontScratch& f=u.front[e];
-        if(f.seedKey.image||f.seedVal.image||f.keyH.image||f.dxH.image||f.bright.image||f.brightOff.image||f.dark.image||f.darkOff.image) {
+        if(f.seedKey.image||f.seedVal.image||f.keyHA.image||f.dxHA.image||f.keyHB.image||f.dxHB.image||
+           f.bright.image||f.brightOff.image||f.dark.image||f.darkOff.image) {
             if(!ended){end_encoder();ended=true;}
             destroy_surface_image(&f.seedKey);
             destroy_surface_image(&f.seedVal);
-            destroy_surface_image(&f.keyH);
-            destroy_surface_image(&f.dxH);
+            destroy_surface_image(&f.keyHA);
+            destroy_surface_image(&f.dxHA);
+            destroy_surface_image(&f.keyHB);
+            destroy_surface_image(&f.dxHB);
             destroy_surface_image(&f.bright);
             destroy_surface_image(&f.brightOff);
             destroy_surface_image(&f.dark);
             destroy_surface_image(&f.darkOff);
         }
         f.cachedFrame=~0ull;f.cachedKey=0;f.cachedGuide=nullptr;f.cachedImage=VK_NULL_HANDLE;f.cachedW=f.cachedH=0;
+    }
+    if(eye < 0) u.frontAllocated=false;
+    else {
+        const FrontScratch& other = u.front[1 - (eye & 1)];
+        u.frontAllocated = other.seedKey.image != VK_NULL_HANDLE || other.bright.image != VK_NULL_HANDLE;
     }
 }
 // dstX: the pass draws dst from that column on (the full-resolution stand-in's right half, draw.cpp), R too
@@ -2212,8 +2308,12 @@ void draw_shadow_upsample(Surface* src,Surface* guide,Surface* dst,uint32_t dstS
     VkPipeline pipeline=shadow_upsample_pipeline(dst->fmt.pixel,dstX>0);
     end_encoder();
     Surface *frontBright=nullptr, *frontBrightOff=nullptr, *frontDark=nullptr, *frontDarkOff=nullptr, *seedVal=nullptr;
-    if(origSoft&&hybridMode>0.5f)
-        build_front_min_keys(guide,origSoft->width,origSoft->height,frontKey,frontBright,frontBrightOff,frontDark,frontDarkOff,seedVal);
+    const bool wantHybrid=hybridMode>0.5f&&(origSoft!=nullptr||origL0!=nullptr);
+    if(wantHybrid) {
+        const uint32_t gridW=origSoft?origSoft->width:(origL0->width+1u)/2u;
+        const uint32_t gridH=origSoft?origSoft->height:(origL0->height+1u)/2u;
+        build_front_min_keys(guide,gridW,gridH,frontKey,frontBright,frontBrightOff,frontDark,frontDarkOff,seedVal);
+    }
     transition_image(src,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
     if(guide!=src)transition_image(guide,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
     if(depth)transition_image(depth,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
@@ -2257,8 +2357,8 @@ void draw_shadow_upsample(Surface* src,Surface* guide,Surface* dst,uint32_t dstS
     record::vkCmdSetViewport(cmd,0,1,&viewport);record::vkCmdSetScissor(cmd,0,1,&area);
     record::vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,shadowUpsample.layout,0,1,&set,0,nullptr);
     record::vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-    const float modeFlag=origSoft?(origL0?2.0f:1.0f):0.0f;
-    const float params[5]={float(w),float(h),float(dstX),hybridMode>0.5f?modeFlag:0.0f,depth?1.0f:0.0f};
+    const float modeFlag=wantHybrid?float((origSoft?1:0)|(origL0?2:0)):0.0f;
+    const float params[5]={float(w),float(h),float(dstX),modeFlag,depth?1.0f:0.0f};
     record::vkCmdPushConstants(cmd,shadowUpsample.layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof params,params);
     record::vkCmdDraw(cmd,3,1,0,0);
     end_pass(cmd);
