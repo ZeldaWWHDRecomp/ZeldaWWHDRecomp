@@ -21,6 +21,7 @@
 
 #include "../interp.h"
 #include "../interp_pacing.h"
+#include "core_choice.h"
 #include "heat_guard.h"
 #include "memory_trim.h"
 #include "../overlay/android_telemetry.h"
@@ -206,6 +207,8 @@ void set_fps60_chosen(bool on) {
 // the agl boot crash happened on every start (the render thread ran GX2CopySurface late; fixed in
 // GX2CopySurface, docs/decomp-notes.md "Fixed: intermittent boot crash"); the next clock steps are
 // added until there are two or more.
+// A thread started by one of these threads inherits their cores (Linux), and the game thread starts most of the others.
+// The player's "Keep off the fastest cores" setting (core_choice.h, #810) moves them all elsewhere.
 static cpu_set_t fastest_cores(int& count) {
     cpu_set_t set;
     CPU_ZERO(&set);
@@ -250,6 +253,7 @@ void add_current_thread() {
             LOG("[perf] thread %d on the %d fastest cores: %s", gettid(), n, ok ? "yes" : "refused");
         }
     }
+    core_choice::frame_thread(true);
     if (!enabled()) return;
     std::lock_guard<std::mutex> lk(g_mu);
     g_tids.push_back((int32_t)gettid());
@@ -257,6 +261,7 @@ void add_current_thread() {
 }
 
 void remove_current_thread() {
+    core_choice::frame_thread(false);
     if (!enabled()) return;
     std::lock_guard<std::mutex> lk(g_mu);
     const auto tid = (int32_t)gettid();

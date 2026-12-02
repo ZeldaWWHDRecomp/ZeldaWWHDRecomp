@@ -105,6 +105,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #ifdef __ANDROID__
 #include "../platform/phone_rumble.h"
 #include "../platform/heat_guard.h"
+#include "../platform/core_choice.h"
 #include "../platform/android_documents.h"
 #include "../mods/mod_archive.h"
 #endif
@@ -895,6 +896,7 @@ std::string performance_report() {
     report += dynres::status() + "\n";
 #ifdef __ANDROID__
     report += android_telemetry() + "\n";
+    if (bool available = false; core_choice::chosen()) report += "Keep off the fastest cores: " + core_choice::device_status(available) + "\n";
 #endif
     report += "CPU time is thread running time per output frame. GPU submission intervals may include stalls; not GPU load.\n";
     report += bgshaders::report_line();  // Shader compile level: draws left out, waits
@@ -1134,6 +1136,19 @@ void tab_graphics() {
         help("When the device gets hot, 60 fps pauses until it cools down. Relaxed and Off keep 60 fps\n"
              "longer, but the device may slow down or get warm. Normal suits this device; Relaxed waits\n"
              "longer on any device; Off never pauses 60 fps for heat.");
+    }
+    // Android only too (platform/core_choice.cpp, #810); saved as avoidFastestCores, WWHD_AVOID_FASTEST_CORES wins
+    {
+        bool available = false, on = false;
+        const std::string state = core_choice::device_status(available);
+        if (check("Keep off the fastest cores", core_choice::chosen(), &on,
+                  (available || core_choice::chosen()) && !core_choice::env_override()))
+            hostui::post([on] { core_choice::choose(on); hostui::set("avoidFastestCores", on ? "1" : "0"); });
+        help("Off by default: the game runs on the device's fastest processor cores, which also use the most power.\n"
+             "On: it runs on the next fastest ones. That can save battery and heat where they are fast enough (try\n"
+             "it on your device). Where they aren't, you see fewer frames, and in busy places the game may slow down.\n"
+             "Applies at once.");
+        note("%s", state.c_str());
     }
 #endif
     // debug only, not saved (gx2::uncapped)
@@ -4487,6 +4502,8 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
         if (!rumble::env_override() && hostui::get("rumble", v)) rumble::set_enabled(v != "0");
 #ifdef __ANDROID__
         if (!phone_rumble::env_override() && hostui::get("phoneRumble", v)) phone_rumble::choice = phone_rumble::parse(v.c_str());
+        // the saved "Keep off the fastest cores" (WWHD_AVOID_FASTEST_CORES wins)
+        if (!core_choice::env_override() && hostui::get("avoidFastestCores", v)) core_choice::choose(v == "1");
 #endif
         // the saved aspect ratio (WWHD_ASPECT wins; issue #108: it was not remembered)
         if(!getenv("WWHD_FOV_SCALE")&&hostui::get("gameplayFovScale",v))aspect::set_fov_scale(strtof(v.c_str(),nullptr));
