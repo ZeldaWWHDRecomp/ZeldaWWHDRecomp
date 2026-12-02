@@ -38,7 +38,7 @@ int main(){
     const auto solid=encode(flat,64,64,false);assert(decode(solid)[3]==255);
     // a cut-out: the small copies pass the alpha test about as often as the picture
     const auto leaf=encode(picture(512,512,true),512,512,true);auto covered=[](const uint8_t* data,uint32_t columns,uint32_t rows,uint32_t pitch){Surface s;s.width=columns*4;s.height=rows*4;s.format=kBc3Srgb;s.pitch=pitch;s.image.assign(data,data+size_t(pitch)*rows*16);const auto px=decode(s);size_t n=0;for(size_t i=3;i<px.size();i+=4)n+=px[i]>=128;return double(n)/double(px.size()/4);};
-    const double whole=covered(leaf.image.data(),128,128,leaf.pitch),small=covered(leaf.mips.data()+leaf.mip_offsets[3],8,8,64);std::printf("coverage %.2f, at 32 x 32 %.2f\n",whole,small);assert(std::fabs(whole-small)<.12);
+    const double whole=covered(leaf.image.data(),128,128,leaf.pitch),distant=covered(leaf.mips.data()+leaf.mip_offsets[3],8,8,64);std::printf("coverage %.2f, at 32 x 32 %.2f\n",whole,distant);assert(std::fabs(whole-distant)<.12);
     const auto file=pack({{"skin",skin},{"a name that is longer than thirty-one letters",leaf}});assert(std::memcmp(file.data(),"WMTX",4)==0&&file[4]==1&&file[8]==2&&file.size()>skin.image.size()+skin.mips.size()+leaf.image.size()+leaf.mips.size());
     assert(encode(flat,64,63,true).levels==0);
     std::puts("actor_textures_bc: ok");return 0;

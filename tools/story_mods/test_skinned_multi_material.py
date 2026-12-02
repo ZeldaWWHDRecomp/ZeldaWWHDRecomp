@@ -419,6 +419,32 @@ class Detailed(unittest.TestCase):
             with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
 
 
+class Cache(unittest.TestCase):
+    """an unchanged model isn't converted again; a damaged or foreign archive and changed pictures are"""
+    def test_reuse(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = lambda *p: os.path.join(folder, *p)
+            os.makedirs(os.path.dirname(at(skin.PARTS_ARCHIVE)))
+            files = {'Fobj01.bfres': skin_template(), 'fobj01.sharcfb': b'shaders' * 9}
+            pathlib.Path(at(skin.PARTS_ARCHIVE)).write_bytes(base.yaz0_stored(base.sarc(files)))
+            pathlib.Path(at('m.glb')).write_bytes(skinned_glb(THREE, [(0, LOWER), (1, UPPER), (2, LEAF)]))
+            entries = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
+            def build(extra=()):
+                pathlib.Path(at('t')).write_bytes(pictures_file(entries + list(extra)))
+                return skin.build(folder, at('m.glb'), 'cached', at('out.szs'), at('t'))
+            first = build(); made = os.stat(at('out.szs')).st_mtime_ns
+            self.assertEqual(build(), first)
+            self.assertEqual(os.stat(at('out.szs')).st_mtime_ns, made)
+            with open(at('out.szs'), 'ab') as f: f.write(b'x')
+            self.assertEqual(build()['archive_sha256'], first['archive_sha256'])
+            self.assertEqual(os.path.getsize(at('out.szs')), first['archive_bytes'])
+            changed = build([('tx_new', (64, 8, 0x431))])
+            self.assertNotEqual(changed['cache_key'], first['cache_key'])
+            self.assertEqual(list(changed['texture_offsets']), ['new'])
+            pathlib.Path(at('out.szs.json')).write_text('{')
+            self.assertEqual(build()['cache_key'], first['cache_key'])
+
+
 class Bones(unittest.TestCase):
     def test_limit(self):
         path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/make_wyrm.py'

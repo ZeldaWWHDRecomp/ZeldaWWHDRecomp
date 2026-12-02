@@ -587,24 +587,31 @@ def converter_sources():
 
 
 def build(game, path, identity, out, textures=None):
-    model,info=read_glb(path, bool(textures))
-    pictures=read_pictures(textures) if textures else None
-    if pictures: model['detailed']=True
-    archive=PARTS_ARCHIVE if 'parts' in model else ARCHIVE
+    source_bytes = read_file(path)
+    doc, _ = document(path)
+    detailed = bool(textures)
+    archive = PARTS_ARCHIVE if detailed or not plain_single(doc) else ARCHIVE
     name=TEMPLATES[archive];names=(name.capitalize()+'.bfres',name+'.sharcfb')
     with open(os.path.join(game,archive),'rb') as source: template_bytes=source.read()
     files=dict(base.shaderprep.sarc(base.shaderprep.yaz0(template_bytes)))
     require(set(files)==set(names),'unexpected skin archive')
-    bfres=build_bfres(files[names[0]],model,identity,pictures)
-    if pictures: info.update(detail='high',texture_offsets=model['texture_offsets'],texture_bytes=sum(sum(s['sizes']) for _,s in pictures))
-    packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':files[names[1]]}))
     import actor_animation
     source_hashes = converter_sources()
     code_digest = json.dumps(source_hashes, sort_keys=True, separators=(',', ':')).encode()
     digest=hashlib.sha256()
-    with open(path,'rb') as source: source_bytes=source.read(static.MAX_SOURCE+1)
-    for data in (b'skinned',str(VERSION).encode(),str(actor_animation.VERSION).encode(),code_digest,identity.encode(),source_bytes,files[names[0]],files[names[1]]):digest.update(struct.pack('>I',len(data)));digest.update(data)
-    info.update(identity=identity,converter_version=VERSION,animation_converter_version=actor_animation.VERSION,converter_sources=source_hashes,cache_key=digest.hexdigest(),archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
+    parts=[b'skinned',str(VERSION).encode(),str(actor_animation.VERSION).encode(),code_digest,identity.encode(),source_bytes,files[names[0]],files[names[1]]]
+    if detailed: parts.append(read_file(textures, 16 * 1024 * 1024))
+    for data in parts:digest.update(struct.pack('>I',len(data)));digest.update(data)
+    key = digest.hexdigest()
+    cached = cached_result(out, identity, key)  # the same model, template and converter as last time: nothing to do
+    if cached: return cached
+    model,info=read_glb(path, detailed)
+    pictures=read_pictures(textures) if detailed else None
+    if detailed: model['detailed']=True
+    bfres=build_bfres(files[names[0]],model,identity,pictures)
+    if detailed: info.update(detail='high',texture_offsets=model['texture_offsets'],texture_bytes=sum(sum(s['sizes']) for _,s in pictures))
+    packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':files[names[1]]}))
+    info.update(identity=identity,converter_version=VERSION,animation_converter_version=actor_animation.VERSION,converter_sources=source_hashes,cache_key=key,archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
     os.makedirs(os.path.dirname(os.path.abspath(out)),exist_ok=True)
     with open(out+'.tmp','wb') as target:target.write(packed)
     os.replace(out+'.tmp',out)
@@ -612,10 +619,28 @@ def build(game, path, identity, out, textures=None):
     os.replace(out+'.json.tmp',out+'.json');return info
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');parser.add_argument('--textures',help='the compressed pictures of a model with "detail": "high" (written by the game)');args=parser.parse_args()
+def read_file(path, limit=static.MAX_SOURCE):
+    with open(path, 'rb') as source: data = source.read(limit + 1)
+    require(len(data) <= limit, 'GLB exceeds 8 MiB' if limit == static.MAX_SOURCE else 'compressed textures too large')
+    return data
+
+
+def cached_result(out, identity, key):
+    """The last conversion's metadata when its inputs were these and its archive is whole, else None."""
     try:
-        result=read_glb(args.glb)[1] if args.inspect else build(args.game,args.glb,args.identity,args.out,args.textures)
+        with open(out + '.json') as source: info = json.loads(source.read(256 * 1024))
+        with open(out, 'rb') as source: packed = source.read(16 * 1024 * 1024 + 1)
+        fine = (isinstance(info, dict) and info.get('identity') == identity and info.get('cache_key') == key and
+                info.get('archive_bytes') == len(packed) and info.get('archive_sha256') == hashlib.sha256(packed).hexdigest())
+        return info if fine else None
+    except (OSError, ValueError):
+        return None
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--detail',choices=('standard','high'),default='standard',help='with --inspect: check as a model with this "detail"');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');parser.add_argument('--textures',help='the compressed pictures of a model with "detail": "high" (written by the game)');args=parser.parse_args()
+    try:
+        result=read_glb(args.glb,args.detail=='high')[1] if args.inspect else build(args.game,args.glb,args.identity,args.out,args.textures)
     except (BuildError,OSError,ValueError,KeyError,IndexError,TypeError,struct.error,OverflowError,RecursionError) as exc:parser.exit(1,'skinned_actor_model: '+str(exc)+'\n')
     print(json.dumps(result,sort_keys=True))
 
