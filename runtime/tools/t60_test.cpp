@@ -249,7 +249,7 @@ int main() {
     // default N = 1: every logic pass is a tick30 step of a 1-step frame, in-between passes are no steps
     logic(false, 1);
     check(true, false, 1);
-    assert(!t60::wants_unpaced() && t60::wants_fps() == 0);
+    assert(!t60::paced_per_frame() && t60::wants_fps() == 0);
     wwhd_t60_world60 = 1;
     // True 60 fps input: a logic pass is always a step; at N = 1 an in-between pass is none (interp.cpp t60_input_step reads on
     // every pass at N = 1 without asking: as before)
@@ -259,7 +259,7 @@ int main() {
     check(false, false, 1);
 
     t60::set_n(2);
-    assert(t60::wants_unpaced() && t60::wants_fps() == 60);
+    assert(t60::paced_per_frame() && t60::wants_fps() == 60);
     // 60 fps interpolation: the play scene of a logic pass allows N for the next frame, whose first step is this
     // frame's in-between pass and whose tick30 step is the next logic pass
     logic(true, 2);

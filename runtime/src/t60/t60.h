@@ -113,7 +113,7 @@ bool next_pass_step(bool interp_on, bool hold_next, int next_phase, int passes);
 // test aid WWHD_T60_TEST_INPUT_STEP: where in its 30 Hz frame the step of the pass about to begin lies, in
 // frames (step k of N: k / N; 0 for a frame of 1 step and for a pass that runs no step)
 double next_pass_step_offset(bool interp_on, bool hold_next, int next_phase, int passes);
-bool wants_unpaced();  // N > 1 is selected: in-between passes must not be skipped (paced interpolation off)
+bool paced_per_frame();  // N > 1 is selected: in-between passes are paced per 30 Hz frame (all of its steps or none)
 int wants_fps();       // the frame interpolation rate N > 1 needs (30 N; 0: none)
 // the 30 Hz scenario step a trace record of this pass belongs to (the frame its step ends): logic_steps on the tick30
 // step, logic_steps + 1 on the steps before it (WWHD_T60_STEPLOG and the traces' step column)

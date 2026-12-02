@@ -1091,6 +1091,11 @@ void tab_graphics() {
         if (!interp::paced_interpolation())
             note("Off: if this computer cannot reach %d fps, the whole game slows down (the performance\n"
                  "overlay then shows fewer than 30 logic steps/s). Turn it on to keep the game's speed.", interp::fps());
+#if WWHD_DECOMP
+        else if (t60::requested_n() > 1)
+            note("With true logic: a frame that doesn't fit in time runs as one 30 fps step instead of %d\n"
+                 "steps, so the game keeps its speed and that moment is shown at 30 fps.", t60::requested_n());
+#endif
     }
 #ifdef WWHD_DECOMP_FAST
     // decomp build, fast mode: cheap in-between frames + c2 as one set (cheapib/render_replay.h; saved, read at start)

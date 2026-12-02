@@ -2066,12 +2066,9 @@ static std::atomic<bool> g_paced{[] {
 }()};
 static std::atomic<bool> g_paced_hi{!g_env_paced || atoi(g_env_paced) != 0};  // 120/240 fps
 static std::atomic<bool>& paced_flag(int f) { return f > 60 ? g_paced_hi : g_paced; }
-#if WWHD_DECOMP
-// (true 60 selected: every in-between pass may be a logic step, none may be skipped)
-static bool paced() { return paced_flag(fps()).load(std::memory_order_relaxed) && !t60::wants_unpaced(); }
-#else
+// (true 60, decomp build: Keep game speed works too. Its in-between passes are logic steps, so they are paced per 30 Hz
+// frame: all of a frame's steps or none, after_pass t60_pacing)
 static bool paced() { return paced_flag(fps()).load(std::memory_order_relaxed); }
-#endif
 bool paced_interpolation() { return paced(); }  // at the current frame rate
 // the step schedule of paced interpolation is in use (gx2_core.cpp step slots): Keep game speed on
 // at the current rate and frame interpolation on
@@ -2395,6 +2392,14 @@ static void paced_step_done(int holds) {
         g_sticky.drops = g_sticky.rises = 0;
     }
 }
+#if WWHD_DECOMP
+// true 60 selected (t60::paced_per_frame): pacing's verdict made per 30 Hz frame (after_pass)
+static pacing::Next t60_pacing(int phase, pacing::Next next) {
+    if (phase > 0 && t60::active()) return pacing::Next::kHold;  // (the frame's remaining steps)
+    if (phase == 0 && next == pacing::Next::kRecord) return pacing::Next::kDrop;  // (not all of them fit: none)
+    return next;
+}
+#endif
 // end of every pass with a 60 fps mode on (phase 0: the logic pass): g_hold_next = another hold
 // pass of this step follows (always, unless paced and it does not fit before the next step is due;
 // pacing::next_pass). At 60 fps (one in-between pass, the record pass) it is drawn when it fits,
@@ -2453,7 +2458,16 @@ static void after_pass(int phase) {
     // now): one probe, if one vsync tick fits; its duration replaces the estimate.
     const bool probe = phase == 0 && (now - g_last_hold >= kProbeAfter || (g_probe_retry != pace_clock::time_point{} && now >= g_probe_retry));
     const auto pass = std::chrono::duration_cast<std::chrono::nanoseconds>(probe ? vsync_tick() : g_hold_avg).count();
-    switch (pacing::next_pass(phase, g_step_n, elapsed, pass, budget)) {
+    pacing::Next next = pacing::next_pass(phase, g_step_n, elapsed, pass, budget);
+#if WWHD_DECOMP
+    // True 60 with Keep game speed: a 30 Hz frame runs either all of its N steps or none but its tick30 step (t60.h: a
+    // whole frame is at N or at 1, never mixed). Once its first in-between pass made it a frame of N steps
+    // (t60::active), every later step of it runs; the frame's first in-between pass runs only if all of them fit
+    // (else the frame is a 30 Hz frame: its tick30 step runs the converted processes one 30 Hz step, as in the
+    // fallback, and the game keeps its speed). A frame that true 60 runs at 1 anyway is paced as before.
+    if (t60::paced_per_frame()) next = t60_pacing(phase, next);
+#endif
+    switch (next) {
     case pacing::Next::kHold:
         g_hold_next = true;
         g_probe = probe;

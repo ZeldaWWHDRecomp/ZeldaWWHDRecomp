@@ -403,6 +403,16 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
+  Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
+  it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:
+  26 instead of 30 game steps a second). Now it works there too: a moment that doesn't fit in time runs as one
+  30 fps step instead of two steps (the converted actors take one full step, as in menus and stage changes), so the game keeps
+  its speed and only that moment is shown at 30 fps. Measured on a Mac with an added render load (about 50 fps): 30.0
+  instead of 24.8 game steps a second, the same frame rate. 120 fps (true logic) runs all four steps of a frame or
+  one. Settings explains it under the option.
+- **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
+  locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
 - **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
   combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
   a straight throw hit them.
