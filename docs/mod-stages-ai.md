@@ -173,6 +173,10 @@ for sharing the mod.
   `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/water", "value": {"switch": "drain", "level": -230,
   "camera": {"position": {…}, "target": {…}}}}}` ([Water that drains and fills](mod-stages.md#water-that-drains-and-fills)).
   `set_stage_switch` turns the switch on and off while you test.
+- A crystal switch that unlocks something out of sight: give it a `camera` (`position`, `target`, `seconds`), and the game
+  shows it the first time the crystal is struck
+  ([A crystal switch's camera shot](mod-stages.md#a-crystal-switchs-camera-shot)). Strike it in the game and take a
+  screenshot two seconds later to see that the target is in the picture.
 - A spiral stair or a narrow shaft where the camera pushes into the walls: give the room a camera zone, the game's own
   camera areas. For a spiral, a `look_at_link` path of eyes behind Link along the stair with `"stick_follows_camera": true`:
   `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/1/cameras", "value": [{"id": "stair", "box": {…},

@@ -330,7 +330,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
                 if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
-                for (const char* k : {"sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
+                for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;

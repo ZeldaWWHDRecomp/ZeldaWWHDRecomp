@@ -865,6 +865,7 @@ void enter(const std::string& name, unsigned room, unsigned point, uint8_t wipe)
 void watch_stage_events();
 void water_tick(Cpu* c);
 void camera_zone_tick();
+void crystal_tick();
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
@@ -872,6 +873,7 @@ void logic(Cpu* c) {
     watch_stage_events();
     water_tick(c);
     camera_zone_tick();
+    crystal_tick();
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -1565,6 +1567,43 @@ void water_tick(Cpu* c) {
             if (on && f.has_camera) record_switch_on(save, f.shown_switch);
             LOG("[mod-stages] %s room %u: the water is at %.0f", b->info.id.c_str(), r.room, w.top + w.motion.offset);
         }
+    }
+}
+
+// A crystal switch's camera shot (mod_stages_puzzle.h) plays once per save. The crystal's own type plays it at every
+// strike; here its shot is marked as shown when the event runs, and a crystal whose shot has been shown gets the plain
+// type (its parameter word: the builder's has the shot's type). Nothing is kept on this side: the crystal's state, its
+// parameters and the switch are all the game's, so a save state taken in the middle of a shot goes on from there.
+void crystal_tick() {
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) return;
+    const auto has_shot = [](const RoomActor& a) { return a.puzzle.camera.given; };
+    if (std::none_of(b->stage.rooms.begin(), b->stage.rooms.end(), [&](const Room& r) { return std::any_of(r.actors.begin(), r.actors.end(), has_shot); })) return;
+    constexpr uint32_t kParams = 0xB0, kSubMethod = 0xF0, kHome = 0x2EC, kHomeRoom = kHome + 0x12, kState = 0x749;  // fopAc_ac_c, daSwhit0_c::mState
+    const uint32_t execute = GC(0x024A1E20);  // daSwhit0_Execute
+    uint32_t n = ld32(GD(0x101F3328));        // g_fopAcTg_Queue
+    for (int k = 0; k < 4096 && guest_range(n, 0x14); ++k, n = ld32(n + 8)) {
+        const uint32_t actor = ld32(n + 0xC);
+        if (!guest_range(actor, 0x758)) continue;
+        const uint32_t methods = ld32(actor + kSubMethod);
+        if (methods < mem::kMem2Start || methods >= mem::kMem2End || ld32(methods + 8) != execute) continue;
+        const int8_t room = int8_t(ld8(actor + kHomeRoom));
+        if (room < 0 || size_t(room) >= b->stage.rooms.size()) continue;
+        const auto& actors = b->stage.rooms[size_t(room)].actors;
+        const double x = ldf32(actor + kHome), y = ldf32(actor + kHome + 4), z = ldf32(actor + kHome + 8);
+        const auto a = std::find_if(actors.begin(), actors.end(), [&](const RoomActor& o) {
+            return has_shot(o) && std::hypot(o.position.x - x, o.position.y - y, o.position.z - z) < 2;
+        });
+        if (a == actors.end()) continue;
+        bool shown = record_switch(save, a->puzzle.shown_switch);
+        if (!shown && ld8(actor + kState) == kCrystalDemo) {
+            record_switch_on(save, a->puzzle.shown_switch);
+            shown = true;
+            LOG("[mod-stages] %s room %d: crystal %s struck: its camera shot", b->info.id.c_str(), int(room), a->id.c_str());
+        }
+        const uint32_t params = ld32(actor + kParams), want = crystal_type(params, shown);
+        if (params != want) st32(actor + kParams, want);
     }
 }
 

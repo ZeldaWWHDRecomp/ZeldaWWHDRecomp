@@ -779,6 +779,30 @@ class GateEvents(unittest.TestCase):
         new = lst.used_flags() - old
         self.assertTrue(new and not (new & old))
 
+    def test_crystal_shot(self):
+        """a crystal switch's shot (d_a_swhit0.cpp): the crystal starts its event and reads the staff SWITCH itself (type 10, as
+        the game's DEFAULT_SWITCH has it): its CHANGE turns the switch on when the camera has arrived, then the hold, then the
+        event ends; the crystal's event byte is (p >> 8) & 0xFF"""
+        spec = gate_spec('MODCRYSTAL00', staff={'name': 'SWITCH', 'type': 10, 'actions': ['CHANGE']}, map=True, priority=0, jingle=0, hold=75)
+        merged, _ = se.merge_events(self.small_list(), [spec])
+        ev = se.EventList(merged).describe('MODCRYSTAL00')
+        self.assertEqual([(s['name'], s['type']) for s in ev['staff']], [('CAMERA', 2), ('TIMEKEEPER', 4), ('Link', 0), ('SWITCH', 10)])
+        cam, keeper, cuts = ev['staff'][0]['cuts'][0], ev['staff'][1]['cuts'][1], ev['staff'][3]['cuts']
+        self.assertEqual([c['name'] for c in cuts], ['WAIT', 'CHANGE', 'WAIT'])
+        self.assertEqual((cuts[1]['wait'], keeper['wait'], keeper['props']['Timer']), ([cam['set']], [cuts[1]['set']], [75]))
+        self.assertEqual((cuts[2]['wait'], ev['end'][0]), ([keeper['set']], cuts[2]['set']))
+        r = recipe(1)
+        r['events'] = [spec]
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'SW_HIT0', 'params': 12 << 20 | 1 << 16 | 0xFF07, 'position': [0, 0, 0],
+                                    'evnt': 'MODCRYSTAL00', 'evnt_shift': 8}]
+        sb.check_recipe(r)
+        dzs = sb.write_dz([('EVNT', 2, se.evnt_entry('moro_warp') + se.evnt_entry('SirenR11'))])
+        self.assertEqual(sb.apply_map_events(r, dzs), {'map': {'MODCRYSTAL00': 2}})
+        self.assertEqual(r['rooms'][0]['actors'][0]['params'], 12 << 20 | 1 << 16 | 0x0207)
+        spec['staff']['type'] = 3
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+
     def test_door_events_survive_gates(self):
         """a stage with gates keeps every door event working: the doors look their events up by name when they are
         made (dDoor_info_c::makeEventId: DEFAULT_KNOB_DOOR_F_OPEN, DEFAULT_SHUTTER_DOOR_10, the boss door's

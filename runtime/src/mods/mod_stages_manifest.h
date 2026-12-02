@@ -882,6 +882,15 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     r.water.shown_switch = sw--;
                 }
         }
+        // the crystal switches' shots, after all the others: a "camera" added to a crystal moves no other number
+        for (auto& s : out)
+            for (auto& r : s.rooms)
+                for (auto& a : r.actors)
+                    if (a.puzzle.camera.given) {
+                        unsigned& sw = switches.at(s.save_group);
+                        if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors, enemies chests, water shots and crystal shots", false;
+                        a.puzzle.shown_switch = sw--;
+                    }
     }
     // the package's own switches: names and numbers 0..63, per save group (switch_plan)
     {
@@ -1051,6 +1060,7 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
             const std::string field = "rooms/" + std::to_string(r) + "/actors/" + std::to_string(i);
             if (a.defeat_switch) out.push_back({a.defeat_switch, field, a.actor + " " + a.id + ": defeated (its \"then\")"});
             if (a.actor == "chest" && a.puzzle.enemies) out.push_back({a.puzzle.enemies_switch, field, "chest " + a.id + ": appeared (room " + std::to_string(r) + "'s enemies defeated)"});
+            if (a.puzzle.camera.given) out.push_back({a.puzzle.shown_switch, field, "crystal_switch " + a.id + ": its camera shot shown"});
         }
     for (size_t r = 0; r < s.rooms.size(); ++r)
         if (s.rooms[r].water.given && s.rooms[r].water.has_camera)
@@ -1149,23 +1159,25 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
     for (const auto& room : s.rooms) {  // the water shots (mod_stages_water.h): a map event each, seen from the tag at the target
         if (!room.water.given || !room.water.has_camera) continue;
         const WaterFields& w = room.water;
-        Value e;
-        e["name"] = water_event_name(room.room);
-        Value center, eye;
-        center.type = eye.type = Value::Array;
-        center.array = {Value(0.0), Value(0.0), Value(0.0)};
-        const auto local = to_gate_frame(w.camera_position, w.camera_target, 0);
-        eye.array = {Value(local[0]), Value(local[1]), Value(local[2])};
-        e["center"] = center;
-        e["eye"] = eye;
-        e["move"] = Value(double(kCameraFrames));
-        e["hold"] = Value(double(std::max(1L, std::lround(w.seconds * 30))));
-        e["priority"] = Value(0.0);
-        e["jingle"] = Value(0.0);
-        e["map"] = Value(true);
         if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
-        r["events"].array.push_back(e);
+        r["events"].array.push_back(shot_event_value(water_event_name(room.room), w.camera_target, 0, w.camera_position, w.camera_target, w.seconds));
     }
+    std::map<const RoomActor*, std::string> crystal_events;  // the crystal switches' shots (mod_stages_puzzle.h): a map event each
+    for (const auto& room : s.rooms)
+        for (const auto& a : room.actors) {
+            if (!a.puzzle.camera.given) continue;
+            const CameraShot& shot = a.puzzle.camera;
+            const std::string event = crystal_event_name(unsigned(crystal_events.size()));
+            crystal_events[&a] = event;
+            Value e = shot_event_value(event, {a.position.x, a.position.y, a.position.z}, a.angle, shot.position, shot.target, shot.seconds);
+            e["staff"]["name"] = "SWITCH";  // the crystal's own cuts: it turns on when the camera has arrived
+            e["staff"]["type"] = Value(10.0);
+            Value& acts = e["staff"]["actions"];
+            acts.type = Value::Array;
+            acts.array.push_back(Value("CHANGE"));
+            if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
+            r["events"].array.push_back(e);
+        }
     Value& rooms = r["rooms"];
     rooms.type = Value::Array;
     for (const auto& room : s.rooms) {
@@ -1297,6 +1309,10 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
             e["angle"] = Value(a.angle);
             e["angle_x"] = Value(double(n.angle_x));
             e["angle_z"] = Value(double(n.angle_z));
+            if (const auto it = crystal_events.find(&a); it != crystal_events.end()) {  // a crystal's shot: its event byte, (p >> 8) & 0xFF
+                e["evnt"] = it->second;
+                e["evnt_shift"] = Value(8.0);
+            }
             if (n.scalable) {  // the scaled-actor table, with its size
                 e["tag"] = "SCOB";
                 e["scale"] = Value(a.scale);

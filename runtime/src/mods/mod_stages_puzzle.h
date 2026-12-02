@@ -34,6 +34,16 @@ inline constexpr unsigned kPackageSwitches = 0x40;  // a package's named and num
 // and nothing in a mod stage sets them): a sealed door's bars stay down for good
 inline constexpr unsigned kNeverSwitch = 0xBF;
 
+// A camera shot of the game's events ("camera"): the camera moves to `position` looking at `target` and stays for
+// `seconds` (a room's water, mod_stages_water.h, and a crystal switch).
+inline constexpr double kShotSecondsDefault = 3;  // the shot's hold after the camera arrives
+struct CameraShot {
+    bool given = false;
+    std::array<double, 3> position{}, target{};
+    double seconds = kShotSecondsDefault;
+    bool operator==(const CameraShot&) const = default;
+};
+
 // The puzzle fields of a room actor (only the ones its kind takes are set).
 struct PuzzleFields {
     SwitchRef sets;                // a producer's switch: crystal, floor and area switches, torches, AND
@@ -44,6 +54,8 @@ struct PuzzleFields {
     bool enemies = false;          // a chest that appears when the room's enemies are defeated
     unsigned enemies_switch = 0xFF;  // that chest's switch (given by parse: the game sets it, so it stays)
     double seconds = 0;            // a timed crystal switch, a torch that burns out (0: stays)
+    CameraShot camera;             // a crystal switch's shot when it is struck (once per save)
+    unsigned shown_switch = 0xFF;  // that shot's "it has been shown" (given by parse: one the game sets)
     std::string weight = "light";  // a floor switch: light or heavy
     bool stays_down = true;        // a floor switch latches (false: only while something stands on it)
     double plate_scale = 1;        // a floor switch's size (the manifest's "scale", 1 to 3): its plate and the area that counts a rider
@@ -117,6 +129,38 @@ inline bool parse_switch(const mods::json::Value& v, SwitchRef& out, std::string
     return why = "\"" + field + "\" is a switch: a name (lowercase letters, digits, -, _, .; up to 32) or a number 0.." + std::to_string(kPackageSwitches - 1), false;
 }
 
+// "camera": {"position", "target", "seconds"?} of `whose` ("the water's "). False with a reason.
+inline bool parse_camera_shot(const mods::json::Value& c, const std::string& whose, CameraShot& out, std::string& why) {
+    using mods::json::Value;
+    out = CameraShot{};
+    const std::string cam = whose + "\"camera\"";
+    if (c.type != Value::Object) return why = cam + " is {\"position\", \"target\", \"seconds\"?}", false;
+    for (const auto& [k, x] : c.object)
+        if (k != "position" && k != "target" && k != "seconds") return why = cam + " has position, target and seconds (not \"" + k + "\")", false;
+    auto point = [&](const char* key, std::array<double, 3>& to) {
+        const Value& p = c.get(key);
+        if (p.type != Value::Object || p.object.size() != 3) return false;
+        int i = 0;
+        for (const char* axis : {"x", "y", "z"}) {
+            const Value& n = p.get(axis);
+            if (n.type != Value::Number || !std::isfinite(n.number) || std::fabs(n.number) > 100000) return false;
+            to[size_t(i++)] = n.number;
+        }
+        return true;
+    };
+    if (!point("position", out.position) || !point("target", out.target))
+        return why = cam + " needs position and target: points {x, y, z} in the room (the camera stands at position and looks at target)", false;
+    if (std::hypot(out.position[0] - out.target[0], out.position[1] - out.target[1], out.position[2] - out.target[2]) < 50)
+        return why = cam + " position and target must be at least 50 units apart", false;
+    if (c.get("seconds").type != Value::Null) {
+        const Value& s = c.get("seconds");
+        if (s.type != Value::Number || !std::isfinite(s.number) || s.number < 0.5 || s.number > 20) return why = cam + " seconds is 0.5 to 20", false;
+        out.seconds = s.number;
+    }
+    out.given = true;
+    return true;
+}
+
 // The puzzle fields of an actor of kind `actor` (the other fields are refused). False with a reason.
 inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, PuzzleFields& p, std::string& why) {
     using mods::json::Value;
@@ -153,7 +197,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
     };
     // the fields each kind takes
     static const std::map<std::string, std::set<std::string>> fields = {
-        {"crystal_switch", {"sets", "seconds", "hold"}},
+        {"crystal_switch", {"sets", "seconds", "hold"}},  // and "camera" (a gate's field too: mod_stages_events.h refuses it elsewhere)
         {"floor_switch", {"sets", "weight", "stays_down"}},
         {"torch", {"sets", "seconds", "hold", "style", "lit"}},
         {"light", {"brightness"}},
@@ -211,6 +255,10 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         return false;
     if (actor == "crystal_switch" && !number("seconds", 0.5, 127, p.seconds)) return false;
     if (actor == "torch" && !number("seconds", 0.4, 84, p.seconds)) return false;
+    if (actor == "crystal_switch" && has("camera")) {
+        if (!parse_camera_shot(av.get("camera"), "a crystal switch's ", p.camera, why)) return false;
+        if (!p.sets.given()) return why = "a crystal switch with a \"camera\" needs \"sets\": the shot shows what its switch does", false;
+    }
     if (!number("brightness", 0.5, 3, p.brightness)) return false;
     if (!number("radius", 40, 2580, p.radius) || !number("height", 10, 2550, p.height)) return false;
     if (has("inputs")) {
@@ -252,6 +300,22 @@ inline unsigned half_seconds(double s) { return unsigned(std::clamp(std::lround(
 // seconds -> a torch's ten-frame steps
 inline unsigned torch_steps(double s) { return unsigned(std::clamp(std::lround(s * 3), 1L, 254L)); }
 
+// A crystal switch with a "camera" (decomp d_a_swhit0.cpp): the game's own type for it, TYPE_EVENT_DELAY (1). Struck, it
+// waits 5 frames and until no other event runs, then orders its event again each frame until the game takes it. Its
+// staff SWITCH turns the switch on when the camera has arrived (its cut CHANGE), and only when the event has ended does
+// the crystal's own time start (TO_ON_DEMO, ON_WAIT, ON_TIMER). The shot plays once per save: when the event has started
+// the port sets the shot's own "shown" switch, and while that is on the crystal has type 0 (it sets its switch at once;
+// mod_stages.cpp crystal_tick). The game reads the type only while the crystal waits, off or on.
+inline constexpr uint32_t kCrystalPlain = 0, kCrystalShot = 1;
+inline constexpr uint8_t kCrystalDemo = 3;  // daSwhit0_c::mState TO_ON_DEMO: its event runs
+inline uint32_t crystal_type(uint32_t params, bool shown) { return (params & ~(15u << 16)) | (shown ? kCrystalPlain : kCrystalShot) << 16; }
+// The map event's name of a stage's `n`th crystal shot.
+inline std::string crystal_event_name(unsigned n) {
+    char name[16];
+    std::snprintf(name, sizeof name, "MODCRYSTAL%02u", n % 100);
+    return name;
+}
+
 // The parameter word and table entry of a puzzle kind, from its fields with their switches given (value). False with
 // a reason. tag/name/params/angle words/scale as mod_stages_actors.h's NativeActor.
 struct PuzzleNative {
@@ -265,11 +329,12 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
     n = PuzzleNative{};
     const uint32_t sets = p.sets.value & 0xFF, hold = p.hold.given() ? p.hold.value & 0xFF : 0xFF;
     if (actor == "crystal_switch") {
-        // SW_HIT0: switch p & 0xFF (0xFF none), event (p >> 8) & 0xFF (none), type (p >> 16) & 15 (0: sets it at once),
-        // timer (p >> 20) & 0xFF in 15-frame steps (0xFF: stays on); the switch that keeps a timed one on, angle z
+        // SW_HIT0: switch p & 0xFF (0xFF none), event (p >> 8) & 0xFF (none), type (p >> 16) & 15 (0: sets it at once; 1:
+        // its event does), timer (p >> 20) & 0xFF in 15-frame steps (0xFF: stays on); the switch that keeps a timed one on,
+        // angle z. With a shot the builder writes its map event's number in (evnt_shift 8)
         const uint32_t timer = p.seconds > 0 ? half_seconds(p.seconds) : 0xFF;
         n.name = "SW_HIT0";
-        n.params = timer << 20 | 0xFFu << 8 | sets;
+        n.params = timer << 20 | (p.camera.given ? kCrystalShot : kCrystalPlain) << 16 | 0xFFu << 8 | sets;
         n.angle_z = uint16_t(hold);
         return true;
     }

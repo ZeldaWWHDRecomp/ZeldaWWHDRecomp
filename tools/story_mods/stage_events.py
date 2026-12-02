@@ -271,7 +271,8 @@ def gate_event(lst, spec, flags):
     """adds one gate event to `lst` from a recipe event spec:
       {"name": "HYSDOOROPEN", "center": [x, y, z], "eye": [x, y, z] (the gate's frame), "move": frames (the camera's
        travel), "hold": frames (the shot after the camera arrives), "fovy": 60, "priority": 0, "jingle": 0,
-       "staff": {"name": "Htobi1", "actions": ["OPEN"]} (the gate's own cuts, a shutter's) or absent,
+       "staff": {"name": "Htobi1", "actions": ["OPEN"]} (the gate's own cuts, a shutter's; "type": 0, an actor the event
+       finds by its name, or 10 for a staff the starting actor reads itself, as a crystal switch's SWITCH) or absent,
        "dummies": ["MsdanSb"] (actors that must run during the event)}
     The camera's UNITRANS cut sets a flag when it arrives; the gate's actions start then (a cut with start flags begins
     as soon as they are set, one without them when the cut before it ends); the TIMEKEEPER counts `hold` frames from the
@@ -296,7 +297,7 @@ def gate_event(lst, spec, flags):
             cuts.append({'name': act, 'wait': [cam_end] if k == 0 else [], 'set': next(flags)})
         count_after = cuts[-1]['set']
         cuts.append({'name': 'WAIT', 'wait': [count_end], 'set': next(flags)})
-        gate = {'name': gs['name'], 'type': 0, 'cuts': cuts}
+        gate = {'name': gs['name'], 'type': int(gs.get('type', 0)), 'cuts': cuts}
     # a staff's first cut starts with the event whatever its start flags (only the cuts after it check them,
     # dEvDtBase_c::advanceCutLocal): the TIMEKEEPER waits in a WAIT first, as fire_off_cam's does
     staff.append({'name': 'TIMEKEEPER', 'type': 4, 'cuts': [{'name': 'WAIT', 'set': next(flags)},
