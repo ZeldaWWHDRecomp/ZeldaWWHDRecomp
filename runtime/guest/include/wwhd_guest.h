@@ -254,6 +254,27 @@ u32 wwhd_actor_set_position(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_rotation(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_collision(wwhd_actor_handle,f32 radius,f32 height,u32 flags);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
+/* Clips from code (docs/mod-sdk-v3.md "Clips from code"). Frames count from 0, 30 to a second at speed 1, as authored.
+ * wwhd_actor_play starts a clip at start_frame, blending from the pose shown now over blend_seconds (0..2); speed 0 holds,
+ * below 0 plays backwards (from the end unless start_frame is above 0), -8..8. The clip that plays already goes on where it
+ * is, at the new speed; WWHD_PLAY_RESTART starts it again. Refused (0) as wwhd_actor_set_animation is. The clip moves on
+ * after execute: clip_get and clip_passed describe the last whole step. clip_passed is 1 in exactly one step each time the
+ * clip reaches or passes `frame` (a loop's last frame is its frame 0); frames before start_frame don't count. */
+#define WWHD_PLAY_LOOP 1u
+#define WWHD_PLAY_RESTART 2u
+u32 wwhd_actor_play(wwhd_actor_handle,const char* clip,f32 blend_seconds,f32 speed,f32 start_frame,u32 flags);
+u32 wwhd_actor_play_speed(wwhd_actor_handle,f32 speed);
+#define WWHD_CLIP_LOOP 1u
+#define WWHD_CLIP_ENDED 2u    /* played once and standing on its last frame (backwards: its first) */
+#define WWHD_CLIP_BLENDING 4u
+typedef struct {
+    u32 size,version; /* 64, 1 */
+    f32 frame,last_frame,speed;
+    u32 flags;
+    char clip[40];
+} wwhd_actor_clip_v1;
+u32 wwhd_actor_clip_get(wwhd_actor_handle,wwhd_actor_clip_v1* state);
+u32 wwhd_actor_clip_passed(wwhd_actor_handle,f32 frame);
 /* Boss camera: this step the camera takes the game's camera type `camera_type` (its boss types "Boss01", "Boss02",
  * "Boss03", "WindBoss", "Amoss", ... follow from further away; NULL or "" keeps the room's) with this actor as its
  * target, and with WWHD_CAMERA_LOCK the game's forced lock-on keeps Link and the actor in view; the camera looks at

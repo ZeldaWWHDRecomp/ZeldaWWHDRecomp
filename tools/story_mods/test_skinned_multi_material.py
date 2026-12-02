@@ -373,5 +373,15 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
 
 REPRODUCIBLE_SHA256 = 'd535e98bce708bb8e94eb06818b8a2d22b5114cf7116fb7c84fe63a56e6e5f64'
 
+
+class RichCreature(unittest.TestCase):
+    """the moor wyrm of examples/guest-mods/sdk-v3-rich-creature: more clips than a model could have before"""
+    def test_example_reads(self):
+        path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/wyrm.glb'
+        _, info = skin.read_glb(str(path))
+        self.assertEqual((info['bones'], info['materials'], info['cutout_materials']), (26, 4, 1))
+        self.assertEqual([c['name'] for c in info['clips']], ['rest', 'doze', 'look', 'crawl', 'rear', 'hold', 'roar', 'strike', 'stuck', 'hurt', 'shake', 'coil'])
+
+
 if __name__ == '__main__':
     unittest.main()

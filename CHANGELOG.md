@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
+  now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
+  (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
+  (`wwhd_actor_clip_get`, `wwhd_actor_clip_passed`). Existing packages are unchanged. (`docs/mod-sdk-v3.md`,
+  "Clips from code"; example `sdk-v3-rich-creature`.)
 - **Mods: more actors in a room.** A room of a mod stage, and a room mods add actors to, held 16 actors whatever they
   were. It now has 64 points: a pot, switch or platform takes 1, a torch or a small enemy such as a ChuChu or Keese 2, a
   Bokoblin, Darknut or Wizzrobe 4. So a room holds up to 64 pots, 32 ChuChus or 16 Darknuts, or a mix, and a mod

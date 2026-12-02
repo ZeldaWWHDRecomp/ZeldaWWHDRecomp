@@ -434,6 +434,11 @@ bool camera_frame(Cpu*,const Identity&i,const std::string&type,story_notebook::W
 bool set_collision(Cpu*,const Identity&i,float r,float h,bool e,bool p){if(!live(i)||current.scene_owned)return false;current.collision_radius=r;current.collision_height=h;current.collision_enabled=e;current.pushable=p;return true;}
 bool has_animation(Cpu*,const Identity&i,const std::string&clip){return live(i)&&clip=="wave";}
 bool set_animation(Cpu*c,const Identity&i,const std::string&clip,float,bool){if(!has_animation(c,i,clip))return false;current.animation=clip;return true;}
+ClipPlay played;
+bool play_clip(Cpu*c,const Identity&i,const std::string&clip,const ClipPlay&p){if(!has_animation(c,i,clip))return false;current.animation=clip;played=p;return true;}
+bool clip_speed(Cpu*,const Identity&,float speed){played.speed=speed;return true;}
+bool clip_state(Cpu*,const Identity&,ClipState&out){out={current.animation,7,30,played.speed,played.loop,true,false};return true;}
+bool clip_passed(Cpu*,const Identity&,float frame){return frame==7;}
 uint32_t hit_event_address(Cpu*,const Identity&i){return live(i)?userdata+256:0;}
 uint32_t userdata_address(Cpu*,const Identity&i){return live(i)?userdata+(i.token==other.token?0x1000:0):0;}
 uint32_t behavior_handle(Cpu*,const Identity&i){return live(i)?(i.token==other.token?other_handle:handle):0;}
@@ -1299,6 +1304,13 @@ int main() {
     c.r[3]=0;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==1);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
+    // clips from code: arguments in, the state out
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=3;c.f[1].ps0=.5;c.f[2].ps0=-1.5;c.f[3].ps0=12;guestmods::svc_actor_play(&c);assert(c.r[3]==1&&mod_actor::played.blend_frames==15&&mod_actor::played.speed==-1.5f&&mod_actor::played.start==12&&mod_actor::played.loop&&mod_actor::played.restart);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=4;guestmods::svc_actor_play(&c);assert(c.r[3]==0);c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=3;guestmods::svc_actor_play(&c);assert(c.r[3]==0);
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_play_speed(&c);assert(c.r[3]==1&&mod_actor::played.speed==2);
+    c.r[3]=first_handle;c.f[1].ps0=7;guestmods::svc_actor_clip_passed(&c);assert(c.r[3]==1);c.r[3]=first_handle;c.f[1].ps0=8;guestmods::svc_actor_clip_passed(&c);assert(c.r[3]==0);
+    {std::array<uint8_t,64> keep;std::memcpy(keep.data(),mem::ptr(state),64);st32(state,64);st32(state+4,1);c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_clip_get(&c);assert(c.r[3]==1&&ldf32(state+8)==7&&ldf32(state+12)==30&&ldf32(state+16)==2&&ld32(state+20)==3&&!std::strcmp(reinterpret_cast<const char*>(mem::ptr(state+24)),"wave"));
+     st32(state,60);c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_clip_get(&c);assert(c.r[3]==0);std::memcpy(mem::ptr(state),keep.data(),64);}
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_position(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     actor_saved=c;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Execute,nullptr);
     assert(memcmp(&actor_saved,&c,sizeof c)==0&&actor_calls.back().dt==1.0/30.0);
