@@ -100,6 +100,32 @@ You can change this in **Settings → Graphics → Heat guard**, next to the fra
 Relaxed and Off keep 60 fps longer, but the device may get warm, and when it gets too hot it slows
 itself down, which can make the game stutter or run slower. If that happens, go back to Normal.
 
+### Keep off the fastest cores
+
+Android processors have cores of different speeds. The one or two fastest ones use the most power at full speed.
+The game normally runs on those (and, if there is only one, on the next fastest too), because a steady frame rate
+needs them on many devices.
+
+**Settings → Graphics → Keep off the fastest cores** (off by default) leaves them free: the game, the renderer and
+the second graphics thread then run on the next fastest cores, and everything else (sound, shader compiling)
+on any other core. It applies at once and is saved.
+
+- **What it can bring:** less heat and a longer battery life, on devices whose other cores are fast enough. How much
+  depends on the device, so compare both on yours: play the same place for the same time with the setting off and on.
+- **What it can cost:** frames. If the other cores are too slow for your frame rate, you see fewer frames a second;
+  with **Keep game speed** (on by default on Android) the game itself keeps its speed as long as it reaches 30 frames.
+  Below that, in the busiest places, the game runs in slow motion. Then turn the setting off again, or choose a lower
+  frame rate.
+- The line under the setting names the cores that are left free and the ones the game uses. Which cores are the fastest
+  comes from the system, not from a list of devices. The setting is greyed out, with the reason, where it can't help:
+  all cores are equally fast, only small cores would be left (many mid-range devices), or the system doesn't say how
+  fast the cores are.
+- The log says what was done (`[perf] keep off the fastest cores: ...`), and the copied performance report has a line
+  too. `WWHD_AVOID_FASTEST_CORES=1` or `0` in `env.txt` wins over the setting.
+
+It works together with the performance hints the game gives Android: when frames take too long, the system can still
+raise the clocks, now of the cores the game uses. (The idea comes from Nycolazs' Android fork.)
+
 ## Gyro aiming with your phone
 
 Open **Settings > Controls > Controller > Gyro**, then choose **Device gyro (phone/tablet)**.
@@ -204,7 +230,8 @@ The Wii U release of The Wind Waker HD, USA, Europe or Japan. Saves from a real 
 
 **My Android device gets hot. Is that normal?**
 The game is demanding. When the Android device gets warm, the game drops from 60 to a steady 30 fps on its
-own and keeps its full speed. See [60 fps and heat](#60-fps-and-heat) for the Heat guard setting.
+own and keeps its full speed. See [60 fps and heat](#60-fps-and-heat) for the Heat guard setting, and
+[Keep off the fastest cores](#keep-off-the-fastest-cores) for a setting that can save power on fast devices.
 
 **What happens when I save a full state?**
 By default, Android pauses the game while memory is compressed in small chunks and written to the

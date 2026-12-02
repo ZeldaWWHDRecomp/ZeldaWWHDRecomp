@@ -308,6 +308,13 @@ what is on `devel` and not released yet (also in the
   so a cold light still has to come from the room's light. The editor's Stages tab and `place_in_stage` place them,
   and Check warns about a heat haze with a template other than Dragon Roost's. (`docs/mod-stages.md`, "Decorations
   and ambient effects".)
+- **Android: Keep off the fastest cores** (#810, idea from the Nycolazs Android fork's "CPU cores" option, thanks
+  @Nycolazs). The game runs on a device's fastest processor cores, which use the most power. The new setting in
+  **Settings › Graphics**, next to Heat guard, keeps it off them: it runs on the next fastest cores instead
+  (on a Snapdragon 8 Elite the six performance cores). That can save battery and heat where those are fast enough;
+  it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
+  default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
+  log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
 
 ### Improved
 
