@@ -2925,6 +2925,12 @@ add_executable(randomizer_fallback_test runtime/tools/randomizer_fallback_test.c
 target_include_directories(randomizer_fallback_test PRIVATE runtime/src)
 target_compile_options(randomizer_fallback_test PRIVATE -UNDEBUG)
 add_test(NAME randomizer_fallback COMMAND randomizer_fallback_test)
+# a randomized game removed in Settings > Randomizer: the same rules as setup's Delete... (runtime/src/mods/randomizer_remove.h)
+add_executable(randomizer_remove_test runtime/tools/randomizer_remove_test.cpp)
+target_include_directories(randomizer_remove_test PRIVATE runtime/src)
+target_compile_options(randomizer_remove_test PRIVATE -UNDEBUG)
+target_link_libraries(randomizer_remove_test PRIVATE Threads::Threads)
+add_test(NAME randomizer_remove COMMAND randomizer_remove_test)
 add_executable(save_folder_test runtime/tools/save_folder_test.cpp)
 target_include_directories(save_folder_test PRIVATE runtime/src)
 target_compile_options(save_folder_test PRIVATE -UNDEBUG)
@@ -2986,6 +2992,14 @@ if(NOT ANDROID)
       target_link_libraries(settings_popup_ui_test PRIVATE ws2_32)
     endif()
     add_test(NAME settings_popup_ui COMMAND settings_popup_ui_test)
+    # Settings > Randomizer, the real page: the list of games and Remove... by mouse, keyboard and controller
+    add_executable(randomizer_tab_ui_test runtime/tools/randomizer_tab_ui_test.cpp runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
+      runtime/src/overlay/randomizer_tab.cpp runtime/src/overlay/extensions.cpp runtime/src/overlay/text_field.cpp
+      runtime/src/mods/randomizer_job.cpp runtime/src/mods/randomizer_settings_model.cpp runtime/src/mods/code_mods.cpp)
+    target_include_directories(randomizer_tab_ui_test PRIVATE runtime/src runtime/include)
+    target_compile_options(randomizer_tab_ui_test PRIVATE -UNDEBUG)
+    target_link_libraries(randomizer_tab_ui_test PRIVATE imgui SDL3::SDL3 Threads::Threads)
+    add_test(NAME randomizer_tab_ui COMMAND randomizer_tab_ui_test)
     # Controls > Set up controller: the setup's steps by touch and by controller, the Move / Take off
     # question, Controller details (overlay/controller_setup.h, controller_details.h)
     add_executable(controller_setup_test runtime/tools/controller_setup_test.cpp runtime/third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
@@ -3030,7 +3044,7 @@ endforeach()
 if(WIN32 AND SDL3_FOUND)
   get_target_property(MOD_TEST_SDL_TYPE SDL3::SDL3 TYPE)
   if(MOD_TEST_SDL_TYPE STREQUAL "SHARED_LIBRARY")
-    foreach(MOD_TEST_APP mod_restart_ui_test game_objects_palette_ui_test quit_menu_ui_test controls_options_ui_test settings_popup_ui_test mod_oneclick_flow_test mods_tab_test)
+    foreach(MOD_TEST_APP mod_restart_ui_test game_objects_palette_ui_test quit_menu_ui_test controls_options_ui_test settings_popup_ui_test randomizer_tab_ui_test mod_oneclick_flow_test mods_tab_test)
       if(TARGET ${MOD_TEST_APP})
         add_custom_command(TARGET ${MOD_TEST_APP} POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${MOD_TEST_APP}> VERBATIM)

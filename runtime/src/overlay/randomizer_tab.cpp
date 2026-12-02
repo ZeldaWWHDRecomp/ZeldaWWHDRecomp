@@ -2,7 +2,8 @@
 // Settings > Randomizer: randomized games (tools/installer/randomizer_seeds.py). What this game is (seed hash words,
 // permalink); a new randomized game made or a seed from the official randomizer imported while the game runs (setup's
 // own work in the background: mods/randomizer_job.h); which game the next start plays (a game already built: the
-// same selection setup makes, code-mods-active.json); and the spoiler log behind a question: the playthrough, every
+// same selection setup makes, code-mods-active.json); a game that is not wanted any more removed, after a question
+// (mods/randomizer_remove.h: its files go, its saves stay); and the spoiler log behind a question: the playthrough, every
 // location, entrances, hints, charts and a map of the sea chart's squares with the places of the locations
 // (randomizer/places.tsv, read from the player's own stage files by setup).
 #include "randomizer_tab.h"
@@ -12,6 +13,7 @@
 #include "../mods/mod_json.h"
 #include "../mods/randomizer_fallback.h"
 #include "../mods/randomizer_job.h"
+#include "../mods/randomizer_remove.h"
 #include "../mods/randomizer_settings_model.h"
 #include "../randomizer_identity.h"
 #include "../randomizer_settings.h"
@@ -19,10 +21,13 @@
 #include "extensions.h"
 #include "hostui.h"
 #include "imgui.h"
+#include "popup.h"
 #include "text_entry.h"
 #include "widgets.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -56,7 +61,7 @@ std::string read_file(const fs::path& p) {
 struct Seed {
     std::string id, hash, permalink, seed, created, spoiler_log;
     bool imported = false;  // made with the official randomizer (setup's Import seed...): no permalink or spoiler log
-    bool files = true;      // its files are there (deleted by hand: only the setup window's Delete... is left)
+    bool files = true;      // its files are there (deleted by hand: only Remove... is left)
     std::map<std::string, std::string> builds;  // "plain" / "hooks" -> code-builds fingerprint
     rando_settings::Description settings;       // what its settings are (setup's describe_settings)
 };
@@ -78,6 +83,8 @@ struct State {
     std::vector<Seed> seeds;
     std::map<std::string, std::string> vanilla_builds;
     std::string message;
+    std::vector<Seed> remove;  // the games the player is asked about (Remove...)
+    bool remove_next = false;     // ... one of them is the game the next start plays
     // the spoiler view
     bool spoilers_shown = false, ask = false;
     rando_spoiler::Log log;
@@ -121,9 +128,9 @@ void clear_env(const char* name) {
 constexpr const char* kPresets[] = {"beginner", "standard", "everything"};
 constexpr const char* kPresetLabels[] = {"Beginner", "Standard", "Everything"};
 
-void load() {
-    S = State{};
-    S.loaded = true;
+// the randomized games as setup's list has them now
+void read_list() {
+    S.seeds.clear(), S.vanilla_builds.clear();
     const fs::path reg = install_dir() / "randomizer" / "seeds.json";
     std::error_code ec;
     if (!fs::is_regular_file(reg, ec)) return;
@@ -138,9 +145,15 @@ void load() {
         for (const auto& [k, b] : s.get("builds").object) x.builds[k] = b.string();
         x.settings = describe(s.get("settings"));
         x.files = randomizer_fallback::seed_files(install_dir(), x.id);
-        if (x.id.size() == 16) S.seeds.push_back(x);
+        if (randomizer_fallback::seed_id(x.id)) S.seeds.push_back(x);
     }
     for (const auto& [k, b] : v.get("vanilla_builds").object) S.vanilla_builds[k] = b.string();
+}
+
+void load() {
+    S = State{};
+    S.loaded = true;
+    read_list();
 }
 
 const Seed* this_seed();
@@ -570,6 +583,7 @@ const Seed* this_seed() {
     return nullptr;
 }
 
+#ifndef __ANDROID__
 // the build of a game (code_mods' code-builds/<fingerprint>) with this game's code-mod choice; "" none
 std::string build_of(const std::map<std::string, std::string>& builds) {
     auto it = builds.find(mods::code::enabled() ? "hooks" : "plain");
@@ -583,6 +597,7 @@ std::string build_of(const std::map<std::string, std::string>& builds) {
 bool select_build(const std::string& fingerprint, std::string& why) {
     return randomizer_fallback::select_build(install_dir(), fingerprint, why);
 }
+#endif
 
 void load_spoilers(const Seed& s) {
     S.log = {};
@@ -696,6 +711,160 @@ void draw_spoilers() {
     }
 }
 
+#ifndef __ANDROID__
+// ---- the games: which one the next start plays, and Remove...
+randomizer_remove::Worker g_remover;
+
+std::string game_name(const Seed& s) {
+    if (s.imported || s.hash.empty()) return "Imported seed " + s.id;
+    return "Randomized game " + s.hash + " (" + s.id + ")";
+}
+
+// why no game can be removed now ("" it can)
+std::string remove_blocked() {
+    if (g_remover.status().running) return "A game is being removed.";
+    if (randomizer_job::status().running) return "A randomized game is being made: games can be removed when that is done.";
+    if (mods::code::status().building) return "The game code is being rebuilt for code mods: games can be removed when that is done.";
+    return {};
+}
+
+void ask_remove(std::vector<Seed> games) {
+    S.remove = std::move(games), S.remove_next = false;
+    for (const Seed& s : S.remove) S.remove_next = S.remove_next || randomizer_remove::plays_next(install_dir(), s.id);
+    S.message.clear();
+}
+
+// a button on this line, or on the next one when the line is full
+void next_button(const char* label) {
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2) ImGui::NewLine();
+}
+
+// The question before a removal: the mouse, the keyboard and the controller start on Cancel (popup.h).
+void remove_dialog(bool open, const std::string& playing) {
+    namespace popup = overlay::popup;
+    if (!popup::begin("Remove randomized game##rando_remove", open)) return;
+    const bool one = S.remove.size() == 1;
+    const bool files = one && S.remove[0].files;
+    popup::body_begin();
+    ImGui::PushTextWrapPos(popup::wrap_pos(32));
+    if (one) {
+        std::string name = game_name(S.remove[0]);
+        name[0] = char(std::tolower((unsigned char)name[0]));
+        ImGui::TextUnformatted(("Remove " + name + "?").c_str());
+    }
+    else {
+        ImGui::Text("Remove these %zu randomized games?", S.remove.size());
+        for (const Seed& s : S.remove) ImGui::TextUnformatted(("- " + game_name(s)).c_str());
+    }
+    ImGui::Spacing();
+    if (files && !S.remove[0].imported) ImGui::TextUnformatted("This deletes its game files and its spoiler log. It can't be undone.");
+    else if (files) ImGui::TextUnformatted("This deletes its game files. It can't be undone.");
+    else if (one) ImGui::TextUnformatted("Its game files are gone already. This takes it off the list and deletes what is left in its folder.");
+    else ImGui::TextUnformatted("Their game files are gone already. This takes them off the list and deletes what is left in their folders.");
+    ImGui::TextUnformatted(one ? "Its saves and save states are not deleted." : "Their saves and save states are not deleted.");
+    if (one && S.remove[0].imported) ImGui::TextUnformatted("To play them again, the same seed has to be imported again.");
+    else if (one && !S.remove[0].permalink.empty())
+        ImGui::TextUnformatted("To play them again, the same game has to be made again: keep a copy of its permalink.");
+    if (S.remove_next)
+        ImGui::TextUnformatted(one ? "It is the game the next start plays: the next start then plays the game as it is."
+                                   : "The next start then plays the game as it is.");
+    const std::string blocked = remove_blocked();
+    if (!blocked.empty()) overlay::widgets::note("%s", blocked.c_str());
+    ImGui::PopTextWrapPos();
+    popup::body_end();
+    ImGui::BeginDisabled(!blocked.empty());
+    bool accept = ImGui::Button("Remove##confirm");
+    ImGui::EndDisabled();
+    if (one && !S.remove[0].permalink.empty()) {
+        next_button("Copy its permalink");
+        if (ImGui::Button("Copy its permalink")) {
+            const std::string link = S.remove[0].permalink;
+            hostui::post([link] { hostui::set_clipboard(link); });
+        }
+    }
+    next_button("Cancel");
+    bool cancel = ImGui::Button("Cancel##remove");
+    ImGui::SetItemDefaultFocus();
+    if (popup::dismissed(popup::tab_back().pressed)) {  // the X, a click outside, Esc or B
+        cancel = true, accept = false;
+        popup::tab_back().used = popup::tab_back().pressed;
+    }
+    if (accept) {
+        std::vector<randomizer_remove::Game> games;
+        for (const Seed& s : S.remove) games.push_back({s.id, game_name(s)});
+        g_remover.start(install_dir(), std::move(games), playing, !files);
+    }
+    if (accept || cancel) ImGui::CloseCurrentPopup();
+    popup::end();
+}
+
+void draw_games(const Seed* me) {
+    // (also a randomized game the list does not know: it plays from its folder all the same)
+    const std::string playing = randomizer::compiled_seed() ? std::string(g_guest_build_rpx_sha256).substr(0, 16) : std::string();
+    const randomizer_remove::Status removing = g_remover.status();
+    const std::string blocked = remove_blocked();
+    overlay::widgets::note("Each game has its own saves and save states. Removing a randomized game deletes its files, not its saves.");
+    bool ask = false;
+    auto play = [&](const std::string& label, const std::string& fp) {
+        ImGui::BeginDisabled(removing.running);
+        if (ImGui::SmallButton("Play from the next start")) {
+            std::string why;
+            S.message = select_build(fp, why) ? label + " starts next time. Restart the game to play it." : why;
+        }
+        ImGui::EndDisabled();
+    };
+    ImGui::PushID("vanilla");
+    ImGui::TextUnformatted("The game as it is");
+    ImGui::SameLine();
+    if (!randomizer::compiled_seed()) overlay::widgets::note("(playing now)");
+    else if (const std::string fp = build_of(S.vanilla_builds); !fp.empty()) play("The game as it is", fp);
+    else overlay::widgets::note("(not built: choose it in the setup window)");
+    ImGui::PopID();
+    std::vector<Seed> missing;
+    for (const Seed& s : S.seeds) {
+        ImGui::PushID(s.id.c_str());
+        const std::string label = game_name(s);
+        const bool now = me && me->id == s.id;
+        if (!s.files && !now) missing.push_back(s);
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", label.c_str());
+        ImGui::Indent();
+        const std::string fp = now || !s.files ? std::string() : build_of(s.builds);
+        if (!fp.empty()) {
+            play(label, fp);
+            next_button("Remove...");
+        }
+        ImGui::BeginDisabled(now || !blocked.empty());
+        if (ImGui::SmallButton("Remove...")) ask_remove({s}), ask = true;
+        ImGui::EndDisabled();
+        if (fp.empty()) {
+            ImGui::SameLine();
+            overlay::widgets::note("%s", now ? "(playing now: it can't be removed while you play it)"
+                                         : !s.files ? "(its files are missing: remove it, or make or import it again)"
+                                                    : "(not built: to play it, choose it in the setup window)");
+        }
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
+    if (missing.size() > 1) {
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!blocked.empty());
+        if (ImGui::Button(("Remove all " + std::to_string(missing.size()) + " whose files are missing...###missing").c_str()))
+            ask_remove(missing), ask = true;
+        ImGui::EndDisabled();
+    }
+    if (removing.running) {
+        ImGui::TextWrapped("Removing %s...", removing.name.c_str());
+        ImGui::ProgressBar(-1.0f * float(ImGui::GetTime()), ImVec2(-FLT_MIN, 0), (std::to_string(removing.files) + " files deleted").c_str());
+    } else if (!blocked.empty() && !S.seeds.empty()) {
+        overlay::widgets::note("%s", blocked.c_str());
+    }
+    if (!S.message.empty()) overlay::widgets::note("%s", S.message.c_str());
+    remove_dialog(ask, playing);
+}
+#endif
+
 void draw() {
     if (!S.loaded) {
         load();
@@ -720,6 +889,12 @@ void draw() {
             S.square = std::atoi(t);
         }
     }
+#ifndef __ANDROID__
+    if (randomizer_remove::Status done; g_remover.take(done)) {
+        read_list();
+        S.message = randomizer_remove::message(done);
+    }
+#endif
     const Seed* me = this_seed();
     if (me && me->imported) {
         ImGui::SeparatorText("This game");
@@ -746,46 +921,23 @@ void draw() {
         ImGui::TextUnformatted("The game as it is (not randomized).");
     }
 
+#ifndef __ANDROID__
+    ImGui::BeginDisabled(g_remover.status().running);  // (both change setup's list)
     draw_new_game();
-    if (S.seeds.empty() && !randomizer::compiled_seed()) return;
+    ImGui::EndDisabled();
+#else
+    draw_new_game();
+#endif
+    if (S.seeds.empty() && !randomizer::compiled_seed() && S.message.empty()) return;
 
     ImGui::SeparatorText("The game the next start plays");
 #ifdef __ANDROID__
     // (the phone's setup screen keeps the builds and chooses: Randomized game...)
-    constexpr bool switchable = false;
     overlay::widgets::note("The game as it is comes back in the setup screen (Randomized game..., Play the game as it "
                            "is). Each randomized game has its own saves and save states.");
 #else
-    constexpr bool switchable = true;
-    overlay::widgets::note("Each game has its own saves and save states. Deleting a randomized game is in the setup "
-                           "window (Randomized games).");
+    draw_games(me);
 #endif
-    if (switchable) {
-    auto row = [&](const std::string& label, const std::map<std::string, std::string>& builds, bool current,
-                   bool files = true) {
-        ImGui::PushID(label.c_str());
-        ImGui::TextUnformatted(label.c_str());
-        ImGui::SameLine();
-        if (current) {
-            overlay::widgets::note("(playing now)");
-        } else if (!files) {
-            overlay::widgets::note("(its files are missing: delete it in the setup window, or make or import it again)");
-        } else if (const std::string fp = build_of(builds); !fp.empty()) {
-            if (ImGui::SmallButton("Play from the next start")) {
-                std::string why;
-                S.message = select_build(fp, why) ? label + " starts next time. Restart the game to play it." : why;
-            }
-        } else {
-            overlay::widgets::note("(not built: choose it in the setup window)");
-        }
-        ImGui::PopID();
-    };
-    row("The game as it is", S.vanilla_builds, !randomizer::compiled_seed());
-    for (const auto& s : S.seeds)
-        row(s.imported ? "Imported seed " + s.id : "Randomized game " + s.hash + " (" + s.id + ")", s.builds, me && me->id == s.id,
-            s.files);
-    if (!S.message.empty()) overlay::widgets::note("%s", S.message.c_str());
-    }
 
     if (!me || me->imported) return;
     ImGui::SeparatorText("Spoiler log");

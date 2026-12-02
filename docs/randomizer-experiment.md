@@ -48,7 +48,13 @@ The same page shows:
   mixed") and the other settings that differ from that preset. Setup reads them from the seed's own
   settings when it makes it (for a game made with an earlier release: when it makes the next one or
   its Randomized games page opens; until then the page says they are the permalink's);
-- the games already built, to play from the next start (on a computer), including the game as it is;
+- every randomized game (on a computer): the ones already built can be played from the next start, as can the
+  game as it is, and **Remove...** deletes one you don't want any more, also one whose files are missing or that was never
+  built (**Remove all ... whose files are missing...** when there are several). It asks first and says what goes: the
+  game's files and its spoiler log. Its saves and save states stay; to play them again, the same game has to be
+  made (or imported) again, so the question can copy its permalink. The game you are playing can't be removed. If it
+  was the game the next start plays, the game as it is plays instead. A file that can't be deleted (another
+  program has it open) is named, and the game stays in the list to remove again;
 - the spoiler log, after a question: the way to the end, every location, entrances, hints,
   charts, and a map of the sea chart's squares with the places of the locations. Setup reads
   those places from your own game files.
@@ -168,10 +174,11 @@ python3 tools/installer/setup.py --delete-seed 2 --yes
 python3 tools/installer/setup.py --import-seed /path/to/official-output  # a seed from the official randomizer
 ```
 
-Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs. Delete them in setup (Randomized games,
-Delete..., or `--delete-seed`), not by hand: a seed whose folder was deleted anyway is listed as missing
-(`--list-seeds`: `"missing": true`), the game starts the normal game in its place, and Delete... / `--delete-seed`
-forget it (also when it was the one being played). Its saves stay.
+Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs. Delete them in the game (Settings >
+Randomizer, Remove...) or in setup (Randomized games, Delete..., or `--delete-seed`), not by hand: a seed
+whose folder was deleted anyway is listed as missing (`--list-seeds`: `"missing": true`), the game starts the
+normal game in its place, and Remove..., Delete... and `--delete-seed` forget it (also when it was the one
+being played). Its saves stay.
 
 Maintainers: the compatibility profiles and how a new randomizer variant is reviewed are in
 [randomizer-maintainers.md](randomizer-maintainers.md).

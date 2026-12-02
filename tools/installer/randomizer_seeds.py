@@ -525,7 +525,8 @@ def default_hooks(ctx):
 def delete(setup, ctx, which, hooks=None):
     """removes a seed's files and its entry (its saves stay: they are the player's); not the one being played. One whose
     files are gone already (deleted by hand) can go even when it is the one being played: the normal game becomes the
-    one the game starts first (select "vanilla", with the install's code-mod support unless `hooks` says)."""
+    one the game starts first (select "vanilla", with the install's code-mod support unless `hooks` says). The game's own
+    Settings > Randomizer > Remove... does the same to the same files (runtime/src/mods/randomizer_remove.h)."""
     s = find(ctx.data_dir, which)
     if not s:
         raise setup.SetupError("no randomized game %s" % which)
