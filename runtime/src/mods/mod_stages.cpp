@@ -864,12 +864,14 @@ void enter(const std::string& name, unsigned room, unsigned point, uint8_t wipe)
 
 void watch_stage_events();
 void water_tick(Cpu* c);
+void camera_zone_tick();
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
     draw_map(c);
     watch_stage_events();
     water_tick(c);
+    camera_zone_tick();
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -1564,6 +1566,24 @@ void water_tick(Cpu* c) {
             LOG("[mod-stages] %s room %u: the water is at %.0f", b->info.id.c_str(), r.room, w.top + w.motion.offset);
         }
     }
+}
+
+// A camera zone with "stick_follows_camera" (mod_stages_cameras.h): while the camera is the zone's (the entry of the
+// room's camera list it read from the ground under Link, dCamera_c::mRoomMapToolCameraIdx), the game's heading hold
+// across camera cuts (dCamera_c::mDMCSystem, set by setDMCAngle when a fixed camera starts or its eye moves) is dropped
+// each frame, so the stick stays relative to the camera Link sees (d_camera_run.cpp: mAngleY is the camera's yaw again).
+void camera_zone_tick() {
+    const Built* b = by_name(current_stage());
+    if (!b || b != g_loaded_record) return;
+    const auto p = ss::link_place();
+    if (!p.valid || p.room >= b->stage.rooms.size()) return;
+    const auto& zones = b->stage.rooms[p.room].cameras;
+    if (std::none_of(zones.begin(), zones.end(), [](const CameraZone& z) { return z.stick_follows_camera; })) return;
+    const uint32_t process = ld32(play() + GI(0x5AF8));  // the camera process (dComIfGp_getCamera(0)); its dCamera_c at +0x248
+    if (!process) return;
+    const uint32_t cam = process + 0x248;
+    const CameraZone* z = camera_zone_of_entry(zones, int32_t(ld32(cam + 0x360)));  // mRoomMapToolCameraIdx
+    if (z && z->stick_follows_camera) st8(cam + 0x224, 0);                          // mDMCSystem: no heading held
 }
 
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {

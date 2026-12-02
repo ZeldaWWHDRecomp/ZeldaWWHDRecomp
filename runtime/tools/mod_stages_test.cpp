@@ -1789,6 +1789,122 @@ int main() {
         assert(m.offset == 0);
         assert(water_event_name(3) == "MODWATER03");
     }
+    // camera zones (mod_stages_cameras.h): the room's "cameras", the recipe's camera list (the game's camera types and
+    // arrows), the manifest's rules and Check against the floor
+    {
+        auto glb = [](const std::vector<float>& pos, const std::vector<uint32_t>& idx) {
+            std::vector<uint8_t> bin;
+            auto put = [&](uint32_t v) { for (int k = 0; k < 4; ++k) bin.push_back(uint8_t(v >> (8 * k))); };
+            for (float f : pos) { uint32_t u; std::memcpy(&u, &f, 4); put(u); }
+            for (uint32_t i : idx) put(i);
+            char json[1024];
+            std::snprintf(json, sizeof json,
+                          R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"room"}],"meshes":[{"name":"room","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"materials":[{"name":"stone"}],"buffers":[{"byteLength":%zu}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%zu},{"buffer":0,"byteOffset":%zu,"byteLength":%zu}],"accessors":[{"bufferView":0,"componentType":5126,"count":%zu,"type":"VEC3"},{"bufferView":1,"componentType":5125,"count":%zu,"type":"SCALAR"}]})",
+                          bin.size(), pos.size() * 4, pos.size() * 4, idx.size() * 4, pos.size() / 3, idx.size());
+            std::string j = json;
+            while (j.size() % 4) j += ' ';
+            std::vector<uint8_t> b = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+            auto put32 = [&](uint32_t v) { for (int k = 0; k < 4; ++k) b.push_back(uint8_t(v >> (8 * k))); };
+            put32(uint32_t(j.size()));
+            for (char c : std::string("JSON")) b.push_back(uint8_t(c));
+            b.insert(b.end(), j.begin(), j.end());
+            put32(uint32_t(bin.size()));
+            b.insert(b.end(), {'B', 'I', 'N', 0});
+            b.insert(b.end(), bin.begin(), bin.end());
+            const uint32_t total = uint32_t(b.size());
+            for (int k = 0; k < 4; ++k) b[8 + k] = uint8_t(total >> (8 * k));
+            return b;
+        };
+        const char* shaft = R"({"stages": [{
+          "id": "shaft", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 44, "point": 0},
+          "rooms": [
+            {"room": 0, "ground": "assets/shaft.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "cameras": [
+               {"id": "stair", "box": {"min": {"x": -260, "y": -1100, "z": -260}, "max": {"x": 260, "y": 50, "z": 260}}, "style": "look_at_link",
+                "path": [{"at": {"x": 0, "y": 0, "z": 145}, "eye": {"x": -150, "y": 250, "z": 150}},
+                         {"at": {"x": 0, "y": -500, "z": -145}, "eye": {"x": 150, "y": -250, "z": -150}}], "smooth": true, "fov": 70, "stick_follows_camera": true},
+               {"id": "hall", "box": {"min": {"x": -500, "y": -10, "z": 300}, "max": {"x": 500, "y": 10, "z": 900}}, "style": "fixed",
+                "eye": {"x": 0, "y": 300, "z": 900}, "target": {"x": 0, "y": 0, "z": 300}, "blend_frames": 20},
+               {"id": "ring", "box": {"min": {"x": 1000, "y": -10, "z": -10}, "max": {"x": 1500, "y": 10, "z": 10}}, "style": "tower",
+                "axis": {"x": 1200, "y": 0, "z": 0}},
+               {"id": "tight", "box": {"min": {"x": 2000, "y": -10, "z": -10}, "max": {"x": 2500, "y": 10, "z": 10}}, "style": "follow", "variant": "corridor"}]}]}]})";
+        std::vector<Stage> cs;
+        std::string w;
+        if (!parse(parse_json(shaft), cs, w)) fprintf(stderr, "shaft: %s\n", w.c_str());
+        assert(parse(parse_json(shaft), cs, w));
+        const auto& zones = cs[0].rooms[0].cameras;
+        assert(zones.size() == 4 && zones[0].path.size() == 2 && zones[0].smooth && zones[0].fov == 70 && zones[1].blend == 20);
+        assert(zones[2].variant == "inside" && zones[3].variant == "corridor" && camera_shot_count(zones[0]) == 2 && camera_shot_count(zones[1]) == 1);
+        // the camera's entry of the room's list (mRoomMapToolCameraIdx) back to its zone: the path's eyes are entries 0 and 1
+        assert(zones[0].stick_follows_camera && !zones[1].stick_follows_camera);
+        assert(camera_zone_of_entry(zones, 0) == &zones[0] && camera_zone_of_entry(zones, 1) == &zones[0] && camera_zone_of_entry(zones, 2) == &zones[1]);
+        assert(camera_zone_of_entry(zones, 4) == &zones[3] && !camera_zone_of_entry(zones, 5) && !camera_zone_of_entry(zones, -1) && !camera_zone_of_entry(zones, 0xFF));
+        // the fixed shot's arrow angles: 300 up, 600 away towards -z: about 26.6 degrees down, heading 180
+        const auto ang = camera_angles(zones[1].eye, zones[1].target);
+        assert(std::fabs(ang[0] - 26.565) < 0.01 && std::fabs(std::fabs(ang[1]) - 180) < 1e-9);
+        const Value rec = recipe(cs[0], "Zshaft00", {{"shaft", "Zshaft00"}}, [](const std::string& p) { return p; });
+        const auto& rz = rec.get("rooms").array[0].get("cameras").array;
+        assert(rz.size() == 4);
+        const auto& s0 = rz[0].get("shots").array;
+        assert(s0.size() == 2 && s0[0].get("type").string() == "SmoothFixdPosC" && s0[1].get("eye").array[1].number == -250 && s0[1].get("at").array[1].number == -500);
+        assert(s0[0].get("fov").number == 70 && s0[0].get("frames").type == Value::Null);
+        assert(rz[0].get("min").array[1].number == -1100 && rz[0].get("max").array[0].number == 260);
+        const auto& s1 = rz[1].get("shots").array;
+        assert(s1.size() == 1 && s1[0].get("type").string() == "FixdFrm" && s1[0].get("frames").number == 20 && s1[0].get("eye").array[2].number == 900);
+        assert(std::fabs(s1[0].get("angle").array[0].number - 26.565) < 0.01);
+        const auto& s2 = rz[2].get("shots").array;
+        assert(s2[0].get("type").string() == "MajTower" && s2[0].get("eye").array[0].number == 1200);
+        const auto& s3 = rz[3].get("shots").array;
+        assert(s3[0].get("type").string() == "Corridor" && s3[0].get("eye").type == Value::Null);
+        // a room without zones has no "cameras" in its recipe
+        Stage plain = cs[0];
+        plain.rooms[0].cameras.clear();
+        assert(recipe(plain, "Zshaft00", {{"shaft", "Zshaft00"}}, [](const std::string& p) { return p; }).get("rooms").array[0].get("cameras").type == Value::Null);
+        // the manifest's rules
+        auto refused = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string t = shaft;
+            assert(t.find(from) != std::string::npos);
+            t.replace(t.find(from), from.size(), to);
+            std::vector<Stage> o;
+            std::string why;
+            const bool ok = parse(parse_json(t), o, why);
+            if (ok || why.find(part) == std::string::npos) fprintf(stderr, "cameras: expected \"%s\", got %s\n", part.c_str(), ok ? "success" : why.c_str());
+            return !ok && why.find(part) != std::string::npos;
+        };
+        assert(refused(R"("style": "fixed")", R"("style": "orbit")", "fixed, look_at_link, tower or follow"));
+        assert(refused(R"("target": {"x": 0, "y": 0, "z": 300})", R"("target": {"x": 0, "y": 0, "z": 300}, "axis": {"x": 0, "y": 0, "z": 0})", "\"axis\" is not a field of a fixed camera"));
+        assert(refused(R"("eye": {"x": 0, "y": 300, "z": 900}, "target")", R"("target")", "needs \"eye\""));
+        assert(refused(R"("target": {"x": 0, "y": 0, "z": 300})", R"("target": {"x": 0, "y": 0, "z": 900})", "straight up or down"));
+        assert(refused(R"("variant": "corridor")", R"("variant": "tunnel")", "corridor, passage"));
+        assert(refused(R"("axis": {"x": 1200, "y": 0, "z": 0})", R"("axis": {"x": 1200, "y": 0, "z": 0}, "variant": "spiral")", "outside, above, inside"));
+        assert(refused(R"("variant": "corridor")", R"("variant": "corridor", "fov": 60)", "are for fixed and look_at_link"));
+        assert(refused(R"("variant": "corridor")", R"("variant": "corridor", "stick_follows_camera": true)", "are for fixed and look_at_link"));
+        assert(refused(R"("stick_follows_camera": true)", R"("stick_follows_camera": 1)", "true or false"));
+        assert(refused(R"("smooth": true, "fov": 70)", R"("smooth": true, "fov": 170)", "20 to 120"));
+        assert(refused(R"("id": "ring")", R"("id": "hall")", "duplicate camera zone id hall"));
+        assert(refused(R"("min": {"x": 1000, "y": -10, "z": -10}, "max": {"x": 1500)", R"("min": {"x": 1000, "y": -10, "z": -10}, "max": {"x": 900)", "min below max"));
+        assert(refused(R"("style": "look_at_link",)", R"("style": "look_at_link", "eye": {"x": 0, "y": 0, "z": 0},)", "an \"eye\", or a \"path\""));
+        assert(refused(R"("path": [{"at": {"x": 0, "y": 0, "z": 145}, )", R"("path": [{"at": {"x": 0, "y": 0, "z": 145}, "near": 1, )", "each eye of the path"));
+        // Check: a zone whose box holds no floor is an error; overlapping boxes and a path eye outside its box warn
+        std::vector<float> pos = {-2.5f, 0, -2.5f, 2.5f, 0, -2.5f, 2.5f, 0, 2.5f, -2.5f, 0, 2.5f};  // metres: the shaft's floor
+        const auto floor = glb(pos, {0, 2, 1, 0, 3, 2});
+        std::string errors, warnings;
+        for (const auto& pr : check(parse_json(shaft), [&](const std::string&) { return floor; })) {
+            if (pr.field.find("/cameras/") == std::string::npos) continue;
+            (pr.severity == "error" ? errors : warnings) += pr.field + ": " + pr.message + "\n";
+        }
+        // the stair's box holds the floor; the others hold none of it
+        assert(errors.find("rooms/0/cameras/0") == std::string::npos && errors.find("rooms/0/cameras/1/box") != std::string::npos &&
+               errors.find("rooms/0/cameras/3/box") != std::string::npos);
+        assert(warnings.find("path/1/at") == std::string::npos);
+        std::string overlap = shaft;
+        const std::string hall_min = R"("min": {"x": -500, "y": -10, "z": 300})";
+        overlap.replace(overlap.find(hall_min), hall_min.size(), R"("min": {"x": -500, "y": -10, "z": 200})");
+        bool warned = false;
+        for (const auto& pr : check(parse_json(overlap), [&](const std::string&) { return floor; }))
+            warned |= pr.severity == "warning" && pr.field == "rooms/0/cameras/1/box" && pr.message.find("overlaps camera zone stair") != std::string::npos;
+        assert(warned);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

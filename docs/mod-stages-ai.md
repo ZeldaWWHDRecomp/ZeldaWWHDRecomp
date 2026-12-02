@@ -173,6 +173,11 @@ for sharing the mod.
   `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/water", "value": {"switch": "drain", "level": -230,
   "camera": {"position": {…}, "target": {…}}}}}` ([Water that drains and fills](mod-stages.md#water-that-drains-and-fills)).
   `set_stage_switch` turns the switch on and off while you test.
+- A spiral stair or a narrow shaft where the camera pushes into the walls: give the room a camera zone, the game's own
+  camera areas. For a spiral, a `look_at_link` path of eyes behind Link along the stair with `"stick_follows_camera": true`:
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/1/cameras", "value": [{"id": "stair", "box": {…},
+  "style": "look_at_link", "stick_follows_camera": true, "path": [{"at": {…}, "eye": {…}}, …]}]}}`
+  ([Camera zones](mod-stages.md#camera-zones)). Walk it with a steady stick and take screenshots on the way down.
 - Keep a room under 20000 triangles. Blocky shapes with bevelled edges read well with the game's textures.
 - If a rebuild fails, its result says why (a material name, an exit box without floor, a room over budget),
   and the assistant can fix that directly.

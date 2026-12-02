@@ -59,6 +59,15 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: camera zones.** A room's `cameras` gives a box of its floor a camera of its own while Link stands in
+  it, as Nintendo's dungeons handle tight places: a `fixed` shot (an eye and a target), a `look_at_link` eye or a
+  `path` of eyes that follows Link from eye to eye (a spiral stair or a shaft), the game's `tower` camera, or one of its
+  closer `follow` cameras (`corridor`, `small_room`, `down`, ...). It is the game's own camera data (the room's camera
+  list and arrows, and the floor's camera entries), so the game's camera does the rest. Fixed cameras keep Link's
+  heading across a cut while the stick is held, as in the game; `"stick_follows_camera": true` lets the stick follow
+  the camera instead, so a steady stick takes Link round and down a spiral stair. Check reports a zone without floor,
+  overlapping zones and path eyes outside their box; the editor draws the zones and their eyes with move handles.
+  (`docs/mod-stages.md`, "Camera zones".)
 - **Mod stages: push blocks of any size, with pictures of your own.** The crate, the black block, the golden block
   and the new mossy stone block can be sized in a mod stage: `scale` (0.4 to 2), or `width_m` (0.6 to 3) and
   `height_m` (0.35 to 3) apart, so a dungeon can have small studs (1.1 m across, 0.55 m high) that Link takes hold of,
