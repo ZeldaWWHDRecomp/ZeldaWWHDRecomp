@@ -143,6 +143,8 @@ int main() {
     s += 1000;
     r.step(in, s++, v);
     assert(!v[kHearts]);
+    // #797: a new game's three hearts are no low life, one heart is
+    assert(!low_life(12, 12) && !low_life(5, 12) && low_life(4, 12) && low_life(1, 12) && !low_life(12, 40));
     // rupees: on change, in shops
     in.rupees = 120;
     for (uint64_t i = 0; i < kRupeesAfterChange; i++) r.step(in, s++, v), assert(v[kRupees] && !v[kMagic]);

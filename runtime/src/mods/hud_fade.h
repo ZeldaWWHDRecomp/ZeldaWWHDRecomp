@@ -5,7 +5,7 @@
 // aspect.cpp applies the alpha to the panes (L_HeartAll_00, L_Rupy_00, L_MagicBar_00).
 //
 //   Hearts  shown with the sword in hand, while locked on, for 5 s after the life changed (a hit, a
-//           heart picked up) and whenever life is low (a quarter of the hearts or less, at most 3 hearts)
+//           heart picked up) and whenever life is low (a quarter of the hearts or less, or one heart)
 //   Rupees  shown for 4 s after the count changed, and in shops
 //   Magic   shown for 2 s after the magic changed (the Deku Leaf, Fire / Ice / Light Arrows, a refill)
 //   Buttons (#453) the button cluster (A, B, X, Y, R and ZR with their action words) and the d-pad's
@@ -60,7 +60,7 @@ struct In {
 };
 
 inline bool low_life(uint16_t life, uint16_t max_life) {  // life in quarter hearts
-    return life <= 12 || life * 4 <= max_life;
+    return life <= 4 || life * 4 <= max_life;  // (#797: not "3 hearts or less", a new game has only 3)
 }
 
 class Rules {
