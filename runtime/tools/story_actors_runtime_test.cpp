@@ -477,9 +477,9 @@ int main(int argc,char** argv){
         assert(pending.size()==1&&pending[0].rfind("pot:",0)==0);
         story_actors::native_room_loaded(&c,0);assert(created==2&&story_actors::actor_address(&c,"test","box")==kActor);
         std::vector<story_notebook::ManifestActor> crowded{sign,chest};std::vector<std::string> ids;
-        for(unsigned n=0;n<16;++n){auto more=chest;more.id="box"+std::to_string(n);more.flag="opened"+std::to_string(n);crowded.push_back(more);ids.push_back(more.id);}
+        for(unsigned n=0;n<64;++n){auto more=chest;more.id="box"+std::to_string(n);more.flag="opened"+std::to_string(n);crowded.push_back(more);ids.push_back(more.id);}
         const unsigned before=created;
-        assert(!story_actors::editor_update("test",crowded,ids,why)&&why.find("16")!=std::string::npos);
+        assert(!story_actors::editor_update("test",crowded,ids,why)&&why.find("take 65 points of the 64 a room holds (65 chest x 1)")!=std::string::npos);
         story_actors::native_room_loaded(&c,0);assert(created==before);
         assert(story_actors::editor_update("test",{chest},{},why));
         // a running mod scene (native or fallback) keeps its actors until it ends

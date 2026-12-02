@@ -140,10 +140,10 @@ int main() {
     // the per-room count (shared with the other actors)
     {
         std::string list;
-        for (int i = 0; i < 17; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
-        assert(!parses(manifest(list), why) && why.find("16 per room") != std::string::npos);
+        for (int i = 0; i < 65; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
+        assert(!parses(manifest(list), why));  // (over 64 actors per mod too)
         list.clear();
-        for (int i = 0; i < 16; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
+        for (int i = 0; i < 64; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
         assert(parses(manifest(list), why));
     }
     // the room budget: every instance, each archive once (a test catalogue with heavy objects)
@@ -165,10 +165,10 @@ int main() {
     // across enabled packages: the per-room count adds up
     {
         std::string a, b;
-        for (int i = 0; i < 8; i++) a += (i ? "," : "") + palm("a" + std::to_string(i));
-        for (int i = 0; i < 9; i++) b += (i ? "," : "") + palm("b" + std::to_string(i));
+        for (int i = 0; i < 32; i++) a += (i ? "," : "") + palm("a" + std::to_string(i));
+        for (int i = 0; i < 33; i++) b += (i ? "," : "") + palm("b" + std::to_string(i));
         std::vector<std::pair<std::string, Value>> packages = {{"one", manifest(a)}, {"two", manifest(b)}};
-        assert(!world_manifest::validate_world_packages(packages, why) && why.find("16 actors") != std::string::npos);
+        assert(!world_manifest::validate_world_packages(packages, why) && why.find("take 65 points of the 64 a room holds (65 game:palm x 1)") != std::string::npos);
         packages.pop_back();
         assert(world_manifest::validate_world_packages(packages, why));
     }

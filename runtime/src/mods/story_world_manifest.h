@@ -24,6 +24,7 @@
 #include "story_enemies_summons.h"
 #include "story_game_objects_catalogue.h"
 #include "story_game_pieces_catalogue.h"
+#include "room_actor_budget.h"
 #include "demo_scene.h"
 #include "demo_start_gate.h"
 namespace story_notebook {
@@ -167,7 +168,14 @@ inline uint8_t chest_game_item(const std::string& name){
 }
 // actors one declaration places: a rat hole is the hole and its three rats
 inline unsigned placed_actors(const ManifestActor& a){return a.actor=="rat_hole"&&a.kind.empty()?1+story_enemy_variants::kRatsPerHole:a.kind.empty()&&!story_enemy_variants::rider_kind(a.actor,a.variant).empty()?2:1;}
-inline constexpr unsigned kMaxActorsPerRoom=16,kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
+// its points in its room's budget (room_actor_budget.h), with its rats or its rider: a model of the mod's own and an island
+// building are kinds without a measurement (the heaviest points)
+inline void add_to_room(room_budget::Room& room,const ManifestActor& a){
+    room.add(a.kind.empty()?a.actor:"mod");
+    if(a.actor=="rat_hole"&&a.kind.empty()&&a.hole.empty())room.add("rat",story_enemy_variants::kRatsPerHole);
+    if(a.kind.empty())if(const std::string rider=story_enemy_variants::rider_kind(a.actor,a.variant);!rider.empty())room.add(rider);
+}
+inline constexpr unsigned kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
 // rat holes in one room: each places 1 + 3 actors (the hole and its rats)
 inline constexpr unsigned kMaxRatHolesPerRoom=2;
 // a rat's marker and flag: its hole's, with ".rat1".."rat3" added (ids are at most 32 bytes)
@@ -514,20 +522,25 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     if(list.type!=Value::Array||list.array.size()>kMaxActorsPerMod)return why="actors must be a list of up to 64",false;
     unsigned need=0;if(m.get("requires").type==Value::Object&&!story_game_objects::required_version(m,std::max(story_game_objects::catalogue().version,story_game_pieces::catalogue().version),need,why))return false;
     unsigned chart_marker_count=0,calm_water_count=0;
+    // one more actor: an id of its own, and its room's budget
+    const auto admit=[&](ManifestActor& a){
+        room_budget::Room room;add_to_room(room,a);
+        for(const auto& old:out){if(old.id==a.id)return why="duplicate actor id",false;if(old.stage==a.stage&&old.room==a.room)add_to_room(room,old);}
+        if(room.over())return why="the mod's actors in "+a.stage+" room "+std::to_string(a.room)+" take "+room.text(),false;
+        out.push_back(std::move(a));return true;
+    };
     for(const auto& v:list.array){ManifestActor a;
         if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;
-            unsigned count=placed_actors(a);for(const auto& old:out){if(old.id==a.id)return why="duplicate actor id",false;if(old.stage==a.stage&&old.room==a.room)count+=placed_actors(old);}
-            if(count>kMaxActorsPerRoom)return why="actors exceed the 16 per room limit",false;
-            out.push_back(std::move(a));continue;
+            if(!admit(a))return false;
+            continue;
         }
         if(a.game_object()){
             if(!game_object_fields(v,need,a,why))return false;
-            unsigned count=placed_actors(a);for(const auto& old:out){if(old.id==a.id)return why="duplicate actor id",false;if(old.stage==a.stage&&old.room==a.room)count+=placed_actors(old);}
-            if(count>kMaxActorsPerRoom)return why="actors exceed the 16 per room limit",false;
-            out.push_back(std::move(a));continue;
+            if(!admit(a))return false;
+            continue;
         }
         if(v.object.contains("variant"))return why="actor "+a.id+": variant is for game objects (\"actor\": \"game:<id>\")",false;
         if(v.object.contains("kind")) {
@@ -798,9 +811,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                 a.talks.push_back(std::move(talk));
             }
         }
-        unsigned count=placed_actors(a);for(const auto& old:out){if(old.id==a.id)return why="duplicate actor id",false;if(old.stage==a.stage&&old.room==a.room)count+=placed_actors(old);}
-        if(count>kMaxActorsPerRoom)return why="actors exceed the 16 per room limit",false;
-        out.push_back(std::move(a));
+        if(!admit(a))return false;
     }
     for(const auto& a:out)if(!a.defeat_switch.empty()){
         const auto source=std::find_if(out.begin(),out.end(),[&](const ManifestActor& candidate){return candidate.id==a.defeat_switch;});
@@ -972,7 +983,7 @@ inline bool parse_scenes(const mods::json::Value& m,std::vector<ManifestScene>& 
 namespace world_manifest {
 // Validate the selected package graph before any actor or scene registry is mutated.
 inline bool validate_world_packages(const std::vector<std::pair<std::string,mods::json::Value>>& packages,std::string& why) {
-    unsigned total=0,chart_markers=0;std::map<std::pair<std::string,unsigned>,unsigned> rooms;unsigned path_total=0;std::map<std::pair<std::string,unsigned>,unsigned> path_rooms;
+    unsigned total=0,chart_markers=0;std::map<std::pair<std::string,unsigned>,room_budget::Room> rooms;unsigned path_total=0;std::map<std::pair<std::string,unsigned>,unsigned> path_rooms;
     std::map<uint16_t,std::pair<std::string,std::string>> flags;std::vector<ManifestActor> game_objects;
     for(const auto& [mod,manifest]:packages){
         std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
@@ -985,11 +996,12 @@ inline bool validate_world_packages(const std::vector<std::pair<std::string,mods
         for(const auto&actor:actors)if(actor.game_object()||actor.game_piece())game_objects.push_back(actor);
         if(!game_object_budget(game_objects,why)||!game_piece_budget(game_objects,why)){why="enabled packages: "+why;return false;}
         for(const auto&actor:actors)total+=placed_actors(actor)+(story_enemy_variants::summoner(actor.actor,actor.variant)?story_enemies_summons::size(story_enemy_variants::angle_z(actor.actor,actor.variant)):0u);
-        if(total>128)return why="enabled packages exceed 128 actors overall (a Wizzrobe summoner's summons count here, not in a room's 16)",false;
+        if(total>128)return why="enabled packages exceed 128 actors overall (a Wizzrobe summoner's summons count here, not in a room's points)",false;
         for(const auto&actor:actors)if(actor.chart_marker.enabled&&++chart_markers>32)return why="enabled packages exceed 32 island chart markers",false;
         std::vector<std::string> names;
         for(const auto& actor:actors){
-            if((rooms[{actor.stage,actor.room}]+=placed_actors(actor))>kMaxActorsPerRoom)return why="enabled packages exceed 16 actors in "+actor.stage+" room "+std::to_string(actor.room),false;
+            auto& room=rooms[{actor.stage,actor.room}];add_to_room(room,actor);
+            if(room.over())return why="the enabled packages' actors in "+actor.stage+" room "+std::to_string(actor.room)+" take "+room.text(),false;
             if(!actor.flag.empty())names.push_back(actor.flag);
             if(actor.arrival.enabled)names.push_back(actor.arrival.flag);
             if(actor.chart_marker.enabled&&!actor.chart_marker.when_flag.empty())names.push_back(actor.chart_marker.when_flag);

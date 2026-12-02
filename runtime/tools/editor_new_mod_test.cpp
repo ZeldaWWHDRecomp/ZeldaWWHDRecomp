@@ -317,6 +317,11 @@ void stage_commands(const fs::path& root) {
     CHECK(!reach_problem());
     const Value check = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
     CHECK(check.get("errors").number == 0);
+    {  // each room's actor points (room_actor_budget.h): the chest 1 and the Bokoblin 4; the rooms loaded with it
+        const auto& use = check.get("room_actors").array;
+        CHECK(use.size() == 2 && use[0].get("points").number == 5 && use[0].get("points_max").number == 64 && use[0].get("loaded_points").number == 5 &&
+              use[0].get("loaded_points_max").number == 224 && use[0].get("decorations").number == 0);
+    }
     // the game's lava floor at Link's feet, turned his way, with its size (default 10 m square), and the heat haze;
     // its size changes with set_stage_field (the picture's corner handle and the Stages panel use it); one undo step each
     host.where.angle = 0x4000;  // facing +x

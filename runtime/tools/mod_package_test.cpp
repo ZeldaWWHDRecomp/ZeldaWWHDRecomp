@@ -1401,7 +1401,7 @@ int main(int argc, char** argv) {
             std::ofstream(source/"manifest.json")<<mods::json::dump(m);assert(install(source.string(),error));
         };
         world_fixture("graph-a",9);world_fixture("graph-b",8);
-        assert(enable("graph-a",true,error));assert(!enable("graph-b",true,error)&&error.find("16 actors")!=std::string::npos);
+        assert(enable("graph-a",true,error));assert(!enable("graph-b",true,error)&&error.find("take 68 points of the 64 a room holds")!=std::string::npos);
         assert(view("graph-a").enabled&&!view("graph-b").enabled);
         {std::error_code ignored;fs::remove_all(root,ignored);}std::cout<<"Real world-content example starts with notebook dependency; content dependency policy and aggregate actor graph validated\n";return 0;
     }

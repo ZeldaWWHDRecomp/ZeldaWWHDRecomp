@@ -116,7 +116,8 @@ inline const char* decor_needs_template(const std::string& actor, const std::str
     return nullptr;
 }
 
-// The per-room limits: decorations and ambient effects come on top of the 16 gameplay actors; the ambient effects
+// The per-room limits: decorations and ambient effects come on top of the gameplay actors'
+// points (room_actor_budget.h); the ambient effects
 // keep to the port's particle budget (4 a step, guest_actor_services particle_budget), the heat haze counted.
 inline constexpr unsigned kMaxRoomDecorations = 24, kMaxRoomAmbient = 4;
 // A weather tag's cylinder: radius 1 to 120 m, height 2 to 120 m (defaults 10 m and 10 m)
