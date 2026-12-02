@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "story_actors.h"
+#include "mod_actor_clip.h"
 #include "story_scene_needs.h"
 #include "story_world_visuals.h"
 #include "story_world_arrival.h"
@@ -657,7 +658,7 @@ bool register_model(const std::string& mod,const std::string& model,const std::s
     const float lo[]={minimum.x,minimum.y,minimum.z},hi[]={maximum.x,maximum.y,maximum.z};for(unsigned i=0;i<3;++i)if(!std::isfinite(lo[i])||!std::isfinite(hi[i])||lo[i]>hi[i])return why="invalid prepared model bounds",false;
     if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||(!skinned&&!rig.joint_names.empty()))return why="invalid prepared model rig",false;
     for(size_t i=0;i<rig.joint_parents.size();++i)if(rig.joint_parents[i]>=int(i)||(i&&rig.joint_parents[i]<0)||rig.joint_parents[i]<-1)return why="invalid prepared joint hierarchy",false;
-    if(clips.size()>8||(!skinned&&!clips.empty()))return why="invalid prepared animation list",false;
+    if(clips.size()>mod_actor::clip::kMaxClips||(!skinned&&!clips.empty()))return why="invalid prepared animation list",false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return why="invalid prepared animation name",false;
     const auto key=std::make_pair(mod,model);if(g_models.contains(key))return why="duplicate prepared actor model",false;
     for(const auto& entry:g_models)if(entry.second.archive==archive)return why="actor model archive identity collision",false;
@@ -672,7 +673,7 @@ bool editor_register_model(const std::string& mod,const std::string& model,const
     if(!actor_model_cache::bounds_for(archive,minimum,maximum))return why="the prepared model has no bounds",false;
     for(const auto& entry:g_models)if(entry.second.archive==archive)return why="actor model archive identity collision",false;
     auto clips=actor_model_cache::clips_for(archive);auto rig=actor_model_cache::rig_for(archive);
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||clips.size()>8||(!skinned&&(!clips.empty()||!rig.joint_names.empty())))return why="invalid prepared model rig or clips",false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||clips.size()>mod_actor::clip::kMaxClips||(!skinned&&(!clips.empty()||!rig.joint_names.empty())))return why="invalid prepared model rig or clips",false;
     g_models.insert_or_assign(std::make_pair(mod,model),ModelResource{archive,1,minimum,maximum,skinned,std::move(clips),std::move(rig)});
     LOG("[actors] %s:%s model %s for the editor (%s)",mod.c_str(),model.c_str(),replaced?"replaced":"prepared",archive.c_str());
     return true;

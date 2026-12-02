@@ -17,7 +17,7 @@ import actor_model as static  # noqa: E402
 
 require = static.require
 VERSION = 2
-MAX_CLIPS = 8
+MAX_CLIPS = 64  # runtime/src/mods/mod_actor_clip.h kMaxClips
 MAX_FRAMES = 900
 MAX_SAMPLE_BYTES = 2 * 1024 * 1024
 FPS = 30
@@ -96,7 +96,7 @@ def clips(model):
     """Validate and sample original document; output per-bone EulerXYZ/TR curves."""
     doc, binary = model['document'], model['binary']
     animations = doc.get('animations', [])
-    require(isinstance(animations, list) and len(animations) <= MAX_CLIPS, 'animation clip limit')
+    require(isinstance(animations, list) and len(animations) <= MAX_CLIPS, 'the model has more than %d clips' % MAX_CLIPS)
     joint_nodes = doc['skins'][0]['joints']; lookup = {node: index for index, node in enumerate(joint_nodes)}
     result, names, total_bytes = [], set(), 0
     for animation in animations:

@@ -1419,9 +1419,11 @@ For Blender export, apply mesh transforms, keep bone scale at one, select the me
 and armature, export glTF Binary with embedded PNG, normals, UVs, skinning and
 named animation actions. Check the exported bone hierarchy and inverse binds.
 Clips use skeletal translation or rotation channels with `LINEAR` or `STEP`
-interpolation. Scale channels and `CUBICSPLINE` are rejected. Up to eight named
+interpolation. Scale channels and `CUBICSPLINE` are rejected. Up to 64 named
 clips are sampled at 30 Hz, with at most 900 timeline frames per clip and 2 MiB
-of sampled animation data per model. Clip IDs use lowercase letters, digits,
+of sampled animation data per model. A bone that turns costs 12 bytes a frame, one
+that also moves 24: 40 turning bones fill the 2 MiB with about two and a half minutes of
+clips, so leave the translation channels out where a bone only turns. Clip IDs use lowercase letters, digits,
 underscore, dot or hyphen, at most 32 characters. Conventional `idle`, `walk`
 and `talk` clips support actor motion and conversation; extra clips such as
 `wave` are selected by name. Skeleton-only assets are also accepted.
@@ -1502,6 +1504,38 @@ must lie in the owning module's region or its live actor userdata; stack and
 foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
+
+### Clips from code
+
+`wwhd_actor_set_animation` starts a clip with a blend, and the actor's path and conversations do the same. A
+creature that code drives (a boss above all) needs more: to play a clip at another speed or backwards, to start it in the
+middle or over again, and to know its moments. The example is
+[`examples/guest-mods/sdk-v3-rich-creature`](../examples/guest-mods/sdk-v3-rich-creature/).
+
+```c
+u32 wwhd_actor_play(wwhd_actor_handle actor, const char* clip, f32 blend_seconds, f32 speed, f32 start_frame, u32 flags);
+u32 wwhd_actor_play_speed(wwhd_actor_handle actor, f32 speed);
+u32 wwhd_actor_clip_get(wwhd_actor_handle actor, wwhd_actor_clip_v1* state);
+u32 wwhd_actor_clip_passed(wwhd_actor_handle actor, f32 frame);
+```
+
+- Frames count from 0. Speed 1 is 30 frames a second, as the clip was made; the speed may be −8 to 8. 0 holds the pose,
+  a negative speed plays backwards, from the last frame unless `start_frame` is above 0.
+- `blend_seconds` (0 to 2) is the time from the pose shown now to the new clip, per call: 0 to 0.15 s into a hit, 0.3 to
+  0.6 s into a calm state, as the game's bosses do. The blend works on the bones, so an actor that is moved or turned in
+  the same step shows the old pose at its new place.
+- `flags`: `WWHD_PLAY_LOOP` repeats the clip. `WWHD_PLAY_RESTART` starts it again when it plays already; without it the
+  clip goes on where it is, at the new speed.
+- `wwhd_actor_clip_get` fills a `wwhd_actor_clip_v1` (`size` 64, `version` 1) in the mod's own memory: the clip, its frame
+  and last frame, the speed, and the flags `WWHD_CLIP_LOOP`, `WWHD_CLIP_ENDED` (played once and standing at its end) and
+  `WWHD_CLIP_BLENDING`.
+- `wwhd_actor_clip_passed` answers "did the clip reach this frame?" for sounds, hits and effects. It is 1 in exactly one
+  step each time, whatever the speed. The start frame counts in the first step, frames before it don't; the last frame of
+  a looping clip is its frame 0.
+- The clip moves on after `execute`, so both describe the last whole step. Ask once per step, in `execute`.
+- The calls are refused (0) when `wwhd_actor_set_animation` is: during draw, while a scene owns the actor, while it is
+  frozen, carried or in a combat reaction. Full states keep the clip, its frame, speed and blend. After a scene or a
+  freeze with its own clip, the clip that played before goes on at its speed.
 
 ### A boss camera for a big actor
 

@@ -1,6 +1,7 @@
 // Original GLB skin/clip validation. No player template resources are needed here.
 #pragma once
 #include "static_model_validation.h"
+#include "mod_actor_clip.h"
 #include <algorithm>
 #include <set>
 #include <map>
@@ -69,7 +70,7 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
         for(size_t n=0;n<s.weights.count;++n){double sum=0;std::set<unsigned> positive;for(size_t k=0;k<4;++k){const double j=s.indices.data[n*4+k],w=s.weights.data[n*4+k];if(j>=world.size()||w<0)return fail("invalid skin weights or joints");sum+=w;if(w>0&&!positive.insert(unsigned(j)).second)return fail("duplicate positive skin influence");}if(positive.empty()||positive.size()>2||std::fabs(sum-1)>=1e-4)return fail("skin needs one or two normalized influences");}
         skinned.push_back(std::move(s));
     }
-    const auto& animations=doc.get("animations");if((doc.object.contains("animations")&&animations.type!=Value::Array)||animations.array.size()>8)return fail("at most eight clips allowed");std::set<std::string> clips_seen;std::vector<Clip> clips;uint64_t sampled_bytes=0;
+    const auto& animations=doc.get("animations");if((doc.object.contains("animations")&&animations.type!=Value::Array)||animations.array.size()>mod_actor::clip::kMaxClips)return fail("at most 64 clips allowed");std::set<std::string> clips_seen;std::vector<Clip> clips;uint64_t sampled_bytes=0;
     for(const auto&animation:animations.array){const auto name=animation.get("name").string();if(!clip_name(name)||!clips_seen.insert(name).second)return fail("invalid or duplicate clip name");const auto&channels=animation.get("channels");const auto&samplers=animation.get("samplers");if(channels.type!=Value::Array||channels.array.empty()||channels.array.size()>2*world.size()||samplers.type!=Value::Array||samplers.array.empty())return fail("invalid clip channels");std::set<std::pair<size_t,std::string>> targets;double last=0;size_t component_count=0;
         for(const auto&channel:channels.array){if(!integer(channel.get("sampler"),0,samplers.array.size()-1))return fail("invalid animation sampler");const auto&sampler=samplers.array[size_t(channel.get("sampler").number)];const auto interpolation=sampler.get("interpolation").string("LINEAR");if(interpolation!="LINEAR"&&interpolation!="STEP")return fail("animation interpolation unsupported");const auto&target=channel.get("target");const auto path=target.get("path").string();if(!integer(target.get("node"),0,nodes.array.size()-1)||lookup[size_t(target.get("node").number)]<0||(path!="rotation"&&path!="translation")||!targets.insert({size_t(target.get("node").number),path}).second)return fail("invalid or duplicate clip joint target");
             Access times,values;const size_t width=path=="rotation"?4:3;if(!accessor(sampler.get("input"),"SCALAR",1,{5126},times)||!accessor(sampler.get("output"),width==4?"VEC4":"VEC3",width,{5126},values)||times.count!=values.count)return fail("invalid clip keyframes");

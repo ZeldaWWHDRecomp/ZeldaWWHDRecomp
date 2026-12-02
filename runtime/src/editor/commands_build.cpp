@@ -103,7 +103,7 @@ std::string model_message(const std::string& why) {
         {"skin joints", "Bones: a skinned model has 1 to 32 bones."},
         {"bone", "Bones: bone names are letters, digits and _ (up to 31), each once."},
         {"joint", "Bones: the skeleton must be one connected hierarchy with unit-scale joints."},
-        {"clips allowed", "Clips: a model has at most eight animation clips."},
+        {"clips allowed", "Clips: a model has at most 64 animation clips."},
         {"clip", "Clips: clips need distinct lower-case names and at most 900 frames each."},
         {"indices", "Triangles: up to 8192 triangles and 4096 vertices, as plain triangles."},
         {"triangles", "Triangles: plain triangles only (no morph targets or extensions)."},

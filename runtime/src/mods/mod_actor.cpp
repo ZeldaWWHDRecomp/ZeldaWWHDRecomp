@@ -32,6 +32,7 @@
 #include "mod_actor_motion.h"
 #include "mod_actor_look_bounds.h"
 #include "mod_actor_body.h"
+#include "mod_actor_clip.h"
 #include "story_mail.h"
 #include "guest_heap_query.h"
 #include "runtime.h"
@@ -46,6 +47,11 @@
 namespace mod_actor { namespace {
 // The extension is guest memory: model, resource phase and collision survive full states.
 constexpr uint32_t Phase=0x3AC,Model=0x3B4,Stts=0x3B8,Cyl=0x3F4,Name=0x524,Safe=0x564,Matrix=0x56C,Source=0x59C,Talk=0x5E0,TalkStatus=0x5E4,HeapBaseline=0x630,HeapStarted=0x650,Morf=0x654,LookObject=0x658,LookVtable=0x660,LookAngles=0x670,Motion=0x67C,SavedMotion=0x74C,SceneLease=0x81C,SavedClip=0x820,SavedFrame=0x824,SavedLoop=0x828,ClipIndex=0x82C,ClipLoop=0x830,Radius=0x834,Height=0x838,CollisionFlags=0x83C,BehaviorHandle=0x840,Userdata=0x850,HitSequence=0x950,Ground=0x954,GroundReady=0x9A8,BehaviorCreated=0x9AC,HitPacket=0x9B0,PostObject=0x9F0,PostVtable=0x9F8,HeadAnchor=0xA08,UpperAnchor=0xA14,Combat=0xA20,AttackStts=0xA48,AttackCyl=0xA84,AttackSource=0xBB4,Heart=0xBF8,Knockback=0xC18,KnockbackLeft=0xC24,Quarantined=0xC28,CombatIdentity=0xC40,Acch=0xC80,AcchCircles=0xE44,AcchOld=0xF04,AcchSpeed=0xF10,AcchReady=0xF1C,Carry=0xF40,PieceSecond=0xF60,PieceAnimation=0xF64,CarryMotion=0xF70,Size=kInstanceBytes; // PieceSecond: a game piece's second model, PieceAnimation: its texture animation (pieces never carry)
+// The rig block: what code does with a skinned model (the last step of its clip, the speed a scene or a freeze gives back),
+// in the actor's own solid heap, so full states keep it. Its address is in the instance's last words (the body block's
+// address is before them, mod_actor_body.h BlockSlot).
+constexpr uint32_t RigSlot=0x1118,RigMagic=0x52494731,StepFrom=0x08,StepTo=0x0C,StepFlags=0x10,SceneSpeed=0x14,FreezeSpeed=0x18,Speed=0x1C,RigBytes=0x20; // 'RIG1'
+enum:uint32_t {StepFirst=1,StepWrapped=2,StepFinished=4,StepPlayed=8,StepBackwards=16};
 struct Decl {std::string mod,archive;story_notebook::ManifestActor spec;int index;std::function<void()> talked;story_notebook::WorldPoint minimum,maximum;bool skinned=false;std::vector<std::string> clips;ModelRig rig;int head=-1,upper=-1;bool hits=false;CombatRewardSink reward;story_actors::identity::Fingerprint fingerprint{};std::function<bool()> carry_break;TalkProvider talk_provider;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;unsigned visual_role=0;std::vector<story_actors::identity::Fingerprint> visual_fingerprints;story_actors::identity::Fingerprint first_layout_fingerprint{};bool has_first_layout=false;bool removed=false;mod_actor_body::Runtime body;};
 std::recursive_mutex world_mutex;std::string world_game_directory;PlacementProvider placement_provider;
 std::map<std::pair<std::string,int>,story_world_placement::Index> placement_indexes;
@@ -376,15 +382,42 @@ uint32_t create_morf(Cpu* c,uint32_t data,uint32_t animation){
     c->f[1].ps0=1.0;
     return call(c,GC(0x025E4F64),{0,data,0,0,animation,2,0,0xFFFFFFFFu});
 }
-bool animate(Cpu*c,uint32_t a,const std::string&clip,float blend,bool loop){
+uint32_t rig_block(uint32_t a){const uint32_t b=ld32(a+RigSlot);return story_world_collision::proof::address(b,RigBytes)&&ld32(b)==RigMagic&&ld32(b+4)==ld32(a+4)&&ld32(a+RigSlot+4)==RigMagic?b:0;}
+bool rig_create(Cpu*c,uint32_t a){
+    const uint32_t b=call(c,GC(0x0273AD10),{RigBytes});if(!story_world_collision::proof::address(b,RigBytes))return false;
+    std::memset(mem::ptr(b),0,RigBytes);st32(b,RigMagic);st32(b+4,ld32(a+4));number(b+SceneSpeed,1);number(b+FreezeSpeed,1);number(b+Speed,1);st32(a+RigSlot,b);st32(a+RigSlot+4,RigMagic);return true;
+}
+// How a clip plays (mDoExt_McaMorf's frame control: rate +0x98, frame +0x9C, end +0xA2, state +0xA7 with 1 stopped, 2 looped).
+// The game sets the rate to 0 when a clip played once reaches its end, so the speed asked for is kept in the block.
+struct Playback {float speed=1,start=0;bool restart=false;};
+float clip_end(uint32_t morf){return float(int16_t(ld16(morf+0xA2)));}
+float asked_speed(uint32_t a){const uint32_t b=rig_block(a);return b?number(b+Speed):1.f;}
+void set_speed(uint32_t a,uint32_t morf,float speed){number(morf+0x98,speed);if(const uint32_t b=rig_block(a))number(b+Speed,speed);}
+// the clip's next step is its first one (its start frame counts as passed)
+void clip_started(uint32_t a,float frame){if(const uint32_t b=rig_block(a)){number(b+StepFrom,frame);number(b+StepTo,frame);st32(b+StepFlags,StepFirst);}}
+bool animate(Cpu*c,uint32_t a,const std::string&clip,float blend,bool loop,const Playback& how={}){
     KeepCpu keep(c);
     auto*d=declaration(a);const auto it=std::find(d->clips.begin(),d->clips.end(),clip);const uint32_t morf=ld32(a+Morf);
     if(!morf||it==d->clips.end()||!std::isfinite(blend)||blend<0||blend>900)return false;
-    const uint32_t index=uint32_t(it-d->clips.begin());if(ld32(a+ClipIndex)==index&&bool(ld32(a+ClipLoop))==loop)return true;
+    const uint32_t index=uint32_t(it-d->clips.begin());if(!how.restart&&ld32(a+ClipIndex)==index&&bool(ld32(a+ClipLoop))==loop)return true;
     const uint32_t animation=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1+index});if(!animation)return false;
-    PoseScope scope(morf);c->f[1].ps0=blend;c->f[2].ps0=1;c->f[3].ps0=0;c->f[4].ps0=-1;
-    call(c,GC(0x025E4A98),{morf,animation,loop?2u:0u,0});st32(a+ClipIndex,index);st32(a+ClipLoop,loop);return true;
+    PoseScope scope(morf);c->f[1].ps0=blend;c->f[2].ps0=how.speed;c->f[3].ps0=0;c->f[4].ps0=-1;
+    call(c,GC(0x025E4A98),{morf,animation,loop?2u:0u,0});st32(a+ClipIndex,index);st32(a+ClipLoop,loop);
+    // setAnm starts a clip played backwards at its end; the frames a loop covers are always the whole clip
+    set_speed(a,morf,how.speed);if(how.start>0)number(morf+0x9C,std::min(how.start,clip_end(morf)));
+    clip_started(a,number(morf+0x9C));return true;
 }
+// the clip's frame moves on, and the step is kept for clip_passed
+void clip_step(Cpu*c,uint32_t a,uint32_t morf){
+    const uint32_t b=rig_block(a);const float from=number(morf+0x9C);const bool stopped=ld8(morf+0xA7)&1,backwards=number(morf+0x98)<0;
+    call(c,GC(0x025E535C),{morf,a+0x314,0,0});
+    if(!b)return;const uint32_t state=ld8(morf+0xA7);
+    const bool first=(ld32(b+StepFlags)&(StepFirst|StepPlayed))==StepFirst;
+    number(b+StepFrom,from);number(b+StepTo,number(morf+0x9C));
+    st32(b+StepFlags,StepPlayed|(first?StepFirst:0u)|((state&2)?StepWrapped:0u)|((state&1)&&!stopped?StepFinished:0u)|(backwards?StepBackwards:0u));
+}
+// a step without the clip moving on (a frozen actor)
+void clip_held(uint32_t a,uint32_t morf){if(const uint32_t b=rig_block(a);b&&ld32(b+StepFlags)&StepPlayed){number(b+StepFrom,number(morf+0x9C));number(b+StepTo,number(morf+0x9C));st32(b+StepFlags,StepPlayed);}}
 constexpr uint32_t WorldMotion=0x10C0,WorldMotionMagic=0x574D5431;
 using WaterState=story_world_motion::State;
 float water_radius(const Decl&d){float radius=0;for(const auto&p:d.collision->vertices)radius=std::max(radius,std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z));return radius;}
@@ -451,7 +484,7 @@ if(data&&d->skinned){
     const uint32_t animation=d->clips.empty()?0:call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1+uint32_t(clip)});
     const uint32_t morf=(animation||d->clips.empty())?create_morf(c,data,animation):0;st32(a+Morf,morf);st32(a+ClipIndex,d->clips.empty()?0xFFFFFFFFu:uint32_t(clip));st32(a+ClipLoop,1);if(morf&&d->head>=0){st32(morf+0xC0,a+LookObject);st32(morf+0xC4,a+PostObject);}
     if(morf&&ld32(morf+0xA8)&&ld32(morf+0xAC)&&!ld32(morf+0xBC))model=ld32(morf+0x90);
-}else if(data)model=call(c,GC(0x025E38E0),{data,0x80000});if(model)if(const auto*piece=piece_draw(*d)){uint32_t second=0;if(piece->second_index>0){second=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(piece->second_index)});const uint32_t m2=second?call(c,GC(0x025E38E0),{second,0x80000}):0;if(!m2){result(c,0);return;}st32(a+PieceSecond,m2);}if(piece->animation>0&&!piece_animation_create(c,a,piece->animated==0?data:second,uint32_t(piece->animation))){result(c,0);return;}}uint32_t after=heap_free(c,current);LOG("[mod_actor] %s:%s model heap=%08X free_before=%u free_after=%u model_bytes=%u",d->mod.c_str(),d->spec.model.c_str(),current,before,after,before>=after?before-after:0);st32(a+Model,model);st32(a+0x368,model);st32(a+0x348,model?model+0xC8:0);if(d->visual_role==2&&model){const uint32_t animation=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1});const uint32_t btk=animation?call(c,GC(0x025E7C6C),{0}):0;st32(a+0x854,btk);c->f[1].ps0=1;if(!btk||!call(c,GC(0x025E7CE0),{btk,data,animation,1,2,0,0xFFFFFFFFu,0})){result(c,0);return;}const uint32_t play=call(c,GC(0x025200D4),{});number(btk+4,play?float(ld16(play+GI(0x5D00))%100):0.f);}if(d->spec.water_object()&&!water_step(c,a,*d,true)){result(c,0);return;}transform(a);const auto proof_kind=story_world_collision::proof::selected(d->mod,d->spec);const bool proof_ok=model&&story_world_collision::proof::heap_create(c,a,proof_kind,call)&&(!d->spec.world_object()||(d->collision&&story_world_collision::native::heap_create(c,a,*d->collision,d->fingerprint,call)))&&mod_actor_body::heap_create(c,body_context(a,*d));result(c,proof_ok);}
+}else if(data)model=call(c,GC(0x025E38E0),{data,0x80000});if(model)if(const auto*piece=piece_draw(*d)){uint32_t second=0;if(piece->second_index>0){second=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(piece->second_index)});const uint32_t m2=second?call(c,GC(0x025E38E0),{second,0x80000}):0;if(!m2){result(c,0);return;}st32(a+PieceSecond,m2);}if(piece->animation>0&&!piece_animation_create(c,a,piece->animated==0?data:second,uint32_t(piece->animation))){result(c,0);return;}}uint32_t after=heap_free(c,current);LOG("[mod_actor] %s:%s model heap=%08X free_before=%u free_after=%u model_bytes=%u",d->mod.c_str(),d->spec.model.c_str(),current,before,after,before>=after?before-after:0);st32(a+Model,model);st32(a+0x368,model);st32(a+0x348,model?model+0xC8:0);if(d->visual_role==2&&model){const uint32_t animation=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1});const uint32_t btk=animation?call(c,GC(0x025E7C6C),{0}):0;st32(a+0x854,btk);c->f[1].ps0=1;if(!btk||!call(c,GC(0x025E7CE0),{btk,data,animation,1,2,0,0xFFFFFFFFu,0})){result(c,0);return;}const uint32_t play=call(c,GC(0x025200D4),{});number(btk+4,play?float(ld16(play+GI(0x5D00))%100):0.f);}if(d->spec.water_object()&&!water_step(c,a,*d,true)){result(c,0);return;}transform(a);const auto proof_kind=story_world_collision::proof::selected(d->mod,d->spec);const bool proof_ok=model&&story_world_collision::proof::heap_create(c,a,proof_kind,call)&&(!d->spec.world_object()||(d->collision&&story_world_collision::native::heap_create(c,a,*d->collision,d->fingerprint,call)))&&mod_actor_body::heap_create(c,body_context(a,*d))&&(!ld32(a+Morf)||rig_create(c,a));result(c,proof_ok);}
 void create(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,5);return;}if(!ld8(a+0x3AA)){call(c,GC(0x025D4ED0),{a});std::memset(mem::ptr(a+Phase),0,Size-Phase);if(d->spec.combat_enabled){combat::State state;if(!combat::initialize(state,combat_config(*d))){result(c,5);return;}write_combat(a,state);const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());}if(d->spec.carry_enabled){carry::State state;state.pid=ld32(a+4);write_carry(a,state);const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());}if(d->visual_role){const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());const float scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};for(unsigned i=0;i<3;++i)number(a+0x330+i*4,scale[i]);if(d->visual_role==1)number(a+0x364,kDistantCullFar);}if(!d->visual_role&&d->spec.background_drawn())number(a+0x364,kGroundCullFar);
 number(a+Radius,d->spec.collision_radius);number(a+Height,d->spec.collision_height);st32(a+CollisionFlags,d->visual_role?0:1|(d->spec.pushable?2:0));st32(a+LookObject,a+LookVtable);st32(a+LookObject+4,a);st32(a+LookVtable+0xC,look_callback);st32(a+PostObject,a+PostVtable);st32(a+PostObject+4,a);st32(a+PostVtable+0xC,post_callback);MotionState motion_;motion_.count=unsigned(d->spec.path.points.size());motion_.speed=d->spec.path.speed;motion_.loop=d->spec.path.loop;motion_.bounce=d->spec.path.back_and_forth;motion_.pauses=d->spec.path.pauses;motion_.enabled=motion_.count>=2;for(unsigned i=0;i<motion_.count;++i)motion_.points[i]=d->spec.path.points[i];write_motion(a+Motion,motion_);std::memcpy(mem::ptr(a+Name),d->archive.c_str(),d->archive.size()+1);call(c,GC(0x0200BD2C),{a+Stts});call(c,GC(0x02515DA0),{a+Stts+0x1C});st32(a+Stts+0x18,GD(0x1004AE88));st32(a+Stts+0x1C,GD(0x1004AEC0));call(c,GC(0x02515FB8),{a+Cyl});st32(a+Cyl+0x114,GD(0x100015A8));st32(a+Cyl+0x110,GD(0x1001251C));call(c,GC(0x02018590),{a+Cyl+0x118});st32(a+Cyl+0x3C,GD(0x1004B108));st32(a+Cyl+0x114,GD(0x1004B160));st32(a+Cyl+0x12C,GD(0x1004B150));}
 if(heap_trace()&&!ld32(a+HeapStarted)){const auto before=heaps(c);for(unsigned i=0;i<4;++i){st32(a+HeapBaseline+i*8,before[i].first);st32(a+HeapBaseline+i*8+4,before[i].second);}st32(a+HeapStarted,1);}
@@ -463,7 +496,7 @@ uint32_t phase=call(c,GC(0x02520460),{a+Phase,a+Name});if(phase!=4){if(phase>=5)
     // name was taken at the start) and the declaration now names the new one. The editor makes it again from the new
     // spec right away; not said as a failure (it was "its model could not be made in the game heap", issue #281).
     if(std::strncmp(reinterpret_cast<const char*>(mem::ptr(a+Name)),d->archive.c_str(),64)!=0){LOG("[mod_actor] %s:%s model changed while it was made (%.64s, now %s): made again",d->mod.c_str(),d->spec.id.c_str(),reinterpret_cast<const char*>(mem::ptr(a+Name)),d->archive.c_str());fail_create(a);result(c,5);return;}
-    if(!call(c,GC(0x025D63E8),{a,heap_callback,uint32_t(0x40000+mod_actor_body::heap_bytes(d->body)+(d->collision?story_world_collision::mesh::allocation_bytes(*d->collision):0))})){create_failed(a,"its model could not be made in the game heap");result(c,5);return;}
+    if(!call(c,GC(0x025D63E8),{a,heap_callback,uint32_t(0x40000+RigBytes+64+mod_actor_body::heap_bytes(d->body)+(d->collision?story_world_collision::mesh::allocation_bytes(*d->collision):0))})){create_failed(a,"its model could not be made in the game heap");result(c,5);return;}
     if(heap_trace())report_heaps(a,"model_create",before,heaps(c));
 }
 const uint32_t token=ld32(a+0xB0),account=record(token-1),solid=ld32(a+0xF4),parent=solid?ld32(solid+0x24):0;
@@ -566,7 +599,7 @@ ZoneSink zone_sink;
 // the freeze ran out or was lifted: the clip it replaced plays again
 void thaw(Cpu*c,uint32_t a){
     const auto*d=declaration(a);const uint32_t b=mod_actor_body::block(a);if(!d||!b)return;const uint32_t saved=ld32(b+mod_actor_body::SavedClip);st32(b+mod_actor_body::SavedClip,0xFFFFFFFFu);
-    if(!d->spec.body.freeze.clip.empty()&&saved<d->clips.size())animate(c,a,d->clips[saved],6,ld32(b+mod_actor_body::SavedLoop)!=0);
+    if(!d->spec.body.freeze.clip.empty()&&saved<d->clips.size())animate(c,a,d->clips[saved],6,ld32(b+mod_actor_body::SavedLoop)!=0,{rig_block(a)?number(rig_block(a)+FreezeSpeed):1.f});
     LOG("[mod_actor_body] %s:%s thawed",d->mod.c_str(),d->spec.id.c_str());
 }
 bool freeze_actor(Cpu*c,uint32_t a,float seconds){
@@ -574,7 +607,7 @@ bool freeze_actor(Cpu*c,uint32_t a,float seconds){
     uint32_t frames=0;if(seconds>0&&!(frames=mod_actor_body::freeze_frames(seconds,d->spec.body.freeze.max_frames)))return false;
     const bool was=mod_actor_body::frozen(a);const auto body=body_context(a,*d);const uint32_t b=mod_actor_body::block(a);
     if(!b||!mod_actor_body::set_frozen(c,body,frames))return false;
-    if(frames&&!was){if(!d->spec.body.freeze.clip.empty()){st32(b+mod_actor_body::SavedClip,ld32(a+ClipIndex));st32(b+mod_actor_body::SavedLoop,ld32(a+ClipLoop));animate(c,a,d->spec.body.freeze.clip,0,true);}
+    if(frames&&!was){if(!d->spec.body.freeze.clip.empty()){st32(b+mod_actor_body::SavedClip,ld32(a+ClipIndex));st32(b+mod_actor_body::SavedLoop,ld32(a+ClipLoop));if(rig_block(a))number(rig_block(a)+FreezeSpeed,asked_speed(a));animate(c,a,d->spec.body.freeze.clip,0,true);}
         LOG("[mod_actor_body] %s:%s frozen for %u frames",d->mod.c_str(),d->spec.id.c_str(),frames);}
     if(!frames&&was)thaw(c,a);
     return true;
@@ -643,7 +676,7 @@ void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);
     for(unsigned i=0;i<3;++i){const float p=number(a+0x314+i*4);unchanged&=std::isfinite(p)&&std::fabs(p-position[i])<=.01f;unchanged&=std::isfinite(angles[i])&&std::fabs(angles[i])<=360.f&&ld16(a+0x328+i*2)==uint16_t(int32_t(angles[i]*32768.f/180.f));unchanged&=number(a+0x330+i*4)==scale[i];}
     unchanged&=!read_motion(a+Motion).enabled&&ld32(a+CollisionFlags)==0;
     if(!unchanged){retire_world(c,a);fail_create(a);result(c,1);return;}
-}if(d->spec.world_object()&&!story_world_collision::native::stored(a,world_identity(a,*d))){retire_world(c,a);fail_create(a);result(c,1);return;}if(piece_draw(*d)&&ld32(a+PieceAnimation))call(c,GC(0x025E742C),{ld32(a+PieceAnimation)});HeadingExecuteScope heading_scope(a);uint32_t play=call(c,GC(0x025200D4),{});if(!play||!ld32(play+GI(0x5B34))){result(c,1);return;}const uint32_t player=ld32(play+GI(0x5B34));if(restored.erase({a,ld32(a+4)})){call(c,GC(0x0251621C),{a+Cyl});if(d->body.active)mod_actor_body::clear_hits(c,body_context(a,*d));if(!emit(c,a,BehaviorEvent::CreateRestored)){result(c,1);return;}}if(d->body.active&&mod_actor_body::tick(c,body_context(a,*d)))thaw(c,a);if(!combat_step(c,a)||!emit(c,a,BehaviorEvent::Execute)||!consume_hit(c,a,player)||!consume_zones(c,a)){result(c,1);return;}const bool body_frozen=d->body.active&&mod_actor_body::frozen(a);const bool carry_motion=carry_step(c,a,play,player);knockback_movement(c,a,play,player);if(!carry_motion&&!body_frozen&&(!d->spec.combat_enabled||read_combat(a).phase==uint32_t(combat::Phase::Alive)))movement(c,a,play,player);if(!body_frozen)look(c,a,player);if(const uint32_t morf=ld32(a+Morf);morf&&(!body_frozen||!d->spec.body.freeze.clip.empty()))call(c,GC(0x025E535C),{morf,a+0x314,0,0});if(ld32(a+CollisionFlags)&2)for(unsigned i=0;i<3;++i)st32(a+0x314+i*4,f32_as_u32(u32_as_f32(ld32(a+0x314+i*4))+u32_as_f32(ld32(a+Stts+i*4))));call(c,GC(0x02515E50),{a+Stts+0x1C});for(unsigned i=0;i<3;++i){float v=u32_as_f32(ld32(a+0x314+i*4))+(i==1?(d->spec.carry_enabled?30.f:number(a+Height)*0.7f):0);st32(a+0x37C+i*4,f32_as_u32(v));st32(a+0x390+i*4,f32_as_u32(v));}
+}if(d->spec.world_object()&&!story_world_collision::native::stored(a,world_identity(a,*d))){retire_world(c,a);fail_create(a);result(c,1);return;}if(piece_draw(*d)&&ld32(a+PieceAnimation))call(c,GC(0x025E742C),{ld32(a+PieceAnimation)});HeadingExecuteScope heading_scope(a);uint32_t play=call(c,GC(0x025200D4),{});if(!play||!ld32(play+GI(0x5B34))){result(c,1);return;}const uint32_t player=ld32(play+GI(0x5B34));if(restored.erase({a,ld32(a+4)})){call(c,GC(0x0251621C),{a+Cyl});if(d->body.active)mod_actor_body::clear_hits(c,body_context(a,*d));if(!emit(c,a,BehaviorEvent::CreateRestored)){result(c,1);return;}}if(d->body.active&&mod_actor_body::tick(c,body_context(a,*d)))thaw(c,a);if(!combat_step(c,a)||!emit(c,a,BehaviorEvent::Execute)||!consume_hit(c,a,player)||!consume_zones(c,a)){result(c,1);return;}const bool body_frozen=d->body.active&&mod_actor_body::frozen(a);const bool carry_motion=carry_step(c,a,play,player);knockback_movement(c,a,play,player);if(!carry_motion&&!body_frozen&&(!d->spec.combat_enabled||read_combat(a).phase==uint32_t(combat::Phase::Alive)))movement(c,a,play,player);if(!body_frozen)look(c,a,player);if(const uint32_t morf=ld32(a+Morf)){if(!body_frozen||!d->spec.body.freeze.clip.empty())clip_step(c,a,morf);else clip_held(a,morf);}if(ld32(a+CollisionFlags)&2)for(unsigned i=0;i<3;++i)st32(a+0x314+i*4,f32_as_u32(u32_as_f32(ld32(a+0x314+i*4))+u32_as_f32(ld32(a+Stts+i*4))));call(c,GC(0x02515E50),{a+Stts+0x1C});for(unsigned i=0;i<3;++i){float v=u32_as_f32(ld32(a+0x314+i*4))+(i==1?(d->spec.carry_enabled?30.f:number(a+Height)*0.7f):0);st32(a+0x37C+i*4,f32_as_u32(v));st32(a+0x390+i*4,f32_as_u32(v));}
     switch(camera::step(camera_frame_state,a,ld32(a+4))){case camera::Step::Apply:camera_apply(play,a,camera_frame_state.local);break;case camera::Step::Release:camera_release(play,ld32(a+4));break;default:break;}
     call(c,GC(0x020182E0),{a+Cyl+0x118,a+0x314});c->f[1].ps0=number(a+Radius);call(c,GC(0x020184DC),{a+Cyl+0x118});c->f[1].ps0=number(a+Height);call(c,GC(0x02018428),{a+Cyl+0x118});st32(a+Cyl+0x18,d->hits?target_sprm(d):0);st32(a+Cyl+0x28,d->spec.combat_enabled?0xFFFFFFFFu:d->hits?2u:0u);st32(a+Cyl+0x94,d->hits?6:0);if(!carry_busy(a)&&(ld32(a+CollisionFlags)&1)&&(!d->spec.combat_enabled||combat::alive(read_combat(a))))call(c,GC(0x0200E240),{play+0x26A4,a+Cyl});attack_collision(c,a,play);
 if(ld16(a+0xF8)==1){
@@ -830,7 +863,7 @@ namespace {
 bool checked(const story_notebook::ManifestActor&spec,const std::string&archive,int index,story_notebook::WorldPoint minimum,story_notebook::WorldPoint maximum,bool skinned,const std::vector<std::string>&clips,const ModelRig&rig,int&head,int&upper){
     if(!spec.world_object()&&!spec.grapple_points.empty())return false;
     if(spec.world_object()&&((spec.behaviour!="static"&&!spec.water_object())||skinned||spec.carry_enabled||spec.combat_enabled||spec.pushable||spec.look_at.enabled||!spec.path.points.empty()||!spec.animation.empty()))return false;
-    if(clips.size()>8||(!skinned&&!clips.empty())||(!spec.animation.empty()&&std::find(clips.begin(),clips.end(),spec.animation)==clips.end()))return false;
+    if(clips.size()>clip::kMaxClips||(!skinned&&!clips.empty())||(!spec.animation.empty()&&std::find(clips.begin(),clips.end(),spec.animation)==clips.end()))return false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return false;
     if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32)return false;
     head=-1;upper=-1;
@@ -1094,7 +1127,27 @@ bool camera_frame(Cpu*c,const Identity&id,const std::string& type_name,story_not
 bool set_rotation(Cpu*c,const Identity&id,story_notebook::WorldPoint r){const uint32_t a=resolve(c,id);return a&&!declaration(a)->spec.world_object()&&!carry_busy(a)&&!ld32(a+SceneLease)&&rotation_impl(a,r);}
 bool set_collision(Cpu*c,const Identity&id,float radius,float height,bool enabled,bool pushable){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||carry_busy(a)||ld32(a+SceneLease)||!std::isfinite(radius)||radius<=0||radius>1000||!std::isfinite(height)||height<=0||height>2000)return false;if(declaration(a)->spec.carry_enabled&&(pushable||!enabled||radius>100||height>200))return false;if(declaration(a)->spec.combat_enabled||declaration(a)->spec.carry_enabled){if(pushable||radius>200||height>400)return false;if(ld32(a+AcchReady)&&!mod_actor_knockback::update_dimensions(knockback_context(a),radius,height))return false;}number(a+Radius,radius);number(a+Height,height);st32(a+CollisionFlags,(enabled?1:0)|(pushable?2:0));st8(a+Stts+0x14,pushable?100:255);return true;}
 bool has_animation(Cpu*c,const Identity&id,const std::string&clip){const uint32_t a=resolve(c,id);if(!a)return false;const auto*d=declaration(a);return std::find(d->clips.begin(),d->clips.end(),clip)!=d->clips.end();}
-bool set_animation(Cpu*c,const Identity&id,const std::string&clip,float blend,bool loop){const uint32_t a=resolve(c,id);return a&&!mod_actor_body::frozen(a)&&!carry_busy(a)&&!ld32(a+SceneLease)&&(!declaration(a)->spec.combat_enabled||(read_combat(a).phase==uint32_t(combat::Phase::Alive)&&!ld32(a+Quarantined)))&&animate(c,a,clip,blend,loop);}
+// may code choose the clip now? Not while frozen, carried, in a scene or in a combat reaction (the runtime plays those)
+bool clip_free(uint32_t a){return a&&!mod_actor_body::frozen(a)&&!carry_busy(a)&&!ld32(a+SceneLease)&&(!declaration(a)->spec.combat_enabled||(read_combat(a).phase==uint32_t(combat::Phase::Alive)&&!ld32(a+Quarantined)));}
+bool set_animation(Cpu*c,const Identity&id,const std::string&clip,float blend,bool loop){const uint32_t a=resolve(c,id);return clip_free(a)&&animate(c,a,clip,blend,loop);}
+bool play_clip(Cpu*c,const Identity&id,const std::string&clip,const ClipPlay&p){
+    const uint32_t a=resolve(c,id);if(!clip_free(a)||!clip::valid_speed(p.speed)||!std::isfinite(p.start)||p.start<0)return false;
+    const uint32_t morf=ld32(a+Morf);if(!morf)return false;
+    const bool same=ld32(a+ClipIndex)<declaration(a)->clips.size()&&declaration(a)->clips[ld32(a+ClipIndex)]==clip&&bool(ld32(a+ClipLoop))==p.loop&&!p.restart;
+    if(!animate(c,a,clip,p.blend_frames,p.loop,{p.speed,p.start,p.restart}))return false;
+    if(same)set_speed(a,morf,p.speed);  // it goes on where it is, at the new speed
+    return true;
+}
+bool clip_speed(Cpu*c,const Identity&id,float speed){const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0;if(!morf||!clip_free(a)||!clip::valid_speed(speed)||ld32(a+ClipIndex)>=declaration(a)->clips.size())return false;set_speed(a,morf,speed);return true;}
+bool clip_state(Cpu*c,const Identity&id,ClipState&out){
+    const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0;if(!morf||ld32(a+ClipIndex)>=declaration(a)->clips.size())return false;
+    out={declaration(a)->clips[ld32(a+ClipIndex)],number(morf+0x9C),clip_end(morf),asked_speed(a),ld32(a+ClipLoop)!=0,(ld8(morf+0xA7)&1)!=0,number(morf+0xB0)<1};return true;
+}
+bool clip_passed(Cpu*c,const Identity&id,float frame){
+    const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0,b=a?rig_block(a):0;if(!morf||!b)return false;
+    const uint32_t flags=ld32(b+StepFlags);if(!(flags&StepPlayed))return false;  // it started in this step and hasn't moved yet
+    return clip::passed({number(b+StepFrom),number(b+StepTo),clip_end(morf),(flags&StepFirst)!=0,(flags&StepWrapped)!=0,(flags&StepFinished)!=0,ld32(a+ClipLoop)!=0,(flags&StepBackwards)!=0},frame);
+}
 uint32_t userdata_address(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?a+Userdata:0;}
 uint32_t hit_event_address(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?a+HitPacket:0;}
 uint32_t behavior_handle(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?ld32(a+BehaviorHandle):0;}
@@ -1120,8 +1173,8 @@ bool reload_path(uint32_t a,uint32_t token){
     write_motion(a+Motion,m);return true;
 }
 bool stop_path(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);if(!a||carry_busy(a)||ld32(a+SceneLease))return false;auto state=read_motion(a+Motion);state.enabled=false;write_motion(a+Motion,state);if(!declaration(a)->spec.combat_enabled||read_combat(a).phase==uint32_t(combat::Phase::Alive))animate(c,a,"idle",6,true);return true;}
-bool begin_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||!lease||carry_busy(a)||ld32(a+SceneLease))return false;write_motion(a+SavedMotion,read_motion(a+Motion));st32(a+SavedClip,ld32(a+ClipIndex));st32(a+SavedLoop,ld32(a+ClipLoop));number(a+SavedFrame,ld32(a+Morf)?number(ld32(a+Morf)+0x9C):0);st32(a+SceneLease,lease);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);combat::cancel_attack(state);write_combat(a,state);st32(a+0x39C,0);}auto stopped=read_motion(a+Motion);stopped.enabled=false;write_motion(a+Motion,stopped);return true;}
-bool end_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||!lease||carry_busy(a)||ld32(a+SceneLease)!=lease)return false;write_motion(a+Motion,read_motion(a+SavedMotion));const auto*d=declaration(a);const uint32_t clip=ld32(a+SavedClip);if(clip<d->clips.size()){const float frame=number(a+SavedFrame);if(!std::isfinite(frame)||frame<0||frame>900)return false;st32(a+ClipIndex,0xFFFFFFFFu);if(!animate(c,a,d->clips[clip],0,ld32(a+SavedLoop)!=0))return false;if(ld32(a+Morf))number(ld32(a+Morf)+0x9C,frame);}st32(a+SceneLease,0);return true;}
+bool begin_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||!lease||carry_busy(a)||ld32(a+SceneLease))return false;write_motion(a+SavedMotion,read_motion(a+Motion));st32(a+SavedClip,ld32(a+ClipIndex));st32(a+SavedLoop,ld32(a+ClipLoop));number(a+SavedFrame,ld32(a+Morf)?number(ld32(a+Morf)+0x9C):0);if(rig_block(a))number(rig_block(a)+SceneSpeed,asked_speed(a));st32(a+SceneLease,lease);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);combat::cancel_attack(state);write_combat(a,state);st32(a+0x39C,0);}auto stopped=read_motion(a+Motion);stopped.enabled=false;write_motion(a+Motion,stopped);return true;}
+bool end_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||!lease||carry_busy(a)||ld32(a+SceneLease)!=lease)return false;write_motion(a+Motion,read_motion(a+SavedMotion));const auto*d=declaration(a);const uint32_t clip=ld32(a+SavedClip);if(clip<d->clips.size()){const float frame=number(a+SavedFrame);if(!std::isfinite(frame)||frame<0||frame>900)return false;st32(a+ClipIndex,0xFFFFFFFFu);if(!animate(c,a,d->clips[clip],0,ld32(a+SavedLoop)!=0,{rig_block(a)?number(rig_block(a)+SceneSpeed):1.f}))return false;if(ld32(a+Morf)){number(ld32(a+Morf)+0x9C,frame);clip_started(a,frame);}}st32(a+SceneLease,0);return true;}
 bool scene_path(Cpu*c,const Identity&id,uint32_t lease,const std::vector<story_notebook::WorldPoint>&points,float speed){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&path_impl(a,points,speed,false);}
 bool scene_rotation(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&rotation_impl(a,degrees);}
 bool scene_pose(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);if(!a||!lease||ld32(a+SceneLease)!=lease||!motion::valid(motion_point(position)))return false;point(a+0x314,position);point(a+0x300,position);return rotation_impl(a,degrees);}

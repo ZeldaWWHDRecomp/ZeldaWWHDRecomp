@@ -104,6 +104,18 @@ class AnimationTests(unittest.TestCase):
             q=from_euler((.7,pitch,.4));e=animation._euler(q,(.7,pitch,.4))
             self.assertAlmostEqual(abs(sum(a*b for a,b in zip(q,from_euler(e)))),1.,places=6)
 
+    def test_clip_limit(self):
+        model = fixture(); clip = model['document']['animations'][0]
+        def named(count):
+            model['document']['animations'] = [dict(clip, name='clip%d' % i) for i in range(count)]
+            return model
+        self.assertEqual(animation.MAX_CLIPS, 64)
+        self.assertEqual(len(animation.inspect_clips(named(64))), 64)
+        out = animation.append_clips(fake_bfres()[0], named(64))
+        self.assertEqual(struct.unpack_from('>H', out, 0x54)[0], 64)
+        with self.assertRaisesRegex(actor_model.BuildError, 'more than 64 clips'):
+            animation.clips(named(65))
+
     def test_empty_clips_clears_template(self):
         data, _ = fake_bfres(); model = fixture(); model['document']['animations'] = []
         out = animation.append_clips(data, model)

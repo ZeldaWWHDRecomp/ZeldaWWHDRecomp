@@ -124,6 +124,20 @@ void svc_actor_set_animation(Cpu* c){
     auto& mod=owner(c);const auto id=actor_mutable(c);std::string clip;const float blend=float(c->f[1].ps0);const uint32_t loop=c->r[5];
     c->r[3]=id&&loop<=1&&std::isfinite(blend)&&blend>=0&&blend<=2&&mod_string(mod,c->r[4],32,clip)&&story_mail::valid_id(clip)&&mod_actor::set_animation(c,*id,clip,blend*30,loop);
 }
+void svc_actor_play(Cpu* c){
+    auto& mod=owner(c);const auto id=actor_mutable(c);std::string clip;const uint32_t name=c->r[4],flags=c->r[5];
+    const float blend=float(c->f[1].ps0),speed=float(c->f[2].ps0),start=float(c->f[3].ps0);
+    c->r[3]=id&&!(flags&~3u)&&std::isfinite(blend)&&blend>=0&&blend<=2&&mod_string(mod,name,32,clip)&&story_mail::valid_id(clip)&&
+        mod_actor::play_clip(c,*id,clip,{blend*30,speed,start,(flags&1)!=0,(flags&2)!=0});
+}
+void svc_actor_play_speed(Cpu* c){const float speed=float(c->f[1].ps0);const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::clip_speed(c,*id,speed);}
+void svc_actor_clip_get(Cpu* c){
+    auto& mod=owner(c);const uint32_t handle=c->r[3],out=c->r[4];c->r[3]=0;mod_actor::ClipState state;
+    if(!actor_binding(c,handle,mod.id)||!actor_buffer(c,mod,out,64)||ld32(out)!=64||ld32(out+4)!=1||!mod_actor::clip_state(c,g_actor_identities.at(handle),state))return;
+    stf32(out+8,state.frame);stf32(out+12,state.end);stf32(out+16,state.speed);st32(out+20,(state.loop?1u:0u)|(state.ended?2u:0u)|(state.blending?4u:0u));
+    std::memset(mem::ptr(out+24),0,40);std::memcpy(mem::ptr(out+24),state.clip.data(),std::min(size_t(32),state.clip.size()));c->r[3]=1;
+}
+void svc_actor_clip_passed(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];const float frame=float(c->f[1].ps0);c->r[3]=actor_binding(c,handle,mod.id)&&mod_actor::clip_passed(c,g_actor_identities.at(handle),frame);}
 void svc_actor_walk(Cpu* c){
     auto& mod=owner(c);const auto id=actor_mutable(c);const uint32_t points=c->r[4],count=c->r[5],loop=c->r[6];const float speed=float(c->f[1].ps0);c->r[3]=0;
     if(!id||count<2||count>16||loop>1||!actor_buffer(c,mod,points,count*12))return;

@@ -78,6 +78,14 @@ bool set_rotation(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_collision(Cpu*,const Identity&,float radius,float height,bool enabled,bool pushable);
 bool has_animation(Cpu*,const Identity&,const std::string& clip);
 bool set_animation(Cpu*,const Identity&,const std::string& clip,float blend_frames=6,bool loop=true);
+// Clips from code (mod_actor_clip.h): blend, speed (frames a logic step, negative plays backwards), start frame; the same
+// clip again only with `restart`. Refused as set_animation. clip_passed: did the last logic step reach or pass `frame`?
+struct ClipPlay {float blend_frames=6,speed=1,start=0;bool loop=true,restart=false;};
+struct ClipState {std::string clip;float frame=0,end=0,speed=1;bool loop=false,ended=false,blending=false;};
+bool play_clip(Cpu*,const Identity&,const std::string& clip,const ClipPlay&);
+bool clip_speed(Cpu*,const Identity&,float speed);
+bool clip_state(Cpu*,const Identity&,ClipState&);
+bool clip_passed(Cpu*,const Identity&,float frame);
 // The boss camera (mod_actor_camera.h): this step the camera takes the game's camera type `type` ("" keeps the
 // room's) with the actor as its target, and/or the forced lock-on (lock), looking at `local` (a point in the actor's
 // space); asked again every step, or it ends. No type and no lock ends it now. False: unknown type, bad point.

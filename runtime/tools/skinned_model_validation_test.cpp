@@ -63,6 +63,7 @@ int main(){skinned_models::ModelInfo info;std::string why;Fixture f;auto valid=[
     for(unsigned n=1;n<=32;++n)for(unsigned k=0;k<2;++k){Value channel;channel["sampler"]=int(k);channel["target"]["node"]=int(n);channel["target"]["path"]=k?"rotation":"translation";clip["channels"].array.push_back(channel);}large.doc["animations"].type=Value::Array;for(unsigned n=0;n<2;++n){clip["name"]="clip"+std::to_string(n);large.doc["animations"].array.push_back(clip);}assert(valid(large)&&info.clips.size()==2);clip["name"]="third";large.doc["animations"].array.push_back(clip);assert(valid(large));clip["name"]="fourth";large.doc["animations"].array.push_back(clip);bad(large); // native three-component rotation curves, 2 MiB combined sampled payload
     x=f;x.doc["nodes"].array[0]["matrix"]=mods::json::parse("[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]");assert(valid(x));x.doc["nodes"].array[0]["translation"]=mods::json::parse("[0,0,0]");bad(x);
     x=f;x.doc["animations"]=Value{};bad(x);
+    x=f;for(unsigned n=0;n<64;++n)x.clip(("clip"+std::to_string(n)).c_str());assert(valid(x)&&info.clips.size()==64&&info.clips[63].name=="clip63");x.clip("one-more");bad(x);assert(why=="at most 64 clips allowed");
     x=f;x.doc["nodes"].array[2]["children"]=Value{};bad(x);x=f;x.doc["buffers"].array[0]["uri"]=Value{};bad(x);x=f;x.doc["images"].array[0]["uri"]=Value{};bad(x);
     std::cout<<"skinned model validation tests passed\n";
 }
