@@ -6,6 +6,9 @@
 //  - The game as it is has no Remove..., the game being played has it disabled.
 //  - Removing the game the next start plays chooses the game as it is again, and the page says so.
 //  - Remove all whose files are missing.
+// Built with WWHD_TEST_PHONE_GAMES it is the phone's list: its sizes, and its own records (a stand-in for
+// AndroidGame.java) for the chosen game: choosing the game as it is and the game before, removing the chosen one, a refusal
+// of the phone's setup, the question closed by Back.
 // Optional argument: a folder for BMP pictures of the page.
 #include "overlay/randomizer_tab.h"
 
@@ -15,6 +18,7 @@
 #include "overlay/extensions.h"
 #include "overlay/gamepad_nav.h"
 #include "overlay/hostui.h"
+#include "overlay/mobile_ui.h"
 #include "overlay/popup.h"
 #include "randomizer_identity.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
@@ -30,8 +34,12 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <mutex>
 #include <string>
 #include <thread>
+#ifdef WWHD_TEST_PHONE_GAMES
+#include "platform/android_code_mods.h"
+#endif
 
 namespace fs = std::filesystem;
 
@@ -103,6 +111,15 @@ bool listed(const std::string& id) {
 }
 std::string chosen() { return mods::code::poll_build_json(g_install / "code-mods-active.json")->get("fingerprint").string(); }
 
+#ifdef WWHD_TEST_PHONE_GAMES
+// the phone's records (active.json, previous.json, normal.json), as RandomizedGames.java changes them
+struct Phone {
+    std::mutex mutex;
+    std::string active = kBuilt, previous = kPlayed, refusal;
+    int released = 0;
+} g_phone;
+#endif
+
 using Values = std::array<float, input_map::kPadCount>;
 struct Ui {
     SDL_Surface* surface;
@@ -112,18 +129,22 @@ struct Ui {
     bool mouse = true, back = false, b_used = false;
     std::function<void()> page;
 
-    Ui(int w, int h) {
-        surface = SDL_CreateSurface(w * 2, h * 2, SDL_PIXELFORMAT_RGBA32);
+    // dpi: a phone's screen of w x h pixels (Android's sizes); 0: a window at 2x
+    Ui(int w, int h, float dpi = 0) {
+        mobile_ui::Layout layout;
+        if (dpi > 0) layout = mobile_ui::layout(dpi, dpi / 160, mobile_ui::kAutomatic, float(w), float(h));
+        const float scale = dpi > 0 ? layout.scale : 2;
+        surface = dpi > 0 ? SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32) : SDL_CreateSurface(w * 2, h * 2, SDL_PIXELFORMAT_RGBA32);
         renderer = SDL_CreateSoftwareRenderer(surface);
         assert(surface && renderer);
-        SDL_SetRenderScale(renderer, 2, 2);
+        SDL_SetRenderScale(renderer, scale, scale);
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
         io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-        io.DisplaySize = ImVec2(float(w), float(h));
-        io.DisplayFramebufferScale = ImVec2(2, 2);
+        io.DisplaySize = dpi > 0 ? ImVec2(w / scale, h / scale) : ImVec2(float(w), float(h));
+        io.DisplayFramebufferScale = ImVec2(scale, scale);
         io.DeltaTime = 1.f / 60;
         // the overlay's style (overlay.cpp setup_style)
         ImGui::StyleColorsDark();
@@ -131,6 +152,7 @@ struct Ui {
         s.WindowRounding = 10; s.ChildRounding = 6; s.FrameRounding = 5; s.PopupRounding = 6; s.GrabRounding = 5;
         s.WindowPadding = ImVec2(16, 14); s.FramePadding = ImVec2(9, 5); s.ItemSpacing = ImVec2(10, 7);
         s.WindowBorderSize = 1; s.FrameBorderSize = 1; s.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+        if (dpi > 0) mobile_ui::apply_touch_style(s, layout);
         s.Colors[ImGuiCol_WindowBg] = ImVec4(0.03f, 0.07f, 0.12f, 1.0f);
         s.Colors[ImGuiCol_PopupBg] = ImVec4(0.05f, 0.11f, 0.18f, 0.98f);
         s.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.06f, 0.27f, 0.38f, 1.0f);
@@ -194,7 +216,7 @@ struct Ui {
         ImGuiIO& io = ImGui::GetIO();
         mouse = true;
         for (float y = 4; y < io.DisplaySize.y; y += 9)
-            for (float x = 40; x < io.DisplaySize.x; x += 45) {
+            for (float x = 40; x < io.DisplaySize.x - 8; x += 45) {
                 io.AddMousePosEvent(x, y);
                 frame();
                 if (ImGui::GetCurrentContext()->HoveredId == id && !ImGui::GetCurrentContext()->HoveredIdIsDisabled) return at = ImVec2(x, y), true;
@@ -255,6 +277,124 @@ struct Ui {
 };
 }  // namespace
 
+#ifdef WWHD_TEST_PHONE_GAMES
+namespace host::android {
+std::string randomizer_games() {
+    std::lock_guard lock(g_phone.mutex);
+    mods::json::Value v;
+    v["storage"] = g_install.string();
+    v["next"] = g_phone.active;
+    v["playable"].type = mods::json::Value::Array;
+    v["playable"].array.emplace_back("vanilla");
+    if (!g_phone.previous.empty()) v["playable"].array.emplace_back(g_phone.previous);
+    return mods::json::dump(v);
+}
+std::string randomizer_play(const std::string& which) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));  // (the build's checksum)
+    std::lock_guard lock(g_phone.mutex);
+    if (which != "vanilla" && which != g_phone.previous) return "That game has no build on the phone any more.";
+    g_phone.previous = g_phone.active, g_phone.active = which;
+    return {};
+}
+bool randomizer_release(const std::string& id, bool& normal_next, std::string& why) {
+    std::lock_guard lock(g_phone.mutex);
+    if (!g_phone.refusal.empty()) return why = g_phone.refusal, false;
+    g_phone.released++;
+    if (g_phone.active == id) g_phone.active = "vanilla", normal_next = true;
+    if (g_phone.previous == id) g_phone.previous.clear();
+    return true;
+}
+}  // namespace host::android
+
+int main(int argc, char** argv) {
+    const char* dir = argc > 1 ? argv[1] : nullptr;
+    make_install();
+    env("WWHD_INSTALL_DIR", "/system");  // as on a phone: above the app process's executable
+    fs::remove(g_install / "code-mods-active.json");
+    randomizer_tab::register_tab();
+    auto active = [] { std::lock_guard lock(g_phone.mutex); return g_phone.active; };
+    for (const bool upright : {false, true}) {
+        Ui ui(upright ? 1080 : 2400, upright ? 2400 : 1080, 420);
+        ui.frames(4);
+        auto top = [&] { ImGui::SetScrollY(ui.page_window(), 0); ui.frames(3); };
+        // a row of the list at a time fits beside the form: the page scrolled to the button
+        auto scroll_to = [&](ImGuiID id) {
+            ImVec2 at;
+            for (top();; ImGui::SetScrollY(ui.page_window(), ui.page_window()->Scroll.y + 200), ui.frames(3)) {
+                if (ui.find(id, at)) return true;
+                if (ui.page_window()->Scroll.y >= ui.page_window()->ScrollMax.y) return false;
+            }
+        };
+        auto settle = [&] { for (int i = 0; i < 60; i++) { ui.frame(); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } };
+        auto hit = [&](ImGuiID id) { const bool there = scroll_to(id); assert(there); ui.click(id); };
+        if (upright) {  // (what the first pass left)
+            ui.scroll_down();
+            ui.save(dir, "phone-5-upright");
+            hit(ui.remove_button(kUnbuilt));
+            ui.save(dir, "phone-6-upright-question");
+            const ImRect box = ui.dialog()->Rect();
+            assert(box.Min.x >= 0 && box.Max.x <= ImGui::GetIO().DisplaySize.x + 0.5f);
+            ui.click(ui.dialog_button("Cancel##remove"));
+            break;
+        }
+        ui.save(dir, "phone-1-page");
+        ui.scroll_down();
+        ui.save(dir, "phone-2-list-end");
+        assert(ImGui::GetStyle().FramePadding.y >= mobile_ui::kPhonePad);  // the rows' buttons: 48 dp
+        assert(!scroll_to(ui.remove_button(kPlayed)));  // the game being played
+        assert(!scroll_to(ui.row_button(kBuilt, "Play from the next start")));  // it is the next start's already
+
+        // the game played now again from the next start, then the game as it is
+        assert(active() == kBuilt);
+        hit(ui.row_button(kPlayed, "Play from the next start"));
+        settle();
+        assert(active() == kPlayed);
+        hit(ui.row_button(kBuilt, "Play from the next start"));
+        settle();
+        assert(active() == kBuilt);
+        hit(ui.row_button("vanilla", "Play from the next start"));
+        settle();
+        assert(active() == "vanilla");
+        hit(ui.row_button(kBuilt, "Play from the next start"));
+        settle();
+        assert(active() == kBuilt);
+
+        // a game without a build: its permalink, to make it again
+        hit(ui.row_button(kUnbuilt, "Copy its permalink"));
+        assert(g_clipboard == "LINK-3333");
+
+        // Remove...: Back (the overlay sends it as Esc) closes only the question
+        hit(ui.remove_button(kBuilt));
+        assert(ui.dialog());
+        ui.save(dir, "phone-3-question");
+        ui.key(ImGuiKey_Escape);
+        assert(!ui.dialog() && listed(kBuilt) && active() == kBuilt);
+        // the phone's setup says no: nothing is deleted
+        { std::lock_guard lock(g_phone.mutex); g_phone.refusal = "Setup is running: wait for it, or pause it in the setup screen."; }
+        hit(ui.remove_button(kBuilt));
+        ui.click(ui.dialog_button("Remove##confirm"));
+        settle();
+        assert(listed(kBuilt) && active() == kBuilt && fs::exists(g_install / "randomizer" / "seeds" / kBuilt / "out" / "code" / "cking.rpx"));
+        { std::lock_guard lock(g_phone.mutex); g_phone.refusal.clear(); }
+        // the game the next start plays: the game as it is is chosen again
+        hit(ui.remove_button(kBuilt));
+        ui.click(ui.dialog_button("Remove##confirm"));
+        ui.finish_removal(kBuilt);
+        assert(active() == "vanilla" && g_phone.released == 1);
+        ui.scroll_down();
+        ui.save(dir, "phone-4-after");
+        assert(fs::is_regular_file(g_install / ("save-randomizer-" + std::string(64, '2')) / "slot"));
+        // the ones whose files are missing
+        hit(ImHashStr("###missing", 0, ui.page_window()->ID));
+        ui.click(ui.dialog_button("Remove##confirm"));
+        for (const auto& id : {kMissing, kMissing2, kMissing3}) ui.finish_removal(id);
+        assert(g_phone.released == 4 && listed(kPlayed) && listed(kUnbuilt));
+    }
+    fs::remove_all(g_install);
+    std::puts("randomizer tab (phone): ok");
+    return 0;
+}
+#else
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : nullptr;
     make_install();
@@ -340,3 +480,4 @@ int main(int argc, char** argv) {
     std::puts("randomizer tab: ok");
     return 0;
 }
+#endif

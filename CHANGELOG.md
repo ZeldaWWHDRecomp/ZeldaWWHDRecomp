@@ -311,11 +311,15 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
-- **Remove randomized games in the game: Settings › Randomizer** (computers; requested on Discord). Every randomized
+- **Remove randomized games in the game: Settings › Randomizer** (requested on Discord). Every randomized
   game in the list now has **Remove...**, also one whose files are missing or that was never built, so the list can be
   cleaned up without the setup window; **Remove all ... whose files are missing...** does several at once. It asks
   first: the game's files and its spoiler log are deleted, its saves and save states stay. The game being played can't be
   removed, and removing the one chosen for the next start goes back to the game as it is.
+- **Android: the list of randomized games in Settings › Randomizer**, as on a computer: each game with its name, what
+  the next start plays, **Remove...** with the same question, and **Play from the next start** for the game as it
+  is and the randomized game before the current one (the phone keeps only those builds). The page also shows the current
+  randomized game's name, permalink and spoiler log on the phone now.
 - **Performance report: what the decomp version's render time is spent on** (#178, thanks @krittinen). The detailed
   part (Settings › Graphics › "Detailed performance profiling") no longer puts the decomp version's described J3D
   draws (the models) into "other": they count as draws now, and new lines split the draws by kind (translated draws,

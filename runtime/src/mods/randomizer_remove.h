@@ -8,6 +8,9 @@
 //     a link inside the folder is deleted itself, never what it points to;
 //   - out/code/cking.rpx goes first: a removal that stops halfway (a file another program has open, a crash) leaves a
 //     game that is listed as missing its files, which can be removed again; the entry goes last.
+// On Android the phone's setup keeps the same folder and list in its storage, but its own records of the chosen game and
+// its builds: the Release a caller gives changes those first (AndroidGame.releaseRandomized), in place of
+// code-mods-active.json.
 // Setup's own files are used instead of its Python tool, so it also works where setup's release folder is gone.
 #pragma once
 #include "code_mods_io.h"
@@ -217,10 +220,13 @@ struct Result {
     std::string error;         // why it is still listed
 };
 
+// what has to let go of the game before its files are deleted; false and why: nothing is deleted
+using Release = std::function<bool(const std::string& id, bool& normal_next, std::string& why)>;
+
 // Removes one randomized game. playing: the id of the game that runs now ("" the game as it is). only_missing: not when
 // its files are there (after all: Remove all whose files are missing).
 inline Result remove(const fs::path& install, const std::string& id, const std::string& playing, bool only_missing = false,
-                     const std::function<void()>& deleted = {}) {
+                     const std::function<void()>& deleted = {}, const Release& release = {}) {
     Result r;
     auto refuse = [&](std::string why) { return r.error = std::move(why), r; };
     if (!randomizer_fallback::seed_id(id)) return refuse("That is not a randomized game's id.");
@@ -246,7 +252,9 @@ inline Result remove(const fs::path& install, const std::string& id, const std::
     // the next start's choice first: whatever happens after this, the next start plays a game that is there
     std::string why;
     bool hooks = false;
-    if (selected(*registry, install, id, &hooks)) {
+    if (release) {
+        if (!release(id, r.normal_next, why)) return refuse(why);
+    } else if (selected(*registry, install, id, &hooks)) {
         if (!randomizer_fallback::switch_to_normal(install, randomizer_fallback::normal_build(*registry, install, hooks), why))
             return refuse("The game as it is could not be chosen for the next start, so nothing was deleted: " + why);
         r.normal_next = true;
@@ -302,13 +310,14 @@ struct Status {
 class Worker {
 public:
     ~Worker() { if (thread_.joinable()) thread_.join(); }  // (a removal that began is finished)
-    bool start(const fs::path& install, std::vector<Game> games, const std::string& playing, bool only_missing = false) {
+    bool start(const fs::path& install, std::vector<Game> games, const std::string& playing, bool only_missing = false,
+               Release release = {}) {
         std::lock_guard guard(mutex_);
         if (state_.running || games.empty()) return false;
         if (thread_.joinable()) thread_.join();  // (it has ended: not running)
         state_ = Status{};
         state_.running = true, state_.name = games.front().name;
-        thread_ = std::thread([this, install, games = std::move(games), playing, only_missing] {
+        thread_ = std::thread([this, install, games = std::move(games), playing, only_missing, release = std::move(release)] {
             for (const Game& g : games) {
                 {
                     std::lock_guard lock(mutex_);
@@ -316,7 +325,7 @@ public:
                 }
                 Result r;
                 try {
-                    r = remove(install, g.id, playing, only_missing, [this] { std::lock_guard lock(mutex_); state_.files++; });
+                    r = remove(install, g.id, playing, only_missing, [this] { std::lock_guard lock(mutex_); state_.files++; }, release);
                 } catch (const std::exception& e) {
                     r.error = e.what();
                 }

@@ -48,7 +48,7 @@ The same page shows:
   mixed") and the other settings that differ from that preset. Setup reads them from the seed's own
   settings when it makes it (for a game made with an earlier release: when it makes the next one or
   its Randomized games page opens; until then the page says they are the permalink's);
-- every randomized game (on a computer): the ones already built can be played from the next start, as can the
+- every randomized game: the ones already built can be played from the next start, as can the
   game as it is, and **Remove...** deletes one you don't want any more, also one whose files are missing or that was never
   built (**Remove all ... whose files are missing...** when there are several). It asks first and says what goes: the
   game's files and its spoiler log. Its saves and save states stay; to play them again, the same game has to be
@@ -85,6 +85,13 @@ The game's **Settings > Randomizer** works the same on a game set up on the phon
 setup makes and builds the randomized game in the background while you play (its notification
 shows the progress and can pause it, for example when the phone gets hot). The first randomized
 game takes about as long as the first setup. When it is ready, close the app and open it again.
+
+The page has the same list of games, with **Remove...** and its question (Android's Back closes only the question). The
+phone keeps fewer builds than a computer: the game the next start plays, the one before it and the game as it is.
+Those have **Play from the next start**; for an older game the row says that its build is gone, and
+**Copy its permalink** there helps to make it again (an imported seed is imported again). While the phone's setup is
+working, nothing can be removed. When the game setup made last is removed, setup's next update builds the game as it is
+instead of making that game again.
 
 The setup screen has **Randomized game...** too, once the game is set up:
 - choose a preset and a seed name, or paste a permalink;

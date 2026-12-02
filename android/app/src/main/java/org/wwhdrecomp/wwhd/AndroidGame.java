@@ -500,6 +500,87 @@ public final class AndroidGame {
         }
     }
 
+    private static String seedOf(JSONObject record) {
+        return record == null || !record.has("randomizer_files") ? null : RandomizedGames.seedOf(record.optString("randomizer_files"));
+    }
+
+    private static JSONObject recordOrNull(Context context, String name) throws Exception {
+        try { return read(record(context, name)); } catch (java.io.FileNotFoundException none) { return null; }
+    }
+
+    /** The randomized game the job made (its ready.json), or null. */
+    private static String jobSeed(File job) {
+        if (job == null) return null;
+        try {
+            JSONObject made = SetupStore.read(new File(job, "ready.json")).optJSONObject("randomizer");
+            return made == null ? null : made.optString("seed", null);
+        } catch (Exception unfinished) { return null; }
+    }
+
+    /** For the game's list (Settings > Randomizer; the render thread): the storage, the game the next start plays and the
+     *  ones that can be chosen for it without a build. Only reads the records (no lock, no checksums: the choice itself
+     *  checks). */
+    public static JSONObject randomizedGames(Context context) throws Exception {
+        File root = storage(context);
+        JSONObject out = new JSONObject().put("storage", root.getAbsolutePath()).put("next", "");
+        org.json.JSONArray playable = new org.json.JSONArray();
+        boolean seeds = GameVersion.randomizerRefusal(chosenVersion(context)) == null;
+        for (String name : new String[] {"active", "previous", "normal"}) {
+            JSONObject value;
+            try { value = SetupStore.read(new File(root, name + ".json")); }
+            catch (Exception none) { continue; }
+            String seed = seedOf(value);
+            if (name.equals("active")) out.put("next", seed == null ? RandomizedGames.NORMAL : seed);
+            boolean usable = name.equals("previous") ? seed != null && seeds : name.equals("normal") && seed == null;
+            if (usable && new File(root, value.optString("library")).isFile())
+                playable.put(seed == null ? RandomizedGames.NORMAL : seed);
+        }
+        return out.put("playable", playable);
+    }
+
+    /** A randomized game from the next start, when its build is still there (the one played before: previous.json). */
+    public static synchronized boolean playRandomized(Context context, String id) throws Exception {
+        checkRandomizerVersion(context);
+        try (SelectionLock ignored = new SelectionLock(context)) {
+            JSONObject previous = recordOrNull(context, "previous"), active = recordOrNull(context, "active");
+            if (!RandomizedGames.id(id) || !id.equals(seedOf(previous))) return false;
+            library(context, previous, false);  // only a runtime compatible with the Java host, and its files
+            write(record(context, "active"), previous);
+            if (active != null) write(record(context, "previous"), active);
+            return true;
+        }
+    }
+
+    /** Before a randomized game's files are deleted (randomizer_remove.h): no record names it any more. The next start
+     *  plays the game as it is when it was the chosen one (true), and setup's next update no longer makes it again.
+     *  Throws with the message for the player when it has to stay. */
+    public static synchronized boolean releaseRandomized(Context context, String id) throws Exception {
+        synchronized (SetupJobCleanup.CREATION) {
+            File job = SetupStore.current(context);
+            RandomizedGames.Records now = new RandomizedGames.Records();
+            now.setupBusy = !AndroidRandomizer.replaceable(job);
+            now.jobSeed = jobSeed(job);
+            String normalJob = normalJob(context);
+            if (normalJob != null && SetupStore.job(context, normalJob).isDirectory() &&
+                    !id.equals(jobSeed(SetupStore.job(context, normalJob)))) now.normalJob = normalJob;
+            try (SelectionLock ignored = new SelectionLock(context)) {
+                JSONObject normal = recordOrNull(context, "normal");
+                now.active = seedOf(recordOrNull(context, "active"));
+                now.previous = seedOf(recordOrNull(context, "previous"));
+                if (id.equals(now.active) && normal != null && !normal.has("randomizer_files")) {
+                    try { library(context, normal, false); now.normalReady = true; }
+                    catch (Exception unusable) { Log.w("wwhd-game", "The game as it is cannot start: " + unusable.getMessage()); }
+                }
+                RandomizedGames.Plan plan = RandomizedGames.remove(id, now);
+                if (plan.refusal != null) throw new IOException(plan.refusal);
+                if (plan.selectNormalJob) SetupStore.select(context, now.normalJob);
+                if (plan.playNormal) write(record(context, "active"), normal);
+                if (plan.forgetPrevious) record(context, "previous").delete();
+                return plan.playNormal;
+            }
+        }
+    }
+
     public static synchronized boolean rollback(Context context) throws Exception {
         try (SelectionLock ignored = new SelectionLock(context)) {
             JSONObject previous = read(record(context, "previous"));
