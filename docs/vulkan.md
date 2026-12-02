@@ -1119,6 +1119,13 @@ contains:
 - ms per frame per op and, sampled on one draw in 64, per draw phase (shader lookup, index
   conversion, targets, pipeline, uniforms, textures, descriptors, pass, recording, vertex
   snapshots, draw/submit);
+- the `other` op bucket per command (`other ops`), and the draws by kind (`draws by kind`: translated
+  draws, the decomp build's native packet instances with and without a draw, and its described J3D
+  draws, each with the part of its time the phase marks cover: only translated draws mark phases, so
+  the others are the draw phases' `untracked`), and the packet instances by draw site (`packet
+  instances by site`: grass, flower, layout, ...). A packet instance is one call of the site (one grass
+  tuft); most are drawn in shader-rewrite or multi-draw batches, so their count is not the GPU's draw
+  count, and the normal build's draw runs count a whole run as one draw;
 - the uniforms phase in parts (stage setup, packing the support uniforms, guest uniform blocks,
   the support-uniform upload), timed on another one draw in 64 so that the phase totals do not
   carry these timers; one timer call's cost is taken off each part;

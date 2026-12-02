@@ -46,7 +46,7 @@ static const char* const kSiteNames[kSites] = {"", "grass", "tree", "wood", "flo
                                                "star", "housi", "wave", "moya", "vrkumo", "rain", "sea", "line", "jpa",
                                                "layout", "text", "post", "shadow", "aglquad", "aglpair", "sun"};
 static bool master_on() {
-    static const bool on = packets_requested();
+    static const bool on = (rprof::set_draw_site_names(kSiteNames, kSites), packets_requested());  // (the profiler's site names)
     return on;
 }
 // WWHD_NATIVE_DRAW (default 1) and WWHD_NATIVE_DRAW_<SITE> (default 1)

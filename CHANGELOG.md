@@ -311,6 +311,16 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Performance report: what the decomp version's render time is spent on** (#178, thanks @krittinen). The detailed
+  part (Settings › Graphics › "Detailed performance profiling") no longer puts the decomp version's described J3D
+  draws (the models) into "other": they count as draws now, and new lines split the draws by kind (translated draws,
+  native draw packets, described J3D draws) and the packet draws by where they come from (grass, flowers, HUD
+  layouts, ...), so "untracked" draw time has a name. A packet draw is one grass tuft or flower: the decomp version
+  hands the renderer each of them and draws them in a few batches, which is why it shows two to four times the draws
+  of the recompiled version, whose draw runs count a whole row of grass as one draw. "Game CPU" also shows the passes
+  that run a game step and the frames in between on their own (with 60 fps interpolation its average mixes the two,
+  and its current value is whichever ran last).
+
 - **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
   until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
   stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
