@@ -42,6 +42,25 @@ def private_input(root, name):
     return path
 
 
+def made_game(record, ready, randomize):
+    """(its changed files, its entry) of the randomized game a job made before: its own record, else what its last build
+    was (ready.json "randomizer"); (None, None) when it made none yet"""
+    seed = None
+    if record.is_file():
+        seed = json.loads(record.read_text())
+    elif ready.is_file():
+        built = json.loads(ready.read_text()).get("randomizer") or {}
+        if built.get("seed"):
+            seed = {"id": built["seed"], "hash": built.get("hash", ""), "permalink": built.get("permalink", "")}
+    if seed is None:
+        return None, None
+    import randomizer_seeds
+    overlay = randomizer_seeds.seed_dir(Path(randomize["storage"]).resolve(), seed["id"]) / "out"
+    if not (overlay / "code" / "cking.rpx").is_file():
+        raise ValueError("The randomized game's files are missing: make it again")
+    return overlay, seed
+
+
 def process_resources():
     """Kernel high-water marks for this worker and its reaped native children.
 
@@ -202,7 +221,13 @@ def run(configuration, package=None, native_run=None, adapter_factory=Adapter, k
                 if native_run is None:
                     import wwhd_native
                     native_run = wwhd_native.run
-                overlay, seed = adapter.randomize(game, job["randomize"], native_run)
+                # the game this job made stays its game: a rebuild (an update, the code-mod switch) builds the same files
+                # again. The randomizer's settings are the next game's by then (ready.json: a job of an earlier app)
+                randomized = root / "randomized.json"
+                overlay, seed = made_game(randomized, root / "ready.json", job["randomize"])
+                if overlay is None:
+                    overlay, seed = adapter.randomize(game, job["randomize"], native_run)
+                    atomic_json(randomized, seed)
             compiler = job["compiler"]
             toolchain = SimpleNamespace(cc=compiler["cc"], cxx=compiler["cxx"], ar=compiler["ar"],
                                         env=compiler.get("env"), rsp=compiler.get("rsp", True))

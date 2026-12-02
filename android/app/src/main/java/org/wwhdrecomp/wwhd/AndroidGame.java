@@ -86,15 +86,6 @@ public final class AndroidGame {
         if (refusal != null) throw new IOException(refusal);
     }
 
-    /** The setup job the game as it is was built in (normal.json's library, jobs/<id>/...), or null. */
-    public static synchronized String normalJob(Context context) {
-        try (SelectionLock ignored = new SelectionLock(context)) {
-            java.util.regex.Matcher id = java.util.regex.Pattern.compile("^jobs/([0-9a-f]{32})/")
-                .matcher(read(record(context, "normal")).getString("library"));
-            return id.find() ? id.group(1) : null;
-        } catch (Exception none) { return null; }
-    }
-
     private static String builtVersion(JSONObject record) {
         return GameVersion.built(record.has("game_version") ? record.optString("game_version") : null,
                                  record.has("decomp_library"), record.has("decomp_error"));
@@ -485,8 +476,67 @@ public final class AndroidGame {
         }
     }
 
+    /** The setup job that made the record's build, when it can run again; null: none. */
+    private static String recordJob(Context context, JSONObject record) throws Exception {
+        String id = record == null ? null : RandomizedGames.jobOf(record.optString("library"));
+        if (id == null) return null;
+        File job = SetupStore.job(context, id);
+        return new File(job, "job.json").isFile() || new File(job, "source.json").isFile() ? id : null;
+    }
+
+    private static JSONObject readOrNull(File file) {  // (the records are replaced atomically: no lock to read one)
+        try { return SetupStore.read(file); } catch (Exception none) { return null; }
+    }
+
+    /** The job setup has to select instead of `current` (RandomizedGames.follow), or null. */
+    private static String otherJob(Context context, File current, boolean idle) throws Exception {
+        JSONObject active = readOrNull(new File(storage(context), "active.json"));
+        JSONObject host = readOrNull(new File(current, "host.json")), source = readOrNull(new File(current, "source.json"));
+        RandomizedGames.Jobs jobs = new RandomizedGames.Jobs();
+        jobs.current = current.getName();
+        jobs.idle = idle;
+        if (host != null) { jobs.state = host.optString("state"); jobs.updating = host.optBoolean("updating"); }
+        jobs.currentRandomized = source != null && (source.optString("kind").equals("installed") || source.has("seed_import"));
+        jobs.chosen = recordJob(context, active);
+        jobs.chosenRandomized = active != null && active.has("randomizer_files");
+        jobs.normal = recordJob(context, readOrNull(new File(storage(context), "normal.json")));
+        jobs.randomizerRefused = GameVersion.randomizerRefusal(chosenVersion(context)) != null;
+        return RandomizedGames.follow(jobs);
+    }
+
+    /** Setup selects the job of the game the next start plays, so that an update or a rebuild builds that game and the
+     *  choice stays. After every choice, and before setup starts (also for a choice made by an earlier app). idle: setup
+     *  does not work on its selected job. */
+    static synchronized void followChoice(Context context, boolean idle) {
+        synchronized (SetupJobCleanup.CREATION) {
+            try {
+                File current = SetupStore.current(context);
+                String job = current == null ? null : otherJob(context, current, idle);
+                if (job == null) return;
+                SetupStore.select(context, job);
+                Log.i("wwhd-game", "setup follows the chosen game: job " + job + " instead of " + current.getName());
+            } catch (Exception unreadable) { Log.w("wwhd-game", "Setup keeps its selected job: " + unreadable.getMessage()); }
+        }
+    }
+
+    /** An update or a rebuild that ends after the player chose another game: it does not take the choice back. A game the
+     *  player asked setup for does become the chosen one. */
+    static synchronized boolean choiceMoved(Context context, File job) throws Exception {
+        return otherJob(context, job, true) != null;
+    }
+
+    private static void followChoice(Context context) throws Exception {
+        followChoice(context, AndroidRandomizer.replaceable(SetupStore.current(context)));
+    }
+
     /** The game as it is (not randomized) from the next start: its newest build. False when there is none. */
     public static synchronized boolean playNormal(Context context) throws Exception {
+        if (!chooseNormal(context)) return false;
+        followChoice(context);
+        return true;
+    }
+
+    private static boolean chooseNormal(Context context) throws Exception {
         try (SelectionLock ignored = new SelectionLock(context)) {
             JSONObject normal;
             try { normal = read(record(context, "normal")); } catch (java.io.FileNotFoundException none) { return false; }
@@ -541,6 +591,12 @@ public final class AndroidGame {
     /** A randomized game from the next start, when its build is still there (the one played before: previous.json). */
     public static synchronized boolean playRandomized(Context context, String id) throws Exception {
         checkRandomizerVersion(context);
+        if (!choosePrevious(context, id)) return false;
+        followChoice(context);
+        return true;
+    }
+
+    private static boolean choosePrevious(Context context, String id) throws Exception {
         try (SelectionLock ignored = new SelectionLock(context)) {
             JSONObject previous = recordOrNull(context, "previous"), active = recordOrNull(context, "active");
             if (!RandomizedGames.id(id) || !id.equals(seedOf(previous))) return false;
@@ -560,20 +616,18 @@ public final class AndroidGame {
             RandomizedGames.Records now = new RandomizedGames.Records();
             now.setupBusy = !AndroidRandomizer.replaceable(job);
             now.jobSeed = jobSeed(job);
-            String normalJob = normalJob(context);
-            if (normalJob != null && SetupStore.job(context, normalJob).isDirectory() &&
-                    !id.equals(jobSeed(SetupStore.job(context, normalJob)))) now.normalJob = normalJob;
             try (SelectionLock ignored = new SelectionLock(context)) {
                 JSONObject normal = recordOrNull(context, "normal");
                 now.active = seedOf(recordOrNull(context, "active"));
                 now.previous = seedOf(recordOrNull(context, "previous"));
+                now.otherJob = recordJob(context, id.equals(now.active) ? normal : recordOrNull(context, "active"));
                 if (id.equals(now.active) && normal != null && !normal.has("randomizer_files")) {
                     try { library(context, normal, false); now.normalReady = true; }
                     catch (Exception unusable) { Log.w("wwhd-game", "The game as it is cannot start: " + unusable.getMessage()); }
                 }
                 RandomizedGames.Plan plan = RandomizedGames.remove(id, now);
                 if (plan.refusal != null) throw new IOException(plan.refusal);
-                if (plan.selectNormalJob) SetupStore.select(context, now.normalJob);
+                if (plan.selectOtherJob) SetupStore.select(context, now.otherJob);
                 if (plan.playNormal) write(record(context, "active"), normal);
                 if (plan.forgetPrevious) record(context, "previous").delete();
                 return plan.playNormal;

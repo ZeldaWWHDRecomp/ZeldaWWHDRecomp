@@ -90,8 +90,12 @@ The page has the same list of games, with **Remove...** and its question (Androi
 phone keeps fewer builds than a computer: the game the next start plays, the one before it and the game as it is.
 Those have **Play from the next start**; for an older game the row says that its build is gone, and
 **Copy its permalink** there helps to make it again (an imported seed is imported again). While the phone's setup is
-working, nothing can be removed. When the game setup made last is removed, setup's next update builds the game as it is
-instead of making that game again.
+working, nothing can be removed.
+
+An app update (or the code-mod switch) builds the game again that the next start plays, the game as it is or a randomized
+game, and that game stays chosen. A randomized game keeps its files then, and so its saves. The game played before
+it keeps its files and saves too, but its build goes: the list says so. A randomized game that is still being made
+during an update is finished and then becomes the chosen one, as without the update.
 
 The setup screen has **Randomized game...** too, once the game is set up:
 - choose a preset and a seed name, or paste a permalink;

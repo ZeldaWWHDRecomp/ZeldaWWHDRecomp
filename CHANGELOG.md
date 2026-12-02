@@ -412,6 +412,11 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
+  randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
+  Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
+  An update of a randomized game builds the same game again, whatever settings the next new game has, so its saves
+  go on. A choice made with an earlier app version counts too.
 - **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
   Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
   it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:
