@@ -58,6 +58,10 @@ inline Point transform(const float (&m)[12],Point p){
 // Freeze timer: frames left after one logic step; reports when it ran out this step.
 struct FreezeTick {uint32_t left=0;bool thawed=false;};
 inline FreezeTick freeze_tick(uint32_t left){if(!left)return {};return {left-1,left==1};}
+// The frost tint of a frozen actor comes in over `frames` logic steps (0: at once): how much of it there is after `step`.
+inline float tint_amount(uint32_t step,uint32_t frames){return !frames||step>=frames?1.f:float(step)/float(frames);}
+// Attack zones: bits of zones (bit i = zone i+1) that hurt Link, and the damage in quarter hearts, as the combat actors' 1..4.
+inline constexpr uint32_t MaxAttackDamage=4,AttackBlocked=0x100;
 // seconds -> 30 Hz logic frames, bounded by the declared maximum; 0 for an invalid request.
 inline uint32_t freeze_frames(float seconds,unsigned max_frames){
     if(!std::isfinite(seconds)||seconds<=0)return 0;const double frames=std::ceil(double(seconds)*30.0-1e-6);

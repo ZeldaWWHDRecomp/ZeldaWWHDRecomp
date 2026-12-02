@@ -460,6 +460,10 @@ bool set_hit_notifications(const std::string&m,const std::string&id,bool){return
 bool start_path(Cpu*,const Identity&i,const std::vector<story_notebook::WorldPoint>&p,float speed,bool){if(!live(i)||current.scene_owned||p.size()<2||p.size()>16||!std::isfinite(speed)||speed<=0||speed>1500)return false;for(const auto&point:p)if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z))return false;++paths_started;return true;}
 bool stop_path(Cpu*,const Identity&i){return live(i);}
 float frozen_seconds=0;uint32_t zone_mask=0xFF;ZoneSink zone_sink;
+FreezeLook freeze_look;uint32_t attack_mask=0;
+bool freeze_as(Cpu*,const Identity&,float,const FreezeLook& l){freeze_look=l;return true;}
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage){attack_mask=mask;return damage<=4;}
+uint32_t attack_done(Cpu*,const Identity&){return 0x101;}
 bool freeze(Cpu*,const Identity&i,float seconds){if(!live(i)||current.scene_owned||!(seconds>=0&&seconds<=60))return false;frozen_seconds=seconds;current.frozen=seconds>0;return true;}
 uint32_t frozen_frames(Cpu*,const Identity&i){return live(i)?uint32_t(frozen_seconds*30):0;}
 bool set_hit_zones(Cpu*,const Identity&i,uint32_t mask){if(!live(i)||mask>0xFF)return false;zone_mask=mask;return true;}
@@ -1306,6 +1310,13 @@ int main() {
     c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==2);
     c.r[3]=first_handle;guestmods::svc_actor_frozen(&c);assert(c.r[3]==60);
     st32(state,80);st32(state+4,1);assert(get(state)==1&&(ld32(state+40)&8));
+    // freezing in a way of its own, attacking zones
+    {std::string clip_name="wave";std::array<uint8_t,32> keep;std::memcpy(keep.data(),mem::ptr(state),32);std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");
+     c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;c.f[2].ps0=.5;c.f[3].ps0=1;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip==clip_name&&mod_actor::freeze_look.blend_frames==15&&mod_actor::freeze_look.tint_frames==30);
+     c.r[3]=first_handle;c.r[4]=0;c.f[2].ps0=0;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip.empty());c.r[3]=first_handle;c.r[4]=0;c.f[3].ps0=6;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==0);
+     c.r[3]=first_handle;c.r[4]=5;c.r[5]=2;guestmods::svc_actor_attack_zones(&c);assert(c.r[3]==1&&mod_actor::attack_mask==5);c.r[3]=first_handle;guestmods::svc_actor_attack_result(&c);assert(c.r[3]==0x101);
+     std::memcpy(mem::ptr(state),keep.data(),32);}
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);
     c.r[3]=first_handle;c.f[1].ps0=-1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0&&mod_actor::frozen_seconds==2);
     c.r[3]=first_handle;c.f[1].ps0=0;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&!mod_actor::current.frozen);
     c.r[3]=first_handle;c.r[4]=0x5;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==1&&mod_actor::zone_mask==5);

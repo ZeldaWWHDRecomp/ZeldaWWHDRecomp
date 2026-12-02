@@ -26,6 +26,13 @@ void svc_actor_zone_listen(Cpu* c){
     c->r[3]=1;
 }
 void svc_actor_freeze(Cpu* c){const float seconds=float(c->f[1].ps0);const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::freeze(c,*id,seconds);}
+void svc_actor_freeze_as(Cpu* c){
+    auto& mod=owner(c);const float seconds=float(c->f[1].ps0),blend=float(c->f[2].ps0),tint=float(c->f[3].ps0);const uint32_t name=c->r[4];const auto id=actor_mutable(c);std::string clip;
+    c->r[3]=id&&(!name||(mod_string(mod,name,32,clip)&&story_mail::valid_id(clip)))&&std::isfinite(blend)&&blend>=0&&blend<=2&&std::isfinite(tint)&&tint>=0&&tint<=5&&
+        mod_actor::freeze_as(c,*id,seconds,{clip,blend*30,uint32_t(tint*30+.5f)});
+}
+void svc_actor_attack_zones(Cpu* c){const uint32_t mask=c->r[4],damage=c->r[5];const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::attack_zones(c,*id,mask,damage);}
+void svc_actor_attack_result(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];c->r[3]=actor_binding(c,handle,mod.id)?mod_actor::attack_done(c,g_actor_identities.at(handle)):0;}
 void svc_actor_frozen(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];c->r[3]=actor_binding(c,handle,mod.id)?mod_actor::frozen_frames(c,g_actor_identities.at(handle)):0;}
 void svc_actor_hit_zones(Cpu* c){const uint32_t mask=c->r[4];const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::set_hit_zones(c,*id,mask);}
 // wwhd_actor_freeze_shared(actor, seconds): a native actor address from a zone event; only "shared" bodies.

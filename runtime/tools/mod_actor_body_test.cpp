@@ -35,6 +35,7 @@ constexpr uint32_t Arena=0x20000000,A=Arena+0x1000,Play=Arena+0x10000,Heap=Arena
     Bones=Arena+0x30200,Link=Arena+0x40000,Boom=Arena+0x41000,Attack=Arena+0x42000,Status=Arena+0x42100;
 uint32_t cursor=Arena+0x80000,body=0,registers=0,releases=0,moves=0;
 std::vector<uint32_t> ccs;std::set<uint32_t> hit_spheres;std::map<uint32_t,uint32_t> hit_by;  // sphere -> source actor
+std::map<uint32_t,uint32_t> attack_by;
 float number(uint32_t a){return u32_as_f32(ld32(a));}
 void number(uint32_t a,float v){st32(a,f32_as_u32(v));}
 uint32_t fake(Cpu*,uint32_t fn,std::initializer_list<uint32_t> args){
@@ -56,7 +57,9 @@ uint32_t fake(Cpu*,uint32_t fn,std::initializer_list<uint32_t> args){
     case 0x0200E240:assert(p[0]==Play+0x26A4);ccs.push_back(p[1]);return 0;
     case 0x025162A4:return hit_spheres.count(p[0]);
     case 0x0251621C:hit_spheres.erase(p[0]);return 0;
-    case 0x02515BBC:return hit_by.count(p[0]-0x94)?hit_by[p[0]-0x94]:0;
+    case 0x025160DC:return attack_by.count(p[0]);
+    case 0x02516094:attack_by.erase(p[0]);return 0;
+    case 0x02515BBC:return attack_by.count(p[0]-0x50)?attack_by[p[0]-0x50]:hit_by.count(p[0]-0x94)?hit_by[p[0]-0x94]:0;
     case 0x02516300:return Attack;
     case 0x025D54C4:for(auto& [sph,actor]:hit_by)if(ld32(actor+4)==p[0])st32(p[1],actor);return 1;
     }
@@ -138,13 +141,22 @@ void native_tests(){
     assert(move_ride(nullptr,x)&&moves==1&&number(A+story_world_collision::native::Matrix+12)==1000);
     number(A+0x56C+12,1200);assert(move_ride(nullptr,x)&&moves==2&&number(A+story_world_collision::native::Matrix+12)==1200);
     st16(Boom+0xE,0x1B0);hit_spheres={s1};hits.clear();consume(nullptr,x,hits);assert(hits.size()==1&&(hits[0].flags&FlagFrozen));
-    tint(A,s);assert(ld16(A+0x110+0xA0)==200&&ld16(A+0x110+0xA4)==255&&number(A+0x110+0xAC)==900);
+    for(unsigned k=0;k<3;++k)st16(A+0x110+0xA0+k*2,100);number(A+0x110+0xA8,400);number(A+0x110+0xAC,2100);st32(b+Tint,10u<<16|5u);tint(A,s);assert(ld16(A+0x110+0xA0)==150&&number(A+0x110+0xA8)==200&&number(A+0x110+0xAC)==1500);  // half of the frost, half of the room's fog
+    st32(b+Tint,0);tint(A,s);assert(ld16(A+0x110+0xA0)==200&&ld16(A+0x110+0xA4)==255&&number(A+0x110+0xAC)==900);
     assert(!tick(nullptr,x)&&frozen_frames(A)==1&&tick(nullptr,x)&&!frozen(A)&&releases==1);
     assert(move_ride(nullptr,x)&&moves==2);  // released: no moves
     st16(A+0x110+0xA0,7);tint(A,s);assert(ld16(A+0x110+0xA0)==7);  // not frozen: untouched
     assert(set_frozen(nullptr,x,30)&&registers==2&&set_frozen(nullptr,x,10)&&frozen_frames(A)==30&&set_frozen(nullptr,x,45)&&frozen_frames(A)==45);  // never shortened
     assert(set_frozen(nullptr,x,0)&&!frozen(A)&&releases==2);
-    clear_hits(nullptr,x);
+    // attacking zones: attack and hit words per sphere, what they did, nothing while frozen or in a scene
+    assert(!set_attack(A,r,4,1)&&!set_attack(A,r,1,0)&&!set_attack(A,r,1,5)&&set_attack(A,r,2,3)&&set_zone_mask(A,r,1));ccs.clear();place(nullptr,x,Play);
+    assert(ccs.size()==2&&ld32(s0)==0&&ld32(s0+0x18)==0xF&&ld32(s1)==0xF&&ld32(s1+0x10)==0x800&&ld8(s1+0x14)==3&&ld32(s1+0x18)==0&&ld32(s1+0x28)==0);
+    attack_by={{s1,Link}};st32(s1+0x54,1);consume_attacks(nullptr,x);assert(attack_done(A)==(2|AttackBlocked)&&attack_by.empty());st32(s1+0x54,0);consume_attacks(nullptr,x);assert(attack_done(A)==0);
+    attack_by={{s1,Boom}};consume_attacks(nullptr,x);assert(attack_done(A)==0);attack_by={{s1,Link}};consume_attacks(nullptr,x);assert(attack_done(A)==2);
+    {Context calm=x;calm.calm=true;ccs.clear();place(nullptr,calm,Play);assert(ccs.size()==1&&ccs[0]==s0);}
+    assert(set_attack(A,r,0,0));ccs.clear();place(nullptr,x,Play);assert(ccs.size()==1);
+    assert(tint_amount(0,30)==0&&tint_amount(15,30)==.5f&&tint_amount(30,30)==1&&tint_amount(0,0)==1);
+    clear_hits(nullptr,x);assert(attack_done(A)==0);
     // a stale block (another process id) is not this actor's
     st32(A+4,78);assert(block(A)==0&&!frozen(A));
 }

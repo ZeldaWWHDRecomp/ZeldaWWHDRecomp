@@ -36,6 +36,10 @@ what is on `devel` and not released yet (also in the
   whose whole body follows its head through the room. Hit zones, shadow and the pictures in between at 60 fps and more
   follow, and things can ride on a bone (`wwhd_actor_bone_matrix` and the new `posed` callback).
   (`docs/mod-sdk-v3.md`, "Bones from code"; example `sdk-v3-rich-creature`.)
+- **Boss bodies: bites and frozen poses.** The hit zones of a mod's creature can hurt Link too, for as long as the mod says
+  (`wwhd_actor_attack_zones`), and the mod learns when one touched him or his shield stopped it. A creature can freeze in the
+  pose it is in, or with any of its clips, and the frost can come in slowly (`wwhd_actor_freeze_as`). (`docs/mod-sdk-v3.md`,
+  "Boss bodies".)
 - **Mod creatures: up to 64 bones** in a skinned model instead of 32, as many as the game's own shaders take.
 - **Mods: more actors in a room.** A room of a mod stage, and a room mods add actors to, held 16 actors whatever they
   were. It now has 64 points: a pot, switch or platform takes 1, a torch or a small enemy such as a ChuChu or Keese 2, a

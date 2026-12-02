@@ -336,6 +336,17 @@ u32 wwhd_actor_stop(wwhd_actor_handle);
  * set_animation are refused; set_position/set_rotation still work (the director moves a frozen body).
  * Mutations deny draw and scene-owned actors. Hit zones: bit i of mask = zone i+1 (all on at creation). */
 u32 wwhd_actor_freeze(wwhd_actor_handle,f32 seconds);
+/* As wwhd_actor_freeze, with this time's look instead of the manifest's "clip": a clip that plays in a loop while it is frozen,
+ * or 0 to hold the pose it is in (its clip goes on from there at the thaw); the blend into the clip (0..2 s) and how long the frost
+ * tint takes to come in (0..5 s). When it is frozen already only the time counts. */
+u32 wwhd_actor_freeze_as(wwhd_actor_handle,f32 seconds,const char* clip,f32 blend_seconds,f32 tint_seconds);
+/* Hit zones that hurt Link: from now on the zones of `mask` (bit i = zone i+1) are attack shapes too, damage 1..4 quarter hearts,
+ * until it is called again; mask 0 ends it. They follow their bones, and don't attack while the actor is frozen or in a scene.
+ * wwhd_actor_attack_result: what they did in the last step, the touched zones' bits and WWHD_ATTACK_BLOCKED when Link's shield
+ * stopped it. Link is safe for a moment after a hit, as always. */
+#define WWHD_ATTACK_BLOCKED 0x100u
+u32 wwhd_actor_attack_zones(wwhd_actor_handle,u32 mask,u32 damage);
+u32 wwhd_actor_attack_result(wwhd_actor_handle);
 u32 wwhd_actor_frozen(wwhd_actor_handle); /* remaining frozen 30 Hz logic frames, 0 = not frozen */
 u32 wwhd_actor_hit_zones(wwhd_actor_handle,u32 mask);
 /* Zone events of other mods' bodies declared "shared": true (e.g. an item mod reacting to its throw). The event

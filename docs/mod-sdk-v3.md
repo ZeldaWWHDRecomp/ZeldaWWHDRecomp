@@ -1204,6 +1204,13 @@ body takes effect after a restart: the editor's live reload refuses body changes
 - `wwhd_actor_hit_zones(handle, mask)` turns zones on or off (bit i = zone i+1; all are on at creation).
 - Zone centres follow the bone matrices of the last draw, so they are one frame behind the pose. For an actor whose bones code
   moves ("Bones from code") they are this step's; the same goes for a ride on a bone.
+- **Attacking zones.** `wwhd_actor_attack_zones(handle, mask, damage)` makes zones hurt Link from now on (bit i = zone i+1,
+  damage 1 to 4 quarter hearts) until it is called again with another mask, or 0. The spheres follow their bones, so a bite
+  hurts where the head is: turn them on at the clip's frame where the jaws close and off a few frames later
+  (`wwhd_actor_clip_passed`). Link is hurt, thrown back and safe for a moment as by any enemy, and his shield stops it. A
+  zone that only attacks is one whose hit bit is off. Frozen actors and actors in a scene don't attack.
+- `wwhd_actor_attack_result(handle)` says what the zones did in the last step: the bits of those that touched Link, and
+  `WWHD_ATTACK_BLOCKED` when his shield stopped it, for the recoil of a blocked strike.
 - The Boomerang's aim locks onto a body with hit zones as onto an enemy: sweeping the sight over a zone adds the
   actor to the throw's targets, and the throw flies to it (and on to the next).
 
@@ -1218,6 +1225,11 @@ body takes effect after a restart: the editor's live reload refuses body changes
   - a `"when": "frozen"` ride becomes solid;
   - `wwhd_actor_walk` and `wwhd_actor_set_animation` are refused, but `set_position` and `set_rotation` still work, so
     a director can float a frozen body.
+- `wwhd_actor_freeze_as(handle, seconds, clip, blend_seconds, tint_seconds)` freezes with a look of its own, whatever the
+  manifest says: `clip` 0 holds the pose it is in and its clip goes on from there at the thaw; a name plays that clip in a
+  loop after `blend_seconds` (0 to 2). The frost tint comes in over `tint_seconds` (0 to 5; `wwhd_actor_freeze` has it at once). On an
+  actor that is frozen already only the time counts.
+- Bones and materials can be changed by code while it is frozen: a shiver, cracks in the ice.
 - `wwhd_actor_frozen(handle)` returns the remaining 30 Hz logic frames, and `wwhd_actor_get` sets
   `WWHD_ACTOR_FROZEN` (8).
 - The timer runs on logic steps. Full states keep it, with the spheres and the ride body.

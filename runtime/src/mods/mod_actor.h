@@ -124,6 +124,14 @@ bool set_hit_notifications(const std::string& mod,const std::string& id,bool);
 // Boss bodies (mod_actor_body.h): freeze for `seconds` (0 thaws; at most the declared max_seconds), the remaining
 // frozen logic frames, which hit zones take hits (bit i = zone i+1). Refused for actors without a body or freeze.
 bool freeze(Cpu*,const Identity&,float seconds);
+// As freeze, with how it looks this time instead of the manifest's clip: a clip that plays while it is frozen, or an empty one to
+// hold the pose it is in; the frost comes in over tint_frames. Ignored (only the time counts) when it is frozen already.
+struct FreezeLook {std::string clip;float blend_frames=0;uint32_t tint_frames=0;};
+bool freeze_as(Cpu*,const Identity&,float seconds,const FreezeLook&);
+// The zones of `mask` hurt Link by `damage` quarter hearts (1..4) until changed (mod_actor_body.h set_attack); what they did in
+// the last step (attack_done).
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage);
+uint32_t attack_done(Cpu*,const Identity&);
 uint32_t frozen_frames(Cpu*,const Identity&);
 bool set_hit_zones(Cpu*,const Identity&,uint32_t mask);
 // Another mod's view of a "shared" body: its native actor address (from a zone event) only.

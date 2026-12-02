@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "mod_actor_body.h"
+#include "mod_actor_native_combat.h"
 #include "story_world_collision_native.h"
 #include "story_world_collision_proof.h"
 #include "runtime.h"
@@ -13,7 +14,7 @@ using story_world_collision::proof::address;
 namespace native=story_world_collision::native;
 // Game functions (functions.h names)
 const uint32_t SphCt=GC(0x025166F0),SphSet=GC(0x0251677C),SphShapeSet=GC(0x02018EDC),ChkTgHit=GC(0x025162A4),ClrTgHit=GC(0x0251621C),
-    GetTgHitObj=GC(0x02516300),GetAc=GC(0x02515BBC),SearchById=GC(0x025D54C4),CcsSet=GC(0x0200E240),PlayGet=GC(0x025200D4),
+    GetTgHitObj=GC(0x02516300),ChkAtHit=GC(0x025160DC),ClrAtHit=GC(0x02516094),GetAc=GC(0x02515BBC),SearchById=GC(0x025D54C4),CcsSet=GC(0x0200E240),PlayGet=GC(0x025200D4),
     BgRegist=GC(0x024EEA6C),BgRelease=GC(0x020087EC),BgMove=GC(0x024F43DC),New=GC(0x0273AD10);
 float number(uint32_t a){return u32_as_f32(ld32(a));}
 void number(uint32_t a,float v){st32(a,f32_as_u32(v));}
@@ -94,6 +95,17 @@ bool create(Cpu*c,const Context& x){
     if(x.runtime->ride&&!x.spec->ride.frozen_only&&!ride_register(c,x))LOG("[mod_actor_body] ride of actor %08X not registered (background slots or heap); it has no ride this time",x.actor);
     return true;
 }
+// what the attacking zones did in the last collision pass (Link's own code takes the damage and answers the shield)
+void consume_attacks(Cpu*c,const Context& x){
+    const uint32_t b=block(x.actor);if(!b)return;
+    if(!ld32(b+AttackZones)&&!ld32(b+AttackDone))return;uint32_t done=0;
+    for(unsigned i=0;i<x.runtime->zones;++i){
+        const uint32_t sph=b+Spheres+i*SphereBytes;if(ld32(sph+0x44)!=x.stts||!x.call(c,ChkAtHit,{sph}))continue;
+        const uint32_t actor=x.call(c,GetAc,{sph+0x50});if(address(actor,0x330)&&ld16(actor+0xE)==profile::Link)done|=(1u<<i)|((ld32(sph+0x54)&1)?AttackBlocked:0u);
+        x.call(c,ClrAtHit,{sph});
+    }
+    st32(b+AttackDone,done);
+}
 void consume(Cpu*c,const Context& x,std::vector<ZoneHit>& hits){
     const uint32_t b=block(x.actor);if(!b)return;
     for(unsigned i=0;i<x.runtime->zones;++i){
@@ -114,14 +126,15 @@ void consume(Cpu*c,const Context& x,std::vector<ZoneHit>& hits){
     }
 }
 void place(Cpu*c,const Context& x,uint32_t play){
-    const uint32_t b=block(x.actor);if(!b||!play)return;const uint32_t mask=ld32(b+ZoneMask);
+    const uint32_t b=block(x.actor);if(!b||!play)return;const uint32_t mask=ld32(b+ZoneMask),attack=x.calm?0:ld32(b+AttackZones);
     for(unsigned i=0;i<x.runtime->zones;++i){
-        const uint32_t sph=b+Spheres+i*SphereBytes;if(!(mask&(1u<<i))||ld32(sph+0x44)!=x.stts)continue;
+        const uint32_t sph=b+Spheres+i*SphereBytes;const bool hit=mask&(1u<<i),hurts=attack&(1u<<i);if((!hit&&!hurts)||ld32(sph+0x44)!=x.stts)continue;
         float m[12];if(!frame(x,x.runtime->zone_bones[i],m))continue;
         const auto& zone=x.spec->zones[i];const Point p=transform(m,zone.offset);
         if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))continue;
         number(b+SphereSet,p.x);number(b+SphereSet+4,p.y);number(b+SphereSet+8,p.z);number(b+SphereSet+12,zone.radius);
-        x.call(c,SphShapeSet,{sph+0x118,b+SphereSet});st32(sph+0x18,0x0F);st32(sph+0x28,0xFFFFFFFFu);st32(sph+0x94,6);
+        x.call(c,SphShapeSet,{sph+0x118,b+SphereSet});st32(sph+0x18,hit?0x0F:0);st32(sph+0x28,hit?0xFFFFFFFFu:0);st32(sph+0x94,6);
+        st32(sph,hurts?mod_actor_native_combat::kPhysicalAtFlags:0);st32(sph+0x10,hurts?mod_actor_native_combat::kPhysicalAtType:0);st8(sph+0x14,uint8_t(hurts?attack>>16:0));  // as a combat actor's attack cylinder
         x.call(c,CcsSet,{play+0x26A4,sph});
     }
 }
@@ -133,13 +146,15 @@ bool move_ride(Cpu*c,const Context& x){
 }
 void clear_hits(Cpu*c,const Context& x){
     const uint32_t b=block(x.actor);if(!b)return;
-    for(unsigned i=0;i<x.runtime->zones;++i){const uint32_t sph=b+Spheres+i*SphereBytes;if(ld32(sph+0x44)==x.stts)x.call(c,ClrTgHit,{sph});}
+    for(unsigned i=0;i<x.runtime->zones;++i){const uint32_t sph=b+Spheres+i*SphereBytes;if(ld32(sph+0x44)==x.stts){x.call(c,ClrTgHit,{sph});x.call(c,ClrAtHit,{sph});}}
+    st32(b+AttackDone,0);
 }
 void tint(uint32_t actor,const Spec& spec){
     const uint32_t b=block(actor);if(!b||!ld32(b+Frozen))return;const uint32_t tev=actor+0x110;
     // the game's frozen statues (enemy_ice) and the Rime Boomerang's floes: a pale fog over the model
-    for(unsigned i=0;i<3;++i)st16(tev+0xA0+i*2,spec.freeze.tint[i]);st16(tev+0xA6,255);
-    number(tev+0xA8,0);number(tev+0xAC,900);
+    const uint32_t timer=ld32(b+Tint);const float k=tint_amount(timer&0xFFFF,timer>>16);auto mix=[k](float room,float frost){return k>=1?frost:room+(frost-room)*k;};
+    for(unsigned i=0;i<3;++i)st16(tev+0xA0+i*2,uint16_t(int16_t(mix(float(int16_t(ld16(tev+0xA0+i*2))),spec.freeze.tint[i]))));st16(tev+0xA6,255);
+    number(tev+0xA8,mix(number(tev+0xA8),0));number(tev+0xAC,mix(number(tev+0xAC),900));
 }
 bool frozen(uint32_t actor){const uint32_t b=block(actor);return b&&ld32(b+Frozen)!=0;}
 uint32_t frozen_frames(uint32_t actor){const uint32_t b=block(actor);return b?ld32(b+Frozen):0;}
@@ -153,10 +168,15 @@ bool set_frozen(Cpu*c,const Context& x,uint32_t frames){
 }
 bool tick(Cpu*c,const Context& x){
     const uint32_t b=block(x.actor);if(!b)return false;const auto t=freeze_tick(ld32(b+Frozen));st32(b+Frozen,t.left);
+    if(const uint32_t timer=ld32(b+Tint);t.left&&(timer&0xFFFF)<(timer>>16))st32(b+Tint,timer+1);
     if(t.thawed&&x.runtime->ride&&x.spec->ride.frozen_only)ride_release(c,x);
     return t.thawed;
 }
 bool set_zone_mask(uint32_t actor,const Runtime& r,uint32_t mask){
     const uint32_t b=block(actor);if(!b||(mask>>r.zones))return false;st32(b+ZoneMask,mask);return true;
 }
+bool set_attack(uint32_t actor,const Runtime& r,uint32_t mask,uint32_t damage){
+    const uint32_t b=block(actor);if(!b||(mask>>r.zones)||(mask&&(!damage||damage>MaxAttackDamage)))return false;st32(b+AttackZones,mask?mask|damage<<16:0);return true;
+}
+uint32_t attack_done(uint32_t actor){const uint32_t b=block(actor);return b?ld32(b+AttackDone):0;}
 }
