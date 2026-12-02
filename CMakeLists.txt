@@ -4639,7 +4639,9 @@ add_test(NAME story_world_placement COMMAND story_world_placement_test)
 
 # The pictures of detailed skinned models (skinned_model_textures.h): everything that checks packages or prepares models
 foreach(target mod_package_test mod_oneclick_flow_test mod_experimental_test mod_content_fs_test language_source_test actor_model_cache_test mod_actor_runtime_test story_actors_runtime_test)
-  target_sources(${target} PRIVATE runtime/src/mods/skinned_model_textures.cpp runtime/src/mods/actor_textures_bc.cpp)
+  if(TARGET ${target})  # (the tests with a window aren't built for Android and iOS)
+    target_sources(${target} PRIVATE runtime/src/mods/skinned_model_textures.cpp runtime/src/mods/actor_textures_bc.cpp)
+  endif()
 endforeach()
 foreach(target actor_model_cache_test mod_actor_runtime_test story_actors_runtime_test)
   target_sources(${target} PRIVATE runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp)
