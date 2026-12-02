@@ -1202,7 +1202,8 @@ body takes effect after a restart: the editor's live reload refuses body changes
 - Zone hits are informational. They never change the runtime's combat health, so the director decides what a weak
   point does.
 - `wwhd_actor_hit_zones(handle, mask)` turns zones on or off (bit i = zone i+1; all are on at creation).
-- Zone centres follow the bone matrices of the last draw, so they are one frame behind the pose.
+- Zone centres follow the bone matrices of the last draw, so they are one frame behind the pose. For an actor whose bones code
+  moves ("Bones from code") they are this step's; the same goes for a ride on a bone.
 - The Boomerang's aim locks onto a body with hit zones as onto an enemy: sweeping the sight over a zone adds the
   actor to the throw's targets, and the throw flies to it (and on to the next).
 
@@ -1520,7 +1521,8 @@ u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 
   brighter still. Give everything that glows (a gem, a lamp, an eye) a material of its own.
 - `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 4 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
-- `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material.
+- `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
+  that code scales to 0 ("Bones from code").
 - The calls are cheap (no allocation, nothing logged): call them every step to let a glow pulse. They stay until changed,
   also in a scene, while frozen and in full states, and are refused during draw.
 - `materials` in the manifest sets the look a material starts with, also without code and for standard models.
@@ -1590,6 +1592,71 @@ u32 wwhd_actor_clip_passed(wwhd_actor_handle actor, f32 frame);
 - The calls are refused (0) when `wwhd_actor_set_animation` is: during draw, while a scene owns the actor, while it is
   frozen, carried or in a combat reaction. Full states keep the clip, its frame, speed and blend. After a scene or a
   freeze with its own clip, the clip that played before goes on at its speed.
+
+### Bones from code
+
+A clip is the same every time. The life of the game's great creatures is in what code adds to it: a neck that follows
+Link, a crest that lags behind, a body that lies on the way its head has come. A code mod can move any bone of its skinned
+actor, with the playing clip or instead of it.
+
+```c
+u32 wwhd_actor_bone(wwhd_actor_handle actor, const char* name);  /* a bone's number, 0: no such bone */
+u32 wwhd_actor_pose(wwhd_actor_handle actor, const wwhd_bone_pose* poses, u32 count);
+u32 wwhd_actor_pose_clear(wwhd_actor_handle actor);
+u32 wwhd_actor_bone_matrix(wwhd_actor_handle actor, u32 bone, f32 matrix[12]);
+```
+
+A `wwhd_bone_pose` is a bone's number, `flags`, a `weight`, a `rotation` (a quaternion x, y, z, w), a `translation` in game units
+and a `scale`. `wwhd/pose.h` has the mathematics for them (sines, quaternions, a turn that looks along a direction).
+
+| Flag | Meaning |
+| --- | --- |
+| `WWHD_BONE_ROTATE`, `_MOVE`, `_SCALE` | which of the three count |
+| `WWHD_BONE_REPLACE` | instead of the clip's values; without it they are added to them (the turn after the clip's, the move and the scale on top) |
+| `WWHD_BONE_ACTOR_SPACE` | given in the actor's own space (origin at its position, +z ahead, +y up) whatever the bones above do; without it a turn is about the bone's own axes and a move along its parent's |
+
+- The pose is applied after the clip's blend and never goes into the next one, so clips keep changing with their blends
+  underneath it. `weight` (0 to 1) fades it: raise it over some steps to take a bone over from the clip, and lower it to give
+  it back.
+- One bone can take its turn from code while the others keep the clip: a body by code, the jaw and the eyelids by clip. The order
+  of the array doesn't matter; a bone in the actor's space is right whatever happens to its parent.
+- Every pose stays until it is set again (`flags` 0 gives the bone back to the clip) or `wwhd_actor_pose_clear`, also in scenes,
+  while frozen and in full states. Set it in `execute`, 30 times a second; the pictures in between at 60 fps and more follow by
+  themselves.
+- The skin, the shadow, the hit zones and the ride body follow the pose of the same step. (For an actor without a pose the hit
+  zones keep following the last draw.)
+- `scale` 0 hides the bone's skin and everything below it: horns and plates that break off. Children grow and shrink with their
+  parent.
+- The actor is drawn as long as one of its bones could be in view, also when code puts them far from its position.
+- Limits: 64 poses a call, moves within 10000 units, scale 0 to 8. The poses must lie in the mod's static memory or
+  `wwhd_malloc` memory, not on the stack. A call with a value out of range returns 0 and changes nothing.
+- Cost: the game computes the skeleton once more a step. The example's crawl, 22 bones set every step with the mod's own
+  mathematics, takes 0.08 ms of the game thread on an M3 Max, about a fifth of what Link takes.
+
+**Riding on a bone.** `wwhd_actor_bone_matrix` gives a bone's place in the world (three rows of four, the last column is its
+position). In `execute` it is the last step's, because the clip moves on after it. To put something on a bone without a lag (a
+lamp, a switch, a second actor), register the actor with a `wwhd_actor_behavior_v2` (`size` 36, `version` 2): its `posed` callback
+runs each step when the clip, the pose and the actor's place of this step are in the bones, before the hit zones are put on
+them. Don't move the actor itself there.
+
+**A body that follows its head.** Keep the places the neck was at, one every few units, and put each spine bone on that line at
+its own distance behind it, turned along it:
+
+```c
+for (k = 0; k < SPINE; ++k) {
+    at = on_track(neck, LINK * k);             /* the line of the neck's last places */
+    next = on_track(neck, LINK * (k + 1));
+    poses[k].bone = spine[k];
+    poses[k].flags = WWHD_BONE_REPLACE | WWHD_BONE_ACTOR_SPACE;
+    poses[k].weight = hold;                    /* 0 to 1 in 20 steps when the crawl begins */
+    wwhd_pose_turn(&poses[k], wwhd_quat_look(wwhd_unit(to_actor(wwhd_sub(at, next))), up));
+    wwhd_pose_place(&poses[k], to_actor(at));
+}
+wwhd_actor_pose(actor, poses, SPINE);
+```
+
+The example `sdk-v3-rich-creature` has all of it (about 60 lines, with a roll that runs down the body). It is mod code and not
+a service because each creature wants its own rules here: how far it lags, how it turns, what a hit does to it.
 
 ### A boss camera for a big actor
 

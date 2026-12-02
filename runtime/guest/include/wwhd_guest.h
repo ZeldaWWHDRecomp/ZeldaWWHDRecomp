@@ -275,6 +275,36 @@ typedef struct {
 } wwhd_actor_clip_v1;
 u32 wwhd_actor_clip_get(wwhd_actor_handle,wwhd_actor_clip_v1* state);
 u32 wwhd_actor_clip_passed(wwhd_actor_handle,f32 frame);
+/* Bones from code (docs/mod-sdk-v3.md "Bones from code"), for an actor of a skinned model. wwhd_actor_bone gives a bone's
+ * number by its name (0: no such bone). wwhd_actor_pose sets up to 64 of them at once: each stays until it is set again
+ * (flags 0 gives it back to the clip) or wwhd_actor_pose_clear, also in a scene, a freeze and a full state. Return 0 and change
+ * nothing when a value is out of range. The poses must lie in the mod's own memory (static or wwhd_malloc), not on its stack.
+ * Lengths are game units; wwhd/pose.h has the mathematics. */
+#define WWHD_BONE_ROTATE 1u       /* rotation counts: a quaternion x, y, z, w */
+#define WWHD_BONE_MOVE 2u         /* translation counts (within 10000) */
+#define WWHD_BONE_SCALE 4u        /* scale counts (0..8); children are scaled with it, 0 hides them all */
+#define WWHD_BONE_REPLACE 8u      /* instead of the clip's values; without it on top of them */
+#define WWHD_BONE_ACTOR_SPACE 16u /* in the actor's own space (+z ahead, +y up); without it in the bone's own (a move: its parent's) */
+typedef struct {
+    u32 bone,flags;
+    f32 weight;           /* 0 (only the clip) to 1 */
+    f32 rotation[4];
+    f32 translation[3];
+    f32 scale;
+} wwhd_bone_pose; /* 44 bytes */
+u32 wwhd_actor_bone(wwhd_actor_handle,const char* name);
+u32 wwhd_actor_pose(wwhd_actor_handle,const wwhd_bone_pose* poses,u32 count);
+u32 wwhd_actor_pose_clear(wwhd_actor_handle);
+/* A bone's place in the world: 3 rows of 4 (the last column is its position). In a `posed` callback it is this step's, with the
+ * clip, the pose and the actor's place of this step; in execute it is the last step's. */
+u32 wwhd_actor_bone_matrix(wwhd_actor_handle,u32 bone,f32 matrix[12]);
+/* A behaviour with one more callback: `posed` is called every step after execute and after the bones are in place, before the
+ * hit zones and the ride body are put on them: for what rides on a bone (a lamp, a switch, another actor). Don't move the actor
+ * itself there. Register it with wwhd_actor_register(id,(const wwhd_actor_behavior_v1*)&behavior). */
+typedef struct {
+    wwhd_actor_behavior_v1 base; /* size=36, version=2 */
+    void (*posed)(wwhd_actor_handle,void* userdata);
+} wwhd_actor_behavior_v2;
 /* Materials from code (docs/mod-sdk-v3.md "Detailed models"), for this actor of a skinned model only; `material` as it is
  * named in the GLB. Cheap enough for every step. They stay until changed, also in a scene, a freeze and a full state.
  * Return 0 for an unknown name, a value out of range or during draw.

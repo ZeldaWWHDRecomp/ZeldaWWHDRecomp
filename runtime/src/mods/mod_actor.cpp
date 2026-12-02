@@ -33,6 +33,7 @@
 #include "mod_actor_look_bounds.h"
 #include "mod_actor_body.h"
 #include "mod_actor_clip.h"
+#include "mod_actor_pose.h"
 #include "story_mail.h"
 #include "guest_heap_query.h"
 #include "runtime.h"
@@ -51,9 +52,10 @@ constexpr uint32_t Phase=0x3AC,Model=0x3B4,Stts=0x3B8,Cyl=0x3F4,Name=0x524,Safe=
 // in the actor's own solid heap, so full states keep it. Its address is in the instance's last words (the body block's
 // address is before them, mod_actor_body.h BlockSlot).
 constexpr uint32_t RigSlot=0x1118,RigMagic=0x52494731,StepFrom=0x08,StepTo=0x0C,StepFlags=0x10,SceneSpeed=0x14,FreezeSpeed=0x18,Speed=0x1C,
-    ShadedLight=0x20,LitLight=0x2C,LooksUsed=0x38,Looks=0x40,LookBytes=0x18,RigBytes=Looks+look::kMaxMaterials*LookBytes; // 'RIG1'
+    ShadedLight=0x20,LitLight=0x2C,LooksUsed=0x38,Posed=0x3C,Looks=0x40,LookBytes=0x18,Poses=Looks+look::kMaxMaterials*LookBytes,PoseBytes=44; // 'RIG1'
+uint32_t rig_bytes(size_t bones){return Poses+uint32_t(bones)*PoseBytes;}
 enum:uint32_t {StepFirst=1,StepWrapped=2,StepFinished=4,StepPlayed=8,StepBackwards=16};
-struct Decl {std::string mod,archive;story_notebook::ManifestActor spec;int index;std::function<void()> talked;story_notebook::WorldPoint minimum,maximum;bool skinned=false;std::vector<std::string> clips;ModelRig rig;int head=-1,upper=-1;bool hits=false;CombatRewardSink reward;story_actors::identity::Fingerprint fingerprint{};std::function<bool()> carry_break;TalkProvider talk_provider;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;unsigned visual_role=0;std::vector<story_actors::identity::Fingerprint> visual_fingerprints;story_actors::identity::Fingerprint first_layout_fingerprint{};bool has_first_layout=false;bool removed=false;mod_actor_body::Runtime body;};
+struct Decl {std::string mod,archive;story_notebook::ManifestActor spec;int index;std::function<void()> talked;story_notebook::WorldPoint minimum,maximum;bool skinned=false;std::vector<std::string> clips;ModelRig rig;int head=-1,upper=-1;bool hits=false,posed=false;CombatRewardSink reward;story_actors::identity::Fingerprint fingerprint{};std::function<bool()> carry_break;TalkProvider talk_provider;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;unsigned visual_role=0;std::vector<story_actors::identity::Fingerprint> visual_fingerprints;story_actors::identity::Fingerprint first_layout_fingerprint{};bool has_first_layout=false;bool removed=false;mod_actor_body::Runtime body;};
 std::recursive_mutex world_mutex;std::string world_game_directory;PlacementProvider placement_provider;
 std::map<std::pair<std::string,int>,story_world_placement::Index> placement_indexes;
 std::vector<Decl> declarations;
@@ -310,13 +312,43 @@ void pre_joint(Cpu*c){
         }
     }c->r[3]=1;
 }
+uint32_t rig_block(uint32_t a){const uint32_t b=ld32(a+RigSlot);return story_world_collision::proof::address(b,Poses)&&ld32(b)==RigMagic&&ld32(b+4)==ld32(a+4)&&ld32(a+RigSlot+4)==RigMagic?b:0;}
+// ---- bones moved by code (mod_actor_pose.h): in the rig block, per actor
+pose::Bone read_pose(uint32_t b,unsigned i){const uint32_t p=b+Poses+i*PoseBytes;pose::Bone x;x.flags=ld32(p);x.weight=number(p+4);for(unsigned k=0;k<4;++k)x.rotation[k]=number(p+8+4*k);for(unsigned k=0;k<3;++k)x.translation[k]=number(p+24+4*k);x.scale=number(p+36);return x;}
+void write_pose(uint32_t b,unsigned i,const pose::Bone& x){const uint32_t p=b+Poses+i*PoseBytes;st32(p,x.flags);number(p+4,x.weight);for(unsigned k=0;k<4;++k)number(p+8+4*k,x.rotation[k]);for(unsigned k=0;k<3;++k)number(p+24+4*k,x.translation[k]);number(p+36,x.scale);}
+// One pass of the game's clip evaluation over a posed actor's skeleton (game thread): where each bone is in the actor's
+// space, and the clip's own values of the bones that were changed. The game blends the next clip from the values it keeps,
+// so they are put back after the pass: code's part never goes into a blend, and never in twice.
+struct PosePass {
+    struct Kept {unsigned bone;pose::Local local;};
+    uint32_t actor=0;std::array<pose::Place,kMaxBones> places;std::array<Kept,kMaxBones> kept;unsigned count=0,bones=0;
+} pose_pass;
+pose::Local read_local(uint32_t morf,unsigned i){pose::Local l;const uint32_t t=ld32(morf+0xA8)+i*32,q=ld32(morf+0xAC)+i*16;for(unsigned k=0;k<4;++k)l.rotation[k]=number(q+4*k);for(unsigned k=0;k<3;++k){l.scale[k]=number(t+4*k);l.translation[k]=number(t+0x14+4*k);}return l;}
+void write_local(uint32_t morf,unsigned i,const pose::Local& l){const uint32_t t=ld32(morf+0xA8)+i*32,q=ld32(morf+0xAC)+i*16;for(unsigned k=0;k<4;++k)number(q+4*k,l.rotation[k]);for(unsigned k=0;k<3;++k){number(t+4*k,l.scale[k]);number(t+0x14+4*k,l.translation[k]);}}
+void pose_joint(uint32_t a,const Decl& d,uint32_t b,uint32_t morf,unsigned i){
+    if(i>=d.rig.joint_parents.size()||i>=kMaxBones)return;auto& pass=pose_pass;if(i==0){pass.actor=a;pass.count=0;pass.bones=0;}
+    if(pass.actor!=a||pass.bones!=i)return;
+    const int parent=d.rig.joint_parents[i];const pose::Place above=parent>=0?pass.places[size_t(parent)]:pose::Place{};
+    const auto clip=read_local(morf,i);const auto bone=read_pose(b,i);auto now=clip;
+    if(bone.flags&&bone.weight>0){now=pose::apply(clip,bone,above);pass.kept[pass.count++]={i,clip};write_local(morf,i,now);}
+    pass.places[i]=pose::child(above,now);pass.bones=i+1;
+}
+void pose_done(uint32_t a,uint32_t morf){
+    auto& pass=pose_pass;if(pass.actor!=a)return;
+    while(pass.count){const auto& k=pass.kept[--pass.count];write_local(morf,k.bone,k.local);}
+    // where code put the bones decides whether the actor is in view: around all of them, as far as the skin reaches
+    if(pass.bones)if(const auto*d=declaration(a);d&&d->rig.reach>0){for(unsigned k=0;k<3;++k){float low=1e30f,high=-1e30f;for(unsigned i=0;i<pass.bones;++i){low=std::min(low,pass.places[i].position[k]);high=std::max(high,pass.places[i].position[k]);}
+        const float scale=number(a+0x330+k*4);number(a+0x34C+k*4,(low-d->rig.reach)*scale);number(a+0x358+k*4,(high+d->rig.reach)*scale);}}
+    pass.actor=0;
+}
 void post_joint(Cpu*c){
     const uint32_t self=c->r[3],a=self?ld32(self+4):0,index=c->r[4];
-    if(valid_actor(a)){const auto*d=declaration(a);const bool head=int(index)==d->head,upper=int(index)==d->upper;const uint32_t morf=ld32(a+Morf),quaternions=morf?ld32(morf+0xAC):0;
+    if(valid_actor(a)){const auto*d=declaration(a);const uint32_t rig=rig_block(a);const bool head=int(index)==d->head,upper=int(index)==d->upper;const uint32_t morf=ld32(a+Morf),quaternions=morf?ld32(morf+0xAC):0;
         if((head||upper)&&quaternions&&index<d->rig.joint_names.size()){const uint32_t at=quaternions+index*16,anchor=a+(head?HeadAnchor:UpperAnchor);look_bounds::Quaternion input,output;look_bounds::Euler reference;for(unsigned k=0;k<4;++k)input[k]=number(at+4*k);for(unsigned k=0;k<3;++k)reference[k]=number(anchor+4*k);const auto&limits=d->spec.look_at;
             if(look_bounds::project(input,reference,(head?limits.yaw_degrees:limits.upper_yaw_degrees)*motion::Pi/180,limits.pitch_degrees*motion::Pi/180,head,output)){for(unsigned k=0;k<4;++k)if(output[k]!=input[k])number(at+4*k,float(output[k]));}
             else {if(!std::all_of(reference.begin(),reference.end(),[](double v){return std::isfinite(v);}))reference={0,0,0};const auto fallback=look_bounds::quaternion(reference);for(unsigned k=0;k<4;++k)number(at+4*k,float(fallback[k]));}
         }
+        if(rig&&ld32(rig+Posed)&&morf)pose_joint(a,*d,rig,morf,index);
     }c->r[3]=1;
 }
 void result(Cpu*c,uint32_t r){c->r[3]=r;}
@@ -383,7 +415,6 @@ uint32_t create_morf(Cpu* c,uint32_t data,uint32_t animation){
     c->f[1].ps0=1.0;
     return call(c,GC(0x025E4F64),{0,data,0,0,animation,2,0,0xFFFFFFFFu});
 }
-uint32_t rig_block(uint32_t a){const uint32_t b=ld32(a+RigSlot);return story_world_collision::proof::address(b,RigBytes)&&ld32(b)==RigMagic&&ld32(b+4)==ld32(a+4)&&ld32(a+RigSlot+4)==RigMagic?b:0;}
 // ---- the looks of a skinned model's materials (mod_actor_look.h): in the rig block, per actor
 look::Material read_look(uint32_t b,unsigned i){const uint32_t p=b+Looks+i*LookBytes;look::Material m;for(unsigned k=0;k<3;++k)m.colour[k]=number(p+4*k);m.glow=number(p+12);m.texture=ld32(p+16);m.hidden=ld32(p+20)!=0;return m;}
 void write_look(uint32_t b,unsigned i,const look::Material& m){const uint32_t p=b+Looks+i*LookBytes;for(unsigned k=0;k<3;++k)number(p+4*k,m.colour[k]);number(p+12,m.glow);st32(p+16,m.texture);st32(p+20,m.hidden);}
@@ -419,8 +450,8 @@ void material_values(uint32_t a,uint32_t model){
         }}
 }
 bool rig_create(Cpu*c,uint32_t a){
-    const uint32_t b=call(c,GC(0x0273AD10),{RigBytes});if(!story_world_collision::proof::address(b,RigBytes))return false;
-    std::memset(mem::ptr(b),0,RigBytes);st32(b,RigMagic);st32(b+4,ld32(a+4));number(b+SceneSpeed,1);number(b+FreezeSpeed,1);number(b+Speed,1);looks_create(a,b);st32(a+RigSlot,b);st32(a+RigSlot+4,RigMagic);return true;
+    const uint32_t bytes=rig_bytes(declaration(a)->rig.joint_names.size()),b=call(c,GC(0x0273AD10),{bytes});if(!story_world_collision::proof::address(b,bytes))return false;
+    std::memset(mem::ptr(b),0,bytes);st32(b,RigMagic);st32(b+4,ld32(a+4));number(b+SceneSpeed,1);number(b+FreezeSpeed,1);number(b+Speed,1);looks_create(a,b);st32(a+RigSlot,b);st32(a+RigSlot+4,RigMagic);return true;
 }
 // How a clip plays (mDoExt_McaMorf's frame control: rate +0x98, frame +0x9C, end +0xA2, state +0xA7 with 1 stopped, 2 looped).
 // The game sets the rate to 0 when a clip played once reaches its end, so the speed asked for is kept in the block.
@@ -453,6 +484,19 @@ void clip_step(Cpu*c,uint32_t a,uint32_t morf){
 }
 // a step without the clip moving on (a frozen actor)
 void clip_held(uint32_t a,uint32_t morf){if(const uint32_t b=rig_block(a);b&&ld32(b+StepFlags)&StepPlayed){number(b+StepFrom,number(morf+0x9C));number(b+StepTo,number(morf+0x9C));st32(b+StepFlags,StepPlayed);}}
+// This step's matrices right away (mDoExt_McaMorf::calc), for the mod's `posed` callback, the hit zones and the ride body: the
+// draw computes them again, so a blend must not go on a second time.
+void pose_evaluate(Cpu*c,uint32_t a,uint32_t morf){
+    KeepCpu keep(c);PoseScope scope(morf);if(!scope.root)return;
+    call(c,GC(0x025E55A0),{morf});pose_done(a,morf);number(morf+0xB4,number(morf+0xB0));
+}
+// WWHD_MOD_ACTOR_POSE_CHECK=1: how far the bones' places computed here are from the game's own matrices (once a second)
+void pose_check(uint32_t a,uint32_t model){
+    static const bool on=[]{const char*v=std::getenv("WWHD_MOD_ACTOR_POSE_CHECK");return v&&*v=='1';}();static unsigned n=0;if(!on||++n%30)return;
+    const uint32_t joints=ld32(model+0x2C),matrices=joints?ld32(joints+0x10):0;if(!matrices)return;double worst=0;unsigned at=0;
+    for(unsigned i=0;i<pose_pass.bones;++i){const auto& p=pose_pass.places[i].position;for(unsigned r=0;r<3;++r){double v=number(a+Matrix+r*16+12);for(unsigned k=0;k<3;++k)v+=double(number(a+Matrix+r*16+k*4))*p[k]*number(a+0x330+k*4);const double e=std::fabs(v-number(matrices+i*48+r*16+12));if(e>worst){worst=e;at=i;}}}
+    LOG("[mod_actor_pose] check actor=%08X bones=%u posed=%u worst=%.4f units at bone %u",a,pose_pass.bones,unsigned(ld32(rig_block(a)+Posed)),worst,at);
+}
 constexpr uint32_t WorldMotion=0x10C0,WorldMotionMagic=0x574D5431;
 using WaterState=story_world_motion::State;
 float water_radius(const Decl&d){float radius=0;for(const auto&p:d.collision->vertices)radius=std::max(radius,std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z));return radius;}
@@ -531,7 +575,7 @@ uint32_t phase=call(c,GC(0x02520460),{a+Phase,a+Name});if(phase!=4){if(phase>=5)
     // name was taken at the start) and the declaration now names the new one. The editor makes it again from the new
     // spec right away; not said as a failure (it was "its model could not be made in the game heap", issue #281).
     if(std::strncmp(reinterpret_cast<const char*>(mem::ptr(a+Name)),d->archive.c_str(),64)!=0){LOG("[mod_actor] %s:%s model changed while it was made (%.64s, now %s): made again",d->mod.c_str(),d->spec.id.c_str(),reinterpret_cast<const char*>(mem::ptr(a+Name)),d->archive.c_str());fail_create(a);result(c,5);return;}
-    if(!call(c,GC(0x025D63E8),{a,heap_callback,uint32_t(0x40000+RigBytes+64+mod_actor_body::heap_bytes(d->body)+(d->collision?story_world_collision::mesh::allocation_bytes(*d->collision):0))})){create_failed(a,"its model could not be made in the game heap");result(c,5);return;}
+    if(!call(c,GC(0x025D63E8),{a,heap_callback,uint32_t(0x40000+rig_bytes(kMaxBones)+64+mod_actor_body::heap_bytes(d->body)+(d->collision?story_world_collision::mesh::allocation_bytes(*d->collision):0))})){create_failed(a,"its model could not be made in the game heap");result(c,5);return;}
     if(heap_trace())report_heaps(a,"model_create",before,heaps(c));
 }
 const uint32_t token=ld32(a+0xB0),account=record(token-1),solid=ld32(a+0xF4),parent=solid?ld32(solid+0x24):0;
@@ -754,7 +798,7 @@ if(ld16(a+0xF8)==1){
     if(talk_actor==a){if(talk_trace())LOG("[mod_actor_talk] cancel actor=%08X",a);story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;animate(c,a,"idle",6,true);if(!emit(c,a,BehaviorEvent::TalkCancel)){result(c,1);return;}}
     st32(a+Talk,0);st32(a+TalkStatus,0);st16(a+0xFA,ld16(a+0xFA)|1);
 }
-if(d->mod=="world-objects-w0"){story_world_collision::proof::pose(c,a,call);transform(a);if(!story_world_collision::proof::move(c,a,call)){result(c,1);return;}}else{if(d->spec.water_object()&&!water_step(c,a,*d,false)){retire_world(c,a);fail_create(a);result(c,1);return;}transform(a);if(d->body.active){const auto body=body_context(a,*d);mod_actor_body::place(c,body,play);mod_actor_body::move_ride(c,body);}if(d->spec.world_object()&&!story_world_collision::native::move(c,a,world_identity(a,*d),call)){retire_world(c,a);fail_create(a);result(c,1);return;}if(d->spec.world_object()&&!grapple_update(c,a,*d)){retire_world(c,a);fail_create(a);result(c,1);return;}}heading_scope.complete=true;result(c,1);}
+if(d->mod=="world-objects-w0"){story_world_collision::proof::pose(c,a,call);transform(a);if(!story_world_collision::proof::move(c,a,call)){result(c,1);return;}}else{if(d->spec.water_object()&&!water_step(c,a,*d,false)){retire_world(c,a);fail_create(a);result(c,1);return;}transform(a);if(const uint32_t morf=ld32(a+Morf),rig=morf?rig_block(a):0;rig&&(ld32(rig+Posed)||d->posed)){pose_evaluate(c,a,morf);pose_check(a,ld32(a+Model));if(d->posed&&!emit(c,a,BehaviorEvent::Posed)){result(c,1);return;}}if(d->body.active){const auto body=body_context(a,*d);mod_actor_body::place(c,body,play);mod_actor_body::move_ride(c,body);}if(d->spec.world_object()&&!story_world_collision::native::move(c,a,world_identity(a,*d),call)){retire_world(c,a);fail_create(a);result(c,1);return;}if(d->spec.world_object()&&!grapple_update(c,a,*d)){retire_world(c,a);fail_create(a);result(c,1);return;}}heading_scope.complete=true;result(c,1);}
 void trace_pose(uint32_t actor,uint32_t model,uint32_t morf){
     static int remaining=[](){const char* value=std::getenv("WWHD_MOD_ACTOR_POSE_TRACE");return value?std::clamp(std::atoi(value),0,120):0;}();
     if(!remaining||!morf)return;const uint32_t joints=ld32(model+0x2C),matrix=joints?ld32(joints+0x10):0;const unsigned count=joints?ld16(joints+0x2C):0;
@@ -807,7 +851,7 @@ void draw_piece(Cpu*c,uint32_t a,const PieceDraw&piece){
         if(piece.light[k]==0){BackgroundLists::Pause pause(lists);call(c,GC(0x025626A4),{env,0u,a+0x314,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});continue;}
         call(c,GC(0x025626A4),{env,uint32_t(piece.light[k]),0u,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});}
 }
-void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});LookScope look_scope(a,m);DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root)call(c,GC(0x025E54D8),{morf});}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
+void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});LookScope look_scope(a,m);DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root){call(c,GC(0x025E54D8),{morf});pose_done(a,morf);}}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
 void resource_table(Cpu*c){
     const uint32_t info=c->r[3],key=c->r[4],heap=c->r[5];
     const uint32_t chars=key?ld32(key):0;
@@ -1198,6 +1242,23 @@ void material_refreshed(Cpu*,uint32_t model){
     const uint32_t a=found->second;if(!valid_actor(a)||ld32(a+Model)!=model){looked.erase(found);return;}
     material_values(a,model);
 }
+unsigned bone_index(Cpu*c,const Identity&id,const std::string& name){const uint32_t a=resolve(c,id);if(!a)return 0;const auto& names=declaration(a)->rig.joint_names;const auto it=std::find(names.begin(),names.end(),name);return it==names.end()?0:unsigned(it-names.begin())+1;}
+bool set_pose(Cpu*c,const Identity&id,const std::vector<std::pair<unsigned,pose::Bone>>& bones){
+    const uint32_t a=resolve(c,id),b=a?rig_block(a):0,morf=b?ld32(a+Morf):0;if(!morf)return false;const size_t count=declaration(a)->rig.joint_names.size();
+    for(const auto&[i,bone]:bones)if(i>=count||!pose::valid(bone))return false;
+    for(const auto&[i,bone]:bones)write_pose(b,i,bone);
+    unsigned posed=0;for(unsigned i=0;i<count;++i)posed+=ld32(b+Poses+i*PoseBytes)!=0;st32(b+Posed,posed);
+    if(posed)st32(morf+0xC4,a+PostObject);  // the game calls it after each bone's blend (look-at has it there already)
+    return true;
+}
+bool clear_pose(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id),b=a?rig_block(a):0;if(!b)return false;for(unsigned i=0;i<declaration(a)->rig.joint_names.size();++i)write_pose(b,i,{});st32(b+Posed,0);return true;}
+bool bone_matrix(Cpu*c,const Identity&id,unsigned bone,std::array<float,12>& out){
+    const uint32_t a=resolve(c,id),model=a?ld32(a+Model):0;if(!model||bone>=declaration(a)->rig.joint_names.size())return false;
+    const uint32_t joints=ld32(model+0x2C);if(!story_world_collision::proof::address(joints,0x30)||bone>=ld16(joints+0x2C))return false;
+    const uint32_t at=ld32(joints+0x10)+bone*48;if(!story_world_collision::proof::address(at,48))return false;
+    for(unsigned k=0;k<12;++k){out[k]=number(at+4*k);if(!std::isfinite(out[k])||std::fabs(out[k])>1e7f)return false;}return true;
+}
+bool set_pose_notifications(const std::string&mod,const std::string&id,bool enabled){const uint32_t token=declaration_token(mod,id);if(!token||(enabled&&!declarations[token-1].skinned))return false;declarations[token-1].posed=enabled;return true;}
 bool clip_passed(Cpu*c,const Identity&id,float frame){
     const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0,b=a?rig_block(a):0;if(!morf||!b)return false;
     const uint32_t flags=ld32(b+StepFlags);if(!(flags&StepPlayed))return false;  // it started in this step and hasn't moved yet

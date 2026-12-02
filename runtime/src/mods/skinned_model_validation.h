@@ -7,7 +7,7 @@
 #include <map>
 namespace skinned_models {
 struct Clip {std::string name;unsigned frames=0;};
-struct ModelInfo:static_models::ModelInfo {unsigned joints=0;std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;std::vector<Clip> clips;};
+struct ModelInfo:static_models::ModelInfo {unsigned joints=0;float reach=0;std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;std::vector<Clip> clips;};
 namespace detail {
 using mods::json::Value;
 using Matrix=std::array<double,16>;
@@ -90,7 +90,7 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
     // Unit-scale skeleton rotations (including future look-at) preserve norm. Sum
     // maximal authored translation lengths along each chain and bound each inverse
     // bound vertex; normalized nonnegative skinning is a convex combination.
-    double radius=0;for(const auto&[indices,weights,positions]:skinned)for(size_t v=0;v<positions.count;++v)for(size_t k=0;k<4;++k)if(weights.data[v*4+k]>0){const size_t j=size_t(indices.data[v*4+k]);double norm=0;for(size_t r=0;r<3;++r){double value=inverse.data[j*16+12+r];for(size_t c=0;c<3;++c)value+=inverse.data[j*16+c*4+r]*positions.data[v*3+c];norm+=value*value;}double bound=std::sqrt(norm);for(int n=int(j);n>=0;n=bone_parent[size_t(n)])bound+=translation_max[size_t(n)];radius=std::max(radius,bound*100);}
-    radius=radius*(1.0002+1e-5*world.size())+0.01;if(!std::isfinite(radius)||radius>1000000)return fail("animated model bounds exceed coordinate range");geometry.minimum.fill(-float(radius));geometry.maximum.fill(float(radius));static_cast<static_models::ModelInfo&>(info)=geometry;info.joints=unsigned(world.size());info.joint_names=std::move(joint_names);info.joint_parents=std::move(bone_parent);info.joint_look_compatible=std::move(look_compatible);info.clips=std::move(clips);return true;
+    double radius=0,reach=0;for(const auto&[indices,weights,positions]:skinned)for(size_t v=0;v<positions.count;++v)for(size_t k=0;k<4;++k)if(weights.data[v*4+k]>0){const size_t j=size_t(indices.data[v*4+k]);double norm=0;for(size_t r=0;r<3;++r){double value=inverse.data[j*16+12+r];for(size_t c=0;c<3;++c)value+=inverse.data[j*16+c*4+r]*positions.data[v*3+c];norm+=value*value;}double bound=std::sqrt(norm);reach=std::max(reach,bound*100);for(int n=int(j);n>=0;n=bone_parent[size_t(n)])bound+=translation_max[size_t(n)];radius=std::max(radius,bound*100);}
+    radius=radius*(1.0002+1e-5*world.size())+0.01;if(!std::isfinite(radius)||radius>1000000)return fail("animated model bounds exceed coordinate range");geometry.minimum.fill(-float(radius));geometry.maximum.fill(float(radius));static_cast<static_models::ModelInfo&>(info)=geometry;info.joints=unsigned(world.size());info.reach=float(reach);info.joint_names=std::move(joint_names);info.joint_parents=std::move(bone_parent);info.joint_look_compatible=std::move(look_compatible);info.clips=std::move(clips);return true;
 }
 }

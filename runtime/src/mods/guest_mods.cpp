@@ -1249,6 +1249,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
     {"wwhd_actor_play",svc_actor_play},{"wwhd_actor_play_speed",svc_actor_play_speed},{"wwhd_actor_clip_get",svc_actor_clip_get},{"wwhd_actor_clip_passed",svc_actor_clip_passed},
     {"wwhd_actor_material_color",svc_actor_material_color},{"wwhd_actor_material_glow",svc_actor_material_glow},{"wwhd_actor_material_texture",svc_actor_material_texture},{"wwhd_actor_material_show",svc_actor_material_show},
+    {"wwhd_actor_bone",svc_actor_bone},{"wwhd_actor_pose",svc_actor_pose},{"wwhd_actor_pose_clear",svc_actor_pose_clear},{"wwhd_actor_bone_matrix",svc_actor_bone_matrix},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
     {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
     {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <cassert>
 #include <cmath>
 #include <cstdarg>
@@ -29,7 +30,8 @@
 unsigned clip_recalculations=0;std::vector<uint32_t> clip_far_values;
 unsigned heading_exec_logs=0,heading_path_logs=0,heading_draw_logs=0;
 void log_msg(const char*fmt,...){if(std::getenv("WWHD_RUNTIME_TEST_TRACE")){va_list args;va_start(args,fmt);std::vfprintf(stderr,fmt,args);std::fputc('\n',stderr);va_end(args);}if(std::strstr(fmt,"[mod_actor_heading] phase=execute"))++heading_exec_logs;else if(std::strstr(fmt,"[mod_actor_heading] phase=path"))++heading_path_logs;else if(std::strstr(fmt,"[mod_actor_heading] phase=draw"))++heading_draw_logs;}
-namespace {uint32_t shape_watch=0;int shape_seen=1; // the shape flag as the draw sees it
+namespace {std::function<void()> pose_callback;unsigned pose_passes=0;std::array<float,4> pose_seen{}; // a mock of the game's skeleton pass
+uint32_t shape_watch=0;int shape_seen=1; // the shape flag as the draw sees it
 float clip_frames=0; // above 0: the mock of the clip player moves frames on
 constexpr uint32_t Arena=0x20000000,A=Arena+0x1000,Model=Arena+0x3000,Scratch=0x60004000,Native=Arena+0x5000,Play=Arena+0x10000;
 std::map<uint32_t,PpcFunc> registered,hooks;uint32_t next=0xF0000000;constexpr uint32_t Control=Arena+0x1D000,Task=Arena+0x1D800,ArchiveNode=Arena+0x1E000,ReferenceNode=Arena+0x1E100,ArchiveHash=0x6D6F6431;bool mounted=true;unsigned forgotten=0;unsigned original_calls=0,deleted=0,draws=0,registered_collision=0;bool combat_mode=false,carry_mode=false,world_mode=false,floating_mode=false;float wave_phase=0,wind_strength=.5f;uint32_t world_cursor=Arena+0x20000,world_body=0;unsigned world_sets=0,world_registers=0,world_releases=0,world_moves=0,world_wave_queries=0;unsigned carry_claims=0,carry_delete_requests=0,carry_keep_clears=0;bool carry_reward_allowed=true;bool skinned=false;unsigned attack_registrations=0,heart_queues=0,attack_destroys=0,attack_stts_inits=0,knockback_queries=0,attack_status_ctors=0,attack_cylinder_ctors=0,attack_status_destroys=0;unsigned morf_creates=0,morf_advances=0,clip_loads=0;constexpr uint32_t Morf=Arena+0x18000,Animation=Arena+0x6800,Root=Arena+0x6400;bool complete=false,fail_phase=false;bool clobber_search=false;bool target_hit=false;unsigned hit_clears=0,animation_sets=0,ground_queries=0;constexpr uint32_t Attack=Arena+0xF800,AttackStatus=Arena+0xF900;uint32_t radius=0,height=0;unsigned heap_getters=0,resource_allocations=0,resource_models=0;uint32_t backing_allocated=0,base_allocated=0;bool allow_talk=false;unsigned message_starts=0,talk_completions=0;uint32_t message_status=0xE;
@@ -63,7 +65,8 @@ case 0x025E535C:assert(skinned&&p[0]==Morf&&p[1]==A+0x314&&p[2]==0&&p[3]==0);++m
     if(ld8(Morf+0xA6)==2){while(frame>=clip_frames){frame-=clip_frames;state|=2;}while(frame<0){frame+=clip_frames;state|=2;}}
     else if(frame>=clip_frames){frame=clip_frames-.001f;rate=0;state|=1;}else if(frame<=0&&rate<0){frame=0;rate=0;state|=1;}
     st32(Morf+0x9C,f32_as_u32(frame));st32(Morf+0x98,f32_as_u32(rate));st8(Morf+0xA7,state);}return 0;
-case 0x025E54D8:assert(skinned&&p[0]==Morf);if(shape_watch)shape_seen=ld8(shape_watch);assert(ld32(Root+0x14)==0x1234&&ld32(Animation)==0x2345&&ld32(0x104B4628)==0x3456&&ld32(0x104B462C)==0x4567);st32(Root+0x14,Morf);st32(Animation,0xFFFFFFFF);st32(0x104B4628,Morf);st32(0x104B462C,Model);++draws;return 0;
+case 0x025E55A0:assert(skinned&&p[0]==Morf);++pose_passes;if(pose_callback){const Cpu keep=*c;pose_callback();*c=keep;}return 0;
+case 0x025E54D8:assert(skinned&&p[0]==Morf);if(pose_callback){const Cpu keep=*c;pose_callback();*c=keep;}if(shape_watch)shape_seen=ld8(shape_watch);assert(ld32(Root+0x14)==0x1234&&ld32(Animation)==0x2345&&ld32(0x104B4628)==0x3456&&ld32(0x104B462C)==0x4567);st32(Root+0x14,Morf);st32(Animation,0xFFFFFFFF);st32(0x104B4628,Morf);st32(0x104B462C,Model);++draws;return 0;
 case 0x025E7C6C:assert(p[0]==0);return Arena+0x12000;case 0x025E7CE0:assert(args.size()==8&&p[0]==Arena+0x12000&&p[1]==Arena+0x6000&&p[2]==Animation&&p[3]==1&&p[4]==2&&p[5]==0&&p[6]==0xFFFFFFFFu&&p[7]==0&&c->f[1].ps0==1);return 1;case 0x025E742C:assert(p[0]==Arena+0x12000);st32(p[0]+4,f32_as_u32(std::fmod(u32_as_f32(ld32(p[0]+4))+1.f,100.f)));return 0;case 0x025E7FC4:assert(p[0]==Arena+0x12000&&p[1]==Arena+0x6000);st32(p[1]+0x44,p[0]+0x10);st32(Arena+0x12000+4,f32_as_u32(float(c->f[1].ps0)));return 0;case 0x025E38E0:assert(args.size()==2&&p[1]==0x80000);st32(Model+0xAC,Arena+0x6000);return Model;case 0x025D63E8:{Cpu nested=*c;nested.r[3]=p[0];registered.at(p[1])(&nested);st32(p[0]+0xF4,Arena+0x7000);return nested.r[3];}case 0x02515F14:assert(p[1]==255);if(combat_mode){st32(p[0]+0xC,A);st32(p[0]+0x10,ld32(A+4));if(p[0]==A+0xA48)++attack_stts_inits;}return 0;case 0x0200BD2C:if(p[0]==A+0xA48)++attack_status_ctors;return 0;case 0x02515FB8:if(p[0]==A+0xA84)++attack_cylinder_ctors;return 0;case 0x02515860:if(p[0]==A+0xA48)++attack_status_destroys;return 0;
 case 0x025D8870:assert(combat_mode&&args.size()==8&&p[0]==A+0x314&&p[1]==0&&p[2]==0xFFFFFFFFu&&p[3]==0&&p[4]==0&&p[5]==0&&p[6]==4&&p[7]==0);++heart_queues;return 0x1234;
 case 0x02515A70:if(p[0]==A+0xA84)++attack_destroys;return 0;
@@ -365,6 +368,24 @@ st32(Play+0x5B34,Arena+0xF400);st32(A+4,42);st16(A+0xE,mod_actor::kProfile);st32
             assert(!mod_actor::material_glow(&c,identity,"scale",1)&&!mod_actor::material_glow(&c,identity,"gem",5)&&!mod_actor::material_colour(&c,identity,"gem",-1,0,0)&&!mod_actor::material_texture(&c,identity,"gem","unknown"));
             assert(mod_actor::begin_scene(&c,identity,58)&&mod_actor::material_glow(&c,identity,"gem",0)&&mod_actor::end_scene(&c,identity,58)&&mod_actor::material_colour(&c,identity,"hide",1,1,1));st32(Words+8,0x777);light();method(c,4);mod_actor::material_refreshed(&c,Model);assert(colour(0,7,0)==.5f&&ld32(Materials+0xA0)==0);
             st32(Model+0xAC,Arena+0x6000);
+        }
+        { // bones from code: applied in the game's callback after each bone's blend, taken back after the pass, the same step's matrices
+            constexpr uint32_t Infos=Arena+0x15000,Quats=Arena+0x15100;const uint32_t old_infos=ld32(Morf+0xA8),old_quats=ld32(Morf+0xAC);st32(Morf+0xA8,Infos);st32(Morf+0xAC,Quats);
+            auto clip_values=[&]{for(unsigned i=0;i<3;++i){for(unsigned k=0;k<3;++k){st32(Infos+i*32+k*4,f32_as_u32(1));st32(Infos+i*32+0x14+k*4,f32_as_u32(k==1?float(10*(i+1)):0.f));}for(unsigned k=0;k<4;++k)st32(Quats+i*16+k*4,f32_as_u32(k==3?1.f:0.f));}};
+            auto quaternion=[&](unsigned i,unsigned k){return u32_as_f32(ld32(Quats+i*16+k*4));};auto offset=[&](unsigned i,unsigned k){return u32_as_f32(ld32(Infos+i*32+0x14+k*4));};
+            const uint32_t callback=ld32(ld32(ld32(Morf+0xC4))+0xC);pose_callback=[&]{for(unsigned i=0;i<3;++i){c.r[3]=ld32(Morf+0xC4);c.r[4]=i;registered.at(callback)(&c);}pose_seen={quaternion(1,1),offset(1,0),offset(2,1),u32_as_f32(ld32(Infos+2*32))};};
+            using namespace mod_actor::pose;assert(mod_actor::bone_index(&c,identity,"body")==2&&mod_actor::bone_index(&c,identity,"tail")==0);clip_values();
+            const auto passes=pose_passes;method(c,2);assert(pose_passes==passes); // no pose: no extra pass
+            Bone turn{Rotate|Replace|ActorSpace,1,{0,.70710678f,0,.70710678f},{},1},move{Move,1,{0,0,0,1},{5,0,0},1};move.flags|=Rotate;move.rotation=turn.rotation;
+            assert(mod_actor::set_pose(&c,identity,{{1,move},{2,{Scale,1,{0,0,0,1},{},0}}}));st32(Morf+0xB0,f32_as_u32(.75f));st32(Morf+0xB4,f32_as_u32(.5f));method(c,2);
+            assert(pose_passes==passes+1&&std::fabs(pose_seen[0]-.70710678f)<1e-5f&&pose_seen[1]==5&&pose_seen[2]==30&&pose_seen[3]==kMinScale);
+            assert(quaternion(1,1)==0&&quaternion(1,3)==1&&offset(1,0)==0&&u32_as_f32(ld32(Infos+2*32))==1&&u32_as_f32(ld32(Morf+0xB4))==.75f); // the clip's own values are back, the blend isn't done twice
+            method(c,4);assert(quaternion(1,1)==0&&pose_seen[1]==5); // the draw's pass too
+            Bone wrong=turn;wrong.weight=2;assert(!mod_actor::set_pose(&c,identity,{{0,turn},{1,wrong}})&&!mod_actor::set_pose(&c,identity,{{3,turn}}));method(c,2);assert(pose_seen[1]==5); // nothing of a refused call
+            assert(mod_actor::set_pose(&c,identity,{{1,{}},{2,{}}}));const auto after=pose_passes;method(c,2);assert(pose_passes==after);
+            assert(mod_actor::set_pose(&c,identity,{{1,move}})&&mod_actor::clear_pose(&c,identity));method(c,2);assert(pose_passes==after);
+            assert(mod_actor::set_pose_notifications("test","post",true));const auto events_before=std::count(events.begin(),events.end(),mod_actor::BehaviorEvent::Posed);method(c,2);assert(pose_passes==after+1&&std::count(events.begin(),events.end(),mod_actor::BehaviorEvent::Posed)==events_before+1);assert(mod_actor::set_pose_notifications("test","post",false));
+            pose_callback={};st32(Morf+0xA8,old_infos);st32(Morf+0xAC,old_quats);
         }
         { // clips from code: speed, start frame, restart, the end, passed frames, a scene in between
             clip_frames=20;mod_actor::ClipState clip;auto steps=[&](unsigned n){while(n--)method(c,2);};

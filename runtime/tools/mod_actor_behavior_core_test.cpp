@@ -17,6 +17,7 @@ void registration_contract(){
  assert(!r.register_behavior("foreign",7,t,owned));assert(!r.register_behavior("",7,t,owned));assert(!r.register_behavior("owner",0,t,owned));
  bool attempted=false;assert(r.register_behavior("owner",7,t,[&](const std::string& owner,uint32_t fn){attempted=true;assert(!r.register_behavior("owner",8,t,owned));return owned(owner,fn);}));assert(attempted);assert(r.registrations()==1);
  assert(!r.register_behavior("owner",7,t,owned));
+ {Registry versions;Table two=t;two.size=36;two.version=2;two.posed=0x114;Table bad=two;bad.version=1;assert(!versions.register_behavior("owner",8,bad,owned));bad=two;bad.size=32;assert(!versions.register_behavior("owner",8,bad,owned));bad=t;bad.posed=0x114;assert(!versions.register_behavior("owner",8,bad,owned));assert(versions.register_behavior("owner",8,two,[](const std::string&,uint32_t){return true;}));}
  Table optional=t;optional.draw=optional.talk=optional.on_hit=0;assert(r.register_behavior("owner",8,optional,owned));
  Registry throwing;try{throwing.register_behavior("owner",7,t,[](const auto&,auto)->bool{throw std::runtime_error("adapter");});assert(false);}catch(const std::runtime_error&){}assert(throwing.register_behavior("owner",7,t,owned));
 }
