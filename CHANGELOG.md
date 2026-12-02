@@ -403,6 +403,12 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
+- **macOS app made by setup outside a portable release** (a source build's setup): the game looked for its randomized
+  games and code-mod builds inside `Wind Waker HD.app` instead of its data folder. Settings › Randomizer listed no games,
+  a randomized game or a code-mod build chosen for the next start never started, and a restart into a new one failed.
+  The app now uses the data folder, and the builds it starts keep the app's graphics settings. A randomized game chosen
+  earlier plays from the next start; Settings › Randomizer switches back to the game as it is. Games and saves stay where
+  they are. The downloaded releases are portable and were not affected.
 - **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
   Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
   it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:

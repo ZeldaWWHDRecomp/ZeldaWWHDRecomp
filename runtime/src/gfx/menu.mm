@@ -74,20 +74,32 @@ static NSString* portable_prefs_path() {
     return host::portable() ? @((host::portable_user_dir() + "/graphics.plist").c_str()) : nil;
 }
 static NSMutableDictionary* g_portable_prefs;
+// The user defaults of setup's macOS app also for a build the app started from code-builds (a randomized game, another
+// code-mod choice: mods/code_mods.cpp sets WWHD_APP_BUNDLE); outside its bundle the standard ones would be others.
+static NSUserDefaults* app_defaults() {
+    static NSUserDefaults* defaults = [] {
+        const char* app = getenv("WWHD_APP_BUNDLE");
+        NSString* own = NSBundle.mainBundle.bundleIdentifier;
+        NSString* id = app && *app ? [NSBundle bundleWithPath:@(app)].bundleIdentifier : nil;
+        NSUserDefaults* d = id && ![id isEqualToString:own] ? [[NSUserDefaults alloc] initWithSuiteName:id] : nil;
+        return d ?: NSUserDefaults.standardUserDefaults;
+    }();
+    return defaults;
+}
 static id pref(NSString* key) {
     if (NSString* p = portable_prefs_path()) {
         if (!g_portable_prefs)
             g_portable_prefs = [[NSDictionary dictionaryWithContentsOfFile:p] mutableCopy] ?: [NSMutableDictionary new];
         return g_portable_prefs[key];
     }
-    return [NSUserDefaults.standardUserDefaults objectForKey:key];
+    return [app_defaults() objectForKey:key];
 }
 static void set_pref(NSString* key, id value) {
     if (portable_prefs_path()) {
         pref(key);  // loads the file
         g_portable_prefs[key] = value;
     } else {
-        [NSUserDefaults.standardUserDefaults setObject:value forKey:key];
+        [app_defaults() setObject:value forKey:key];
     }
 }
 #ifdef WWHD_HAS_VULKAN

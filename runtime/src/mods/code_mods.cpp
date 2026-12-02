@@ -6,7 +6,12 @@
 #include "randomizer_fallback.h"
 #include "../overlay/hostui.h"
 #include "../platform/host.h"
+#include "../platform/start_folder.h"
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <cstdio>
@@ -56,6 +61,21 @@ bool replace(const std::string& executable,std::string& error){
     execv(executable.c_str(),argv.data());error="Cannot restart the game (error "+std::to_string(errno)+")";return false;
 #endif
 }
+#ifdef __APPLE__
+bool same_contents(const fs::path& a,const fs::path& b){
+    std::error_code ec;
+    const auto size=fs::file_size(a,ec);
+    if(ec||size!=fs::file_size(b,ec)||ec)return false;
+    std::ifstream fa(a,std::ios::binary),fb(b,std::ios::binary);
+    std::vector<char> x(1<<20),y(1<<20);
+    for(auto left=size;left;){
+        const auto n=std::streamsize(std::min<std::uintmax_t>(left,x.size()));
+        if(!fa.read(x.data(),n)||!fb.read(y.data(),n)||std::memcmp(x.data(),y.data(),size_t(n)))return false;
+        left-=std::uintmax_t(n);
+    }
+    return true;
+}
+#endif
 fs::path selected(){
     if(!fs::is_regular_file(install_dir/"code-mods-active.json"))return {};
     auto active=read(install_dir/"code-mods-active.json");
@@ -79,7 +99,14 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
     launch_args.assign(argv,argv+argc);
     g_fixed_build=fixed_build;
     if(const char* dir=std::getenv("WWHD_INSTALL_DIR"))install_dir=dir;
-    else install_dir=fs::path(host::exe_dir()).parent_path();
+    else install_dir=start_folder::install_folder(host::exe_dir());
+#ifdef __APPLE__
+    // setup's macOS app (only the executable is in it): a build started from it keeps its settings (gfx/menu.mm)
+    const fs::path exe_folder=host::exe_dir();
+    const fs::path bundle=exe_folder.parent_path().parent_path();
+    const bool in_app=exe_folder.filename()=="MacOS"&&bundle.extension()==".app";
+    if(in_app)environment("WWHD_APP_BUNDLE",bundle.string());
+#endif
     // the decomp version outside a portable release lives in DATA/decomp/bin (tools/installer/decomp_setup.py
     // exe_path): its install folder is DATA, the folder with setup's install.json, not DATA/decomp
     if(fixed_build&&!std::getenv("WWHD_INSTALL_DIR")&&install_dir.filename()=="decomp"&&
@@ -121,6 +148,11 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
         }
         auto current=fs::path(host::exe_dir())/fs::path(argv[0]).filename();
         if(fs::exists(current)&&fs::equivalent(current,exe))return;
+#ifdef __APPLE__
+        // setup keeps a copy of the app's own build in code-builds: that one plays from the app itself (its name, icon
+        // and microphone description)
+        if(in_app&&same_contents(current,exe))return;
+#endif
         std::string error;if(!replace(exe.string(),error))fprintf(stderr,"[code mods] %s; retaining previous build\n",error.c_str());
     }catch(const std::exception& e){fprintf(stderr,"[code mods] %s; retaining previous build\n",e.what());}
 }
