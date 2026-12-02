@@ -9,6 +9,7 @@
 #include <memory>
 #include "story_world_collision_mesh.h"
 #include "story_world_placement.h"
+#include "mod_actor_look.h"
 struct Cpu;
 namespace mod_actor {
 inline constexpr uint16_t kProfile=0x7FFE,kWorldProfile=0x7FF6;
@@ -31,7 +32,12 @@ bool room_height_range(const std::string& stage,int room,float& low,float& high,
 bool register_collision(const std::string& mod,const std::string& model,std::shared_ptr<const story_world_collision::mesh::Mesh>);
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
-struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;};
+// What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
+// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material).
+struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
+    struct Material {std::string name;std::vector<unsigned> slots;look::Material look;};
+    struct Texture {std::string id;int32_t offset=0;};
+    std::vector<Material> materials;std::vector<Texture> textures;bool high=false;};
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;
@@ -86,6 +92,16 @@ bool play_clip(Cpu*,const Identity&,const std::string& clip,const ClipPlay&);
 bool clip_speed(Cpu*,const Identity&,float speed);
 bool clip_state(Cpu*,const Identity&,ClipState&);
 bool clip_passed(Cpu*,const Identity&,float frame);
+// The look of one of the model's materials for this actor (mod_actor_look.h): false for an unknown material or texture or a
+// value out of range. An empty texture id gives the material its own back. Allowed at any time but during draw.
+bool material_colour(Cpu*,const Identity&,const std::string& material,float red,float green,float blue);
+bool material_glow(Cpu*,const Identity&,const std::string& material,float glow);
+bool material_texture(Cpu*,const Identity&,const std::string& material,const std::string& texture);
+bool material_show(Cpu*,const Identity&,const std::string& material,bool shown);
+// The looks are written where the game refreshes a model's material values (native_texture_refresh.h): needed when a
+// skinned model is declared. material_refreshed is the observer.
+bool skinned_declared();
+void material_refreshed(Cpu*,uint32_t model);
 // The boss camera (mod_actor_camera.h): this step the camera takes the game's camera type `type` ("" keeps the
 // room's) with the actor as its target, and/or the forced lock-on (lock), looking at `local` (a point in the actor's
 // space); asked again every step, or it ends. No type and no lock ends it now. False: unknown type, bad point.

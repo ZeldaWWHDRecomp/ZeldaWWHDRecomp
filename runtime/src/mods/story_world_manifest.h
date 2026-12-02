@@ -41,7 +41,11 @@ struct StoryAction {
 // and room; `material`: the default kit material, `materials`: model material -> kit material), as a mod stage's
 // ground is; built on the player's machine (tools/story_mods/kit_model.py, story_kit_models.h) and drawn like a
 // game piece, with the background light of the room it stands in (docs/world-objects.md, "Kit models").
-struct ManifestModel { std::string id,source,kind="static"; std::string kit_stage; int kit_room=-1; std::string kit_material; std::vector<std::pair<std::string,std::string>> kit_materials; };
+struct ManifestModel { std::string id,source,kind="static"; std::string kit_stage; int kit_room=-1; std::string kit_material; std::vector<std::pair<std::string,std::string>> kit_materials;
+    // A skinned model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits), pictures
+    // code can show on its materials (id -> package file), and how its materials look from the start.
+    struct Look {std::string material;float glow=0,red=1,green=1,blue=1;};
+    bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks; };
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -429,9 +433,14 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
     using namespace world_manifest;out.clear();const auto& list=m.get("models");
     if(list.type==Value::Null)return true;
     if(list.type!=Value::Array||list.array.size()>8)return why="models must be a list of up to 8",false;
+    auto package_file=[](const std::string& s,const char* extension){
+        if(s.size()<5||s.size()>240||s.front()=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.substr(s.size()-4)!=extension)return false;
+        for(unsigned char c:s)if(c<32||c==127)return false;
+        for(size_t start=0;;){const auto end=s.find('/',start);const auto part=s.substr(start,end==std::string::npos?end:end-start);if(part.empty()||part=="."||part=="..")return false;if(end==std::string::npos)return true;start=end+1;}
+    };
     std::vector<ManifestModel> parsed;
     for(const auto& v:list.array){
-        if(!keys(v,{"id","source","kind","kit","material","materials"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
+        if(!keys(v,{"id","source","kind","kit","material","materials","detail","textures"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
         const std::string kind=v.object.contains("kind")?v.get("kind").string():"static";
         if(kind!="static"&&kind!="skinned"&&kind!="kit")return why="model kind must be static, skinned or kit",false;
         ManifestModel model{v.get("id").text,{},kind};
@@ -445,7 +454,21 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
             if(v.object.contains("material")){if(!material_name(v.get("material")))return why="model "+model.id+": invalid kit material",false;model.kit_material=v.get("material").text;}
             if(v.object.contains("materials")){const auto& mm=v.get("materials");if(mm.type!=Value::Object||mm.object.size()>16)return why="model "+model.id+": materials maps up to 16 model materials to kit materials",false;
                 for(const auto&[name,kit_name]:mm.object){if(!material_name(Value(name))||!material_name(kit_name))return why="model "+model.id+": invalid material mapping",false;model.kit_materials.emplace_back(name,kit_name.text);}}
-        }else if(v.object.contains("kit")||v.object.contains("material")||v.object.contains("materials"))return why="model "+model.id+": kit, material and materials are for kind kit",false;
+        }else if(v.object.contains("kit")||v.object.contains("material")||(kind!="skinned"&&v.object.contains("materials")))return why="model "+model.id+": kit and material are for kind kit, materials for the kinds kit and skinned",false;
+        if(kind!="skinned"&&(v.object.contains("detail")||v.object.contains("textures")))return why="model "+model.id+": detail and textures are for kind skinned",false;
+        if(kind=="skinned"){
+            if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
+            if(v.object.contains("textures")){const auto& t=v.get("textures");
+                if(!model.high)return why="model "+model.id+": textures (pictures code shows on its materials) need \"detail\": \"high\"",false;
+                if(t.type!=Value::Object||t.object.empty()||t.object.size()>16)return why="model "+model.id+": textures maps 1 to 16 ids to PNG files of the package",false;
+                for(const auto&[name,file]:t.object){if(!id(Value(name))||name.size()>24||file.type!=Value::String||!package_file(file.text,".png"))return why="model "+model.id+": texture "+name+" needs an id of up to 24 characters and a package-relative .png",false;model.textures.emplace_back(name,file.text);}}
+            if(v.object.contains("materials")){const auto& mm=v.get("materials");if(mm.type!=Value::Object||mm.object.size()>16)return why="model "+model.id+": materials maps up to 16 of the model's materials to their look",false;
+                for(const auto&[name,look]:mm.object){ManifestModel::Look l;l.material=name;const auto& colour=look.get("color");float rgb[3]={1,1,1};
+                    bool ok=look.type==Value::Object&&keys(look,{"glow","color"})&&!name.empty()&&name.size()<=64&&(look.get("glow").type==Value::Null||number(look.get("glow"),0,4,l.glow))&&(colour.type==Value::Null||(colour.type==Value::Array&&colour.array.size()==3));
+                    if(ok&&colour.type==Value::Array)for(size_t k=0;k<3;++k)ok&=number(colour.array[k],0,4,rgb[k]);
+                    if(!ok)return why="model "+model.id+": material "+name+" takes glow (0 to 4) and color ([red, green, blue], 0 to 4 each, 1 as painted)",false;
+                    l.red=rgb[0];l.green=rgb[1];l.blue=rgb[2];model.looks.push_back(l);}}
+        }
         const auto& source=v.get("source").text;
         if(source.empty()||source.size()>240||source.front()=='/'||source.find('\\')!=std::string::npos||source.find(':')!=std::string::npos||source.size()<5||source.substr(source.size()-4)!=".glb")return why="model source must be a package-relative .glb",false;
         size_t start=0;while(start<=source.size()){const auto end=source.find('/',start);const auto part=source.substr(start,end==std::string::npos?end:end-start);if(part.empty()||part=="."||part=="..")return why="invalid model source path",false;if(end==std::string::npos)break;start=end+1;}
@@ -458,7 +481,7 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
 // preparation options too ("replace", "collision", "generation", "shoreline"; issue #281): what parse_models reads.
 inline mods::json::Value model_declaration(const mods::json::Value& request){
     mods::json::Value out;out.type=mods::json::Value::Object;
-    for(const char* key:{"id","source","kind","kit","material","materials"})if(request.object.contains(key))out[key]=request.get(key);
+    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures"})if(request.object.contains(key))out[key]=request.get(key);
     return out;
 }
 // a "path" object (ManifestPath); `resident`: a placed resident's route (1..15 points after its

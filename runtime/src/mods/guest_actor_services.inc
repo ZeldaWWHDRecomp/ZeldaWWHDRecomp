@@ -138,6 +138,11 @@ void svc_actor_clip_get(Cpu* c){
     std::memset(mem::ptr(out+24),0,40);std::memcpy(mem::ptr(out+24),state.clip.data(),std::min(size_t(32),state.clip.size()));c->r[3]=1;
 }
 void svc_actor_clip_passed(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];const float frame=float(c->f[1].ps0);c->r[3]=actor_binding(c,handle,mod.id)&&mod_actor::clip_passed(c,g_actor_identities.at(handle),frame);}
+bool actor_material(Cpu* c,std::optional<mod_actor::Identity>& id,std::string& material){auto& mod=owner(c);const uint32_t name=c->r[4];id=actor_mutable(c);return id&&mod_string(mod,name,64,material)&&!material.empty();}
+void svc_actor_material_color(Cpu* c){std::optional<mod_actor::Identity> id;std::string m;const float r=float(c->f[1].ps0),g=float(c->f[2].ps0),b=float(c->f[3].ps0);c->r[3]=actor_material(c,id,m)&&mod_actor::material_colour(c,*id,m,r,g,b);}
+void svc_actor_material_glow(Cpu* c){std::optional<mod_actor::Identity> id;std::string m;const float glow=float(c->f[1].ps0);c->r[3]=actor_material(c,id,m)&&mod_actor::material_glow(c,*id,m,glow);}
+void svc_actor_material_show(Cpu* c){std::optional<mod_actor::Identity> id;std::string m;const uint32_t shown=c->r[5];c->r[3]=shown<=1&&actor_material(c,id,m)&&mod_actor::material_show(c,*id,m,shown);}
+void svc_actor_material_texture(Cpu* c){std::optional<mod_actor::Identity> id;std::string m,texture;const uint32_t name=c->r[5];auto& mod=owner(c);c->r[3]=actor_material(c,id,m)&&(!name||mod_string(mod,name,24,texture))&&mod_actor::material_texture(c,*id,m,texture);}
 void svc_actor_walk(Cpu* c){
     auto& mod=owner(c);const auto id=actor_mutable(c);const uint32_t points=c->r[4],count=c->r[5],loop=c->r[6];const float speed=float(c->f[1].ps0);c->r[3]=0;
     if(!id||count<2||count>16||loop>1||!actor_buffer(c,mod,points,count*12))return;

@@ -19,7 +19,7 @@ SPINE = 22          # spine bones
 STEP = .5           # metres between them
 GROUND = .42        # the resting body's axis above the floor
 SIDES = 12          # corners of the body's cross-section
-TEXTURE = 256       # side of the hide and crest pictures
+TEXTURE = 1024      # side of the hide pictures, and width of the crest's
 HEAD, JAW, LID_L, LID_R = SPINE, SPINE + 1, SPINE + 2, SPINE + 3
 
 JOINTS = [('spine%02d' % i, i - 1, (0., 0., -STEP * i)) for i in range(SPINE)]
@@ -63,11 +63,20 @@ def key(points, t):
 # ---- pictures --------------------------------------------------------------------------------------------------
 
 def png(size, pixel):
+    """RGBA where something is clear, else RGB; colours in steps of 4 and rows stored as differences, to keep the files small"""
     def chunk(kind, body):
         return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xffffffff)
     w, h = size
-    rows = b''.join(b'\0' + bytes(min(255, max(0, int(v))) for x in range(w) for v in pixel((x + .5) / w, (y + .5) / h)) for y in range(h))
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b'')
+    rows = [[min(255, max(0, int(v / 4) * 4)) if k < 3 else int(v) for x in range(w) for k, v in enumerate(pixel((x + .5) / w, (y + .5) / h))] for y in range(h)]
+    wide = any(v < 255 for row in rows for v in row[3::4])
+    if not wide:
+        rows = [[v for k, v in enumerate(row) if k % 4 != 3] for row in rows]
+    data, before = bytearray(), [0] * (w * (4 if wide else 3))
+    for row in rows:
+        data += b'\2' + bytes((v - u) & 255 for v, u in zip(row, before))  # filter 2: the difference to the row above
+        before = row
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6 if wide else 2, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(bytes(data), 9)) + chunk(b'IEND', b''))
 
 
 def mix(a, b, t):
@@ -93,6 +102,16 @@ def hide(u, v):
         colour = mix(colour, (226, 164, 60), .7)
     shade = tone * (1.12 - .55 * smooth((edge - .35) / .5))
     return tuple(c * shade for c in colour) + (255,)
+
+
+def scarred(u, v):
+    """the hide after a fight: three long open cuts across the back"""
+    r, g, b, a = hide(u, v)
+    for centre, lean, width in ((.22, .5, .012), (.5, -.35, .016), (.74, .6, .01)):
+        d = abs(v - centre - (u - .5) * lean * .3 - .006 * math.sin(u * 90)) / width
+        if d < 1.8 and .28 < u < .72:
+            r, g, b = mix((150, 24, 30), (24, 8, 12), 1 - d) if d < 1 else mix((r, g, b), (52, 26, 30), 1 - (d - 1) / .8)
+    return (r, g, b, a)
 
 
 def crest(u, v):
@@ -388,6 +407,6 @@ def hall():
 
 if __name__ == '__main__':
     here = pathlib.Path(__file__).resolve().parent
-    for name, data in (('wyrm.glb', make()), ('hall.glb', hall())):
+    for name, data in (('wyrm.glb', make()), ('hall.glb', hall()), ('hide_scarred.png', png((TEXTURE // 2, TEXTURE // 2), scarred))):
         (here / name).write_bytes(data)
         print(name, len(data), 'bytes')

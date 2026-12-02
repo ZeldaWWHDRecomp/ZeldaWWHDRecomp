@@ -22,6 +22,17 @@ int main() {
         std::vector<ManifestScene> sc;std::string w;
         assert(parse_scenes(m,sc,w)&&sc.size()==1&&sc[0].stage=="stage:rime"&&sc[0].room==5);
     }
+    { // a skinned model's details
+        std::vector<ManifestModel> models;std::string reason;
+        auto parse=[&](const std::string& fields,const char* kind="skinned"){return parse_models(mods::json::parse(R"({"models":[{"id":"wyrm","source":"assets/wyrm.glb","kind":")"+std::string(kind)+"\""+(fields.empty()?"":","+fields)+"}]}"),models,reason);};
+        assert(parse("")&&!models[0].high&&models[0].textures.empty()&&models[0].looks.empty());
+        assert(parse(R"("detail":"high","textures":{"hurt":"assets/hurt.png"},"materials":{"gem":{"glow":1.5},"hide":{"color":[1,0.5,2]}})")&&models[0].high&&models[0].textures.size()==1&&models[0].textures[0].second=="assets/hurt.png"&&models[0].looks.size()==2);
+        assert(models[0].looks[0].material=="gem"&&models[0].looks[0].glow==1.5f&&models[0].looks[0].red==1&&models[0].looks[1].green==.5f&&models[0].looks[1].blue==2);
+        assert(parse(R"("detail":"standard","materials":{"gem":{"glow":1}})")&&!models[0].high);
+        for(const char* bad:{R"("detail":"best")",R"("detail":true)",R"("textures":{"hurt":"a.png"})",R"("detail":"high","textures":{})",R"("detail":"high","textures":{"hurt":"a.jpg"})",R"("detail":"high","textures":{"hurt":"../a.png"})",R"("detail":"high","textures":{"hurt":"/a.png"})",
+            R"("detail":"high","textures":{"Hurt!":"a.png"})",R"("materials":{"gem":{"glow":5}})",R"("materials":{"gem":{"glow":-1}})",R"("materials":{"gem":{"color":[1,1]}})",R"("materials":{"gem":{"shine":1}})",R"("materials":{"gem":1})",R"("kit":{"stage":"sea","room":1})"})assert(!parse(bad)&&!reason.empty());
+        for(const char* bad:{R"("detail":"high")",R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})"})assert(!parse(bad,"static"));
+    }
     { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
         using story_notebook::world_manifest::own_stage_reference;
         assert(own_stage_reference("stage:lab")&&own_stage_reference("stage:rime-observatory.r_7"));

@@ -374,11 +374,57 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
 REPRODUCIBLE_SHA256 = 'd535e98bce708bb8e94eb06818b8a2d22b5114cf7116fb7c84fe63a56e6e5f64'
 
 
+def pictures_file(entries):
+    """the runtime's file of compressed pictures (actor_textures_bc.h pack)"""
+    head, data = b'WMTX' + struct.pack('<II', 1, len(entries)), b''
+    for name, (w, h, fmt) in entries:
+        block = 8 if fmt == 0x431 else 16
+        image, mips = bytes([len(data) % 251 + 1]) * (max(64, w // 4) * (h // 4) * block), b'm' * 2048
+        head += struct.pack('<32s5I13I2I', name.encode(), w, h, fmt, 2, max(64, w // 4), len(image), *([0] * 12), len(image), len(mips))
+        data += image + mips
+    return head + b'\0' * (-len(head) % 16) + data
+
+
+class Detailed(unittest.TestCase):
+    """"detail": "high": compressed pictures from the runtime, a material for every part, extra pictures code can show"""
+    def build(self, entries, model=None):
+        data = skinned_glb(THREE, [(0, LOWER), (1, UPPER), (2, LEAF), (0, UPPER)])
+        with tempfile.TemporaryDirectory() as folder:
+            path, pictures = os.path.join(folder, 'm.glb'), os.path.join(folder, 'm.textures')
+            with open(path, 'wb') as f: f.write(data)
+            with open(pictures, 'wb') as f: f.write(pictures_file(entries) if isinstance(entries, list) else entries)
+            model, info = skin.read_glb(path, True)
+            model['detailed'] = True
+            return model, info, skin.build_bfres(skin_template(), model, 'detailed', skin.read_pictures(pictures))
+
+    def test_pictures_materials_and_extras(self):
+        entries = [('image0', (1024, 1024, 0x431)), ('image1', (128, 64, 0x431)), ('image2', (64, 64, 0x433)), ('tx_hurt', (512, 8, 0x431))]
+        model, info, out = self.build(entries)
+        self.assertEqual((info['materials'], info['textures']), (3, 3))
+        f = base.Bfres(out); fm = f.dict(f.rel(0x20))[0][1]
+        shapes, materials, textures = f.dict(f.rel(fm + 0x14)), f.dict(f.rel(fm + 0x18)), dict(f.dict(f.rel(0x24)))
+        self.assertEqual([f.u16(at + 0xE) for _, at in shapes], [0, 1, 2, 3])  # two parts share a GLB material: one each here
+        self.assertEqual([f.cstr(f.rel(f.rel(at + 0x28))) for _, at in materials], ['mm_colour00', 'mm_colour01', 'mm_colour02', 'mm_colour00'])
+        for name, (w, h, fmt) in entries:
+            t = textures['mm_colour0' + name[5:] if name.startswith('image') else name]; s = t + 4
+            self.assertEqual((f.u32(s + 4), f.u32(s + 8), f.u32(s + 0x10), f.u32(s + 0x14), f.u32(s + 0x30), f.u32(s + 0x3C), f.u32(t + 0x7C)), (w, h, 2, fmt, 1, max(64, w // 4), 2))
+            self.assertEqual((f.rel(t + 0xB0) % 0x2000, f.rel(t + 0xB4) % 0x2000, out[f.rel(t + 0xB4)]), (0, 0, ord('m')))
+        self.assertEqual(model['texture_offsets'], {'hurt': textures['tx_hurt'] - materials[0][1]})
+
+    def test_limits(self):
+        good = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
+        self.build(good)
+        for entries, words in ((good[:2], 'another model'), ([('image0', (2048, 64, 0x431))] + good[1:], 'invalid compressed texture'),
+                               ([('image0', (64, 64, 0x1A))] + good[1:], 'invalid compressed texture'), (pictures_file(good)[:-100], 'truncated'), (b'nope' * 8, 'invalid compressed')):
+            with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
+
+
 class RichCreature(unittest.TestCase):
     """the moor wyrm of examples/guest-mods/sdk-v3-rich-creature: more clips than a model could have before"""
     def test_example_reads(self):
         path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/wyrm.glb'
-        _, info = skin.read_glb(str(path))
+        with self.assertRaisesRegex(skin.BuildError, 'exceed 512'): skin.read_glb(str(path))
+        _, info = skin.read_glb(str(path), True)
         self.assertEqual((info['bones'], info['materials'], info['cutout_materials']), (26, 4, 1))
         self.assertEqual([c['name'] for c in info['clips']], ['rest', 'doze', 'look', 'crawl', 'rear', 'hold', 'roar', 'strike', 'stuck', 'hurt', 'shake', 'coil'])
 

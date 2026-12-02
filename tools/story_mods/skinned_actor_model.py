@@ -51,11 +51,11 @@ def pack_glb(doc, binary):
     return b'glTF' + struct.pack('<II', 2, 12+len(body)) + body
 
 
-def accessor(doc, binary, index, shape, types):
+def accessor(doc, binary, index, shape, types, limit=static.MAX_VERTICES):
     index = static.integer(index); require(index < len(doc['accessors']), 'invalid accessor index')
     a = doc['accessors'][index]
     require(a.get('type') == shape and a.get('componentType') in types and not a.get('normalized') and 'sparse' not in a, 'unsupported skin accessor')
-    count = static.integer(a['count'], 1); require(count <= static.MAX_VERTICES, 'accessor limit')
+    count = static.integer(a['count'], 1); require(count <= limit, 'accessor limit')
     vi = static.integer(a['bufferView']); require(vi < len(doc['bufferViews']), 'invalid buffer view')
     v = doc['bufferViews'][vi]; require(v.get('buffer', 0) == 0, 'invalid buffer')
     start, length = static.integer(v.get('byteOffset', 0)), static.integer(v['byteLength'])
@@ -74,7 +74,8 @@ def inverse_rigid(m):
     return [[m[c][r] for c in range(3)] + [-sum(m[k][r]*m[k][3] for k in range(3))] for r in range(3)] + [[0., 0., 0., 1.]]
 
 
-def read_glb(path):
+def read_glb(path, high=False):
+    """high: a model with "detail": "high" (static_model_validation.h kHigh; its pictures come compressed from the runtime)"""
     doc, binary = document(path)
     require(len(doc.get('skins', [])) == 1, 'one skin required')
     require(not doc.get('extensionsUsed') and not doc.get('extensionsRequired'), 'extensions unsupported')
@@ -125,8 +126,8 @@ def read_glb(path):
     mi, mesh_node = mesh_nodes[0]
     require(mi not in parents and mesh_node.get('skin') == 0 and mesh_node.get('mesh') == 0 and static.node_matrix(mesh_node) == static.node_matrix({}), 'mesh must be identity scene root with skin 0')
     primitives = doc['meshes'][0]['primitives']
-    if not plain_single(doc):
-        return read_parts(doc, binary, bones)
+    if high or not plain_single(doc):
+        return read_parts(doc, binary, bones, high)
     primitive = primitives[0]; attrs = primitive['attributes']
     require(set(attrs) == {'POSITION','NORMAL','TEXCOORD_0','JOINTS_0','WEIGHTS_0'}, 'skinned attributes required')
     influences = skin_influences(doc, binary, attrs, len(bones))
@@ -156,9 +157,9 @@ def plain_single(doc):
     return len(primitives) == 1 and isinstance(materials, list) and len(materials) == 1 and static.plain_material(materials[0])
 
 
-def skin_influences(doc, binary, attrs, bone_count, label=''):
-    indices = accessor(doc, binary, attrs['JOINTS_0'], 'VEC4', (5121, 5123))
-    weights = accessor(doc, binary, attrs['WEIGHTS_0'], 'VEC4', (5126,))
+def skin_influences(doc, binary, attrs, bone_count, label='', limit=static.MAX_VERTICES):
+    indices = accessor(doc, binary, attrs['JOINTS_0'], 'VEC4', (5121, 5123), limit)
+    weights = accessor(doc, binary, attrs['WEIGHTS_0'], 'VEC4', (5126,), limit)
     influences = []
     require(len(indices) == len(weights), label + 'skin attribute counts differ')
     for js, ws in zip(indices, weights):
@@ -170,7 +171,7 @@ def skin_influences(doc, binary, attrs, bone_count, label=''):
     return influences
 
 
-def read_parts(doc, binary, bones):
+def read_parts(doc, binary, bones, high=False):
     """Several materials (or one cut-out or double-sided material): every triangle primitive is skinned
     to the same skeleton; the geometry, materials, textures and limits are those of a rigid model with
     several materials (actor_model.read_parts)."""
@@ -181,7 +182,7 @@ def read_parts(doc, binary, bones):
         attrs = primitive.get('attributes') if isinstance(primitive, dict) else None
         require(isinstance(attrs, dict) and set(attrs) == {'POSITION','NORMAL','TEXCOORD_0','JOINTS_0','WEIGHTS_0'},
                 'primitive %d: POSITION, NORMAL, TEXCOORD_0, JOINTS_0 and WEIGHTS_0 required' % pi)
-        influences.append(skin_influences(doc, binary, attrs, len(bones), 'primitive %d: ' % pi))
+        influences.append(skin_influences(doc, binary, attrs, len(bones), 'primitive %d: ' % pi, static.HIGH_VERTICES if high else static.MAX_VERTICES))
     clean = copy.deepcopy(doc); clean.pop('skins'); clean.pop('animations', None)
     for n in clean['nodes']: n.pop('skin', None)
     for primitive in clean['meshes'][0]['primitives']:
@@ -189,7 +190,7 @@ def read_parts(doc, binary, bones):
     with tempfile.TemporaryDirectory() as tmpdir:
         path = os.path.join(tmpdir, 'geometry.glb')
         with open(path, 'wb') as tmp: tmp.write(pack_glb(clean, binary))
-        parts, info = static.read_parts(path)
+        parts, info = static.read_parts(path, high)
     require(len(parts.parts) == len(influences) and all(len(p.pos) == len(i) for p, i in zip(parts.parts, influences)), 'skin vertex count mismatch')
     positions = [p for part in parts.parts for p in part.pos]
     info.update(kind='skinned', bones=len(bones), weights_per_vertex=2, bounds_min=[min(p[k] for p in positions) for k in range(3)], bounds_max=[max(p[k] for p in positions) for k in range(3)])
@@ -326,10 +327,10 @@ def finish_bfres(f, fm, identity, model):
     return actor_animation.append_clips(bytes(f.b), model)
 
 
-def build_bfres(template, model, identity):
+def build_bfres(template, model, identity, pictures=None):
     require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}', identity), 'invalid identity')
     if 'parts' in model:
-        return build_bfres_parts(template, model, identity)
+        return build_bfres_parts(template, model, identity, pictures)
     f = base.Bfres(template)
     fm, fv, sk, shape, mesh, vb, ib = template_parts(f)
     bones = model['bones']; count = len(bones)
@@ -372,13 +373,51 @@ def drawn_parts(model):
     return out
 
 
-def build_bfres_parts(template, model, identity):
+def read_pictures(path):
+    """A detailed model's compressed pictures, as the runtime wrote them (actor_textures_bc.h pack): [(name, surface)]."""
+    with open(path, 'rb') as source: data = source.read(16 * 1024 * 1024)
+    require(data[:4] == b'WMTX' and len(data) >= 12, 'invalid compressed textures file')
+    version, count = struct.unpack_from('<II', data, 4); require(version == 1 and 1 <= count <= 64, 'invalid compressed textures file')
+    entry = struct.Struct('<32s5I13I2I'); at = 12; result = []
+    require(len(data) >= at + count * entry.size, 'truncated compressed textures file')
+    for i in range(count):
+        values = entry.unpack_from(data, at + i * entry.size)
+        result.append((values[0].split(b'\0')[0].decode('ascii'), dict(width=values[1], height=values[2], format=values[3], levels=values[4], pitch=values[5], mip_offsets=values[6:19], sizes=values[19:21])))
+    at += count * entry.size
+    for name, s in result:
+        require(s['format'] in (0x431, 0x433) and 0 < s['width'] <= static.HIGH_SIDE and 0 < s['height'] <= static.HIGH_SIDE and 1 <= s['levels'] <= 14, 'invalid compressed texture ' + name)
+        for key, size in zip(('image', 'mips'), s['sizes']):
+            at += -at % 16; require(size <= len(data) - at, 'truncated compressed textures file'); s[key] = data[at:at + size]; at += size
+    return result
+
+
+def compressed_texture(w, template_texture, name, s):
+    """A copy of the template's colour texture header (BC1 in the game's file too) holding a compressed surface."""
+    f = w.out; dst = w.block(template_texture, 0xC0)
+    f.set_rel(dst + 0xA8, append_string(f, name)); f.put('i', dst + 0xAC, 0)
+    image = f.append(s['image'], 0x2000); mips = f.append(s['mips'], 0x2000) if s['mips'] else 0
+    surf = dst + 4
+    for off, value in ((4, s['width']), (8, s['height']), (0x10, s['levels']), (0x14, s['format']), (0x20, len(s['image'])), (0x28, len(s['mips'])),
+                       (0x30, base.TILE_LINEAR_ALIGNED), (0x34, 0), (0x38, 0x100), (0x3C, s['pitch'])):
+        f.put('I', surf + off, value)
+    f.put('13I', surf + 0x40, *s['mip_offsets'])
+    f.put('I', dst + 0x78, 0); f.put('I', dst + 0x7C, s['levels'])
+    for k in range(5): f.put('I', dst + 0x8C + 4 * k, 0)  # registers: the game initialises them
+    f.set_rel(dst + 0xB0, image)
+    f.set_rel(dst + 0xB4, mips) if mips else f.put('i', dst + 0xB4, 0)
+    f.put('II', dst + 0xB8, 0, 0)
+    return dst
+
+
+def build_bfres_parts(template, model, identity, pictures=None):
     """Several materials: one shape per primitive, all skinned to the one skeleton through the same
     smooth-skin matrix palette (every shape lists every bone, and its vertices keep their joint indices
     and weights), so the joints' draw matrices are shared and the parts deform together across material
     borders. Every material is a copy of the template's alpha-tested skinned material with its own colour
     texture: a cut-out (MASK) material keeps the alpha test with the author's alphaCutoff, an opaque one
-    turns it off; a double-sided one culls back faces (its mirrored back copy shows the other side)."""
+    turns it off; a double-sided one culls back faces (its mirrored back copy shows the other side).
+    pictures: a detailed model's compressed textures (read_pictures). Every part then has a material of its own, also where
+    parts share one in the GLB: the game's model has one shape per material, and code can hide or tint each."""
     import game_piece_model as gp
     import multi_material as mm
     parts = model['parts']
@@ -396,16 +435,23 @@ def build_bfres_parts(template, model, identity):
     # textures: the template material's other textures (its toon ramp), then one colour texture per image
     entries = [(n, textures[n]) for n in ref_names[1:]]
     colour = []
-    for i, png in enumerate(parts.images):
-        width, height, rgba = static.png(png)
-        name = 'mm_colour%02d' % i
-        entries.append((name, mm.rgba_texture(w, textures['Fobj01'], name, width, height, rgba)))
-        colour.append(name)
+    if pictures:
+        require([n for n, _ in pictures[:len(parts.images)]] == ['image%d' % i for i in range(len(parts.images))], 'compressed textures of another model')
+        for i, (pname, s) in enumerate(pictures):
+            name = 'mm_colour%02d' % i if i < len(parts.images) else pname
+            entries.append((name, compressed_texture(w, textures['Fobj01'], name, s)))
+            if i < len(parts.images): colour.append(name)
+    else:
+        for i, png in enumerate(parts.images):
+            width, height, rgba = static.png(png)
+            name = 'mm_colour%02d' % i
+            entries.append((name, mm.rgba_texture(w, textures['Fobj01'], name, width, height, rgba)))
+            colour.append(name)
     texture_at = dict(entries)
     f.set_rel(0x24, append_dictionary(f, entries)); f.put('H', 0x52, len(entries))
     # materials
     materials = []
-    for i, m in enumerate(parts.materials):
+    for i, m in enumerate(model_materials(model)):
         refs_at = dict(texture_at); refs_at['Fobj01'] = texture_at[colour[m.image]]
         name = 'mm_material%02d' % i
         dst = gp.copy_material(w, material, i, name, None, refs_at)
@@ -423,6 +469,8 @@ def build_bfres_parts(template, model, identity):
         struct.pack_into('>12I', f.b, state, *words)
         materials.append((name, dst))
     f.set_rel(fm + 0x18, append_dictionary(f, materials))
+    if pictures:  # where code finds the extra textures: from the first material (mod_actor_look.h)
+        model['texture_offsets'] = {n[3:]: at - materials[0][1] for n, at in entries if n.startswith('tx_')}
     # shapes, each with its own vertex buffer and index buffer
     drawn = drawn_parts(model)
     radius = animation_envelope(model)
@@ -446,7 +494,7 @@ def build_bfres_parts(template, model, identity):
         dst_shape = w.block(shape, 0x40)
         sname = 'shape%d' % index
         f.set_rel(dst_shape + 4, append_string(f, sname))
-        f.put('HHHHH', dst_shape + 0xC, index, part.material, 0, index, count)
+        f.put('HHHHH', dst_shape + 0xC, index, index if pictures else part.material, 0, index, count)
         f.b[dst_shape + 0x16] = 2; f.b[dst_shape + 0x17] = 1
         f.put('H', dst_shape + 0x1A, 1); f.put('f', dst_shape + 0x1C, radius)
         f.set_rel(dst_shape + 0x20, dst_vertex)
@@ -475,6 +523,12 @@ def build_bfres_parts(template, model, identity):
     return result
 
 
+def model_materials(model):
+    """The materials as written: the GLB's, or one for every part of a detailed model."""
+    parts = model['parts']
+    return [parts.materials[p.material] for p in parts.parts] if model.get('detailed') else parts.materials
+
+
 CULL_BACK = 2  # GX2 polygon control: cull back faces
 OPAQUE_ALPHA = 3  # GX2 alpha test control: compare function, test off
 
@@ -491,10 +545,11 @@ def validate_parts(data, identity, model):
     palette = f.rel(sk + 24)
     shapes = f.dict(f.rel(fm + 0x14)); materials = f.dict(f.rel(fm + 0x18)); parts = model['parts']
     drawn = drawn_parts(model)
-    require(len(shapes) == len(drawn) and len(materials) == len(parts.materials), 'output shape or material count mismatch')
+    written = model_materials(model)
+    require(len(shapes) == len(drawn) and len(materials) == len(written), 'output shape or material count mismatch')
     textures = dict(f.dict(f.rel(0x24)))
-    for (_, shape), part in zip(shapes, drawn):
-        require(f.u16(shape + 0xE) == part.material and f.u16(shape + 0x14) == count and f.b[shape + 0x16] == 2 and f.rel(shape + 0x28) == palette,
+    for k, ((_, shape), part) in enumerate(zip(shapes, drawn)):
+        require(f.u16(shape + 0xE) == (k if model.get('detailed') else part.material) and f.u16(shape + 0x14) == count and f.b[shape + 0x16] == 2 and f.rel(shape + 0x28) == palette,
                 'output shape skin mismatch')
         fvtx = f.rel(shape + 0x20); vbuf = f.rel(fvtx + 0x18)
         require(f.u32(fvtx + 8) == len(part.pos) and f.b[fvtx + 12] == 2 and f.u32(vbuf + 4) == len(part.pos) * 64 and
@@ -505,12 +560,13 @@ def validate_parts(data, identity, model):
         mesh = f.rel(shape + 0x24); ibuf = f.rel(mesh + 0x14)
         require(f.u32(mesh + 8) == len(part.indices) and f.u32(ibuf + 4) == len(part.indices) * 4 and
                 0 < f.rel(ibuf + 0x14) <= len(data) - len(part.indices) * 4, 'output index span invalid')
-    for (_, at), m in zip(materials, parts.materials):
+    for (_, at), m in zip(materials, written):
         refs = f.rel(at + 0x28); texture = f.rel(refs + 4)
         require(textures.get(f.cstr(f.rel(refs))) == texture, 'output material texture mismatch')
         surface = texture + 4; width, height = f.u32(surface + 4), f.u32(surface + 8)
-        require(f.u32(surface + 0x14) == base.FMT_RGBA8_SRGB and f.u32(surface + 0x20) == width * height * 4 and
-                0 < f.rel(texture + 0xB0) <= len(data) - width * height * 4, 'output texture span invalid')
+        detailed = bool(model.get('detailed')); size = f.u32(surface + 0x20)
+        require(f.u32(surface + 0x14) in ((0x431, 0x433) if detailed else (base.FMT_RGBA8_SRGB,)) and (size >= width * height // 2 if detailed else size == width * height * 4) and
+                0 < f.rel(texture + 0xB0) <= len(data) - size, 'output texture span invalid')
         state = f.rel(at + 0x20); flags, polygon, alpha = f.u32(state), f.u32(state + 4), f.u32(state + 12)
         require(bool(alpha & mm.ALPHA_TEST_ENABLE) == (m.kind == 'mask') and ((flags & 3) == mm.MODE_ALPHA_MASK) == (m.kind == 'mask'), 'output material kind mismatch')
         require(not m.double_sided or polygon & CULL_BACK, 'output double-sided material mismatch')
@@ -530,14 +586,17 @@ def converter_sources():
     return result
 
 
-def build(game, path, identity, out):
-    model,info=read_glb(path)
+def build(game, path, identity, out, textures=None):
+    model,info=read_glb(path, bool(textures))
+    pictures=read_pictures(textures) if textures else None
+    if pictures: model['detailed']=True
     archive=PARTS_ARCHIVE if 'parts' in model else ARCHIVE
     name=TEMPLATES[archive];names=(name.capitalize()+'.bfres',name+'.sharcfb')
     with open(os.path.join(game,archive),'rb') as source: template_bytes=source.read()
     files=dict(base.shaderprep.sarc(base.shaderprep.yaz0(template_bytes)))
     require(set(files)==set(names),'unexpected skin archive')
-    bfres=build_bfres(files[names[0]],model,identity)
+    bfres=build_bfres(files[names[0]],model,identity,pictures)
+    if pictures: info.update(detail='high',texture_offsets=model['texture_offsets'],texture_bytes=sum(sum(s['sizes']) for _,s in pictures))
     packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':files[names[1]]}))
     import actor_animation
     source_hashes = converter_sources()
@@ -554,9 +613,9 @@ def build(game, path, identity, out):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');parser.add_argument('--textures',help='the compressed pictures of a model with "detail": "high" (written by the game)');args=parser.parse_args()
     try:
-        result=read_glb(args.glb)[1] if args.inspect else build(args.game,args.glb,args.identity,args.out)
+        result=read_glb(args.glb)[1] if args.inspect else build(args.game,args.glb,args.identity,args.out,args.textures)
     except (BuildError,OSError,ValueError,KeyError,IndexError,TypeError,struct.error,OverflowError,RecursionError) as exc:parser.exit(1,'skinned_actor_model: '+str(exc)+'\n')
     print(json.dumps(result,sort_keys=True))
 

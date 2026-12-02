@@ -1394,7 +1394,8 @@ These budgets cover game heaps; they do not describe GPU memory usage.
 ## Skinned models and motion
 
 Set a model declaration's `kind` to `"skinned"`; omitted `kind` means `"static"`.
-The geometry, material and embedded PNG limits above also apply to skinned GLBs:
+The geometry, material and embedded PNG limits above also apply to skinned GLBs (a large creature can have more, see
+"Detailed models" below):
 up to 16 materials (opaque or `MASK` cut-out, optionally double-sided) in up to 32
 triangle primitives, and 1 MiB of decoded textures per model. Every primitive
 needs `JOINTS_0` and `WEIGHTS_0` and is bound to the same skin, so the parts of a
@@ -1470,6 +1471,59 @@ They retain the actor's resulting position and facing. The backup lives in the a
 A scene `quest_place` uses
 that mod's visible active quest marker X/Z in the current room, retaining the
 actor's height; it does not teleport between stages or rooms.
+
+### Detailed models
+
+A creature that fills the screen needs more than the limits above: they let a whole model have one 512 × 512 texture,
+stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"` on a
+skinned model raises them:
+
+```json
+"models": [
+  {"id": "wyrm", "kind": "skinned", "source": "assets/wyrm.glb", "detail": "high",
+   "textures": {"hide-scarred": "assets/hide_scarred.png"},
+   "materials": {"gem": {"glow": 1.0}, "fin": {"color": [0.8, 1.0, 1.2]}}}
+]
+```
+
+| | standard | high |
+| --- | --- | --- |
+| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 8192, 12288 |
+| A texture's sides | up to 512 | up to 1024 (width a multiple of 64, height of 8) |
+| How textures are stored | RGBA8, one size | the game's own compressed format, with smaller copies |
+| All textures of a model | 1 MiB decoded | 4 MiB stored |
+| The model in the game's archive heap | 2 MiB | 6 MiB |
+
+- The port compresses the textures on the player's machine: BC1 for an opaque one (0.7 MiB for 1024 × 1024 with its smaller
+  copies), BC3 for one that a cut-out material uses (1.3 MiB). A cut-out's smaller copies keep the share that is drawn, so fins
+  and leaves don't thin out with distance. Both formats hold few colours per 4 × 4 texels: keep strongly coloured noise and
+  text out of the textures.
+- All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
+  (many phones) has them unpacked when they are first used, four to eight times as large: 4 MiB become at most 32 MiB of
+  texture memory.
+- The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
+  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
+- Without `detail`, or with `"standard"`, a model is converted exactly as before.
+
+**Materials from code.** A code mod changes the materials of one actor, by their names in the GLB. Other actors of the same
+model keep theirs.
+
+```c
+u32 wwhd_actor_material_color(wwhd_actor_handle actor, const char* material, f32 red, f32 green, f32 blue);
+u32 wwhd_actor_material_glow(wwhd_actor_handle actor, const char* material, f32 glow);
+u32 wwhd_actor_material_texture(wwhd_actor_handle actor, const char* material, const char* texture_id);
+u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 shown);
+```
+
+- `color` multiplies the texture; each part is 0 to 4, and 1 is as painted.
+- `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
+  brighter still. Give everything that glows (a gem, a lamp, an eye) a material of its own.
+- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 4 MiB) instead of the
+  material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
+- `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material.
+- The calls are cheap (no allocation, nothing logged): call them every step to let a glow pulse. They stay until changed,
+  also in a scene, while frozen and in full states, and are refused during draw.
+- `materials` in the manifest sets the look a material starts with, also without code and for standard models.
 
 ## Guest actor callbacks
 

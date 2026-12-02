@@ -1248,6 +1248,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
     {"wwhd_actor_play",svc_actor_play},{"wwhd_actor_play_speed",svc_actor_play_speed},{"wwhd_actor_clip_get",svc_actor_clip_get},{"wwhd_actor_clip_passed",svc_actor_clip_passed},
+    {"wwhd_actor_material_color",svc_actor_material_color},{"wwhd_actor_material_glow",svc_actor_material_glow},{"wwhd_actor_material_texture",svc_actor_material_texture},{"wwhd_actor_material_show",svc_actor_material_show},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
     {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
     {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},
@@ -1868,6 +1869,17 @@ void init() {
             set_mod_hook_flag(ordinal);
         });
     }
+    // The looks code gives the materials of a mod's skinned models (mod_actor_look.h) are written at the same place.
+    if(mod_actor::skinned_declared()||editor::launch_mode()){
+        native_texture_refresh::configure(call_original);
+        auto refresh_owner=[](uint32_t addr){auto it=g_chains.find(addr);return it==g_chains.end()?std::string():it->second.replace_mod;};
+        if(!native_texture_refresh::add(mod_actor::material_refreshed)||!native_texture_refresh::install(refresh_owner,[](uint32_t addr,PpcFunc fn){
+            int ordinal=ordinal_of(addr);
+            if(ordinal<0)fatal("[guestmods] model materials: %08X is not a game function",addr);
+            Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's mod model materials";
+            set_mod_hook_flag(ordinal);
+        }))LOG("[mod_actor] the native material refresh is taken by %s: the materials of mod models keep their look",refresh_owner(native_texture_refresh::address()).c_str());
+    }
     // Textures a code mod binds to native actors it spawns: re-bound after each native material refresh of an
     // admitted instance (native_texture_refresh.h, shared with owned props). Nothing installs without a declaration.
     if(guest_actor_textures::declared()){
@@ -2077,6 +2089,10 @@ bool editor_prepare_model(const std::string& mod,const std::string& package_dir,
     story_notebook::ManifestModel model;model.id=entry.get("id").string();model.source=entry.get("source").string();model.kind=entry.get("kind").string("static");
     if(model.id.empty()||model.source.empty())return why="the model has no id or source",false;
     if(model.kind=="kit")return why="a kit model is prepared with editor_build_kit_model",false;
+    if(model.kind=="skinned"){  // its details (textures, materials) as the manifest's rules read them
+        mods::json::Value manifest;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(story_notebook::model_declaration(entry));
+        std::vector<story_notebook::ManifestModel> models;if(!story_notebook::parse_models(manifest,models,why))return false;model=models.at(0);
+    }
     const bool collision=entry.get("collision").boolean;
     if(collision&&model.kind!="static")return why="collision requires a static model",false;
     // a shoreline (preparation option, never a manifest field): "foam" or a water surface's material

@@ -21,6 +21,7 @@
 #include "wwhd_mod.h"
 #include "story_manifest.h"
 #include "guest_actor_textures_manifest.h"
+#include "skinned_model_textures.h"
 #include "story_scene_needs.h"
 #include "static_model_validation.h"
 #include "startup_plan.h"
@@ -242,7 +243,9 @@ Manifest manifest(const fs::path& path){
         require(fs::is_regular_file(checked)&&fs::file_size(checked)<=static_models::kMaxSourceBytes,"Missing or oversized model source");
         std::ifstream input(checked,std::ios::binary);std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
         static_models::ModelInfo info;
-        if(model.kind=="skinned"){skinned_models::ModelInfo skin;require(skinned_models::validate_glb(bytes,skin,model_error),"Model "+model.id+": "+model_error);info=skin;}
+        if(model.kind=="skinned"){skinned_models::ModelInfo skin;require(skinned_models::validate_glb(bytes,skin,model_error,static_models::limits(model.high)),"Model "+model.id+": "+model_error);info=skin;
+            for(const auto&[texture,file]:model.textures){auto picture=path;for(const auto& part:fs::path(file)){picture/=part;require(!fs::is_symlink(picture),"Model texture paths may not use symlinks");}m.world_pictures.insert(file);}
+            require(skinned_models::textures(model,path,bytes,skin,nullptr,model_error),"Model "+model.id+": "+model_error);}
         else require(static_models::validate_glb(bytes,info,model_error,std::any_of(v.get("actors").array.begin(),v.get("actors").array.end(),[&](const auto& actor){return actor.get("collision").get("mesh").string()==model.id;})),"Model "+model.id+": "+model_error);
         // every colour texture (a model may have up to 16 materials, one PNG each)
         auto images=info.images;if(images.empty())images.push_back({info.image_offset,info.image_size,info.texture_width,info.texture_height});
