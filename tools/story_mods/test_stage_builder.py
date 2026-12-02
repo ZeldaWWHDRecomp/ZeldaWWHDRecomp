@@ -918,7 +918,7 @@ class PuzzleKit(unittest.TestCase):
         self.assertEqual((struct.unpack_from('>I', tres, 8)[0], struct.unpack_from('>H', tres, 0x1C)[0]), (0xFF208001, 0x2FFF))
 
     def test_decorations_and_ambient(self):
-        # a room's 16 actors and 24 decorations (mod_stages_decor.h): 40 entries pass, 41 are refused; the weather tag's
+        # a room's actors and decorations (how many is the runtime's check, room_actor_budget.h); the weather tag's
         # word, its mode in angle z, its switch in angle x and its three scale bytes are written as the runtime gives them
         r = recipe(1)
         weather = {'tag': 'SCOB', 'name': 'ky_tag0', 'params': 0x011802FF, 'position': [0, 0, 0], 'angle': 0, 'angle_x': 0x00FF,
@@ -933,9 +933,9 @@ class PuzzleKit(unittest.TestCase):
         self.assertEqual(scob[2][0x20:], bytes((24, 2, 24, 0xFF)))
         actr = sb.chunk(rc, 'ACTR')
         self.assertEqual((actr[1], actr[2][:5]), (39, b'Kmtub'))
-        r['rooms'][0]['actors'].append(dict(jar))
-        with self.assertRaises(sb.BuildError):
-            sb.check_recipe(r)
+        r['rooms'][0]['actors'] += [dict(jar) for _ in range(48)]
+        sb.check_recipe(r)  # a full room (64 points and 24 decorations): the builder has no limit of its own
+        self.assertEqual(sb.chunk(sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0])), 'ACTR')[1], 87)
 
     def test_door_models_and_sealed(self):
         # the template's models each door needs (d_a_door10.cpp chkMakeKey / chkMakeStop)

@@ -15,6 +15,7 @@
 #endif
 #include "game_hooks.h"
 #include "latency_test.h"
+#include "room_load_trace.h"
 #include "guest_addr.h"
 #include "runtime.h"
 #include "mods/mods.h"
@@ -220,6 +221,7 @@ extern "C" void hook_025DF940(Cpu* c) {
         c->r[3] = 1;
         return;
     }
+    room_load_trace::Scope load(c, proc, false);  // WWHD_ROOM_LOAD_TRACE
     uint32_t rx_s0 = ld32(kRndSeeds);
     uint32_t wv = watch_val();
     const uint32_t fn = actor_execute_fn(proc);
@@ -286,6 +288,7 @@ extern "C" void hook_025DF940(Cpu* c) {
 // environment's draw)
 extern "C" void hook_025DF904(Cpu* c) {
     uint32_t proc = c->r[3];
+    room_load_trace::Scope load(c, proc, true);
     uint32_t wv = watch_val();
     const uint32_t rx_s0 = g_rx ? ld32(kRndSeeds) : 0;
     const uint32_t keep_exec = interp::enabled() ? actor_execute_fn(proc) : 0;

@@ -25,6 +25,7 @@
 #include "mod_stages_actors.h"
 #include "mod_stages_moving.h"
 #include "mod_stages_decor.h"
+#include "room_actor_budget.h"
 #include "story_world_manifest.h"
 #include "mod_stages_events.h"
 #include "mod_stages_water.h"
@@ -39,7 +40,7 @@ inline constexpr unsigned kMaxExtraMaterials = 8;  // extra materials per room (
 inline constexpr unsigned kMaxExtraPictures = 8;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
 inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
-                          kMaxRoomActors = 16, kMaxChests = 32;
+                          kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
 inline constexpr unsigned kFirstDoorSwitch = 0x7F, kOwnSwitches = 0x40;
 inline constexpr double kMaxCoordinate = 100000;  // room coordinates (game units)
@@ -561,10 +562,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.exits.push_back(e);
             }
             const Value& actors = rv.get("actors");
-            if (actors.type != Value::Null && (actors.type != Value::Array || actors.array.size() > kMaxRoomActors + kMaxRoomDecorations))
-                return why = rat + "actors must be a list of up to " + std::to_string(kMaxRoomActors) + " actors and " + std::to_string(kMaxRoomDecorations) +
-                             " decorations and ambient effects", false;
-            unsigned n_game = 0, n_decor = 0, n_ambient = 0, n_weather = 0;
+            if (actors.type != Value::Null && (actors.type != Value::Array || actors.array.size() > room_budget::kRoomPoints + kMaxRoomDecorations))
+                return why = rat + "actors must be a list of up to " + std::to_string(room_budget::kRoomPoints) + " actors (the room's points) and " +
+                             std::to_string(kMaxRoomDecorations) + " decorations and ambient effects", false;
+            room_budget::Room points;  // the room's actors besides its decorations (room_actor_budget.h)
+            unsigned n_decor = 0, n_ambient = 0, n_weather = 0;
             for (const auto& av : actors.array) {
                 RoomActor a;
                 const auto actor_keys = {"camera", "cutscene", "length_m", "tall", "stops_on",  // a gate's (mod_stages_events.h), a fire's
@@ -608,13 +610,13 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     for (const char* k : {"speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"})
                         if (av.get(k).type != Value::Null)
                             return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")", false;
-                    if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
+                    points.add(a.actor);
                     r.actors.push_back(a);
                     continue;
                 }
                 if (moving_kind(a.actor)) {  // the moving platforms and traps (mod_stages_moving.h)
                     if (std::string w; !parse_moving(a.actor, av, a.moving, w)) return why = rat + "actor " + a.id + ": " + w, false;
-                    if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
+                    points.add(a.actor);
                     r.actors.push_back(a);
                     continue;
                 }
@@ -682,7 +684,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (a.actor == "heat_shimmer" && ++n_ambient > kMaxRoomAmbient)
                     return why = rat + "a room holds up to " + std::to_string(kMaxRoomAmbient) + " ambient effects (the port's particle budget)", false;
-                if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
+                points.add(a.actor);
                 if (puzzle_kind(a.actor)) {
                     if (!a.variant.empty()) return why = rat + "actor " + a.id + ": a " + a.actor + " has no variants", false;
                     PuzzleNative pn;
@@ -699,6 +701,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     return why = rat + "actor " + a.id + ": \"scale\" (0.5 to 1.5) is for a large tree", false;
                 r.actors.push_back(a);
             }
+            if (points.over()) return why = rat + "the room's actors (its decorations aside) take " + points.text(), false;
             if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
                 if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;

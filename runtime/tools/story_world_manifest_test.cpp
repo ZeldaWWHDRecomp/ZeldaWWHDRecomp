@@ -198,8 +198,9 @@ int main() {
          {auto two=data;auto hole=two["actors"].array[0];hole["id"]="h2";hole["defeated_flag"]="h2.closed";two["actors"].array.push_back(hole);assert(parse_actors(two,actors,why));
           hole["id"]="h3";hole["defeated_flag"]="h3.closed";two["actors"].array.push_back(hole);assert(!parse_actors(two,actors,why)&&why.find("two rat holes")!=std::string::npos);
           two["actors"].array.back()["room"]=12;assert(parse_actors(two,actors,why));}
-         {auto full=data;for(int i=0;i<12;++i)full["actors"].array.push_back(chu("c"+std::to_string(i),"c"+std::to_string(i)+".d"));assert(parse_actors(full,actors,why));
-          full["actors"].array.push_back(chu("c12","c12.d"));assert(!parse_actors(full,actors,why)&&why.find("16 per room")!=std::string::npos);}
+         // the room's points (room_actor_budget.h): the hole and its three rats 4 each, a ChuChu 2
+         {auto full=data;for(int i=0;i<24;++i)full["actors"].array.push_back(chu("c"+std::to_string(i),"c"+std::to_string(i)+".d"));assert(parse_actors(full,actors,why));
+          full["actors"].array.push_back(chu("c24","c24.d"));assert(!parse_actors(full,actors,why)&&why.find("in sea room 11 take 66 points of the 64 a room holds")!=std::string::npos&&why.find("25 chuchu x 2")!=std::string::npos&&why.find("3 rat x 4")!=std::string::npos);}
          ManifestActor rat=actors.empty()?ManifestActor{}:actors[0];rat.actor="rat";rat.hole="enemy";const auto plain=story_actors::identity::fingerprint("m",rat);rat.rat_bomb=true;assert(plain!=story_actors::identity::fingerprint("m",rat));rat.hole="other";rat.rat_bomb=false;assert(plain!=story_actors::identity::fingerprint("m",rat));}
         // defeat_switch: an enemy names one of the mod's switch actors; anything else is refused
         {auto data=fixture();data["actors"].array.push_back(mods::json::parse(R"({"id":"gate-switch","actor":"switch","stage":"sea","room":11,"position":{"x":5,"y":0,"z":0},"switch_flag":"gate.open"})"));
@@ -411,7 +412,7 @@ int main() {
     v=example();v["scenes"].array[0]["steps"].array[0]["duration"]=100;assert(!parse_scenes(v,scenes,why));
     v=example();v["scenes"].array[0]["steps"].array[3]["event_bit"]=1;assert(!parse_scenes(v,scenes,why));
     auto package=[](unsigned count,unsigned stage_index){Value m;m["actors"].type=Value::Array;for(unsigned i=0;i<count;++i){auto a=mods::json::parse(R"({"id":"actor","actor":"resident","stage":"stage","room":0,"position":{"x":0,"y":0,"z":0}})");a["id"]="actor"+std::to_string(i);a["stage"]="stage"+std::to_string(stage_index);a["room"]=int(i/16);m["actors"].array.push_back(a);}return m;};
-    auto nine=package(9,0),eight=package(8,0);assert(!world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why)&&why.find("16 actors")!=std::string::npos);
+    auto nine=package(9,0),eight=package(8,0);assert(!world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why)&&why.find("in stage0 room 0 take 68 points of the 64 a room holds (17 resident x 4)")!=std::string::npos);
     eight["actors"].array.pop_back();assert(world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why));
     assert(!world_manifest::validate_world_packages({{"one",package(48,0)},{"two",package(48,1)},{"three",package(48,2)}},why)&&why.find("128 actors")!=std::string::npos);
     std::map<uint16_t,std::string> flag_names;std::string one_flag,two_flag;

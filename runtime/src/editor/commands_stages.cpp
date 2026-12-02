@@ -810,6 +810,33 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         }
         r["errors"] = double(errors);
         r["warnings"] = double(problems.size() - errors);
+        // what each room's actors take of its budget and of the budget of the rooms loaded with it (room_actor_budget.h)
+        if (std::vector<mod_stages::Stage> stages; mod_stages::parse(pkg->manifest, stages, why)) {
+            Value& rooms = r["room_actors"];
+            rooms.type = Value::Array;
+            for (const auto& s : stages) {
+                if (!only.empty() && s.id != only) continue;
+                for (const auto& room : s.rooms) {
+                    room_budget::Room use;
+                    unsigned decorations = 0, loaded = 0;
+                    for (const auto& a : room.actors) mod_stages::decor_kind(a.actor) ? void(++decorations) : use.add(a.actor);
+                    for (const unsigned n : mod_stages::loaded_rooms(s, room.room))
+                        for (const auto& o : s.rooms)
+                            if (o.room == n) loaded += mod_stages::shared_points(o);
+                    Value v;
+                    v["stage"] = s.id;
+                    v["room"] = double(room.room);
+                    v["points"] = double(use.total);
+                    v["points_max"] = double(room_budget::kRoomPoints);
+                    v["decorations"] = double(decorations);
+                    v["decorations_max"] = double(mod_stages::kMaxRoomDecorations);
+                    v["loaded_points"] = double(loaded);
+                    v["loaded_points_max"] = double(room_budget::kLoadedPoints);
+                    rooms.array.push_back(v);
+                }
+            }
+        }
+        why.clear();
         r["note"] = "the builder's own checks (kit materials, exit boxes on floor, budgets) run with rebuild_stage";
         ok = true;
         return r;

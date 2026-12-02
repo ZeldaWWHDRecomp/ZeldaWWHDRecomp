@@ -20,6 +20,13 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mods: more actors in a room.** A room of a mod stage, and a room mods add actors to, held 16 actors whatever they
+  were. It now has 64 points: a pot, switch or platform takes 1, a torch or a small enemy such as a ChuChu or Keese 2, a
+  Bokoblin, Darknut or Wizzrobe 4. So a room holds up to 64 pots, 32 ChuChus or 16 Darknuts, or a mix, and a mod
+  stage's 24 decorations on top. The numbers are measured: Nintendo's dungeon rooms place 19 actors in the middle and 72 at
+  most, and a typical full room costs less CPU time than the fullest of those. Packages made for 16 actors keep working. A package over the limit is
+  refused with what its points went on, and Check warns when the rooms loaded together have more than 224 points (too
+  many actors at once crash the game). (`docs/mod-stages.md`, "How many actors a room holds".)
 - **Mod stages: scenes in your own stage.** A package scene's room or area trigger can name one of the package's
   own mod stages (`"stage": "stage:<stage id>"`), as its actors and room paths already can: an intro camera
   when Link enters a room of your dungeon, say.

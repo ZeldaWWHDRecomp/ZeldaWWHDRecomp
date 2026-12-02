@@ -214,7 +214,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
-| `actors` | Up to 16 of the game's actors (see [Actors](#actors)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
+| `actors` | The game's actors (see [Actors](#actors)), up to 64 points of them: 64 pots, 32 ChuChus or 16 Darknuts, or a mix ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `map_image` | Optional: a PNG of the package drawn as the room on the dungeon map in place of the picture made from its floor (see [The dungeon map](#the-dungeon-map)). |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
@@ -316,6 +316,53 @@ A heart container from a mod's chest raises Link's maximum hearts in the player'
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
 
+### How many actors a room holds
+
+A room has **64 points** for its actors, and up to 24 decorations and ambient effects on top (those have no points).
+
+| Points | Actors | So a room of nothing else holds |
+|---|---|---|
+| 1 | `pot`, `big_pot`, `tree`, `chest`, `light`, `heat_shimmer`, `crystal_switch`, `floor_switch`, `area_switch`, `and_switch`, `moving_platform`, `elevator`, `rotating_platform`, `spike_wall`, `blade_trap`, `big_gate`, `drop_ladder`, `light_bridge` | 64 |
+| 2 | `chuchu`, `keese`, `peahat`, `armos`, `torch`, `fire`, `lava_flame`, `floor_spikes`, `shutter`, `beamos` | 32 |
+| 4 | `bokoblin`, `darknut`, `wizzrobe`, `rising_stairs`, `lava` | 16 |
+
+For example 20 pots and switches, 6 torches, 4 Keese and 6 Bokoblins are 20 + 12 + 8 + 24 = 64. One point more is
+refused, with what the points went on: `room 3: the room's actors (its decorations aside) take 65 points of the 64 a room
+holds (12 bokoblin x 4, 8 keese x 2, 1 pot x 1)`. `check_stage` gives each room's points (`room_actors`). A stage made for
+the former limit of 16 actors always fits: 16 of the heaviest are 64 points.
+
+**Rooms loaded together.** The game loads the rooms behind a room's doors and joins with it, and runs all their actors,
+seen or not. `check_stage` warns when a room and its neighbours have more than **224 points** together. There a decoration
+counts 1 (pennant, knight statue, pillar and tall barricade 2, tapestry 4), fireflies 1 each and rising stairs one a step
+(15, or 31). A hub with nine neighbours has room for about 22 points a room.
+
+Your own SDK v3 actors in a stage's room have the same budget of 64 points of their own, all enabled packages together, and
+are not in the 224 ([mod SDK v3](mod-sdk-v3.md)).
+
+Where the numbers come from (measured 2026-12-02 in the port, US game, 30 fps, uncapped, Apple M3 Max; the code is
+`runtime/src/mods/room_actor_budget.h`):
+
+- **Nintendo's rooms.** The 95 rooms of the five dungeons place 19 actors in the middle, 43 in the fullest tenth and 72 at
+  most (Dragon Roost's hub: 24 pots and stones, 8 torches, 17 invisible tags, 18 set pieces, 4 enemies), grass and flowers
+  aside. 58 of the 95 have more than 16. Enemies are far fewer: up to 4 to 6 Darknuts and Moblins outside two special
+  rooms (17 in Hyrule Castle), up to 30 ChuChus or 27 Keese.
+- **CPU time** of the game thread in a logic step, per actor: a pot, switch, platform or spike tile 15 to 30 us, a torch or
+  Beamos 40, a ChuChu, Keese, Armos or Peahat 25 to 55, a Bokoblin 100 to 150, a Darknut 95 to 130 (the Mighty one 260), a
+  Wizzrobe 140 to 300. Full rooms of 64 points take 0.9 to 2.4 ms more than an empty one (pots, ChuChus, Bokoblins, Darknuts,
+  a mix); Nintendo's fullest dungeon rooms take 3.6 ms more (Dragon Roost's hub, the Forbidden Woods' first hall). So a
+  device that runs those at full speed should run a full room too. The exceptions are 16 Wizzrobes (up to 5 ms) and 16
+  Mighty Darknuts (about 4 ms): the former limit allowed them, so they still fit, but use fewer. Only the Mac was measured:
+  expect a Steam Deck or a phone to need several times as long for all of these.
+- **What breaks first** is memory, not speed: actors live in a 10 MiB heap all loaded rooms share (a pot 11 KiB, a torch 34,
+  a ChuChu 61, a Bokoblin 67, a Darknut 133, a Wizzrobe 170). When it is full, the game **crashes** while it makes the next
+  actor. 6 rooms of 16 Darknuts loaded together do that (4 such rooms ran); so do 9 rooms of 32 mixed actors (9 rooms of 16
+  ran). One full room takes at most 2.7 MiB.
+- **The game's fixed tables** fail without a word: 256 collision models (of 270 platforms 255 appear; a spike tile and a
+  shutter take two), 256 bodies (of 300 pots 44 can't be touched), 256 attack shapes and 200 lights, for everything loaded.
+
+To measure again: `WWHD_ROOM_LOAD_TRACE=<file>` writes the live actors, these tables, the heaps and the CPU time per process
+every 30 logic steps (`runtime/src/room_load_trace.cpp`).
+
 ### Decorations and ambient effects
 
 ```json
@@ -328,7 +375,7 @@ Rooms can be dressed with the game's own props (`"actor": "decoration"`) and amb
 Each is chosen by its `variant`. They are the game's actors with their models, collision and behaviour. Each one
 works on its own: no switch, event, path or parent actor is needed, and each loads its own object archive.
 
-A room holds up to 24 of them on top of its 16 actors. At most 4 can be ambient effects (a `heat_shimmer` counts
+A room holds up to 24 of them on top of its actors' points. At most 4 can be ambient effects (a `heat_shimmer` counts
 as one): that is the port's particle budget. A room has at most one snow or dust area, because the game shows one
 weather at a time.
 
@@ -699,7 +746,7 @@ platform's move (`daHmlif_c::lift_normal_move`) brings it onto the point at its 
 the game's move start it again from a standstill. The rest counts 30 Hz frames, so it is the same at every frame rate.
 
 None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
-Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m tile.
+Beamos count as actors like any other: a room of spikes uses two of its 64 points per 1.5 m tile.
 
 - A piece that moves takes room to move: leave the ground model open where a platform travels, an elevator rises or
   a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
@@ -1363,7 +1410,7 @@ prepared yet.
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns, 8 exits and 8 camera zones (32 eyes) per room, 4 entries and 4 warps; a room at
-  most 16 actors and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
+  most 64 points of actors ([How many actors a room holds](#how-many-actors-a-room-holds)) and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
   the stage archive; see [Memory](#memory).

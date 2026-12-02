@@ -436,8 +436,8 @@ sea square. These bounds are checked again after actor scale
 is applied. Smaller meshes make collision checks cheaper.
 
 Admission also checks estimated native collision storage: at most 512 KiB per
-body and 2 MiB in a room. The existing limit of 16 placed actors per room,
-across enabled mods, also applies; ordinary actors use those places too.
+body and 2 MiB in a room. The room's 64 points, across enabled mods, also apply (a world object
+takes 4); ordinary actors use those points too.
 Rendering and actor memory have their own budgets. The native shared registry must retain at
 least 16 free slots. Registration also requires native heap headroom: at least
 1 MiB free and a contiguous aligned allocation of at least 256 KiB after the

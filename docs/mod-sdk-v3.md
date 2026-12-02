@@ -195,10 +195,21 @@ save-bit number. Chest opening and sign reading use this namespace. The runtime
 rejects colliding flag keys across loaded actors and omits an actor if no story
 record can be reserved for its flag.
 
-There are at most 64 declarations per package, 128 across loaded packages and
-16 per stage/room across loaded packages. The room cap bounds asynchronous actor
-creation and the amount of additional actor work. It is a conservative policy,
-not a measurement of spare game heap.
+There are at most 64 declarations per package and 128 across loaded packages.
+A stage room has **64 points** for the actors all loaded packages place in it,
+on top of the game's own:
+
+- 1 point: the game's own objects (`game:...`), a pot, barrel or crate, and a chest;
+- 2 points: a ChuChu, Keese or Peahat;
+- 4 points: everything else (a Bokoblin, a Darknut and the other enemies, a
+  resident, a sign, a switch or door, a model of your own, an island building; a
+  rat hole 16 with its rats, a Kargaroc with a rider 8).
+
+So 16 actors of any kind always fit, as before there were points. Over it, a
+package is refused with the sum: `the enabled packages' actors in sea room 11 take
+66 points of the 64 a room holds (25 chuchu x 2, ...)`. The points are measured
+([How many actors a room holds](mod-stages.md#how-many-actors-a-room-holds));
+a kind nobody has measured counts 4.
 
 Optional `when` conditions can name `quest` plus `step`, an owned mod `item`
 (`item:<id>`), `time` (`day` or `night`), and `flag` / `not_flag` (a mod flag that
@@ -320,7 +331,7 @@ corner, or off a cliff, is back after the next visit. It stands on its highest g
 cover a hole narrower than itself (about 140 units across for its 150) and Link pushes it aside to open the
 way; leave room around such a spot, so it can be pushed off in more than one direction.
 
-Game objects count toward the 16 actors per room (all packages together). The game objects of a
+Game objects count 1 point each toward the room's 64 (all packages together). The game objects of a
 room also share a memory budget of 3 MiB (each object about 15–20 KiB; their archives are already
 in memory). A game object returns when its room loads again, and full and portable save states
 keep it. If the player's game doesn't have an object (another game version), it is left out with a
@@ -396,7 +407,7 @@ ground for the placement check, so they may stand in the sea.
 The buildings of one island share their textures and are built together (about 5.1 MiB of game
 memory for the Outset set while a room uses it). All the buildings of a room, every package's,
 share a budget of 24 MiB: each set once, and each building about 50 KiB (all four sets of today
-together take about 17 MiB). A mod that goes over it is refused with the reason. Buildings count toward the 16 actors per room, return when their room
+together take about 17 MiB). A mod that goes over it is refused with the reason. Buildings count 4 points each toward the room's 64, return when their room
 loads again, and full and portable save states keep them. A building may stand on an island, but not
 in the way of what the island needs, by the same rule as every world object (world-objects.md): its
 footprint (with 50 units around it) must keep clear of the island's villagers and their walking routes,
@@ -785,7 +796,7 @@ The summoned enemies are the port's own: owned like any placed enemy (the same r
 to Link and to the game), but they have no flag and give no drops; only the summoner's own defeat sets
 its flag and gives its drops. A summon that is defeated is gone for that wave; the next wave brings new
 ones. Summons still there when the summoner goes (defeated, removed or unloaded) go with it. A
-summoner's summons don't count toward a room's 16 actors; they count toward the 128 owned actors of
+summoner's summons don't count toward a room's 64 points; they count toward the 128 owned actors of
 all enabled mods (a summoner of Morths counts 21). One summoner per room, two per mod. Its id and
 defeat flag are at most 23 characters (its summons add `.summon20`).
 
@@ -839,7 +850,7 @@ game's pots, barrels, switches, enemies or anything else of the game, and Link c
 The hole is not blocked by objects set on it, as the game's own holes are, and it never calls the
 rat shop keeper. The hole's `id` and `defeated_flag` are at most 27 characters (the rats add `.rat1`
 to `.rat3`), and no other actor may use those rat names. A hole counts as four actors (itself and its
-rats) toward the 16 per room and 64 per mod; a room has at most two rat holes. In the editor, a
+rats) toward the 64 per mod, and 16 points toward the room's 64; a room has at most two rat holes. In the editor, a
 placed hole's Inspector has **Variant**; removing the hole removes its rats too.
 
 ### What the other enemies do, and what they leave out

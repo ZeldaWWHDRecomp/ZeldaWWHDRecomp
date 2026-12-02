@@ -674,6 +674,39 @@ inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& 
     }
 }
 
+// The actors of the rooms loaded together all run and share the game's actor heap and its tables (room_actor_budget.h
+// kLoadedPoints): what a room puts on them. As its points, with the decorations, and the pieces that make more than one
+// actor by their number (the rising stairs' steps, the fireflies).
+inline unsigned shared_points(const RoomActor& a) {
+    if (a.actor == "rising_stairs") return a.gate.tall ? 31 : 15;
+    if (a.actor == "ambient" && a.variant == "fireflies") return std::max(1u, a.decor.count);
+    return decor_kind(a.actor) ? room_budget::decoration_points(a.variant) : room_budget::points(a.actor);
+}
+inline unsigned shared_points(const Room& r) {
+    unsigned n = 0;
+    for (const auto& a : r.actors) n += shared_points(a);
+    return n;
+}
+inline void loaded_actor_problems(const Stage& s, std::vector<Problem>& out) {
+    for (size_t i = 0; i < s.rooms.size(); ++i) {
+        unsigned total = 0;
+        std::string list;
+        for (const unsigned number : loaded_rooms(s, s.rooms[i].room))
+            for (const auto& r : s.rooms)
+                if (r.room == number) {
+                    const unsigned n = shared_points(r);
+                    total += n;
+                    list += (list.empty() ? "" : ", ") + std::to_string(number) + " (" + std::to_string(n) + ")";
+                }
+        if (total <= room_budget::kLoadedPoints) continue;
+        out.push_back({"warning", s.id, "rooms/" + std::to_string(i),
+                       "room " + std::to_string(s.rooms[i].room) + ": the game runs the actors of every room loaded with it: rooms " + list + " have " +
+                           std::to_string(total) + " points of actors and decorations together, more than the " + std::to_string(room_budget::kLoadedPoints) +
+                           " they can share: the game can slow down, leave actors or their collision out, or stop when its actor memory is full. Give the room "
+                           "fewer doors and joins, or its neighbours fewer actors"});
+    }
+}
+
 // ---- push blocks (docs/mod-stages.md "Push blocks of any size") ----
 // A segment p -> q crosses one of the collision's triangles (either side)
 inline bool segment_hits(const GlbCollision& c, const std::array<double, 3>& p, const std::array<double, 3>& q) {
@@ -956,6 +989,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
             }
         }
         memory_problems(s, estimate, out);
+        loaded_actor_problems(s, out);
     }
     return out;
 }

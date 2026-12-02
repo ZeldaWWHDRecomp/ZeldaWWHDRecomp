@@ -531,11 +531,13 @@ bool check_specs(const std::string& mod,const std::vector<ManifestActor>& actors
     for(size_t i=0;i<actors.size();++i){if(!replacing)for(const auto&old:g_actors)if(old.mod==mod&&old.spec.id==actors[i].id)return why="duplicate enabled actor identity",false;for(size_t j=0;j<i;++j)if(actors[j].id==actors[i].id)return why="duplicate actor identity",false;}
     if(!replacing&&g_actors.size()+actors.size()>128)return why="enabled mods exceed 128 actors overall",false;
     for(const auto& a:actors) {
-        // a summoner's pool is its own allowance (the overall capacity), not the room's 16
+        // a summoner's pool is its own allowance (the overall capacity), not the room's points
         if(!a.summon_of.empty())continue;
-        unsigned count=0;for(const auto& old:g_actors)if((!replacing||old.mod!=mod)&&old.spec.stage==a.stage&&old.spec.room==a.room&&old.spec.summon_of.empty())++count;
-        for(const auto& other:actors)if(other.stage==a.stage&&other.room==a.room&&other.summon_of.empty())++count;
-        if(count>story_notebook::kMaxActorsPerRoom)return why="enabled mods exceed 16 actors per room",false;
+        // (rats and riders are actors of their own here: each counts its own kind)
+        room_budget::Room room;const auto add=[&](const ManifestActor& b){if(b.stage==a.stage&&b.room==a.room&&b.summon_of.empty())room.add(b.kind.empty()?b.actor:"mod");};
+        for(const auto& old:g_actors)if(!replacing||old.mod!=mod)add(old.spec);
+        for(const auto& other:actors)add(other);
+        if(room.over())return why="the enabled mods' actors in "+a.stage+" room "+std::to_string(a.room)+" take "+room.text(),false;
     }
     size_t logical=actors.size(),visual=0;std::array<unsigned,50> views{};
     auto count_visual=[&](const ManifestActor&a){visual+=story_notebook::visual_variant_count(a);if(a.stage!="sea"||a.room<1||a.room>49)return;const int col=(int(a.room)-1)%7,row=(int(a.room)-1)/7;if(!a.shoreline.model.empty())++views[a.room];if(!a.distant.model.empty())for(int z=std::max(0,row-1);z<=std::min(6,row+1);++z)for(int x=std::max(0,col-1);x<=std::min(6,col+1);++x)if(x!=col||z!=row)++views[1+z*7+x];};
@@ -774,7 +776,7 @@ void room_loaded(Cpu* c,int room) {
     Cpu room_probe=*c;const uint32_t room_scene=g_call(&room_probe,GC(0x025DC80C),{ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C)});
     if(!room_scene||scene_is_deleting(room_scene))return; // Never enqueue new children into a draining room/stage.
     const uint32_t room_layer=room_scene+0xC0;
-    unsigned count=0;
+    unsigned points=0;
     for(auto& a:g_actors) {
         if(a.restore_quarantined||a.spec.room!=unsigned(room)||std::strncmp(stage,a.spec.stage.c_str(),8)!=0||!eligible(a))continue;
         if(a.process!=0xFFFFFFFFu) {
@@ -789,7 +791,7 @@ void room_loaded(Cpu* c,int room) {
         }
         if(a.game&&!a.game_batch&&a.game_planted){const uint32_t now=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
             if(a.game_planted==story_game_objects::planted_mark(now)&&a.game_room==now)continue;a.game_planted=0;}  // gone this visit; a new visit makes it again
-        if(++count>story_notebook::kMaxActorsPerRoom)break;
+        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kRoomPoints)break;
         std::string reserved_flag=a.spec.flag;
         if(a.switch_token){const Actor* source=nullptr;for(const auto& candidate:g_actors)if(candidate.spec.actor=="switch"&&candidate.switch_token==a.switch_source&&candidate.mod==a.mod)source=&candidate;if(!source)continue;reserved_flag=source->spec.switch_flag;}
         if(!reserved_flag.empty()){
