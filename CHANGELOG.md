@@ -325,11 +325,15 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
-- **Remove randomized games in the game: Settings › Randomizer** (computers; requested on Discord). Every randomized
+- **Remove randomized games in the game: Settings › Randomizer** (requested on Discord). Every randomized
   game in the list now has **Remove...**, also one whose files are missing or that was never built, so the list can be
   cleaned up without the setup window; **Remove all ... whose files are missing...** does several at once. It asks
   first: the game's files and its spoiler log are deleted, its saves and save states stay. The game being played can't be
   removed, and removing the one chosen for the next start goes back to the game as it is.
+- **Android: the list of randomized games in Settings › Randomizer**, as on a computer: each game with its name, what
+  the next start plays, **Remove...** with the same question, and **Play from the next start** for the game as it
+  is and the randomized game before the current one (the phone keeps only those builds). The page also shows the current
+  randomized game's name, permalink and spoiler log on the phone now.
 - **Performance report: what the decomp version's render time is spent on** (#178, thanks @krittinen). The detailed
   part (Settings › Graphics › "Detailed performance profiling") no longer puts the decomp version's described J3D
   draws (the models) into "other": they count as draws now, and new lines split the draws by kind (translated draws,
@@ -421,6 +425,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
+  randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
+  Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
+  An update of a randomized game builds the same game again, whatever settings the next new game has, so its saves
+  go on. A choice made with an earlier app version counts too.
 - **"Hearts only in combat" works with few hearts** (#797, thanks @hazeinhead). The hearts stay on the screen while life is low,
   and three hearts or less counted as low, so early in the game they never went away. Now low is a quarter of the hearts
   or less, or one heart.
@@ -438,8 +447,6 @@ what is on `devel` and not released yet (also in the
   its speed and only that moment is shown at 30 fps. Measured on a Mac with an added render load (about 50 fps): 30.0
   instead of 24.8 game steps a second, the same frame rate. 120 fps (true logic) runs all four steps of a frame or
   one. Settings explains it under the option.
-- **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
-  locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
 - **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
   combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
   a straight throw hit them.

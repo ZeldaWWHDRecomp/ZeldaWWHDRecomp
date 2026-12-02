@@ -172,6 +172,22 @@ int main() {
         assert(r.removed && !r.normal_next && mods::code::poll_build_json(install / "code-mods-active.json")->get("game_version").string() == "decomp");
         fs::remove_all(install);
     }
+    {  // the phone: its records let go of the game first (Release), code-mods-active.json is not used
+        const fs::path install = fresh("phone", kA);
+        choose(install, build_of(kA));
+        std::string asked;
+        auto r = rr::remove(install, kA, "", false, {}, [&](const std::string& id, bool&, std::string& why) {
+            assert(fs::exists(seed(install, id) / "out" / "code" / "cking.rpx"));  // (before anything is deleted)
+            return asked = id, why = "Setup is running.", false;
+        });
+        assert(!r.removed && r.error == "Setup is running." && asked == kA && listed(install, kA) && rf::seed_files(install, kA));
+        asked.clear();
+        r = rr::remove(install, kA, kA, false, {}, [&](const std::string& id, bool&, std::string&) { return asked = id, true; });
+        assert(!r.removed && asked.empty());  // the game being played: not even asked
+        r = rr::remove(install, kA, "", false, {}, [&](const std::string&, bool& normal, std::string&) { return normal = true; });
+        assert(r.removed && r.normal_next && !listed(install, kA) && chosen(install) == build_of(kA));
+        fs::remove_all(install);
+    }
     {  // ids that are no ids, also when the list names them
         const fs::path install = fresh("ids");
         write(install / "randomizer" / "keep", "keep");

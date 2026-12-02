@@ -372,30 +372,16 @@ public class SetupActivity extends Activity {
         }, "wwhd-rando-make").start();
     }
 
-    /** A setup job that makes or imports a randomized game (AndroidRandomizer.makeJob / importJob). */
-    private static boolean randomizedJob(File job) {
-        try {
-            JSONObject source = SetupStore.read(new File(job, "source.json"));
-            return source.optString("kind").equals("installed") || source.has("seed_import");
-        } catch (Exception unreadable) { return false; }
-    }
-
     /** The version choice: remembered; a different one rebuilds a finished setup now, as the Code mods switch does
      *  (the game built before stays playable until the new one is ready, and when its build fails). The decomp
-     *  version plays no randomized game: with a randomized game's job selected, the game as it is is built. */
+     *  version plays no randomized game: with a randomized game's job selected, the game as it is is built
+     *  (RandomizedGames.follow). */
     private void chooseVersion(String version) {
         new Thread(() -> {
             try {
                 AndroidGame.chooseVersion(this, version);
+                AndroidGame.followChoice(this, AndroidRandomizer.replaceable(SetupStore.current(this)));
                 File job = SetupStore.current(this);
-                if (version.equals(GameVersion.DECOMP) && job != null && randomizedJob(job) &&
-                        AndroidRandomizer.replaceable(job)) {
-                    String normal = AndroidGame.normalJob(this);
-                    if (normal != null) {
-                        synchronized (SetupJobCleanup.CREATION) { SetupStore.select(this, normal); }
-                        job = SetupStore.current(this);
-                    }
-                }
                 File host = job == null ? null : new File(job, "host.json");
                 if (host != null && host.isFile() && SetupStore.read(host).optString("state").equals("complete") &&
                         AndroidGame.needsRebuild(this))

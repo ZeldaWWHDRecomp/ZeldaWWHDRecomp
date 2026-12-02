@@ -24,4 +24,12 @@ std::string request_randomizer(const std::string& request);
 // its progress as JSON: state ("picking", "building", "ready", "failed", "cancelled"), stage, done, total, error,
 // seed, hash, imported
 std::string randomizer_status();
+// the phone's records for the page's list of games as JSON: storage (the folder with randomizer/), next (the game the next
+// start plays: "vanilla" or an id) and playable (the ones that can be chosen without a build); "{}" unavailable
+std::string randomizer_games();
+// that game from the next start: "" when chosen, else a message for the player (checks the build: not the render thread)
+std::string randomizer_play(const std::string& which);
+// before a randomized game's files are deleted: none of the phone's records names it any more. normal_next: it was the
+// chosen one, the next start plays the game as it is. False and why when it has to stay.
+bool randomizer_release(const std::string& id,bool& normal_next,std::string& why);
 }

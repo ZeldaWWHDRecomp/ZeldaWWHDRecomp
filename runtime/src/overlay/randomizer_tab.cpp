@@ -28,22 +28,54 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
+// The list of games with the phone's own records (RandomizedGames.java): the Android build, and its page test elsewhere.
+#if defined(__ANDROID__) || defined(WWHD_TEST_PHONE_GAMES)
+#define WWHD_PHONE_GAMES 1
+#include "../platform/android_code_mods.h"
+#endif
 
 namespace randomizer_tab {
 namespace {
 namespace fs = std::filesystem;
 namespace json = mods::json;
 
+#ifdef WWHD_PHONE_GAMES
+constexpr bool kPhone = true;
+// what the phone's records say (host::android::randomizer_games), read with the list
+struct PhoneGames {
+    std::string storage, next;       // setup's storage (randomizer/ is in it); the game the next start plays
+    std::set<std::string> playable;  // can be chosen without a build
+} P;
+void read_phone() {
+    P = PhoneGames{};
+    json::Value v;
+    try {
+        v = json::parse(host::android::randomizer_games());
+    } catch (const std::exception&) {
+    }
+    P.storage = v.get("storage").string(), P.next = v.get("next").string();
+    for (const auto& id : v.get("playable").array) P.playable.insert(id.string());
+}
+#else
+constexpr bool kPhone = false;
+#endif
+
 fs::path install_dir() {
+#ifdef WWHD_PHONE_GAMES
+    if (!P.storage.empty()) return P.storage;  // (WWHD_INSTALL_DIR is the folder above the app process's executable there)
+#endif
     if (const char* d = std::getenv("WWHD_INSTALL_DIR")) return d;
     // (Android: the seed's files are <setup storage>/randomizer/seeds/<id>/out, given with --randomizer-files)
     if (!randomizer::overlay_root().empty())
@@ -131,6 +163,9 @@ constexpr const char* kPresetLabels[] = {"Beginner", "Standard", "Everything"};
 // the randomized games as setup's list has them now
 void read_list() {
     S.seeds.clear(), S.vanilla_builds.clear();
+#ifdef WWHD_PHONE_GAMES
+    read_phone();
+#endif
     const fs::path reg = install_dir() / "randomizer" / "seeds.json";
     std::error_code ec;
     if (!fs::is_regular_file(reg, ec)) return;
@@ -447,13 +482,8 @@ void draw_new_game() {
             if (ImGui::Button("OK")) randomizer_job::dismiss();
             return;
         }
-#ifdef __ANDROID__
-        overlay::widgets::note("The next start plays it, with its own saves and save states. Your normal saves stay as "
-                               "they are; the setup screen's Randomized game... switches back to them.");
-#else
         overlay::widgets::note("The next start plays it, with its own saves and save states. Your normal saves stay as "
                                "they are; this page can switch back to them.");
-#endif
 #ifdef __ANDROID__
         ImGui::TextWrapped("Close the app and open it again to play it.");
         if (ImGui::Button("OK")) randomizer_job::dismiss();
@@ -583,7 +613,7 @@ const Seed* this_seed() {
     return nullptr;
 }
 
-#ifndef __ANDROID__
+#ifndef WWHD_PHONE_GAMES
 // the build of a game (code_mods' code-builds/<fingerprint>) with this game's code-mod choice; "" none
 std::string build_of(const std::map<std::string, std::string>& builds) {
     auto it = builds.find(mods::code::enabled() ? "hooks" : "plain");
@@ -711,9 +741,43 @@ void draw_spoilers() {
     }
 }
 
-#ifndef __ANDROID__
 // ---- the games: which one the next start plays, and Remove...
 randomizer_remove::Worker g_remover;
+
+// a game's own choice for the next start, "" when it has no build; and that choice made
+#ifdef WWHD_PHONE_GAMES
+std::future<std::string> g_choice;  // the phone checks the build first (seconds): not on the render thread
+std::string g_chosen;               // its name
+bool choosing() { return g_choice.valid(); }
+std::string playable(const std::string& id, const std::map<std::string, std::string>&) {
+    return P.playable.count(id) ? id : std::string();
+}
+void choose(const std::string& label, const std::string& which) {
+    g_chosen = label, S.message.clear();
+    g_choice = std::async(std::launch::async, [which] { return host::android::randomizer_play(which); });
+}
+bool next_start(const std::string& id) { return P.next == id; }
+void finish_choice() {
+    if (!g_choice.valid() || g_choice.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const std::string why = g_choice.get();
+    read_list();
+    S.message = why.empty() ? g_chosen + " starts next time. Close the app and open it again to play it." : why;
+}
+#else
+bool choosing() { return false; }
+std::string playable(const std::string&, const std::map<std::string, std::string>& builds) { return build_of(builds); }
+void choose(const std::string& label, const std::string& which) {
+    std::string why;
+    S.message = select_build(which, why) ? label + " starts next time. Restart the game to play it." : why;
+}
+bool next_start(const std::string& id) { return randomizer_remove::plays_next(install_dir(), id); }
+#endif
+// a button in a game's row: as tall as any other on the phone, to tap
+bool row_button(const char* label) { return kPhone ? ImGui::Button(label) : ImGui::SmallButton(label); }
+void copy_permalink(const Seed& s) {
+    const std::string link = s.permalink;
+    hostui::post([link] { hostui::set_clipboard(link); });
+}
 
 std::string game_name(const Seed& s) {
     if (s.imported || s.hash.empty()) return "Imported seed " + s.id;
@@ -723,6 +787,7 @@ std::string game_name(const Seed& s) {
 // why no game can be removed now ("" it can)
 std::string remove_blocked() {
     if (g_remover.status().running) return "A game is being removed.";
+    if (choosing()) return "The game for the next start is being chosen.";
     if (randomizer_job::status().running) return "A randomized game is being made: games can be removed when that is done.";
     if (mods::code::status().building) return "The game code is being rebuilt for code mods: games can be removed when that is done.";
     return {};
@@ -730,7 +795,7 @@ std::string remove_blocked() {
 
 void ask_remove(std::vector<Seed> games) {
     S.remove = std::move(games), S.remove_next = false;
-    for (const Seed& s : S.remove) S.remove_next = S.remove_next || randomizer_remove::plays_next(install_dir(), s.id);
+    for (const Seed& s : S.remove) S.remove_next = S.remove_next || next_start(s.id);
     S.message.clear();
 }
 
@@ -744,6 +809,11 @@ void next_button(const char* label) {
 void remove_dialog(bool open, const std::string& playing) {
     namespace popup = overlay::popup;
     if (!popup::begin("Remove randomized game##rando_remove", open)) return;
+    if (S.remove.empty()) {  // (the page was read again meanwhile: a new game is ready)
+        ImGui::CloseCurrentPopup();
+        popup::end();
+        return;
+    }
     const bool one = S.remove.size() == 1;
     const bool files = one && S.remove[0].files;
     popup::body_begin();
@@ -778,10 +848,7 @@ void remove_dialog(bool open, const std::string& playing) {
     ImGui::EndDisabled();
     if (one && !S.remove[0].permalink.empty()) {
         next_button("Copy its permalink");
-        if (ImGui::Button("Copy its permalink")) {
-            const std::string link = S.remove[0].permalink;
-            hostui::post([link] { hostui::set_clipboard(link); });
-        }
+        if (ImGui::Button("Copy its permalink")) copy_permalink(S.remove[0]);
     }
     next_button("Cancel");
     bool cancel = ImGui::Button("Cancel##remove");
@@ -793,7 +860,11 @@ void remove_dialog(bool open, const std::string& playing) {
     if (accept) {
         std::vector<randomizer_remove::Game> games;
         for (const Seed& s : S.remove) games.push_back({s.id, game_name(s)});
+#ifdef WWHD_PHONE_GAMES
+        g_remover.start(install_dir(), std::move(games), playing, !files, host::android::randomizer_release);
+#else
         g_remover.start(install_dir(), std::move(games), playing, !files);
+#endif
     }
     if (accept || cancel) ImGui::CloseCurrentPopup();
     popup::end();
@@ -807,19 +878,27 @@ void draw_games(const Seed* me) {
     overlay::widgets::note("Each game has its own saves and save states. Removing a randomized game deletes its files, not its saves.");
     bool ask = false;
     auto play = [&](const std::string& label, const std::string& fp) {
-        ImGui::BeginDisabled(removing.running);
-        if (ImGui::SmallButton("Play from the next start")) {
-            std::string why;
-            S.message = select_build(fp, why) ? label + " starts next time. Restart the game to play it." : why;
-        }
+        ImGui::BeginDisabled(removing.running || choosing());
+        if (row_button("Play from the next start")) choose(label, fp);
         ImGui::EndDisabled();
     };
     ImGui::PushID("vanilla");
+    if (kPhone) ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("The game as it is");
     ImGui::SameLine();
-    if (!randomizer::compiled_seed()) overlay::widgets::note("(playing now)");
-    else if (const std::string fp = build_of(S.vanilla_builds); !fp.empty()) play("The game as it is", fp);
-    else overlay::widgets::note("(not built: choose it in the setup window)");
+    // (the phone's records name one game for the next start: that row says so. A choice that differs from the game
+    // played now can be taken back on its row)
+    const bool normal_now = !randomizer::compiled_seed(), normal_next = kPhone && next_start("vanilla");
+    if (normal_now && (!kPhone || normal_next)) overlay::widgets::note("(playing now)");
+    else if (normal_next) overlay::widgets::note("(the next start plays it)");
+    else if (const std::string fp = playable("vanilla", S.vanilla_builds); !fp.empty()) {
+        play("The game as it is", fp);
+        if (normal_now) {
+            ImGui::SameLine();
+            overlay::widgets::note("(playing now)");
+        }
+    } else if (normal_now) overlay::widgets::note("(playing now)");
+    else overlay::widgets::note(kPhone ? "(no build on the phone: start the setup with your game)" : "(not built: choose it in the setup window)");
     ImGui::PopID();
     std::vector<Seed> missing;
     for (const Seed& s : S.seeds) {
@@ -830,19 +909,33 @@ void draw_games(const Seed* me) {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", label.c_str());
         ImGui::Indent();
-        const std::string fp = now || !s.files ? std::string() : build_of(s.builds);
+        const bool next = kPhone && next_start(s.id);
+        const std::string fp = !s.files || (kPhone ? next : now) ? std::string() : playable(s.id, s.builds);
         if (!fp.empty()) {
             play(label, fp);
             next_button("Remove...");
         }
         ImGui::BeginDisabled(now || !blocked.empty());
-        if (ImGui::SmallButton("Remove...")) ask_remove({s}), ask = true;
+        if (row_button("Remove...")) ask_remove({s}), ask = true;
         ImGui::EndDisabled();
-        if (fp.empty()) {
+        const bool unbuilt = fp.empty() && !now && !next && s.files;
+        if (kPhone && unbuilt && !s.permalink.empty()) {
+            next_button("Copy its permalink");
+            if (row_button("Copy its permalink")) copy_permalink(s);
+        }
+        if (fp.empty() || now) {
+            const char* what = now          ? "(playing now: it can't be removed while you play it)"
+                               : !s.files   ? "(its files are missing: remove it, or make or import it again)"
+                               : next       ? "(the next start plays it)"
+                               : !kPhone    ? "(not built: to play it, choose it in the setup window)"
+                               : s.imported ? "(no build on the phone any more: import it again to play it)"
+                                            : "(no build on the phone any more: make it again from its permalink to play it)";
             ImGui::SameLine();
-            overlay::widgets::note("%s", now ? "(playing now: it can't be removed while you play it)"
-                                         : !s.files ? "(its files are missing: remove it, or make or import it again)"
-                                                    : "(not built: to play it, choose it in the setup window)");
+            if (kPhone) {  // (beside the tall buttons when it fits there, else below them)
+                if (ImGui::CalcTextSize(what).x > ImGui::GetContentRegionAvail().x) ImGui::NewLine();
+                else ImGui::AlignTextToFramePadding();
+            }
+            overlay::widgets::note("%s", what);
         }
         ImGui::Unindent();
         ImGui::PopID();
@@ -861,9 +954,9 @@ void draw_games(const Seed* me) {
         overlay::widgets::note("%s", blocked.c_str());
     }
     if (!S.message.empty()) overlay::widgets::note("%s", S.message.c_str());
+    if (choosing()) overlay::widgets::note("Checking that game's build...");
     remove_dialog(ask, playing);
 }
-#endif
 
 void draw() {
     if (!S.loaded) {
@@ -889,11 +982,12 @@ void draw() {
             S.square = std::atoi(t);
         }
     }
-#ifndef __ANDROID__
     if (randomizer_remove::Status done; g_remover.take(done)) {
         read_list();
         S.message = randomizer_remove::message(done);
     }
+#ifdef WWHD_PHONE_GAMES
+    finish_choice();
 #endif
     const Seed* me = this_seed();
     if (me && me->imported) {
@@ -921,23 +1015,13 @@ void draw() {
         ImGui::TextUnformatted("The game as it is (not randomized).");
     }
 
-#ifndef __ANDROID__
-    ImGui::BeginDisabled(g_remover.status().running);  // (both change setup's list)
+    ImGui::BeginDisabled(g_remover.status().running || choosing());  // (both change setup's list)
     draw_new_game();
     ImGui::EndDisabled();
-#else
-    draw_new_game();
-#endif
     if (S.seeds.empty() && !randomizer::compiled_seed() && S.message.empty()) return;
 
     ImGui::SeparatorText("The game the next start plays");
-#ifdef __ANDROID__
-    // (the phone's setup screen keeps the builds and chooses: Randomized game...)
-    overlay::widgets::note("The game as it is comes back in the setup screen (Randomized game..., Play the game as it "
-                           "is). Each randomized game has its own saves and save states.");
-#else
     draw_games(me);
-#endif
 
     if (!me || me->imported) return;
     ImGui::SeparatorText("Spoiler log");

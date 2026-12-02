@@ -92,15 +92,37 @@ std::string randomizer_unavailable() {
     if(!call("randomizerUnavailable","()Ljava/lang/String;",nullptr,result))return "Update the app to make randomized games in the game";
     return result;
 }
-std::string request_randomizer(const std::string& request) {
+namespace {
+// a static method of the activity that takes a text and returns one
+bool call_text(const char* name,const std::string& text,std::string& out) {
     auto env=static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
-    if(!env||env->PushLocalFrame(8)!=0){if(env)env->ExceptionClear();return "Setup could not start from the game";}
-    std::string result;
-    jvalue arg{};arg.l=java_string(env,request);
-    const bool ok=arg.l&&!env->ExceptionCheck()&&call("requestRandomizer","(Ljava/lang/String;)Ljava/lang/String;",&arg,result);
+    if(!env||env->PushLocalFrame(8)!=0){if(env)env->ExceptionClear();return false;}
+    jvalue arg{};arg.l=java_string(env,text);
+    const bool ok=arg.l&&!env->ExceptionCheck()&&call(name,"(Ljava/lang/String;)Ljava/lang/String;",&arg,out);
     if(env->ExceptionCheck())env->ExceptionClear();
     env->PopLocalFrame(nullptr);
-    return ok?result:"Setup could not start from the game";
+    return ok;
+}
+}
+std::string randomizer_games() {
+    std::string result;
+    return call("randomizerGames","()Ljava/lang/String;",nullptr,result)?result:"{}";
+}
+std::string randomizer_play(const std::string& which) {
+    std::string result;
+    return call_text("playRandomizerGame",which,result)?result:"Update the app to choose the game here";
+}
+bool randomizer_release(const std::string& id,bool& normal_next,std::string& why) {
+    std::string result;
+    if(!call_text("releaseRandomizerGame",id,result))result="error:Update the app to remove games here";
+    normal_next=result=="normal";
+    if(normal_next||result=="ok")return true;
+    why=result.rfind("error:",0)==0?result.substr(6):"The phone's setup did not answer";
+    return false;
+}
+std::string request_randomizer(const std::string& request) {
+    std::string result;
+    return call_text("requestRandomizer",request,result)?result:"Setup could not start from the game";
 }
 std::string randomizer_status() {
     std::string result;
