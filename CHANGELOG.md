@@ -393,8 +393,8 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
-- **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
-  locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
+- **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
+  combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
   a straight throw hit them.
 
 - **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,
