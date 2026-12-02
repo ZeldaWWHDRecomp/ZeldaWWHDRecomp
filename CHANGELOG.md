@@ -411,12 +411,14 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
-
 - **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
   randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
   An update of a randomized game builds the same game again, whatever settings the next new game has, so its saves
   go on. A choice made with an earlier app version counts too.
+- **"Hearts only in combat" works with few hearts** (#797, thanks @hazeinhead). The hearts stay on the screen while life is low,
+  and three hearts or less counted as low, so early in the game they never went away. Now low is a quarter of the hearts
+  or less, or one heart.
 - **macOS app made by setup outside a portable release** (a source build's setup): the game looked for its randomized
   games and code-mod builds inside `Wind Waker HD.app` instead of its data folder. Settings › Randomizer listed no games,
   a randomized game or a code-mod build chosen for the next start never started, and a restart into a new one failed.
