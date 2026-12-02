@@ -359,13 +359,136 @@ class Phase2(unittest.TestCase):
         kit = sb.build_dzb(verts, ctris, 0)
         groups0, out0 = sb.read_dzb_summary(kit)
         self.assertIn(0, [e for _, e in out0])
-        dzb, taken = sb.kit_collision(kit, 5, [{'min': [700, -10, -500], 'max': [1000, 10, 500]}])
+        dzb, taken, cam_taken = sb.kit_collision(kit, 5, [{'min': [700, -10, -500], 'max': [1000, 10, 500]}])
         groups, out = sb.read_dzb_summary(dzb)
-        self.assertEqual(taken, [2])
+        self.assertEqual((taken, cam_taken), ([2], []))
         self.assertEqual(groups[0][3], 5)            # the room
         self.assertEqual(groups[2][4] & 0xFF, 5)     # the room table row
         self.assertEqual(sorted(e for _, e in out if e != sb.NO_EXIT), [0, 0])  # the kit's own exit is gone
         self.assertEqual([g[0] for g in groups], [g[0] for g in groups0])
+
+
+def room_cameras(d):
+    """per triangle of a room.dzb: its room camera (info word 2 bits 8-15) and whether it faces up"""
+    nv, ov, nt, ot, nb, ob, nn, on, ng, og, ni, oi = struct.unpack_from('>12I', d, 0)
+    verts = [struct.unpack_from('>3f', d, ov + 12 * i) for i in range(nv)]
+    infos = [struct.unpack_from('>4I', d, oi + 16 * i) for i in range(ni)]
+    out = []
+    for i in range(nt):
+        a, b, c, inf, grp = struct.unpack_from('>5H', d, ot + 10 * i)
+        pa, pb, pc = verts[a], verts[b], verts[c]
+        up = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]) > 0
+        out.append(((infos[inf][2] >> 8) & 0xFF, up, (infos[inf][0] >> 13) & 0x3F))
+    return out
+
+
+class Cameras(unittest.TestCase):
+    """camera zones: the room's camera list (RCAM) and arrows (RARO), and the floor triangles that name an entry"""
+    FIXED = {'min': [-1000, -100, -500], 'max': [690, 100, 500], 'shots': [{'type': 'FixdFrm', 'eye': [0, 500, -400], 'angle': [30, 180], 'fov': 50}]}
+    PATH = {'min': [700, -100, -500], 'max': [1000, 100, 500],
+            'shots': [{'type': 'FixdPos', 'eye': [850, 400, -600], 'at': [850, 0, -300]}, {'type': 'FixdPos', 'eye': [850, 400, 600], 'at': [850, 0, 300]}]}
+
+    def test_floor_takes_its_zone(self):
+        pos, tris = box_room(-10, 10)
+        prims = [{'collision': False, 'material': 'rock', 'positions': [tuple(100 * x for x in p) for p in pos], 'triangles': tris}]
+        exits = [{'min': [700, -10, -500], 'max': [1000, 10, 500]}]
+        verts, ctris, _ = sb.collision_from(prims, exits)
+        zones = [self.FIXED, self.PATH, {'min': [-1000, -100, -500], 'max': [1000, 100, 500], 'shots': [{'type': 'Corridor'}]}]
+        cams, taken = sb.camera_ids(verts, ctris, zones)
+        self.assertEqual(taken, [2, 2, 0])  # each floor strip in its zone; the third zone overlaps both and comes last
+        d = sb.build_dzb(verts, ctris, 3, cams)
+        rows = room_cameras(d)
+        floor = [(c, e) for c, up, e in rows if up]
+        # the near strip: entry 0 (the fixed shot); the far strip, an exit too: entries 1 and 2 by the nearest "at"
+        self.assertEqual(sorted(floor), [(0, sb.NO_EXIT), (0, sb.NO_EXIT), (1, 0), (2, 0)])
+        self.assertTrue(all(c == sb.NO_CAMERA for c, up, _ in rows if not up))  # walls keep the game's camera
+        # without zones every triangle keeps info word 2 as before (0xFFFFFFFF)
+        plain = sb.build_dzb(verts, ctris, 3)
+        self.assertTrue(all(c == sb.NO_CAMERA for c, _, _ in room_cameras(plain)))
+
+    def test_water_and_lava_keep_the_game_camera(self):
+        verts = [(0, 0, 0), (100, 0, 0), (0, 0, 100)]
+        for surface in (sb.WATER, sb.LAVA):
+            cams, taken = sb.camera_ids(verts, [(0, 2, 1, surface, sb.NO_EXIT)], [self.FIXED])
+            self.assertEqual((cams, taken), ([sb.NO_CAMERA], [0]))
+        cams, taken = sb.camera_ids(verts, [(0, 2, 1, 0, sb.NO_EXIT)], [self.FIXED])
+        self.assertEqual((cams, taken), ([0], [1]))
+        cams, taken = sb.camera_ids(verts, [(0, 1, 2, 0, sb.NO_EXIT)], [self.FIXED])  # facing down: a ceiling
+        self.assertEqual((cams, taken), ([sb.NO_CAMERA], [0]))
+
+    def test_room_file_chunks(self):
+        r = recipe()
+        r['rooms'][0]['cameras'] = [self.FIXED, self.PATH, {'min': [-1, -1, -1], 'max': [1, 1, 1], 'shots': [{'type': 'Tower', 'eye': [5, 6, 7]}]},
+                                    {'min': [-1, -1, -1], 'max': [1, 1, 1], 'shots': [{'type': 'DStairs'}]}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        rcam, raro = sb.chunk(rc, 'RCAM'), sb.chunk(rc, 'RARO')
+        self.assertEqual((rcam[1], raro[1]), (5, 4))
+        entries = [struct.unpack_from('>16s4B', rcam[2], 0x14 * i) for i in range(5)]
+        self.assertEqual([(e[0].rstrip(b'\0'), e[1], e[3], e[4]) for e in entries],
+                         [(b'FixdFrm', 0, 50, 0xFF), (b'FixdPos', 1, 0xFF, 0xFF), (b'FixdPos', 2, 0xFF, 0xFF), (b'Tower', 3, 0xFF, 0xFF), (b'DStairs', 0xFF, 0xFF, 0xFF)])
+        self.assertTrue(all(e[2] == 0xFF for e in entries))
+        arrows = [struct.unpack_from('>3f3hh', raro[2], 0x14 * i) for i in range(4)]
+        self.assertEqual(arrows[0], (0.0, 500.0, -400.0, sb.angle16(30), -32768, 0, -1))  # 180 degrees: towards -z
+        self.assertEqual(arrows[3][:3], (5.0, 6.0, 7.0))
+        # a room without zones has neither chunk
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, recipe()['rooms'][0]))
+        self.assertIsNone(sb.chunk(rc, 'RCAM'))
+        self.assertIsNone(sb.chunk(rc, 'RARO'))
+
+    def test_kit_collision_cameras(self):
+        pos, tris = box_room(-10, 10)
+        prims = [{'collision': False, 'material': 'rock', 'positions': [tuple(100 * x for x in p) for p in pos], 'triangles': tris}]
+        verts, ctris, _ = sb.collision_from(prims, [])
+        kit = sb.build_dzb(verts, ctris, 0, sb.camera_ids(verts, ctris, [self.FIXED])[0])  # a kit room with a camera of its own
+        exits = [{'min': [700, -10, -500], 'max': [1000, 10, 500]}]
+        dzb, taken, cam_taken = sb.kit_collision(kit, 5, exits, [self.PATH])
+        self.assertEqual((taken, cam_taken), ([2], [2]))
+        floor = sorted((c, e) for c, up, e in room_cameras(dzb) if up)
+        self.assertEqual(floor, [(0, 0), (1, 0), (sb.NO_CAMERA, sb.NO_EXIT), (sb.NO_CAMERA, sb.NO_EXIT)])  # the kit's own camera is gone
+
+    def test_recipe_checks(self):
+        def bad(zone, why):
+            r = recipe()
+            r['rooms'][0]['cameras'] = [zone]
+            with self.assertRaises(sb.BuildError, msg=why):
+                sb.check_recipe(r)
+        bad({'min': [0, 0, 0], 'max': [0, 1, 1], 'shots': [{'type': 'Corridor'}]}, 'an empty box')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': []}, 'no shots')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'Plain'}]}, 'a type not offered')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'FixdFrm'}]}, 'a fixed shot without its eye')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'Corridor', 'eye': [0, 0, 0]}]}, 'a follow camera with an eye')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'FixdPos', 'eye': [0, 0, 0], 'fov': 255}]}, 'a fov out of range')
+        bad({'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'FixdPos', 'eye': [0, 0, 0]}, {'type': 'FixdPos', 'eye': [0, 0, 0]}]}, 'two shots without "at"')
+        r = recipe()
+        r['rooms'][0]['cameras'] = [{'min': [0, 0, 0], 'max': [1, 1, 1], 'shots': [{'type': 'Corridor'}]}] * (sb.MAX_CAMERA_ZONES + 1)
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+
+    def test_type_names_fit(self):
+        self.assertTrue(set(sb.CAMERA_ARROW) <= set(sb.CAMERA_TYPES))
+        self.assertTrue(all(len(t) < 16 for t in sb.CAMERA_TYPES))  # RCAM's name is 16 bytes with its end
+
+    @unittest.skipUnless(os.environ.get('WWHD_TEST_GAME'), 'set WWHD_TEST_GAME to a game folder to read its camera types')
+    def test_game_types(self):
+        """the offered types are camera types of the game (dCamera_c::types: 0x40 each, the name first; type_num), and
+        those that take an arrow are the fixed-position, fixed-frame and tower algorithms (dCamParam_c styles)"""
+        sys.path.insert(0, os.path.join(HERE, '..'))
+        from rpx import Rpx
+        rpx = Rpx(os.path.join(os.environ['WWHD_TEST_GAME'], 'code', 'cking.rpx'))
+
+        def read(addr, n):
+            sec = next(x for x in rpx.sections if x.addr and x.addr <= addr < x.addr + x.size and x.data)
+            return sec.data[addr - sec.addr:addr - sec.addr + n]
+        count, = struct.unpack('>i', read(0x10049348, 4))
+        types = {}
+        for i in range(count):
+            row = read(0x10049350 + 0x40 * i, 0x40)
+            style, = struct.unpack_from('>h', row, 24)
+            types[row[:24].split(b'\0')[0].decode()] = struct.unpack_from('>I', read(0x1004487C + 0x84 * style + 4, 4))[0] if style >= 0 else None
+        for t in sb.CAMERA_TYPES:
+            self.assertIn(t, types)
+            self.assertEqual(types[t] in (5, 6, 7), t in sb.CAMERA_ARROW, t)  # FIXED_POSITION, FIXED_FRAME, TOWER
 
 
 class Map(unittest.TestCase):
@@ -866,6 +989,26 @@ class Moving(unittest.TestCase):
                 sb.check_recipe(bad)
         bad = recipe(1)
         bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][2], path_loop=True)]  # a loop without a path
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(bad)
+
+    def test_platform_rest_in_point_bytes(self):
+        """a moving platform's rest (dwell_s, mod_stages_moving.h): tenths of a second in the fourth argument byte of each
+        of its path's points, the other three 0xFF; the port's hook on daHmlif_c::lift_normal_move reads it"""
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x0003FFFF, 'position': [0, 0, 0], 'angle': 0,
+                                    'path': [[0, 0, 0, 20], [0, 900, 0, 20]], 'path_byte': 1},
+                                   {'tag': 'ACTR', 'name': 'Hmlif', 'params': 0x0003FFFF, 'position': [500, 0, 0], 'angle': 0,
+                                    'path': [[500, 0, 0, 0], [500, 0, 900, 0]], 'path_byte': 1}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        rppn = sb.chunk(rc, 'RPPN')
+        self.assertEqual(rppn[1], 4)
+        points = [struct.unpack_from('>4B3f', rppn[2], 16 * i) for i in range(4)]
+        self.assertEqual([p[:4] for p in points], [(0xFF, 0xFF, 0xFF, 20)] * 2 + [(0xFF, 0xFF, 0xFF, 0)] * 2)
+        self.assertEqual(points[1][4:], (0.0, 900.0, 0.0))
+        bad = recipe(1)
+        bad['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], path=[[0, 0, 0, 20], [0, 900, 0, 'x']])]
         with self.assertRaises(sb.BuildError):
             sb.check_recipe(bad)
 

@@ -59,6 +59,15 @@ what is on `devel` and not released yet (also in the
   item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
   for a run.
 
+- **Mod stages: camera zones.** A room's `cameras` gives a box of its floor a camera of its own while Link stands in
+  it, as Nintendo's dungeons handle tight places: a `fixed` shot (an eye and a target), a `look_at_link` eye or a
+  `path` of eyes that follows Link from eye to eye (a spiral stair or a shaft), the game's `tower` camera, or one of its
+  closer `follow` cameras (`corridor`, `small_room`, `down`, ...). It is the game's own camera data (the room's camera
+  list and arrows, and the floor's camera entries), so the game's camera does the rest. Fixed cameras keep Link's
+  heading across a cut while the stick is held, as in the game; `"stick_follows_camera": true` lets the stick follow
+  the camera instead, so a steady stick takes Link round and down a spiral stair. Check reports a zone without floor,
+  overlapping zones and path eyes outside their box; the editor draws the zones and their eyes with move handles.
+  (`docs/mod-stages.md`, "Camera zones".)
 - **Mod stages: push blocks of any size, with pictures of your own.** The crate, the black block, the golden block
   and the new mossy stone block can be sized in a mod stage: `scale` (0.4 to 2), or `width_m` (0.6 to 3) and
   `height_m` (0.35 to 3) apart, so a dungeon can have small studs (1.1 m across, 0.55 m high) that Link takes hold of,
@@ -124,6 +133,11 @@ what is on `devel` and not released yet (also in the
   `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
   nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
   and traps".
+- **Mod stages: a moving platform can wait at its stops.** A `moving_platform` with `"dwell_s": 2.0` (0 to 10
+  seconds, default 0: no wait, as before) comes to rest on each point of its path and waits there, as Nintendo's lifts
+  wait at their landings, so Link can walk onto it on foot and ride it (a tower lift beside an empty shaft). Check
+  refuses a wait out of range or on a `smooth` platform; the editor's `place_in_stage` takes it too. See
+  docs/mod-stages.md, "Moving platforms and traps".
 - **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
   entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
   one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light
@@ -297,6 +311,16 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Performance report: what the decomp version's render time is spent on** (#178, thanks @krittinen). The detailed
+  part (Settings › Graphics › "Detailed performance profiling") no longer puts the decomp version's described J3D
+  draws (the models) into "other": they count as draws now, and new lines split the draws by kind (translated draws,
+  native draw packets, described J3D draws) and the packet draws by where they come from (grass, flowers, HUD
+  layouts, ...), so "untracked" draw time has a name. A packet draw is one grass tuft or flower: the decomp version
+  hands the renderer each of them and draws them in a few batches, which is why it shows two to four times the draws
+  of the recompiled version, whose draw runs count a whole row of grass as one draw. "Game CPU" also shows the passes
+  that run a game step and the frames in between on their own (with 60 fps interpolation its average mixes the two,
+  and its current value is whichever ran last).
+
 - **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
   until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
   stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
@@ -389,6 +413,8 @@ what is on `devel` and not released yet (also in the
   one. Settings explains it under the option.
 - **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
   locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
+- **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
+  combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
   a straight throw hit them.
 
 - **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,

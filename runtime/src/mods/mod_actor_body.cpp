@@ -87,7 +87,8 @@ bool create(Cpu*c,const Context& x){
         const uint32_t sph=b+Spheres+i*SphereBytes,src=b+Source;
         if(ld32(sph+0x44)==x.stts)continue;  // constructed by an earlier create pass
         x.call(c,SphCt,{sph});std::memset(mem::ptr(src),0,0x40);
-        st32(src+0x10,0xFFFFFFFFu);st32(src+0x14,0x1F);st32(src+0x18,0);st32(src+0x28,6);number(src+0x3C,x.spec->zones[i].radius);
+        // TG 0x0F: hits report back to the attack (no NoAtHitInfSet), so the Boomerang's aim locks onto a zone as onto an enemy
+        st32(src+0x10,0xFFFFFFFFu);st32(src+0x14,0x0F);st32(src+0x18,0);st32(src+0x28,6);number(src+0x3C,x.spec->zones[i].radius);
         x.call(c,SphSet,{sph,src});st32(sph+0x44,x.stts);
     }
     if(x.runtime->ride&&!x.spec->ride.frozen_only&&!ride_register(c,x))LOG("[mod_actor_body] ride of actor %08X not registered (background slots or heap); it has no ride this time",x.actor);
@@ -120,7 +121,7 @@ void place(Cpu*c,const Context& x,uint32_t play){
         const auto& zone=x.spec->zones[i];const Point p=transform(m,zone.offset);
         if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))continue;
         number(b+SphereSet,p.x);number(b+SphereSet+4,p.y);number(b+SphereSet+8,p.z);number(b+SphereSet+12,zone.radius);
-        x.call(c,SphShapeSet,{sph+0x118,b+SphereSet});st32(sph+0x18,0x1F);st32(sph+0x28,0xFFFFFFFFu);st32(sph+0x94,6);
+        x.call(c,SphShapeSet,{sph+0x118,b+SphereSet});st32(sph+0x18,0x0F);st32(sph+0x28,0xFFFFFFFFu);st32(sph+0x94,6);
         x.call(c,CcsSet,{play+0x26A4,sph});
     }
 }

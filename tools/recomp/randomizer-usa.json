@@ -2,7 +2,7 @@
   "format": 3,
   "id": "twwhd-randomizer-usa-v0-3",
   "base_sha256": "c4f0ab300542e0bfc462696850534e71db2ad02288a7eb55e5a4cd4062f16153",
-  "hooks_sha256": "7fc1894fd60f74b8b4c2c7bd2554572aec7c97bd27780a0f7f6ef420e4cd7622",
+  "hooks_sha256": "88ef8c6fce5d449098147a9691e9c6d40889175a4921f32e042f58b766520509",
   "entry_point": 42901792,
   "imports_sha256": "a56776e8fbb6f29271fb2b5755e80eeb30e2b96555f45dfa30dd7bbb1679011e",
   "sections": [
@@ -240,6 +240,7 @@
     35068700,
     35068712,
     35069388,
+    35085364,
     35088560,
     35095540,
     35359156,
@@ -1090,6 +1091,13 @@
       "sha256": [
         "ab76e06ee2514275fc23f3beff3cc1413e8453db32023d3aeba58b2905416746",
         "e2c69419d1ab9d5ade2467d42aeab5f3c91250cdf4fe759ac9fc7d1dd176d74b"
+      ]
+    },
+    {
+      "start": 35085364,
+      "end": 35085796,
+      "sha256": [
+        "6daa42cbef5323491ef2ddd3ecf4d9ec4a3cca59d861c2218f5f6ddf608add11"
       ]
     },
     {
@@ -3013,7 +3021,7 @@
   ],
   "minimum_function_hash_bytes": 64,
   "guard_sha256": [
-    "e306aac45e7988506e9711afcf0bac5eb9179c19a0b7ac5a82d4130a4a0ed985",
-    "f83be48df774df03a3460691335d725715e31b86dbe0f4e61202584f7a85ab44"
+    "c0a51c2ae3f8118124d299b911050c24823ee2a9ca9f4f743268359f6da2020f",
+    "70f5aad6eb4df1c8edc3912993b5196aee308da91f3a746bd48bc8641d94e5ca"
   ]
 }

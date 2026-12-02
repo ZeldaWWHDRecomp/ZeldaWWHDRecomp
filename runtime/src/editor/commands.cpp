@@ -125,7 +125,7 @@ const std::vector<CommandInfo> kCommands = {
       {"camera", "object", "a gate's shot: {position, target} in the room and/or seconds"}, {"cutscene", "boolean", "false: a ladder or the stairs without the shot"},
       {"length_m", "number", "a drop ladder's: 4.5, 6, 9, 12 or 15"}, {"tall", "boolean", "the rising stairs: 31 steps up 8 m"},
       {"speed", "any", "a moving_platform's (m/s, 0.5 to 4.5) or a blade_trap's (normal, fast, fastest)"}, {"loop", "boolean", "a moving_platform goes round its path"},
-      {"smooth", "boolean", "a moving_platform glides through its points"}, {"starts", "string", "an elevator's: down or up"}, {"axis", "string", "a rotating_platform's: vertical or horizontal"},
+      {"smooth", "boolean", "a moving_platform glides through its points"}, {"dwell_s", "number", "a moving_platform's rest at each stop (seconds, 0 to 10)"}, {"starts", "string", "an elevator's: down or up"}, {"axis", "string", "a rotating_platform's: vertical or horizontal"},
       {"range_m", "number", "a beamos's sight, 5 to 30 m"}, {"sound", "boolean", "floor spikes' sound"},
       {"back_switch", "any", "a door's back bars: the switch that opens them"}, {"item", "string", "a chest's: small_key, map, compass, boss_key, heart_container or a game item (docs/mod-stages.md)"},
       {"appears_on_switch", "any", "a chest's, a wizzrobe's or a star_gyre's"}, {"appears_when_enemies_dead", "boolean", "a chest's"}, {"locked_until_switch", "any", "a chest's"},

@@ -48,6 +48,7 @@ extern "C" void f_0273AA24_orig(Cpu* c);
 extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
+extern "C" void f_02175C34_orig(Cpu* c);
 extern "C" void f_0237A468_orig(Cpu* c);
 extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
@@ -863,12 +864,14 @@ void enter(const std::string& name, unsigned room, unsigned point, uint8_t wipe)
 
 void watch_stage_events();
 void water_tick(Cpu* c);
+void camera_zone_tick();
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
     draw_map(c);
     watch_stage_events();
     water_tick(c);
+    camera_zone_tick();
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -1201,6 +1204,69 @@ extern "C" void hook_0273AA24(Cpu* c) {
     f_0273AA24_orig(c);
 }
 
+// ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
+// 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
+// dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position
+// (current.pos +0x314). The game turns to the next point when it has slowed to a third of its speed, before it is on the
+// point, and never waits. A mod stage's platform with a rest (dwell_s: the point's fourth argument byte, tenths of a
+// second, mod_stages_moving.h) instead goes on to the point at that slow speed and stands there for the rest, then the
+// game's own move takes it on from a standstill. The rest's state is in the actor's padding (GC m449, cleared on
+// creation): +0x561 the phase (0 the game's move, 1 coming to rest, 2 resting), +0x562 the frames left (u16).
+namespace {
+constexpr uint32_t kLiftPos = 0x314, kLiftSpeedF = 0x370, kLiftPoint = 0x560, kLiftPath = 0x564, kLiftTarget = 0x568, kLiftState = 0x5A0;
+constexpr uint32_t kLiftDwellPhase = 0x561, kLiftDwellLeft = 0x562;
+uint8_t lift_point_rest(uint32_t self) {
+    const uint32_t path = ld32(self + kLiftPath);
+    if (path < mem::kMem2Start || path >= mem::kMem2End) return 0;
+    const int point = int8_t(ld8(self + kLiftPoint));
+    const uint32_t points = ld32(path + 8);
+    if (point < 0 || point >= int(ld16(path)) || points < mem::kMem2Start || points >= mem::kMem2End) return 0;
+    return ld8(points + uint32_t(point) * 16 + 3);
+}
+}  // namespace
+
+extern "C" void hook_02175C34(Cpu* c) {
+    const uint32_t self = c->r[3];
+    const uint8_t phase = ld8(self + kLiftDwellPhase);
+    if (phase == 0) {
+        const uint8_t before = ld8(self + kLiftState);
+        f_02175C34_orig(c);
+        // the game has slowed for its point and would turn to the next one: with a rest, on to the point first
+        if (before == 3 && ld8(self + kLiftState) == 0 && !g_stages.empty() && lift_point_rest(self) && by_name(current_stage()))
+            st8(self + kLiftDwellPhase, 1);
+        return;
+    }
+#if WWHD_DECOMP
+    const float dt = wwhd_t60_dt;  // a converted actor's step (true 60 Hz logic): part of a 30 Hz frame
+    const bool frame_ends = wwhd_t60_tick30 != 0;
+#else
+    const float dt = 1.f;
+    const bool frame_ends = true;
+#endif
+    if (phase == 1) {
+        float pos[3], target[3];
+        for (int k = 0; k < 3; ++k) pos[k] = ldf32(self + kLiftPos + 4 * k), target[k] = ldf32(self + kLiftTarget + 4 * k);
+        const bool there = platform_arrive(pos, target, ldf32(self + kLiftSpeedF) * dt);
+        for (int k = 0; k < 3; ++k) stf32(self + kLiftPos + 4 * k, pos[k]);
+        if (there) {
+            stf32(self + kLiftSpeedF, 0.f);  // the game's move speeds up from a standstill
+            st16(self + kLiftDwellLeft, uint16_t(platform_dwell_frames(lift_point_rest(self))));
+            st8(self + kLiftDwellPhase, 2);
+            static unsigned said = 0;  // the first rests, for a test run's log
+            if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: rests at (%.0f, %.0f, %.0f) for %u frames", self, pos[0], pos[1], pos[2], unsigned(ld16(self + kLiftDwellLeft)));
+        }
+        return;
+    }
+    uint16_t left = ld16(self + kLiftDwellLeft);
+    if (left && frame_ends) st16(self + kLiftDwellLeft, --left);
+    if (left) return;
+    st8(self + kLiftDwellPhase, 0);
+    static unsigned said = 0;
+    if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: moves on from (%.0f, %.0f, %.0f)", self, ldf32(self + kLiftPos), ldf32(self + kLiftPos + 4), ldf32(self + kLiftPos + 8));
+    f_02175C34_orig(c);  // state 0: on to the next point
+}
+
 // ---- the stage record ---------------------------------------------------------------------------------------
 // A stage's save record (dSv_memBit_c, 0x24 bytes: chests, switches, items, visited rooms, keys, dungeon items)
 // lives in dSv_info_c's working copy (+0x778) while the stage is loaded; the game copies it from and back to the
@@ -1500,6 +1566,24 @@ void water_tick(Cpu* c) {
             LOG("[mod-stages] %s room %u: the water is at %.0f", b->info.id.c_str(), r.room, w.top + w.motion.offset);
         }
     }
+}
+
+// A camera zone with "stick_follows_camera" (mod_stages_cameras.h): while the camera is the zone's (the entry of the
+// room's camera list it read from the ground under Link, dCamera_c::mRoomMapToolCameraIdx), the game's heading hold
+// across camera cuts (dCamera_c::mDMCSystem, set by setDMCAngle when a fixed camera starts or its eye moves) is dropped
+// each frame, so the stick stays relative to the camera Link sees (d_camera_run.cpp: mAngleY is the camera's yaw again).
+void camera_zone_tick() {
+    const Built* b = by_name(current_stage());
+    if (!b || b != g_loaded_record) return;
+    const auto p = ss::link_place();
+    if (!p.valid || p.room >= b->stage.rooms.size()) return;
+    const auto& zones = b->stage.rooms[p.room].cameras;
+    if (std::none_of(zones.begin(), zones.end(), [](const CameraZone& z) { return z.stick_follows_camera; })) return;
+    const uint32_t process = ld32(play() + GI(0x5AF8));  // the camera process (dComIfGp_getCamera(0)); its dCamera_c at +0x248
+    if (!process) return;
+    const uint32_t cam = process + 0x248;
+    const CameraZone* z = camera_zone_of_entry(zones, int32_t(ld32(cam + 0x360)));  // mRoomMapToolCameraIdx
+    if (z && z->stick_follows_camera) st8(cam + 0x224, 0);                          // mDMCSystem: no heading held
 }
 
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {

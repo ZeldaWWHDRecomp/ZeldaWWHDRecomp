@@ -218,6 +218,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `map_image` | Optional: a PNG of the package drawn as the room on the dungeon map in place of the picture made from its floor (see [The dungeon map](#the-dungeon-map)). |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
+| `cameras` | Optional: up to 8 camera zones, boxes of floor where the camera takes a set-up of its own: a fixed shot, an eye that follows Link, the tower camera or a closer follow camera (see [Camera zones](#camera-zones)). |
 
 An exit's box marks floor: the ground's floor triangles whose middle lies in the box take Link to the exit's
 place when he steps on them, the way the game's own caves are left. Walls and ceilings in the box don't
@@ -676,13 +677,26 @@ sets it.
 
 | `actor` | |
 |---|---|
-| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows to a stop at each point; `"smooth": true` glides through them, turning to face its way. |
+| `moving_platform` | The Tower of the Gods' floating platform (`Hmlif`, 3 m square). It starts at `position` and moves through the points of `path` (1 to 15 `{x, y, z}`) and back, for good; `"loop": true` goes round instead (back to `position` from the last point). `speed` 0.5 to 4.5 m/s in steps of 0.5 (default 2, the tower's). It slows at each point and goes straight on or back, as the tower's platforms do; `"dwell_s"` (0 to 10 seconds in steps of 0.1, default 0) makes it come to rest on each point, its `position` included, and wait there that long before it moves on, as a lift waits at its landings, so Link can walk on and off. `"smooth": true` glides through the points without slowing, turning to face its way (it takes no `dwell_s`). |
 | `elevator` | The Wind Temple's lift (`Hbrf1`): the 3 m square top of a brick pillar, its top at `position` (the pillar goes on below the floor). `switch`: while it is on the lift rises 7.5 m (in about 2.5 s) and stays up; when it goes off it comes down. `"starts": "up"`: it waits 7.5 m above `position` and sinks while the switch is on. Also a block that rises out of a pit, or sinks to open a way. |
 | `rotating_platform` | The Wind Temple's turning grate (`Hami1`, about 12 m square). Each time `switch` changes (on, and off again) it makes a quarter turn. `axis`: `vertical` (default: a floor that turns about its middle; it lies flat with heading 0, `angle` is not used) or `horizontal` (it stands as a wall facing `angle`, and the first turn lays it flat like a drawbridge, the next tips it on). |
 | `floor_spikes` | One 1.5 m tile of the Wind Temple's floor spikes (`Htoge1`). While `switch` is off they stand, pulse up and down and hurt Link; while it is on they are down. A timed crystal switch (`seconds`) lowers them for that long. `"sound": false` silences a tile (the game gives one tile of a group the sound). |
 | `blade_trap` | The Wind Temple's Blade Trap (`Trap`). It waits at `position`; when Link is within 4 m in front of it on its line it rushes to `to` (or to the first wall or block in the way) and goes back; it hurts Link. `speed`: `normal` (default: 15 m/s, a second's rest), `fast` (24 m/s) or `fastest` (30 m/s, no rest). |
 | `spike_wall` | The Forsaken Fortress' spike barrier (`SMtoge`): a row of wooden spikes about 6 m wide and 1.5 m high, facing `angle` (the row runs across that direction). Hidden 3 m under the floor at `position` while `switch` is off; it rises (in about half a second) when the switch comes on and sinks when it goes off. Its collision moves with it. |
 | `beamos` | The Tower of the Gods' Beamos (`Hmos1`): it turns and fires its laser at Link inside `range_m` metres in front of it (5 to 30, default 7). |
+
+A platform Link has to board on foot (a tower's lift beside an empty shaft) needs a rest: without one it never
+stands still at a landing.
+
+```json
+{"id": "tower-lift", "actor": "moving_platform", "position": {"x": 0, "y": 0, "z": 0},
+ "path": [{"x": 0, "y": 1500, "z": 0}], "speed": 2, "dwell_s": 2.0}
+```
+
+The game's platform has no rest of its own (d_a_hmlif reads no wait from its path): the stage keeps the rest in the
+fourth argument byte of each of the platform's path points, in tenths of a second, and the port's hook on the
+platform's move (`daHmlif_c::lift_normal_move`) brings it onto the point at its slow speed, holds it there and lets
+the game's move start it again from a standstill. The rest counts 30 Hz frames, so it is the same at every frame rate.
 
 None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
 Beamos count as actors like any other: a room of spikes uses one actor per 1.5 m tile.
@@ -754,6 +768,78 @@ dungeons place one), with a map event of the stage written as the gates' are (se
   moves.
 - The shot's event tag sets a switch of the game-set numbers (see [Switch numbers the game sets](#switch-numbers-the-game-sets)):
   `list_stages` lists it as `room <n>'s water: its camera shot shown`.
+
+### Camera zones
+
+```json
+"cameras": [
+  {"id": "stair", "box": {"min": {"x": -260, "y": -1100, "z": -260}, "max": {"x": 260, "y": 50, "z": 260}},
+   "style": "look_at_link", "stick_follows_camera": true,
+   "path": [{"at": {"x": -117, "y": -21, "z": 86}, "eye": {"x": -2, "y": 206, "z": 168}},
+            {"at": {"x": -142, "y": -63, "z": 30}, "eye": {"x": -112, "y": 165, "z": 167}}]},
+  {"id": "vault", "box": {"min": {"x": -600, "y": -10, "z": 300}, "max": {"x": 600, "y": 10, "z": 1500}},
+   "style": "fixed", "eye": {"x": 0, "y": 700, "z": 1500}, "target": {"x": 0, "y": 0, "z": 700}, "fov": 55}
+]
+```
+
+The free follow camera stays a few metres behind Link. In a tight place (a spiral stair in a narrow shaft, a crawl
+corridor, a small room) it pushes into the walls, and because Link walks relative to the camera, the stick drifts
+with it. Nintendo's dungeons give such places a camera of their own, and so can a room of your stage: a camera zone is a
+box of the room's floor, and while Link stands on floor inside it the camera takes the zone's set-up; when he steps
+off, the stage's own camera comes back.
+
+| Field | |
+|---|---|
+| `id` | The zone's name (lowercase letters, digits, `-`, `_`, `.`). |
+| `box` | `min` and `max` corners: the ground's floor triangles whose middle lies in the box switch the camera, as an exit's box takes floor. |
+| `style` | `fixed`, `look_at_link`, `tower` or `follow` (below). |
+| `fov` | Optional, `fixed` and `look_at_link`: the field of view in degrees (20 to 120). Default: the camera type's own. |
+| `blend_frames` | Optional, `fixed` and `look_at_link`: how long the camera takes to get there, in frames (30 a second, 1 to 254). Default: the type's own (by distance). |
+| `stick_follows_camera` | Optional, `fixed` and `look_at_link`: `true` makes the stick always follow the camera Link sees (see [The stick in a camera zone](#the-stick-in-a-camera-zone)). Default `false`, the game's way. |
+
+The styles:
+
+- `fixed`: the camera stands at `eye` and looks at `target`, and stays: a set shot of a room or a stretch of corridor
+  (the game's `FixdFrm`, as in most of Nintendo's small rooms). It looks along that line and moves along it only as far
+  as keeps Link in view.
+- `look_at_link`: the camera stands at `eye` and turns to follow Link. With a `path` instead of one `eye`, it has
+  several eyes: `[{"at": ..., "eye": ...}, ...]` (2 to 32), and each floor triangle of the box takes the eye whose `at`
+  (where Link stands for that eye) is nearest, so the camera moves from eye to eye as he walks: a spiral stair or a long
+  shaft followed down. `"smooth": true` follows him more softly (the game's `SmoothFixdPosC`; plain is `FixdPos`).
+- `tower`: the game's tower camera round a vertical line through `axis`: it keeps the line on one side and turns
+  round it as Link walks round. `variant`: `inside` (default: from the far side of a round room's middle, as in the
+  Forsaken Fortress tower, `MajTower`), `outside` (round a tower's outside, `Tower`) or `above` (higher and from
+  farther, `TowerUp`). Their distances are the game's: 2.5 to 9 m from Link, for big round rooms, not narrow shafts.
+- `follow`: one of the game's follow cameras with its own distance and height, `variant`: `corridor` (1.8 to 2.2 m
+  behind, low), `passage`, `small_room`, `room`, `dungeon`, `wide`, `down` (from above, for a way down), `up`,
+  `stairs` or `overlook`. The player can still turn these with the right stick.
+
+A spiral stair in a narrow shaft (as the Rime Observatory's spine, 2.6 m round): a `look_at_link` path with an eye
+every 30 degrees or so of the stair, each about 1.4 m behind its `at` along the way Link comes from (the tangent of his
+walk, so the camera looks along the stair) and 1.5 to 2 m above the tread, inside the shaft; and
+`"stick_follows_camera": true`. The camera never leaves the shaft, and a steady stick forward takes Link round and
+down (or up) the stair. Keep each eye under the turn of the stair above it.
+
+#### The stick in a camera zone
+
+Link walks relative to the camera, in a zone as everywhere. When a fixed camera starts, or a `look_at_link` camera
+moves to its next eye, while the stick is held, the game keeps Link's heading until the stick is let go or turned (so
+a cut doesn't turn him round): a steady stick goes on in a straight line. That suits a straight stair or a corridor. On
+a spiral it walks him into the outer wall at the first eye. With `"stick_follows_camera": true` the port lets go of that
+hold every frame while the zone's camera is on, so the stick always means "away from the camera": with the eyes
+behind him along the spiral, forward is along the stair.
+
+How it works: a zone is the game's own camera data, written by the stage builder. The room's file gets a camera list
+(`RCAM`: a camera type by name, its arrow, a field of view and a blend time) and arrows (`RARO`: the eye or axis and its
+angles), and the floor triangles in the box name an entry of the list in their collision info. Each frame the game's
+camera reads the ground under Link and takes that entry's type and arrow, as it does in Nintendo's dungeons.
+
+- A zone whose box holds no floor is an error (Check and the builder say which). Check warns when two zones' boxes
+  overlap (the floor in both takes the first zone's camera) and when a path eye's `at` is outside its box.
+- Up to 8 zones a room, and 32 eyes in all (a zone counts one, a path one per eye).
+- Water and lava keep the stage's camera (the game's swim camera reads another word).
+- In a kit room used as it is (`"ground": "kit"`) the kit room's own camera areas are gone; give it zones of your own.
+- The editor shows a zone as a violet box with its name and style, its eyes as violet marks, with move handles.
 
 ### Return warps
 
@@ -1276,7 +1362,7 @@ prepared yet.
   own lights (see [Light](#light)); a sky only comes with a template that has one. A light's fields change the room's
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
-- A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns and 8 exits per room, 4 entries and 4 warps; a room at
+- A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns, 8 exits and 8 camera zones (32 eyes) per room, 4 entries and 4 warps; a room at
   most 16 actors and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with

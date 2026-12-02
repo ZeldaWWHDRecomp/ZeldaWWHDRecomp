@@ -1,7 +1,9 @@
 #include "perf_metrics.h"
 #include "render_prof.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 namespace perf {
@@ -27,7 +29,7 @@ void publish() {
         f = {};
     }
 }
-void sample(bool game) {
+void sample(bool game, int kind = 0) {  // kind: 1 a game-step pass, 2 an in-between pass (interpolated game passes)
     struct Baseline { uint64_t token = 0, cpu = 0; };
     thread_local Baseline baseline;
     if (!enabled()) { baseline = {}; return; }
@@ -36,8 +38,11 @@ void sample(bool game) {
     ++cpuCount;
     std::lock_guard<std::mutex> lock(mutex);
     if (!active || token != epoch) { baseline = {}; return; }
-    if (baseline.token == token && baseline.cpu && cpu >= baseline.cpu)
-        (game ? data.game : data.render).add(double(cpu - baseline.cpu) / 1e6);
+    if (baseline.token == token && baseline.cpu && cpu >= baseline.cpu) {
+        const double ms = double(cpu - baseline.cpu) / 1e6;
+        (game ? data.game : data.render).add(ms);
+        if (kind) (kind == 2 ? data.gameBetween : data.gameStep).add(ms);
+    }
     baseline = {token, cpu};
 }
 std::string time(const Metric& m) {
@@ -48,7 +53,9 @@ std::string time(const Metric& m) {
 }
 }
 void set_demand(bool overlay, bool report, bool overlay_gpu) {
-    const bool wanted = overlay || report;
+    // WWHD_PERF_METRICS_DEBUG (render_prof.cpp logs the summary every 120 frames): measured without the overlay too
+    static const bool forced = getenv("WWHD_PERF_METRICS_DEBUG") != nullptr;
+    const bool wanted = overlay || report || forced;
     gpuWanted.store(report || (overlay && overlay_gpu), std::memory_order_relaxed);
     if (active.load(std::memory_order_relaxed) == wanted) return;
     std::lock_guard<std::mutex> lock(mutex);
@@ -65,7 +72,7 @@ void reset() {
     ++epoch; data = {}; gpu = {}; advanced = 0;
 }
 uint64_t generation() { return epoch.load(std::memory_order_acquire); }
-void game_frame() { sample(true); }
+void game_frame(bool in_between, bool interpolated) { sample(true, interpolated ? (in_between ? 2 : 1) : 0); }
 void render_frame() { sample(false); }
 uint64_t gpu_begin(uint64_t frame) {
     if (!enabled() || !gpuWanted.load(std::memory_order_relaxed)) return 0;
@@ -93,8 +100,18 @@ void gpu_advance(uint64_t frame) {
 }
 Snapshot snapshot() { std::lock_guard<std::mutex> lock(mutex); return data; }
 std::string format(const Snapshot& s) {
-    return "Game CPU: " + time(s.game) + "\nRender CPU: " + time(s.render) +
-        "\nGPU interval: " + time(s.gpu) + "\n";
+    std::string out = "Game CPU: " + time(s.game);
+    // with frame interpolation: the passes that run a game step and the in-between passes on their own (the game metric's
+    // current value is whichever pass ran last, its average their mix)
+    if (s.gameStep.count && s.gameBetween.count) {
+        double worst = 0;
+        for (unsigned i = 0; i < s.gameStep.count; ++i) worst = std::max(worst, s.gameStep.values[i]);
+        char b[160];
+        snprintf(b, sizeof b, "; game steps %.2f ms (worst %.2f), in-between frames %.2f ms", s.gameStep.average(), worst,
+                 s.gameBetween.average());
+        out += b;
+    }
+    return out + "\nRender CPU: " + time(s.render) + "\nGPU interval: " + time(s.gpu) + "\n";
 }
 std::string summary() { return format(snapshot()); }
 void timestamp_read(uint64_t age) {

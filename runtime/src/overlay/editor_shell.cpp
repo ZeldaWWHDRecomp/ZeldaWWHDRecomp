@@ -855,6 +855,27 @@ bool stages_overlay(ImDrawList* dl, const View& v, const Value& m, const std::st
                        "exit " + e.get("id").string() + " -> " + (to.get("stage").type == Value::String ? to.get("stage").text + " " : std::string()) + "room " +
                            std::to_string(int(num(to, "room"))) + " point " + std::to_string(int(num(to, "point"))));
             }
+            for (const auto& c : r.get("cameras").array) {  // camera zones (docs/mod-stages.md "Camera zones"): the box, the eye(s)
+                float lo[3], hi[3];
+                if (!point3(c.get("box").get("min"), lo) || !point3(c.get("box").get("max"), hi)) continue;
+                const std::string cf = rf + "cameras/" + std::to_string(&c - r.get("cameras").array.data());
+                box3(dl, v, lo, hi, IM_COL32(230, 120, 255, 230), 2);
+                const float foot[3] = {(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2};
+                handle(sid, cf + "/box", foot, c.get("box"));
+                label3(dl, v, hi, IM_COL32(240, 170, 255, 230), "camera " + c.get("id").string() + " (" + c.get("style").string() + ")");
+                for (const char* k : {"eye", "axis"}) {
+                    float e[3];
+                    if (!point3(c.get(k), e)) continue;
+                    draw_cylinder(dl, v, e, 20, 40, IM_COL32(230, 120, 255, 220));
+                    handle(sid, cf + "/" + k, e);
+                }
+                for (const auto& pe : c.get("path").array) {
+                    float e[3];
+                    if (!point3(pe.get("eye"), e)) continue;
+                    draw_cylinder(dl, v, e, 20, 40, IM_COL32(230, 120, 255, 220));
+                    handle(sid, cf + "/path/" + std::to_string(&pe - c.get("path").array.data()) + "/eye", e);
+                }
+            }
             for (const auto& a : r.get("actors").array) {
                 float p[3];
                 if (!point3(a.get("position"), p)) continue;

@@ -1192,6 +1192,8 @@ body takes effect after a restart: the editor's live reload refuses body changes
   point does.
 - `wwhd_actor_hit_zones(handle, mask)` turns zones on or off (bit i = zone i+1; all are on at creation).
 - Zone centres follow the bone matrices of the last draw, so they are one frame behind the pose.
+- The Boomerang's aim locks onto a body with hit zones as onto an enemy: sweeping the sight over a zone adds the
+  actor to the throw's targets, and the throw flies to it (and on to the next).
 
 **Freeze.**
 - `wwhd_actor_freeze(handle, seconds)` freezes the actor for `seconds` (up to the declared `max_seconds`);
