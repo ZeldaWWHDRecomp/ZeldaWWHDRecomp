@@ -417,6 +417,12 @@ what is on `devel` and not released yet (also in the
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
   An update of a randomized game builds the same game again, whatever settings the next new game has, so its saves
   go on. A choice made with an earlier app version counts too.
+- **macOS app made by setup outside a portable release** (a source build's setup): the game looked for its randomized
+  games and code-mod builds inside `Wind Waker HD.app` instead of its data folder. Settings › Randomizer listed no games,
+  a randomized game or a code-mod build chosen for the next start never started, and a restart into a new one failed.
+  The app now uses the data folder, and the builds it starts keep the app's graphics settings. A randomized game chosen
+  earlier plays from the next start; Settings › Randomizer switches back to the game as it is. Games and saves stay where
+  they are. The downloaded releases are portable and were not affected.
 - **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
   Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
   it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:
@@ -425,8 +431,6 @@ what is on `devel` and not released yet (also in the
   its speed and only that moment is shown at 30 fps. Measured on a Mac with an added render load (about 50 fps): 30.0
   instead of 24.8 game steps a second, the same frame rate. 120 fps (true logic) runs all four steps of a frame or
   one. Settings explains it under the option.
-- **Mod actors: the Boomerang locks onto mod enemies.** Sweeping the Boomerang's aim over a combat mod actor now
-  locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
 - **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
   combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
   a straight throw hit them.

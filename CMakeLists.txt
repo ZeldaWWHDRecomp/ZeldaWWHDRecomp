@@ -2506,6 +2506,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME code_mods_service COMMAND code_mods_test "${Python3_EXECUTABLE}")
 endif()
 
+# the install folder in every layout setup makes (the macOS app holds only the executable), started as its launchers do
+add_executable(install_folder_probe runtime/tools/install_folder_probe.cpp runtime/src/mods/code_mods.cpp)
+target_include_directories(install_folder_probe PRIVATE runtime/include runtime/src)
+target_link_libraries(install_folder_probe PRIVATE Threads::Threads)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME install_folder COMMAND "${Python3_EXECUTABLE}" ${CMAKE_SOURCE_DIR}/runtime/tools/test_install_folder.py $<TARGET_FILE:install_folder_probe>)
+endif()
+
 # Settings > Randomizer's background job (setup --randomize / --import-seed run from the game)
 add_executable(randomizer_job_test runtime/tools/randomizer_job_test.cpp runtime/src/mods/randomizer_job.cpp runtime/src/mods/code_mods.cpp)
 target_include_directories(randomizer_job_test PRIVATE runtime/include runtime/src)

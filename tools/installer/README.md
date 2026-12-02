@@ -48,7 +48,10 @@ same tree lives in the per-user folders of earlier releases instead: `data/` abo
 (`~/.local/share/wwhd`), and `data/user/` becomes that platform's `host::config_dir()`
 (`~/.config/wwhd` on Linux). `setup.py default_data_dir()` and `gui/setup_gui.cpp data_dir_of()`
 implement the same rule; `tools/release/appimage.py` drops `portable.txt` from the package for exactly
-this reason. `install.json` then keeps `exe` and `game_dir` as absolute paths (`rel_to_data` is a
+this reason. On macOS the game's executable is then in `~/Applications/Wind Waker HD.app` and everything else stays in
+that folder; the game finds it through the app's launcher script (`runtime/src/platform/start_folder.h`
+`install_folder`), and a randomized game or another code-mod build chosen for the next start is started from there by
+the app. `install.json` then keeps `exe` and `game_dir` as absolute paths (`rel_to_data` is a
 no-op without the marker).
 
 ## Pieces
