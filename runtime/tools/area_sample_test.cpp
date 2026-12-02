@@ -464,9 +464,6 @@ void test_shadow_edges() {
                             "wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 1, vec2(R0f.y,R0f.x))",
                             "wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 2, vec2(R0f.z,R0f.x))"})
         assert(glsl.find(tap) != std::string::npos);
-    // without the decompiler's padding (another uniform layout): no hybrid weight, both ways
-    assert(glsl.find("passPixelColor0 = uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale), 0.0) : "
-                     "vec4(R0f.x, R0f.y, R0f.z, R0f.w);") != std::string::npos);
     assert(glsl.find("return wwhdGuestSampleLevel0(t, abs(scale), uv);") != std::string::npos);  // positive: as before
     // negated: the game's tap is not read, only its position kept for the edge blur
     assert(glsl.find("wwhdTapUv[i] = uv;\n    if (scale.x < 0.0) return vec4(0.0);\n    return wwhdGuestSampleLevel0(") !=
@@ -479,20 +476,10 @@ void test_shadow_edges() {
     assert(glsl.find("float wwhdKeySlope(") < glsl.find("vec4 wwhdEdgeBlur(") &&
            glsl.find("dot(slope, vec2(q - ivec2(gl_FragCoord.xy)))") != std::string::npos);
     assert(glsl.find("vec4 v = texture(t, ") == std::string::npos);
-    // a texel behind the pixel's surface keeps at least the hybrid weight (one-sided)
-    assert(glsl.find("plain > 0.0 && cont > 0.0 ? max(keep, rims) : keep") != std::string::npos);
-    assert(rims_offset(glsl, 16) == -1);  // nothing to write
-    // with the padding, the weight comes from the decompiler's padding before uf_tex0Scale
-    const std::string block = "layout(set = 1, binding = 1) uniform ufBlock\n{\nuniform vec4 uf_fragCoordScaleCompatPadding;\n"
-                              "uniform vec2 uf_tex0Scale;\n};\n";
-    {
-        std::string padded = block + blur;
-        assert(rewrite(padded, Program{1u, Fix::GuestTapsLevel0}, false, true) == 3);
-        assert(padded.find("passPixelColor0 = uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale), "
-                           "clamp(uf_fragCoordScaleCompatPadding.x, 0.0, 1.0)) : vec4(R0f.x, R0f.y, R0f.z, R0f.w);") !=
-               std::string::npos);
-        assert(rims_offset(padded, 16) == 0 && rims_offset(padded, 48) == 32 && rims_offset(padded, 8) == -1);
-    }
+    // the edge blur is pure depth-aware both ways (Hybrid composites untouched Original in draw_shadow_upsample)
+    assert(glsl.find("passPixelColor0 = uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale)) : "
+                     "vec4(R0f.x, R0f.y, R0f.z, R0f.w);") != std::string::npos);
+    assert(glsl.find("w *= clamp(1.5 - 127.5 * min(abs(plain), abs(cont)), 0.0, 1.0);") != std::string::npos);
     // the export in the NaN guard (finiteColorOutputs): the edge blur's export guarded too
     {
         std::string guarded = blur;
@@ -500,7 +487,7 @@ void test_shadow_edges() {
         guarded.replace(guarded.find(out), out.size(), "passPixelColor0 = wwhd_finite(vec4(R0f.x, R0f.y, R0f.z, R0f.w));");
         assert(rewrite(guarded, Program{1u, Fix::GuestTapsLevel0}, false, true) == 3);
         assert(guarded.find("passPixelColor0 = wwhd_finite(uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, "
-                            "abs(uf_tex0Scale), 0.0) : vec4(R0f.x, R0f.y, R0f.z, R0f.w));") != std::string::npos);
+                            "abs(uf_tex0Scale)) : vec4(R0f.x, R0f.y, R0f.z, R0f.w));") != std::string::npos);
     }
     // taps that add the sampler's LOD bias (gfx/sampler_lod_bias.h, MoltenVK) go through the overload taking it
     {

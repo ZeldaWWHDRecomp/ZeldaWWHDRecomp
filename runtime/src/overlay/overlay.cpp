@@ -1372,7 +1372,7 @@ void tab_graphics() {
     if (check("Full-size torchlight", render::full_light(), &v)) post_changed([v] { render::set_full_light(v); });
     help("Torches and other point lights at the screen's resolution. Off lights them at half size, as the original "
          "game does, which gives lit objects such as torches blocky, flickering outlines.");
-    // the sun shadow's softening at outlines: the game's blur, depth-aware both ways, or one-sided
+    // the sun shadow's softening at outlines: the game's blur, depth-aware both ways, or Hybrid
     // (render::shadow_edges, render::shadow_rims)
     {
         static const char* const blur[] = {"Original", "Depth-aware", "Hybrid"};
@@ -1382,9 +1382,9 @@ void tab_graphics() {
             "Blurs each surface only with itself: no halos. Shading stops exactly at outlines, a little flatter on "
             "characters. Costs extra GPU time and VRAM (about 83 MB at 3x, 150 MB at 4x), and switching on compiles "
             "new pipelines the first time. (Vulkan)",
-            "No outer halo; objects' edges keep an approximation of the inner one, a little wider or narrower than "
-            "the original's: rounded characters, lit edges against the sky. Costs extra GPU time and VRAM (about "
-            "83 MB at 3x, 150 MB at 4x), and switching on compiles new pipelines the first time. (Vulkan)"};
+            "No outer halo on backgrounds behind objects, while keeping the original inner shadow softening and "
+            "rounded character shading. Costs extra GPU time and VRAM (about 120 MB at 3x, 205 MB at 4x), and "
+            "switching on compiles new pipelines the first time. (Vulkan)"};
         const char* label = "Shadow blur";
         // Vulkan only: off on the Metal renderer (a disabled combo never opens, so its popup is never inside)
         const bool blurOk = render::feature_available(render::kFeatureShadowBlur);

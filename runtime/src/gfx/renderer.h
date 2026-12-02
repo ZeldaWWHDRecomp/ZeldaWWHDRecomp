@@ -214,15 +214,12 @@ void set_sharp_text(bool on);
 // WWHD_SHADOW_EDGES=1 turns it on.
 bool shadow_edges();
 void set_shadow_edges(bool on);
-// shadow_rims: with shadow edges, the softening is one-sided (hybrid), so an object's edge still takes the
-// light or shadow of the background behind it, close to the game's own blur, the inner halo that gives
-// characters their rounded shading. On by default; WWHD_SHADOW_RIMS=0 keeps every surface to its own
-// shadow right up to its outline (depth-aware).
+// shadow_rims: with shadow edges, hybrid mode keeps the game's original blur on interiors and near sides
+// of outlines (exact inner halos) while substituting depth-aware softening where a nearer silhouette would
+// cast an outer halo. On by default; WWHD_SHADOW_RIMS=0 keeps every surface to its own shadow both ways
+// (depth-aware).
 bool shadow_rims();
 void set_shadow_rims(bool on);
-// How much of its weight a sample behind the pixel's surface keeps in the softening: 0.75 when hybrid,
-// 0 otherwise (WWHD_SHADOW_RIMS_WEIGHT, 0 to 1, tries others).
-float shadow_rims_weight();
 void set_horizon_haze(float haze);
 // The bloom extract shader's remapped[2].z is cThresholdParam.z (intensity).
 void scale_bloom_uniforms(void* remapped, size_t size);

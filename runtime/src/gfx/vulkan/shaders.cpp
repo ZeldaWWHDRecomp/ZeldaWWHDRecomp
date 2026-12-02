@@ -732,7 +732,6 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
     // level 0 of its right half, the full-resolution shadow (a read at a LOD above 0 the soft one, at 0 the sharp)
     if (!vertex && shader.fullShadow) {
         const uint32_t unit = (shader.fullShadow & 0xFF) - 1, mask = shader.fullShadow >> 8 & 0xF;
-        const uint32_t flag = shader.fullShadow >> 12 & 7;  // 1 + the component holding the near-side flag, or 0
         // 1 + the components of G and of R: the level-0 read's G from the right half's R (smaller twins), or 0
         const uint32_t green = shader.fullShadow >> 16 & 7, red = shader.fullShadow >> 20 & 7;
         const std::string name = "textureUnitPS" + std::to_string(unit);
@@ -755,9 +754,6 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
             }
         const size_t entry = shader.glsl.find("void main(");
         if (count && entry != std::string::npos) {
-            char nearSide[96] = "";
-            if (flag)  // Hybrid's near side of an outline keeps the game's read
-                std::snprintf(nearSide, sizeof nearSide, "    if (f[%u] > 0.5) return v;\n", flag - 1);
             char sharp[128] = "    if (lod <= 0.0) return v;\n";
             if (green && red)  // the sharp shadow at the pixel, on its own surface (draw_shadow_upsample with depth)
                 std::snprintf(sharp, sizeof sharp, "    if (lod <= 0.0) { v[%u] = f[%u]; return v; }\n", green - 1, red - 1);
@@ -772,9 +768,8 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
                 "    ivec2 q = clamp(ivec2(uv * vec2(s)), ivec2(0), s - 1);\n"
                 "    vec4 f = texelFetch(t, q + ivec2(s.x, 0), 0);\n"
                 "%s"
-                "%s"
                 "    return mix(v, f, bvec4(%s, %s, %s, %s));\n}\n",
-                green && red ? "" : sharp, nearSide, green && red ? sharp : "",
+                green && red ? "" : sharp, green && red ? sharp : "",
                 mask & 1 ? "true" : "false",
                 mask & 2 ? "true" : "false", mask & 4 ? "true" : "false", mask & 8 ? "true" : "false");
             shader.glsl.insert(entry, helper);
@@ -783,7 +778,6 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
         }
     }
     shader.gatherUnits = vertex ? 0 : ::gfx::area_sample::gathered_units(shader.glsl, false);
-    shader.rimsOffset = vertex ? -1 : ::gfx::area_sample::rims_offset(shader.glsl, shader.uniforms.offset_texScale[0]);
     // depth-aware shadow softening (gfx/area_sample.h): the twin translation of the chain's blur, which reads
     // a negative tex0 scale, or the mask, whose twin translation writes the depth key (the game's own
     // translations of both are as before the option)
@@ -830,7 +824,7 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
             bool accepted=!replacement.empty()&&!original.empty()&&
                 mods::cemu::compatible_shader_interface(original,replacement,error);
             if(accepted && key_verify_rate()) shader.translatedGlsl=shader.glsl;
-            if(accepted) { shader.glsl=std::move(custom); shader.gatherUnits=0; shader.rimsOffset=-1; shader.edgeBlur=false; shader.fullShadow=0; }  // its own uniforms
+            if(accepted) { shader.glsl=std::move(custom); shader.gatherUnits=0; shader.edgeBlur=false; shader.fullShadow=0; }  // its own uniforms
             if(error.empty()&&!accepted)error=originalError.empty()?"Shader compilation failed":originalError;
             mods::cemu::report_shader(packBase,packAux,vertex,accepted,error);
             fprintf(stderr,"[cemu-pack] %016llx_%016llx_%s %s%s\n",
