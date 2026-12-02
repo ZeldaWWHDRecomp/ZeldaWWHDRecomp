@@ -758,7 +758,7 @@ if(d->mod=="world-objects-w0"){story_world_collision::proof::pose(c,a,call);tran
 void trace_pose(uint32_t actor,uint32_t model,uint32_t morf){
     static int remaining=[](){const char* value=std::getenv("WWHD_MOD_ACTOR_POSE_TRACE");return value?std::clamp(std::atoi(value),0,120):0;}();
     if(!remaining||!morf)return;const uint32_t joints=ld32(model+0x2C),matrix=joints?ld32(joints+0x10):0;const unsigned count=joints?ld16(joints+0x2C):0;
-    if(!matrix||!count||count>32)return;--remaining;
+    if(!matrix||!count||count>kMaxBones)return;--remaining;
     const uint32_t data=ld32(model+0xAC),resource=data?ld32(data+8):0;
     LOG("[mod_actor_pose_identity] actor=%08X model=%08X morf=%08X modeldata=%08X resource=%08X",actor,model,morf,data,resource);
     for(unsigned j=0;j<count;++j){float m[12];for(unsigned k=0;k<12;++k)m[k]=u32_as_f32(ld32(matrix+j*48+k*4));
@@ -900,7 +900,7 @@ bool checked(const story_notebook::ManifestActor&spec,const std::string&archive,
     if(spec.world_object()&&((spec.behaviour!="static"&&!spec.water_object())||skinned||spec.carry_enabled||spec.combat_enabled||spec.pushable||spec.look_at.enabled||!spec.path.points.empty()||!spec.animation.empty()))return false;
     if(clips.size()>clip::kMaxClips||(!skinned&&!clips.empty())||(!spec.animation.empty()&&std::find(clips.begin(),clips.end(),spec.animation)==clips.end()))return false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return false;
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||rig.materials.size()>look::kMaxMaterials||rig.textures.size()>look::kMaxTextures)return false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>kMaxBones||rig.materials.size()>look::kMaxMaterials||rig.textures.size()>look::kMaxTextures)return false;
     head=-1;upper=-1;
     if(spec.look_at.enabled){if(!skinned||rig.joint_look_compatible.size()!=rig.joint_names.size()||std::fabs(std::remainder(spec.rotation.x,360.f))>1e-4||std::fabs(std::remainder(spec.rotation.z,360.f))>1e-4||spec.scale.x<=0||std::fabs(spec.scale.x-spec.scale.y)>1e-4||std::fabs(spec.scale.x-spec.scale.z)>1e-4)return false;const auto find=[&](const std::string&name){const auto it=std::find(rig.joint_names.begin(),rig.joint_names.end(),name);return it==rig.joint_names.end()?-1:int(it-rig.joint_names.begin());};head=find(spec.look_at.head);if(head<0||!rig.joint_look_compatible[size_t(head)])return false;
         if(!spec.look_at.upper_bone.empty()){upper=find(spec.look_at.upper_bone);if(upper<0||upper>=head||!rig.joint_look_compatible[size_t(upper)])return false;int parent=rig.joint_parents[size_t(head)];unsigned limit=0;while(parent>=0&&parent!=upper&&++limit<=32){if(size_t(parent)>=rig.joint_parents.size())return false;parent=rig.joint_parents[size_t(parent)];}if(parent!=upper)return false;}}

@@ -31,6 +31,7 @@ what is on `devel` and not released yet (also in the
   actor while the game runs: their colour, how much they glow, their texture (a closed eye, a cracked gem) and whether
   they are drawn at all, for armour that breaks off. Existing models look the same.
   (`docs/mod-sdk-v3.md`, "Detailed models".)
+- **Mod creatures: up to 64 bones** in a skinned model instead of 32, as many as the game's own shaders take.
 - **Mods: more actors in a room.** A room of a mod stage, and a room mods add actors to, held 16 actors whatever they
   were. It now has 64 points: a pot, switch or platform takes 1, a torch or a small enemy such as a ChuChu or Keese 2, a
   Bokoblin, Darknut or Wizzrobe 4. So a room holds up to 64 pots, 32 ChuChus or 16 Darknuts, or a mix, and a mod

@@ -32,8 +32,8 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
     if(bl%4||bl!=b.size()-base||static_models::le32(b.data()+24+jl)!=0x004E4942)return fail("invalid skinned GLB BIN");
     Value doc;try{doc=mods::json::parse(std::string(reinterpret_cast<const char*>(b.data()+20),jl));}catch(...){return fail("invalid skinned GLB JSON");}
     if(!no_extensions(doc))return fail("skinned GLB extensions unsupported");
-    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>64)return fail("one skin and bounded nodes required");
-    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>32)return fail("skin joints must be 1..32");
+    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>128)return fail("one skin and bounded nodes required");
+    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>mod_actor::kMaxBones)return fail("skin joints must be 1..64");
     const auto& buffers=doc.get("buffers");if(buffers.type!=Value::Array||buffers.array.size()!=1||buffers.array[0].object.contains("uri")||!integer(buffers.array[0].get("byteLength"),bl>=3?bl-3:0,bl))return fail("invalid skin buffer");const size_t used=size_t(buffers.array[0].get("byteLength").number);
     struct Access {size_t count=0,width=0;std::vector<double> data;};
     auto accessor=[&](const Value&index,const char*type,size_t width,std::initializer_list<unsigned>components,Access&out){

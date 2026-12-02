@@ -419,6 +419,22 @@ class Detailed(unittest.TestCase):
             with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
 
 
+class Bones(unittest.TestCase):
+    def test_limit(self):
+        path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/make_wyrm.py'
+        spec = importlib.util.spec_from_file_location('make_wyrm', path); wyrm = importlib.util.module_from_spec(spec); spec.loader.exec_module(wyrm)
+        wyrm.CLIPS = {'rest': (.2, wyrm.CLIPS['rest'][1])}
+        wyrm.MATERIALS = {k: ((64, 64), pixel, extra) for k, (_, pixel, extra) in wyrm.MATERIALS.items()}
+        for spine, fine in ((60, True), (61, False)):  # the spine, the head, the jaw and two eyelids
+            wyrm.SPINE, (wyrm.HEAD, wyrm.JAW, wyrm.LID_L, wyrm.LID_R) = spine, range(spine, spine + 4)
+            wyrm.JOINTS = ([('spine%02d' % i, i - 1, (0., 0., -wyrm.STEP * i)) for i in range(spine)] +
+                           [('head', 0, (0., .05, .55)), ('jaw', spine, (0., -.12, .75)), ('lid_l', spine, (.27, .2, 1.05)), ('lid_r', spine, (-.27, .2, 1.05))])
+            data = wyrm.make()
+            if fine: self.assertEqual(parse(data)[1]['bones'], 64)
+            else:
+                with self.assertRaisesRegex(skin.BuildError, '1 to 64'): parse(data)
+
+
 class RichCreature(unittest.TestCase):
     """the moor wyrm of examples/guest-mods/sdk-v3-rich-creature: more clips than a model could have before"""
     def test_example_reads(self):

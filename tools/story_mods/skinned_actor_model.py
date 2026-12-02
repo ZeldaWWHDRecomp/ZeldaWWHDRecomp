@@ -26,7 +26,7 @@ ARCHIVE = 'content/Common/Object/Fobj00.szs'
 # colour texture's alpha. Every output material copies it; opaque ones turn the alpha test off.
 PARTS_ARCHIVE = 'content/Common/Object/Fobj01.szs'
 TEMPLATES = {ARCHIVE: 'fobj00', PARTS_ARCHIVE: 'fobj01'}
-MAX_JOINTS = 32
+MAX_JOINTS = 64  # the matrix table of the template's skinning shaders; runtime/src/mods/mod_actor_clip.h kMaxBones
 
 
 def document(path):
@@ -86,9 +86,9 @@ def read_glb(path, high=False):
         elif isinstance(value, list):
             for item in value: no_extensions(item)
     no_extensions(doc)
-    require(len(doc.get('nodes', [])) <= 64, 'node limit')
+    require(len(doc.get('nodes', [])) <= 128, 'node limit')
     skin = doc['skins'][0]; joints = skin.get('joints', [])
-    require(1 <= len(joints) <= MAX_JOINTS and len(set(joints)) == len(joints), 'joint limit or duplicate joint')
+    require(1 <= len(joints) <= MAX_JOINTS and len(set(joints)) == len(joints), 'a skinned model has 1 to %d different joints' % MAX_JOINTS)
     nodes = doc['nodes']; parents = {}
     for i, node in enumerate(nodes):
         for child in node.get('children', []):
@@ -244,7 +244,7 @@ def animation_envelope(model):
             local=[sum(inverse[r][k]*vertex[k] for k in range(3))+inverse[r][3] for r in range(3)]
             radius=max(radius,chain[joint]+math.sqrt(sum(x*x for x in local)))
     # Reserve for the accepted1e-4 weight-sum tolerance and float32 arithmetic
-    # along up to32 hierarchy multiplies, plus0.01cm absolute roundoff.
+    # along up to 64 hierarchy multiplies, plus0.01cm absolute roundoff.
     radius=radius*(1.0002+1e-5*len(bones))+.01
     require(math.isfinite(radius) and 0<radius<=1000000,'animated envelope exceeds coordinate limit')
     return radius

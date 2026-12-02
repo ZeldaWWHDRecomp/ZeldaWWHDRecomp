@@ -1408,7 +1408,7 @@ them are lit alike. The example in
 bark and cut-out leaf materials that walks a route and plays its clips in a demo
 step; see [Several materials](world-objects.md#several-materials).
 Export one identity mesh node with one skin, and a connected, parent-first skeleton
-of at most 32 uniquely named bones. Bone names use ASCII letters followed by
+of at most 64 uniquely named bones (the matrix table of the game's own skinning shaders). Bone names use ASCII letters followed by
 letters, digits or underscores, at most 31 characters. Bones use translation and
 rotation with unit scale; bone matrices, multiple roots, morph targets and glTF
 extensions are unsupported. Include inverse bind matrices. Each vertex has at
