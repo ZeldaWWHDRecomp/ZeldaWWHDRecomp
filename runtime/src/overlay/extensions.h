@@ -42,7 +42,8 @@ inline constexpr int kBuiltinCount = int(sizeof kBuiltinTabs / sizeof kBuiltinTa
 struct Tab {
     std::string id;    // unique, lower case ("warp")
     std::string name;  // the tab's label (unique: Dear ImGui keys tab items by label)
-    // the page: render thread, inside the tab's scrolling child window, while the tab is selected
+    // the page: render thread, inside the tab's scrolling child window, while the tab is selected (a dialog of it gets
+    // controller B from popup::tab_back(), popup.h)
     std::function<void()> draw;
     // optional: controller L / R while the tab is selected (-1 / +1), for a tab with its own sub-tabs
     // as Mods has. True: the tab moved inside itself; false (at its ends): the overlay changes tabs.

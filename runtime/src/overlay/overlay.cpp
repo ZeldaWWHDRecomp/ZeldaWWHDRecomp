@@ -4107,7 +4107,11 @@ void settings_window() {
                     case kControls: tab_controls(); break;
                     case kShortcuts: tab_shortcuts(); break;
                     case kAbout: tab_about(); break;
-                    default: if (tabs[i].draw) tabs[i].draw(); break;  // an added tab
+                    default:  // an added tab
+                        popup::tab_back() = {navigation_pressed(input_map::face_input(input_map::kB)), false};
+                        if (tabs[i].draw) tabs[i].draw();
+                        if (popup::tab_back().used) g_pad_b_used = true;
+                        break;
                     }
                     ImGui::EndChild();
                     ImGui::EndTabItem();
