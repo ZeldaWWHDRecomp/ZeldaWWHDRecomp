@@ -48,6 +48,7 @@ extern "C" void f_0273AA24_orig(Cpu* c);
 extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
+extern "C" void f_02175C34_orig(Cpu* c);
 extern "C" void f_0237A468_orig(Cpu* c);
 extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
@@ -1199,6 +1200,69 @@ extern "C" void hook_0273AA24(Cpu* c) {
             LOG("[mod-stages] game assertion in %s: %s:%u %s", stage.c_str(), guest_text(c->r[3], 96).c_str(), c->r[4], guest_text(c->r[5], 96).c_str());
     }
     f_0273AA24_orig(c);
+}
+
+// ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
+// 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
+// dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position
+// (current.pos +0x314). The game turns to the next point when it has slowed to a third of its speed, before it is on the
+// point, and never waits. A mod stage's platform with a rest (dwell_s: the point's fourth argument byte, tenths of a
+// second, mod_stages_moving.h) instead goes on to the point at that slow speed and stands there for the rest, then the
+// game's own move takes it on from a standstill. The rest's state is in the actor's padding (GC m449, cleared on
+// creation): +0x561 the phase (0 the game's move, 1 coming to rest, 2 resting), +0x562 the frames left (u16).
+namespace {
+constexpr uint32_t kLiftPos = 0x314, kLiftSpeedF = 0x370, kLiftPoint = 0x560, kLiftPath = 0x564, kLiftTarget = 0x568, kLiftState = 0x5A0;
+constexpr uint32_t kLiftDwellPhase = 0x561, kLiftDwellLeft = 0x562;
+uint8_t lift_point_rest(uint32_t self) {
+    const uint32_t path = ld32(self + kLiftPath);
+    if (path < mem::kMem2Start || path >= mem::kMem2End) return 0;
+    const int point = int8_t(ld8(self + kLiftPoint));
+    const uint32_t points = ld32(path + 8);
+    if (point < 0 || point >= int(ld16(path)) || points < mem::kMem2Start || points >= mem::kMem2End) return 0;
+    return ld8(points + uint32_t(point) * 16 + 3);
+}
+}  // namespace
+
+extern "C" void hook_02175C34(Cpu* c) {
+    const uint32_t self = c->r[3];
+    const uint8_t phase = ld8(self + kLiftDwellPhase);
+    if (phase == 0) {
+        const uint8_t before = ld8(self + kLiftState);
+        f_02175C34_orig(c);
+        // the game has slowed for its point and would turn to the next one: with a rest, on to the point first
+        if (before == 3 && ld8(self + kLiftState) == 0 && !g_stages.empty() && lift_point_rest(self) && by_name(current_stage()))
+            st8(self + kLiftDwellPhase, 1);
+        return;
+    }
+#if WWHD_DECOMP
+    const float dt = wwhd_t60_dt;  // a converted actor's step (true 60 Hz logic): part of a 30 Hz frame
+    const bool frame_ends = wwhd_t60_tick30 != 0;
+#else
+    const float dt = 1.f;
+    const bool frame_ends = true;
+#endif
+    if (phase == 1) {
+        float pos[3], target[3];
+        for (int k = 0; k < 3; ++k) pos[k] = ldf32(self + kLiftPos + 4 * k), target[k] = ldf32(self + kLiftTarget + 4 * k);
+        const bool there = platform_arrive(pos, target, ldf32(self + kLiftSpeedF) * dt);
+        for (int k = 0; k < 3; ++k) stf32(self + kLiftPos + 4 * k, pos[k]);
+        if (there) {
+            stf32(self + kLiftSpeedF, 0.f);  // the game's move speeds up from a standstill
+            st16(self + kLiftDwellLeft, uint16_t(platform_dwell_frames(lift_point_rest(self))));
+            st8(self + kLiftDwellPhase, 2);
+            static unsigned said = 0;  // the first rests, for a test run's log
+            if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: rests at (%.0f, %.0f, %.0f) for %u frames", self, pos[0], pos[1], pos[2], unsigned(ld16(self + kLiftDwellLeft)));
+        }
+        return;
+    }
+    uint16_t left = ld16(self + kLiftDwellLeft);
+    if (left && frame_ends) st16(self + kLiftDwellLeft, --left);
+    if (left) return;
+    st8(self + kLiftDwellPhase, 0);
+    static unsigned said = 0;
+    if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: moves on from (%.0f, %.0f, %.0f)", self, ldf32(self + kLiftPos), ldf32(self + kLiftPos + 4), ldf32(self + kLiftPos + 8));
+    f_02175C34_orig(c);  // state 0: on to the next point
 }
 
 // ---- the stage record ---------------------------------------------------------------------------------------

@@ -124,6 +124,11 @@ what is on `devel` and not released yet (also in the
   `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
   nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
   and traps".
+- **Mod stages: a moving platform can wait at its stops.** A `moving_platform` with `"dwell_s": 2.0` (0 to 10
+  seconds, default 0: no wait, as before) comes to rest on each point of its path and waits there, as Nintendo's lifts
+  wait at their landings, so Link can walk onto it on foot and ride it (a tower lift beside an empty shaft). Check
+  refuses a wait out of range or on a `smooth` platform; the editor's `place_in_stage` takes it too. See
+  docs/mod-stages.md, "Moving platforms and traps".
 - **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
   entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
   one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light

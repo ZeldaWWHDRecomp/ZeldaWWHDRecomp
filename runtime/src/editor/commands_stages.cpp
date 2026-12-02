@@ -310,7 +310,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     a["position"] = point_value(std::round(x - cz * 600), y, std::round(z + sx * 600));
                     a["to"] = point_value(std::round(x + cz * 600), y, std::round(z - sx * 600));
                 }
-                for (const char* k : {"switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"})
+                for (const char* k : {"switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;

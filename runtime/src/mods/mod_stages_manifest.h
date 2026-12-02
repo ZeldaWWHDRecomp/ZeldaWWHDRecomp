@@ -569,7 +569,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness"};
+                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness"};
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -603,7 +603,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (gate_kind(a.actor)) {  // the gates with their camera shots (mod_stages_events.h)
                     if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
                     if (av.get("scale").type != Value::Null) return why = rat + "actor " + a.id + ": a " + a.actor + " has no \"scale\"", false;
-                    for (const char* k : {"speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"})
+                    for (const char* k : {"speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"})
                         if (av.get(k).type != Value::Null)
                             return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")", false;
                     if (++n_game > kMaxRoomActors) return why = rat + "a room holds up to " + std::to_string(kMaxRoomActors) + " actors besides its decorations", false;
@@ -616,7 +616,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     r.actors.push_back(a);
                     continue;
                 }
-                for (const char* k : {"switch", "speed", "loop", "smooth", "starts", "axis", "to", "range_m", "sound"})
+                for (const char* k : {"switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"})
                     if (av.get(k).type != Value::Null)
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")" +
                                      (std::string(k) == "switch" ? " and the gates (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" : ""), false;
