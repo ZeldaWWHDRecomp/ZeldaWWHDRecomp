@@ -1445,9 +1445,32 @@ def check_game_version(path):
                      "update). %s" % (found, supported_titles_text(), GAME_VERSION_FIX))
 
 
+def missing_game_files(path):
+    """What an extracted game folder lacks, as the player sees it in the folder: [] for a complete one."""
+    return ([] if os.path.isfile(os.path.join(path, "code", "cking.rpx")) else [os.path.join("code", "cking.rpx")]) + \
+           ([] if os.path.isdir(os.path.join(path, "content")) else ["content"]) + \
+           ([] if os.path.isfile(os.path.join(path, "meta", "meta.xml")) else [os.path.join("meta", "meta.xml")])
+
+
 def valid_game_folder(path):
-    return (os.path.isfile(os.path.join(path, "code", "cking.rpx")) and os.path.isdir(os.path.join(path, "content"))
-            and os.path.isfile(os.path.join(path, "meta", "meta.xml")))
+    return not missing_game_files(path)
+
+
+def not_a_game_folder(path):
+    """Why the chosen folder (or its code folder, or cking.rpx) is no extracted game. A folder that has a part of one names
+    what is missing: code, content and meta can all be there and still lack the file setup needs (#819)."""
+    path = os.path.abspath(path)
+    up = os.path.dirname(path)
+    candidates = [path, up] if os.path.isdir(path) else [up, os.path.dirname(up)]
+    parts = lambda p: sum(os.path.isdir(os.path.join(p, d)) for d in ("code", "content", "meta"))
+    best = max(candidates, key=parts)  # (the first of equals: the folder that was chosen)
+    if parts(best) < 2:
+        return "This folder does not contain an extracted game (code, content and meta)."
+    missing = missing_game_files(best)
+    return ("This extracted game is not complete: %s %s missing in %s. The extraction or copy probably did not finish: "
+            "extract your game again, or choose your disc image or Cemu archive instead." % (
+                " and ".join(missing) if len(missing) < 3 else ", ".join(missing[:-1]) + " and " + missing[-1],
+                "is" if len(missing) == 1 else "are", best))
 
 
 def folder_size(path):
@@ -3458,7 +3481,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
     elif kind == "folder":
         begin("folder")
         if not valid_game_folder(source[1]):
-            raise SetupError("%s is not an extracted game folder (needs code/cking.rpx, content/, meta/meta.xml)" % source[1])
+            raise SetupError(not_a_game_folder(source[1]))
         if is_randomized_folder(source[1]):
             raise SetupError(RANDOMIZED_SOURCE_TERMINAL)
         tid = game_folder_title(source[1])
@@ -4188,7 +4211,7 @@ def run(args, ui):
                         continue
                     if valid_game_folder(p):
                         break
-                    say("  That folder does not contain code/cking.rpx, content and meta/meta.xml.")
+                    say("  " + not_a_game_folder(p))
                 source = ("folder", p)
 
     state = install(ctx, source, ui=ui, check_keys=lambda image: get_disc_keys(image, ui, args), update_from=update_from)
@@ -4502,7 +4525,7 @@ def gui_main(args):
         if os.path.isdir(p) or os.path.basename(p).lower() == "cking.rpx":
             folder = selected_game_folder(p)
             if not folder:
-                return fail(req, "invalid", "This folder does not contain an extracted game (code, content and meta).")
+                return fail(req, "invalid", not_a_game_folder(p))
             tid = game_folder_title(folder)
             if tid and tid not in SUPPORTED_BUILDS and tid != RANDOMIZER_TITLE:
                 try:

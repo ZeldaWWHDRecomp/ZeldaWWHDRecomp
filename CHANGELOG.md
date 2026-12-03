@@ -454,6 +454,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Setup says which file of your game is missing** (#819, thanks @SlyDevil6858). An extracted game folder with `code`, `content`
+  and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
+  Now the message names the missing file and the folder, and says what to do.
 - **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
   randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
