@@ -1177,6 +1177,19 @@ int main() {
     assert(read_setting("layout-message.version",3,target,4)==4&&ld32(target)==1);
     assert(read_setting("layout-message.version",1,target,4)==0&&read_setting("layout-message.version",3,target,3)==0);
     assert(read_setting("hud.mirrored-images.version",3,data_base+0xFFFE,4)==0);
+    // the game's fonts for HUD texts: the capability, and a line's width, 0 here because no game font is loaded
+    assert(read_setting("hud.game-font.version",3,0,0)==4&&read_setting("hud.game-font.version",3,target,4)==4&&ld32(target)==1);
+    assert(read_setting("hud.game-font.version",1,target,4)==0&&read_setting("hud.game-font.version",3,target,3)==0);
+    {
+        const uint32_t query=target,line=target+64;std::memcpy(mem::ptr(line),"Ophion",6);
+        auto ask=[&](uint32_t size,uint32_t version,uint32_t text,uint32_t bytes,float height){
+            st32(query,size);st32(query+4,version);st32(query+8,0x464F4E01);st32(query+12,text);st32(query+16,bytes);stf32(query+20,height);stf32(query+24,5.f);
+            return read_setting("hud.text-width.v1",9,query,28);};
+        assert(read_setting("hud.text-width.v1",9,0,0)==28);
+        assert(ask(28,1,line,6,40)==28&&ldf32(query+24)==0);
+        assert(ask(24,1,line,6,40)==0&&ask(28,2,line,6,40)==0&&ask(28,1,line,257,40)==0&&ask(28,1,0x10000000,6,40)==0&&ask(28,1,line,6,-1)==0);
+        assert(ldf32(query+24)==5.f&&read_setting("hud.text-width.v1",4,query,28)==0);
+    }
     assert(read_setting("layout-message:DungeonMapUp_00/T_FloorU_00_2F",1,0,0)==3);
     std::memset(mem::ptr(target),0x5A,8);
     assert(read_setting("layout-message:DungeonMapUp_00/T_FloorU_00_2F",1,target,2)==0&&ld8(target)==0x5A);
