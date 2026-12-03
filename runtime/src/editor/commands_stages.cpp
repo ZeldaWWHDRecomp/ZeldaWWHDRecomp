@@ -230,6 +230,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     for (const char* k : {"appears_on_switch", "locked_until_switch", "appears_when_enemies_dead"})
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 }
+                if ((what == "pot" || what == "big_pot") && p.get("drops").type != Value::Null) a["drops"] = p.get("drops");
                 // a chest or pot 1.5 m in front of Link, facing him (he opens a chest from its front); an enemy 3 m
                 const double ahead = what == "enemy" ? 300 : 150;
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
@@ -276,7 +277,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
                 if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
-                for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count"})
+                for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count", "drops"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;

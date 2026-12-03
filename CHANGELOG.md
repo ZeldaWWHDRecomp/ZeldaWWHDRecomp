@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
+  game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
+  `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
+  stone pillars, and the world editor has it next to the pot. Existing packages are unchanged.
+  (`docs/mod-stages.md`, "What pots hold".)
 - **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
   now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
   (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
