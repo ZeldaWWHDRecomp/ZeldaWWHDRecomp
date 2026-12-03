@@ -346,6 +346,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
+  8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
+  (`docs/mod-sdk-v3.md`.)
 - **Remove randomized games in the game: Settings › Randomizer** (requested on Discord). Every randomized
   game in the list now has **Remove...**, also one whose files are missing or that was never built, so the list can be
   cleaned up without the setup window; **Remove all ... whose files are missing...** does several at once. It asks

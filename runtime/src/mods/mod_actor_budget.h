@@ -11,7 +11,10 @@
 namespace mod_actor::budget {
 // A detailed model ("detail": "high") has up to 4 MiB of textures and 1 MiB of vertices and clips; the game's boss archives
 // take 2.6 to 13 MiB of the same heap.
-inline constexpr uint64_t ModelLimit=2u*1024*1024,DetailedModelLimit=6u*1024*1024,ModLimit=8u*1024*1024,RoomLimit=32u*1024*1024;
+// A mod's share: what is loaded of its models and actors together, in all rooms. It only keeps one mod from taking the room's
+// 32 MiB; the game is kept safe by BackingReserve and SolidReserve, checked before each load. It was 8 MiB when a model had at
+// most 2; one boss (6) with its effects then came close (7.1 measured in a mod's boss room, 96 MB of the archive heap still free).
+inline constexpr uint64_t ModelLimit=2u*1024*1024,DetailedModelLimit=6u*1024*1024,ModLimit=16u*1024*1024,RoomLimit=32u*1024*1024;
 // Game piece sets (story_game_pieces.h): a set archive may take up to PieceRoomLimit, and the pieces of a
 // room (each set archive once, each placement) stay within it together (the island buildings' budget).
 inline constexpr uint64_t PieceRoomLimit=story_game_pieces::kRoomBudgetBytes;
@@ -36,7 +39,7 @@ inline bool check(const std::vector<Record>& records,int room,Usage& out,std::st
         if(r.active){const uint64_t cost=uint64_t(r.instance)+r.actor;if(!r.piece)out.mods[r.mod]+=cost;if(r.room==room){out.room+=cost;if(r.piece)out.pieces+=cost;}}}
     for(const auto& [archive,model]:models){if(!all_pieces.contains(archive))out.mods[model.first]+=model.second;out.room+=model.second;if(piece_archives.contains(archive))out.pieces+=model.second;}
     if(out.pieces>PieceRoomLimit){why="game pieces in this room exceed "+mib(PieceRoomLimit)+" (each set archive once, each placement)";return false;}
-    for(const auto& [mod,bytes]:out.mods)if(bytes>ModLimit){why="mod actor allocations exceed "+mib(ModLimit)+": "+mod;return false;}
+    for(const auto& [mod,bytes]:out.mods)if(bytes>ModLimit){why="the mod's loaded models and actors would take "+std::to_string((bytes+1024*1024-1)/(1024*1024))+" MiB together, a mod may take "+mib(ModLimit)+": "+mod;return false;}
     if(out.room>RoomLimit){why="room mod actor allocations exceed "+mib(RoomLimit);return false;}return true;
 }
 }
