@@ -854,6 +854,10 @@ what is on `devel` and not released yet (also in the
   One more file stopped it: the decompilation's `c_lib_callsig_t60.h` (true 60's call-site log) included
   `<dlfcn.h>`, which Windows doesn't have, for one offset in a log line; on Windows it now takes the offset from the
   exe's image base (radialmonster's fix).
+- **Mod items: a new item's caption no longer takes the controls.** When a mod gave Link an item while you were playing, its
+  caption took the stick and all buttons until you pressed A or B, and the game went on: in a fight Link just stood there. The
+  caption was also only on the GamePad's picture, so you may not have seen why. Now it stands at the top of the picture you play
+  on, smaller, and you keep control: A, B or a tap closes it, or it goes by itself after a few seconds.
 
 ### Build and testing
 

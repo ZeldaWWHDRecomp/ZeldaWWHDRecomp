@@ -513,7 +513,7 @@ int32_t give(const std::string&,const std::string&,uint32_t,const char*,bool) {r
 int32_t take(const std::string&,const std::string&,uint32_t) {return kResultInvalid;}
 int32_t count(const std::string&,const std::string&) {return kResultInvalid;}
 int32_t used(const std::string&,const std::string&) {return kResultInvalid;}
-void set_presenter(ShowInfo) {}
+void set_presenter(ShowInfo, ShowInfo) {}
 void set_use_calls(bool (*)(const char*),int32_t (*)(const std::string&,const std::string&,uint32_t)) {}
 void note_import() {}
 bool imported() {return false;}

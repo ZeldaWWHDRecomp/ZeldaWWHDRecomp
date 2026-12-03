@@ -1056,9 +1056,11 @@ if (wwhd_item_count("old-key") > 0) wwhd_item_take("old-key", 1);  /* WWHD_ITEM_
 if (wwhd_item_used("token") > 0) { /* the player used it since the last call */ }
 ```
 
-When Link gets an item, its name and description show with the game's small get jingle. If the
-bag's pages are full (4 pages of 8 by default), the item is kept and gets a place as soon as one is
-free; the caption says so.
+When Link gets an item, its name and description show with the game's small get jingle. The game goes
+on meanwhile and Link stays the player's: the caption stands at the top of the picture the game is on, and
+closes with A, B or a tap (that press isn't Link's) or by itself after 4 to 8 seconds, by the length of the
+description. While an event of the game runs (a talk, a cutscene) it waits. If the bag's pages are full (4
+pages of 8 by default), the item is kept and gets a place as soon as one is free; the caption says so.
 
 **In the bag.** In the Delivery Bag window, R (or a tap on the page dots above the window) turns to
 the extra pages and L back; B returns to the game's eight places. A on an item offers Info, Use and
