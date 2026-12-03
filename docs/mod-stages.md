@@ -212,6 +212,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
 | `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
+| `packed_textures` | Optional: `true` stores all the room's own pictures the way the game stores its own, in about an eighth of the memory; a list (`["stage-tex/wall.png"]`) only those (see [Packed pictures](#packed-pictures)). Without it they are stored exactly. |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | The game's actors (see [Actors](#actors)), up to 64 points of them: 64 pots, 32 ChuChus or 16 Darknuts, or a mix ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
@@ -1279,6 +1280,42 @@ textures.
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
   [HUD texture budget](mod-sdk-v2.md#packages-with-content-and-images)). Since this update stage pictures don't count.
 
+### Packed pictures
+
+A picture of the package is stored exactly, as 4 bytes per texel. The game stores its own pictures in blocks of 4 x 4 texels
+(BC1): an eighth of the memory, with a small loss. `packed_textures` does the same with the room's own pictures,
+`textures` and `extra_materials` alike:
+
+```json
+{"room": 1, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "stage-tex/hub.glb",
+ "textures": {"Txy_koori6": "stage-tex/wall.png", "Txy_koori8": "stage-tex/starmap.png"},
+ "packed_textures": ["stage-tex/wall.png"]}
+```
+
+`true` packs all the room's pictures; a list names those to pack, and the others stay exact. Each room has its own setting,
+also for a picture that several rooms use. Without the field a room is the same bytes as before.
+
+| Picture with its smaller sizes | exact | packed | packed, with transparent parts |
+|---|---|---|---|
+| 1024 x 1024 | 5.4 MiB | 0.67 MiB | 1.34 MiB |
+| 512 x 512 | 1.4 MiB | 0.17 MiB | 0.34 MiB |
+| 256 x 256 | 0.36 MiB | 0.04 MiB | 0.09 MiB |
+
+- **What it costs.** A block has two colours of its own and two between them. Walls, stone, wood, soft shades and single lines
+  on one colour come out very close to the picture. A block with three different colours (a two-coloured gold line on
+  blue) can't keep them all: the line's edge changes a little, which shows from close up. Make such lines at least four texels
+  wide, use a larger picture, or leave that one out of the list.
+- **The report.** The port packs a picture once, when the stage is built, and keeps it with the stage. The log then has each
+  picture of the room with its size before and after and its error, and each room's loaded rooms with and without packing:
+  `dB` is the overall closeness (above 40 hard to tell apart, below 35 worth a look), `texel` the colour difference that one
+  texel in a hundred exceeds and `block` the same for the average of a block. A picture over 5 (`texel`: fine
+  lines) or 1.5 (`block`: steps in soft shades) is named in the result's notes too ("loses visibly when packed"). The notes are
+  a hint where to look; judge it in the game.
+- `check_stage` counts packed pictures with their packed size.
+- The format is the game's own (BC1, or BC3 for a picture with transparent parts, in its tiling), so it looks the same on every
+  graphics card. A phone without support for it unpacks the pictures as it does the game's.
+- Versions of the port from before this field refuse a package that has it.
+
 ### Memory
 
 The game keeps the room Link is in **and every room its room table lists** (each room behind one of its doors,
@@ -1290,7 +1327,7 @@ and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
   those sample (or their new pictures), its extra materials' pictures and the kit's shader archives. So its size
   follows the room: a small room with the kit's own pictures takes 1 to 2 MiB; new pictures (texture overrides and
   extra materials' pictures alike) take 5.6 MiB (1024 x 1024) or 1.4 MiB (512 x 512) each, in every room that uses
-  them (each room archive is separate: a picture several rooms share is in each; inside one room a picture several
+  them, or an eighth of that [packed](#packed-pictures) (each room archive is separate: a picture several rooms share is in each; inside one room a picture several
   extra materials use is stored once).
 - **Keep each room's loaded rooms under 96 MiB** together with the stage archive (about 6 MiB). The guideline:
   rooms loaded together x their typical size. Nine rooms of 10 MiB (six 512 x 512 and two 1024 x 1024 pictures
@@ -1298,7 +1335,7 @@ and the game halts (`d_s_room.cpp:637 "fileList != (0)"`).
 - `check_stage` warns about a room whose loaded rooms are estimated over the limit (the pictures exactly, texture
   overrides and extra materials' pictures, the ground model and the kit by estimate). `rebuild_stage` gives the built sizes: the game's log has each room's
   archive and what it loads with its rooms, and the result's notes name a room over the limit.
-- Over the limit: give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
+- Over the limit: [pack the pictures](#packed-pictures), give the hub fewer doors and joins (a corridor room between the hub and a far room loads only
   its two neighbours), use smaller pictures where they are seen from afar, or the kit's own textures in some rooms.
 
 ## The dungeon map

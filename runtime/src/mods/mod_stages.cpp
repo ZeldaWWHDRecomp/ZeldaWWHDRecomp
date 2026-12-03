@@ -29,6 +29,8 @@
 #include "guest_build.h"
 #include "guest_hud.h"
 #include "guest_png.h"
+#include "mod_stages_pictures.h"
+#include "picture_packer.h"
 #include "../input.h"
 #include "story_world_placement.h"
 #include "mod_stages_map_floors.h"
@@ -229,6 +231,44 @@ bool prepare(const Stage& s, const std::string& name, const std::map<std::string
     return true;
 }
 
+// The pictures the builder misses (its answer's "pack") packed into the stage cache folder (picture_packer.h): a few
+// tenths of a second each, kept until the stage no longer uses them. `progress`: the file the overlay's line reads, or empty.
+bool pack_pictures(const fs::path& dir, const Value& list, const std::string& progress, std::string& why) {
+    std::error_code ec;
+    const fs::path folder = dir / ".pictures";
+    fs::create_directories(folder, ec);
+    if (ec || fs::is_symlink(folder)) return why = "the folder for packed pictures is unavailable", false;
+    const auto started = std::chrono::steady_clock::now();
+    size_t done = 0, before = 0, after = 0;
+    for (const auto& v : list.array) {
+        const fs::path picture = fs::path(v.get("picture").string());
+        const std::string file = v.get("file").string();
+        if (file.empty() || file.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos || file.front() == '.')
+            return why = "the stage builder asked for an unexpected picture", false;
+        if (!progress.empty()) {
+            Value p;
+            p["picture"] = Value(double(++done));
+            p["pictures"] = Value(double(list.array.size()));
+            write_file(progress, mods::json::dump(p));
+        }
+        try {
+            const std::string png = read_file(picture, 8u << 20);
+            const auto pixels = guestmods::hud::decode_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
+            const auto packed = picture_packer::pack(pixels.rgba, pixels.width, pixels.height, v.get("srgb").boolean);
+            if (!packed.levels) return why = picture.filename().string() + " can't be packed: its size", false;
+            const auto bytes = picture_packer::file(packed, picture_packer::loss(pixels.rgba, packed));
+            if (!write_file(folder / file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())))
+                return why = "the packed " + picture.filename().string() + " could not be written", false;
+            before += mod_stages::override_bytes(pixels.width, pixels.height), after += bytes.size();
+        } catch (const std::exception& e) {
+            return why = picture.filename().string() + " can't be packed: " + e.what(), false;
+        }
+    }
+    LOG("[mod-stages] %zu pictures packed for %s in %.1f s: %.1f MiB instead of %.1f", list.array.size(), dir.filename().string().c_str(),
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), double(after) / 1048576, double(before) / 1048576);
+    return true;
+}
+
 // the builder on the stage's recipe (prepare): its result line; false with a reason. `extra`: more of its options
 // (--cached-only: the stage cache's result or {"ok": false, "stale": true}; --progress FILE)
 bool run_builder(const std::vector<std::string>& python, const std::string& tool, const fs::path& dir, const std::vector<std::string>& extra,
@@ -236,16 +276,22 @@ bool run_builder(const std::vector<std::string>& python, const std::string& tool
     auto command = python;
     command.insert(command.end(), {tool, "--game", g_game_dir, "--recipe", (dir / "recipe.json").string(), "--out", dir.string()});
     command.insert(command.end(), extra.begin(), extra.end());
-    const auto process = host::run_process(command);
-    const auto end = process.output.find_last_not_of("\r\n");
-    result = Value();
-    if (end != std::string::npos) {
-        const auto line = process.output.rfind('\n', end);
-        const auto begin = line == std::string::npos ? 0 : line + 1;
-        try {
-            result = mods::json::parse(process.output.substr(begin, end - begin + 1));
-        } catch (...) {
+    host::ProcessResult process;
+    for (bool packed = false;; packed = true) {
+        process = host::run_process(command);
+        const auto end = process.output.find_last_not_of("\r\n");
+        result = Value();
+        if (end != std::string::npos) {
+            const auto line = process.output.rfind('\n', end);
+            const auto begin = line == std::string::npos ? 0 : line + 1;
+            try {
+                result = mods::json::parse(process.output.substr(begin, end - begin + 1));
+            } catch (...) {
+            }
         }
+        if (packed || result.get("pack").type != Value::Array) break;
+        const auto progress = std::find(extra.begin(), extra.end(), "--progress");
+        if (!pack_pictures(dir, result.get("pack"), progress == extra.end() ? std::string() : progress[1], why)) return false;
     }
     if (!process.error.empty() || result.get("ok").type != Value::Bool || process.code ||
         !(result.get("ok").boolean || (result.get("stale").type == Value::Bool && result.get("stale").boolean)))
@@ -373,6 +419,19 @@ bool assemble(const std::string& mod, const Stage& s, const std::string& name, c
         LOG("[mod-stages] %s room %d: %d visible and %d collision triangles, archive %.1f MiB, %.1f MiB loaded with its rooms", name.c_str(),
             int(room.get("room").number), int(room.get("visible_triangles").number), int(room.get("collision_triangles").number),
             room.get("archive_bytes").number / 1048576.0, room.get("loaded_bytes").number / 1048576.0);
+        for (const auto& p : room.get("pictures").array) {
+            if (p.get("unpacked_bytes").type != Value::Number)
+                LOG("[mod-stages] %s room %d: %s (%s) %.2f MiB, not packed", name.c_str(), int(room.get("room").number), p.get("file").string().c_str(),
+                    p.get("format").string().c_str(), p.get("bytes").number / 1048576.0);
+            else
+                LOG("[mod-stages] %s room %d: %s (%s) %.2f MiB instead of %.2f; %.1f dB, texel %.2f, block %.2f%s", name.c_str(), int(room.get("room").number),
+                    p.get("file").string().c_str(), p.get("format").string().c_str(), p.get("bytes").number / 1048576.0,
+                    p.get("unpacked_bytes").number / 1048576.0, p.get("psnr").number, p.get("texel").number, p.get("block").number,
+                    p.get("visible").boolean ? " (it can show)" : "");
+        }
+        if (const Value& was = room.get("loaded_unpacked_bytes"); was.type == Value::Number)
+            LOG("[mod-stages] %s room %d: its rooms load %.1f MiB, %.1f with every picture as it is", name.c_str(), int(room.get("room").number),
+                room.get("loaded_bytes").number / 1048576.0, was.number / 1048576.0);
         for (const auto& note : room.get("spawn_notes").array) {
             LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
             b.notes.push_back(note.string());
@@ -468,6 +527,8 @@ std::string progress_text(BuildLine& sh, double now) {
         bool known = false;
         try {
             const Value v = mods::json::parse(read_file(sh.progress_file, 4096));
+            if (v.get("pictures").type == Value::Number)
+                return sh.text = "Building " + sh.title + ": picture " + std::to_string(int(v.get("picture").number)) + " of " + std::to_string(int(v.get("pictures").number));
             if (v.get("rooms").type == Value::Number) {
                 rooms = unsigned(v.get("rooms").number), done = unsigned(v.get("done").number), known = true;
             }

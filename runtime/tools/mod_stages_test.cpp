@@ -483,6 +483,21 @@ int main() {
         const Value& rx = tr.get("rooms").array[0].get("extra_materials");
         assert(rx.get("pillar").get("from").string() == "wall_v" && rx.get("pillar").get("textures").get("Txq_toudo.").string() == "/pkg/stage-tex/brass.png");
         assert(tr.get("rooms").array[1].get("extra_materials").type == Value::Null);
+        // packed pictures: all the room's or some of them; the recipe names the files; no setting, no field in it
+        assert(tr.get("rooms").array[0].get("packed_textures").type == Value::Null);
+        auto packed = [&](const std::string& value) {
+            std::string t = text;
+            t.replace(t.find("\"extra_materials\""), 0, "\"packed_textures\": " + value + ", ");
+            return parse_json(t);
+        };
+        auto packed_recipe = [&] { return recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; }).get("rooms").array[0].get("packed_textures"); };
+        assert(parse(packed("true"), m, why) && m[0].rooms[0].packs("stage-tex/lower.png") && m[0].rooms[0].packs("stage-tex/brass.png") && !m[0].rooms[1].pack_all);
+        assert(packed_recipe().get("pictures").boolean && packed_recipe().get("version").number == picture_packer::kVersion);
+        assert(parse(packed("[\"stage-tex/brass.png\"]"), m, why) && !m[0].rooms[0].packs("stage-tex/lower.png") && m[0].rooms[0].packs("stage-tex/brass.png"));
+        assert(packed_recipe().get("pictures").array.size() == 1 && packed_recipe().get("pictures").array[0].string() == "/pkg/stage-tex/brass.png");
+        assert(parse(packed("false"), m, why) && packed_recipe().type == Value::Null);
+        for (const char* wrong : {"1", "[]", "\"stage-tex/brass.png\"", "[\"stage-tex/other.png\"]", "[\"stage-tex/brass.png\", \"stage-tex/brass.png\"]", "{}"})
+            assert(!parse(packed(wrong), m, why) && why.find("packed_textures") != std::string::npos);
         // the shape: a name of letters, digits, _ . -; "from" and 1..4 textures; pictures of the package; nothing else
         const std::vector<std::pair<std::string, std::string>> bad = {
             {"\"wall_lower\"", "\"wall lower\""},
@@ -1563,6 +1578,15 @@ int main() {
                 if (pr.severity == "warning" && pr.message.find("MiB (estimated)") != std::string::npos) (pr.field == "rooms/0" ? hub : others)++;
             if (hub != (side == 1024u) || others) fprintf(stderr, "memory warnings: hub %u others %u (side %u)\n", hub, others, side);
             assert(hub == (side == 1024u) && !others);
+        }
+        // the same rooms with their 1024 x 1024 pictures packed are far below the budget, with transparent parts too
+        {
+            std::string t = stage(10);
+            for (size_t at = 0; (at = t.find("\"textures\"", at)) != std::string::npos; at += 40) t.replace(at, 0, "\"packed_textures\": true, ");
+            for (const bool alpha : {false, true})
+                for (const auto& pr : check(parse_json(t), [&](const std::string& p) { return p == "g.glb" ? std::vector<uint8_t>{} : png(1024, 1024); }, {}, [&](const std::vector<uint8_t>&) { return alpha; }))
+                    assert(pr.message.find("MiB (estimated)") == std::string::npos);
+            assert(packed_bytes(1024, 1024, false) == 701440 + 0x4000 && packed_bytes(512, 512, false) == 177152 + 0x4000);
         }
         // the extra materials' pictures count as overrides do: two 1024 x 1024 pictures per room are over the budget;
         // the same picture shared by both extra materials of each room is stored (and counted) once and fits
