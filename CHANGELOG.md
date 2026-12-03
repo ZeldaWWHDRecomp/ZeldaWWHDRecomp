@@ -457,6 +457,10 @@ what is on `devel` and not released yet (also in the
 - **Setup says which file of your game is missing** (#819, thanks @SlyDevil6858). An extracted game folder with `code`, `content`
   and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
   Now the message names the missing file and the folder, and says what to do.
+
+- **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
+  places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
+  Battles and jingles could be heard, the dungeon's or island's own music couldn't.
 - **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
   randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
