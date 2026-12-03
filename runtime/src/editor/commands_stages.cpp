@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "../mods/guest_png.h"
 #include "../mods/mod_stages_check.h"
 #include "commands.h"
 
@@ -796,7 +797,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         Package* pkg = package(p, why);
         if (!pkg) return r;
         const std::string only = text(p, "stage");
-        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 16u << 20); }, only);
+        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 16u << 20); }, only,
+                                                [](const std::vector<uint8_t>& png) {
+                                                    try {
+                                                        return picture_packer::has_alpha(guestmods::hud::decode_png(png).rgba);
+                                                    } catch (const std::exception&) {
+                                                        return true;  // unreadable: the build says so
+                                                    }
+                                                });
         Value& list = r["problems"];
         list.type = Value::Array;
         unsigned errors = 0;

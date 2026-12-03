@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "mod_stages_manifest.h"
+#include "mod_stages_pictures.h"
 
 namespace mod_stages {
 
@@ -645,19 +646,6 @@ inline constexpr uint64_t kKitAllowance = 2ull << 20;        // a grafted room: 
 inline constexpr uint64_t kKitGroundAllowance = 10ull << 20; // a room drawn with the kit room's own models: a whole game room
 inline constexpr uint64_t kStageAllowance = 6ull << 20;      // the stage archive (the template's)
 inline constexpr uint64_t kBytesPerVertex = 96;              // the ground model: vertex records, indices, shapes
-// the bytes a texture override of w x h takes in the room archive (stage_builder.py override_textures: linear aligned
-// RGBA8, levels above 0 padded to powers of two and a 64-texel pitch, every level 256-byte aligned; 8 KiB alignment)
-inline uint64_t override_bytes(uint32_t w, uint32_t h) {
-    if (!w || !h || w > 4096 || h > 4096) return 0;
-    auto pow2 = [](uint32_t v) { uint32_t p = 1; while (p < v) p <<= 1; return p; };
-    uint64_t total = uint64_t((w + 63) / 64 * 64) * h * 4 + 0x2000, mips = 0;
-    const unsigned levels = [&] { unsigned n = 0; for (uint32_t m = std::max(w, h); m; m >>= 1) ++n; return n; }();
-    for (unsigned k = 1; k < levels; ++k) {
-        const uint32_t lw = pow2(std::max(1u, w >> k)), lh = pow2(std::max(1u, h >> k));
-        mips = (mips + 255) / 256 * 256 + uint64_t((lw + 63) / 64 * 64) * lh * 4;
-    }
-    return total + mips + 0x2000;
-}
 // the rooms the game holds while Link is in `room`: it, the rooms behind its doors and the rooms joined to it
 inline std::vector<unsigned> loaded_rooms(const Stage& s, unsigned room) {
     std::set<unsigned> out{room};
@@ -688,7 +676,7 @@ inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& 
                        "room " + std::to_string(s.rooms[i].room) + ": the game loads rooms " + list + " together when Link is in it; their archives take about " + mib +
                            " MiB (estimated), more than the " + std::to_string(kRoomArchiveBudget >> 20) +
                            " MiB the game has room for: the room may fail to load (the game halts). Give it fewer doors and joins to other rooms, or its "
-                           "rooms fewer or smaller pictures (texture overrides and extra materials' pictures: a 1024 x 1024 one takes 5.6 MiB, a 512 x 512 one 1.4 MiB); rebuild_stage notes the built sizes"});
+                           "rooms fewer or smaller pictures (texture overrides and extra materials' pictures: a 1024 x 1024 one takes 5.6 MiB, a 512 x 512 one 1.4 MiB) or pack them (packed_textures: 0.7 and 0.2 MiB); rebuild_stage notes the built sizes"});
     }
 }
 
@@ -874,7 +862,7 @@ inline void push_block_problems(const Stage& s, const Room& r, unsigned ri, cons
 
 // Every problem of the package's stages. `ground`: a room's ground file's bytes (empty: missing).
 inline std::vector<Problem> check(const Value& manifest, const std::function<std::vector<uint8_t>(const std::string& path)>& ground,
-                                  const std::string& only = {}) {
+                                  const std::string& only = {}, const std::function<bool(const std::vector<uint8_t>& png)>& has_alpha = {}) {
     std::vector<Problem> out;
     std::vector<Stage> stages;
     std::string why;
@@ -913,7 +901,8 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                     out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) +
                                                          ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
                 else
-                    archive += override_bytes(w, h);
+                    // a packed RGBA picture without transparent parts takes half of one with: told apart when the caller can decode it
+                    archive += r.packs(png) ? packed_bytes(w, h, pic[25] == 6 && (!has_alpha || has_alpha(pic))) : override_bytes(w, h);
             };
             for (const auto& [tex, png] : r.textures)  // the pictures that replace kit textures (stage_builder.py override_textures)
                 picture(png, "rooms/" + std::to_string(i) + "/textures/" + tex, "room " + std::to_string(r.room) + ": texture " + tex + ": ");

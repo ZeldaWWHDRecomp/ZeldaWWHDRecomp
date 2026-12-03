@@ -31,6 +31,7 @@
 #include "mod_stages_events.h"
 #include "mod_stages_water.h"
 #include "mod_stages_cameras.h"
+#include "picture_packer.h"
 
 namespace mod_stages {
 
@@ -120,6 +121,10 @@ struct Room {
         bool operator==(const ExtraMaterial&) const = default;
     };
     std::map<std::string, ExtraMaterial> extra_materials;
+    // the room's pictures stored packed, as the game's own (docs/mod-stages.md, "Packed pictures"): all of them, or these files
+    bool pack_all = false;
+    std::set<std::string> packed;
+    bool packs(const std::string& png) const { return pack_all || packed.count(png) > 0; }
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
     std::vector<RoomActor> actors;
@@ -446,7 +451,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -532,6 +537,20 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (pictures.size() > kMaxExtraPictures)
                     return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
+            }
+            if (const Value& pv = rv.get("packed_textures"); pv.type != Value::Null) {
+                std::set<std::string> used;
+                for (const auto& [k, png] : r.textures) used.insert(png);
+                for (const auto& [k, x] : r.extra_materials)
+                    for (const auto& [t, png] : x.textures) used.insert(png);
+                if (pv.type == Value::Bool) r.pack_all = pv.boolean;
+                else if (pv.type == Value::Array && !pv.array.empty()) {
+                    for (const auto& v : pv.array) {
+                        if (v.type != Value::String || !used.count(v.text)) return why = rat + "packed_textures names the .png files to pack, each used by the room's textures or extra_materials", false;
+                        if (!r.packed.insert(v.text).second) return why = rat + "packed_textures names " + v.text + " twice", false;
+                    }
+                } else
+                    return why = rat + "packed_textures is true (all the room's pictures) or a list of some of its .png files", false;
             }
             const Value& spawns = rv.get("spawns");
             if (spawns.type != Value::Array || spawns.array.empty() || spawns.array.size() > kMaxSpawns) return why = rat + "spawns must be a list of 1 to " + std::to_string(kMaxSpawns), false;
@@ -1221,6 +1240,16 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 tex.type = Value::Object;
                 for (const auto& [k, png] : x.textures) tex[k] = ground(png);
                 xs[name] = e;
+            }
+        }
+        if ((room.pack_all && !(room.textures.empty() && room.extra_materials.empty())) || !room.packed.empty()) {
+            Value& packed = v["packed_textures"];
+            packed["version"] = Value(double(picture_packer::kVersion));
+            if (room.pack_all) packed["pictures"] = Value(true);
+            else {
+                Value& files = packed["pictures"];
+                files.type = Value::Array;
+                for (const auto& png : room.packed) files.array.push_back(Value(ground(png)));
             }
         }
         Value& spawns = v["spawns"];

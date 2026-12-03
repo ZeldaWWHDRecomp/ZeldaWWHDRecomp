@@ -27,8 +27,14 @@ archives all come from the player's game files at build time.
   Texture overrides ("textures"): a kit texture's picture replaced, in the room's own archive
   only, by a package PNG (8-bit RGB/RGBA, 64..1024 texels wide (a multiple of 64) and 8..1024 high (a multiple
   of 8)). The texture keeps its name, so every kit material that samples it (and its texture animations)
-  shows the new picture; it is stored as one uncompressed level (RGBA8, sRGB when the kit's texture is), the
+  shows the new picture; it is stored uncompressed with every smaller size (RGBA8, sRGB when the kit's texture is), the
   format the port's own model converters write. The game's own kit room is never changed.
+
+  Packed pictures ("packed_textures": {"version": PACKER_VERSION, "pictures": true | ["/abs/picture.png", ...]}): the room's
+  pictures (all, or those named) stored as the game's own are, BC1 or BC3 in its tiling. The port packs them
+  (picture_packer.h): without them in <out>/.pictures the answer is {"ok": false, "pack": [{"picture", "srgb", "file"}]};
+  the port writes the files and runs the builder again. The metadata of a room with packed pictures lists all its pictures
+  ("pictures": their bytes, the bytes they would take unpacked, what packing cost) and each room's "loaded_unpacked_bytes".
 
   Extra materials ("extra_materials"): new materials of the room's own, each a copy of a kit material ("from": its
   shader, samplers, render state and material animations) that samples new pictures in place of some of its kit
@@ -58,6 +64,7 @@ The recipe (format 1; positions in game units, angles in degrees):
               "materials": {"<glb material>": "<kit material>"},
               "textures": {"<kit texture>": "/abs/picture.png"},
               "extra_materials": {"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "/abs/picture.png"}}},
+              "packed_textures": {"version": 1, "pictures": true},
               "spawns": [{"point": 0, "position": [x, y, z], "angle": 90, "start": "stand"}],
               "exits": [{"min": [x, y, z], "max": [x, y, z], "to": {"stage": "sea", "room": 34, "point": 1}}],
               "water": {"level": y},
@@ -1275,6 +1282,104 @@ def embedded_files(src):
     return out
 
 
+# ---- packed pictures ---------------------------------------------------------------------------------------
+# A room's "packed_textures" are stored as the game stores its own: BC1 (BC3 with transparent parts), every smaller size,
+# in the game's tiling, about an eighth (a quarter) of the uncompressed picture. The port does the packing
+# (runtime/src/mods/picture_packer.h): build() answers {"ok": false, "pack": [...]} with the pictures it misses in
+# <out>/.pictures, the port writes them there and runs the builder again.
+
+PACKER_VERSION = 1
+PACKED_FORMATS = {0x31: 'BC1', 0x33: 'BC3', 0x431: 'BC1 sRGB', 0x433: 'BC3 sRGB'}
+
+
+class Packed:
+    """one packed picture (picture_packer::file): the surface's numbers, its data and what packing cost it"""
+    HEADER = struct.Struct('<4s9I13I2I3fI')
+
+    def __init__(self, data):
+        require(len(data) >= self.HEADER.size, 'a packed picture is cut short')
+        v = self.HEADER.unpack_from(data)
+        self.version, self.width, self.height, self.format, self.levels, self.tile_mode, self.swizzle, self.alignment, self.pitch = v[1:10]
+        self.mip_offsets = v[10:23]
+        image, mips = v[23:25]
+        self.psnr, self.texel, self.block, visible = v[25:]
+        self.visible = bool(visible)
+        require(v[0] == b'WMPX' and self.version == PACKER_VERSION and self.format in PACKED_FORMATS and picture_size_ok(self.width, self.height) and
+                1 <= self.levels <= 13 and self.tile_mode == 4 and len(data) == self.HEADER.size + image + mips, 'a packed picture is damaged')
+        self.image = data[self.HEADER.size:self.HEADER.size + image]
+        self.mips = data[self.HEADER.size + image:]
+
+
+def packed_name(body, srgb):
+    return '%s-%d-%s.wmpx' % (hashlib.sha256(body).hexdigest(), PACKER_VERSION, 'colour' if srgb else 'data')
+
+
+def read_packed(folder, body, srgb):
+    """the packed picture of a PNG's bytes, or None when the port has not made it yet"""
+    try:
+        with open(os.path.join(folder, packed_name(body, srgb)), 'rb') as f:
+            return Packed(f.read(4 << 20))
+    except (FileNotFoundError, BuildError):
+        return None
+
+
+def png_size(body):
+    """(width, height) of an 8-bit RGB or RGBA PNG without interlacing, from its header; else None"""
+    if len(body) < 33 or body[:8] != b'\x89PNG\r\n\x1a\n' or body[12:16] != b'IHDR':
+        return None
+    w, h, depth, colour, _, _, interlace = struct.unpack_from('>IIBBBBB', body, 16)
+    return (w, h) if depth == 8 and colour in (2, 6) and not interlace else None
+
+
+def packed_bodies(recipe_room):
+    """the PNG bytes of the room's packed pictures"""
+    wanted = recipe_room.get('packed_textures')
+    if not wanted:
+        return frozenset()
+    paths = set(recipe_room.get('textures', {}).values()) | {p for x in recipe_room.get('extra_materials', {}).values() for p in x['textures'].values()}
+    out = set()
+    for path in paths if wanted['pictures'] is True else wanted['pictures']:
+        with open(path, 'rb') as f:
+            out.add(f.read(MAX_PNG + 1))
+    return frozenset(out)
+
+
+def missing_packed(folder, kits, rooms):
+    """[{"picture": path, "srgb": flag, "file": name}] the rooms need packed and <out>/.pictures lacks"""
+    out = {}
+    for r in rooms:
+        packed = packed_bodies(r)
+        if not packed:
+            continue
+        paths = {}
+        for path in list(r.get('textures', {}).values()) + [p for x in r.get('extra_materials', {}).values() for p in x['textures'].values()]:
+            with open(path, 'rb') as f:
+                paths[f.read(MAX_PNG + 1)] = path
+        for body, flags in room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r).items():
+            size = png_size(body)
+            if body not in packed or size is None or not picture_size_ok(*size):
+                continue  # (a picture of the wrong kind or size: build_room says so)
+            for srgb in flags:
+                name = packed_name(body, srgb)
+                if name not in out and read_packed(folder, body, srgb) is None:
+                    out[name] = {'picture': paths[body], 'srgb': srgb, 'file': name}
+    return [out[n] for n in sorted(out)]
+
+
+def packed_notes(rooms_meta):
+    """a note for every picture that packing changes visibly, once however many rooms use it"""
+    notes, told = [], {}
+    for m in rooms_meta:
+        for p in m.get('pictures', []):
+            if p.get('visible'):
+                told.setdefault(p['file'], (p, []))[1].append(m['room'])
+    for name, (p, rooms) in sorted(told.items()):
+        notes.append('%s loses visibly when packed (room %s): %s. Look at it in the game, and leave it out of "packed_textures" if it shows'
+                     % (name, ', '.join(map(str, rooms)), 'one block of 4 x 4 texels in a hundred is off by more than %.1f in its average colour, soft shades can show steps' % p['block']
+                        if p['block'] > 1.5 else 'one texel in a hundred is off by more than %.1f, fine lines can lose their edges' % p['texel']))
+    return notes
+
+
 # ---- mip chains for the replaced pictures (pure Python) ----------------------------------------------------
 
 _SRGB_TO_LINEAR = [round(65535 * ((v / 255) / 12.92 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4)) for v in range(256)]
@@ -1349,6 +1454,14 @@ def linear_aligned_level(w, h, level):
     return pitch, lh, pitch * lh * 4
 
 
+def unpacked_bytes(w, h):
+    """the bytes of a w x h picture and its smaller sizes as override_textures stores them unpacked"""
+    total = 0
+    for k in range(1, mip_count(w, h)):
+        total += -total % 256 + linear_aligned_level(w, h, k)[2]
+    return linear_aligned_level(w, h, 0)[2] + total
+
+
 def pack_mips(w, h, levels):
     """The mip data block (level 1 first, every level padded to its pitch and rows, 256-aligned) and the GX2
     mipOffset table (mipOffset[0]: level 1's offset from the image as GX2CalcSurfaceSizeAndAlignment gives it,
@@ -1368,10 +1481,15 @@ def pack_mips(w, h, levels):
     return bytes(blob), offsets
 
 
-def override_picture(name, fmt, body):
-    """(width, height, RGBA8) of the picture replacing kit texture `name` (of GX2 format `fmt`), or a BuildError"""
+def override_picture(name, fmt, body, packed=frozenset()):
+    """(width, height, RGBA8) of the picture replacing kit texture `name` (of GX2 format `fmt`), or a BuildError; a
+    packed one is not decoded (RGBA8 None)"""
     require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
-    got = decoded_picture(body)
+    if body in packed:
+        size = png_size(body)
+        got = None if size is None else size + (None,)
+    else:
+        got = decoded_picture(body)
     require(got is not None, 'the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name)
     w, h, rgba = got
     require(picture_size_ok(w, h),
@@ -1380,12 +1498,13 @@ def override_picture(name, fmt, body):
     return w, h, rgba
 
 
-def override_textures(out, overrides):
+def override_textures(out, overrides, packed=frozenset(), folder=None):
     """Replace the pictures of kit textures in `out` (the room's copy of the kit BFRES) with PNGs: the FTEX header
     is rewritten in place for a linear RGBA8 picture with a full box-filtered mip chain, both appended at the end
     (the base level as notebook_model does for its model's texture), so the material texture references, the
     texture dictionary and the SRT animations stay valid.
-    overrides: {kit texture name: PNG bytes}. Returns [(name, width, height, format, mip levels)]."""
+    overrides: {kit texture name: PNG bytes}; packed: the PNG bytes of those stored packed, made by the port in
+    `folder` (read_packed). Returns [{name, width, height, format, levels, bytes; unpacked bytes and loss of a packed one}]."""
     textures = dict(out.dict(out.rel(0x24))) if out.rel(0x24) else {}
     done = []
     for name in sorted(overrides):
@@ -1393,21 +1512,31 @@ def override_textures(out, overrides):
         t = textures[name]
         surf = t + 4
         fmt = out.u32(surf + 0x14)
-        w, h, rgba = override_picture(name, fmt, overrides[name])
+        w, h, image = override_picture(name, fmt, overrides[name], packed)
         srgb = COLOUR_FORMATS[fmt]
-        mips, offsets, count = prepared_mips(overrides[name], w, h, rgba, srgb)
-        at = out.append(rgba, 0x2000)
+        if overrides[name] in packed:
+            p = read_packed(folder, overrides[name], srgb) if folder else None
+            require(p is not None and (p.width, p.height) == (w, h), 'the packed picture for texture "%s" is missing (the port makes it)' % name)
+            image, mips, offsets, count = p.image, p.mips, p.mip_offsets, p.levels
+            stored, mode, swizzle, alignment, pitch = p.format, p.tile_mode, p.swizzle, p.alignment, p.pitch
+            facts = {'format': PACKED_FORMATS[stored], 'unpacked_bytes': unpacked_bytes(w, h), 'psnr': round(p.psnr, 1),
+                     'texel': round(p.texel, 2), 'block': round(p.block, 2), 'visible': p.visible}
+        else:
+            mips, offsets, count = prepared_mips(overrides[name], w, h, image, srgb)
+            stored, mode, swizzle, alignment, pitch = base.FMT_RGBA8_SRGB if srgb else 0x1A, base.TILE_LINEAR_ALIGNED, 0, 0x100, w
+            facts = {'format': 'RGBA8 sRGB' if srgb else 'RGBA8'}
+        at = out.append(image, 0x2000)
         mip_at = out.append(mips, 0x2000)
         out.put('I', surf + 0x04, w)
         out.put('I', surf + 0x08, h)
         out.put('I', surf + 0x10, count)                               # mip levels
-        out.put('I', surf + 0x14, base.FMT_RGBA8_SRGB if srgb else 0x1A)
-        out.put('I', surf + 0x20, len(rgba))                           # image size
+        out.put('I', surf + 0x14, stored)
+        out.put('I', surf + 0x20, len(image))                          # image size
         out.put('I', surf + 0x28, len(mips))                           # mip size
-        out.put('I', surf + 0x30, base.TILE_LINEAR_ALIGNED)
-        out.put('I', surf + 0x34, 0)                                   # swizzle
-        out.put('I', surf + 0x38, 0x100)                               # alignment
-        out.put('I', surf + 0x3C, w)                                   # pitch (texels)
+        out.put('I', surf + 0x30, mode)
+        out.put('I', surf + 0x34, swizzle)
+        out.put('I', surf + 0x38, alignment)
+        out.put('I', surf + 0x3C, pitch)                               # in texels, or blocks
         for k in range(13):
             out.put('I', surf + 0x40 + 4 * k, offsets[k])              # mip offsets
         out.put('I', t + 0x78, 0)                                      # view: first mip
@@ -1416,7 +1545,7 @@ def override_textures(out, overrides):
             out.put('I', t + 0x8C + 4 * k, 0)                          # registers: the game initialises them
         out.set_rel(t + 0xB0, at)
         out.set_rel(t + 0xB4, mip_at)
-        done.append((name, w, h, 'RGBA8_SRGB' if srgb else 'RGBA8', count))
+        done.append(dict(facts, name=name, width=w, height=h, levels=count, bytes=len(image) + len(mips)))
     return done
 
 
@@ -1443,7 +1572,7 @@ def read_extra_pictures(recipe_room):
     return out
 
 
-def extra_materials(src, mats, kit_textures, extras, pictures):
+def extra_materials(src, mats, kit_textures, extras, pictures, packed=frozenset()):
     """The room's extra materials (recipe "extra_materials"), checked against the kit room: (materials, sources,
     retexture, new textures). materials: {name: (kit model, template shape)} as kit_materials gives them, for the copies;
     sources: {copy: kit material}; retexture: {copy: {kit texture: new texture}}; new textures: {new texture: (kit
@@ -1462,7 +1591,7 @@ def extra_materials(src, mats, kit_textures, extras, pictures):
             require(t in kit_textures, 'a kit material names a missing texture')
             key = (t, path)
             if key not in by_picture:
-                override_picture('%s" of extra material "%s' % (t, xname), src.u32(kit_textures[t] + 4 + 0x14), pictures[path])
+                override_picture('%s" of extra material "%s' % (t, xname), src.u32(kit_textures[t] + 4 + 0x14), pictures[path], packed)
                 n = len(by_picture)
                 while '%s_x%d' % (t, n) in kit_textures:
                     n += 1
@@ -1514,27 +1643,28 @@ def archive_size(archive):
     return struct.unpack_from('>I', archive, 4)[0]
 
 
-def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None, extra_pictures=None):
+def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, overrides=None, extra_pictures=None, folder=None):
     """the room archive: (Yaz0 bytes, visible triangles, facts). The graft's BFRES has only what the room draws:
     its models (one per kit model its materials come from), the kit materials they use, the textures those sample
     (overridden ones with the package's pictures only), the material animations of those materials and the kit's
     embedded files (room.dzb and room.dzr new); a shader archive per model. extra_pictures: {path: PNG bytes} of
-    the room's extra materials (read_extra_pictures)."""
+    the room's extra materials (read_extra_pictures). folder: where the port put the packed pictures (read_packed)."""
     bname = 'Room%d.bfres' % kit_room
     require(bname in kit_files, 'the kit room archive has no ' + bname)
     data = kit_files[bname]
     src = base.Bfres(data)
     overrides = overrides or {}
+    packed = packed_bodies(recipe_room)
     kit_textures = dict(src.dict(src.rel(0x24))) if src.rel(0x24) else {}
     for name in sorted(overrides):
         require(name in kit_textures, 'the kit room has no texture "%s" (it has: %s)' % (name, ', '.join(sorted(kit_textures))))
         if not recipe_room.get('kit_ground'):  # (the kit ground's are checked as they are applied)
-            override_picture(name, src.u32(kit_textures[name] + 4 + 0x14), overrides[name])
+            override_picture(name, src.u32(kit_textures[name] + 4 + 0x14), overrides[name], packed)
     require(not (recipe_room.get('kit_ground') and recipe_room.get('extra_materials')), 'a kit room used as it is has no extra materials')
     if recipe_room.get('kit_ground'):
         # the kit room as it is: its models, their shader archives, its own collision (rewritten)
         out = base.Bfres(data)
-        override_textures(out, overrides)
+        pictures = override_textures(out, overrides, packed, folder)
         out.set_rel(0x14, append_string(out, 'Room%d' % room))
         out.append(b'', 0x1000)
         out.put('I', 0xC, len(out.b))
@@ -1545,12 +1675,13 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         members['Room%d.bfres' % room] = body
         tris = sum(len(sh.tris) for m, _ in src.dict(src.rel(0x20)) for sh in gp.read_model(src, m)[1])
         archive = base.yaz0_stored(base.sarc(members))
-        return archive, tris, {'textures': sorted(kit_textures), 'unused_textures': [], 'archive_bytes': archive_size(archive)}
+        return archive, tris, {'textures': sorted(kit_textures), 'unused_textures': [], 'pictures': picture_facts(recipe_room, pictures, {}),
+                               'archive_bytes': archive_size(archive)}
     mats = kit_materials(src)
     require(mats, 'the kit room has no background model')
     default = recipe_room.get('material') or main_material(src)
     require(default in mats, 'the kit room has no material "%s" (it has: %s)' % (default, ', '.join(sorted(mats))))
-    extra, sources, retexture, new_textures = extra_materials(src, mats, kit_textures, recipe_room.get('extra_materials', {}), extra_pictures or {})
+    extra, sources, retexture, new_textures = extra_materials(src, mats, kit_textures, recipe_room.get('extra_materials', {}), extra_pictures or {}, packed)
     kit_mats = mats
     mats = dict(mats, **extra)  # the copies are the room's materials too
     mapping = recipe_room.get('materials', {})
@@ -1596,7 +1727,8 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         textures[t] = texture_header(w, kit_textures[t]) if t in overrides else gp.copy_texture(w, kit_textures[t])[0]
     out.set_rel(0x24, append_dictionary(out, [(t, textures[t]) for t in names]))
     out.put('H', 0x52, len(names))
-    override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}))
+    pictures = override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}),
+                                 packed, folder)
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
@@ -1630,7 +1762,21 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
                            'water_triangles': sum(len(sh.tris) for sh in by_model.get(WATER_MODEL, [])) if recipe_room.get('water') else 0,
                            'extra_materials': sorted(m for m in used_kit if m in sources),
                            'unused_extra_materials': sorted(m for m in sources if m not in used_kit),
+                           'pictures': picture_facts(recipe_room, pictures, {t: body for t, (_, body) in new_textures.items()}, extra_pictures),
                            'archive_bytes': archive_size(archive)}
+
+
+def picture_facts(recipe_room, pictures, new, extra_pictures=None):
+    """the room's pictures for the report of a room with packed ones ([] for one without): override_textures' facts with
+    the package file each comes from"""
+    if not recipe_room.get('packed_textures'):
+        return []
+    names = {body: path for path, body in (extra_pictures or {}).items()}
+    out = []
+    for p in pictures:
+        path = names.get(new[p['name']]) if p['name'] in new else recipe_room['textures'][p['name']]
+        out.append(dict(p, file=os.path.basename(path or p['name'])))
+    return out
 
 
 def source_digest():
@@ -1642,7 +1788,7 @@ def source_digest():
     return digest
 
 
-def build_room(kit_files, r, doors):
+def build_room(kit_files, r, doors, folder=None):
     """one room of the recipe: (room archive, the room's metadata, its room.dzb). Each room's archive comes from its
     kit room, its recipe entry, the stage's doors and its package files only (room_key gives the same inputs), so
     the rooms build in any order and in other processes. The room's pictures: read_overrides, read_extra_pictures."""
@@ -1673,12 +1819,14 @@ def build_room(kit_files, r, doors):
         require(n > 0, 'room %d: camera zone %d covers no floor of the ground model' % (r['room'], k))
     snapped = snap_spawns(r, floor_triangles(dzb))
     dzr = build_dzr(kit_embedded['room.dzr'], r['room'], r)
-    archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, read_overrides(r), read_extra_pictures(r))
+    archive, tris, facts = build_room_archive(kit_files, int(kb[0][4:-6]), r['room'], prims, r, dzb, dzr, read_overrides(r), read_extra_pictures(r), folder)
     meta = {'room': r['room'], 'visible_triangles': tris, 'collision_triangles': len(triangles),
             'exit_triangles': taken, 'camera_triangles': cam_taken, 'spawns': [{'point': s['point'], 'position': s['position'], 'angle': s.get('angle', 0)} for s in r['spawns']],
             'spawn_notes': snapped, 'door_walls': walls, 'door_jambs': jambs, 'archive_bytes': facts['archive_bytes'],
             'textures': facts['textures'], 'unused_textures': facts['unused_textures'],
             'extra_materials': facts.get('extra_materials', []), 'unused_extra_materials': facts.get('unused_extra_materials', [])}
+    if facts.get('pictures'):
+        meta['pictures'] = facts['pictures']
     if water:
         water['surface_triangles'] = facts.get('water_triangles', 0)
         meta['water'] = water
@@ -1732,14 +1880,14 @@ def _start_worker(kits):
     _KITS.update(kits)
 
 
-def _room_job(kit, r, doors, pictures):
+def _room_job(kit, r, doors, pictures, folder=None):
     """a worker's job: one room (build_room) with the pictures _prepare_picture made for it"""
     for body, (got, chains) in pictures.items():
         _DECODED[body] = got
         for srgb, chain in chains.items():
             _PREPARED[(body, srgb)] = chain
     try:
-        return build_room(_KITS[kit], r, doors)
+        return build_room(_KITS[kit], r, doors, folder)
     finally:
         _DECODED.clear()
         _PREPARED.clear()
@@ -1777,12 +1925,15 @@ def build_jobs(count):
     return max(1, min(jobs, count))
 
 
-def build_rooms(kits, todo, doors, progress=None):
+def build_rooms(kits, todo, doors, progress=None, folder=None):
     """{room: (archive, metadata, room.dzb)} of the recipe rooms `todo`, in worker processes when there are cores to
     spare (the same bytes as in this process: build_room); a room that fails raises the first error in recipe order.
     progress(room) after each room."""
     results = {}
-    pictures = {r['room']: room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r) for r in todo}
+    pictures = {}
+    for r in todo:  # the packed ones are made already (missing_packed)
+        packed = packed_bodies(r)
+        pictures[r['room']] = {body: flags for body, flags in room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r).items() if body not in packed}
     uses = {}
     for r in todo:
         for body, flags in pictures[r['room']].items():
@@ -1800,7 +1951,7 @@ def build_rooms(kits, todo, doors, progress=None):
             pool = None  # no processes here (a sandbox, a platform without them): the rooms one after another
     if pool is None:
         for r in todo:
-            results[r['room']] = build_room(kits[(r['kit']['stage'], r['kit']['room'])], r, doors)
+            results[r['room']] = build_room(kits[(r['kit']['stage'], r['kit']['room'])], r, doors, folder)
             if progress:
                 progress(r['room'])
         return results
@@ -1811,7 +1962,7 @@ def build_rooms(kits, todo, doors, progress=None):
         futures = []
         for r in todo:
             kit = (r['kit']['stage'], r['kit']['room'])
-            futures.append((r['room'], pool.submit(_room_job, kit, r, doors, {body: prepared[body] for body in pictures[r['room']]})))
+            futures.append((r['room'], pool.submit(_room_job, kit, r, doors, {body: prepared[body] for body in pictures[r['room']]}, folder)))
         if progress:
             rooms = {f: room for room, f in futures}
             for f in concurrent.futures.as_completed(rooms):
@@ -1961,6 +2112,13 @@ def check_recipe(r):
         require(water is None or (isinstance(water, dict) and set(water) == {'level'} and isinstance(water['level'], (int, float)) and
                                   abs(water['level']) <= MAX_EXTENT), 'room %d: water is {"level": <height>}' % x['room'])
         require(water is None or not x.get('kit_ground'), 'room %d: a kit room used as it is has no moving water' % x['room'])
+        packed = x.get('packed_textures')
+        if packed is not None:
+            used = set(tex.values()) | {v for e in extras.values() for v in e['textures'].values()}
+            require(isinstance(packed, dict) and set(packed) == {'version', 'pictures'} and packed['version'] == PACKER_VERSION and
+                    (packed['pictures'] is True or (isinstance(packed['pictures'], list) and packed['pictures'] and
+                                                    all(isinstance(v, str) and v in used for v in packed['pictures']))),
+                    'room %d: packed_textures names pictures of the room' % x['room'])
         actors = x.get('actors', [])
         # (how many a room holds is the runtime's check, with a reason: runtime/src/mods/room_actor_budget.h)
         require(isinstance(actors, list), 'room %d: actors is a list' % x['room'])
@@ -2234,13 +2392,17 @@ def build(game, recipe_path, out_dir, progress_path=None, cached_only=False):
             reused[r['room']] = got
         else:
             todo.append(r)
+    folder = os.path.join(out_dir, '.pictures')
+    missing = missing_packed(folder, kits, todo)
+    if missing:
+        return {'ok': False, 'pack': missing}
     state = {'name': name, 'rooms': len(recipe['rooms']), 'done': len(reused), 'building': len(todo)}
     write_progress(progress_path, state)
 
     def room_done(room):
         state['done'] += 1
         write_progress(progress_path, state)
-    built = build_rooms(kits, todo, recipe.get('doors', []), room_done)
+    built = build_rooms(kits, todo, recipe.get('doors', []), room_done, folder)
     kept = {}
     for r in recipe['rooms']:
         if r['room'] in built:
@@ -2279,13 +2441,31 @@ def build(game, recipe_path, out_dir, progress_path=None, cached_only=False):
     rows = loaded_rows(dzs, {m['room']: m['archive_bytes'] for m in rooms_meta})
     for meta_room, (_, rooms, total) in zip(sorted(rooms_meta, key=lambda m: m['room']), rows):
         meta_room['loaded_rooms'], meta_room['loaded_bytes'] = rooms, total + stage_bytes
+        saved = sum(p['unpacked_bytes'] - p['bytes'] for m in rooms_meta if m['room'] in rooms for p in m.get('pictures', []) if 'unpacked_bytes' in p)
+        if saved:
+            meta_room['loaded_unpacked_bytes'] = total + stage_bytes + saved  # with every picture as it is
     meta = {'ok': True, 'builder_version': VERSION, 'cache_key': key, 'name': name, 'files': files, 'rooms': rooms_meta, 'cached': False,
-            'stage_bytes': stage_bytes, 'notes': memory_notes(rows, stage_bytes)}
+            'stage_bytes': stage_bytes, 'notes': memory_notes(rows, stage_bytes) + packed_notes(rooms_meta)}
     if recipe.get('events'):
         meta['events'] = events_meta
     # the metadata commits the generation last
     publish(out_dir, meta_path, (json.dumps(meta, sort_keys=True) + '\n').encode())
+    prune_packed(folder, kits, recipe['rooms'])
     return meta
+
+
+def prune_packed(folder, kits, rooms):
+    """the packed pictures no room of the recipe uses any more go"""
+    if not os.path.isdir(folder):
+        return
+    used = set()
+    for r in rooms:
+        packed = packed_bodies(r)
+        if packed:
+            used |= {packed_name(body, srgb) for body, flags in room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r).items() if body in packed for srgb in flags}
+    for name in os.listdir(folder):
+        if name.endswith('.wmpx') and name not in used:
+            os.unlink(os.path.join(folder, name))
 
 
 def publish(directory, path, body):

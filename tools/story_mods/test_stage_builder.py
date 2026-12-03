@@ -1120,6 +1120,60 @@ class Memory(unittest.TestCase):
         self.assertEqual(sb.loaded_rows(dzs, {1: 1}), [(1, [1, 0], 1)])
 
 
+def packed_file(w, h, srgb=True, alpha=False, visible=0, fill=b'\x21\x43\x65\x07\x1b\x1b\x1b\x1b'):
+    """a packed picture as the port writes it (picture_packer::file): every block `fill`, the surface's numbers made up"""
+    block = 16 if alpha else 8
+    image, mips = fill * (w * h // 16 * block // 8), fill * 64
+    fmt = (0x33 if alpha else 0x31) | (0x400 if srgb else 0)
+    return sb.Packed.HEADER.pack(b'WMPX', 1, w, h, fmt, max(w, h).bit_length(), 4, 0x10000, 0x1000, w // 4, len(image), *range(0x100, 0x10C),
+                                 len(image), len(mips), 41.5, 5.25 if visible else 2.0, 0.5, visible) + image + mips
+
+
+class PackedPictures(unittest.TestCase):
+    def test_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = sb.png(64, 8, b''.join(b'\0' + bytes(256) for _ in range(8)))
+            self.assertEqual(sb.png_size(body), (64, 8))
+            self.assertIsNone(sb.png_size(b'GIF89a' + body[6:]))
+            self.assertIsNone(sb.read_packed(d, body, True))
+            path = os.path.join(d, sb.packed_name(body, True))
+            for bad in (b'', packed_file(64, 8)[:-1], b'X' + packed_file(64, 8)[1:], packed_file(96, 8)):
+                with open(path, 'wb') as f:
+                    f.write(bad)
+                self.assertIsNone(sb.read_packed(d, body, True))
+            with open(path, 'wb') as f:
+                f.write(packed_file(64, 8))
+            p = sb.read_packed(d, body, True)
+            self.assertEqual((p.width, p.height, p.format, p.levels, len(p.image), len(p.mips), p.psnr, p.visible), (64, 8, 0x431, 7, 256, 512, 41.5, False))
+            self.assertIsNone(sb.read_packed(d, body, False))  # for the eye and as plain numbers are two files
+
+    def test_notes(self):
+        ok = {'file': 'a.png', 'visible': False, 'texel': 1, 'block': 1}
+        line = {'file': 'b.png', 'visible': True, 'texel': 7.25, 'block': 1}
+        soft = {'file': 'c.png', 'visible': True, 'texel': 2, 'block': 1.75}
+        notes = sb.packed_notes([{'room': 0, 'pictures': [ok, line]}, {'room': 3, 'pictures': [line, soft]}, {'room': 4}])
+        self.assertEqual(len(notes), 2)
+        self.assertIn('b.png loses visibly when packed (room 0, 3)', notes[0])
+        self.assertIn('fine lines', notes[0])
+        self.assertIn('soft shades', notes[1])
+
+    def test_recipe(self):
+        r = recipe(1)
+        r['rooms'][0]['textures'] = {'T': '/p/a.png'}
+        for packed in ({'version': 1, 'pictures': True}, {'version': 1, 'pictures': ['/p/a.png']}):
+            r['rooms'][0]['packed_textures'] = packed
+            sb.check_recipe(r)
+        for packed in (True, {'version': 2, 'pictures': True}, {'version': 1, 'pictures': []}, {'version': 1, 'pictures': ['/p/b.png']}, {'pictures': True}):
+            r['rooms'][0]['packed_textures'] = packed
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(r)
+
+    def test_sizes(self):
+        for w, h in ((64, 8), (768, 1024), (192, 40)):
+            chain = sb.mip_chain(w, h, bytes(w * h * 4), True)
+            self.assertEqual(sb.unpacked_bytes(w, h), w * h * 4 + len(sb.pack_mips(w, h, chain)[0]))
+
+
 class Mips(unittest.TestCase):
     def test_mip_chain_layout(self):
         # the mip blocks the texture swap writes, against GX2CalcSurfaceSizeAndAlignment (LatteAddrLib) for linear
@@ -1532,9 +1586,9 @@ class FromGameFiles(unittest.TestCase):
             built = []
             original = sb.build_rooms
 
-            def counting(kits, todo, doors, progress=None):
+            def counting(kits, todo, doors, progress=None, folder=None):
                 built.append(sorted(room['room'] for room in todo))
-                return original(kits, todo, doors, progress)
+                return original(kits, todo, doors, progress, folder)
             sb.build_rooms = counting
             try:
                 self.assertIsNone(sb.build(game, path, os.path.join(d, 'none'), cached_only=True))  # nothing cached yet
@@ -1579,6 +1633,82 @@ class FromGameFiles(unittest.TestCase):
                     os.environ.pop('WWHD_STAGE_JOBS', None)
                 else:
                     os.environ['WWHD_STAGE_JOBS'] = old
+
+    def test_packed_textures(self):
+        # a room with two pictures: the port is asked for the packed ones once, then the room's copy holds them as they
+        # were made; the picture that isn't packed, and a room without the setting, are the same bytes as ever
+        game = os.environ['WWHD_TEST_GAME']
+        with tempfile.TemporaryDirectory() as d:
+            pics = []
+            for k in range(2):
+                pics.append(os.path.join(d, 'pic%d.png' % k))
+                with open(pics[-1], 'wb') as f:
+                    f.write(sb.png(128, 64, b''.join(b'\0' + bytes(v for x in range(128) for v in (x, y, k * 99, 255)) for y in range(64))))
+            r = recipe(1)
+            r['template'] = 'MiniHyo'
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'MiniHyo', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            pos, tris = box_room(-36, -10)
+            write_glb(room['ground'], [('room', 0, pos, tris)], ['ice'])
+            kit = 'Y_keyitem_boots_dragon3_lambert108_v'
+            room['materials'] = {'ice': 'mine'}
+            room['extra_materials'] = {'mine': {'from': kit, 'textures': {'Txy_koori8': pics[0]}}}
+            room['textures'] = {'Txy_koori8': pics[1]}
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path, out = os.path.join(d, 'recipe.json'), os.path.join(d, 'out')
+
+            def build():
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                return sb.build(game, path, out)
+
+            def textures(number=0):
+                src = base.Bfres(archive(os.path.join(out, 'Zabc123_Room%d.szs' % number))['Room%d.bfres' % number])
+                return src, dict(src.dict(src.rel(0x24)))
+            plain = build()
+            self.assertNotIn('pictures', plain['rooms'][0])
+            self.assertNotIn('loaded_unpacked_bytes', plain['rooms'][0])
+            room['packed_textures'] = {'version': 1, 'pictures': True}
+            asked = build()
+            self.assertEqual((asked['ok'], [(p['picture'], p['srgb']) for p in asked['pack']]), (False, [(p['picture'], True) for p in asked['pack']]))
+            self.assertIn(pics[0], [p['picture'] for p in asked['pack']])
+            folder = os.path.join(out, '.pictures')
+            os.makedirs(folder)
+            for p in asked['pack']:
+                with open(os.path.join(folder, p['file']), 'wb') as f:
+                    f.write(packed_file(128, 64, visible=1))
+            built = build()
+            self.assertTrue(built['ok'])
+            src, t = textures()
+            mine = [n for n in t if n.startswith('Txy_koori8_x')]
+            self.assertEqual(len(mine), 1)
+            surf = t[mine[0]] + 4
+            want = sb.Packed(packed_file(128, 64))
+            self.assertEqual([src.u32(surf + o) for o in (4, 8, 0x10, 0x14, 0x20, 0x28, 0x30, 0x34, 0x38, 0x3C)],
+                             [128, 64, 8, 0x431, len(want.image), len(want.mips), 4, 0x10000, 0x1000, 32])
+            self.assertEqual([src.u32(surf + 0x40 + 4 * k) for k in range(13)], list(want.mip_offsets))
+            at = src.rel(t[mine[0]] + 0xB0)
+            self.assertEqual((at % 0x2000, bytes(src.b[at:at + len(want.image)])), (0, want.image))
+            at = src.rel(t[mine[0]] + 0xB4)
+            self.assertEqual(bytes(src.b[at:at + len(want.mips)]), want.mips)
+            facts = built['rooms'][0]['pictures']
+            self.assertEqual([(p['file'], p['format'], p['bytes'], p['unpacked_bytes']) for p in facts if p['name'] == mine[0]],
+                             [('pic0.png', 'BC1 sRGB', len(want.image) + len(want.mips), sb.unpacked_bytes(128, 64))])
+            self.assertEqual(built['rooms'][0]['loaded_unpacked_bytes'] - built['rooms'][0]['loaded_bytes'], sum(p['unpacked_bytes'] - p['bytes'] for p in facts))
+            self.assertTrue(any('pic0.png loses visibly' in n for n in built['notes']))
+            self.assertEqual(sorted(os.listdir(folder)), sorted(p['file'] for p in asked['pack']))
+            # only the other picture packed: this one is stored as it is, its packed copy goes
+            room['packed_textures'] = {'version': 1, 'pictures': [pics[1]]}
+            self.assertTrue(build()['ok'])
+            src, t = textures()
+            self.assertEqual(src.u32(t[mine[0]] + 4 + 0x14), 0x41A)
+            self.assertNotIn(sb.packed_name(open(pics[0], 'rb').read(), True), os.listdir(folder))
+            # without the setting: the first build's bytes
+            del room['packed_textures']
+            self.assertEqual(build()['files'], plain['files'])
+            self.assertEqual(os.listdir(folder), [])
 
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground

@@ -23,6 +23,10 @@ what is on `devel` and not released yet (also in the
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
+- **Mod stages: pictures in an eighth of the memory.** A mod's dungeon can store its own pictures the way the game stores its
+  own (`"packed_textures"`, for a whole room or single pictures), so a hub with many rooms has space for more and larger ones.
+  The port packs them carefully when it builds the stage, says what each one gained and lost, and names those where the
+  difference can show. Without the setting nothing changes. (`docs/mod-stages.md`, "Packed pictures".)
 - **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
   game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
   `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
