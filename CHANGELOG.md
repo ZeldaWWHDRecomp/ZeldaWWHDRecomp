@@ -465,6 +465,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Setup says which file of your game is missing** (#819, thanks @SlyDevil6858). An extracted game folder with `code`, `content`
+  and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
+  Now the message names the missing file and the folder, and says what to do.
 
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.

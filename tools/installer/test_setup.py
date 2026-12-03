@@ -605,6 +605,32 @@ class Paths(unittest.TestCase):
             self.assertTrue(setup.valid_game_folder(d))
             self.assertEqual(setup.game_folder_title(d), "0005000010143500")
 
+    def test_incomplete_game_folder_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "WIND WAKER HD")
+            os.makedirs(d)
+            rpx, xml = os.path.join("code", "cking.rpx"), os.path.join("meta", "meta.xml")
+            plain = "This folder does not contain an extracted game (code, content and meta)."
+            self.assertEqual(setup.not_a_game_folder(d), plain)
+            for part in ("code", "content", "meta"):
+                os.makedirs(os.path.join(d, part))
+            # the three folders are there, the files in them aren't (#819)
+            self.assertEqual(setup.missing_game_files(d), [rpx, xml])
+            self.assertIn("%s and %s are missing in %s." % (rpx, xml, d), setup.not_a_game_folder(d))
+            open(os.path.join(d, rpx), "wb").close()
+            for chosen in (d, os.path.join(d, "code"), os.path.join(d, "content"), os.path.join(d, rpx)):
+                self.assertIn(": %s is missing in %s." % (xml, d), setup.not_a_game_folder(chosen))
+                self.assertIsNone(setup.selected_game_folder(chosen))
+            os.rmdir(os.path.join(d, "content"))
+            self.assertIn(": content and %s are missing in %s." % (xml, d), setup.not_a_game_folder(d))
+            open(os.path.join(d, xml), "wb").close()
+            os.makedirs(os.path.join(d, "content"))
+            self.assertEqual(setup.missing_game_files(d), [])
+            # a folder of other things, also beside a game
+            other = os.path.join(tmp, "Pictures")
+            os.makedirs(other)
+            self.assertEqual(setup.not_a_game_folder(other), plain)
+
 
 class DataDir(unittest.TestCase):
     """default_data_dir: portable.txt next to the release means <release>/data; without it (a source
