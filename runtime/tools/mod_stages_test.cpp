@@ -1733,6 +1733,32 @@ int main() {
         keyed.replace(keyed.find(R"("angle": 0, "rooms": [0, 1]})"), 28, R"("angle": 0, "rooms": [0, 1], "lock": "small_key"})");
         keyed.replace(keyed.find(R"({"id": "seal",)"), 14, R"({"id": "key", "actor": "chest", "item": "small_key", "position": {"x": 0, "y": 0, "z": 0}}, {"id": "seal",)");
         assert(door_errors(keyed) == 1);
+        // the door waits while its gate has yet to begin, and no longer: not once the gate's event runs or is over, not for
+        // a gate that takes the switch without a shot (a shutter's first steps), not for anything else
+        assert(gate_actor("shutter", "") == GateActor::Shutter && gate_actor("shutter", "wind") == GateActor::Shutter &&
+               gate_actor("shutter", "earth") == GateActor::EarthShutter && gate_actor("big_gate", "") == GateActor::BigGate && gate_actor("drop_ladder", "") == GateActor::None);
+        for (GateActor k : {GateActor::Shutter, GateActor::EarthShutter}) {
+            GateState g;
+            assert(gate_opening_pending(k, g));  // the switch came on after its step
+            g.seen = true, g.order = 1;
+            assert(gate_opening_pending(k, g));  // ordered, not begun
+            g.in_event = true;
+            assert(!gate_opening_pending(k, g));
+            g.order = 0;
+            assert(!gate_opening_pending(k, g));
+            g.in_event = false;
+            assert(!gate_opening_pending(k, g));  // open
+        }
+        GateState fresh;
+        fresh.settling = 12;
+        assert(!gate_opening_pending(GateActor::Shutter, fresh));
+        GateState big;
+        assert(gate_opening_pending(GateActor::BigGate, big));
+        big.in_event = true;
+        assert(!gate_opening_pending(GateActor::BigGate, big));
+        big.in_event = false, big.phase = 1;
+        assert(!gate_opening_pending(GateActor::BigGate, big));
+        assert(!gate_opening_pending(GateActor::None, GateState{}));
     }
     // water that drains and fills on a switch (mod_stages_water.h): the room's "water", its switch, the camera shot's event
     // tag (TagEv) and map event, Check against the col_water faces, and the level's eased motion

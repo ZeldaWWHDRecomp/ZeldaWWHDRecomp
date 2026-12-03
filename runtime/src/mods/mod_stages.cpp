@@ -1625,6 +1625,61 @@ void camera_zone_tick() {
     if (z && z->stick_follows_camera) st8(cam + 0x224, 0);                          // mDMCSystem: no heading held
 }
 
+// A door (daDoor10_c) with a shutter or big gate before it: its bars' event comes after the gate's (mod_stages_events.h)
+bool door_waits_for_gate(Cpu* c, uint32_t proc) {
+    if (g_stages.empty()) return false;
+    static const uint32_t kDoorExecute = GC(0x021277D0), kShutterExecute = GC(0x02484DC8), kEarthExecute = GC(0x02484F90), kBigExecute = GC(0x0235D2CC);
+    constexpr uint32_t kSubMethod = 0xF0, kCommand = 0xF8, kHome = 0x2EC, kFrontCheck = 0x3BC, kBars = 0x4C4 + 8;
+    auto execute_of = [](uint32_t a) {
+        const uint32_t sub = ld32(a + kSubMethod);
+        return sub >= mem::kMem2Start && sub + 12 <= mem::kMem2End ? ld32(sub + 8) : 0;
+    };
+    if (execute_of(proc) != kDoorExecute || !ld8(proc + kBars) || ld16(proc + kCommand)) return false;
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save) return false;
+    auto at = [](uint32_t a, const Point& p) {
+        return std::fabs(ldf32(a + kHome) - p.x) < 1 && std::fabs(ldf32(a + kHome + 4) - p.y) < 1 && std::fabs(ldf32(a + kHome + 8) - p.z) < 1;
+    };
+    for (const auto& d : b->stage.doors) {
+        if (!at(proc, d.position)) continue;
+        const GateBars bars = gate_bars(b->stage, d);
+        const bool front = ld8(proc + kFrontCheck) == 0;  // the side Link is on
+        const std::string& id = front ? bars.front_gate : bars.back_gate;
+        if (id.empty()) return false;
+        const unsigned room = front ? d.a : d.b;
+        const uint32_t args[3] = {c->r[3], c->r[4], c->r[5]};  // the hooked function's own, still to be called with them
+        const bool on = guest_call(c, GC(0x025BA0C0), {save + 0x20, front ? bars.front : bars.back, room}) != 0;  // dSv_info_c::isSwitch
+        for (int k = 0; k < 3; ++k) c->r[3 + k] = args[k];
+        if (!on) return false;
+        const RoomActor* gate = nullptr;
+        for (unsigned n : {d.a, d.b})
+            if (n < b->stage.rooms.size())
+                for (const auto& a : b->stage.rooms[n].actors)
+                    if (a.id == id) gate = &a;
+        const GateActor kind = gate ? gate_actor(gate->actor, gate->variant) : GateActor::None;
+        const uint32_t execute = kind == GateActor::Shutter ? kShutterExecute : kind == GateActor::EarthShutter ? kEarthExecute : kind == GateActor::BigGate ? kBigExecute : 0;
+        if (!execute) return false;
+        uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+        for (unsigned k = 0; n && k < 4096; ++k, n = ld32(n + 8)) {
+            if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) return false;
+            const uint32_t a = ld32(n + 0xC);
+            if (a < mem::kMem2Start || a + 0x460 > mem::kMem2End || execute_of(a) != execute || !at(a, gate->position)) continue;
+            GateState g;
+            g.in_event = ld16(a + kCommand) == 2;
+            if (kind == GateActor::Shutter) g.order = int(ld32(a + 0x43C)), g.seen = ld8(a + 0x452) != 0, g.settling = int8_t(ld8(a + 0x453));
+            else if (kind == GateActor::EarthShutter) g.order = int(ld32(a + 0x41C)), g.seen = ld8(a + 0x432) != 0;
+            else g.phase = ld8(a + 0x3E2);
+            if (!gate_opening_pending(kind, g)) return false;
+            static uint32_t told = 0;  // the door's process, said once per door
+            if (const uint32_t id = ld32(proc + 4); told != id) told = id, LOG("[mod-stages] %s: the bars of the door to rooms %u and %u wait for gate %s", b->info.id.c_str(), d.a, d.b, gate->id.c_str());
+            return true;
+        }
+        return false;  // no such actor now: the door goes on alone
+    }
+    return false;
+}
+
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
     const Built* here = by_name(current_stage());
     const uint32_t save = ld32(kSavePtr);
