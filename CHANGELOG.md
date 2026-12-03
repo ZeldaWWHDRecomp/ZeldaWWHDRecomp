@@ -455,9 +455,9 @@ what is on `devel` and not released yet (also in the
 
 ### Fixed
 
-- **Save states: music after loading from the title screen.** A portable save state loaded on the title screen put you in a
-  place without its music, until you went through a door to another area or loaded again. Battles and jingles could be heard,
-  the dungeon's or island's own music couldn't.
+- **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
+  places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
+  Battles and jingles could be heard, the dungeon's or island's own music couldn't.
 - **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
   randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
