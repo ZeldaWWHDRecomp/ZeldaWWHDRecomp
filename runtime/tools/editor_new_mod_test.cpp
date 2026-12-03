@@ -338,6 +338,13 @@ void stage_commands(const fs::path& root) {
     CHECK(ok(s.run("undo")));
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "lava", "size": {"x": 50, "z": 1200}})"));
     CHECK(!ok(r) && error_of(r).find("lava's size") != std::string::npos);
+    // a crystal switch with its camera shot (docs/mod-stages.md "A crystal switch's camera shot"): the fields go in as given
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "sets": "vault", "seconds": 6,
+        "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}, "seconds": 2}})"));
+    CHECK(ok(r) && r.get("result").get("added").get("camera").get("seconds").number == 2);
+    CHECK(ok(s.run("undo")));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}}})"));
+    CHECK(!ok(r) && error_of(r).find("needs \"sets\"") != std::string::npos);  // nothing to show
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "heat_shimmer"})"));
     CHECK(ok(r) && r.get("result").get("added").get("actor").string() == "heat_shimmer" && r.get("result").get("added").get("size").type == Value::Null);
     {

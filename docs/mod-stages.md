@@ -299,7 +299,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `tree` | The game's own trees, with their own collision, sway and cutting: `variant` `small` (default; one small tree), `small_3` or `small_5` (a group), `bushy`, `large` (the big leafy tree; `"scale"` 0.5 to 1.5 sizes it) or `palm`. |
 | `lava` | The game's lava: its glowing, moving surface, drawn at the actor's height over an area `size` (`{"x": ..., "z": ...}`, game units, 100 to 25500 each, centred on its position, along the x and z axes: the game ignores `angle`). It is only the picture: give the room's model a `col_lava` surface at the same height (see [Lava](#lava)). |
 | `heat_shimmer` | The heat haze over the game's lava (Dragon Roost's): the picture shimmers while Link is in the room. One per room is enough. |
-| `crystal_switch` | The game's crystal switch (`SW_HIT0`): a sword, an arrow, the boomerang or a bomb turns it on. `sets`: its switch. `seconds` (0.5 to 127): it goes off again after that long; without it, it stays on. `hold`: a switch that keeps a timed one on for good (default: the switch of an `and_switch` it feeds). Without `sets` it is a crystal that does nothing (a boomerang target). |
+| `crystal_switch` | The game's crystal switch (`SW_HIT0`): a sword, an arrow, the boomerang or a bomb turns it on. `sets`: its switch. `seconds` (0.5 to 127): it goes off again after that long; without it, it stays on. `hold`: a switch that keeps a timed one on for good (default: the switch of an `and_switch` it feeds). `camera`: a camera shot of what it does, the first time it is struck ([A crystal switch's camera shot](#a-crystal-switchs-camera-shot)). Without `sets` it is a crystal that does nothing (a boomerang target). |
 | `floor_switch` | The game's floor switch (Dragon Roost's, `Kbota_A`). `sets`: its switch. `weight`: `light` (default: Link, a pot) or `heavy` (Link in Iron Boots, or a push block: [Push blocks of any size](#push-blocks-of-any-size)). A plate's middle stands about 35 cm proud while it is up: a block pushed onto it steps up and sinks with it. `stays_down`: `true` (default: it latches) or `false` (only while something stands on it: the switch goes off when it springs back up; light only). `scale` (1 to 3): a larger plate (1.2 m square at 1, 3.6 m at 3). The game counts something as standing on it only when its middle is well inside the plate's top: measured with a big pot, within about 0.4 m of the middle at `scale` 1, 0.7 m at 2 and 1.1 m at 3. A pot set down by hand lands about half a metre in front of Link, so a plate that takes one should have `scale` 3. |
 | `torch` | The game's torch (`bonbori`). `style`: `stand` (default, Dragon Roost's iron stand), `wooden` (the Tower of the Gods' wooden one) or `wall` (the flame alone: put it on a sconce or brazier of your model). Without `sets` it burns for good (`"lit": false`: it starts unlit and Link can light it; nothing reads it). With `sets` it starts unlit, and lighting it (a burning stick, a fire arrow) sets the switch. `seconds` (0.4 to 84): it goes out again after that long, and its switch goes off; `hold` as for a crystal switch. |
 | `light` | A warm point light, the torches' light without a flame: for a lantern or a glowing crystal in your model. `brightness` (0.5 to 3, default 1): how strong and how far it lights (the game's light power follows the torch's size). Its colour is always the torches' warm one: the game's lights take no colour from their parameters (see [Decorations and ambient effects](#decorations-and-ambient-effects)). |
@@ -625,12 +625,44 @@ The editor's `set_stage_switch` turns a switch on or off while you test (test mo
 The port numbers the game-set switches per save group from 127 down, in this order: the small-key and boss
 doors (in the order of `doors`), the enemies with `then`, the `enemies` doors, the chests with
 `appears_when_enemies_dead` (in the order of the rooms and their actors), then the rooms' water shots (a `water`
-with a `camera`, in the order of the rooms). A sealed door's bars read switch 191,
+with a `camera`, in the order of the rooms). After all of these, for every stage of the save group, come the crystal
+switches with a `camera` (in the order of the stages, rooms and actors). A sealed door's bars read switch 191,
 which never comes on. Slice B of the Rime Observatory, say: its small-key door D4 has 127, the enemies doors D1
 and D3 (2 Red ChuChus, the Slide Gallery's ChuChus) 126 and 125. `list_stages` lists them under
 `game_switches` (`{"switch": 126, "field": "doors/0", "what": "enemies door (rooms 0-1): room 0 cleared, its
 bars open"}`); `set_stage_switch` with that number opens an enemies door by hand while you test. Keep the order
-of a released package's doors and enemies: a save keeps these switches by number.
+of a released package's doors, enemies and crystals with a `camera`: a save keeps these switches by number.
+
+### A crystal switch's camera shot
+
+```json
+{"id": "c7", "actor": "crystal_switch", "sets": "alcove-chest", "seconds": 6, "position": {"x": 300, "y": 0, "z": -200},
+ "camera": {"position": {"x": -900, "y": 320, "z": -900}, "target": {"x": -1350, "y": 60, "z": -1300}, "seconds": 3}},
+{"id": "prize", "actor": "chest", "item": "red_rupee", "locked_until_switch": "alcove-chest", "position": {"x": -1350, "y": 0, "z": -1300}}
+```
+
+A crystal often unlocks something Link can't see from where he strikes it. With `camera`, the game shows it: Link
+waits, the camera moves to `position` looking at `target` (one second), the crystal turns on and sets its switch, and
+after `seconds` more (0.5 to 20, default 3) the camera returns to Link. What the switch does happens in the picture.
+
+- The crystal's own `seconds` start when the shot has ended. A crystal with `"seconds": 6` gives the player the full six
+  seconds after the shot.
+- The shot plays once per save file, the first time the crystal is struck. After that the crystal sets its switch at
+  once, as one without `camera` does. `reset_stage_save` (test mode) makes it play again.
+- It plays from any distance and with everything that strikes a crystal: the sword, an arrow, the boomerang, a bomb.
+  While another scene runs it waits for that to end, and two crystals struck at once show their shots one after the
+  other. Any later scene uses up the time of a crystal that is already on, as in the game.
+- `position` and `target` are places in the room, as in a gate's `camera`. A `position` inside a wall is moved in front
+  of it. Look at the result in the game: nothing checks that the target is in sight.
+- `camera` needs `sets`.
+- Leave it out when the switch opens a gate with its shot, makes a chest appear, or moves a room's water with a
+  `camera`: those have a shot of their own, and the two would play one after the other (Check warns).
+- The shot takes a switch of the game-set numbers (see above): `list_stages` shows it as `crystal_switch c7: its camera
+  shot shown`.
+
+How it works: this is the game's own crystal with an event (`SW_HIT0`, type 1). It orders its event a few frames after
+the strike. The port writes the event into the stage's event list, as it does for the gates, and gives the crystal the
+plain type once its shot has been shown.
 
 ### Gates and camera shots
 

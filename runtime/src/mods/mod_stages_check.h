@@ -560,6 +560,24 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                                    " m away: move the target nearer (the water still moves; the shot is left out when Link is too far)"});
         }
     }
+    // a crystal switch with a shot of its own whose switch also starts one of the game's: the player would watch two in a row
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& c = s.rooms[ri].actors[ai];
+            if (!c.puzzle.camera.given) continue;
+            const unsigned sw = c.puzzle.sets.value;
+            std::string other;
+            for (const auto& r : s.rooms) {
+                if (r.water.given && r.water.has_camera && r.water.sw.value == sw) other = "room " + std::to_string(r.room) + "'s water";
+                for (const auto& a : r.actors)
+                    if ((gate_kind(a.actor) && a.gate.cutscene && a.gate.sw.value == sw) || (a.actor == "chest" && a.puzzle.appears_on.given() && a.puzzle.appears_on.value == sw))
+                        other = a.actor + " " + a.id;
+            }
+            if (!other.empty())
+                out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai) + "/camera",
+                               "crystal_switch " + c.id + " has a camera shot, and " + other + " that its switch starts has one too: they play one after the other. "
+                               "Leave one out"});
+        }
     // the ambient effects whose particles are the template stage's own (docs/mod-stages.md "Decorations and ambient
     // effects"): the heat haze shows only with Dragon Roost's bank
     for (size_t ri = 0; ri < s.rooms.size(); ++ri)

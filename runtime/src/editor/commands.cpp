@@ -122,7 +122,7 @@ const std::vector<CommandInfo> kCommands = {
       {"position", "point", "with at = position"}, {"room", "integer", "with at = position"}, {"id", "string", "its id"}, {"point", "integer", "a spawn's point"},
       {"to", "object", "an exit's or warp's place; a blade_trap's far end {x, y, z}"}, {"to_room", "integer", "a door's other room, an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
       {"lock", "string", "none, small_key, boss, shutter, enemies or sealed (to_room: this room)"}, {"switch", "any", "a shutter's switch, or the switch that drives an elevator, rotating_platform, floor_spikes or spike_wall (a name or 0..63); a gate's (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)"},
-      {"camera", "object", "a gate's shot: {position, target} in the room and/or seconds"}, {"cutscene", "boolean", "false: a ladder or the stairs without the shot"},
+      {"camera", "object", "a gate's shot: {position, target} in the room and/or seconds; a crystal_switch's, when it is struck (once per save): {position, target, seconds}"}, {"cutscene", "boolean", "false: a ladder or the stairs without the shot"},
       {"length_m", "number", "a drop ladder's: 4.5, 6, 9, 12 or 15"}, {"tall", "boolean", "the rising stairs: 31 steps up 8 m"},
       {"speed", "any", "a moving_platform's (m/s, 0.5 to 4.5) or a blade_trap's (normal, fast, fastest)"}, {"loop", "boolean", "a moving_platform goes round its path"},
       {"smooth", "boolean", "a moving_platform glides through its points"}, {"dwell_s", "number", "a moving_platform's rest at each stop (seconds, 0 to 10)"}, {"starts", "string", "an elevator's: down or up"}, {"axis", "string", "a rotating_platform's: vertical or horizontal"},

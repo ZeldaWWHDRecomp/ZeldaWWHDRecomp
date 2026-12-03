@@ -2031,7 +2031,7 @@ def check_cameras(x):
 
 
 EVENT_NAME = re.compile(r'[A-Za-z0-9_]{1,31}')
-GATE_ACTIONS = ('OPEN', 'CLOSE')
+GATE_ACTIONS = ('OPEN', 'CLOSE', 'CHANGE')  # a shutter's, a crystal switch's (d_a_swhit0.cpp)
 MAX_EVENTS = 32
 
 
@@ -2051,7 +2051,7 @@ def check_events(r):
             require(isinstance(v, (int, float)) and lo <= v <= hi, 'event %s: %s is %d to %d' % (e['name'], k, lo, hi))
         gs = e.get('staff')
         require(gs is None or (isinstance(gs, dict) and isinstance(gs.get('name'), str) and 0 < len(gs['name']) <= 31 and isinstance(gs.get('actions'), list) and
-                               0 < len(gs['actions']) <= 4 and all(x in GATE_ACTIONS for x in gs['actions'])), 'event %s: invalid gate staff' % e['name'])
+                               0 < len(gs['actions']) <= 4 and all(x in GATE_ACTIONS for x in gs['actions']) and gs.get('type', 0) in (0, 10)), 'event %s: invalid gate staff' % e['name'])
         d = e.get('dummies', [])
         require(isinstance(d, list) and len(d) <= 4 and all(isinstance(x, str) and 0 < len(x) <= 31 for x in d), 'event %s: invalid dummies' % e['name'])
     maps = {e['name'] for e in events if e.get('map')}

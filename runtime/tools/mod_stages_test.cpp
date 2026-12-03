@@ -1823,6 +1823,76 @@ int main() {
         assert(m.offset == 0);
         assert(water_event_name(3) == "MODWATER03");
     }
+    // a crystal switch's camera shot (mod_stages_puzzle.h): the game's event type, a map event of its own, a game-set switch
+    // that keeps it from playing again; a crystal without one stays as it was
+    {
+        const char* alcove = R"({"stages": [{
+          "id": "alcove", "template": "Siren", "kind": "dungeon", "entrance": {"stage": "sea", "room": 44, "point": 0},
+          "rooms": [
+            {"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [
+               {"id": "plain", "actor": "crystal_switch", "sets": "other", "seconds": 5, "position": {"x": 900, "y": 0, "z": 0}},
+               {"id": "c7", "actor": "crystal_switch", "sets": "unlock", "seconds": 6, "position": {"x": 100, "y": 20, "z": -300}, "angle": 90,
+                "camera": {"position": {"x": 400, "y": 320, "z": -700}, "target": {"x": -1500, "y": 60, "z": -900}, "seconds": 2.5}},
+               {"id": "box", "actor": "chest", "item": "green_rupee", "locked_until_switch": "unlock", "position": {"x": -1500, "y": 0, "z": -900}},
+               {"id": "box2", "actor": "chest", "item": "green_rupee", "locked_until_switch": "other", "position": {"x": -1500, "y": 0, "z": 900}}]},
+            {"room": 1, "ground": "assets/b.glb", "spawns": [{"point": 1, "position": {"x": 0, "y": 0, "z": 0}}],
+             "actors": [{"id": "guard", "actor": "chuchu", "position": {"x": 0, "y": 0, "z": 0}}]}],
+          "doors": [{"position": {"x": 0, "y": 0, "z": 900}, "rooms": [1, 0], "lock": "enemies"}]}]})";
+        std::vector<Stage> cs;
+        std::string w;
+        if (!parse(parse_json(alcove), cs, w)) fprintf(stderr, "alcove: %s\n", w.c_str());
+        assert(parse(parse_json(alcove), cs, w));
+        const PuzzleFields& c7 = cs[0].rooms[0].actors[1].puzzle;
+        assert(c7.camera.given && c7.camera.seconds == 2.5 && c7.camera.position[1] == 320 && c7.camera.target[0] == -1500);
+        assert(!cs[0].rooms[0].actors[0].puzzle.camera.given && cs[0].rooms[0].actors[0].puzzle.shown_switch == 0xFF);
+        assert(cs[0].doors[0].switch_no == 127 && c7.shown_switch == 126);  // after every other number the game sets
+        const auto gsw = game_switches(cs[0]);
+        assert(gsw.size() == 2 && gsw[1].number == 126 && gsw[1].owner == "rooms/0/actors/1" && gsw[1].what == "crystal_switch c7: its camera shot shown");
+        const Value rec = recipe(cs[0], "Zalcove0", {{"alcove", "Zalcove0"}}, [](const std::string& p) { return p; });
+        const auto& acts = rec.get("rooms").array[0].get("actors").array;
+        const unsigned unlock = cs[0].switches.at("unlock"), other = cs[0].switches.at("other");
+        assert(acts.size() == 4);  // no actor of its own: the crystal starts the event
+        assert(uint32_t(acts[0].get("params").number) == (10u << 20 | 0xFF00u | other) && acts[0].get("evnt").type == Value::Null);
+        assert(uint32_t(acts[1].get("params").number) == (12u << 20 | 1u << 16 | 0xFF00u | unlock));
+        assert(acts[1].get("evnt").string() == "MODCRYSTAL00" && acts[1].get("evnt_shift").number == 8);
+        const auto& evs = rec.get("events").array;
+        assert(evs.size() == 1 && evs[0].get("name").string() == "MODCRYSTAL00" && evs[0].get("map").boolean && evs[0].get("hold").number == 75);
+        assert(evs[0].get("staff").get("name").string() == "SWITCH" && evs[0].get("staff").get("type").number == 10 &&
+               evs[0].get("staff").get("actions").array.size() == 1 && evs[0].get("staff").get("actions").array[0].string() == "CHANGE");
+        // seen from the crystal (the game turns the offsets by the actor's angle: the manifest's 90 is the crystal's)
+        const auto eye = from_gate_frame({evs[0].get("eye").array[0].number, evs[0].get("eye").array[1].number, evs[0].get("eye").array[2].number}, {100, 20, -300}, acts[1].get("angle").number);
+        const auto centre = from_gate_frame({evs[0].get("center").array[0].number, evs[0].get("center").array[1].number, evs[0].get("center").array[2].number}, {100, 20, -300}, acts[1].get("angle").number);
+        assert(std::hypot(eye[0] - 400, eye[1] - 320, eye[2] + 700) < 2 && std::hypot(centre[0] + 1500, centre[1] - 60, centre[2] + 900) < 2);
+        // shown: the plain type, the rest of the word kept; and back (a stage save reset by the editor)
+        const uint32_t word = 12u << 20 | 1u << 16 | 7u << 8 | unlock;
+        assert(crystal_type(word, true) == (12u << 20 | 7u << 8 | unlock) && crystal_type(crystal_type(word, true), false) == word && crystal_type(word, false) == word);
+        auto refused = [&](const std::string& from, const std::string& to, const std::string& part) {
+            std::string t = alcove;
+            t.replace(t.find(from), from.size(), to);
+            std::vector<Stage> o;
+            std::string why;
+            const bool ok = parse(parse_json(t), o, why);
+            if (ok || why.find(part) == std::string::npos) fprintf(stderr, "crystal shot: expected \"%s\", got %s\n", part.c_str(), ok ? "success" : why.c_str());
+            return !ok && why.find(part) != std::string::npos;
+        };
+        assert(refused(R"("sets": "unlock", )", "", "needs \"sets\""));
+        assert(refused(R"("seconds": 2.5)", R"("seconds": 25)", "0.5 to 20"));
+        assert(refused(R"("seconds": 2.5)", R"("speed": 1)", "not \"speed\""));
+        assert(refused(R"("position": {"x": 400, "y": 320, "z": -700}, )", "", "needs position and target"));
+        assert(refused(R"("target": {"x": -1500, "y": 60, "z": -900})", R"("target": {"x": 400, "y": 320, "z": -690})", "50 units"));
+        assert(refused(R"("actor": "chest", "item": "green_rupee",)", R"("actor": "chest", "item": "green_rupee", "camera": {"seconds": 2},)", "or a crystal_switch"));
+        // Check: nothing to say here; a chest that appears has the game's own shot: two in a row
+        auto warned = [&](const std::string& text) {
+            for (const auto& pr : check(parse_json(text), [](const std::string&) { return std::vector<uint8_t>(); }))
+                if (pr.field == "rooms/0/actors/1/camera" && pr.severity == "warning" && pr.message.find("box") != std::string::npos) return true;
+            return false;
+        };
+        assert(!warned(alcove));
+        std::string appears = alcove;
+        appears.replace(appears.find("locked_until_switch"), 19, "appears_on_switch");
+        assert(warned(appears));
+    }
     // camera zones (mod_stages_cameras.h): the room's "cameras", the recipe's camera list (the game's camera types and
     // arrows), the manifest's rules and Check against the floor
     {

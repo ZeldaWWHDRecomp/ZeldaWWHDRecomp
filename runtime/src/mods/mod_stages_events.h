@@ -90,7 +90,9 @@ inline bool parse_gate(const std::string& actor, const mods::json::Value& av, Ga
     static const char* const own[] = {"camera", "cutscene", "length_m", "tall"};
     if (!gate_kind(actor)) {
         for (const char* k : own)
-            if (has(k)) return why = "\"" + std::string(k) + "\" is a field of a gate (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)", false;
+            if (has(k) && !(actor == "crystal_switch" && std::string(k) == "camera"))  // a crystal switch's own shot: mod_stages_puzzle.h
+                return why = "\"" + std::string(k) + "\" is a field of a gate (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" +
+                             (std::string(k) == "camera" ? " or a crystal_switch" : ""), false;
         return true;
     }
     const std::string variant = av.get("variant").type == Value::String ? av.get("variant").text : "";
@@ -289,6 +291,29 @@ inline GatePlan gate_plan(const StageT& s) {
             }
         }
     return p;
+}
+
+// The recipe event of a shot of its own (a room's water, a crystal switch): a map event whose camera is seen from the
+// actor at `origin`, turned by `angle`, that starts it.
+inline mods::json::Value shot_event_value(const std::string& name, const std::array<double, 3>& origin, double angle,
+                                          const std::array<double, 3>& position, const std::array<double, 3>& target, double seconds) {
+    using mods::json::Value;
+    auto vec = [](const std::array<double, 3>& v) {
+        Value a;
+        a.type = Value::Array;
+        a.array = {Value(v[0]), Value(v[1]), Value(v[2])};
+        return a;
+    };
+    Value e;
+    e["name"] = name;
+    e["center"] = vec(to_gate_frame(target, origin, angle));
+    e["eye"] = vec(to_gate_frame(position, origin, angle));
+    e["move"] = Value(double(kCameraFrames));
+    e["hold"] = Value(double(std::max(1L, std::lround(seconds * 30))));
+    e["priority"] = Value(0.0);
+    e["jingle"] = Value(0.0);
+    e["map"] = Value(true);
+    return e;
 }
 
 // The recipe's "events" (stage_builder.py check_events / stage_events.gate_event)

@@ -36,7 +36,6 @@ namespace mod_stages {
 inline constexpr double kWaterSpeedMin = 0.25, kWaterSpeedMax = 5, kWaterSpeedDefault = 1;  // metres a second
 inline constexpr double kWaterTravelMax = 5000;   // the most the water moves (game units; the builder checks it)
 inline constexpr double kWaterTravelMin = 10;     // the least (a level at the modelled height moves nothing)
-inline constexpr double kWaterSecondsDefault = 3;  // the shot's hold after the camera arrives
 inline constexpr unsigned kWaterCameraWait = 30;   // frames the water waits for the camera to arrive (kCameraFrames)
 inline constexpr uint8_t kWaterTagScale = 255;     // TagEv's cylinder: 25.5 m round its place and 25.5 m up and down
 inline constexpr uint32_t kWaterSoundDown = 0x701C, kWaterSoundUp = 0x701B;  // JA_SE_ATM_SHIREN_SEA_DOWN / _UP (d_a_obj_tide.h)
@@ -49,7 +48,7 @@ struct WaterFields {
     bool sound = true;         // "sound": the Tower of the Gods' water sound while it moves
     bool has_camera = false;   // "camera" given: the shot when the switch comes on
     std::array<double, 3> camera_position{}, camera_target{};
-    double seconds = kWaterSecondsDefault;
+    double seconds = kShotSecondsDefault;
     unsigned shown_switch = 0xFF;  // the event tag's own switch (given by parse: one the game sets)
     bool operator==(const WaterFields&) const = default;
 };
@@ -79,30 +78,9 @@ inline bool parse_water(const mods::json::Value& v, WaterFields& w, std::string&
         w.sound = v.get("sound").boolean;
     }
     if (v.get("camera").type != Value::Null) {
-        const Value& c = v.get("camera");
-        if (c.type != Value::Object) return why = "the water's \"camera\" is {\"position\", \"target\", \"seconds\"?}", false;
-        for (const auto& [k, x] : c.object)
-            if (k != "position" && k != "target" && k != "seconds") return why = "the water's \"camera\" has position, target and seconds (not \"" + k + "\")", false;
-        auto point = [&](const char* key, std::array<double, 3>& out) {
-            const Value& p = c.get(key);
-            if (p.type != Value::Object || p.object.size() != 3) return false;
-            int i = 0;
-            for (const char* axis : {"x", "y", "z"}) {
-                const Value& n = p.get(axis);
-                if (n.type != Value::Number || !std::isfinite(n.number) || std::fabs(n.number) > 100000) return false;
-                out[size_t(i++)] = n.number;
-            }
-            return true;
-        };
-        if (!point("position", w.camera_position) || !point("target", w.camera_target))
-            return why = "the water's \"camera\" needs position and target: points {x, y, z} in the room (the camera stands at position and looks at target)", false;
-        if (std::hypot(w.camera_position[0] - w.camera_target[0], w.camera_position[1] - w.camera_target[1], w.camera_position[2] - w.camera_target[2]) < 50)
-            return why = "the water's \"camera\" position and target must be at least 50 units apart", false;
-        if (c.get("seconds").type != Value::Null) {
-            const Value& s = c.get("seconds");
-            if (s.type != Value::Number || !std::isfinite(s.number) || s.number < 0.5 || s.number > 20) return why = "the water's \"camera\" seconds is 0.5 to 20", false;
-            w.seconds = s.number;
-        }
+        CameraShot c;
+        if (!parse_camera_shot(v.get("camera"), "the water's ", c, why)) return false;
+        w.camera_position = c.position, w.camera_target = c.target, w.seconds = c.seconds;
         w.has_camera = true;
     }
     w.given = true;

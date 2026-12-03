@@ -48,6 +48,11 @@ what is on `devel` and not released yet (also in the
   most, and a typical full room costs less CPU time than the fullest of those. Packages made for 16 actors keep working. A package over the limit is
   refused with what its points went on, and Check warns when the rooms loaded together have more than 224 points (too
   many actors at once crash the game). (`docs/mod-stages.md`, "How many actors a room holds".)
+- **Mod stages: a crystal switch can show what it does.** A `crystal_switch` takes an optional `camera` (`position`,
+  `target`, `seconds`), as the gates do: the first time the crystal is struck the camera moves there, the crystal
+  turns on in the picture (a locked chest opens up, say), and the camera returns to Link. The crystal's own time starts
+  only then, so a short time isn't used up by the shot. It plays once per save, whatever strikes the crystal and from
+  any distance. Crystals without `camera` stay as they were. (`docs/mod-stages.md`, "A crystal switch's camera shot".)
 - **Mod stages: scenes in your own stage.** A package scene's room or area trigger can name one of the package's
   own mod stages (`"stage": "stage:<stage id>"`), as its actors and room paths already can: an intro camera
   when Link enters a room of your dungeon, say.
