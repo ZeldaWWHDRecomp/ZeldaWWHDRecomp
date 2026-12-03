@@ -361,8 +361,8 @@ void stage_commands(const fs::path& root) {
     host.where.angle = 0;
     // at = position, in a room of the stage while Link is elsewhere
     host.where.stage = "sea", host.where.room = 34;
-    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "pot", "at": "position", "room": 1, "position": {"x": 10, "y": 0, "z": 10}})"));
-    CHECK(ok(r));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "pot", "at": "position", "room": 1, "position": {"x": 10, "y": 0, "z": 10}, "drops": "random"})"));
+    CHECK(ok(r) && r.get("result").get("added").get("drops").string() == "random");
     const Value& keep = s.manifest("dun")->get("stages").array[0];
     CHECK(keep.get("rooms").array[1].get("actors").array.size() == 1 && keep.get("rooms").array[0].get("actors").array.size() == 4);
     CHECK(keep.get("doors").array.size() == 1);

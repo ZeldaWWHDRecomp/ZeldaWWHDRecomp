@@ -271,7 +271,7 @@ int main() {
          assert(native_actor("lava", "", "", 0, n, w2, 99999, 50) && n.scale[0] == 255 && n.scale[2] == 1);}
         assert(uint32_t(acts[0].get("params").number) == 0xFF000000u && uint32_t(acts[0].get("angle_z").number) == 0x15FF);
         assert(acts[1].get("tag").string() == "ACTR" && acts[1].get("name").string() == "Bk" && uint32_t(acts[1].get("params").number) == 0xFFFFFF24u);
-        assert(acts[2].get("name").string() == "kotubo");
+        assert(acts[2].get("name").string() == "kotubo" && uint32_t(acts[2].get("params").number) == 0x707FFF3Fu);  // without "drops": empty, as ever
         const auto& big = kr.get("rooms").array[1].get("actors").array[0];
         assert(big.get("name").string() == "takara4" && uint32_t(big.get("params").number) == (0xFF000000u | 3u << 20 | 1u << 7) && uint32_t(big.get("angle_z").number) == 0x4EFF);
         const auto& doors = kr.get("doors").array;
@@ -1214,6 +1214,36 @@ int main() {
         bad += !refused(at("x", "decoration", "\"variant\": \"tapestry\", \"height_m\": 1"), "snow or dust area's");
         bad += !refused(at("x", "pot", "\"width_m\": 1"), "push block's");
         bad += !refused(at("x", "pot", "\"height_m\": 1"), "field of an ambient effect");
+        {   // what pots hold ("drops"): the item number in the low six bits, the rest of the word as it was
+            std::vector<Stage> o;
+            std::string w2, list;
+            struct Case { const char *kind, *variant, *drops; uint32_t params; };
+            const Case cases[] = {{"pot", "", "none", 0x707FFF3F}, {"pot", "", "random", 0x707FFF21}, {"big_pot", "", "supplies", 0x717FFF20}, {"pot", "", "heart", 0x707FFF00},
+                                  {"pot", "", "rupee", 0x707FFF01}, {"pot", "", "magic", 0x707FFF09}, {"pot", "", "arrows", 0x707FFF10}, {"pot", "", "bombs", 0x707FFF0B},
+                                  {"decoration", "water_jar", "random", 0x727FFF21}, {"decoration", "barrel", "random", 0x737FFF21}, {"decoration", "stool", "heart", 0x747FFF00},
+                                  {"decoration", "skull", "random", 0x757FFF21}, {"decoration", "bucket", "random", 0x767FFF21}, {"decoration", "rock", "random", 0x707FFFE1},
+                                  {"decoration", "crate", "random", 0x807FFF21}, {"decoration", "pillar", "random", 0x001FFFE1}, {"decoration", "pillar", "", 0x001FFFFF}};
+            for (const auto& c : cases) {
+                std::string more = *c.variant ? "\"variant\": \"" + std::string(c.variant) + "\"" : "";
+                if (*c.drops) more += std::string(more.empty() ? "" : ", ") + "\"drops\": \"" + c.drops + "\"";
+                list += std::string(list.empty() ? "" : ",") + at("d" + std::to_string(&c - cases), c.kind, more);
+            }
+            if (!parse(parse_json(room(list)), o, w2)) fprintf(stderr, "drops: %s\n", w2.c_str());
+            assert(o.size() == 1);
+            const Value rd = recipe(o[0], "Zdrops00", {{"deco", "Zdrops00"}}, [](const std::string& p) { return p; });
+            const auto& a = rd.get("rooms").array[0].get("actors").array;
+            assert(a.size() == std::size(cases));
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (uint32_t(a[i].get("params").number) != cases[i].params) fprintf(stderr, "drops %zu: %08X\n", i, uint32_t(a[i].get("params").number)), ++bad;
+            }
+            for (const auto& d : kDecorVariants)  // every variant that can hold something is empty without the field
+                if (can_hold(d.kind, d.variant)) assert((d.params & kDropMask) == 0x3F);
+            bad += !refused(at("x", "pot", "\"drops\": \"fairy\""), "\"drops\" is none, random, supplies, heart");
+            bad += !refused(at("x", "pot", "\"drops\": 1"), "\"drops\" is none, random");
+            bad += !refused(at("x", "bokoblin", "\"drops\": \"random\""), "is for a pot, a big_pot or a decoration that breaks");
+            bad += !refused(at("x", "decoration", "\"variant\": \"mossy_block\", \"drops\": \"random\""), "a decoration that breaks (water_jar, barrel");
+            bad += !refused(at("x", "shutter", "\"drops\": \"random\""), "is for a pot");
+        }
         assert(!bad);
         {   // Check: a 3x plate on the stud's grid (5 pushes of 55 cm) and one off it; the grid path through a wall; a stud
             // inside a wall; one boxed in; one over nothing

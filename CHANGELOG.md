@@ -23,6 +23,11 @@ what is on `devel` and not released yet (also in the
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
+- **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
+  game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
+  `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
+  stone pillars, and the world editor has it next to the pot. Existing packages are unchanged.
+  (`docs/mod-stages.md`, "What pots hold".)
 - **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
   now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
   (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
@@ -457,6 +462,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+
+- **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
+  places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
+  Battles and jingles could be heard, the dungeon's or island's own music couldn't.
 - **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
   randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
   Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.

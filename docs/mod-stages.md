@@ -295,7 +295,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `armos` | The stone Armos (`amos2`): it wakes when Link comes within `wake_radius` metres (1 to 25, default 6) and in its line of sight, hops after him, and is beaten from behind. `wakes_on_switch`: it sleeps until that switch is on (see [Enemies](#enemies)). |
 | `peahat` | The Peahat (`p_hat`): it hovers where it is placed and dives at Link. `notice_m` (1 to 25, default 10) and `notice_height_m` (1 to 25, default 5): how near across and up or down Link must come. `variant` `star_gyre` is a Peahat for a guest mod. |
 | `wizzrobe` | The red Wizzrobe (`wiz_r`): it appears and vanishes round where it is placed and casts fire at Link. `path`: 2 to 16 points `{x, y, z}` it blinks between instead; `appears_on_switch`: it is not there until that switch is on. `variant` `astromancer` is a red Wizzrobe for a guest mod. |
-| `pot`, `big_pot` | A pot Link can lift and throw. |
+| `pot`, `big_pot` | A pot Link can lift and throw. `drops`: what is in it (default nothing, see [What pots hold](#what-pots-hold)). |
 | `tree` | The game's own trees, with their own collision, sway and cutting: `variant` `small` (default; one small tree), `small_3` or `small_5` (a group), `bushy`, `large` (the big leafy tree; `"scale"` 0.5 to 1.5 sizes it) or `palm`. |
 | `lava` | The game's lava: its glowing, moving surface, drawn at the actor's height over an area `size` (`{"x": ..., "z": ...}`, game units, 100 to 25500 each, centred on its position, along the x and z axes: the game ignores `angle`). It is only the picture: give the room's model a `col_lava` surface at the same height (see [Lava](#lava)). |
 | `heat_shimmer` | The heat haze over the game's lava (Dragon Roost's): the picture shimmers while Link is in the room. One per room is enough. |
@@ -315,6 +315,39 @@ A room's `actors` are the game's own actors, created by the game when the room l
 A heart container from a mod's chest raises Link's maximum hearts in the player's real save file, as the
 game's own do, and turning the mod off does not take it back. Give one deliberately: one per boss room at
 most, and say so in the package's description.
+
+### What pots hold
+
+`"drops"` says what comes out when a `pot`, a `big_pot` or one of these decorations breaks: `water_jar`, `barrel`, `stool`,
+`skull`, `bucket`, `rock`, `crate`, `pillar`. Without it they are empty, as before the field existed.
+
+```json
+{"id": "pot-1", "actor": "pot", "position": {"x": 300, "y": 0, "z": -200}, "drops": "random"}
+```
+
+| `drops` | What comes out |
+|---|---|
+| `none` | Nothing (the default). |
+| `random` | The game's table for Link's health (below): for pots between fights. |
+| `supplies` | The game's mixed table, the same at any health. Of 16: 2 hearts, 2 small magic jars, 2 green rupees, 1 of 10 arrows, 1 of 5 bombs, 8 nothing. |
+| `heart` | A heart, every time. |
+| `rupee` | A green rupee. |
+| `magic` | A small magic jar. |
+| `arrows` | 10 arrows. |
+| `bombs` | 5 bombs. |
+
+`random`, of 16 pots on average:
+
+| Link's health | Heart | Green rupee | Blue rupee | Nothing |
+|---|---|---|---|---|
+| above 80 % | 1 | 4 | | 11 |
+| 41 to 80 % | 3 | 3 | | 10 |
+| 21 to 40 % | 6 | 3 | | 7 |
+| up to 20 % | 11 | | 1 | 4 |
+
+These are the game's own rules, so they hold here too: at full health a heart is a green rupee, and so are magic, arrows and
+bombs while Link has no magic meter, bow or bombs. The pots are full again when the room loads again. When a player must not
+run out of something a puzzle needs, put in a fixed one.
 
 ### How many actors a room holds
 
@@ -389,17 +422,17 @@ a cylinder, *none* means he walks through it.
 | `knight_statue` | Hyrule Castle's knight statue on its brick plinth. Without `scale` it is 0.5 (about 4 m tall); at 1 it is the castle's, taller than an 8 m room. | none | 0.2 to 1 |
 | `stone_tablet` | The islands' stone tablet, about 1 m tall. | solid | |
 | `pedestal` | The Tower of the Gods' statue pedestal, an octagonal drum (it never sinks or rises). | solid | |
-| `pillar` | The Tower of the Gods' stone pillar with its golden top. A bomb or the Skull Hammer topples and breaks it. | solid | |
+| `pillar` | The Tower of the Gods' stone pillar with its golden top. A bomb or the Skull Hammer topples and breaks it. It takes `drops`. | solid | |
 | `tapestry` | A hanging cloth on a golden rod. `position` is the rod, so hang it high (y 500 to 700 in an 8 m room). It sways, and fire (a fire arrow, a burning stick) burns it away. | solid | 0.5 to 2 |
 | `pennant` | The small red flag on a pole (the flight platform's). It flutters. | body | 0.5 to 2 |
 | `table`, `long_table` | Brown wooden tables. They drop onto the floor below. | solid | |
 | `fence`, `fence_tall` | Dragon Roost's wooden barricade, one or two tiers. A sword cuts it and fire burns it. | solid | 0.5 to 2 |
-| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. | solid | 0.4 to 2, or a size: [push blocks](#push-blocks-of-any-size) |
+| `crate` | A wooden crate. Link pushes and pulls it; a bomb breaks it. It takes `drops`. | solid | 0.4 to 2, or a size: [push blocks](#push-blocks-of-any-size) |
 | `black_block` | Dragon Roost's carved black push block. | solid | 0.4 to 2, or a size |
 | `golden_box` | The Tower of the Gods' carved golden block, pushed and pulled. | solid | 0.4 to 2, or a size |
 | `mossy_block` | A carved stone block edged with moss (`Ecube`), pushed and pulled. Its picture has the sides and the top apart, so a package's own picture can give it a top of its own. | solid | 0.4 to 2, or a size |
-| `water_jar`, `barrel`, `stool`, `skull`, `bucket` | Things Link lifts, throws and breaks, as the pots. | body | |
-| `rock` | A small rock Link lifts and throws. | body | |
+| `water_jar`, `barrel`, `stool`, `skull`, `bucket` | Things Link lifts, throws and breaks, as the pots. They take `drops`. | body | |
+| `rock` | A small rock Link lifts and throws. It takes `drops`. | body | |
 | `ice_block` | A green block of ice. Fire melts it away. | solid | 0.5 to 2 |
 | `lamp` | An oil lantern with a flame and its warm light. `position` is where it hangs from (it hangs about 1 m below), so place it high. A gust puts it out. | body | |
 

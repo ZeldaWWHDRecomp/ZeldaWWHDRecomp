@@ -25,6 +25,7 @@
 #include "mod_stages_actors.h"
 #include "mod_stages_moving.h"
 #include "mod_stages_decor.h"
+#include "mod_stages_drops.h"
 #include "room_actor_budget.h"
 #include "story_world_manifest.h"
 #include "mod_stages_events.h"
@@ -75,6 +76,7 @@ struct Exit {
 // chest's flag (which of the stage's 32 chest bits it uses) is given by parse, in the order chests are declared.
 struct RoomActor {
     std::string id, actor, variant, item;
+    std::string drops;  // what a pot or another thing that breaks holds (mod_stages_drops.h; "" nothing)
     Point position;
     Point size;  // lava: the area of its surface (x and z, game units)
     double angle = 0;
@@ -570,7 +572,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             for (const auto& av : actors.array) {
                 RoomActor a;
                 const auto actor_keys = {"camera", "cutscene", "length_m", "tall", "stops_on",  // a gate's (mod_stages_events.h), a fire's
-                                         "id", "actor", "variant", "item", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
+                                         "id", "actor", "variant", "item", "drops", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness"};
@@ -589,6 +591,15 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (av.get("item").type != Value::Null) {
                     if (a.actor != "chest" || av.get("item").type != Value::String) return why = rat + "actor " + a.id + ": only a chest holds an item", false;
                     a.item = av.get("item").text;
+                }
+                if (av.get("drops").type != Value::Null) {
+                    if (!can_hold(a.actor, a.variant)) {
+                        std::string list;
+                        for (const char* d : kDropDecorations) list += std::string(list.empty() ? "" : ", ") + d;
+                        return why = rat + "actor " + a.id + ": \"drops\" is for a pot, a big_pot or a decoration that breaks (" + list + ")", false;
+                    }
+                    if (av.get("drops").type != Value::String || !drop(av.get("drops").text)) return why = rat + "actor " + a.id + ": \"drops\" is " + drop_names(), false;
+                    a.drops = av.get("drops").text;
                 }
                 if (av.get("angle").type != Value::Null && !number(av.get("angle"), -360, 360, a.angle)) return why = rat + "actor " + a.id + ": invalid angle", false;
                 if (av.get("size").type != Value::Null) {
@@ -1300,6 +1311,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if ((n.params & 0x7F) && ((n.params >> 20) & 15) == 3)  // an appearing chest: the big chest (the boss key's has no appearing)
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
+            n.params = with_drop(n.params, a.drops);
             if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);  // the darknut's defeat switch
             Value e;
             e["tag"] = n.tag;

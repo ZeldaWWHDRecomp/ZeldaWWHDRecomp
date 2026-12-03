@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../mods/mod_stages_decor.h"
+#include "../mods/mod_stages_drops.h"
 #include "editor_panel.h"
 #include "imgui.h"
 #include "text_entry.h"
@@ -42,6 +43,7 @@ struct StagesUi {
     int decor = 0;
     float decor_scale = 1, weather_size[2] = {10, 10}, light_brightness = 1;
     int fireflies = 4;
+    int pot_drops = 0, decor_drops = 0;  // indices of kDrops
     Value templates;  // list_stage_templates (asked once)
     bool templates_asked = false, sky_only = false, updraft = false;
 } U;
@@ -50,6 +52,19 @@ const char* const kChestRules[] = {"normal", "appears on the switch", "appears w
 const char* const kTorchStyles[] = {"stand", "wooden", "wall"};
 const char* const kItems[] = {"small_key", "map", "compass", "boss_key", "heart_container"};
 const char* const kEnemies[] = {"bokoblin", "chuchu", "keese", "darknut", "armos", "peahat", "wizzrobe"};
+// what a pot or a prop that breaks holds (docs/mod-stages.md "What pots hold")
+void drops_combo(const char* label, int& chosen) {
+    chosen = std::clamp(chosen, 0, int(std::size(mod_stages::kDrops)) - 1);
+    ImGui::SetNextItemWidth(130);
+    if (ImGui::BeginCombo(label, (std::string("holds: ") + mod_stages::kDrops[chosen].name).c_str())) {
+        for (int i = 0; i < int(std::size(mod_stages::kDrops)); ++i) {
+            if (ImGui::Selectable(mod_stages::kDrops[i].name, i == chosen)) chosen = i;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mod_stages::kDrops[i].help);
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mod_stages::kDrops[chosen].help);
+}
 // a template's facts for its line in the list: "GTower  (1 room, sky, doors: boss knob)"
 std::string template_line(const Value& t) {
     std::string out = t.get("stage").string() + "  (" + std::to_string(t.get("rooms").array.size()) + (t.get("rooms").array.size() == 1 ? " room" : " rooms");
@@ -315,7 +330,13 @@ void stages_area(const Value& m) {
         place("enemy", p);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Pot ahead")) place("pot", Value());
+    if (ImGui::Button("Pot ahead")) {
+        Value p;
+        if (U.pot_drops) p["drops"] = std::string(mod_stages::kDrops[U.pot_drops].name);
+        place("pot", p);
+    }
+    ImGui::SameLine();
+    drops_combo("##pot_drops", U.pot_drops);
     // the puzzle kit: switches set U.sw_name, an AND waits for the listed names and sets U.sw_name
     ImGui::TextColored(kHead, "Switches and puzzles");
     ImGui::SetNextItemWidth(140);
@@ -451,6 +472,11 @@ void stages_area(const Value& m) {
             ImGui::SetNextItemWidth(140);
             ImGui::DragFloat2("Radius, height (m)", U.weather_size, 0.5f, 1, 120, "%.0f");
         }
+        const bool holds = mod_stages::can_hold(d.kind, d.variant);
+        if (holds) {
+            ImGui::SameLine();
+            drops_combo("##decor_drops", U.decor_drops);
+        }
         if (std::string(d.variant) == "fireflies") {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(90);
@@ -463,6 +489,7 @@ void stages_area(const Value& m) {
             if (d.scale_max > 0 && !weather && std::fabs(U.decor_scale - 1) > 0.001f) p["scale"] = std::round(double(U.decor_scale) * 10) / 10;
             if (weather) p["radius_m"] = std::round(double(U.weather_size[0])), p["height_m"] = std::round(double(U.weather_size[1]));
             if (std::string(d.variant) == "fireflies") p["count"] = double(U.fireflies);
+            if (holds && U.decor_drops) p["drops"] = std::string(mod_stages::kDrops[U.decor_drops].name);
             place(d.kind, p);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.help);
