@@ -1503,8 +1503,11 @@ bool apply_portable(Cpu* c, const pstate::State& s, const ModProgressFile* mods,
         // scene's own next-stage check does it for every other load. Without it the sound stays in the title's scene: only
         // the file select's music may play (JAIZelBasic +0x76), and the new stage starts no music and loads no instruments
         // of its own. The call does nothing while the title's own one waits for its sounds (mLoadTimer), so end that wait.
-        st8(GD(0x101F4707), 0);
-        guest_call(c, GC(0x025E17CC), {kNextStage, (uint32_t)(int32_t)s.room, (uint32_t)(int32_t)s.layer});
+        // (A build of the game without the function or the byte, GC / GD would stop there: no music until the next load.)
+        if (const uint32_t set_scene_name = GC_OPTIONAL(0x025E17CC); set_scene_name && guest_data_valid(0x101F4707)) {
+            st8(GD(0x101F4707), 0);
+            guest_call(c, set_scene_name, {kNextStage, (uint32_t)(int32_t)s.room, (uint32_t)(int32_t)s.layer});
+        }
         return true;
     }
     st8(kNextStage + 12, 1);  // enabled
