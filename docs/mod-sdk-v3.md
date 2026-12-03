@@ -1395,8 +1395,9 @@ or `"pushable"`. `attention.prompt` chooses `"check"` (the default) or `"talk"`.
 Dialogue uses the existing message and action system; static actors face Link by
 turning their whole body. Skinned models add the bounded features described below. Model counts and geometry caps bound input
 size. The runtime also measures native game heap allocations and enforces
-2 MiB per model, 8 MiB per mod and 32 MiB per room (island buildings count toward the room's
-32 MiB and have their own 24 MiB within it, not the mod's 8 MiB). Shared model resources count
+2 MiB per model (6 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
+32 MiB and have their own 24 MiB within it, not the mod's 16 MiB). The mod's 16 MiB are for everything of it that is loaded at
+the same time, also in the rooms next door: a boss of 6 MiB with its effects and a second big creature fit. Shared model resources count
 once; actor instances count separately. Cached model resources remain charged
 until the game unloads them. Loading preserves at least 8 MiB in the backing
 archive heap and 1 MiB in the actor heap's parent. A model that cannot fit fails
