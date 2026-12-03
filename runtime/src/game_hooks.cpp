@@ -18,6 +18,7 @@
 #include "room_load_trace.h"
 #include "guest_addr.h"
 #include "runtime.h"
+#include "mods/mod_stages.h"
 #include "mods/mods.h"
 #include "mods/native_actor_profiles.h"
 
@@ -216,6 +217,10 @@ void f_02593B10_orig(Cpu* c);  // d_meter per-step update
 // (was True 60's per-process gate)
 extern "C" void hook_025DF940(Cpu* c) {
     uint32_t proc = c->r[3];
+    if (mod_stages::door_waits_for_gate(c, proc)) {  // a mod stage's barred door behind a gate that has yet to open
+        c->r[3] = 1;
+        return;
+    }
     mods::DoorExecuteWrap door_wrap{proc};  // Quick doors' walk-through mode (mods/walk_doors.cpp)
     if (mods::walk_doors_hold(proc)) {  // a new actor of a room a walk-through door just showed: it waits
         c->r[3] = 1;

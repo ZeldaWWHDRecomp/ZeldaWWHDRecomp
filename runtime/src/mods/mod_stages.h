@@ -100,6 +100,9 @@ Value kit_materials(const std::string& game_dir, const std::string& stage, unsig
 Value export_glb(const std::string& game_dir, const std::string& out, const std::vector<std::string>& what, std::string& why);
 // once per game logic pass (guest_mods logic_service): the entries' boxes
 void logic(Cpu* c);
+// fpcM_Execute's hook (game_hooks.cpp), before a process runs: true = a door whose bars hang on a gate's switch waits this
+// step, as the gate has yet to begin its opening (mod_stages_events.h gate_opening_pending)
+bool door_waits_for_gate(Cpu* c, uint32_t proc);
 // The "stage" action of a mod's talk or scene: Link goes into the mod's own stage `id` (room, spawn point) with
 // a fade. False (and logged) when the stage isn't built or has no such spawn.
 bool enter_stage(const std::string& mod, const std::string& id, unsigned room, unsigned point);

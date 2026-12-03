@@ -473,6 +473,9 @@ what is on `devel` and not released yet (also in the
   and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
   Now the message names the missing file and the folder, and says what to do.
 
+- **Mod stages: a door's bars wait for the gate in front of it.** When an `and_switch` opened a gate that stands before a door,
+  the bars' camera shot could play first, while the gate was still shut: for almost two seconds one saw the door's leaf from
+  close up and the sky beside it. The gate now always opens first, then the bars rise.
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
   Battles and jingles could be heard, the dungeon's or island's own music couldn't.

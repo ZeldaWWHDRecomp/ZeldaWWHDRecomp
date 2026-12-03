@@ -410,6 +410,36 @@ inline GateBars gate_bars(const StageT& s, const DoorT& d) {
     return g;
 }
 
+// The gate and the bars behind it each order an event of their own when the switch comes on. Ordered in the same step,
+// the gate's goes first (its priority). But an actor that runs between the two in a step (an and_switch) can set the
+// switch after the gate has looked and before the door does: then the bars' event would play alone first, behind the
+// gate that is still shut. So the door waits while its gate has not begun: it hasn't seen the switch, or its order has
+// not become its event. From the gate's event on the door orders its own as always, and it follows the gate's.
+enum class GateActor { None, Shutter, EarthShutter, BigGate };
+inline GateActor gate_actor(const std::string& actor, const std::string& variant) {
+    if (actor == "big_gate") return GateActor::BigGate;
+    if (actor != "shutter") return GateActor::None;
+    return variant == "earth" ? GateActor::EarthShutter : GateActor::Shutter;
+}
+// What the gate's actor says (the HD layouts of daShutter_c, daShutter2_c, daObjHtetu1_c).
+struct GateState {
+    bool in_event = false;  // its event runs (eventInfo.mCommand 2)
+    int order = 0;          // a shutter: 1 its opening is ordered
+    bool seen = false;      // a shutter: it saw the switch on in its last step
+    int settling = -1;      // Htobi1, Htobi2: the steps after its creation in which a change only counts as seen
+    int phase = 0;          // the big gate: 0 shut, 1 opening, 2 open
+};
+// the gate's switch is on: whether its opening has still to begin
+inline bool gate_opening_pending(GateActor kind, const GateState& g) {
+    if (g.in_event) return false;
+    switch (kind) {
+        case GateActor::Shutter: return g.order == 1 || (!g.seen && g.settling <= 0);
+        case GateActor::EarthShutter: return g.order == 1 || !g.seen;
+        case GateActor::BigGate: return g.phase == 0;
+        default: return false;
+    }
+}
+
 // Check (mod_stages_check.h): gates of one shared event whose shots differ; a gate before a door that can't take its
 // switch as bars. ProblemT: mod_stages::Problem.
 template <class StageT, class ProblemT>

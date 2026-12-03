@@ -749,7 +749,7 @@ know nothing of gates: behind a shut gate, A at the door would start the door's 
 the scene would never end. So a plain door (`"lock": "none"`) with a `shutter` or `big_gate` in front of it (in one of
 its two rooms, up to 4 m in front of or behind the door and 3 m to either side) gets the gate's switch as its bars on
 that side. While the gate is shut the door's bars are down behind it and the door can't be opened. When the switch
-comes on the gate opens with its shot and the bars rise after it. On the side of room b this is the door's
+comes on the gate opens with its shot and the bars rise after it, whatever sets the switch (a crystal, a plate, an `and_switch`). On the side of room b this is the door's
 `back_switch` (one given must be the gate's switch). A gate in front of a key, boss or enemies door, or behind a boss
 door, can't bar the door this way: Check names it as an error.
 
