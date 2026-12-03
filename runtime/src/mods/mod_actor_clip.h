@@ -5,6 +5,11 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+namespace mod_actor {
+// Bones per model: the matrix table of the game's skinning shaders has 64 entries (MdlMtx, 3072 bytes), and every part of a
+// model uses the whole skeleton.
+inline constexpr unsigned kMaxBones=64;
+}
 namespace mod_actor::clip {
 // Clips per model: each is one animation resource (a few KiB for its curve tables); what they really cost is their sampled
 // curves, which have their own limit (skinned_model_validation.h: 2 MiB per model). Ganondorf, the game's longest list, has 54.

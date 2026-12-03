@@ -439,6 +439,13 @@ bool play_clip(Cpu*c,const Identity&i,const std::string&clip,const ClipPlay&p){i
 bool clip_speed(Cpu*,const Identity&,float speed){played.speed=speed;return true;}
 bool clip_state(Cpu*,const Identity&,ClipState&out){out={current.animation,7,30,played.speed,played.loop,true,false};return true;}
 bool clip_passed(Cpu*,const Identity&,float frame){return frame==7;}
+std::string changed_material,changed_texture;float changed_values[4]{};bool changed_shown=true;
+bool material_colour(Cpu*,const Identity&,const std::string&m,float r,float g,float b){changed_material=m;changed_values[0]=r;changed_values[1]=g;changed_values[2]=b;return true;}
+bool material_glow(Cpu*,const Identity&,const std::string&m,float glow){changed_material=m;changed_values[3]=glow;return true;}
+bool material_texture(Cpu*,const Identity&,const std::string&m,const std::string&t){changed_material=m;changed_texture=t;return true;}
+bool material_show(Cpu*,const Identity&,const std::string&m,bool shown){changed_material=m;changed_shown=shown;return true;}
+bool skinned_declared(){return false;}
+void material_refreshed(Cpu*,uint32_t){}
 uint32_t hit_event_address(Cpu*,const Identity&i){return live(i)?userdata+256:0;}
 uint32_t userdata_address(Cpu*,const Identity&i){return live(i)?userdata+(i.token==other.token?0x1000:0):0;}
 uint32_t behavior_handle(Cpu*,const Identity&i){return live(i)?(i.token==other.token?other_handle:handle):0;}
@@ -1304,6 +1311,12 @@ int main() {
     c.r[3]=0;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==1);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
+    // materials from code
+    c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=.5;c.f[2].ps0=1;c.f[3].ps0=2;guestmods::svc_actor_material_color(&c);assert(c.r[3]==1&&mod_actor::changed_material=="wave"&&mod_actor::changed_values[0]==.5f&&mod_actor::changed_values[2]==2);
+    c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;guestmods::svc_actor_material_glow(&c);assert(c.r[3]==1&&mod_actor::changed_values[3]==3);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_material_show(&c);assert(c.r[3]==1&&!mod_actor::changed_shown);c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_material_show(&c);assert(c.r[3]==0);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=state;guestmods::svc_actor_material_texture(&c);assert(c.r[3]==1&&mod_actor::changed_texture=="wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_material_texture(&c);assert(c.r[3]==1&&mod_actor::changed_texture.empty());
+    c.r[3]=first_handle;c.r[4]=0;guestmods::svc_actor_material_glow(&c);assert(c.r[3]==0);
     // clips from code: arguments in, the state out
     c.r[3]=first_handle;c.r[4]=state;c.r[5]=3;c.f[1].ps0=.5;c.f[2].ps0=-1.5;c.f[3].ps0=12;guestmods::svc_actor_play(&c);assert(c.r[3]==1&&mod_actor::played.blend_frames==15&&mod_actor::played.speed==-1.5f&&mod_actor::played.start==12&&mod_actor::played.loop&&mod_actor::played.restart);
     c.r[3]=first_handle;c.r[4]=state;c.r[5]=4;guestmods::svc_actor_play(&c);assert(c.r[3]==0);c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=3;guestmods::svc_actor_play(&c);assert(c.r[3]==0);

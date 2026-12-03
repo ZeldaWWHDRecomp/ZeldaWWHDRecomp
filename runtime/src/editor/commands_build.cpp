@@ -100,7 +100,7 @@ std::string model_message(const std::string& why) {
         {"base colour", "Material: every material needs an embedded base colour PNG on UV0."},
         {"material", "Material: up to 16 simple materials, each with one base colour texture (opaque or MASK cut-out), no extensions."},
         {"primitives", "Mesh: the visible mesh has 1 to 32 triangle primitives."},
-        {"skin joints", "Bones: a skinned model has 1 to 32 bones."},
+        {"skin joints", "Bones: a skinned model has 1 to 64 bones."},
         {"bone", "Bones: bone names are letters, digits and _ (up to 31), each once."},
         {"joint", "Bones: the skeleton must be one connected hierarchy with unit-scale joints."},
         {"clips allowed", "Clips: a model has at most 64 animation clips."},
@@ -347,7 +347,12 @@ bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::stri
     }
     if (problem.find("skins, animations") == std::string::npos) return why = model_message(problem), false;
     skinned_models::ModelInfo k;
-    if (!skinned_models::validate_glb(bytes, k, problem)) return why = model_message(problem), false;
+    if (!skinned_models::validate_glb(bytes, k, problem)) {
+        // too much for a standard model, but fine as a detailed one ("detail": "high", docs/mod-sdk-v3.md "Detailed models")
+        std::string detailed;
+        if (!skinned_models::validate_glb(bytes, k, detailed, static_models::kHigh)) return why = model_message(problem), false;
+        info["detail"] = "high";
+    }
     info["kind"] = "skinned";
     info["vertices"] = double(k.vertex_count);
     info["triangles"] = double(k.triangle_count);
@@ -777,6 +782,8 @@ std::vector<Problem> package_problems(const std::string& mod, const Value& manif
         } else if (!check_model_file(file.string(), info, why)) add({"model " + id + ": " + why, "model", id, "source"});
         else if (m.get("kind").string("static") != info.get("kind").string())
             add({"model " + id + ": the file is a " + info.get("kind").string() + " model, the package says " + m.get("kind").string("static"), "model", id, "kind"});
+        else if (info.get("detail").string() == "high" && m.get("detail").string() != "high")
+            add({"model " + id + ": the file has more than a standard model may (vertices, triangles or textures): it needs \"detail\": \"high\"", "model", id, "detail"});
     }
     // the items' icons: a PNG in the package each (the game reads them when it starts)
     for (const auto& it : manifest.get("items").array) {
@@ -1439,6 +1446,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         entry["id"] = id;
         entry["source"] = source;
         entry["kind"] = info.get("kind");
+        if (info.get("detail").type == Value::String) entry["detail"] = info.get("detail");
         if (kit) {
             entry["kit"] = p.get("kit");
             if (p.get("materials").type != Value::Null) entry["materials"] = p.get("materials");
@@ -1605,11 +1613,17 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
                          " on: add it in Blender, or remove those placements first", r;
         }
         if (!old_bytes.empty() && old_bytes != fixed) write(previous, old_bytes);
-        if (kind != old_kind) {
-            // a model no placement uses yet may change between static and skinned
-            ok = change(*pkg, "Model " + id + " is " + kind, [&](Value& m, std::string&) {
+        const bool detailed = info.get("detail").string() == "high" && md->get("detail").string() != "high";
+        if (kind != old_kind || detailed) {
+            // a model no placement uses yet may change between static and skinned; a file with more than a standard model
+            // may have makes it a detailed one
+            ok = change(*pkg, "Model " + id + " is " + (kind != old_kind ? kind : "detailed"), [&](Value& m, std::string&) {
                 for (auto& x : m["models"].array)
-                    if (x.get("id").string() == id) x["kind"] = kind;
+                    if (x.get("id").string() == id) {
+                        x["kind"] = kind;
+                        if (detailed) x["detail"] = "high";
+                        if (kind != "skinned") x.object.erase("detail"), x.object.erase("textures"), x.object.erase("materials");
+                    }
                 return true;
             }, r, why);
             if (!ok) {

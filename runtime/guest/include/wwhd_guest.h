@@ -275,6 +275,16 @@ typedef struct {
 } wwhd_actor_clip_v1;
 u32 wwhd_actor_clip_get(wwhd_actor_handle,wwhd_actor_clip_v1* state);
 u32 wwhd_actor_clip_passed(wwhd_actor_handle,f32 frame);
+/* Materials from code (docs/mod-sdk-v3.md "Detailed models"), for this actor of a skinned model only; `material` as it is
+ * named in the GLB. Cheap enough for every step. They stay until changed, also in a scene, a freeze and a full state.
+ * Return 0 for an unknown name, a value out of range or during draw.
+ * color multiplies the texture (0..4 each, 1 as painted). glow: 0 lit by the room, 1 the texture's own colours whatever the
+ * light, up to 4 brighter. texture: one of the model's manifest "textures" by its id; 0 gives the material its own back.
+ * show 0 hides everything drawn with the material, and its shadow. */
+u32 wwhd_actor_material_color(wwhd_actor_handle,const char* material,f32 red,f32 green,f32 blue);
+u32 wwhd_actor_material_glow(wwhd_actor_handle,const char* material,f32 glow);
+u32 wwhd_actor_material_texture(wwhd_actor_handle,const char* material,const char* texture_id);
+u32 wwhd_actor_material_show(wwhd_actor_handle,const char* material,u32 shown);
 /* Boss camera: this step the camera takes the game's camera type `camera_type` (its boss types "Boss01", "Boss02",
  * "Boss03", "WindBoss", "Amoss", ... follow from further away; NULL or "" keeps the room's) with this actor as its
  * target, and with WWHD_CAMERA_LOCK the game's forced lock-on keeps Link and the actor in view; the camera looks at

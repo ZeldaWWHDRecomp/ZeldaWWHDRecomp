@@ -50,7 +50,8 @@ constexpr uint32_t Phase=0x3AC,Model=0x3B4,Stts=0x3B8,Cyl=0x3F4,Name=0x524,Safe=
 // The rig block: what code does with a skinned model (the last step of its clip, the speed a scene or a freeze gives back),
 // in the actor's own solid heap, so full states keep it. Its address is in the instance's last words (the body block's
 // address is before them, mod_actor_body.h BlockSlot).
-constexpr uint32_t RigSlot=0x1118,RigMagic=0x52494731,StepFrom=0x08,StepTo=0x0C,StepFlags=0x10,SceneSpeed=0x14,FreezeSpeed=0x18,Speed=0x1C,RigBytes=0x20; // 'RIG1'
+constexpr uint32_t RigSlot=0x1118,RigMagic=0x52494731,StepFrom=0x08,StepTo=0x0C,StepFlags=0x10,SceneSpeed=0x14,FreezeSpeed=0x18,Speed=0x1C,
+    ShadedLight=0x20,LitLight=0x2C,LooksUsed=0x38,Looks=0x40,LookBytes=0x18,RigBytes=Looks+look::kMaxMaterials*LookBytes; // 'RIG1'
 enum:uint32_t {StepFirst=1,StepWrapped=2,StepFinished=4,StepPlayed=8,StepBackwards=16};
 struct Decl {std::string mod,archive;story_notebook::ManifestActor spec;int index;std::function<void()> talked;story_notebook::WorldPoint minimum,maximum;bool skinned=false;std::vector<std::string> clips;ModelRig rig;int head=-1,upper=-1;bool hits=false;CombatRewardSink reward;story_actors::identity::Fingerprint fingerprint{};std::function<bool()> carry_break;TalkProvider talk_provider;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;unsigned visual_role=0;std::vector<story_actors::identity::Fingerprint> visual_fingerprints;story_actors::identity::Fingerprint first_layout_fingerprint{};bool has_first_layout=false;bool removed=false;mod_actor_body::Runtime body;};
 std::recursive_mutex world_mutex;std::string world_game_directory;PlacementProvider placement_provider;
@@ -115,7 +116,7 @@ bool check_budget(Cpu*c,uint32_t actor,std::string& why){
         const bool active=a&&ld32(a+4)==ld32(r+4)&&own_profile(ld16(a+0xE))&&ld8(a+0x3AA)==1&&ld32(a+0xB0)==i+1;
         std::memcpy(mem::ptr(scratch+400),d.archive.c_str(),d.archive.size()+1);st32(scratch+472,scratch+400);st32(scratch+476,GD(0x10012504));
         const bool loaded=call(c,GC(0x02612504),{ld32(GD(0x101F4F7C)),scratch+472})!=0;
-        records.push_back({d.mod,d.archive,(d.visual_role&&active?int(int8_t(ld8(a+0x326))):int(d.spec.room)),ld32(r+8),ld32(r+12),ld32(r+16),ld32(r+24)+uint32_t(d.spec.grapple_points.size())*(story_world_grapple::kProxyBytes+64),loaded,active,piece_sets.contains(d.archive)});
+        records.push_back({d.mod,d.archive,(d.visual_role&&active?int(int8_t(ld8(a+0x326))):int(d.spec.room)),ld32(r+8),ld32(r+12),ld32(r+16),ld32(r+24)+uint32_t(d.spec.grapple_points.size())*(story_world_grapple::kProxyBytes+64),loaded,active,piece_sets.contains(d.archive),d.rig.high});
     }
     budget::Usage usage;const int room=int8_t(ld8(actor+0x326));
     const bool ok=budget::check(records,room,usage,why);
@@ -383,9 +384,43 @@ uint32_t create_morf(Cpu* c,uint32_t data,uint32_t animation){
     return call(c,GC(0x025E4F64),{0,data,0,0,animation,2,0,0xFFFFFFFFu});
 }
 uint32_t rig_block(uint32_t a){const uint32_t b=ld32(a+RigSlot);return story_world_collision::proof::address(b,RigBytes)&&ld32(b)==RigMagic&&ld32(b+4)==ld32(a+4)&&ld32(a+RigSlot+4)==RigMagic?b:0;}
+// ---- the looks of a skinned model's materials (mod_actor_look.h): in the rig block, per actor
+look::Material read_look(uint32_t b,unsigned i){const uint32_t p=b+Looks+i*LookBytes;look::Material m;for(unsigned k=0;k<3;++k)m.colour[k]=number(p+4*k);m.glow=number(p+12);m.texture=ld32(p+16);m.hidden=ld32(p+20)!=0;return m;}
+void write_look(uint32_t b,unsigned i,const look::Material& m){const uint32_t p=b+Looks+i*LookBytes;for(unsigned k=0;k<3;++k)number(p+4*k,m.colour[k]);number(p+12,m.glow);st32(p+16,m.texture);st32(p+20,m.hidden);}
+void looks_create(uint32_t a,uint32_t b){const auto*d=declaration(a);bool used=false;for(unsigned i=0;i<look::kMaxMaterials;++i){const bool named=d&&i<d->rig.materials.size();const auto m=named?d->rig.materials[i].look:look::Material{};write_look(b,i,m);used|=!m.plain();}st32(b+LooksUsed,used);}
+// models drawn with a changed look -> their actor; filled by draw, read where the game refreshes a model's material values
+std::map<uint32_t,uint32_t> looked;
+uint32_t model_material(uint32_t model,unsigned slot){  // the shared model data's material of this slot
+    const uint32_t data=ld32(model+look::ModelData);if(!story_world_collision::proof::address(data,0x14)||slot>=ld32(data+look::DataMaterialCount))return 0;
+    const uint32_t m=ld32(data+look::DataMaterials)+slot*look::MaterialBytes;return story_world_collision::proof::address(m,look::MaterialBytes)?m:0;
+}
+// After the game wrote the room's light into the materials, before the model is drawn: keep that light, hide what is hidden.
+// The shape flags belong to the model data all its actors share, so they are shown again after the draw.
+struct LookScope {
+    std::array<uint32_t,look::kMaxMaterials*2> hidden{};unsigned count=0;
+    LookScope(uint32_t a,uint32_t model){
+        const uint32_t b=rig_block(a);if(!b||!ld32(b+LooksUsed)){if(!looked.empty())looked.erase(model);return;}
+        const auto*d=declaration(a);looked[model]=a;
+        if(const uint32_t m=model_material(model,0))for(unsigned k=0;k<3;++k){number(b+ShadedLight+4*k,number(m+look::MaterialColours+look::ShadedColour*16+4*k));number(b+LitLight+4*k,number(m+look::MaterialColours+look::LitColour*16+4*k));}
+        for(unsigned i=0;i<d->rig.materials.size();++i)if(read_look(b,i).hidden)for(unsigned slot:d->rig.materials[i].slots){const uint32_t m=model_material(model,slot),shape=m?ld32(m+look::MaterialShape):0;
+            if(shape&&ld8(shape+look::ShapeShown)&&count<hidden.size()){st8(shape+look::ShapeShown,0);hidden[count++]=shape;}}
+    }
+    ~LookScope(){while(count)st8(hidden[--count]+look::ShapeShown,1);}
+};
+void material_values(uint32_t a,uint32_t model){
+    const auto*d=declaration(a);const uint32_t b=rig_block(a);if(!b||!ld32(b+LooksUsed))return;
+    const uint32_t packets=ld32(model+look::ModelPackets),count=ld16(model+look::ModelPacketCount);if(!count||count>64||!story_world_collision::proof::address(packets,count*look::PacketBytes))return;
+    for(unsigned i=0;i<d->rig.materials.size();++i){const auto m=read_look(b,i);
+        for(unsigned slot:d->rig.materials[i].slots){const uint32_t material=model_material(model,slot);if(!material||slot>=count)continue;
+            for(const auto&[index,light]:{std::pair{look::ShadedColour,ShadedLight},std::pair{look::LitColour,LitLight}})for(unsigned k=0;k<3;++k)number(material+look::MaterialColours+index*16+4*k,look::light(number(b+light+4*k),m.colour[k],m.glow));
+            st32(material+look::MaterialChanged,ld32(material+look::MaterialChanged)|(1u<<look::ShadedColour)|(1u<<look::LitColour));
+            if(m.texture&&m.texture<=d->rig.textures.size()){const uint32_t first=ld32(packets),texture=first+uint32_t(d->rig.textures[m.texture-1].offset),words=ld32(packets+slot*look::PacketBytes+look::PacketTextures);
+                if(story_world_collision::proof::address(texture,0xC0)&&ld32(texture)==0x46544558&&story_world_collision::proof::address(words,4))st32(words,texture);}  // 'FTEX': the colour texture is the material's first
+        }}
+}
 bool rig_create(Cpu*c,uint32_t a){
     const uint32_t b=call(c,GC(0x0273AD10),{RigBytes});if(!story_world_collision::proof::address(b,RigBytes))return false;
-    std::memset(mem::ptr(b),0,RigBytes);st32(b,RigMagic);st32(b+4,ld32(a+4));number(b+SceneSpeed,1);number(b+FreezeSpeed,1);number(b+Speed,1);st32(a+RigSlot,b);st32(a+RigSlot+4,RigMagic);return true;
+    std::memset(mem::ptr(b),0,RigBytes);st32(b,RigMagic);st32(b+4,ld32(a+4));number(b+SceneSpeed,1);number(b+FreezeSpeed,1);number(b+Speed,1);looks_create(a,b);st32(a+RigSlot,b);st32(a+RigSlot+4,RigMagic);return true;
 }
 // How a clip plays (mDoExt_McaMorf's frame control: rate +0x98, frame +0x9C, end +0xA2, state +0xA7 with 1 stopped, 2 looped).
 // The game sets the rate to 0 when a clip played once reaches its end, so the speed asked for is kept in the block.
@@ -723,7 +758,7 @@ if(d->mod=="world-objects-w0"){story_world_collision::proof::pose(c,a,call);tran
 void trace_pose(uint32_t actor,uint32_t model,uint32_t morf){
     static int remaining=[](){const char* value=std::getenv("WWHD_MOD_ACTOR_POSE_TRACE");return value?std::clamp(std::atoi(value),0,120):0;}();
     if(!remaining||!morf)return;const uint32_t joints=ld32(model+0x2C),matrix=joints?ld32(joints+0x10):0;const unsigned count=joints?ld16(joints+0x2C):0;
-    if(!matrix||!count||count>32)return;--remaining;
+    if(!matrix||!count||count>kMaxBones)return;--remaining;
     const uint32_t data=ld32(model+0xAC),resource=data?ld32(data+8):0;
     LOG("[mod_actor_pose_identity] actor=%08X model=%08X morf=%08X modeldata=%08X resource=%08X",actor,model,morf,data,resource);
     for(unsigned j=0;j<count;++j){float m[12];for(unsigned k=0;k<12;++k)m[k]=u32_as_f32(ld32(matrix+j*48+k*4));
@@ -772,7 +807,7 @@ void draw_piece(Cpu*c,uint32_t a,const PieceDraw&piece){
         if(piece.light[k]==0){BackgroundLists::Pause pause(lists);call(c,GC(0x025626A4),{env,0u,a+0x314,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});continue;}
         call(c,GC(0x025626A4),{env,uint32_t(piece.light[k]),0u,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});}
 }
-void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root)call(c,GC(0x025E54D8),{morf});}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
+void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});LookScope look_scope(a,m);DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root)call(c,GC(0x025E54D8),{morf});}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
 void resource_table(Cpu*c){
     const uint32_t info=c->r[3],key=c->r[4],heap=c->r[5];
     const uint32_t chars=key?ld32(key):0;
@@ -827,7 +862,7 @@ void backing_archive_wrapper(Cpu*c){
     static const uint64_t test_free=[]{const char*e=std::getenv("WWHD_TEST_BACKING_FREE");return e?std::strtoull(e,nullptr,10):0ull;}();
     const uint64_t seen=test_free?std::min<uint64_t>(before,test_free):before;
     const uint64_t own_bytes=budget::archive_need(actor_model_cache::archive_for("/vol/content/Common/Object/"+own->archive+".szs"));
-    const uint64_t need=budget::BackingReserve+(own_bytes?own_bytes:piece_sets.contains(own->archive)?budget::PieceRoomLimit:budget::ModelLimit);
+    const uint64_t need=budget::BackingReserve+(own_bytes?own_bytes:piece_sets.contains(own->archive)?budget::PieceRoomLimit:own->rig.high?budget::DetailedModelLimit:budget::ModelLimit);
     if(!cached&&seen<need){*c=incoming;result(c,0);LOG("[mod_actor_budget] backing heap reserve prevents loading %s (%llu bytes free, %llu needed: the archive and a reserve of %s)",own->archive.c_str(),static_cast<unsigned long long>(seen),static_cast<unsigned long long>(need),budget::mib(budget::BackingReserve).c_str());return;}
     *c=incoming;
     original(c,GC(0x02612E64));const Cpu returned=*c;
@@ -865,7 +900,7 @@ bool checked(const story_notebook::ManifestActor&spec,const std::string&archive,
     if(spec.world_object()&&((spec.behaviour!="static"&&!spec.water_object())||skinned||spec.carry_enabled||spec.combat_enabled||spec.pushable||spec.look_at.enabled||!spec.path.points.empty()||!spec.animation.empty()))return false;
     if(clips.size()>clip::kMaxClips||(!skinned&&!clips.empty())||(!spec.animation.empty()&&std::find(clips.begin(),clips.end(),spec.animation)==clips.end()))return false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return false;
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32)return false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>kMaxBones||rig.materials.size()>look::kMaxMaterials||rig.textures.size()>look::kMaxTextures)return false;
     head=-1;upper=-1;
     if(spec.look_at.enabled){if(!skinned||rig.joint_look_compatible.size()!=rig.joint_names.size()||std::fabs(std::remainder(spec.rotation.x,360.f))>1e-4||std::fabs(std::remainder(spec.rotation.z,360.f))>1e-4||spec.scale.x<=0||std::fabs(spec.scale.x-spec.scale.y)>1e-4||std::fabs(spec.scale.x-spec.scale.z)>1e-4)return false;const auto find=[&](const std::string&name){const auto it=std::find(rig.joint_names.begin(),rig.joint_names.end(),name);return it==rig.joint_names.end()?-1:int(it-rig.joint_names.begin());};head=find(spec.look_at.head);if(head<0||!rig.joint_look_compatible[size_t(head)])return false;
         if(!spec.look_at.upper_bone.empty()){upper=find(spec.look_at.upper_bone);if(upper<0||upper>=head||!rig.joint_look_compatible[size_t(upper)])return false;int parent=rig.joint_parents[size_t(head)];unsigned limit=0;while(parent>=0&&parent!=upper&&++limit<=32){if(size_t(parent)>=rig.joint_parents.size())return false;parent=rig.joint_parents[size_t(parent)];}if(parent!=upper)return false;}}
@@ -1143,6 +1178,26 @@ bool clip_state(Cpu*c,const Identity&id,ClipState&out){
     const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0;if(!morf||ld32(a+ClipIndex)>=declaration(a)->clips.size())return false;
     out={declaration(a)->clips[ld32(a+ClipIndex)],number(morf+0x9C),clip_end(morf),asked_speed(a),ld32(a+ClipLoop)!=0,(ld8(morf+0xA7)&1)!=0,number(morf+0xB0)<1};return true;
 }
+bool change_look(Cpu*c,const Identity&id,const std::string& material,const std::function<bool(const Decl&,look::Material&)>& change){
+    const uint32_t a=resolve(c,id),b=a?rig_block(a):0;if(!b)return false;const auto&d=*declaration(a);
+    for(unsigned i=0;i<d.rig.materials.size();++i)if(d.rig.materials[i].name==material){
+        auto m=read_look(b,i);if(!change(d,m))return false;write_look(b,i,m);
+        bool used=false;for(unsigned k=0;k<d.rig.materials.size()&&!used;++k)used=!read_look(b,k).plain();st32(b+LooksUsed,used);return true;}
+    return false;
+}
+bool material_colour(Cpu*c,const Identity&id,const std::string& material,float red,float green,float blue){return look::valid_colour(red)&&look::valid_colour(green)&&look::valid_colour(blue)&&change_look(c,id,material,[&](const Decl&,look::Material& m){m.colour={red,green,blue};return true;});}
+bool material_glow(Cpu*c,const Identity&id,const std::string& material,float glow){return look::valid_glow(glow)&&change_look(c,id,material,[&](const Decl&,look::Material& m){m.glow=glow;return true;});}
+bool material_show(Cpu*c,const Identity&id,const std::string& material,bool shown){return change_look(c,id,material,[&](const Decl&,look::Material& m){m.hidden=!shown;return true;});}
+bool material_texture(Cpu*c,const Identity&id,const std::string& material,const std::string& texture){
+    return change_look(c,id,material,[&](const Decl&d,look::Material& m){if(texture.empty()){m.texture=0;return true;}
+        for(unsigned i=0;i<d.rig.textures.size();++i)if(d.rig.textures[i].id==texture){m.texture=i+1;return true;}return false;});
+}
+bool skinned_declared(){return std::any_of(declarations.begin(),declarations.end(),[](const Decl&d){return d.skinned;});}
+void material_refreshed(Cpu*,uint32_t model){
+    if(looked.empty())return;const auto found=looked.find(model);if(found==looked.end())return;
+    const uint32_t a=found->second;if(!valid_actor(a)||ld32(a+Model)!=model){looked.erase(found);return;}
+    material_values(a,model);
+}
 bool clip_passed(Cpu*c,const Identity&id,float frame){
     const uint32_t a=resolve(c,id),morf=a?ld32(a+Morf):0,b=a?rig_block(a):0;if(!morf||!b)return false;
     const uint32_t flags=ld32(b+StepFlags);if(!(flags&StepPlayed))return false;  // it started in this step and hasn't moved yet
@@ -1180,7 +1235,7 @@ bool scene_rotation(Cpu*c,const Identity&id,uint32_t lease,story_notebook::World
 bool scene_pose(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);if(!a||!lease||ld32(a+SceneLease)!=lease||!motion::valid(motion_point(position)))return false;point(a+0x314,position);point(a+0x300,position);return rotation_impl(a,degrees);}
 uint32_t model_address(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?ld32(a+Model):0;}
 bool scene_animation(Cpu*c,const Identity&id,uint32_t lease,const std::string&clip,float blend,bool loop){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&animate(c,a,clip,blend,loop);}
-void state_loaded(){story_world_grapple::state_loaded();restored.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
+void state_loaded(){story_world_grapple::state_loaded();restored.clear();looked.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
 bool talking(uint32_t actor){return actor&&talk_actor==actor;}
 bool failed(uint32_t token){return scratch&&token&&token<=128&&ld8(scratch+256+token-1)!=0;}
 void retry(uint32_t token){if(scratch&&token&&token<=128)st8(scratch+256+token-1,0);}

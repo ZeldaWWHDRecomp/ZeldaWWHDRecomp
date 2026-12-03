@@ -78,6 +78,13 @@ def png(data):
     return base.decode_png(data)
 
 
+def png_size(data):
+    require(data[:8] == b'\x89PNG\r\n\x1a\n' and len(data) >= 33 and data[12:16] == b'IHDR', 'expected PNG texture')
+    w, h = struct.unpack_from('>II', data, 16)
+    require(0 < w <= HIGH_SIDE and 0 < h <= HIGH_SIDE and w % 64 == 0 and h % 8 == 0, 'texture dimensions must be multiples of 64 by 8, at most %d' % HIGH_SIDE)
+    return w, h
+
+
 def matrix_mul(a, b):
     return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
 
@@ -203,6 +210,8 @@ MAX_MATERIALS = 16
 MAX_PRIMITIVES = 32
 MAX_TEXTURE_BYTES = 1024 * 1024  # all colour textures of one model, decoded RGBA8 (one 512 x 512 texture)
 KINDS = ('opaque', 'mask')
+# a skinned model with "detail": "high" (static_model_validation.h kHigh)
+HIGH_VERTICES, HIGH_TRIANGLES, HIGH_SIDE = 8192, 12288, 1024
 
 
 class Part:
@@ -229,11 +238,14 @@ def plain_material(material):
     return isinstance(material, dict) and material.get('alphaMode', 'OPAQUE') == 'OPAQUE' and material.get('doubleSided', False) is False
 
 
-def read_parts(path):
+def read_parts(path, high=False):
     """A rigid model with 1 to 16 materials. Each material has one embedded PNG base colour texture; each
     triangle primitive uses one material (several primitives may share one). Material kinds: opaque
     (alphaMode OPAQUE) and cut-out (alphaMode MASK, alphaCutoff); a doubleSided material's faces are drawn
-    from both sides (the writer adds a mirrored back copy, lit from its own side)."""
+    from both sides (the writer adds a mirrored back copy, lit from its own side).
+    high: a skinned model with "detail": "high" (HIGH_* limits). The runtime has decoded, checked and compressed its
+    pictures already, so only their sizes are read here."""
+    max_vertices, max_triangles = (HIGH_VERTICES, HIGH_TRIANGLES) if high else (MAX_VERTICES, MAX_TRIANGLES)
     require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
     with open(path, 'rb') as source: data = source.read(MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
@@ -272,7 +284,7 @@ def read_parts(path):
         a = doc['accessors'][integer(index)]
         require(a.get('type') == shape and a.get('componentType') in components and not a.get('normalized') and 'sparse' not in a, 'unsupported accessor')
         count = integer(a['count'], 1)
-        require(count <= (MAX_TRIANGLES * 3 if shape == 'SCALAR' else MAX_VERTICES), 'accessor count exceeds limit')
+        require(count <= (max_triangles * 3 if shape == 'SCALAR' else max_vertices), 'accessor count exceeds limit')
         v, body = view(a['bufferView']); offset = integer(a.get('byteOffset', 0))
         code, size = {5126: ('f',4),5123:('H',2),5125:('I',4),5121:('B',1)}[a['componentType']]
         width = {'VEC3':3,'VEC2':2,'SCALAR':1}[shape]; packed = width * size
@@ -318,9 +330,9 @@ def read_parts(path):
         image = images[index]
         require(isinstance(image, dict) and image.get('mimeType') == 'image/png' and 'uri' not in image, 'image %d: embedded PNG required' % index)
         _, body = view(image['bufferView'])
-        w, h, _ = png(body)
+        w, h = png_size(body) if high else png(body)[:2]
         texture_bytes += w * h * 4
-        require(texture_bytes <= MAX_TEXTURE_BYTES, 'the textures of one model may take at most 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)')
+        require(high or texture_bytes <= MAX_TEXTURE_BYTES, 'the textures of one model may take at most 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)')
         image_data.append(body)
     nodes, scenes = doc.get('nodes',[]), doc.get('scenes',[])
     require(len(scenes) == 1 and doc.get('scene',0) == 0, 'one active scene required')
@@ -351,8 +363,8 @@ def read_parts(path):
         # a double-sided material draws a mirrored back copy of its faces: they count twice toward the limits
         sides = 2 if out_materials[prim['material']].double_sided else 1
         vertices += sides * len(pos); triangles += sides * (len(indices) // 3); authored += len(indices) // 3
-        require(vertices <= MAX_VERTICES, 'the visible mesh has more than %d vertices (all primitives together; double-sided faces count twice)' % MAX_VERTICES)
-        require(triangles <= MAX_TRIANGLES, 'the visible mesh has more than %d triangles (all primitives together; double-sided faces count twice)' % MAX_TRIANGLES)
+        require(vertices <= max_vertices, 'the visible mesh has more than %d vertices (all primitives together; double-sided faces count twice)' % max_vertices)
+        require(triangles <= max_triangles, 'the visible mesh has more than %d triangles (all primitives together; double-sided faces count twice)' % max_triangles)
         placed = [tuple(100 * (sum(transform[r][k]*p[k] for k in range(3))+transform[r][3]) for r in range(3)) for p in pos]
         transformed = []
         for n in normals:
@@ -364,7 +376,7 @@ def read_parts(path):
         used_materials.add(prim['material'])
         parts.append(Part(placed, transformed, uv, indices, prim['material']))
     require(used_materials == set(range(len(materials))), 'every material must be used by a visible primitive')
-    w, h, _ = base.decode_png(image_data[0])
+    w, h = struct.unpack_from('>II', image_data[0], 16)
     info = {'vertices': sum(len(p.pos) for p in parts), 'triangles': authored, 'drawn_triangles': triangles, 'texture_width': w, 'texture_height': h,
             'materials': len(out_materials), 'textures': len(image_data), 'texture_bytes': texture_bytes,
             'cutout_materials': sum(m.kind == 'mask' for m in out_materials)}

@@ -25,20 +25,20 @@ inline bool bone_name(const std::string&s){if(s.empty()||s.size()>31||!((s[0]>='
 inline bool clip_name(const std::string&s){if(s.empty()||s.size()>32)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;return true;}
 inline void word(std::vector<uint8_t>&b,uint32_t n){for(unsigned k=0;k<4;++k)b.push_back(uint8_t(n>>(8*k)));}
 }
-inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&why){
+inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&why,const static_models::Limits&limit=static_models::kStandard){
     using namespace detail;using static_models::integer;info={};auto fail=[&](const char*s){why=s;return false;};
     if(b.size()<28||b.size()>static_models::kMaxSourceBytes||std::memcmp(b.data(),"glTF",4)||static_models::le32(b.data()+4)!=2||static_models::le32(b.data()+8)!=b.size())return fail("invalid skinned GLB header");
     const size_t jl=static_models::le32(b.data()+12);if(jl%4||jl>b.size()-28||static_models::le32(b.data()+16)!=0x4E4F534A)return fail("invalid skinned GLB JSON");const size_t base=28+jl,bl=static_models::le32(b.data()+20+jl);
     if(bl%4||bl!=b.size()-base||static_models::le32(b.data()+24+jl)!=0x004E4942)return fail("invalid skinned GLB BIN");
     Value doc;try{doc=mods::json::parse(std::string(reinterpret_cast<const char*>(b.data()+20),jl));}catch(...){return fail("invalid skinned GLB JSON");}
     if(!no_extensions(doc))return fail("skinned GLB extensions unsupported");
-    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>64)return fail("one skin and bounded nodes required");
-    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>32)return fail("skin joints must be 1..32");
+    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>128)return fail("one skin and bounded nodes required");
+    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>mod_actor::kMaxBones)return fail("skin joints must be 1..64");
     const auto& buffers=doc.get("buffers");if(buffers.type!=Value::Array||buffers.array.size()!=1||buffers.array[0].object.contains("uri")||!integer(buffers.array[0].get("byteLength"),bl>=3?bl-3:0,bl))return fail("invalid skin buffer");const size_t used=size_t(buffers.array[0].get("byteLength").number);
     struct Access {size_t count=0,width=0;std::vector<double> data;};
     auto accessor=[&](const Value&index,const char*type,size_t width,std::initializer_list<unsigned>components,Access&out){
         const auto& list=doc.get("accessors");if(list.type!=Value::Array||list.array.empty()||!integer(index,0,list.array.size()-1))return false;const auto&a=list.array[size_t(index.number)];
-        if(a.get("type").string()!=type||!integer(a.get("count"),1,4096)||a.object.contains("sparse")||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean))||!integer(a.get("componentType"),0,65535))return false;
+        if(a.get("type").string()!=type||!integer(a.get("count"),1,limit.vertices)||a.object.contains("sparse")||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean))||!integer(a.get("componentType"),0,65535))return false;
         const unsigned component=unsigned(a.get("componentType").number);if(std::find(components.begin(),components.end(),component)==components.end())return false;const size_t size=component==5121?1:component==5123?2:4;
         const auto& views=doc.get("bufferViews");if(views.type!=Value::Array||views.array.empty()||!integer(a.get("bufferView"),0,views.array.size()-1))return false;const auto&v=views.array[size_t(a.get("bufferView").number)];
         if((v.get("buffer").type!=Value::Null&&!integer(v.get("buffer"),0,0))||!integer(v.get("byteLength"),1,used)||(v.get("byteOffset").type!=Value::Null&&!integer(v.get("byteOffset"),0,used)))return false;
@@ -83,7 +83,7 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
     // Validate every static field using the existing strict parser. Skin/clip fields
     // are removed only after independent checks; the original BIN remains unchanged.
     auto clean=doc;clean.object.erase("skins");clean.object.erase("animations");for(auto&node:clean["nodes"].array)node.object.erase("skin");for(auto&primitive:clean["meshes"].array[0]["primitives"].array){auto&ca=primitive["attributes"];ca.object.erase("JOINTS_0");ca.object.erase("WEIGHTS_0");}auto text=mods::json::dump(clean);while(text.size()%4)text+=' ';std::vector<uint8_t> projection;word(projection,0x46546C67);word(projection,2);word(projection,uint32_t(28+text.size()+bl));word(projection,uint32_t(text.size()));word(projection,0x4E4F534A);projection.insert(projection.end(),text.begin(),text.end());word(projection,uint32_t(bl));word(projection,0x004E4942);projection.insert(projection.end(),b.begin()+base,b.end());
-    static_models::ModelInfo geometry;if(!static_models::validate_glb(projection,geometry,why))return false;
+    static_models::ModelInfo geometry;if(!static_models::validate_glb(projection,geometry,why,false,limit))return false;
     // Several materials, cut-outs, double-sided faces and the texture budget: the rigid model rules above.
     // The BIN chunk is unchanged: move every image offset from the projection back into the original file.
     for(auto&image:geometry.images)image.offset=base+(image.offset-(28+text.size()));geometry.image_offset=geometry.images.front().offset;
