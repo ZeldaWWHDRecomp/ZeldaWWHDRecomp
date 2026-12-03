@@ -114,6 +114,32 @@ int main() {
             assert(mod.atlas[1].bytes() <= kBudget && mod.atlas[1].live_pages() <= kPages);
         }
     }
+    {   // another font in the game's slot, or a save state: no old letter, no old picture
+        Fonts fonts; Mod mod; fonts.now(1, 77);
+        std::vector<Command> v{text("Ophion", kMessage)}; assert(resolve(v, fonts, mod, reader, 2)); const auto old = v[0].image;
+        fonts.now(1, 77); v = {text("Ophion", kMessage)}; assert(resolve(v, fonts, mod, reader, 2) && v[0].image == old);
+        for (int how = 0; how < 3; ++how) {
+            unsigned before = reads;
+            if (how == 0) fonts.now(1, 78); else if (how == 1) fonts.forget(); else fonts.now(1, 0);  // the font was unloaded
+            assert(fonts.face[1].glyphs.empty());
+            v = {text("Ophion", kMessage)}; assert(resolve(v, fonts, mod, reader, 2) && v[0].kind == Command::Picture && v[0].image != old && reads > before);
+            fonts.now(1, 79 + uint32_t(how));
+        }
+    }
+    {   // very many letters (a page of Japanese after the other) aren't kept for ever
+        Fonts fonts; fonts.now(1, 5); for (uint32_t cp = 0x4E00; cp < 0x4E00 + 1100; ++cp) fonts.face[1].glyphs[cp] = {};
+        fonts.now(1, 5); assert(fonts.face[1].glyphs.empty() && fonts.revision[1] == 1);
+    }
+    {   // a mod that stops using such text gives its pictures back
+        Fonts fonts; Mod mod; std::vector<Command> v{text("Ophion", kMessage)}; assert(resolve(v, fonts, mod, reader, 2) && mod.atlas[1].bytes() > 0);
+        for (unsigned i = 0; i + 1 < kIdle; ++i) mod.rest();
+        assert(mod.atlas[1].bytes() > 0); mod.rest(); assert(mod.atlas[1].bytes() == 0); mod.rest();
+        v = {text("Ophion", kMessage)}; assert(resolve(v, fonts, mod, reader, 2) && pictures(v) == 1 && mod.idle == 0);
+    }
+    {   // a list without such text isn't touched
+        auto& store = guestmods::hud::store(); const auto list = store.begin("plain", 0); std::vector<Command> v;
+        assert(store.append("plain", list, text("plain", 0)) && !store.take("plain", list, v) && store.commit("plain", list));
+    }
     {   // in the store: taken out of the recorded list and put back; a list that is dropped isn't touched
         auto& store = guestmods::hud::store(); Fonts fonts; Mod mod;
         const auto list = store.begin("mod", 0); std::vector<Command> v;

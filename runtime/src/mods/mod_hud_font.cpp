@@ -8,6 +8,19 @@ bool right_to_left(uint32_t cp) {
     return (cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF);
 }
 
+void Fonts::now(int slot, uint32_t current) {
+    if (source[slot] == current && face[slot].glyphs.size() <= kMaxGlyphs) return;
+    if (source[slot]) face[slot] = {}, revision[slot]++;
+    source[slot] = current;
+}
+void Fonts::forget() {
+    for (int slot = 0; slot < 2; slot++) face[slot] = {}, source[slot] = 0, revision[slot]++;
+}
+void Mod::rest() {
+    if (idle < kIdle && ++idle == kIdle)
+        for (auto& a : atlas) a.clear();
+}
+
 bool Fonts::has(uint32_t which, const std::string& line, const Reader& read) {
     const int slot = which == kMessage ? 1 : 0;
     font::Face& f = face[slot];
@@ -31,6 +44,7 @@ float Fonts::width(uint32_t which, const std::string& line, const Reader& read) 
 
 bool resolve(std::vector<Command>& commands, Fonts& fonts, Mod& mod, const Reader& read, float pixels) {
     if (std::none_of(commands.begin(), commands.end(), [](const Command& c) { return c.font != 0; })) return true;
+    mod.idle = 0;
     bool fits = true;
     std::set<std::string> lines;  // the different ones so far
     std::vector<Command> out;

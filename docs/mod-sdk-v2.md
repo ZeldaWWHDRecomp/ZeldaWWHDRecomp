@@ -564,7 +564,7 @@ name.x = 640 - (w ? w : 150) / 2;
   Hebrew or Arabic letters. `wwhd_hud_text_width` is 0 then, so ask it every step rather than once at the start.
 - Per list up to 16 different lines of 256 bytes each can be in the game's fonts (the same line drawn several times for an
   outline or a shadow counts once per colour); further ones are drawn in the port's font, with a message
-  in the log. `\n` starts a new line, `size` units below. A line is composed once and kept, so a text that stays costs nothing;
+  in the log. `\n` starts a new line, `size` units below. A line is composed once and kept while it is in use, so a text that stays costs nothing;
   avoid one that is different in every step.
 - Older ports ignore the field and draw the text in their own font. `wwhd_hud_game_font()` (the unsigned setting
   `hud.game-font.version`) is 1 where the fonts work. No new host service is imported, so the mod loads on older ports too.

@@ -25,6 +25,8 @@ inline constexpr bool known(uint32_t f) { return f == kMessage || f == kMenu; }
 // the pictures of lines kept for the next lists (a line is composed once)
 inline constexpr unsigned kMaxLines = 16;
 inline constexpr size_t kMaxLineBytes = 256, kBudget = 4u << 20, kPages = 8;
+inline constexpr size_t kMaxGlyphs = 1024;  // letters kept per font for all mods: past it they are read again
+inline constexpr unsigned kIdle = 900;      // lists without such a text after which a mod's composed lines are given back (30 s)
 inline constexpr float kScale = 1.05f;  // a line's drawn height per text size, as on the port's own pages
 
 // the glyphs of `cps` from the game's font slot (0 menu, 1 message) into the face; false while the font isn't loaded
@@ -32,7 +34,12 @@ using Reader = std::function<bool(int slot, const std::vector<uint32_t>& cps, fo
 
 struct Fonts {  // the glyphs read so far, for all mods
     font::Face face[2];
-    uint64_t revision[2] = {0, 0};
+    uint64_t revision[2] = {0, 0};  // only ever rises: lines composed from other glyphs are composed again
+    uint32_t source[2] = {0, 0};    // which font of the game the glyphs are from (GameUi::font)
+    // Before the glyphs are used: the font the game has in this slot now (0: none). Another one (the game loaded its fonts again)
+    // throws the old glyphs away, and so do too many of them.
+    void now(int slot, uint32_t font);
+    void forget();  // after a save state: the same place in memory may hold another font
     // whether the font has every character of a line (read now if need be)
     bool has(uint32_t which, const std::string& line, const Reader& read);
     // a line's width at text size 1; 0 when it would be drawn in the port's font
@@ -41,6 +48,9 @@ struct Fonts {  // the glyphs read so far, for all mods
 struct Mod {  // one mod's composed lines
     font::Atlas atlas[2];
     bool told = false;  // its limit was reached once
+    unsigned idle = 0;
+    // a list without such a text: after a while the composed lines go
+    void rest();
 };
 // right-to-left letters: the game's fonts have none of the joined forms, such a line stays in the port's font
 bool right_to_left(uint32_t cp);

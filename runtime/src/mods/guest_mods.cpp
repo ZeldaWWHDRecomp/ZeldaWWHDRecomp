@@ -863,17 +863,23 @@ void query_layout_pane(Cpu* c, const std::string& key, uint32_t address) {
     for (uint32_t i = 0; i < 32; ++i) st8(address + 32 + i, i < pane.texture.size() && i < 31 ? uint8_t(pane.texture[i]) : 0);
     c->r[3] = 64;
 }
-// the game's fonts for the mods' HUD texts (mod_hud_font.h); game thread only
+// the game's fonts for the mods' HUD texts (mod_hud_font.h); game thread only. g_fonts_stale: a save state was loaded, whose
+// fonts may be others at the same places. A mod that gives up its HUD gives back its lines, one that stops using such text too.
 mod_hud_font::Fonts g_game_fonts;
 std::map<std::string,mod_hud_font::Mod> g_mod_fonts;
+std::atomic<bool> g_fonts_stale{false};
+void check_game_fonts() {
+    if(g_fonts_stale.exchange(false)){g_game_fonts.forget();g_mod_fonts.clear();}
+    const auto& ui=story_notebook::game_ui();for(int slot=0;slot<2;++slot)g_game_fonts.now(slot,ui.font?ui.font(slot):0);
+}
 mod_hud_font::Reader game_glyphs(Cpu* c) {
     return [c](int slot,const std::vector<uint32_t>& cps,story_notebook::font::Face& face){const auto& ui=story_notebook::game_ui();return ui.glyphs&&ui.glyphs(c,slot,cps,face);};
 }
 void resolve_hud_fonts(Cpu* c,const std::string& mod,uint32_t list,uint32_t screen) {
     std::vector<hud::Command> commands;auto& store=hud::store();
-    if(!store.take(mod,list,commands))return;
-    if(std::any_of(commands.begin(),commands.end(),[](const hud::Command& x){return x.font!=0;})){
-        auto& fonts=g_mod_fonts[mod];
+    if(!store.take(mod,list,commands)){if(!g_mod_fonts.empty())if(const auto it=g_mod_fonts.find(mod);it!=g_mod_fonts.end())it->second.rest();return;}
+    {
+        check_game_fonts();auto& fonts=g_mod_fonts[mod];
         const float tv=store.pixels(0),pad=store.pixels(1);  // pixels per unit: a list for both screens is laid out in TV units
         const float pixels=screen==0?tv:screen==1?pad:std::max(tv,pad*854.f/1280.f);
         if(!mod_hud_font::resolve(commands,g_game_fonts,fonts,game_glyphs(c),pixels)&&!fonts.told){fonts.told=true;
@@ -951,7 +957,7 @@ void svc_setting_get(Cpu* c) {
         const uint32_t text=ld32(destination+12),bytes=ld32(destination+16);const float size=ldf32(destination+20);
         if(bytes>mod_hud_font::kMaxLineBytes||!setting_buffer(mod,text,bytes)||!std::isfinite(size)||size<0||size>1024)return;
         const std::string line(reinterpret_cast<const char*>(mem::ptr(text)),bytes);
-        const Cpu saved=*c;const float width=g_game_fonts.width(ld32(destination+8),line,game_glyphs(c));*c=saved;
+        check_game_fonts();const Cpu saved=*c;const float width=g_game_fonts.width(ld32(destination+8),line,game_glyphs(c));*c=saved;
         stf32(destination+24,width*size);c->r[3]=kBytes;return;
     }
     // "layout-message:<Layout>/<label>": the game's own text of a label of a layout's message file, in the
@@ -1037,7 +1043,7 @@ void svc_hud_register(Cpu* c) {
     }
     if(mod.hud_callback!=callback||mod.hud_screen!=screen)mod.hud_called=false;
     mod.hud_callback=callback;mod.hud_screen=screen;
-    if(!callback)hud::store().drop(mod.id);
+    if(!callback){hud::store().drop(mod.id);g_mod_fonts.erase(mod.id);}
     bool any=false;for(const auto& loaded:g_loaded)any|=loaded.hud_callback!=0;
     g_hud_callbacks.store(any,std::memory_order_release);c->r[3]=1;
 }
@@ -2404,7 +2410,7 @@ void state_loaded() {
     story_native_wait_runtime::state_loaded();
     std::lock_guard lock(g_hud_mutex);
     g_actor_registry.invalidate_all();g_actor_identities.clear();
-    hud::store().reset();
+    hud::store().reset();g_fonts_stale=true;
     pcm::store().reset();
     story_item_models::state_loaded();
     story_item_get_icon::state_loaded();

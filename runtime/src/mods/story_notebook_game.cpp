@@ -40,6 +40,14 @@ uint32_t font_in(int slot) {
     return table && guest_pointer(table) && ld32(table + kFontGetGlyph) ? font : 0;
 }
 
+uint32_t font_key(int slot) {
+    const uint32_t f = font_in(slot);
+    if (!f) return 0;
+    uint32_t key = 2166136261u;
+    for (uint32_t word : {f, ld32(f + 4), ld32(f + 8), ld32(f + 0x0C), ld32(f + 0x44)}) key = (key ^ word) * 16777619u;
+    return key ? key : 1;
+}
+
 // one glyph record from the game's Font::GetGlyph (the CharWriter's own call)
 bool glyph_record(Cpu* c, uint32_t font, uint32_t code, uint32_t record) {
     std::memset(mem::ptr(record), 0, 0x18);
@@ -241,7 +249,7 @@ font::Prompts prompts() {
     return out;
 }
 
-const GameUi kUi = {glyphs, sound, art, chart_icons, prompts, dump};
+const GameUi kUi = {glyphs, font_key, sound, art, chart_icons, prompts, dump};
 
 }  // namespace
 
