@@ -1515,6 +1515,11 @@ skinned model raises them:
 - All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
   (many phones) has them unpacked when they are first used, four to eight times as large: 5 MiB become at most 40 MiB of
   texture memory.
+- **For phones:** what counts there is the size of the pictures, not of the files. Unpacked, a 1024 × 1024 texture takes about
+  5.6 MiB with its smaller copies, a 512 × 512 one 1.4 MiB. A texture is unpacked when it is first drawn, so one that a fight
+  changes to can cause a short hitch at that moment. Keep the full size for what fills the screen (face, body), give small parts
+  small textures, and put a change to a large one where a hitch doesn't show: behind a flash, or drawn once while the creature
+  appears. These are calculated sizes; a creature with the full 5 MiB has not been measured on a phone.
 - The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
   actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
 - Without `detail`, or with `"standard"`, a model is converted exactly as before.
