@@ -46,7 +46,8 @@
           "materials": {"floor": "lambert104_v", "wall": "lambert5_v", "ceiling": "lambert5_v"},
           "spawns": [
             {"point": 0, "position": {"x": -250, "y": 0, "z": 950}, "angle": 170},
-            {"point": 1, "position": {"x": 900, "y": 0, "z": -300}, "angle": 270}
+            {"point": 1, "position": {"x": 900, "y": 0, "z": -300}, "angle": 270},
+            {"point": 2, "position": {"x": 100, "y": 0, "z": 1050}, "angle": 180}
           ],
           "actors": []
         }

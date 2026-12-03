@@ -444,6 +444,12 @@ bool material_colour(Cpu*,const Identity&,const std::string&m,float r,float g,fl
 bool material_glow(Cpu*,const Identity&,const std::string&m,float glow){changed_material=m;changed_values[3]=glow;return true;}
 bool material_texture(Cpu*,const Identity&,const std::string&m,const std::string&t){changed_material=m;changed_texture=t;return true;}
 bool material_show(Cpu*,const Identity&,const std::string&m,bool shown){changed_material=m;changed_shown=shown;return true;}
+unsigned bone_index(Cpu*,const Identity&,const std::string& name){return name=="wave"?3:0;}
+std::vector<std::pair<unsigned,pose::Bone>> posed_bones;bool pose_cleared=false;
+bool set_pose(Cpu*,const Identity&,const std::vector<std::pair<unsigned,pose::Bone>>& bones){for(const auto&[i,b]:bones)if(!pose::valid(b))return false;posed_bones=bones;return true;}
+bool clear_pose(Cpu*,const Identity&){pose_cleared=true;return true;}
+bool bone_matrix(Cpu*,const Identity&,unsigned bone,std::array<float,12>& out){for(unsigned k=0;k<12;++k)out[k]=float(bone*100+k);return bone<3;}
+bool set_pose_notifications(const std::string&,const std::string&,bool){return true;}
 bool skinned_declared(){return false;}
 void material_refreshed(Cpu*,uint32_t){}
 uint32_t hit_event_address(Cpu*,const Identity&i){return live(i)?userdata+256:0;}
@@ -454,6 +460,10 @@ bool set_hit_notifications(const std::string&m,const std::string&id,bool){return
 bool start_path(Cpu*,const Identity&i,const std::vector<story_notebook::WorldPoint>&p,float speed,bool){if(!live(i)||current.scene_owned||p.size()<2||p.size()>16||!std::isfinite(speed)||speed<=0||speed>1500)return false;for(const auto&point:p)if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z))return false;++paths_started;return true;}
 bool stop_path(Cpu*,const Identity&i){return live(i);}
 float frozen_seconds=0;uint32_t zone_mask=0xFF;ZoneSink zone_sink;
+FreezeLook freeze_look;uint32_t attack_mask=0;
+bool freeze_as(Cpu*,const Identity&,float,const FreezeLook& l){freeze_look=l;return true;}
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage){attack_mask=mask;return damage<=4;}
+uint32_t attack_done(Cpu*,const Identity&){return 0x101;}
 bool freeze(Cpu*,const Identity&i,float seconds){if(!live(i)||current.scene_owned||!(seconds>=0&&seconds<=60))return false;frozen_seconds=seconds;current.frozen=seconds>0;return true;}
 uint32_t frozen_frames(Cpu*,const Identity&i){return live(i)?uint32_t(frozen_seconds*30):0;}
 bool set_hit_zones(Cpu*,const Identity&i,uint32_t mask){if(!live(i)||mask>0xFF)return false;zone_mask=mask;return true;}
@@ -1300,6 +1310,13 @@ int main() {
     c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==2);
     c.r[3]=first_handle;guestmods::svc_actor_frozen(&c);assert(c.r[3]==60);
     st32(state,80);st32(state+4,1);assert(get(state)==1&&(ld32(state+40)&8));
+    // freezing in a way of its own, attacking zones
+    {std::string clip_name="wave";std::array<uint8_t,32> keep;std::memcpy(keep.data(),mem::ptr(state),32);std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");
+     c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;c.f[2].ps0=.5;c.f[3].ps0=1;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip==clip_name&&mod_actor::freeze_look.blend_frames==15&&mod_actor::freeze_look.tint_frames==30);
+     c.r[3]=first_handle;c.r[4]=0;c.f[2].ps0=0;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip.empty());c.r[3]=first_handle;c.r[4]=0;c.f[3].ps0=6;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==0);
+     c.r[3]=first_handle;c.r[4]=5;c.r[5]=2;guestmods::svc_actor_attack_zones(&c);assert(c.r[3]==1&&mod_actor::attack_mask==5);c.r[3]=first_handle;guestmods::svc_actor_attack_result(&c);assert(c.r[3]==0x101);
+     std::memcpy(mem::ptr(state),keep.data(),32);}
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);
     c.r[3]=first_handle;c.f[1].ps0=-1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0&&mod_actor::frozen_seconds==2);
     c.r[3]=first_handle;c.f[1].ps0=0;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&!mod_actor::current.frozen);
     c.r[3]=first_handle;c.r[4]=0x5;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==1&&mod_actor::zone_mask==5);
@@ -1311,6 +1328,15 @@ int main() {
     c.r[3]=0;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==1);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
+    // bones from code
+    {std::array<uint8_t,96> keep;std::memcpy(keep.data(),mem::ptr(state),96);
+     c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_bone(&c);assert(c.r[3]==3);
+     std::memset(mem::ptr(state),0,96);st32(state,2);st32(state+4,31);stf32(state+8,.5f);stf32(state+24,1);stf32(state+28,10);stf32(state+40,2);st32(state+44,1);
+     c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_pose(&c);assert(c.r[3]==1&&mod_actor::posed_bones.size()==2&&mod_actor::posed_bones[0].first==1&&mod_actor::posed_bones[0].second.flags==31&&mod_actor::posed_bones[0].second.weight==.5f&&mod_actor::posed_bones[0].second.rotation[3]==1&&mod_actor::posed_bones[0].second.translation[0]==10&&mod_actor::posed_bones[0].second.scale==2&&mod_actor::posed_bones[1].first==0&&mod_actor::posed_bones[1].second.flags==0);
+     for(const auto&[at,count]:{std::pair{state,0u},{state,65u},{state+2,1u},{0u,1u}}){c.r[3]=first_handle;c.r[4]=at;c.r[5]=count;guestmods::svc_actor_pose(&c);assert(c.r[3]==0);}
+     st32(state+44,0);c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_pose(&c);assert(c.r[3]==0); // bone 0: the name wasn't found
+     c.r[3]=first_handle;c.r[4]=2;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==1&&ldf32(state+44)==111);c.r[3]=first_handle;c.r[4]=0;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==0);c.r[3]=first_handle;c.r[4]=9;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==0);
+     c.r[3]=first_handle;guestmods::svc_actor_pose_clear(&c);assert(c.r[3]==1&&mod_actor::pose_cleared);std::memcpy(mem::ptr(state),keep.data(),96);}
     // materials from code
     c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=.5;c.f[2].ps0=1;c.f[3].ps0=2;guestmods::svc_actor_material_color(&c);assert(c.r[3]==1&&mod_actor::changed_material=="wave"&&mod_actor::changed_values[0]==.5f&&mod_actor::changed_values[2]==2);
     c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;guestmods::svc_actor_material_glow(&c);assert(c.r[3]==1&&mod_actor::changed_values[3]==3);

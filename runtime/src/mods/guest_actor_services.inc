@@ -71,6 +71,7 @@ void behavior_sink(Cpu* c,uint32_t actor,mod_actor::BehaviorEvent event,const mo
     }
     if(event==Event::CreateNew||event==Event::CreateRestored)return;
     if(event==Event::Execute){actor_dispatch(c,handle,Callback::Execute);return;}
+    if(event==Event::Posed){actor_dispatch(c,handle,Callback::Posed);return;}
     if(event==Event::Draw){actor_dispatch(c,handle,Callback::Draw);return;}
     if(event==Event::TalkBegin||event==Event::TalkEnd||event==Event::TalkCancel){actor_dispatch(c,handle,Callback::Talk,event==Event::TalkBegin?0:event==Event::TalkEnd?1:2);return;}
     if(event!=Event::Hit||!hit)return;
@@ -87,7 +88,9 @@ void svc_actor_register(Cpu* c){
     if(!c->r[3]||!story_mail::valid_id(id)||!setting_buffer(mod,pointer,32)||pointer%4){c->r[3]=0;return;}
     const uint32_t token=mod_actor::declaration_token(mod.id,id);mod_actor::behavior::Table table;
     table.size=ld32(pointer);table.version=ld32(pointer+4);table.userdata_size=ld32(pointer+8);table.create=ld32(pointer+12);table.execute=ld32(pointer+16);table.draw=ld32(pointer+20);table.talk=ld32(pointer+24);table.on_hit=ld32(pointer+28);
+    if(table.size==mod_actor::behavior::TableBytes2){if(!setting_buffer(mod,pointer,table.size)){c->r[3]=0;return;}table.posed=ld32(pointer+32);}
     c->r[3]=g_actor_registry.register_behavior(mod.id,token,table,actor_owned_function);
+    if(c->r[3]&&table.posed&&!mod_actor::set_pose_notifications(mod.id,id,true)){g_actor_registry.quarantine_registration(mod.id,token);c->r[3]=0;return;}
     if(c->r[3]&&table.on_hit&&!mod_actor::set_hit_notifications(mod.id,id,true)){g_actor_registry.quarantine_registration(mod.id,token);c->r[3]=0;}
 }
 void svc_actor_find(Cpu* c){
@@ -138,6 +141,20 @@ void svc_actor_clip_get(Cpu* c){
     std::memset(mem::ptr(out+24),0,40);std::memcpy(mem::ptr(out+24),state.clip.data(),std::min(size_t(32),state.clip.size()));c->r[3]=1;
 }
 void svc_actor_clip_passed(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];const float frame=float(c->f[1].ps0);c->r[3]=actor_binding(c,handle,mod.id)&&mod_actor::clip_passed(c,g_actor_identities.at(handle),frame);}
+void svc_actor_bone(Cpu* c){auto& mod=owner(c);const uint32_t handle=c->r[3];std::string name;const bool ok=mod_string(mod,c->r[4],32,name);c->r[3]=ok&&actor_binding(c,handle,mod.id)?mod_actor::bone_index(c,g_actor_identities.at(handle),name):0;}
+void svc_actor_pose(Cpu* c){
+    auto& mod=owner(c);const uint32_t at=c->r[4],count=c->r[5];const auto id=actor_mutable(c);c->r[3]=0;
+    if(!id||!count||count>mod_actor::kMaxBones||at%4||!actor_buffer(c,mod,at,count*44))return;
+    std::vector<std::pair<unsigned,mod_actor::pose::Bone>> bones;bones.reserve(count);
+    for(uint32_t n=0;n<count;++n){const uint32_t p=at+n*44;if(!ld32(p))return;mod_actor::pose::Bone b;b.flags=ld32(p+4);b.weight=ldf32(p+8);for(unsigned k=0;k<4;++k)b.rotation[k]=ldf32(p+12+4*k);for(unsigned k=0;k<3;++k)b.translation[k]=ldf32(p+28+4*k);b.scale=ldf32(p+40);bones.emplace_back(ld32(p)-1,b);}
+    c->r[3]=mod_actor::set_pose(c,*id,bones);
+}
+void svc_actor_pose_clear(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::clear_pose(c,*id);}
+void svc_actor_bone_matrix(Cpu* c){
+    auto& mod=owner(c);const uint32_t handle=c->r[3],bone=c->r[4],out=c->r[5];c->r[3]=0;std::array<float,12> m;
+    if(!bone||out%4||!actor_binding(c,handle,mod.id)||!actor_buffer(c,mod,out,48)||!mod_actor::bone_matrix(c,g_actor_identities.at(handle),bone-1,m))return;
+    for(unsigned k=0;k<12;++k)stf32(out+4*k,m[k]);c->r[3]=1;
+}
 bool actor_material(Cpu* c,std::optional<mod_actor::Identity>& id,std::string& material){auto& mod=owner(c);const uint32_t name=c->r[4];id=actor_mutable(c);return id&&mod_string(mod,name,64,material)&&!material.empty();}
 void svc_actor_material_color(Cpu* c){std::optional<mod_actor::Identity> id;std::string m;const float r=float(c->f[1].ps0),g=float(c->f[2].ps0),b=float(c->f[3].ps0);c->r[3]=actor_material(c,id,m)&&mod_actor::material_colour(c,*id,m,r,g,b);}
 void svc_actor_material_glow(Cpu* c){std::optional<mod_actor::Identity> id;std::string m;const float glow=float(c->f[1].ps0);c->r[3]=actor_material(c,id,m)&&mod_actor::material_glow(c,*id,m,glow);}

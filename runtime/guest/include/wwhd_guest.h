@@ -275,6 +275,36 @@ typedef struct {
 } wwhd_actor_clip_v1;
 u32 wwhd_actor_clip_get(wwhd_actor_handle,wwhd_actor_clip_v1* state);
 u32 wwhd_actor_clip_passed(wwhd_actor_handle,f32 frame);
+/* Bones from code (docs/mod-sdk-v3.md "Bones from code"), for an actor of a skinned model. wwhd_actor_bone gives a bone's
+ * number by its name (0: no such bone). wwhd_actor_pose sets up to 64 of them at once: each stays until it is set again
+ * (flags 0 gives it back to the clip) or wwhd_actor_pose_clear, also in a scene, a freeze and a full state. Return 0 and change
+ * nothing when a value is out of range. The poses must lie in the mod's own memory (static or wwhd_malloc), not on its stack.
+ * Lengths are game units; wwhd/pose.h has the mathematics. */
+#define WWHD_BONE_ROTATE 1u       /* rotation counts: a quaternion x, y, z, w */
+#define WWHD_BONE_MOVE 2u         /* translation counts (within 10000) */
+#define WWHD_BONE_SCALE 4u        /* scale counts (0..8); children are scaled with it, 0 hides them all */
+#define WWHD_BONE_REPLACE 8u      /* instead of the clip's values; without it on top of them */
+#define WWHD_BONE_ACTOR_SPACE 16u /* in the actor's own space (+z ahead, +y up); without it in the bone's own (a move: its parent's) */
+typedef struct {
+    u32 bone,flags;
+    f32 weight;           /* 0 (only the clip) to 1 */
+    f32 rotation[4];
+    f32 translation[3];
+    f32 scale;
+} wwhd_bone_pose; /* 44 bytes */
+u32 wwhd_actor_bone(wwhd_actor_handle,const char* name);
+u32 wwhd_actor_pose(wwhd_actor_handle,const wwhd_bone_pose* poses,u32 count);
+u32 wwhd_actor_pose_clear(wwhd_actor_handle);
+/* A bone's place in the world: 3 rows of 4 (the last column is its position). In a `posed` callback it is this step's, with the
+ * clip, the pose and the actor's place of this step; in execute it is the last step's. */
+u32 wwhd_actor_bone_matrix(wwhd_actor_handle,u32 bone,f32 matrix[12]);
+/* A behaviour with one more callback: `posed` is called every step after execute and after the bones are in place, before the
+ * hit zones and the ride body are put on them: for what rides on a bone (a lamp, a switch, another actor). Don't move the actor
+ * itself there. Register it with wwhd_actor_register(id,(const wwhd_actor_behavior_v1*)&behavior). */
+typedef struct {
+    wwhd_actor_behavior_v1 base; /* size=36, version=2 */
+    void (*posed)(wwhd_actor_handle,void* userdata);
+} wwhd_actor_behavior_v2;
 /* Materials from code (docs/mod-sdk-v3.md "Detailed models"), for this actor of a skinned model only; `material` as it is
  * named in the GLB. Cheap enough for every step. They stay until changed, also in a scene, a freeze and a full state.
  * Return 0 for an unknown name, a value out of range or during draw.
@@ -306,6 +336,17 @@ u32 wwhd_actor_stop(wwhd_actor_handle);
  * set_animation are refused; set_position/set_rotation still work (the director moves a frozen body).
  * Mutations deny draw and scene-owned actors. Hit zones: bit i of mask = zone i+1 (all on at creation). */
 u32 wwhd_actor_freeze(wwhd_actor_handle,f32 seconds);
+/* As wwhd_actor_freeze, with this time's look instead of the manifest's "clip": a clip that plays in a loop while it is frozen,
+ * or 0 to hold the pose it is in (its clip goes on from there at the thaw); the blend into the clip (0..2 s) and how long the frost
+ * tint takes to come in (0..5 s). When it is frozen already only the time counts. */
+u32 wwhd_actor_freeze_as(wwhd_actor_handle,f32 seconds,const char* clip,f32 blend_seconds,f32 tint_seconds);
+/* Hit zones that hurt Link: from now on the zones of `mask` (bit i = zone i+1) are attack shapes too, damage 1..4 quarter hearts,
+ * until it is called again; mask 0 ends it. They follow their bones, and don't attack while the actor is frozen or in a scene.
+ * wwhd_actor_attack_result: what they did in the last step, the touched zones' bits and WWHD_ATTACK_BLOCKED when Link's shield
+ * stopped it. Link is safe for a moment after a hit, as always. */
+#define WWHD_ATTACK_BLOCKED 0x100u
+u32 wwhd_actor_attack_zones(wwhd_actor_handle,u32 mask,u32 damage);
+u32 wwhd_actor_attack_result(wwhd_actor_handle);
 u32 wwhd_actor_frozen(wwhd_actor_handle); /* remaining frozen 30 Hz logic frames, 0 = not frozen */
 u32 wwhd_actor_hit_zones(wwhd_actor_handle,u32 mask);
 /* Zone events of other mods' bodies declared "shared": true (e.g. an item mod reacting to its throw). The event

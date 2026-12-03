@@ -16,7 +16,8 @@ with a jaw and two eyelids. Every bone has an identity bind rotation (+Z ahead, 
 
 `mod.c` takes it through a round of states. Each plays one clip with its own blend time and speed and does something at
 one moment of it; `coil` is also played backwards, when the wyrm wakes up. Its gem glows brighter the angrier it is. Hitting its head or neck
-plays `hurt`; three hits leave it scarred, and three more cost it its crest. A second wyrm of the same model sleeps beside
+plays `hurt`; three hits leave it scarred, and three more cost it its crest. After each round it crawls round the hall with a spine moved by
+code: the body follows the way of the neck, and the head keeps its clip. A second wyrm of the same model sleeps beside
 it in a paler colour.
 
 To see it, build the package with the Mod Manager, open the world editor and warp to the stage

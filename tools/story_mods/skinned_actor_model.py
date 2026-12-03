@@ -74,8 +74,9 @@ def inverse_rigid(m):
     return [[m[c][r] for c in range(3)] + [-sum(m[k][r]*m[k][3] for k in range(3))] for r in range(3)] + [[0., 0., 0., 1.]]
 
 
-def read_glb(path, high=False):
-    """high: a model with "detail": "high" (static_model_validation.h kHigh; its pictures come compressed from the runtime)"""
+def read_glb(path, high=False, looks=False):
+    """high: a model with "detail": "high" (static_model_validation.h kHigh; its pictures come compressed from the runtime);
+    looks: the manifest gives its materials a look"""
     doc, binary = document(path)
     require(len(doc.get('skins', [])) == 1, 'one skin required')
     require(not doc.get('extensionsUsed') and not doc.get('extensionsRequired'), 'extensions unsupported')
@@ -126,7 +127,7 @@ def read_glb(path, high=False):
     mi, mesh_node = mesh_nodes[0]
     require(mi not in parents and mesh_node.get('skin') == 0 and mesh_node.get('mesh') == 0 and static.node_matrix(mesh_node) == static.node_matrix({}), 'mesh must be identity scene root with skin 0')
     primitives = doc['meshes'][0]['primitives']
-    if high or not plain_single(doc):
+    if high or looks or not plain_single(doc):
         return read_parts(doc, binary, bones, high)
     primitive = primitives[0]; attrs = primitive['attributes']
     require(set(attrs) == {'POSITION','NORMAL','TEXCOORD_0','JOINTS_0','WEIGHTS_0'}, 'skinned attributes required')
@@ -409,6 +410,39 @@ def compressed_texture(w, template_texture, name, s):
     return dst
 
 
+LIGHT_RAMPS = 16  # how finely glow is told apart in the shade (mod_actor_look.h)
+
+
+def raised_ramp(data, floor):
+    """BC4 blocks with every value v turned into floor + (1 - floor) v. The blocks keep their places, so the tiling stays."""
+    out = bytearray()
+    for at in range(0, len(data), 8):
+        a, b = data[at], data[at + 1]; codes = int.from_bytes(data[at + 2:at + 8], 'little')
+        table = [a, b] + ([((7 - k) * a + k * b) / 7 for k in range(1, 7)] if a > b else [((5 - k) * a + k * b) / 5 for k in range(1, 5)] + [0, 255])
+        values = [255 * floor + (1 - floor) * table[codes >> 3 * k & 7] for k in range(16)]
+        high, low = round(max(values)), round(min(values)); packed = 0
+        if high > low:
+            steps = [high, low] + [((7 - k) * high + k * low) / 7 for k in range(1, 7)]
+            packed = sum(min(range(8), key=lambda c: abs(steps[c] - v)) << 3 * k for k, v in enumerate(values))
+        out += bytes((high, low)) + packed.to_bytes(6, 'little')
+    return bytes(out)
+
+
+def light_ramp(w, texture, name, floor):
+    """A copy of the toon ramp (how much of the room's lit colour a point gets, dark in the shade) that is never below floor."""
+    f = w.out; src = w.src; surf = texture + 4
+    require(src.u32(surf + 0x14) == 0x34 and (src.u32(surf + 4), src.u32(surf + 8)) == (32, 32), 'unexpected toon ramp')
+    size, at = src.u32(surf + 0x20), src.rel(texture + 0xB0)
+    require(0 < size <= 0x2000 and size % 8 == 0 and 0 < at <= len(w.data) - size, 'toon ramp span invalid')
+    dst = w.block(texture, 0xC0)
+    f.set_rel(dst + 0xA8, append_string(f, name)); f.put('i', dst + 0xAC, 0)
+    f.put('I', dst + 4 + 0x10, 1); f.put('I', dst + 4 + 0x28, 0); f.put('I', dst + 0x78, 0); f.put('I', dst + 0x7C, 1)  # no smaller copies
+    for k in range(5): f.put('I', dst + 0x8C + 4 * k, 0)  # registers: the game initialises them
+    f.set_rel(dst + 0xB0, f.append(raised_ramp(w.data[at:at + size], floor), max(0x1000, src.u32(surf + 0x38))))
+    f.put('i', dst + 0xB4, 0); f.put('II', dst + 0xB8, 0, 0)
+    return dst
+
+
 def build_bfres_parts(template, model, identity, pictures=None):
     """Several materials: one shape per primitive, all skinned to the one skeleton through the same
     smooth-skin matrix palette (every shape lists every bone, and its vertices keep their joint indices
@@ -447,6 +481,11 @@ def build_bfres_parts(template, model, identity, pictures=None):
             name = 'mm_colour%02d' % i
             entries.append((name, mm.rgba_texture(w, textures['Fobj01'], name, width, height, rgba)))
             colour.append(name)
+    ramps = []
+    if model.get('ramps'):
+        require(ref_names[1:] == ['ZAtoon'], 'unexpected skinned template textures')
+        ramps = [light_ramp(w, textures['ZAtoon'], 'lr_%02d' % k, k / LIGHT_RAMPS) for k in range(1, LIGHT_RAMPS + 1)]
+        entries += [('lr_%02d' % k, at) for k, at in enumerate(ramps, 1)]
     texture_at = dict(entries)
     f.set_rel(0x24, append_dictionary(f, entries)); f.put('H', 0x52, len(entries))
     # materials
@@ -471,6 +510,7 @@ def build_bfres_parts(template, model, identity, pictures=None):
     f.set_rel(fm + 0x18, append_dictionary(f, materials))
     if pictures:  # where code finds the extra textures: from the first material (mod_actor_look.h)
         model['texture_offsets'] = {n[3:]: at - materials[0][1] for n, at in entries if n.startswith('tx_')}
+    if ramps: model['ramp_offsets'] = [at - materials[0][1] for at in ramps]
     # shapes, each with its own vertex buffer and index buffer
     drawn = drawn_parts(model)
     radius = animation_envelope(model)
@@ -546,8 +586,10 @@ def validate_parts(data, identity, model):
     shapes = f.dict(f.rel(fm + 0x14)); materials = f.dict(f.rel(fm + 0x18)); parts = model['parts']
     drawn = drawn_parts(model)
     written = model_materials(model)
-    require(len(shapes) == len(drawn) and len(materials) == len(written), 'output shape or material count mismatch')
     textures = dict(f.dict(f.rel(0x24)))
+    ramps = [textures.get('lr_%02d' % k) for k in range(1, LIGHT_RAMPS + 1)] if model.get('ramps') else []
+    require(all(ramps) and all(0 < f.rel(t + 0xB0) <= len(data) - f.u32(t + 4 + 0x20) for t in ramps), 'output light ramps invalid')
+    require(len(shapes) == len(drawn) and len(materials) == len(written), 'output shape or material count mismatch')
     for k, ((_, shape), part) in enumerate(zip(shapes, drawn)):
         require(f.u16(shape + 0xE) == (k if model.get('detailed') else part.material) and f.u16(shape + 0x14) == count and f.b[shape + 0x16] == 2 and f.rel(shape + 0x28) == palette,
                 'output shape skin mismatch')
@@ -586,11 +628,12 @@ def converter_sources():
     return result
 
 
-def build(game, path, identity, out, textures=None):
+def build(game, path, identity, out, textures=None, looks=False):
     source_bytes = read_file(path)
     doc, _ = document(path)
     detailed = bool(textures)
-    archive = PARTS_ARCHIVE if detailed or not plain_single(doc) else ARCHIVE
+    ramps = detailed or looks
+    archive = PARTS_ARCHIVE if ramps or not plain_single(doc) else ARCHIVE
     name=TEMPLATES[archive];names=(name.capitalize()+'.bfres',name+'.sharcfb')
     with open(os.path.join(game,archive),'rb') as source: template_bytes=source.read()
     files=dict(base.shaderprep.sarc(base.shaderprep.yaz0(template_bytes)))
@@ -601,15 +644,18 @@ def build(game, path, identity, out, textures=None):
     digest=hashlib.sha256()
     parts=[b'skinned',str(VERSION).encode(),str(actor_animation.VERSION).encode(),code_digest,identity.encode(),source_bytes,files[names[0]],files[names[1]]]
     if detailed: parts.append(read_file(textures, 16 * 1024 * 1024))
+    if looks and not detailed: parts.append(b'looks')
     for data in parts:digest.update(struct.pack('>I',len(data)));digest.update(data)
     key = digest.hexdigest()
     cached = cached_result(out, identity, key)  # the same model, template and converter as last time: nothing to do
     if cached: return cached
-    model,info=read_glb(path, detailed)
+    model,info=read_glb(path, detailed, looks)
     pictures=read_pictures(textures) if detailed else None
     if detailed: model['detailed']=True
+    if ramps: model['ramps']=True
     bfres=build_bfres(files[names[0]],model,identity,pictures)
     if detailed: info.update(detail='high',texture_offsets=model['texture_offsets'],texture_bytes=sum(sum(s['sizes']) for _,s in pictures))
+    if ramps: info.update(ramp_offsets=model['ramp_offsets'])
     packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':files[names[1]]}))
     info.update(identity=identity,converter_version=VERSION,animation_converter_version=actor_animation.VERSION,converter_sources=source_hashes,cache_key=key,archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
     os.makedirs(os.path.dirname(os.path.abspath(out)),exist_ok=True)
@@ -638,9 +684,9 @@ def cached_result(out, identity, key):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--detail',choices=('standard','high'),default='standard',help='with --inspect: check as a model with this "detail"');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');parser.add_argument('--textures',help='the compressed pictures of a model with "detail": "high" (written by the game)');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--glb',required=True);parser.add_argument('--inspect',action='store_true');parser.add_argument('--detail',choices=('standard','high'),default='standard',help='with --inspect: check as a model with this "detail"');parser.add_argument('--game');parser.add_argument('--identity');parser.add_argument('--out');parser.add_argument('--textures',help='the compressed pictures of a model with "detail": "high" (written by the game)');parser.add_argument('--looks',action='store_true',help='the manifest gives materials a look: add what glow in the shade needs');args=parser.parse_args()
     try:
-        result=read_glb(args.glb,args.detail=='high')[1] if args.inspect else build(args.game,args.glb,args.identity,args.out,args.textures)
+        result=read_glb(args.glb,args.detail=='high')[1] if args.inspect else build(args.game,args.glb,args.identity,args.out,args.textures,args.looks)
     except (BuildError,OSError,ValueError,KeyError,IndexError,TypeError,struct.error,OverflowError,RecursionError) as exc:parser.exit(1,'skinned_actor_model: '+str(exc)+'\n')
     print(json.dumps(result,sort_keys=True))
 

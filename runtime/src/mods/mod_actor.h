@@ -10,6 +10,8 @@
 #include "story_world_collision_mesh.h"
 #include "story_world_placement.h"
 #include "mod_actor_look.h"
+#include "mod_actor_clip.h"
+#include "mod_actor_pose.h"
 struct Cpu;
 namespace mod_actor {
 inline constexpr uint16_t kProfile=0x7FFE,kWorldProfile=0x7FF6;
@@ -33,11 +35,11 @@ bool register_collision(const std::string& mod,const std::string& model,std::sha
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
 // What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
-// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material).
+// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material), `ramps`: its look::kRamps light ramps.
 struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
     struct Material {std::string name;std::vector<unsigned> slots;look::Material look;};
     struct Texture {std::string id;int32_t offset=0;};
-    std::vector<Material> materials;std::vector<Texture> textures;bool high=false;};
+    std::vector<Material> materials;std::vector<Texture> textures;std::vector<int32_t> ramps;bool high=false;float reach=0;};  // reach: how far the skin is from its bones at most
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;
@@ -48,7 +50,7 @@ struct MotionState {
     float speed=100;bool loop=false,finished=false,enabled=false;
     bool bounce=false,reverse=false,pauses=false,waiting=false;unsigned timer=0;  // back and forth; strolling pauses (mod_actor_motion.h Pauses)
 };
-enum class BehaviorEvent:uint32_t {CreateNew,CreateRestored,Execute,Draw,TalkBegin,TalkEnd,TalkCancel,Hit,Destroy};
+enum class BehaviorEvent:uint32_t {CreateNew,CreateRestored,Execute,Draw,TalkBegin,TalkEnd,TalkCancel,Hit,Destroy,Posed};  // Posed: this step's bones are in place
 // zone: 0 the body cylinder, 1..8 a body hit zone (mod_actor_body); weapon and flags: mod_actor_body::Weapon / HitFlag
 struct Hit {uint32_t sequence=0,attack_type=0,attack_power=0,source_kind=0,source_process_id=0;story_notebook::WorldPoint position,reaction;uint32_t zone=0,weapon=0,flags=0;};
 struct CombatState {
@@ -92,6 +94,14 @@ bool play_clip(Cpu*,const Identity&,const std::string& clip,const ClipPlay&);
 bool clip_speed(Cpu*,const Identity&,float speed);
 bool clip_state(Cpu*,const Identity&,ClipState&);
 bool clip_passed(Cpu*,const Identity&,float frame);
+// Bones moved by code (mod_actor_pose.h): what is set stays until changed, also in a scene, a freeze and full states. False (and
+// nothing is changed) when one of them is out of range. bone_index: 0 unknown, else index + 1. bone_matrix: the world matrix
+// last computed: this step's from the Posed event on, for an actor with a pose or that event, else the last draw's.
+unsigned bone_index(Cpu*,const Identity&,const std::string& name);
+bool set_pose(Cpu*,const Identity&,const std::vector<std::pair<unsigned,pose::Bone>>&);
+bool clear_pose(Cpu*,const Identity&);
+bool bone_matrix(Cpu*,const Identity&,unsigned bone,std::array<float,12>&);
+bool set_pose_notifications(const std::string& mod,const std::string& id,bool);
 // The look of one of the model's materials for this actor (mod_actor_look.h): false for an unknown material or texture or a
 // value out of range. An empty texture id gives the material its own back. Allowed at any time but during draw.
 bool material_colour(Cpu*,const Identity&,const std::string& material,float red,float green,float blue);
@@ -114,6 +124,14 @@ bool set_hit_notifications(const std::string& mod,const std::string& id,bool);
 // Boss bodies (mod_actor_body.h): freeze for `seconds` (0 thaws; at most the declared max_seconds), the remaining
 // frozen logic frames, which hit zones take hits (bit i = zone i+1). Refused for actors without a body or freeze.
 bool freeze(Cpu*,const Identity&,float seconds);
+// As freeze, with how it looks this time instead of the manifest's clip: a clip that plays while it is frozen, or an empty one to
+// hold the pose it is in; the frost comes in over tint_frames. Ignored (only the time counts) when it is frozen already.
+struct FreezeLook {std::string clip;float blend_frames=0;uint32_t tint_frames=0;};
+bool freeze_as(Cpu*,const Identity&,float seconds,const FreezeLook&);
+// The zones of `mask` hurt Link by `damage` quarter hearts (1..4) until changed (mod_actor_body.h set_attack); what they did in
+// the last step (attack_done).
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage);
+uint32_t attack_done(Cpu*,const Identity&);
 uint32_t frozen_frames(Cpu*,const Identity&);
 bool set_hit_zones(Cpu*,const Identity&,uint32_t mask);
 // Another mod's view of a "shared" body: its native actor address (from a zone event) only.
