@@ -35,11 +35,11 @@ bool register_collision(const std::string& mod,const std::string& model,std::sha
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
 // What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
-// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material).
+// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material), `ramps`: its look::kRamps light ramps.
 struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
     struct Material {std::string name;std::vector<unsigned> slots;look::Material look;};
     struct Texture {std::string id;int32_t offset=0;};
-    std::vector<Material> materials;std::vector<Texture> textures;bool high=false;float reach=0;};  // reach: how far the skin is from its bones at most
+    std::vector<Material> materials;std::vector<Texture> textures;std::vector<int32_t> ramps;bool high=false;float reach=0;};  // reach: how far the skin is from its bones at most
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;

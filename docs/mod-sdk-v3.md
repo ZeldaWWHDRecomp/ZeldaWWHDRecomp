@@ -1528,16 +1528,21 @@ u32 wwhd_actor_material_texture(wwhd_actor_handle actor, const char* material, c
 u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 shown);
 ```
 
-- `color` multiplies the texture; each part is 0 to 4, and 1 is as painted.
+- `color` multiplies the texture; each part is 0 to 4, and 1 is as painted. It works where the room's light falls. In the shade
+  it can brighten but not darken, because the game has one shaded colour for the whole model. With a `glow` of 1 or more it
+  works everywhere.
 - `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
-  brighter still. Give everything that glows (a gem, a lamp, an eye) a material of its own.
+  brighter still. It works in the shade too, there in 16 steps between 0 and 1. From 1 on the material has no shading left.
+  Give everything that glows (a gem, a lamp, an eye) a material of its own.
 - `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 4 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
 - `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
   that code scales to 0 ("Bones from code").
 - The calls are cheap (no allocation, nothing logged): call them every step to let a glow pulse. They stay until changed,
   also in a scene, while frozen and in full states, and are refused during draw.
-- `materials` in the manifest sets the look a material starts with, also without code and for standard models.
+- `materials` in the manifest sets the look a material starts with, also without code and for standard models. A standard model
+  without `materials` glows only where the room's light falls: name the glowing material there, with `"glow": 0` if it starts
+  dark.
 
 ## Guest actor callbacks
 

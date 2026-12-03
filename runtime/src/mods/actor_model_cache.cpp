@@ -121,6 +121,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     // a detailed model's compressed pictures, for the converter to place; it is done with the file afterwards
     const auto textures_path=destination.string()+".textures";struct Remove {std::string path;~Remove(){std::error_code e;if(!path.empty())fs::remove(path,e);}} remove_textures{model.high?textures_path:std::string()};
     if(model.high){const auto data=actor_textures_bc::pack(pictures);std::ofstream file(textures_path,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));file.close();check(bool(file),"Cannot write the model's compressed textures");command.insert(command.end(),{"--textures",textures_path});}
+    const bool looks=model.kind=="skinned"&&(model.high||!model.looks.empty());if(looks&&!model.high)command.push_back("--looks");
     const auto process=host::run_process(command);
     if(!process.error.empty()||process.code!=0){
         // the converter's own reason (its last line, "actor_model: ..."), so the editor says what went wrong
@@ -138,6 +139,8 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     check(fs::is_regular_file(destination)&&!fs::is_symlink(destination)&&fs::file_size(destination)>=16&&fs::file_size(destination)<=16*1024*1024,"Static model converter produced a missing or oversized archive");
     std::ifstream archive(destination,std::ios::binary);char magic[4]{};archive.read(magic,4);check(archive&&std::string(magic,4)=="Yaz0","Static model converter produced an invalid archive");
     for(const auto&[id,file]:model.textures){const auto& offset=result.get("texture_offsets").get(id);check(offset.type==mods::json::Value::Number&&std::fabs(offset.number)<64.*1024*1024,"The model converter returned no place for an extra texture");rig.textures.push_back({id,int32_t(offset.number)});}
+    if(looks){const auto& ramps=result.get("ramp_offsets");check(ramps.type==mods::json::Value::Array&&ramps.array.size()==mod_actor::look::kRamps,"The model converter returned no light ramps");
+        for(const auto& offset:ramps.array){check(offset.type==mods::json::Value::Number&&std::fabs(offset.number)<64.*1024*1024,"The model converter returned no place for a light ramp");rig.ramps.push_back(int32_t(offset.number));}}
     std::shared_ptr<const story_world_collision::mesh::Mesh> collision_data;
     if(collision){
         check(fs::is_regular_file(collision_path)&&!fs::is_symlink(collision_path)&&fs::file_size(collision_path)<=story_world_collision::mesh::MaxWcolBytes,"Invalid collision sidecar");

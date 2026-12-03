@@ -30,17 +30,18 @@ CUTOUT_STATE = (2, 0x00280240, 0x49749736, 0xE, 0x3F008084, 0x00CC0000, 0, 0x200
 LAYOUT = [('_p0', 0, 0x811), ('_n0', 16, 0x811), ('_u0', 32, 0x80D), ('_i0', 40, 0x10C), ('_w0', 48, 0x80D)]
 
 
-def skin_template(state=CUTOUT_STATE):
+def skin_template(state=CUTOUT_STATE, toon=False):
     f = base.Bfres(b'FRES' + struct.pack('>I', 0x03040001) + bytes(0x68))
     put, rel = f.put, f.set_rel
     def block(size, align=4):
         return f.append(bytes(size), align)
     textures = []
-    for name, (w, h) in (('Fobj01', (64, 64)), ('Ramp', (32, 8))):
+    for name, (w, h) in (('Fobj01', (64, 64)), ('ZAtoon', (32, 32)) if toon else ('Ramp', (32, 8))):
         t = block(0xC0); f.b[t:t + 4] = b'FTEX'
         put('IIIIII', t + 4, 1, w, h, 1, 1, 0x1A)
         put('I', t + 4 + 0x20, w * h * 4); rel(t + 0xB0, f.append(bytes(w * h * 4), 0x100))
         rel(t + 0xA8, append_string(f, name))
+        if name == 'ZAtoon': put('I', t + 4 + 0x14, 0x34); put('I', t + 4 + 0x20, 512); f.b[f.rel(t + 0xB0):f.rel(t + 0xB0) + 512] = bytes((255, 0)) + bytes(6) + (bytes((0, 255)) + bytes(6)) * 63
         textures.append((name, t))
     rel(0x24, append_dictionary(f, textures)); put('H', 0x52, 2)
     fm = block(0x30); f.b[fm:fm + 4] = b'FMDL'
@@ -394,8 +395,8 @@ class Detailed(unittest.TestCase):
             with open(path, 'wb') as f: f.write(data)
             with open(pictures, 'wb') as f: f.write(pictures_file(entries) if isinstance(entries, list) else entries)
             model, info = skin.read_glb(path, True)
-            model['detailed'] = True
-            return model, info, skin.build_bfres(skin_template(), model, 'detailed', skin.read_pictures(pictures))
+            model['detailed'] = model['ramps'] = True
+            return model, info, skin.build_bfres(skin_template(toon=True), model, 'detailed', skin.read_pictures(pictures))
 
     def test_pictures_materials_and_extras(self):
         entries = [('image0', (1024, 1024, 0x431)), ('image1', (128, 64, 0x431)), ('image2', (64, 64, 0x433)), ('tx_hurt', (512, 8, 0x431))]
@@ -410,6 +411,20 @@ class Detailed(unittest.TestCase):
             self.assertEqual((f.u32(s + 4), f.u32(s + 8), f.u32(s + 0x10), f.u32(s + 0x14), f.u32(s + 0x30), f.u32(s + 0x3C), f.u32(t + 0x7C)), (w, h, 2, fmt, 1, max(64, w // 4), 2))
             self.assertEqual((f.rel(t + 0xB0) % 0x2000, f.rel(t + 0xB4) % 0x2000, out[f.rel(t + 0xB4)]), (0, 0, ord('m')))
         self.assertEqual(model['texture_offsets'], {'hurt': textures['tx_hurt'] - materials[0][1]})
+        self.assertEqual(model['ramp_offsets'], [textures['lr_%02d' % k] - materials[0][1] for k in range(1, 17)])
+        for k in (1, 8, 16):  # the light stays, the shade rises to k / 16
+            t = textures['lr_%02d' % k]; at = f.rel(t + 0xB0)
+            self.assertEqual((f.u32(t + 4 + 0x10), f.rel(t + 0xB4) or 0, out[at], out[at + 8]), (1, 0, 255, round(255 * k / 16)))
+
+    def test_raised_ramp(self):
+        for block in (bytes((200, 40)) + bytes(range(6)), bytes((40, 200)) + bytes((0xFF, 0x71, 3, 9, 0xC6, 0xAF)), bytes((7, 7)) + bytes(6)):
+            def values(b):
+                a, z = b[0], b[1]; codes = int.from_bytes(b[2:], 'little')
+                table = [a, z] + ([((7 - k) * a + k * z) / 7 for k in range(1, 7)] if a > z else [((5 - k) * a + k * z) / 5 for k in range(1, 5)] + [0, 255])
+                return [table[codes >> 3 * k & 7] for k in range(16)]
+            for floor in (0.25, 1):
+                for old, new in zip(values(block), values(skin.raised_ramp(block, floor))):
+                    self.assertAlmostEqual(new, 255 * floor + (1 - floor) * old, delta=1 + (1 - floor) * 255 / 14)
 
     def test_limits(self):
         good = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
@@ -425,7 +440,7 @@ class Cache(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             at = lambda *p: os.path.join(folder, *p)
             os.makedirs(os.path.dirname(at(skin.PARTS_ARCHIVE)))
-            files = {'Fobj01.bfres': skin_template(), 'fobj01.sharcfb': b'shaders' * 9}
+            files = {'Fobj01.bfres': skin_template(toon=True), 'fobj01.sharcfb': b'shaders' * 9}
             pathlib.Path(at(skin.PARTS_ARCHIVE)).write_bytes(base.yaz0_stored(base.sarc(files)))
             pathlib.Path(at('m.glb')).write_bytes(skinned_glb(THREE, [(0, LOWER), (1, UPPER), (2, LEAF)]))
             entries = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
@@ -443,6 +458,22 @@ class Cache(unittest.TestCase):
             self.assertEqual(list(changed['texture_offsets']), ['new'])
             pathlib.Path(at('out.szs.json')).write_text('{')
             self.assertEqual(build()['cache_key'], first['cache_key'])
+
+    def test_looks_of_a_standard_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = lambda *p: os.path.join(folder, *p)
+            os.makedirs(os.path.dirname(at(skin.PARTS_ARCHIVE)))
+            files = {'Fobj01.bfres': skin_template(toon=True), 'fobj01.sharcfb': b'shaders' * 9}
+            pathlib.Path(at(skin.PARTS_ARCHIVE)).write_bytes(base.yaz0_stored(base.sarc(files)))
+            for name, materials, parts in (('one', THREE[:1], [(0, LOWER)]), ('three', THREE, [(0, LOWER), (1, UPPER), (2, LEAF)])):
+                with self.subTest(name=name):
+                    pathlib.Path(at('m.glb')).write_bytes(skinned_glb(materials, parts))
+                    plain = None if name == 'one' else skin.build(folder, at('m.glb'), 'looks', at(name + '.szs'))
+                    looks = skin.build(folder, at('m.glb'), 'looks', at(name + '.szs'), looks=True)
+                    self.assertEqual(len(looks['ramp_offsets']), skin.LIGHT_RAMPS)
+                    if plain:
+                        self.assertNotIn('ramp_offsets', plain)
+                        self.assertNotEqual(plain['cache_key'], looks['cache_key'])
 
 
 class Bones(unittest.TestCase):

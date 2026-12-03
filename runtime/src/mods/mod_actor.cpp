@@ -447,6 +447,9 @@ void material_values(uint32_t a,uint32_t model){
             st32(material+look::MaterialChanged,ld32(material+look::MaterialChanged)|(1u<<look::ShadedColour)|(1u<<look::LitColour));
             if(m.texture&&m.texture<=d->rig.textures.size()){const uint32_t first=ld32(packets),texture=first+uint32_t(d->rig.textures[m.texture-1].offset),words=ld32(packets+slot*look::PacketBytes+look::PacketTextures);
                 if(story_world_collision::proof::address(texture,0xC0)&&ld32(texture)==0x46544558&&story_world_collision::proof::address(words,4))st32(words,texture);}  // 'FTEX': the colour texture is the material's first
+            if(d->rig.ramps.size()==look::kRamps){std::array<float,3> shaded,lit;for(unsigned k=0;k<3;++k){shaded[k]=number(b+ShadedLight+4*k);lit[k]=number(b+LitLight+4*k);}
+                if(const unsigned ramp=look::ramp(shaded,lit,m)){const uint32_t texture=ld32(packets)+uint32_t(d->rig.ramps[ramp-1]),words=ld32(packets+slot*look::PacketBytes+look::PacketTextures);
+                    if(story_world_collision::proof::address(texture,0xC0)&&ld32(texture)==0x46544558&&story_world_collision::proof::address(words,8))st32(words+look::RampWord,texture);}}  // the toon ramp is its second
         }}
 }
 bool rig_create(Cpu*c,uint32_t a){
@@ -947,7 +950,7 @@ bool checked(const story_notebook::ManifestActor&spec,const std::string&archive,
     if(spec.world_object()&&((spec.behaviour!="static"&&!spec.water_object())||skinned||spec.carry_enabled||spec.combat_enabled||spec.pushable||spec.look_at.enabled||!spec.path.points.empty()||!spec.animation.empty()))return false;
     if(clips.size()>clip::kMaxClips||(!skinned&&!clips.empty())||(!spec.animation.empty()&&std::find(clips.begin(),clips.end(),spec.animation)==clips.end()))return false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return false;
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>kMaxBones||rig.materials.size()>look::kMaxMaterials||rig.textures.size()>look::kMaxTextures)return false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>kMaxBones||rig.materials.size()>look::kMaxMaterials||rig.textures.size()>look::kMaxTextures||(!rig.ramps.empty()&&rig.ramps.size()!=look::kRamps))return false;
     head=-1;upper=-1;
     if(spec.look_at.enabled){if(!skinned||rig.joint_look_compatible.size()!=rig.joint_names.size()||std::fabs(std::remainder(spec.rotation.x,360.f))>1e-4||std::fabs(std::remainder(spec.rotation.z,360.f))>1e-4||spec.scale.x<=0||std::fabs(spec.scale.x-spec.scale.y)>1e-4||std::fabs(spec.scale.x-spec.scale.z)>1e-4)return false;const auto find=[&](const std::string&name){const auto it=std::find(rig.joint_names.begin(),rig.joint_names.end(),name);return it==rig.joint_names.end()?-1:int(it-rig.joint_names.begin());};head=find(spec.look_at.head);if(head<0||!rig.joint_look_compatible[size_t(head)])return false;
         if(!spec.look_at.upper_bone.empty()){upper=find(spec.look_at.upper_bone);if(upper<0||upper>=head||!rig.joint_look_compatible[size_t(upper)])return false;int parent=rig.joint_parents[size_t(head)];unsigned limit=0;while(parent>=0&&parent!=upper&&++limit<=32){if(size_t(parent)>=rig.joint_parents.size())return false;parent=rig.joint_parents[size_t(parent)];}if(parent!=upper)return false;}}
