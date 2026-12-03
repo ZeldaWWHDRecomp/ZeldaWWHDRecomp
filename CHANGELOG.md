@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
+  instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
+  Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
 - **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
   now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
   (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits

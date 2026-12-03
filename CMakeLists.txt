@@ -906,6 +906,10 @@ target_include_directories(game_progress_page_test PRIVATE runtime/include runti
 target_compile_options(game_progress_page_test PRIVATE -UNDEBUG)
 add_test(NAME game_progress_page COMMAND game_progress_page_test)
 # the item menu's pages through the game's look and the HUD store: every line in the game's font while scrolling
+add_executable(mod_hud_font_test runtime/tools/mod_hud_font_test.cpp runtime/src/mods/mod_hud_font.cpp)
+target_include_directories(mod_hud_font_test PRIVATE runtime/src runtime/include)
+target_compile_options(mod_hud_font_test PRIVATE -UNDEBUG)
+add_test(NAME mod_hud_font COMMAND mod_hud_font_test)
 add_executable(game_pages_font_test runtime/tools/game_pages_font_test.cpp runtime/src/mods/game_look.cpp)
 target_include_directories(game_pages_font_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(game_pages_font_test PRIVATE -UNDEBUG)

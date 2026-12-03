@@ -464,6 +464,23 @@ static inline u32 wwhd_hud_mirrored_images(void) {
     static u32 version;
     return wwhd_setting_get("hud.mirrored-images.version", WWHD_SETTING_U32, &version, 4) == 4 ? version : 0;
 }
+/* Text in the game's own fonts: set a text element's `image` to one of these (0: the port's font). The letters are read from the
+ * running game, in its language. A text whose font lacks a character (or isn't loaded yet) is drawn in the port's font as a
+ * whole, and so are lines past 16 different ones in one list or 256 bytes. Older ports ignore the field and draw every text in their own font:
+ * wwhd_hud_game_font() is nonzero where the fonts work. */
+enum { WWHD_HUD_FONT_PORT=0,WWHD_HUD_FONT_MESSAGE=0x464F4E01,WWHD_HUD_FONT_MENU=0x464F4E02 };
+static inline u32 wwhd_hud_game_font(void) {
+    static u32 version;
+    return wwhd_setting_get("hud.game-font.version", WWHD_SETTING_U32, &version, 4) == 4 ? version : 0;
+}
+/* The width of one line of text (UTF-8, static or in this mod's heap) at a text size, in the units of the element; 0 when it
+ * would be drawn in the port's font (a missing character, the font not loaded yet, an older port). From a game hook or the HUD
+ * callback. */
+static inline f32 wwhd_hud_text_width(u32 font,const char* text,u32 bytes,f32 size) {
+    static struct { u32 size,version,font; const char* text; u32 bytes; f32 text_size,width; } q;
+    q.size=sizeof q; q.version=1; q.font=font; q.text=text; q.bytes=bytes; q.text_size=size; q.width=0;
+    return wwhd_setting_get("hud.text-width.v1", 9, &q, sizeof q) == sizeof q ? q.width : 0;
+}
 u32 wwhd_hud_register(void (*callback)(u32 list),u32 screen);
 u32 wwhd_hud_emit(u32 list,const wwhd_hud_element* element);
 /* v2: record CLIP_PUSH/CLIP_POP only through this service. PUSH uses x/y/w/h

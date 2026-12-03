@@ -57,6 +57,7 @@
 #include "../gfx/renderer.h"
 #include "../overlay/hostui.h"
 #include "game_layouts.h"
+#include "mod_hud_font.h"
 #include <fstream>
 #include <filesystem>
 #include "guest_audio.h"
@@ -862,6 +863,24 @@ void query_layout_pane(Cpu* c, const std::string& key, uint32_t address) {
     for (uint32_t i = 0; i < 32; ++i) st8(address + 32 + i, i < pane.texture.size() && i < 31 ? uint8_t(pane.texture[i]) : 0);
     c->r[3] = 64;
 }
+// the game's fonts for the mods' HUD texts (mod_hud_font.h); game thread only
+mod_hud_font::Fonts g_game_fonts;
+std::map<std::string,mod_hud_font::Mod> g_mod_fonts;
+mod_hud_font::Reader game_glyphs(Cpu* c) {
+    return [c](int slot,const std::vector<uint32_t>& cps,story_notebook::font::Face& face){const auto& ui=story_notebook::game_ui();return ui.glyphs&&ui.glyphs(c,slot,cps,face);};
+}
+void resolve_hud_fonts(Cpu* c,const std::string& mod,uint32_t list,uint32_t screen) {
+    std::vector<hud::Command> commands;auto& store=hud::store();
+    if(!store.take(mod,list,commands))return;
+    if(std::any_of(commands.begin(),commands.end(),[](const hud::Command& x){return x.font!=0;})){
+        auto& fonts=g_mod_fonts[mod];
+        const float tv=store.pixels(0),pad=store.pixels(1);  // pixels per unit: a list for both screens is laid out in TV units
+        const float pixels=screen==0?tv:screen==1?pad:std::max(tv,pad*854.f/1280.f);
+        if(!mod_hud_font::resolve(commands,g_game_fonts,fonts,game_glyphs(c),pixels)&&!fonts.told){fonts.told=true;
+            LOG("[guestmods] %s: more text in the game's font than %u lines of %zu bytes in one HUD list: the rest is drawn in the port's font",mod.c_str(),mod_hud_font::kMaxLines,mod_hud_font::kMaxLineBytes);}
+    }
+    store.put(mod,list,std::move(commands));
+}
 void svc_setting_get(Cpu* c) {
     auto& mod=owner(c);auto key=setting_key(mod,c->r[3]);
     uint32_t expected=c->r[4],destination=c->r[5],capacity=c->r[6];
@@ -916,6 +935,24 @@ void svc_setting_get(Cpu* c) {
         if(!destination&&!capacity){c->r[3]=4;return;}
         if(capacity<4||!setting_buffer(mod,destination,4))return;
         st32(destination,key[0]=='h'?hud::kMirroredImagesVersion:game_layouts::kMessageVersion);c->r[3]=4;return;
+    }
+    if(key=="hud.game-font.version"){  // a HUD text's `image` may name a font of the game (wwhd_guest.h WWHD_HUD_FONT_*)
+        c->r[3]=0;if(expected!=settings::Unsigned)return;
+        if(!destination&&!capacity){c->r[3]=4;return;}
+        if(capacity<4||!setting_buffer(mod,destination,4))return;
+        st32(destination,mod_hud_font::kVersion);c->r[3]=4;return;
+    }
+    // The width of a line in one of the game's fonts (structured type 9, 28 bytes: wwhd_hud_text_width in wwhd_guest.h): size,
+    // version 1, font, text, its bytes, text size; the width is written last, 0 when the line would be drawn in the port's font
+    if(key=="hud.text-width.v1"&&expected==9){
+        c->r[3]=0;constexpr uint32_t kBytes=28;
+        if(!destination&&!capacity){c->r[3]=kBytes;return;}
+        if(capacity<kBytes||!setting_buffer(mod,destination,kBytes)||ld32(destination)!=kBytes||ld32(destination+4)!=1)return;
+        const uint32_t text=ld32(destination+12),bytes=ld32(destination+16);const float size=ldf32(destination+20);
+        if(bytes>mod_hud_font::kMaxLineBytes||!setting_buffer(mod,text,bytes)||!std::isfinite(size)||size<0||size>1024)return;
+        const std::string line(reinterpret_cast<const char*>(mem::ptr(text)),bytes);
+        const Cpu saved=*c;const float width=g_game_fonts.width(ld32(destination+8),line,game_glyphs(c));*c=saved;
+        stf32(destination+24,width*size);c->r[3]=kBytes;return;
     }
     // "layout-message:<Layout>/<label>": the game's own text of a label of a layout's message file, in the
     // language the game runs in (game_layouts::message). Only names reach the pack reader; the text is copied
@@ -1065,6 +1102,7 @@ void svc_hud_record(Cpu* c,bool clip_only) {
     if(command.kind==hud::Command::Text) {
         if(bytes>hud::kMaxText||!setting_buffer(mod,text,bytes)){hud::store().fail(mod.id,list,"HUD draw list dropped: invalid text buffer");return;}
         command.text.assign(reinterpret_cast<const char*>(mem::ptr(text)),bytes);
+        if(mod_hud_font::known(image))command.font=image;  // in the game's font (older ports ignore the field)
     }
     c->r[3]=command.kind==hud::Command::Picture?hud::store().picture(mod.id,list,image,std::move(command)):
               hud::store().append(mod.id,list,std::move(command));
@@ -2328,7 +2366,7 @@ void draw_frame(Cpu* c,uint64_t step) {
         if(!list){maphud::revoke(map_hud_owner(mod));hud::store().drop(mod.id);continue;}
         Cpu saved=*c;
         g_map_hud_draw=true;
-        try {guest_call(c,callback,{list});if(!hud::store().commit(mod.id,list))maphud::revoke(map_hud_owner(mod));}
+        try {guest_call(c,callback,{list});resolve_hud_fonts(c,mod.id,list,screen);if(!hud::store().commit(mod.id,list))maphud::revoke(map_hud_owner(mod));}
         catch(...) {maphud::revoke(map_hud_owner(mod));hud::store().fail(mod.id,list,"HUD callback failed; draw list dropped");hud::store().commit(mod.id,list);}
         g_map_hud_draw=false;
         *c=saved;
