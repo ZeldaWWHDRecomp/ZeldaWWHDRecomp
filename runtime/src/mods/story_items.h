@@ -114,7 +114,8 @@ std::string reason();
 // The game thread's turn (the notebook's controller read, while nothing of the port has the
 // controller): a pending get caption is shown and its jingle played. True when it showed one.
 using ShowInfo = bool (*)(const std::string& title, const std::string& text, const char* how);
-void set_presenter(ShowInfo show);
+// `get`: shows the caption of an item just given, in play (null: `show`)
+void set_presenter(ShowInfo show, ShowInfo get = nullptr);
 bool present(Cpu* c);
 // What the use actions call (the notebook): open its page, make a quest reach a step
 void set_use_calls(bool (*open_notebook)(const char* how), int32_t (*reach)(const std::string& mod, const std::string& quest, uint32_t step));

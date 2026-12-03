@@ -2018,7 +2018,7 @@ void init() {
     // loaded mod declares items.
     story_items::set_game_calls(call_original,[](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(editor::launch_mode())item_icons::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},story_lyt_screen::safe_string("BtnItemIcon_00"));
-    story_items::set_presenter(story_notebook::show_info);
+    story_items::set_presenter(story_notebook::show_info,story_notebook::show_get);
     if(story_items::imported())story_mail::set_item_get_next(story_items::hooks::exec_item_get);
     // a mod treasure chart's chest (story_treasure_chest.h): its stand-in's execItemGet, before the mod items'
     // pool numbers; inert unless a chest of a mod item is pending
