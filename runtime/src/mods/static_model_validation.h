@@ -27,12 +27,12 @@ inline constexpr unsigned kMaxMaterials=16,kMaxPrimitives=32;
 inline constexpr size_t kMaxTextureBytes=1024*1024;
 // What a model may have. A skinned model with "detail": "high" (docs/mod-sdk-v3.md "Detailed models") has its pictures
 // compressed with smaller copies on the player's machine (actor_textures_bc.h), so they are counted as they are stored: half
-// a byte a texel for an opaque one, one byte for one a cut-out uses, and a third more for the smaller copies. The 4 MiB
+// a byte a texel for an opaque one, one byte for one a cut-out uses, and a third more for the smaller copies. The 5 MiB
 // are between Ganondorf's (3.5 MiB, the whole archive) and Molgera's; a graphics chip without the format
 // (many phones) unpacks them to four to eight times as much.
 struct Limits {unsigned vertices=kMaxVertices,triangles=kMaxTriangles,texture_side=kMaxTextureDimension;size_t stored_textures=0;};
 inline constexpr Limits kStandard{};
-inline constexpr Limits kHigh{8192,12288,1024,4*1024*1024};
+inline constexpr Limits kHigh{8192,12288,1024,5*1024*1024};
 inline constexpr const Limits& limits(bool high){return high?kHigh:kStandard;}
 struct Image {size_t offset=0,size=0;unsigned width=0,height=0;bool cutout=false;};
 // texture_width/height and image_offset/size describe the first image; images lists them all.

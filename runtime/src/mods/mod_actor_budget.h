@@ -9,12 +9,14 @@
 #include <vector>
 #include "story_game_pieces_budget.h"
 namespace mod_actor::budget {
-// A detailed model ("detail": "high") has up to 4 MiB of textures and 1 MiB of vertices and clips; the game's boss archives
-// take 2.6 to 13 MiB of the same heap.
+// A detailed model ("detail": "high") has up to 5 MiB of textures, and its vertices, clips and ramps come on top; the game's
+// boss archives take 2.6 to 13 MiB of the same heap. Measured with a boss of 7.2 MiB (4.05 of textures, 48 clips) and 1.5 MiB of
+// effects in a mod's boss room: 94 MB of the archive heap and 9.7 of the actors' 10.5 MB stay free. Loading needs no second
+// copy: the game unpacks the file piece by piece into its place.
 // A mod's share: what is loaded of its models and actors together, in all rooms. It only keeps one mod from taking the room's
 // 32 MiB; the game is kept safe by BackingReserve and SolidReserve, checked before each load. It was 8 MiB when a model had at
 // most 2; one boss (6) with its effects then came close (7.1 measured in a mod's boss room, 96 MB of the archive heap still free).
-inline constexpr uint64_t ModelLimit=2u*1024*1024,DetailedModelLimit=6u*1024*1024,ModLimit=16u*1024*1024,RoomLimit=32u*1024*1024;
+inline constexpr uint64_t ModelLimit=2u*1024*1024,DetailedModelLimit=8u*1024*1024,ModLimit=16u*1024*1024,RoomLimit=32u*1024*1024;
 // Game piece sets (story_game_pieces.h): a set archive may take up to PieceRoomLimit, and the pieces of a
 // room (each set archive once, each placement) stay within it together (the island buildings' budget).
 inline constexpr uint64_t PieceRoomLimit=story_game_pieces::kRoomBudgetBytes;
