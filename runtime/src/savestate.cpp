@@ -1499,6 +1499,12 @@ bool apply_portable(Cpu* c, const pstate::State& s, const ModProgressFile* mods,
             retry = false;
             return false;
         }
+        // The file select tells the sound the next stage here (dScnName_c::changeGameScene, mDoAud_setSceneName); a play
+        // scene's own next-stage check does it for every other load. Without it the sound stays in the title's scene: only
+        // the file select's music may play (JAIZelBasic +0x76), and the new stage starts no music and loads no instruments
+        // of its own. The call does nothing while the title's own one waits for its sounds (mLoadTimer), so end that wait.
+        st8(GD(0x101F4707), 0);
+        guest_call(c, GC(0x025E17CC), {kNextStage, (uint32_t)(int32_t)s.room, (uint32_t)(int32_t)s.layer});
         return true;
     }
     st8(kNextStage + 12, 1);  // enabled
