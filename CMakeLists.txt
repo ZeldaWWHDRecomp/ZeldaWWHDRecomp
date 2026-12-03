@@ -906,6 +906,10 @@ target_include_directories(game_progress_page_test PRIVATE runtime/include runti
 target_compile_options(game_progress_page_test PRIVATE -UNDEBUG)
 add_test(NAME game_progress_page COMMAND game_progress_page_test)
 # the item menu's pages through the game's look and the HUD store: every line in the game's font while scrolling
+add_executable(mod_hud_font_test runtime/tools/mod_hud_font_test.cpp runtime/src/mods/mod_hud_font.cpp)
+target_include_directories(mod_hud_font_test PRIVATE runtime/src runtime/include)
+target_compile_options(mod_hud_font_test PRIVATE -UNDEBUG)
+add_test(NAME mod_hud_font COMMAND mod_hud_font_test)
 add_executable(game_pages_font_test runtime/tools/game_pages_font_test.cpp runtime/src/mods/game_look.cpp)
 target_include_directories(game_pages_font_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(game_pages_font_test PRIVATE -UNDEBUG)
@@ -2352,7 +2356,7 @@ add_test(NAME story_scene_native_contract COMMAND story_scenes_native_test)
 add_test(NAME mod_world_content_startup COMMAND mod_package_test --world-content-startup
   "${CMAKE_SOURCE_DIR}/examples/guest-mods/sdk-v3-windfall")
 
-add_executable(guest_hooks_test runtime/tools/guest_hooks_test.cpp runtime/tools/guest_hooks_body.c runtime/src/fixed_seed.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/story_native_event_dispatch.cpp runtime/src/mods/story_native_event_depth.cpp runtime/src/mods/story_native_event_game_thread.cpp runtime/src/mods/story_native_stage_owner_hooks.cpp runtime/src/mods/story_native_setinfo_diagnostic.cpp runtime/src/mods/story_native_setinfo_observation.cpp runtime/src/mods/story_native_setinfo_candidate.cpp runtime/src/mods/story_native_sarc_extent.cpp runtime/src/mods/story_native_bfres_extent.cpp runtime/src/guest_addr_identity.c)
+add_executable(guest_hooks_test runtime/tools/guest_hooks_test.cpp runtime/tools/guest_hooks_body.c runtime/src/mods/mod_hud_font.cpp runtime/src/fixed_seed.cpp runtime/src/mods/guest_png.cpp runtime/src/mods/mod_archive.cpp runtime/src/mods/story_native_event_dispatch.cpp runtime/src/mods/story_native_event_depth.cpp runtime/src/mods/story_native_event_game_thread.cpp runtime/src/mods/story_native_stage_owner_hooks.cpp runtime/src/mods/story_native_setinfo_diagnostic.cpp runtime/src/mods/story_native_setinfo_observation.cpp runtime/src/mods/story_native_setinfo_candidate.cpp runtime/src/mods/story_native_sarc_extent.cpp runtime/src/mods/story_native_bfres_extent.cpp runtime/src/guest_addr_identity.c)
 # The entry musttail regression must reach the optimized backend even in Debug builds.
 set_source_files_properties(runtime/tools/guest_hooks_body.c PROPERTIES COMPILE_OPTIONS "-O3")
 target_include_directories(guest_hooks_test PRIVATE runtime/include runtime/src)

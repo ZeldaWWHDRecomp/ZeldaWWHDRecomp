@@ -548,6 +548,27 @@ Older hosts refuse reversed UVs and drop the whole list, so check first:
 hosts that draw them and 0 before. Rotation, tint, blending and clips work as for any image.
 Other element kinds keep the old rule (`u1 >= u0`, `v1 >= v0`).
 
+**Text in the game's font.** A text element is drawn in the port's font. Set its `image` to `WWHD_HUD_FONT_MESSAGE` for the font
+of the game's talks, or to `WWHD_HUD_FONT_MENU` for that of its menus, and it looks like the game's own: a name card, a sign, a
+result at the end of a minigame. Everything else about the element stays the same.
+
+```c
+static wwhd_hud_element name = {.kind = WWHD_HUD_TEXT, .size = 48, .thickness = 1, .u1 = 1, .v1 = 1, .rgba = 0xFFFFFFFF,
+                                .text = "Ophion", .text_bytes = 6, .image = WWHD_HUD_FONT_MESSAGE};
+const f32 w = wwhd_hud_text_width(name.image, name.text, name.text_bytes, name.size);  /* 0: in the port's font */
+name.x = 640 - (w ? w : 150) / 2;
+```
+
+- The letters are read from the player's running game, in its language, when they are first needed. Your package carries none.
+- A text is drawn in the port's font as a whole when the game's font isn't loaded yet, lacks one of its characters, or when it has
+  Hebrew or Arabic letters. `wwhd_hud_text_width` is 0 then, so ask it every step rather than once at the start.
+- Per list up to 16 different lines of 256 bytes each can be in the game's fonts (the same line drawn several times for an
+  outline or a shadow counts once per colour); further ones are drawn in the port's font, with a message
+  in the log. `\n` starts a new line, `size` units below. A line is composed once and kept while it is in use, so a text that stays costs nothing;
+  avoid one that is different in every step.
+- Older ports ignore the field and draw the text in their own font. `wwhd_hud_game_font()` (the unsigned setting
+  `hud.game-font.version`) is 1 where the fonts work. No new host service is imported, so the mod loads on older ports too.
+
 `WWHD_HUD_API_VERSION` is 3 (v3: mirrored images and the game's layout texts, see
 [The game's layout art](#the-games-layout-art)); the 72-byte element, the guest module ABI
 and manifest `guest.api_version` stay as they are, and v3 imports no new host service. Hosts

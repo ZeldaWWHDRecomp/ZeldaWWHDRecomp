@@ -46,6 +46,7 @@ struct Command {
     uint32_t rgba=0xFFFFFFFF;
     std::string text;
     std::shared_ptr<const Image> image;
+    uint32_t font=0;  // a mod's text that asks for one of the game's fonts (mod_hud_font.h), until its list is finished
 };
 struct List {
     std::string owner;
@@ -53,6 +54,7 @@ struct List {
     size_t text_bytes=0,vertices=0;
     uint32_t clip_depth=0;
     bool invalid=false;
+    bool fonts=false;  // it has a text that asks for one of the game's fonts
     uint64_t step=0;  // the logic step it was committed in (Store::set_step)
     std::vector<Command> commands;
 };
@@ -148,6 +150,7 @@ class Store {
         }
         if(command.kind==Command::ClipPush)++list.clip_depth;
         if(command.kind==Command::ClipPop)--list.clip_depth;
+        list.fonts|=command.font!=0;
         list.text_bytes+=command.text.size();list.vertices+=vertices;
         list.commands.push_back(std::move(command));return true;
     }
@@ -219,6 +222,20 @@ public:
         std::lock_guard lock(mutex);auto it=images.find(h);
         if(it==images.end()||it->second.owner!=owner)return false;
         images.erase(it);return true;
+    }
+    // The commands of a list that is being recorded, taken out (false: no text in it asks for a game font, or the list is dropped
+    // anyway: nothing is touched) and put back changed
+    // by the port (a mod's texts in the game's font become pictures, mod_hud_font.h). Pictures count as any element's.
+    bool take(const std::string& owner,Handle h,std::vector<Command>& out) {
+        std::lock_guard lock(mutex);auto it=pending.find(h);
+        if(it==pending.end()||it->second.owner!=owner||it->second.invalid||!it->second.fonts)return false;
+        out=std::move(it->second.commands);it->second.commands.clear();return true;
+    }
+    void put(const std::string& owner,Handle h,std::vector<Command> commands) {
+        std::lock_guard lock(mutex);auto it=pending.find(h);
+        if(it==pending.end()||it->second.owner!=owner)return;
+        if(commands.size()>kMaxCommands+64){it->second.invalid=true;errors[owner]="HUD draw list dropped: too many elements";}
+        it->second.commands=std::move(commands);
     }
     bool commit(const std::string& owner,Handle h) {
         std::lock_guard lock(mutex);auto it=pending.find(h);
