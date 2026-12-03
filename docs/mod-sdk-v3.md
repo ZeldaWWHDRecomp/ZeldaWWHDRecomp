@@ -1395,9 +1395,9 @@ or `"pushable"`. `attention.prompt` chooses `"check"` (the default) or `"talk"`.
 Dialogue uses the existing message and action system; static actors face Link by
 turning their whole body. Skinned models add the bounded features described below. Model counts and geometry caps bound input
 size. The runtime also measures native game heap allocations and enforces
-2 MiB per model (6 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
+2 MiB per model (8 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
 32 MiB and have their own 24 MiB within it, not the mod's 16 MiB). The mod's 16 MiB are for everything of it that is loaded at
-the same time, also in the rooms next door: a boss of 6 MiB with its effects and a second big creature fit. Shared model resources count
+the same time, also in the rooms next door: a boss of 8 MiB with its effects and a second big creature of 6 fit. Shared model resources count
 once; actor instances count separately. Cached model resources remain charged
 until the game unloads them. Loading preserves at least 8 MiB in the backing
 archive heap and 1 MiB in the actor heap's parent. A model that cannot fit fails
@@ -1505,16 +1505,21 @@ skinned model raises them:
 | Vertices, triangles (double-sided faces twice) | 4096, 8192 | 8192, 12288 |
 | A texture's sides | up to 512 | up to 1024 (width a multiple of 64, height of 8) |
 | How textures are stored | RGBA8, one size | the game's own compressed format, with smaller copies |
-| All textures of a model | 1 MiB decoded | 4 MiB stored |
-| The model in the game's archive heap | 2 MiB | 6 MiB |
+| All textures of a model | 1 MiB decoded | 5 MiB stored |
+| The model in the game's archive heap | 2 MiB | 8 MiB |
 
 - The port compresses the textures on the player's machine: BC1 for an opaque one (0.7 MiB for 1024 × 1024 with its smaller
   copies), BC3 for one that a cut-out material uses (1.3 MiB). A cut-out's smaller copies keep the share that is drawn, so fins
   and leaves don't thin out with distance. Both formats hold few colours per 4 × 4 texels: keep strongly coloured noise and
   text out of the textures.
 - All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
-  (many phones) has them unpacked when they are first used, four to eight times as large: 4 MiB become at most 32 MiB of
+  (many phones) has them unpacked when they are first used, four to eight times as large: 5 MiB become at most 40 MiB of
   texture memory.
+- **For phones:** what counts there is the size of the pictures, not of the files. Unpacked, a 1024 × 1024 texture takes about
+  5.6 MiB with its smaller copies, a 512 × 512 one 1.4 MiB. A texture is unpacked when it is first drawn, so one that a fight
+  changes to can cause a short hitch at that moment. Keep the full size for what fills the screen (face, body), give small parts
+  small textures, and put a change to a large one where a hitch doesn't show: behind a flash, or drawn once while the creature
+  appears. These are calculated sizes; a creature with the full 5 MiB has not been measured on a phone.
 - The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
   actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
 - Without `detail`, or with `"standard"`, a model is converted exactly as before.
@@ -1535,7 +1540,7 @@ u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 
 - `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
   brighter still. It works in the shade too, there in 16 steps between 0 and 1. From 1 on the material has no shading left.
   Give everything that glows (a gem, a lamp, an eye) a material of its own.
-- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 4 MiB) instead of the
+- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 5 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
 - `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
   that code scales to 0 ("Bones from code").
