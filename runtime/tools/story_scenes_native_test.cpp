@@ -39,7 +39,7 @@ bool fake_mod=false,walk_finished=false;unsigned actor_claims=0,actor_releases=0
 std::vector<std::string> reward_flags;
 unsigned native_calls=0,end_calls=0,finished=0,sounds=0;
 unsigned particle_calls=0;bool particle_accept=true,particle_identity=true;story_particles::Placement last_particle;
-uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0,camera_resets=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
+uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0,camera_resets=0,order_calls=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
 std::vector<unsigned> mode_calls;
 uint32_t camera_body=kCamera;  // dCam_getBody: 0x248 while a stage changes (no camera process; the body is at +0x248)
 void* map(uint32_t at,uint32_t bytes){
@@ -55,7 +55,7 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     switch(fn){
     case 0x025200D4:return kPlay;
     case 0x024F8044:return camera_body;
-    case 0x0253EC0C:assert(a.size()==9&&a[0]==kPlay+0x51D0&&a[1]==3&&a[2]==1&&a[5]==0&&a[6]==0&&a[7]==0xFFFFFFFF&&a[8]==0xFF);st8(kPlay+0x5290,1);return 1;
+    case 0x0253EC0C:++order_calls;assert(a.size()==9&&a[0]==kPlay+0x51D0&&a[1]==3&&a[2]==1&&a[5]==0&&a[6]==0&&a[7]==0xFFFFFFFF&&a[8]==0xFF);st8(kPlay+0x5290,1);return 1;
     case 0x0253FD1C:if(!admit_ok)return 0;assert(ld8(kPlay+0x5290)==1);st8(kPlay+0x5290,0);st8(kPlay+0x5292,3);st16(kPlay+0x51D0+0xD8,0xFFFF);st32(kPlay+0x51D0+0xC4,0xFFFFFFFF);st32(kPlay+0x51D0+0xC8,0xFFFFFFFF);return 1;
     case 0x0253EFA8:assert(a[0]==kPlay+0x51D0);++end_calls;st8(kPlay+0x5292,0);return 1;
     case 0x02514F2C:assert(a.size()==1&&a[0]==kCamera);st8(kCamera+4,0);return 0;
@@ -193,7 +193,8 @@ int main(){
     uint8_t mid_state[story_scenes::kScratchBytes];std::memcpy(mid_state,mem::ptr(kScratch),sizeof(mid_state));
     for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
     assert(sounds==1&&ld16(kActor+0x322)==0x4000&&ld16(kActor+0x32A)==0x4000);
-    assert(!story_scenes::active()&&finished==1&&end_calls==1&&!armed&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&ld8(kPlay+0x5C22)==1&&u32_as_f32(ld32(kCamera+0x10))==123&&fade_rate==-1);
+    // the end: the camera starts again and eases from the scene's last shot (near Link), not from the view before it
+    assert(!story_scenes::active()&&finished==1&&end_calls==1&&!armed&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&ld8(kPlay+0x5C22)==1&&u32_as_f32(ld32(kCamera+0x10))!=123&&fade_rate==-1);
     // Load a state captured during that now-finished scene: guest marker restores control even
     // though no host scene is active. The loaded camera snapshot is used, not stale live state.
     std::memcpy(mem::ptr(kScratch),mid_state,sizeof(mid_state));st8(kPlay+0x5292,3);st8(kCamera+4,0);story_scenes::state_loaded();test_tick(&cpu);
@@ -212,8 +213,63 @@ int main(){
         assert(!story_scenes::active()&&end_calls==ends+1&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&camera_resets==resets+1&&u32_as_f32(ld32(kCamera+0x10))!=123);
         st8(kActor+0x326,room);
     }
+    // A last shot far from Link (another place): the view is first put close behind him, so the play camera's ease stays short.
+    {
+        SceneStep far;far.kind=SceneStep::Kind::Camera;far.frames=2;far.eye={9000,500,9000};far.target={9000,0,9500};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="far-view";view.steps={far,fin};
+        assert(story_scenes::declare("ease",{view},why));
+        uint8_t was[0x20];std::memcpy(was,mem::ptr(kActor+0x314),sizeof was);  // its place and angles, given back afterwards
+        st32(kActor+0x314,f32_as_u32(100));st32(kActor+0x318,f32_as_u32(0));st32(kActor+0x31C,f32_as_u32(200));st16(kActor+0x32A,0);  // facing +z
+        const unsigned resets=camera_resets;
+        assert(story_scenes::request("ease","far-view"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&camera_resets==resets+1&&ld8(kCamera+4)==1);
+        assert(u32_as_f32(ld32(kCamera+0x10))==100&&u32_as_f32(ld32(kCamera+0x14))==120&&u32_as_f32(ld32(kCamera+0x18))==200);  // at Link
+        assert(std::fabs(u32_as_f32(ld32(kCamera+0x1C))-100)<1&&std::fabs(u32_as_f32(ld32(kCamera+0x24))-(200-600))<1);    // 6 m behind him
+        std::memcpy(mem::ptr(kActor+0x314),was,sizeof was);
+    }
+    // A chain: a scene whose end ("then") starts the next one hands over in the next step without a frame of play: the
+    // event stays (no end, no new order), the camera stays stopped on the last shot and the HUD hidden; only the chain's
+    // last scene gives them back (the camera easing on from its last shot).
+    {
+        SceneStep shot;shot.kind=SceneStep::Kind::Camera;shot.frames=2;shot.eye={1,2,3};shot.target={4,5,6};
+        SceneStep last;last.kind=SceneStep::Kind::End;StoryAction go;go.kind=StoryAction::Kind::StartScene;go.id="second";last.then={go};
+        ManifestScene first;first.id="first";first.steps={shot,last};
+        SceneStep shot2=shot;shot2.eye={7,8,9};SceneStep end2;end2.kind=SceneStep::Kind::End;
+        ManifestScene second;second.id="second";second.steps={shot2,end2};
+        assert(story_scenes::declare("chain",{first,second},why));
+        story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string& mod,const std::vector<StoryAction>& acts){
+            for(const auto& x:acts)if(x.kind==StoryAction::Kind::StartScene&&!story_scenes::request(mod,x.id))return false;return true;});
+        const unsigned ends=end_calls,orders=order_calls;const float view=u32_as_f32(ld32(kCamera+0x10));
+        assert(story_scenes::request("chain","first"));test_tick(&cpu);assert(story_scenes::active()&&order_calls==orders+1&&ld8(kCamera+4)==0);
+        bool gap_seen=false;unsigned ticks=0;
+        while(ticks++<40&&end_calls==ends){
+            test_tick(&cpu);
+            if(!story_scenes::active())gap_seen=true;
+            // every step of the chain: the event held, the camera stopped, the HUD hidden
+            assert(ld8(kPlay+0x5292)==3&&ld8(kCamera+4)==0&&ld8(kPlay+0x5C22)==0);
+            if(story_scenes::active()&&u32_as_f32(ld32(kCamera+0x1C))==7)break;  // the second scene's shot
+        }
+        assert(end_calls==ends&&order_calls==orders+1&&u32_as_f32(ld32(kCamera+0x1C))==7);
+        (void)gap_seen;
+        for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&end_calls==ends+1&&order_calls==orders+1&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&ld8(kPlay+0x5C22)==1&&u32_as_f32(ld32(kCamera+0x10))==4&&view!=4);  // the camera eases on from the last scene's shot
+        // chained next scene fails preflight -> control back: the next scene's preflight refuses it (an animation of an
+        // actor that isn't there); acquire takes nothing, the scene has left the queue, and the chain ends in the same
+        // step with the whole restore. Nothing retries: the event, camera and HUD stay with the player afterwards.
+        SceneStep pose;pose.kind=SceneStep::Kind::Animation;pose.frames=2;pose.actor="nobody";pose.clip="wave";second.steps={pose,end2};
+        assert(story_scenes::declare("chain-refused",{first,second},why));
+        story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string& id){return id=="nobody"?0u:kActor;},[](const std::string& mod,const std::vector<StoryAction>& acts){
+            for(const auto& x:acts)if(x.kind==StoryAction::Kind::StartScene&&!story_scenes::request(mod,x.id))return false;return true;});
+        assert(story_scenes::request("chain-refused","first"));test_tick(&cpu);assert(story_scenes::active());for(unsigned i=0;i<60&&story_scenes::active();++i)test_tick(&cpu);test_tick(&cpu);
+        assert(!story_scenes::active()&&end_calls==ends+2&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&ld8(kPlay+0x5C22)==1);
+        const unsigned orders_after=order_calls;
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);  // no retry of the refused scene, no new event or camera hold
+        assert(!story_scenes::active()&&end_calls==ends+2&&order_calls==orders_after&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&ld8(kPlay+0x5C22)==1);
+        story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string&,const std::vector<StoryAction>& actions){++finished;for(const auto& a:actions)reward_flags.push_back(a.id);return true;});
+    }
     // Interruption by a different native event never resets the new owner's control/camera.
-    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==6&&ld8(kPlay+0x5292)==1);
+    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==9&&ld8(kPlay+0x5292)==1);
     SceneStep move;move.kind=SceneStep::Kind::Move;move.frames=4;s.steps={move,end};assert(!story_scenes::declare("unsupported",{s},why));assert(why.find("placed resident")!=std::string::npos);
     st8(kPlay+0x5292,0);move.actor="resident";move.position={10,0,20};s.id="walking";s.steps={move,end};
     st16(kActor+8,0x175);st32(kActor+0x8A0,kActor+0x2000);st32(kActor+0x8C0,f32_as_u32(30));st32(kActor+0x2000+0x40,f32_as_u32(100));

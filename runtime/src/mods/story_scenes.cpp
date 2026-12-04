@@ -29,7 +29,9 @@ using namespace story_notebook;
 const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253FD1C),kEnd=GC(0x0253EFA8);
 const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
 const uint32_t kMessageManager=GD(0x101F4B5C),kMessage=GC(0x025F7DB0),kMessageStatus=GC(0x025F795C),kSetMessageStatus=GC(0x025F74D0),kResetMessage=GC(0x025F78C4),kFade=GC(0x025F069C);
-constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326;
+constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326,kAngleY=0x32A;
+// a scene's last shot nearer Link than this (units): the play camera eases from it; farther: from close behind him
+constexpr float kEaseFrom=1500.f;
 const uint32_t kPlayer=GI(0x5B34);
 const uint32_t kCalcTrim=GC(0x024FF8A0),kHideHud=GC(0x025916C4),kShowHud=GC(0x0259169C);
 const uint32_t kSearchActor=GC(0x025D54C4);
@@ -50,6 +52,14 @@ Cpu* g_cpu=nullptr;
 Resolve g_resolve;
 Actions g_actions;ResolvePlace g_places;ResolveParticle g_particle_resolve;std::map<std::string,MusicHook> g_music;
 StopReason g_restore_reason=StopReason::Aborted;uint32_t g_lease_serial=0;
+// A chain: a scene's end ("then") started another scene. The next one takes over this event, the camera holding the
+// last shot and the hidden HUD in the next step, so no frame of play shows between them; the camera, HUD and fade from
+// before the chain's first scene (the lease's snapshot) come back only when the chain ends (end_chain).
+bool g_chain_wanted=false,g_chained=false;
+// The way back to play: for kEaseFrames camera frames after a scene's end the drawn view blends from the scene's last shot
+// into the play camera's own (as the game leaves a talk: about 8 frames), instead of cutting to it.
+constexpr unsigned kEaseFrames=12;
+struct Ease{uint32_t camera=0;unsigned left=0;float center[3]{},eye[3]{};} g_ease;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -145,6 +155,8 @@ void restore(bool loaded,bool immediate=false) {
     if(!g_cpu||!g_call||!g_scratch||ld32(g_scratch)!=kMarker){g_cleanup_pending=false;return;}
     const uint32_t play=call(kPlay),camera=call(kCamera);
     const bool ours=owns(play);
+    const bool chain=g_chain_wanted&&!loaded&&g_restore_reason==StopReason::Finished&&ours&&!ld8(play+0x5140+12);
+    g_chain_wanted=false;g_chained=false;
     if(!g_cleanup_pending){
         const uint32_t guest_index=ld32(g_scratch+SceneIndex);
         const Entry* guest=guest_index<g_entries.size()?&g_entries[guest_index]:nullptr;
@@ -185,12 +197,29 @@ void restore(bool loaded,bool immediate=false) {
                 call(kResetMessage,{manager});st8(g_scratch+12,0);
             }
         }
+        if(chain){  // the next scene takes over: the event, the camera on its last shot and the HUD stay as they are
+            g_chained=true;g_cleanup_pending=false;g_active_input.store(false,std::memory_order_relaxed);
+            LOG("[scenes] chained: the next scene takes over the event, the camera and the HUD");
+            return;
+        }
         // The player's camera comes back after every end (finished, skipped or interrupted) while it is the one the
-        // scene took: the view from before the scene where Link still is in that room; elsewhere (a demo or the
-        // scene's steps took him into another room) the reset alone puts it behind Link, as the editor's fly camera does.
+        // scene took. It eases from the scene's last shot to the play camera behind Link, as the game leaves a talk
+        // (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would travel
+        // from there through walls). A last shot far from Link (another place) is first put close behind him, so the
+        // ease stays short.
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
+            if(const uint32_t link=ld32(play+kPlayer)) {
+                const WorldPoint at=position(link);
+                const float dx=u32_as_f32(ld32(camera+0x1C))-at.x,dy=u32_as_f32(ld32(camera+0x20))-at.y,dz=u32_as_f32(ld32(camera+0x24))-at.z;
+                if(!(dx*dx+dy*dy+dz*dz<=kEaseFrom*kEaseFrom)) {
+                    const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
+                    point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
+                }
+            }
+            // the last shot, for the blend into the play camera (a far one was put behind Link above: no blend from it)
+            g_ease.camera=camera;g_ease.left=kEaseFrames;
+            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
             // Camera writes are limited to verified view fields; native reset refreshes caches.
-            if(same_room(play))std::memcpy(mem::ptr(camera+0x10),mem::ptr(g_scratch+32),24);
             call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
             if(ld8(g_scratch+64))call(kStartCamera,{camera});
@@ -206,10 +235,23 @@ void restore(bool loaded,bool immediate=false) {
     g_cleanup_pending=false;loaded=loaded||g_cleanup_loaded;g_cleanup_loaded=false;
     if(loaded)LOG("[scenes] state load: scene lease %s",ours?"released":"absent; loaded game event untouched");
 }
+// The chain ends without a next scene taking over (it was refused, the event was taken, a state was loaded): the
+// whole restore with the chain's first snapshot.
+void end_chain(){if(!g_chained)return;g_chained=false;LOG("[scenes] chain ends: control back");restore(false,true);}
 class NativeDriver final:public Driver {
 public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
+        g_ease.left=0;
+        if(g_chained){  // the event and the snapshot from before the chain stay; a new lease for this scene
+            if(ld32(g_scratch)!=kMarker||!owns(call(kPlay)))return false;
+            g_chained=false;
+            std::memset(mem::ptr(g_scratch+168),0,kScratchBytes-168);st32(g_scratch+SceneIndex,uint32_t(g_current));if(!++g_lease_serial)++g_lease_serial;st32(g_scratch+LeaseID,g_lease_serial);
+            st32(g_scratch+108,0);st8(g_scratch+12,0);st8(g_scratch+13,0);st32(g_scratch+160,0);
+            g_active_input.store(true,std::memory_order_relaxed);
+            LOG("[scenes] %s:%s started (chained: the previous scene's event and camera)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str());
+            return true;
+        }
         const uint32_t play=call(kPlay),camera=call(kCamera);
         if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
         // Native compulsory admission with no event resource/partners: no stage flags, no
@@ -354,7 +396,10 @@ public:
     bool finish() override {
         g_restore_reason=StopReason::Finished;if(!restore_music())return false;
         const auto& end=g_entries[g_current].scene.steps[g_player.step()];
-        return end.then.empty()||(g_actions&&g_actions(g_entries[g_current].mod,end.then));
+        const size_t queued=g_queue.size();
+        const bool ok=end.then.empty()||(g_actions&&g_actions(g_entries[g_current].mod,end.then));
+        g_chain_wanted=ok&&g_queue.size()>queued;  // its actions queued the next scene
+        return ok;
     }
     void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));}
 } g_driver;
@@ -454,6 +499,19 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             return;
         }
         g_original(c,kCalcTrim);
+        if(g_ease.left&&camera==g_ease.camera&&!g_player.active()) {
+            // the blend from the last shot (smoothstep): the centre in a line, the eye round it (its direction, distance
+            // and height around the centre), so it swings round Link instead of passing through him
+            const float u=1.f-float(--g_ease.left)/float(kEaseFrames),t=u*u*(3.f-2.f*u);
+            float c1[3],e1[3],c[3];
+            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));c[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
+            const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],oy0=g_ease.eye[1]-g_ease.center[1];
+            const float ox1=e1[0]-c1[0],oz1=e1[2]-c1[2],oy1=e1[1]-c1[1];
+            const float r0=std::sqrt(ox0*ox0+oz0*oz0),r1=std::sqrt(ox1*ox1+oz1*oz1),a0=std::atan2(ox0,oz0),a1=std::atan2(ox1,oz1);
+            float da=a1-a0;while(da>3.14159265f)da-=6.2831853f;while(da<-3.14159265f)da+=6.2831853f;
+            const float a=a0+da*t,r=r0+(r1-r0)*t,oy=oy0+(oy1-oy0)*t;
+            point(camera+0x10,{c[0],c[1],c[2]});point(camera+0x1C,{c[0]+std::sin(a)*r,c[1]+oy,c[2]+std::cos(a)*r});
+        }
     });
     g_trim_installed=true;
 }
@@ -530,12 +588,15 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         if(skip_edge)g_swallow_plus.store(true,std::memory_order_relaxed);
         g_pending.erase(*g_queue.pop());clear_native_deferral();g_cpu=nullptr;return;
     }
-    if(g_queue.size()&&!ld8(play+kMode)&&!ld8(play+kOrderCount)){
+    const bool chained=g_chained&&ld32(g_scratch)==kMarker&&owns(play);
+    if(g_chained&&(!chained||!g_queue.size()))end_chain();
+    if(g_queue.size()&&(chained||(!ld8(play+kMode)&&!ld8(play+kOrderCount)))){
         g_current=*g_queue.front();
         if(g_native_deferred&&*g_native_deferred!=g_current)clear_native_deferral();
         g_starting=true;
         struct Starting{~Starting(){g_starting=false;}}starting;
-        auto native=g_native_player.start(cpu,g_entries[g_current].mod,g_entries[g_current].scene,g_generation,
+        // a chained scene plays on the event its predecessor holds (the native route would order its own)
+        auto native=chained?story_native_scene_playback::StartResult::WholeFallback:g_native_player.start(cpu,g_entries[g_current].mod,g_entries[g_current].scene,g_generation,
             [](const std::string&mod,const std::vector<StoryAction>&rewards){return rewards.empty()||(g_actions&&g_actions(mod,rewards));});
         if(native==story_native_scene_playback::StartResult::Deferred){
             if(g_abort_pending||g_loaded){clear_native_deferral();g_abort_pending=false;g_cpu=nullptr;return;}
@@ -557,6 +618,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         std::vector<Timing> timing;
         for(const auto& s:g_entries[g_current].scene.steps)timing.push_back({s.kind==SceneStep::Kind::End?0:std::max(1u,s.frames),s.kind==SceneStep::Kind::End,s.successors});
         g_player.start(std::move(timing),g_driver,g_generation,false);
+        if(g_chained)end_chain();  // the chained scene did not take over (its preflight refused it): control back
         if(g_abort_pending){g_abort_pending=false;g_player.stop(StopReason::Aborted);}
     }g_cpu=nullptr;
 }
@@ -564,7 +626,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_ease.left=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}
