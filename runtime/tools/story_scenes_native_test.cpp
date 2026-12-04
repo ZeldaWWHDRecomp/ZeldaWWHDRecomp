@@ -33,7 +33,7 @@
 #endif
 void log_msg(const char*,...){}
 namespace {
-constexpr uint32_t kArena=0x20000000,kPlay=kArena,kCamera=kArena+0x10000,kManager=kArena+0x20000,kScratch=kArena+0x30000,kActor=kArena+0x40000;
+constexpr uint32_t kArena=0x20000000,kPlay=kArena,kCamera=kArena+0x10000,kLookC=kArena+0x10000-0x248+0xE8,kLookE=kArena+0x10000-0x248+0xDC,kLookF=kArena+0x10000-0x248+0xD4,kManager=kArena+0x20000,kScratch=kArena+0x30000,kActor=kArena+0x40000;
 std::map<uint32_t,void(*)(Cpu*)> choice_hooks;bool native_choice=false;unsigned choice_answer=0;
 bool fake_mod=false,walk_finished=false;unsigned actor_claims=0,actor_releases=0,actor_paths=0,actor_animations=0;uint32_t actor_lease=0;std::vector<story_notebook::WorldPoint> last_path;
 std::vector<std::string> reward_flags;
@@ -63,7 +63,8 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     case 0x02515280:st32(kCamera+0x600,a[1]);return 1;
     case 0x02515048:assert(a.size()==1&&a[0]==kCamera);++camera_resets;return 1;
     case 0x024FCBE8:assert(a.size()==4&&a[0]==kCamera&&a[3]==0x7F);++line_checks;return line_blocked?1:0;  // dCamera_c::lineBGCheck
-    case 0x02514F50:assert(a.size()==3);std::memcpy(mem::ptr(kCamera+0x10),mem::ptr(a[1]),12);std::memcpy(mem::ptr(kCamera+0x1C),mem::ptr(a[2]),12);return 1;
+    case 0x02514F50:assert(a.size()==3);std::memcpy(mem::ptr(kCamera+0x10),mem::ptr(a[1]),12);std::memcpy(mem::ptr(kCamera+0x1C),mem::ptr(a[2]),12);
+        std::memcpy(mem::ptr(kLookC),mem::ptr(a[1]),12);std::memcpy(mem::ptr(kLookE),mem::ptr(a[2]),12);return 1;  // and the camera's Run draws it (its look-at)
     case 0x025F7DB0:assert(armed&&a[0]==kManager&&a[1]==0x2CF3&&a[2]==0);if(native_choice){Cpu nested=*c;nested.r[3]=kManager;nested.r[4]=0x2CF3;nested.r[5]=0;choice_hooks.at(0x025F7980)(&nested);if(nested.r[3]==0xFFFFFFFFu)return nested.r[3];st32(kManager+0x948,choice_answer);}message_status=14;return 1;
     case 0x025F50E8:assert(a.size()==4&&a[0]==kArena+0x1000&&a[1]==kManager+0x14);assert(std::strcmp(reinterpret_cast<char*>(mem::ptr(ld32(a[2]))),"dummy")==0);st32(kManager+0x240,kArena+0x2000);st32(kManager+0x1C,kArena+0x1800);st32(kArena+0x1800+4,8);st32(kManager+0x12C,7);return 1;
     case 0x026AE194:assert(a==std::vector<uint32_t>({kArena+0x6000,7,0x2CF3,1,0}));st32(kArena+0x6000+0x5C,0x2CF3);return 1;
@@ -224,32 +225,35 @@ int main(){
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&ld8(kCamera+4)==1);
-        auto play_view=[]{st32(kCamera+0x10,f32_as_u32(0));st32(kCamera+0x14,f32_as_u32(150));st32(kCamera+0x18,f32_as_u32(0));
-                          st32(kCamera+0x1C,f32_as_u32(400));st32(kCamera+0x20,f32_as_u32(250));st32(kCamera+0x24,f32_as_u32(200));};  // a short swing
+        auto play_view=[]{st32(kLookC,f32_as_u32(0));st32(kLookC+4,f32_as_u32(150));st32(kLookC+8,f32_as_u32(0));
+                          st32(kLookE,f32_as_u32(400));st32(kLookE+4,f32_as_u32(250));st32(kLookE+8,f32_as_u32(200));};  // a short swing
         Cpu frame{};frame.r[3]=kCamera;line_blocked=false;const unsigned checks=line_checks;
         // first the play camera settles unseen: while it is still, three frames hold the last shot, then the blend starts
-        for(unsigned i=0;i<10&&line_checks==checks;++i){play_view();trim_hook(&frame);if(line_checks==checks)assert(u32_as_f32(ld32(kCamera+0x24))==100);}
-        assert(line_checks>checks&&u32_as_f32(ld32(kCamera+0x24))!=200);  // blended: not yet the play camera's eye
+        for(unsigned i=0;i<10&&line_checks==checks;++i){play_view();trim_hook(&frame);if(line_checks==checks)assert(u32_as_f32(ld32(kLookE+8))==100);}
+        assert(line_checks>checks&&u32_as_f32(ld32(kLookE+8))!=200);  // blended: not yet the play camera's eye
         line_blocked=true;play_view();trim_hook(&frame);
-        assert(u32_as_f32(ld32(kCamera+0x24))==200&&u32_as_f32(ld32(kCamera+0x1C))==400);  // blocked: the play camera's view at once
+        assert(u32_as_f32(ld32(kLookE+8))==200&&u32_as_f32(ld32(kLookE))==400);  // blocked: the play camera's view at once
         line_blocked=false;const unsigned after=line_checks;play_view();trim_hook(&frame);
-        assert(line_checks==after&&u32_as_f32(ld32(kCamera+0x24))==200);  // and no more blending
+        assert(line_checks==after&&u32_as_f32(ld32(kLookE+8))==200);  // and no more blending
     }
     // The play camera steering by itself after the end (round firs, which a line check doesn't see): the drawn view holds
     // the last shot while it moves; once it has settled a short swing blends, a long one (here half way round Link) cuts.
     {
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        st32(kLookF,f32_as_u32(55));  // the scene's shot is drawn with its own field of view
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active());
         Cpu frame{};frame.r[3]=kCamera;line_blocked=false;const unsigned checks=line_checks;
-        for(unsigned i=0;i<8;++i){  // steering: its eye moves 100 units a frame; the held view stays the last shot
-            st32(kCamera+0x10,f32_as_u32(0));st32(kCamera+0x14,f32_as_u32(150));st32(kCamera+0x18,f32_as_u32(0));
-            st32(kCamera+0x1C,f32_as_u32(float(i)*100));st32(kCamera+0x20,f32_as_u32(250));st32(kCamera+0x24,f32_as_u32(-600));
-            trim_hook(&frame);assert(u32_as_f32(ld32(kCamera+0x1C))==300&&u32_as_f32(ld32(kCamera+0x24))==100);
+        for(unsigned i=0;i<8;++i){  // steering: its eye moves 100 units a frame (with the play camera's field of view 30); the
+                                    // picture stays the last shot, with its own field of view
+            st32(kLookF,f32_as_u32(30));
+            st32(kLookC,f32_as_u32(0));st32(kLookC+4,f32_as_u32(150));st32(kLookC+8,f32_as_u32(0));
+            st32(kLookE,f32_as_u32(float(i)*100));st32(kLookE+4,f32_as_u32(250));st32(kLookE+8,f32_as_u32(-600));
+            trim_hook(&frame);assert(u32_as_f32(ld32(kLookE))==300&&u32_as_f32(ld32(kLookE+8))==100&&u32_as_f32(ld32(kLookF))==55);
         }
         // settled behind Link (z -600: half way round from the last shot at z +100): a cut, no blend and no line check
-        for(unsigned i=0;i<6;++i){st32(kCamera+0x1C,f32_as_u32(0));st32(kCamera+0x24,f32_as_u32(-600));trim_hook(&frame);}
-        assert(line_checks==checks&&u32_as_f32(ld32(kCamera+0x24))==-600&&u32_as_f32(ld32(kCamera+0x1C))==0);
+        for(unsigned i=0;i<6;++i){st32(kLookE,f32_as_u32(0));st32(kLookE+8,f32_as_u32(-600));trim_hook(&frame);}
+        assert(line_checks==checks&&u32_as_f32(ld32(kLookE+8))==-600&&u32_as_f32(ld32(kLookE))==0);
     }
     // A finished demo's last frame: while a scene runs, each camera frame lets the demo hold its last shot (the frame the
     // game has removed the demo and the port has not yet released it showed the play camera between demo and scene)
@@ -272,13 +276,13 @@ int main(){
         assert(story_scenes::request("ease","far-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&camera_resets==resets+1&&ld8(kCamera+4)==1);
-        assert(u32_as_f32(ld32(kCamera+0x1C))==9000&&u32_as_f32(ld32(kCamera+0x24))==9000);  // the last shot, as it was
+        assert(u32_as_f32(ld32(kLookE))==9000&&u32_as_f32(ld32(kLookE+8))==9000);  // the last shot, as it was
         Cpu frame{};frame.r[3]=kCamera;
         for(unsigned i=0;i<6;++i){  // the play camera settled behind Link: held for a few frames, then a cut (no blend)
-            st32(kCamera+0x10,f32_as_u32(0));st32(kCamera+0x14,f32_as_u32(150));st32(kCamera+0x18,f32_as_u32(0));
-            st32(kCamera+0x1C,f32_as_u32(0));st32(kCamera+0x20,f32_as_u32(250));st32(kCamera+0x24,f32_as_u32(-600));trim_hook(&frame);
+            st32(kLookC,f32_as_u32(0));st32(kLookC+4,f32_as_u32(150));st32(kLookC+8,f32_as_u32(0));
+            st32(kLookE,f32_as_u32(0));st32(kLookE+4,f32_as_u32(250));st32(kLookE+8,f32_as_u32(-600));trim_hook(&frame);
         }
-        assert(line_checks==checks&&u32_as_f32(ld32(kCamera+0x24))==-600&&u32_as_f32(ld32(kCamera+0x1C))==0);
+        assert(line_checks==checks&&u32_as_f32(ld32(kLookE+8))==-600&&u32_as_f32(ld32(kLookE))==0);
     }
     // A chain: a scene whose end ("then") starts the next one hands over in the next step without a frame of play: the
     // event stays (no end, no new order), the camera stays stopped on the last shot and the HUD hidden; only the chain's

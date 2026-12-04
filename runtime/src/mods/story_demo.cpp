@@ -895,11 +895,17 @@ bool hold_last_shot(uint32_t camera) {
     if (ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) return false;  // it still plays
     const float ox = u32_as_f32(ld32(g_arena + Origin)), oy = u32_as_f32(ld32(g_arena + Origin + 4)), oz = u32_as_f32(ld32(g_arena + Origin + 8));
     const float a = u32_as_f32(ld32(g_arena + Origin + 12)) * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
-    uint32_t at = camera + 0x10;  // target (centre), then eye
-    for (const auto* t : {&g_demo.target, &g_demo.eye}) {
-        const auto& v = t->keys.back().value;
-        st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
-        at += 12;
+    // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
+    // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
+    const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
+    for (int k = 0; k < 2; ++k) {
+        const uint32_t to[2] = {centre[k], eye[k]};
+        int i = 0;
+        for (const auto* t : {&g_demo.target, &g_demo.eye}) {
+            const auto& v = t->keys.back().value;
+            const uint32_t at = to[i++];
+            st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
+        }
     }
     return true;
 }

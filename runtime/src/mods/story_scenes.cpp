@@ -61,7 +61,12 @@ constexpr unsigned kEaseFrames=12;
 // steers to where it wants (up to kSettleFrames; settled once its eye moves less than kStill units a frame for 3 frames).
 // Then a short swing (under kMaxSwing round Link and kMaxTravel units) blends; a longer one cuts.
 constexpr unsigned kSettleFrames=40,kStillFrames=3;constexpr float kStill=5.f,kMaxSwingDeg=60.f,kMaxTravel=500.f;
-struct Ease{uint32_t camera=0;unsigned left=0,settle=0,still=0;float center[3]{},eye[3]{},last_eye[3]{},prev[3]{};bool settling=false,primed=false;} g_ease;
+struct Ease{uint32_t camera=0;unsigned left=0,settle=0,still=0;float center[3]{},eye[3]{},last_eye[3]{},prev[3]{},fovy=0;uint16_t bank=0;bool settling=false,primed=false;} g_ease;
+// What the picture is drawn from: the camera process's look-at (view_class: fovy 0xD4, eye 0xDC, centre 0xE8, bank 0x100),
+// which the camera's Run fills each frame and store/view_setup draw from after the trim (the hook below runs between
+// them). The body (dCamera_c) the hook gets sits 0x248 into the process. Its own centre and eye (+0x10/+0x1C) are where
+// it steers from: left alone, so it settles unseen.
+constexpr int32_t kLookFovy=0xD4-0x248,kLookEye=0xDC-0x248,kLookCenter=0xE8-0x248,kLookBank=0x100-0x248;
 // the camera's own line check (dCamera_c::lineBGCheck(start, end, flags), the walls and floors it keeps out of)
 const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
@@ -215,7 +220,9 @@ void restore(bool loaded,bool immediate=false) {
             // the last shot: held while the play camera settles, then blended into it or (a long way, as from a far shot) cut
             // to it. Nothing is placed behind Link by his facing: that place may be inside an actor (Nine stood there).
             g_ease.camera=camera;g_ease.left=0;g_ease.settling=true;g_ease.settle=g_ease.still=0;g_ease.primed=false;
-            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
+            // the picture as it was last drawn (its look-at, with the field of view and bank of the scene's shot)
+            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+kLookEye+4*k));}
+            g_ease.fovy=u32_as_f32(ld32(camera+kLookFovy));g_ease.bank=ld16(camera+kLookBank);
             // Camera writes are limited to verified view fields; native reset refreshes caches.
             call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
@@ -500,14 +507,15 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
         }
         g_original(c,kCalcTrim);
         if(g_ease.settling&&camera==g_ease.camera&&!g_player.active()) {
-            float c1[3],e1[3];
-            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
+            float c1[3],e1[3];  // the camera's own view this frame (its Run has just drawn it into the look-at)
+            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));e1[k]=u32_as_f32(ld32(camera+kLookEye+4*k));}
             const float mx=e1[0]-g_ease.prev[0],my=e1[1]-g_ease.prev[1],mz=e1[2]-g_ease.prev[2];
             g_ease.still=g_ease.primed&&mx*mx+my*my+mz*mz<kStill*kStill?g_ease.still+1:0;
             for(int k=0;k<3;++k)g_ease.prev[k]=e1[k];
             g_ease.primed=true;
             if(++g_ease.settle<kSettleFrames&&g_ease.still<kStillFrames) {  // still steering: the held view
-                point(camera+0x10,{g_ease.center[0],g_ease.center[1],g_ease.center[2]});point(camera+0x1C,{g_ease.eye[0],g_ease.eye[1],g_ease.eye[2]});
+                point(camera+kLookCenter,{g_ease.center[0],g_ease.center[1],g_ease.center[2]});point(camera+kLookEye,{g_ease.eye[0],g_ease.eye[1],g_ease.eye[2]});
+                st32(camera+kLookFovy,f32_as_u32(g_ease.fovy));st16(camera+kLookBank,g_ease.bank);
                 return;
             }
             g_ease.settling=false;
@@ -523,7 +531,8 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             // and height around the centre), so it swings round Link instead of passing through him
             const float u=1.f-float(--g_ease.left)/float(kEaseFrames),t=u*u*(3.f-2.f*u);
             float c1[3],e1[3],cn[3];
-            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));cn[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
+            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));e1[k]=u32_as_f32(ld32(camera+kLookEye+4*k));cn[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
+            const float fovy=g_ease.fovy+(u32_as_f32(ld32(camera+kLookFovy))-g_ease.fovy)*t;
             const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],oy0=g_ease.eye[1]-g_ease.center[1];
             const float ox1=e1[0]-c1[0],oz1=e1[2]-c1[2],oy1=e1[1]-c1[1];
             const float r0=std::sqrt(ox0*ox0+oz0*oz0),r1=std::sqrt(ox1*ox1+oz1*oz1),a0=std::atan2(ox0,oz0),a1=std::atan2(ox1,oz1);
@@ -540,7 +549,8 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
                 if(blocked){g_ease.left=0;LOG("[scenes] the camera's way back crosses a wall: it cuts to the play camera");return;}
             }
             for(int k=0;k<3;++k)g_ease.last_eye[k]=e[k];
-            point(camera+0x10,{cn[0],cn[1],cn[2]});point(camera+0x1C,{e[0],e[1],e[2]});
+            point(camera+kLookCenter,{cn[0],cn[1],cn[2]});point(camera+kLookEye,{e[0],e[1],e[2]});
+            if(std::isfinite(fovy)&&fovy>1&&fovy<170)st32(camera+kLookFovy,f32_as_u32(fovy));
         }
     });
     g_trim_installed=true;
