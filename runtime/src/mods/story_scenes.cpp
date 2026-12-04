@@ -30,8 +30,6 @@ const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253F
 const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
 const uint32_t kMessageManager=GD(0x101F4B5C),kMessage=GC(0x025F7DB0),kMessageStatus=GC(0x025F795C),kSetMessageStatus=GC(0x025F74D0),kResetMessage=GC(0x025F78C4),kFade=GC(0x025F069C);
 constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326,kAngleY=0x32A;
-// a scene's last shot nearer Link than this (units): the play camera eases from it; farther: from close behind him
-constexpr float kEaseFrom=1500.f;
 const uint32_t kPlayer=GI(0x5B34);
 const uint32_t kCalcTrim=GC(0x024FF8A0),kHideHud=GC(0x025916C4),kShowHud=GC(0x0259169C);
 const uint32_t kSearchActor=GC(0x025D54C4);
@@ -214,15 +212,8 @@ void restore(bool loaded,bool immediate=false) {
         // from there through walls). A last shot far from Link (another place) is first put close behind him, so the
         // ease stays short.
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
-            if(const uint32_t link=ld32(play+kPlayer)) {
-                const WorldPoint at=position(link);
-                const float dx=u32_as_f32(ld32(camera+0x1C))-at.x,dy=u32_as_f32(ld32(camera+0x20))-at.y,dz=u32_as_f32(ld32(camera+0x24))-at.z;
-                if(!(dx*dx+dy*dy+dz*dz<=kEaseFrom*kEaseFrom)) {
-                    const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
-                    point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
-                }
-            }
-            // the last shot, for the blend into the play camera (a far one was put behind Link above: no blend from it)
+            // the last shot: held while the play camera settles, then blended into it or (a long way, as from a far shot) cut
+            // to it. Nothing is placed behind Link by his facing: that place may be inside an actor (Nine stood there).
             g_ease.camera=camera;g_ease.left=0;g_ease.settling=true;g_ease.settle=g_ease.still=0;g_ease.primed=false;
             for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
             // Camera writes are limited to verified view fields; native reset refreshes caches.

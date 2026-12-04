@@ -1942,10 +1942,12 @@ hands over to it in the next step: the event, the camera on the last shot and th
 HUD stay, so no frame of play shows between the two. Only the last scene of such a chain
 gives control back. If the next scene can't start, control comes back at once.
 
-After every end (finished, skipped or broken off) the camera swings from the scene's last
-shot round Link into the play camera in about 12 frames, as the game leaves a talk. A last
-shot more than 15 m from Link starts behind him instead, so the camera never travels
-through the stage, and so does a swing that would pass a wall, a tree or the ground.
+After every end (finished, skipped or broken off) the picture holds the scene's last shot
+while the play camera settles behind Link out of sight (up to two thirds of a second). Then
+the camera swings from the last shot round Link into the play camera in about 12 frames, as
+the game leaves a talk; a longer way (more than 60 degrees round Link or 5 m) or one that
+would pass a wall or the ground cuts to the play camera instead, so the camera never
+travels through the stage.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native

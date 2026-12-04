@@ -262,20 +262,23 @@ int main(){
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
-    // A last shot far from Link (another place): the view is first put close behind him, so the play camera's ease stays short.
+    // A last shot far from Link (another place): it is held while the play camera settles behind Link, then (a long way)
+    // the camera cuts to it; nothing is placed by Link's facing (that place may be inside an actor).
     {
         SceneStep far;far.kind=SceneStep::Kind::Camera;far.frames=2;far.eye={9000,500,9000};far.target={9000,0,9500};
         SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="far-view";view.steps={far,fin};
         assert(story_scenes::declare("ease",{view},why));
-        uint8_t was[0x20];std::memcpy(was,mem::ptr(kActor+0x314),sizeof was);  // its place and angles, given back afterwards
-        st32(kActor+0x314,f32_as_u32(100));st32(kActor+0x318,f32_as_u32(0));st32(kActor+0x31C,f32_as_u32(200));st16(kActor+0x32A,0);  // facing +z
-        const unsigned resets=camera_resets;
+        const unsigned resets=camera_resets,checks=line_checks;
         assert(story_scenes::request("ease","far-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&camera_resets==resets+1&&ld8(kCamera+4)==1);
-        assert(u32_as_f32(ld32(kCamera+0x10))==100&&u32_as_f32(ld32(kCamera+0x14))==120&&u32_as_f32(ld32(kCamera+0x18))==200);  // at Link
-        assert(std::fabs(u32_as_f32(ld32(kCamera+0x1C))-100)<1&&std::fabs(u32_as_f32(ld32(kCamera+0x24))-(200-600))<1);    // 6 m behind him
-        std::memcpy(mem::ptr(kActor+0x314),was,sizeof was);
+        assert(u32_as_f32(ld32(kCamera+0x1C))==9000&&u32_as_f32(ld32(kCamera+0x24))==9000);  // the last shot, as it was
+        Cpu frame{};frame.r[3]=kCamera;
+        for(unsigned i=0;i<6;++i){  // the play camera settled behind Link: held for a few frames, then a cut (no blend)
+            st32(kCamera+0x10,f32_as_u32(0));st32(kCamera+0x14,f32_as_u32(150));st32(kCamera+0x18,f32_as_u32(0));
+            st32(kCamera+0x1C,f32_as_u32(0));st32(kCamera+0x20,f32_as_u32(250));st32(kCamera+0x24,f32_as_u32(-600));trim_hook(&frame);
+        }
+        assert(line_checks==checks&&u32_as_f32(ld32(kCamera+0x24))==-600&&u32_as_f32(ld32(kCamera+0x1C))==0);
     }
     // A chain: a scene whose end ("then") starts the next one hands over in the next step without a frame of play: the
     // event stays (no end, no new order), the camera stays stopped on the last shot and the HUD hidden; only the chain's
