@@ -59,7 +59,9 @@ bool g_chain_wanted=false,g_chained=false;
 // The way back to play: for kEaseFrames camera frames after a scene's end the drawn view blends from the scene's last shot
 // into the play camera's own (as the game leaves a talk: about 8 frames), instead of cutting to it.
 constexpr unsigned kEaseFrames=12;
-struct Ease{uint32_t camera=0;unsigned left=0;float center[3]{},eye[3]{};} g_ease;
+struct Ease{uint32_t camera=0;unsigned left=0;float center[3]{},eye[3]{},last_eye[3]{};} g_ease;
+// the camera's own line check (dCamera_c::lineBGCheck(start, end, flags), the walls and floors it keeps out of)
+const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -218,7 +220,7 @@ void restore(bool loaded,bool immediate=false) {
             }
             // the last shot, for the blend into the play camera (a far one was put behind Link above: no blend from it)
             g_ease.camera=camera;g_ease.left=kEaseFrames;
-            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
+            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
             // Camera writes are limited to verified view fields; native reset refreshes caches.
             call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
@@ -496,6 +498,9 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             // use the game's own cinema-scope height and native camera scissor/projection.
             const float old=u32_as_f32(ld32(camera+0x5FC)),target=u32_as_f32(ld32(camera+0x73C+0x6C));
             if(std::isfinite(target)&&target>=0&&target<=180)st32(camera+0x5FC,f32_as_u32(old+(target-old)*0.25f));
+            // the frame after the game removed a finished demo and before its release: the demo's last shot, not the
+            // play camera the demo had started (that one frame showed between a demo and the next scene)
+            if(demo_backend().hold)demo_backend().hold(camera);
             return;
         }
         g_original(c,kCalcTrim);
@@ -503,14 +508,25 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             // the blend from the last shot (smoothstep): the centre in a line, the eye round it (its direction, distance
             // and height around the centre), so it swings round Link instead of passing through him
             const float u=1.f-float(--g_ease.left)/float(kEaseFrames),t=u*u*(3.f-2.f*u);
-            float c1[3],e1[3],c[3];
-            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));c[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
+            float c1[3],e1[3],cn[3];
+            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));cn[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
             const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],oy0=g_ease.eye[1]-g_ease.center[1];
             const float ox1=e1[0]-c1[0],oz1=e1[2]-c1[2],oy1=e1[1]-c1[1];
             const float r0=std::sqrt(ox0*ox0+oz0*oz0),r1=std::sqrt(ox1*ox1+oz1*oz1),a0=std::atan2(ox0,oz0),a1=std::atan2(ox1,oz1);
             float da=a1-a0;while(da>3.14159265f)da-=6.2831853f;while(da<-3.14159265f)da+=6.2831853f;
             const float a=a0+da*t,r=r0+(r1-r0)*t,oy=oy0+(oy1-oy0)*t;
-            point(camera+0x10,{c[0],c[1],c[2]});point(camera+0x1C,{c[0]+std::sin(a)*r,c[1]+oy,c[2]+std::cos(a)*r});
+            const float e[3]={cn[0]+std::sin(a)*r,cn[1]+oy,cn[2]+std::cos(a)*r};
+            // collision-aware: the blended eye must see the centre and get there from its last place without passing
+            // through a wall, a tree or the ground (the camera's own line check); otherwise the blend stops and the play
+            // camera's own view shows at once (a cut, as after a far shot)
+            if(g_scratch&&g_call){
+                const uint32_t from=g_scratch+80,to=g_scratch+92;bool blocked=false;  // the camera steps' points (no scene runs now)
+                point(from,{cn[0],cn[1],cn[2]});point(to,{e[0],e[1],e[2]});{Cpu probe=*c;blocked=g_call(&probe,kCameraLineCheck,{camera,from,to,kCameraLineFlags})!=0;}
+                if(!blocked){point(from,{g_ease.last_eye[0],g_ease.last_eye[1],g_ease.last_eye[2]});Cpu probe=*c;blocked=g_call(&probe,kCameraLineCheck,{camera,from,to,kCameraLineFlags})!=0;}
+                if(blocked){g_ease.left=0;LOG("[scenes] the camera's way back crosses a wall: it cuts to the play camera");return;}
+            }
+            for(int k=0;k<3;++k)g_ease.last_eye[k]=e[k];
+            point(camera+0x10,{cn[0],cn[1],cn[2]});point(camera+0x1C,{e[0],e[1],e[2]});
         }
     });
     g_trim_installed=true;

@@ -40,6 +40,9 @@ struct DemoBackend {
     int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed
     void (*release)(Cpu*, const char* reason) = nullptr;
     void (*tick)(Cpu*) = nullptr;
+    // the camera's frame after the game removed a finished demo, before poll() releases it: the demo's last framing
+    // written into the camera's view (true), so no frame of the play camera shows between the demo and what follows
+    bool (*hold)(uint32_t camera) = nullptr;
 };
 void register_demo_backend(const DemoBackend& backend);
 uint32_t demo_arena_bytes();  // 0 without a backend

@@ -39,7 +39,7 @@ bool fake_mod=false,walk_finished=false;unsigned actor_claims=0,actor_releases=0
 std::vector<std::string> reward_flags;
 unsigned native_calls=0,end_calls=0,finished=0,sounds=0;
 unsigned particle_calls=0;bool particle_accept=true,particle_identity=true;story_particles::Placement last_particle;
-uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0,camera_resets=0,order_calls=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
+uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0,camera_resets=0,order_calls=0,line_checks=0,demo_holds=0;bool line_blocked=false;float fade_rate=0;bool admit_ok=true,advance_close=true;
 std::vector<unsigned> mode_calls;
 uint32_t camera_body=kCamera;  // dCam_getBody: 0x248 while a stage changes (no camera process; the body is at +0x248)
 void* map(uint32_t at,uint32_t bytes){
@@ -62,6 +62,7 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     case 0x02514F38:st8(kCamera+4,1);return 0;
     case 0x02515280:st32(kCamera+0x600,a[1]);return 1;
     case 0x02515048:assert(a.size()==1&&a[0]==kCamera);++camera_resets;return 1;
+    case 0x024FCBE8:assert(a.size()==4&&a[0]==kCamera&&a[3]==0x7F);++line_checks;return line_blocked?1:0;  // dCamera_c::lineBGCheck
     case 0x02514F50:assert(a.size()==3);std::memcpy(mem::ptr(kCamera+0x10),mem::ptr(a[1]),12);std::memcpy(mem::ptr(kCamera+0x1C),mem::ptr(a[2]),12);return 1;
     case 0x025F7DB0:assert(armed&&a[0]==kManager&&a[1]==0x2CF3&&a[2]==0);if(native_choice){Cpu nested=*c;nested.r[3]=kManager;nested.r[4]=0x2CF3;nested.r[5]=0;choice_hooks.at(0x025F7980)(&nested);if(nested.r[3]==0xFFFFFFFFu)return nested.r[3];st32(kManager+0x948,choice_answer);}message_status=14;return 1;
     case 0x025F50E8:assert(a.size()==4&&a[0]==kArena+0x1000&&a[1]==kManager+0x14);assert(std::strcmp(reinterpret_cast<char*>(mem::ptr(ld32(a[2]))),"dummy")==0);st32(kManager+0x240,kArena+0x2000);st32(kManager+0x1C,kArena+0x1800);st32(kArena+0x1800+4,8);st32(kManager+0x12C,7);return 1;
@@ -213,6 +214,37 @@ int main(){
         assert(!story_scenes::active()&&end_calls==ends+1&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&camera_resets==resets+1&&u32_as_f32(ld32(kCamera+0x10))!=123);
         st8(kActor+0x326,room);
     }
+    // The way back to play, camera frame by camera frame (the trim hook runs inside the camera's frame, after its own
+    // view): the drawn view blends from the scene's last shot into the play camera's; when the blend's eye would see
+    // the centre only through a wall (the camera's own line check), it stops and the play camera's view shows at once.
+    {
+        SceneStep near;near.kind=SceneStep::Kind::Camera;near.frames=2;near.eye={300,200,100};near.target={0,100,0};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="near-view";view.steps={near,fin};
+        assert(story_scenes::declare("blend",{view},why));
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&ld8(kCamera+4)==1);
+        auto play_view=[]{st32(kCamera+0x10,f32_as_u32(0));st32(kCamera+0x14,f32_as_u32(150));st32(kCamera+0x18,f32_as_u32(0));
+                          st32(kCamera+0x1C,f32_as_u32(0));st32(kCamera+0x20,f32_as_u32(250));st32(kCamera+0x24,f32_as_u32(-600));};
+        Cpu frame{};frame.r[3]=kCamera;line_blocked=false;const unsigned checks=line_checks;
+        play_view();trim_hook(&frame);
+        assert(line_checks>checks&&u32_as_f32(ld32(kCamera+0x24))!=-600);  // blended: not yet the play camera's eye
+        line_blocked=true;play_view();trim_hook(&frame);
+        assert(u32_as_f32(ld32(kCamera+0x24))==-600&&u32_as_f32(ld32(kCamera+0x1C))==0);  // blocked: the play camera's view at once
+        line_blocked=false;const unsigned after=line_checks;play_view();trim_hook(&frame);
+        assert(line_checks==after&&u32_as_f32(ld32(kCamera+0x24))==-600);  // and no more blending
+    }
+    // A finished demo's last frame: while a scene runs, each camera frame lets the demo hold its last shot (the frame the
+    // game has removed the demo and the port has not yet released it showed the play camera between demo and scene)
+    {
+        story_scenes::DemoBackend hold;hold.hold=[](uint32_t camera){assert(camera==kCamera);++demo_holds;return false;};
+        story_scenes::register_demo_backend(hold);
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        Cpu frame{};frame.r[3]=kCamera;const unsigned holds=demo_holds;trim_hook(&frame);
+        assert(demo_holds==holds+1);
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     // A last shot far from Link (another place): the view is first put close behind him, so the play camera's ease stays short.
     {
         SceneStep far;far.kind=SceneStep::Kind::Camera;far.frames=2;far.eye={9000,500,9000};far.target={9000,0,9500};
@@ -269,7 +301,7 @@ int main(){
         story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string&,const std::vector<StoryAction>& actions){++finished;for(const auto& a:actions)reward_flags.push_back(a.id);return true;});
     }
     // Interruption by a different native event never resets the new owner's control/camera.
-    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==9&&ld8(kPlay+0x5292)==1);
+    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==11&&ld8(kPlay+0x5292)==1);
     SceneStep move;move.kind=SceneStep::Kind::Move;move.frames=4;s.steps={move,end};assert(!story_scenes::declare("unsupported",{s},why));assert(why.find("placed resident")!=std::string::npos);
     st8(kPlay+0x5292,0);move.actor="resident";move.position={10,0,20};s.id="walking";s.steps={move,end};
     st16(kActor+8,0x175);st32(kActor+0x8A0,kActor+0x2000);st32(kActor+0x8C0,f32_as_u32(30));st32(kActor+0x2000+0x40,f32_as_u32(100));
