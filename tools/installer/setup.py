@@ -1858,7 +1858,7 @@ def recompile(game_dir, gen_dir, hooks=False, cache_root=None):
                              "build); use the regular release" % build.name)
     extra = (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []) + \
         (["--randomizer", "--expected-rpx-sha256", build.sha256] if randomized else [])
-    return translate_cached([sys.executable, os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
+    return translate_cached([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
                             rpx, gen_dir, extra, [decomp] if decomp else [], cache_root,
                             env=dict(os.environ, WWHD_RECOMP_MOD_HOOKS="0"), what="translating the game code")
 
@@ -2907,7 +2907,7 @@ def import_save(kind, path, data_dir, replace=False):
         if kind == "gc":
             if not os.path.isfile(path) or not path.lower().endswith(".gci"):
                 raise SetupError("choose a GameCube save file (.gci)")
-            out = run_logged([sys.executable, os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
+            out = run_logged([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
                              what="converting the GameCube save")
             if not os.path.isfile(os.path.join(tmp, "cking.sav")):
                 raise SetupError("the GameCube save could not be converted:\n" + out.strip()[-500:])

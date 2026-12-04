@@ -375,6 +375,10 @@ class Adapter:
 
         def embedded(command, cwd=None, env=None, what="command"):
             expected = self.package / "tools/recomp/recomp.py"
+            # setup starts its tools as `python -X utf8 tool.py ...` (#837); in process the interpreter's own
+            # mode applies, and Android's Python already reads and writes UTF-8
+            if command[1:3] == ["-X", "utf8"]:
+                command = command[:1] + command[3:]
             if (len(command) != 4 + hooks or Path(command[1]).resolve() != expected or
                     (hooks and command[4] != "--mod-hooks")):
                 raise RuntimeError("unexpected subprocess requested by translation")
