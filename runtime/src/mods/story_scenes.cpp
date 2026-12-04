@@ -559,10 +559,10 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             const bool held=demo_backend().hold&&demo_backend().hold(camera);
             if(static const bool trace=std::getenv("WWHD_SCENE_TRACE")!=nullptr;trace){
                 const auto f=[](uint32_t a){return u32_as_f32(ld32(a));};
-                LOG("[scenes] trace camera run %u held %d body c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f view c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f look c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f fovy %.1f",
+                LOG("[scenes] trace camera run %u held %d body c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f view c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f look c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f fovy %.1f view fovy %.1f",
                     ld8(camera+4),int(held),f(camera+0x10),f(camera+0x14),f(camera+0x18),f(camera+0x1C),f(camera+0x20),f(camera+0x24),
-                    f(camera+0x3C),f(camera+0x40),f(camera+0x44),f(camera+0x48),f(camera+0x4C),f(camera+0x50),
-                    f(camera+0xE8-0x248),f(camera+0xEC-0x248),f(camera+0xF0-0x248),f(camera+0xDC-0x248),f(camera+0xE0-0x248),f(camera+0xE4-0x248),f(camera+0xD4-0x248));
+                    f(camera+0x44),f(camera+0x48),f(camera+0x4C),f(camera+0x50),f(camera+0x54),f(camera+0x58),
+                    f(camera+0xE8-0x248),f(camera+0xEC-0x248),f(camera+0xF0-0x248),f(camera+0xDC-0x248),f(camera+0xE0-0x248),f(camera+0xE4-0x248),f(camera+0xD4-0x248),f(camera+0x60));
             }
             return;
         }

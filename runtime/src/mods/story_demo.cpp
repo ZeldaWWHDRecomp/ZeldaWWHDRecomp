@@ -542,10 +542,13 @@ demo_start_gate::Gate g_gate;
 // A demo that played to its end: its last shot in world space, held on its camera (hold_last_shot) through what
 // follows without a camera of its own (steps without a camera, a chain, the next demo's start gate and loading)
 // until the next demo plays, a camera step runs or the scene ends (forget_last_shot).
-struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; uint32_t fovy = 0, bank = 0; } g_shot;
-// the lens the playing demo draws with (the process look-at's fovy 0xD4 and bank 0x100), kept for its held last shot:
-// once the demo is released the camera's own fovy comes back (a wider view)
-uint32_t g_demo_fovy = 0, g_demo_bank = 0;
+// The drawn view: the camera's mViewCache (+0x3C: direction R/V/U, centre +0x44, eye +0x50, fovy +0x60, bank), the
+// render input. While a demo plays it is noted each camera frame; its held last shot writes it back, so the picture
+// keeps the demo's last framing and lens (once the demo is released the camera's own lens comes back, a wider view).
+constexpr uint32_t kViewCache = 0x3C, kViewBytes = 0x2C;
+struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; uint8_t drawn[kViewBytes]{}; } g_shot;
+bool g_demo_view = false;
+uint8_t g_demo_drawn[kViewBytes]{};
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
     // resolve every file now (static tables): a wrong archive or file name refuses before anything changes
     demo_scene::Compiled compiled;
@@ -903,16 +906,15 @@ bool hold_last_shot(uint32_t camera) {
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
     // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
     const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
-    const uint32_t fovy = camera + 0xD4 - 0x248, bank = camera + 0x100 - 0x248;
     if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
         g_shot.valid = false;  // a demo plays: its own camera
-        g_demo_fovy = ld32(fovy); g_demo_bank = ld32(bank);
+        std::memcpy(g_demo_drawn, mem::ptr(camera + kViewCache), kViewBytes); g_demo_view = true;
         return false;
     }
     if (g_shot.valid && camera == g_shot.camera) {  // released after its end: until a camera of its own comes
         for (int k = 0; k < 2; ++k)
             for (int i = 0; i < 3; ++i) st32(centre[k] + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(eye[k] + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
-        if (g_shot.fovy) { st32(fovy, g_shot.fovy); st32(bank, g_shot.bank); }
+        if (g_shot.view) std::memcpy(mem::ptr(camera + kViewCache), g_shot.drawn, kViewBytes);
         return true;
     }
     if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
@@ -927,6 +929,7 @@ bool hold_last_shot(uint32_t camera) {
             st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
         }
     }
+    if (g_demo_view) std::memcpy(mem::ptr(camera + kViewCache), g_demo_drawn, kViewBytes);
     return true;
 }
 
@@ -972,7 +975,7 @@ void release(Cpu* c, const char* reason) {
                     k += 12;
                 }
                 call(c, kSetCamera, {camera, at, at + 12});
-                g_shot.valid = true; g_shot.camera = camera; g_shot.fovy = g_demo_fovy; g_shot.bank = g_demo_bank;
+                g_shot.valid = true; g_shot.camera = camera; g_shot.view = g_demo_view; std::memcpy(g_shot.drawn, g_demo_drawn, kViewBytes); g_demo_view = false;
                 for (int i = 0; i < 3; ++i) g_shot.centre[i] = u32_as_f32(ld32(at + uint32_t(i) * 4)), g_shot.eye[i] = u32_as_f32(ld32(at + 12 + uint32_t(i) * 4));
             }
         }
