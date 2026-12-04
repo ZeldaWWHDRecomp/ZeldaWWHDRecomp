@@ -71,9 +71,11 @@ uint32_t resolve(const std::string& id) {
 }
 WorldPoint position(uint32_t actor) {return {u32_as_f32(ld32(actor+kPos)),u32_as_f32(ld32(actor+kPos+4)),u32_as_f32(ld32(actor+kPos+8))};}
 void point(uint32_t at,const WorldPoint& p){st32(at,f32_as_u32(p.x));st32(at+4,f32_as_u32(p.y));st32(at+8,f32_as_u32(p.z));}
+bool same_stage(uint32_t play) {
+    return ld32(play+kPlayer)&&std::memcmp(mem::ptr(play+kStage),mem::ptr(g_scratch+16),8)==0;
+}
 bool same_room(uint32_t play) {
-    const uint32_t link=ld32(play+kPlayer);
-    return link&&std::memcmp(mem::ptr(play+kStage),mem::ptr(g_scratch+16),8)==0&&ld8(link+kRoom)==ld8(g_scratch+24);
+    return same_stage(play)&&ld8(ld32(play+kPlayer)+kRoom)==ld8(g_scratch+24);
 }
 bool owns(uint32_t play) {
     return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&ld32(play+kControl+0xC4)==0xFFFFFFFF&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
@@ -183,9 +185,12 @@ void restore(bool loaded,bool immediate=false) {
                 call(kResetMessage,{manager});st8(g_scratch+12,0);
             }
         }
-        if(camera&&camera==ld32(g_scratch+8)&&same_room(play)) {
+        // The player's camera comes back after every end (finished, skipped or interrupted) while it is the one the
+        // scene took: the view from before the scene where Link still is in that room; elsewhere (a demo or the
+        // scene's steps took him into another room) the reset alone puts it behind Link, as the editor's fly camera does.
+        if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
             // Camera writes are limited to verified view fields; native reset refreshes caches.
-            std::memcpy(mem::ptr(camera+0x10),mem::ptr(g_scratch+32),24);
+            if(same_room(play))std::memcpy(mem::ptr(camera+0x10),mem::ptr(g_scratch+32),24);
             call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
             if(ld8(g_scratch+64))call(kStartCamera,{camera});
@@ -481,7 +486,9 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
     g_buttons=buttons;
     if(!(buttons&input::kPlus))g_swallow_plus.store(false,std::memory_order_relaxed);
     if(g_player.active()){
-        const bool interrupted=!owns(play)||!same_room(play)||call(kCamera)!=ld32(g_scratch+8);
+        // A room change within the stage (a demo or a step that takes Link through a door or over a room's edge) goes
+        // on; another stage, a lost event or another camera breaks the scene off.
+        const bool interrupted=!owns(play)||!same_stage(play)||call(kCamera)!=ld32(g_scratch+8);
         // Requests belong to this uninterrupted native event/room generation.
         // A reload may retain the same textual room key, so discard immediately
         // rather than allowing a stale later owner to start in the new generation.

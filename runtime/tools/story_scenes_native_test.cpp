@@ -39,7 +39,7 @@ bool fake_mod=false,walk_finished=false;unsigned actor_claims=0,actor_releases=0
 std::vector<std::string> reward_flags;
 unsigned native_calls=0,end_calls=0,finished=0,sounds=0;
 unsigned particle_calls=0;bool particle_accept=true,particle_identity=true;story_particles::Placement last_particle;
-uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
+uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0,camera_resets=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
 std::vector<unsigned> mode_calls;
 uint32_t camera_body=kCamera;  // dCam_getBody: 0x248 while a stage changes (no camera process; the body is at +0x248)
 void* map(uint32_t at,uint32_t bytes){
@@ -61,7 +61,7 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     case 0x02514F2C:assert(a.size()==1&&a[0]==kCamera);st8(kCamera+4,0);return 0;
     case 0x02514F38:st8(kCamera+4,1);return 0;
     case 0x02515280:st32(kCamera+0x600,a[1]);return 1;
-    case 0x02515048:return 1;
+    case 0x02515048:assert(a.size()==1&&a[0]==kCamera);++camera_resets;return 1;
     case 0x02514F50:assert(a.size()==3);std::memcpy(mem::ptr(kCamera+0x10),mem::ptr(a[1]),12);std::memcpy(mem::ptr(kCamera+0x1C),mem::ptr(a[2]),12);return 1;
     case 0x025F7DB0:assert(armed&&a[0]==kManager&&a[1]==0x2CF3&&a[2]==0);if(native_choice){Cpu nested=*c;nested.r[3]=kManager;nested.r[4]=0x2CF3;nested.r[5]=0;choice_hooks.at(0x025F7980)(&nested);if(nested.r[3]==0xFFFFFFFFu)return nested.r[3];st32(kManager+0x948,choice_answer);}message_status=14;return 1;
     case 0x025F50E8:assert(a.size()==4&&a[0]==kArena+0x1000&&a[1]==kManager+0x14);assert(std::strcmp(reinterpret_cast<char*>(mem::ptr(ld32(a[2]))),"dummy")==0);st32(kManager+0x240,kArena+0x2000);st32(kManager+0x1C,kArena+0x1800);st32(kArena+0x1800+4,8);st32(kManager+0x12C,7);return 1;
@@ -201,14 +201,25 @@ int main(){
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(story_scenes::active());test_tick(&cpu,true);assert(!story_scenes::active()&&finished==1&&end_calls==3);
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(story_scenes::active());pad_buttons=input::kPlus;test_tick(&cpu);assert(!story_scenes::active()&&finished==1);pad_buttons=0;test_tick(&cpu);
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(story_scenes::active());story_scenes::state_loaded();test_tick(&cpu);assert(!story_scenes::active()&&finished==1&&end_calls==5);
+    // Link taken into another room of the stage (a demo walking him through a door): the scene goes on to its end and the
+    // player's camera comes back (reset behind Link and started again), but the view from before the scene, in the room
+    // he left, is not put back.
+    {
+        const uint8_t room=ld8(kActor+0x326);const unsigned ends=end_calls,resets=camera_resets;
+        assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(story_scenes::active()&&ld8(kCamera+4)==0);
+        st8(kActor+0x326,uint8_t(room+4));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&end_calls==ends+1&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1&&camera_resets==resets+1&&u32_as_f32(ld32(kCamera+0x10))!=123);
+        st8(kActor+0x326,room);
+    }
     // Interruption by a different native event never resets the new owner's control/camera.
-    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==5&&ld8(kPlay+0x5292)==1);
+    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==6&&ld8(kPlay+0x5292)==1);
     SceneStep move;move.kind=SceneStep::Kind::Move;move.frames=4;s.steps={move,end};assert(!story_scenes::declare("unsupported",{s},why));assert(why.find("placed resident")!=std::string::npos);
     st8(kPlay+0x5292,0);move.actor="resident";move.position={10,0,20};s.id="walking";s.steps={move,end};
     st16(kActor+8,0x175);st32(kActor+0x8A0,kActor+0x2000);st32(kActor+0x8C0,f32_as_u32(30));st32(kActor+0x2000+0x40,f32_as_u32(100));
     assert(story_scenes::declare("mod",{s},why));assert(story_scenes::request("mod","walking"));test_tick(&cpu);
     for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
-    assert(!story_scenes::active()&&finished==2&&std::fabs(u32_as_f32(ld32(kActor+0x314))-10)<1&&std::fabs(u32_as_f32(ld32(kActor+0x31C))-20)<1);
+    assert(!story_scenes::active()&&finished==3&&std::fabs(u32_as_f32(ld32(kActor+0x314))-10)<1&&std::fabs(u32_as_f32(ld32(kActor+0x31C))-20)<1);
     // Skip while a real message is waiting for input: native FINISH16 alone can
     // require another A press. Non-natural exits reset only the owned message core
     // immediately and restore control even when the window never progresses.
