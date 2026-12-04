@@ -359,8 +359,8 @@ int main() {
         assert(lr.get("rooms").array[0].get("light").string() == "warm");
         // a room's own light, inline
         std::string own = kValid;
-        own.replace(own.find("\"spawns\""), 0, "\"light\": {\"fog_colour\": \"#0a1830\", \"fog_far\": 25}, ");
-        assert(parse(parse_json(own), m, why) && m[0].rooms[0].light.colours["fog_colour"] == "#0a1830" && m[0].rooms[0].light_name.empty());
+        own.replace(own.find("\"spawns\""), 0, "\"light\": {\"fog_colour\": \"#0a1830\", \"water_colour\": \"#123c8c\", \"fog_far\": 25}, ");
+        assert(parse(parse_json(own), m, why) && m[0].rooms[0].light.colours["fog_colour"] == "#0a1830" && light_value(m[0].rooms[0].light).get("water_colour").string() == "#123c8c" && m[0].rooms[0].light_name.empty());
         lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
         assert(lr.get("rooms").array[0].get("light").get("fog_far").number == 25 && lr.get("lights").type == Value::Null);
         // the stage light's colour fields, with or without a stage

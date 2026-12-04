@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "story_actors.h"
+#include "../overlay/startup_notices.h"
 #include "mod_actor_clip.h"
 #include "story_scene_needs.h"
 #include "story_world_visuals.h"
@@ -51,7 +52,7 @@ std::function<void()> mod_talked(const std::string& mod,const std::string& id);
 mod_actor::TalkProvider mod_talk_provider(const std::string&,const std::string&);
 namespace {
 using story_notebook::ManifestActor;
-struct Actor {std::string mod; ManifestActor spec; uint32_t process=0xFFFFFFFFu; bool deleting=false; uint32_t mod_token=0; bool restore_talk=false;uint32_t prop_token=0,switch_token=0,switch_source=0,enemy_token=0;story_items::EnemyMarkerHandle combat_marker{};story_items::PropMarkerHandle carry_marker=0;identity::Fingerprint fingerprint{};bool restore_quarantined=false;bool respawn=false;bool removed=false;uint32_t resident_event_token=0;bool redeclare=false;uint32_t held_started=0xFFFFFFFFu;/* editor: the process whose first Execute a held pose ran */
+struct Actor {std::string mod; ManifestActor spec; uint32_t process=0xFFFFFFFFu; bool deleting=false; uint32_t mod_token=0; bool restore_talk=false;uint32_t prop_token=0,switch_token=0,switch_source=0,enemy_token=0;story_items::EnemyMarkerHandle combat_marker{};story_items::PropMarkerHandle carry_marker=0;identity::Fingerprint fingerprint{};bool restore_quarantined=false;bool respawn=false;bool removed=false;bool enemy_left_out=false;uint32_t resident_event_token=0;bool redeclare=false;uint32_t held_started=0xFFFFFFFFu;/* editor: the process whose first Execute a held pose ran */
     // a game object (story_game_objects.h): created on the retail profile, tracked by process id, read back once made
     bool game=false,game_batch=false,game_checked=false,game_mismatch=false;uint8_t game_attempts=0;uint32_t game_planted=0,game_room=0;/* the room process a game object was made in */story_game_objects::Native game_native{};
     int route_slot=-1;/* a walking resident's route record (story_resident_routes) */};
@@ -225,8 +226,10 @@ bool bind_talk(Actor* a,uint32_t npc,bool terminal=false,bool restored=false){
     else if(ld16(npc+0xF8)==1)story_mail::say_owned(kCarrier,&g_talk.text,{npc,a->process,uint32_t(a-g_actors.data())+1,ld32(GD(0x1046F0B0)+0x529C)});
     else story_mail::say(kCarrier,&g_talk.text);talk_latch(a,terminal?2:1);return true;
 }
+std::string g_enemies_out_note;  // the native enemies left out this start (install)
 bool eligible(const Actor& a) {
     if(a.removed)return false;  // removed by the world editor (deleted from the game, kept for undo)
+    if(a.enemy_left_out)return false;  // its kind is left out this start (install)
     if(a.spec.combat_enabled&&story_items::enemy_defeated(a.combat_marker))return false;
     if(a.spec.carry_break_on_impact&&story_items::prop_broken(a.carry_marker))return false;
     if(!matches(a,a.spec))return false;
@@ -1664,7 +1667,27 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: installed without declarations too (live placement); a failure means "after a restart"
     if(g_live_kinds&&!props&&!story_props::install(replaced_by,replace))LOG("[actors] the editor's live props are not available (they appear after a restart)");
     if(g_live_kinds&&!switches){std::string why;if(!story_switches::install(replaced_by,replace,&why))LOG("[actors] the editor's live switches and doors are not available (they appear after a restart): %s",why.c_str());}
-    if(has_enemies&&!story_enemies::install(replaced_by,replace))exception_report::raise("Cannot install isolated native enemy profiles");
+    // a clash leaves out only the native enemies whose kind another mod's code needs, never the other code mods (one mod must
+    // not stop every other). A kind is left out whole (story_enemies::install); with it every actor that goes with one of its
+    // actors (a Kargaroc and its rider, a summoner and its summons, a rat hole and its rats)
+    if(has_enemies){
+        std::string why;const bool any=story_enemies::install(replaced_by,replace,&why);
+        std::map<story_enemies::Kind,std::string> reasons;for(const auto&[k,r]:story_enemies::left_out())reasons[k]=r;
+        auto out_kind=[&](const Actor&a,std::string&reason){story_enemies::Kind k;if(!enemy_kind(a.spec,k))return false;
+            if(!any){reason=why.empty()?std::string("the game's enemy tables aren't as expected"):why;return true;}
+            if(story_enemies::kind_installed(k))return false;const auto it=reasons.find(k);reason=it==reasons.end()?std::string("it isn't offered"):it->second;return true;};
+        std::vector<std::string> because(g_actors.size());
+        for(size_t i=0;i<g_actors.size();++i)if(g_actors[i].enemy_token&&!g_actors[i].removed&&out_kind(g_actors[i],because[i]))g_actors[i].enemy_left_out=true;
+        auto lead=[](const Actor&a){return !a.spec.rider_of.empty()?a.spec.rider_of:!a.spec.summon_of.empty()?a.spec.summon_of:!a.spec.hole.empty()?a.spec.hole:a.spec.id;};
+        for(bool more=true;more;){more=false;for(auto&a:g_actors){if(!a.enemy_token||a.enemy_left_out)continue;
+            for(const auto&b:g_actors)if(b.enemy_left_out&&b.mod==a.mod&&lead(b)==lead(a)){a.enemy_left_out=true;more=true;break;}}}
+        std::map<std::string,std::map<std::string,unsigned>> by_reason;  // reason -> "<mod> <kind>" -> actors
+        for(size_t i=0;i<g_actors.size();++i){const auto&a=g_actors[i];if(!a.enemy_left_out)continue;
+            by_reason[because[i].empty()?"it goes with an enemy left out":because[i]][a.mod+" "+a.spec.actor]++;}
+        for(const auto&[reason,who]:by_reason){std::string list;for(const auto&[w,n]:who)list+=(list.empty()?"":", ")+w+(n>1?" ("+std::to_string(n)+")":"");
+            const std::string note="Native enemies left out: "+list+" ("+reason+").";g_enemies_out_note+=(g_enemies_out_note.empty()?"":"\n")+note;
+            LOG("[actors] %s The other enemies and code mods run.",note.c_str());startup_notices::add(note);}
+    }
     // walking residents (only with their record memory: a declared route, or the editor)
     const bool patrol=g_live_kinds||std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);});
     if((g_resident_hooks||patrol)&&story_resident_routes::memory()){story_resident_routes::configure(g_original,g_call);if(!story_resident_routes::install(replaced_by,replace))LOG("[actors] resident routes unavailable: residents with a path stand");}

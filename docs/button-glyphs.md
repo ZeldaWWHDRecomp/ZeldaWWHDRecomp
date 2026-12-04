@@ -7,6 +7,7 @@ controller layout, other controller layouts and custom button bindings.
 | --- | --- |
 | **Automatic** | Prompts that match what you play with: the keyboard and mouse keycaps after you press a bound key or mouse button, the connected controller's style after a controller press. A recognized GameCube adapter uses the GameCube style. |
 | **Original** | The game's usual buttons and colours. |
+| **Nintendo** | The game's letters with A on the right, B at the bottom, X on top and Y on the left, in the colours you choose. |
 | **Xbox** | Xbox-style letters and colours. |
 | **PlayStation** | Cross, circle, square and triangle. |
 | **GameCube** | A large teal A in a see-through ring, a small red-orange B, lavender X and Y, a purple Z bar, curved grey L/R, a yellow C-stick and a Start button. |
@@ -20,6 +21,21 @@ and the moved action's own prompt stays on that button, so it names the button t
 that input. This holds while one face button carries one of them. When two game actions have left
 the faces (each of those inputs has a face button of its own, or one of them moves to another face
 button), the original icons are used.
+
+**Nintendo** is for pads and handhelds whose buttons are printed the Nintendo way, such as the Retroid
+Pocket 5. It looks like Original, with the buttons in colour: choose *GameCube* under **Face button colours**
+for a green A, a red B and grey X and Y, *Xbox* for green, red, blue and yellow, or *Off* for white buttons.
+Automatic never picks it; choose it yourself. The prompts name the button to press when **Face buttons** fits
+how your device reports its buttons:
+
+- *By position* is right for pads that report where a button sits: Switch pads, and handhelds set to an
+  Xbox layout in their own system settings.
+- *By label* is right for handhelds that report the printed letter, as has been reported for Retroid handhelds in
+  their "Retro" layout.
+
+To check, press the button printed A during play. If it swings the sword (what the game shows on B), switch
+to the other one. With your own (*custom*) face bindings the prompts read your buttons by position, so set a
+handheld that reports printed letters to its Xbox layout first.
 
 The GameCube style arranges the HUD buttons like a GameCube controller and spaces them like the
 GameCube release's HUD: A is large, in a see-through ring, B is down-left, X is to the right of A, Y
@@ -40,17 +56,18 @@ lies level instead of tilted. The item menu's OK and Back prompts stay close tog
 U layout, and the item ring keeps its existing layout.
 
 **Face button colours** controls the button pictures: *Xbox* (green A, red B, blue X, yellow Y),
-*GameCube* (the Xbox letters and layout in the GameCube controller's colours: green A, red B, grey X and Y)
-or *Off* (the game's white buttons, still at the Xbox positions). The choice is for the Xbox look:
+*GameCube* (the same letters and layout in the GameCube controller's colours: green A, red B, grey X and Y)
+or *Off* (the game's white buttons, still in the chosen look's places). The choice is for the Xbox and Nintendo looks:
 the PlayStation shapes keep their own colours with Xbox and GameCube (no pad has GameCube-coloured
 shapes, and the settings say so), and the GameCube look always has its own colours.
 **Coloured face button text** controls
-the colours of action words such as “Roll” and “Attack” with the Xbox and PlayStation looks.
+the colours of action words such as “Roll” and “Attack” with the Xbox, Nintendo and PlayStation looks.
 Turn the text option off to keep the game's usual word colours. Original and GameCube prompts
 always keep the game's usual colours.
 
 **Shoulder names** can follow the prompt style automatically or use Nintendo, numbered or Xbox
-labels. GameCube prompts use L, R and Z. Your choices are saved.
+labels. Automatic gives L, R, ZL and ZR with Nintendo prompts and L, R and Z with GameCube prompts. Your
+choices are saved.
 
 ## Where to change it
 

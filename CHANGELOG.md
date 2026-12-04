@@ -27,11 +27,17 @@ what is on `devel` and not released yet (also in the
   own (`"packed_textures"`, for a whole room or single pictures), so a hub with many rooms has space for more and larger ones.
   The port packs them carefully when it builds the stage, says what each one gained and lost, and names those where the
   difference can show. Without the setting nothing changes. (`docs/mod-stages.md`, "Packed pictures".)
+- **Mod stages: a colour for a room's water.** The light of a mod's room has a new field, `"water_colour"`. With a solid sheet
+  under the clear surface, water that drains on a switch is blue and sinks as one, instead of a milky grey or the blue staying behind on
+  the floor. Without the field nothing changes. (`docs/mod-stages.md`, "A colour for the water".)
 - **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
   game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
   `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
   stone pillars, and the world editor has it next to the pot. Existing packages are unchanged.
   (`docs/mod-stages.md`, "What pots hold".)
+- **Mod stages: new pictures for misty and glowing materials.** A room's `textures` and `extra_materials` can now give your own
+  picture to the grey textures of the game's blended and scrolling materials too (drifting mist, glows, falling snow), not only to
+  colour textures. (`docs/mod-stages.md`, "New pictures for kit textures".)
 - **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
   now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
   (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
@@ -336,6 +342,12 @@ what is on `devel` and not released yet (also in the
   3D edges are smoothed as before. Pictures without a HUD (cutscenes, the title's 2D parts) are smoothed as before.
   Metal and Vulkan, with every resolution scale, HDR, frame interpolation and 60 fps (generated). `WWHD_FXAA_HUD=1`
   smooths the whole picture as before; with FXAA off nothing changes.
+- **Button prompts: Nintendo** (#584, thanks @jamescastells). Coloured buttons in the Nintendo layout, for pads and handhelds
+  with A printed on the right, B at the bottom, X on top and Y on the left, such as the Retroid Pocket 5. Choose *Nintendo* in
+  **Settings › Controls › Prompts › Button prompts**; "Face button colours" gives the colours (*GameCube*: green A, red B, grey
+  X and Y), "Coloured face button text" follows them, and the shoulder buttons are L, R, ZL and ZR. If the button printed A
+  swings the sword, switch **Face buttons** between *by position* and *by label*. *Original*, *Automatic* and all other looks
+  stay as they were. (`docs/button-glyphs.md`.)
 - **Face button colours: Off / Xbox / GameCube** (#584, thanks @jamescastells). The "Coloured face buttons" on/off
   setting is now a choice in **Settings › Controls**: *Xbox* (green A, red B, blue X, yellow Y, as before), *GameCube*
   (the Xbox letters and layout in the GameCube look's colours: green A, red B, grey X and Y, to match pads such as the
@@ -877,6 +889,8 @@ what is on `devel` and not released yet (also in the
   caption took the stick and all buttons until you pressed A or B, and the game went on: in a fight Link just stood there. The
   caption was also only on the GamePad's picture, so you may not have seen why. Now it stands at the top of the picture you play
   on, smaller, and you keep control: A, B or a tap closes it, or it goes by itself after a few seconds.
+- **Mod stages: no crash on a kit material without textures.** Building a room whose kit room has a material without any
+  texture, such as the even colour of Fairy01's water, stopped the build with an error. Now it is copied as it is.
 
 ### Build and testing
 
@@ -897,6 +911,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
+  mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
+  kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name
+  the clash. (`docs/mod-sdk-v3.md`, "Native enemies".)
 - **Windows: setup no longer stops with "The game folder ...data\bin is in use" after linking** (#674, #672, thanks
   @Killjoy7530 and @jhsousa3838-dotcom). Setup links the new game into `data\bin.staging`, starts it once to check
   it, and then renames the folder to `data\bin`. Right after that check run, Windows (usually Windows Defender
