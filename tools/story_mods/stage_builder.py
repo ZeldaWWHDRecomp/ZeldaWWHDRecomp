@@ -80,8 +80,8 @@ The recipe (format 1; positions in game units, angles in degrees):
   a room actor may name a map event: "evnt": "<event name>", "evnt_shift": 16 (its event byte gets the EVNT entry's number).
   events: the gates' camera events (stage_events.py), added to the template's event_list.dat; "map" ones also get an
   EVNT entry in stage.dzs. Centre and eye are in the gate's frame (+z the side its angle faces).
-  light fields (all optional): "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour" ("#rrggbb"), "fog_near",
-  "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
+  light fields (all optional): "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour"
+  ("#rrggbb"), "fog_near", "fog_far" (metres); they replace those fields in every palette of the light's row (see build_dzs)
 """
 import argparse
 import copy
@@ -259,8 +259,12 @@ MAX_LIGHTS = 16          # named palettes of a stage
 MAX_LIGHT_STAGES = 4     # game stages the lights borrow rows from (the stage light's included)
 # palette fields a light sets (Pale offsets, measured in the game with one field per room): the actors' ambient and
 # light colour (0x00, 0x03), the room model's ambient and light colour (0x06, 0x09: the kit materials multiply the
-# texture by it; 0x040804 is Dragon Roost's black dark room), the fog's colour and its start and end (floats, game units)
-PALE_COLOURS = {'actor_ambient': (0x00,), 'actor_light': (0x03,), 'ambient': (0x06,), 'light_colour': (0x09,), 'fog_colour': (0x1E,)}
+# texture by it; 0x040804 is Dragon Roost's black dark room), the fog's colour and its start and end (floats, game units),
+# and 0x0C the base colour of the room's model 1 (daBg_c lights model n with background pair n, mBG1_C0): the kit's water
+# layer, whose solid material takes it as its colour. The game also takes it as the sea's: dKy_get_seacolor (splashes, rings
+# on water, the sea itself) and the few actors lit as background 1 (the water pillars, the spring, the tornado)
+PALE_COLOURS = {'actor_ambient': (0x00,), 'actor_light': (0x03,), 'ambient': (0x06,), 'light_colour': (0x09,), 'fog_colour': (0x1E,),
+                'water_colour': (0x0C,)}
 PALE_FOG = {'fog_near': 0x24, 'fog_far': 0x28}
 LIGHT_KEYS = {'stage', 'room'} | set(PALE_COLOURS) | set(PALE_FOG)
 COLOUR = re.compile(r'#[0-9a-fA-F]{6}')
@@ -2049,7 +2053,7 @@ def _place(v, stage_name):
 
 LIGHT_NAME = re.compile(r'[a-z0-9_.\-]{1,32}')
 LIGHT_RULE = ('a light has "stage" (a stage of the game) and "room" (0..63), colours "#rrggbb" (actor_ambient, actor_light, ambient, '
-              'light_colour, fog_colour) and fog_near (%g..%g m) below fog_far (%g..%g m)' % (FOG_NEAR + FOG_FAR))
+              'light_colour, fog_colour, water_colour) and fog_near (%g..%g m) below fog_far (%g..%g m)' % (FOG_NEAR + FOG_FAR))
 
 
 def check_light(v):

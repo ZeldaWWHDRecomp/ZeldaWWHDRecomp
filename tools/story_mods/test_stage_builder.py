@@ -190,6 +190,26 @@ class ChunkFiles(unittest.TestCase):
         got = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r))}
         self.assertEqual(got['EnvR'][1][16:24], bytes([1] * 8))
 
+    def test_water_colour(self):
+        # only the base colour of the room's model 1 changes (PaletteHD mBG1_C0, 0x0C), in every palette of the room's row
+        tmpl = self.lit_template()
+        r = recipe(2, doors=True)
+        plain = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r))}
+        r['rooms'][1]['light'] = {'water_colour': '#123c8c'}
+        sb.check_recipe(r)
+        got = {c[0]: (c[1], c[2]) for c in sb.read_dz(sb.build_dzs(tmpl, r))}
+        self.assertEqual(got['EnvR'][1][:8], plain['EnvR'][1][:8])  # the other room's light stays
+        self.assertEqual(got['Pale'][1][:len(plain['Pale'][1])], plain['Pale'][1])
+        old = [plain['Pale'][1][sb.PALE_SIZE * k:sb.PALE_SIZE * (k + 1)] for k in range(plain['Pale'][0])]
+        for ci in got['EnvR'][1][8:16]:
+            for pi in got['Colo'][1][12 * ci:12 * ci + 6]:
+                p = got['Pale'][1][sb.PALE_SIZE * pi:sb.PALE_SIZE * (pi + 1)]
+                self.assertEqual(p[0x0C:0x0F], bytes.fromhex('123c8c'))
+                self.assertIn(p[:0x0C] + p[0x0F:], [q[:0x0C] + q[0x0F:] for q in old])
+        r['rooms'][1]['light'] = {'water_colour': 'blue'}
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+
     def test_room_light_from_another_stage(self):
         tmpl = self.lit_template()
         other = sb.write_dz([('EnvR', 5, bytes(32) + bytes([1] * 8)), ('Colo', 2, bytes(12) + bytes([1] * 6 + [0, 0]) + struct.pack('>f', 0.7)),
