@@ -59,7 +59,11 @@ bool g_chain_wanted=false,g_chained=false;
 // The way back to play: for kEaseFrames camera frames after a scene's end the drawn view blends from the scene's last shot
 // into the play camera's own (as the game leaves a talk: about 8 frames), instead of cutting to it.
 constexpr unsigned kEaseFrames=12;
-struct Ease{uint32_t camera=0;unsigned left=0;float center[3]{},eye[3]{},last_eye[3]{};} g_ease;
+// First the play camera settles unseen: the drawn view holds the start (the last shot, or behind Link) while the camera
+// steers to where it wants (up to kSettleFrames; settled once its eye moves less than kStill units a frame for 3 frames).
+// Then a short swing (under kMaxSwing round Link and kMaxTravel units) blends; a longer one cuts.
+constexpr unsigned kSettleFrames=40,kStillFrames=3;constexpr float kStill=5.f,kMaxSwingDeg=60.f,kMaxTravel=500.f;
+struct Ease{uint32_t camera=0;unsigned left=0,settle=0,still=0;float center[3]{},eye[3]{},last_eye[3]{},prev[3]{};bool settling=false,primed=false;} g_ease;
 // the camera's own line check (dCamera_c::lineBGCheck(start, end, flags), the walls and floors it keeps out of)
 const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
@@ -219,7 +223,7 @@ void restore(bool loaded,bool immediate=false) {
                 }
             }
             // the last shot, for the blend into the play camera (a far one was put behind Link above: no blend from it)
-            g_ease.camera=camera;g_ease.left=kEaseFrames;
+            g_ease.camera=camera;g_ease.left=0;g_ease.settling=true;g_ease.settle=g_ease.still=0;g_ease.primed=false;
             for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+0x10+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
             // Camera writes are limited to verified view fields; native reset refreshes caches.
             call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
@@ -244,7 +248,7 @@ class NativeDriver final:public Driver {
 public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
-        g_ease.left=0;
+        g_ease.left=0;g_ease.settling=false;
         if(g_chained){  // the event and the snapshot from before the chain stay; a new lease for this scene
             if(ld32(g_scratch)!=kMarker||!owns(call(kPlay)))return false;
             g_chained=false;
@@ -504,6 +508,25 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             return;
         }
         g_original(c,kCalcTrim);
+        if(g_ease.settling&&camera==g_ease.camera&&!g_player.active()) {
+            float c1[3],e1[3];
+            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+0x10+4*k));e1[k]=u32_as_f32(ld32(camera+0x1C+4*k));}
+            const float mx=e1[0]-g_ease.prev[0],my=e1[1]-g_ease.prev[1],mz=e1[2]-g_ease.prev[2];
+            g_ease.still=g_ease.primed&&mx*mx+my*my+mz*mz<kStill*kStill?g_ease.still+1:0;
+            for(int k=0;k<3;++k)g_ease.prev[k]=e1[k];
+            g_ease.primed=true;
+            if(++g_ease.settle<kSettleFrames&&g_ease.still<kStillFrames) {  // still steering: the held view
+                point(camera+0x10,{g_ease.center[0],g_ease.center[1],g_ease.center[2]});point(camera+0x1C,{g_ease.eye[0],g_ease.eye[1],g_ease.eye[2]});
+                return;
+            }
+            g_ease.settling=false;
+            // settled: how far the camera would swing round the centre and travel from the held view
+            const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],ox1=e1[0]-c1[0],oz1=e1[2]-c1[2];
+            float swing=std::atan2(ox1,oz1)-std::atan2(ox0,oz0);while(swing>3.14159265f)swing-=6.2831853f;while(swing<-3.14159265f)swing+=6.2831853f;
+            const float tx=e1[0]-g_ease.eye[0],ty=e1[1]-g_ease.eye[1],tz=e1[2]-g_ease.eye[2];
+            if(std::fabs(swing)*180.f/3.14159265f>kMaxSwingDeg||tx*tx+ty*ty+tz*tz>kMaxTravel*kMaxTravel){LOG("[scenes] the camera's way back is long: it cuts to the play camera");return;}
+            g_ease.left=kEaseFrames;
+        }
         if(g_ease.left&&camera==g_ease.camera&&!g_player.active()) {
             // the blend from the last shot (smoothstep): the centre in a line, the eye round it (its direction, distance
             // and height around the centre), so it swings round Link instead of passing through him
@@ -642,7 +665,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_ease.left=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_ease.left=0;g_ease.settling=false;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}
