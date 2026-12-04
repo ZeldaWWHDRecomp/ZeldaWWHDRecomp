@@ -67,7 +67,7 @@ const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFla
 // camera seeded once the picture is black), a fade-in of kFadeInTicks, and the HUD only once the picture is full.
 constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=28,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
 constexpr float kStill=3.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
-struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0;bool start=false,hud=false;float last[3]{};} g_back;
+struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -224,10 +224,11 @@ void restore(bool loaded,bool immediate=false) {
                 if(!through_black){point(g_scratch+80,{at.x,at.y+120,at.z});point(g_scratch+92,{ex,ey,ez});through_black=call(kCameraLineCheck,{camera,g_scratch+80,g_scratch+92,kCameraLineFlags})!=0;}
             }
             // Camera writes are limited to verified view fields; native reset refreshes caches.
-            call(kTrim,{camera,ld32(g_scratch+60)});
+            // the cinema bars stay through the fade-out: on the way through black they go once the picture is black
+            if(!through_black)call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
             if(through_black) {
-                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
+                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.trim=ld32(g_scratch+60);g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
                 LOG("[scenes] the way back to play is long: through black");
             } else {
                 call(kResetCamera,{camera});
@@ -256,7 +257,7 @@ void restore(bool loaded,bool immediate=false) {
 // one of the fade-out) and the HUD as they were before the scene, so a new scene's snapshot doesn't take them as stopped
 // and hidden.
 void back_cancel(){
-    if(g_back.phase==1&&call(kCamera)==g_back.camera){call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
+    if(g_back.phase==1&&call(kCamera)==g_back.camera){call(kTrim,{g_back.camera,g_back.trim});call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
     g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);
 }
 void back_step(){
@@ -270,7 +271,7 @@ void back_step(){
             const WorldPoint at=position(link);const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
             point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
         }
-        call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
+        call(kTrim,{camera,g_back.trim});call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
         g_back.phase=2;g_back.ticks=0;g_back.still=0;
         for(int k=0;k<3;++k)g_back.last[k]=u32_as_f32(ld32(camera+0x1C+4*k));
     } else if(g_back.phase==2) {

@@ -231,9 +231,11 @@ int main(){
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&camera_resets==resets&&ld8(kCamera+4)==0&&fade_rate>0&&ld8(kPlay+0x5C22)==0);  // fading out, stopped
         assert(std::fabs(fade_rate*24-1)<1e-4f);  // a fade-out of 24 steps, as the game's own stage change
+        const uint32_t bars=ld32(kCamera+0x600);
         for(unsigned i=0;i<23;++i)test_tick(&cpu);
-        assert(camera_resets==resets&&ld8(kCamera+4)==0);  // still fading out: the camera stays on the last shot
+        assert(camera_resets==resets&&ld8(kCamera+4)==0&&ld32(kCamera+0x600)==bars);  // still fading out: the camera stays on the last shot, the cinema bars stay
         test_tick(&cpu);
+        assert(ld32(kCamera+0x600)!=bars);  // black: the bars go
         assert(camera_resets==resets+1&&ld8(kCamera+4)==1&&fade_rate>0&&ld8(kPlay+0x5C22)==0);  // started under black
         for(unsigned i=0;i<27;++i){test_tick(&cpu);assert(fade_rate>0);}  // black for at least 28 steps
         test_tick(&cpu);
