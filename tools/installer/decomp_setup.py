@@ -45,6 +45,11 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import decomp_platform  # noqa: E402
 
+# The decomp tools read the decompilation's UTF-8 sources; UTF-8 mode keeps that independent of the
+# system's ANSI code page (Chinese, Japanese or Korean Windows would decode them as GBK/Shift-JIS/UHC).
+# -X utf8 rather than PYTHONUTF8, which a Python started with -I ignores.
+PY = [sys.executable, "-X", "utf8"]
+
 # setup's one choice (setup.py GAME_VERSIONS): the two versions, one line each, then what the decomp version costs
 RECOMP_TEXT = ("The original game code from your copy, translated and compiled for this computer: the recommended way "
                "to play, and the fastest setup.")
@@ -454,7 +459,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     # 1. function list, glue and units: gen.py, reading the game for the model data and the source glue
     t0 = time.time()
     s.say("  Preparing the decompiled source (decomp %s) with your game..." % (rev[:7] or "?"))
-    s.run_logged([sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "gen.py"), src,
+    s.run_logged([*PY, os.path.join(s.PKG, "tools", "decomp_build", "gen.py"), src,
                   out, "--game", rpx, "--jobs", str(jobs), "--game-build", "--hook-shard", str(HOOK_SHARD)]
                  + (FAST_GEN_ARGS if fast else []) + gen_guest,  # (units: -DGABI_GAME_BUILD, as cmake/Decomp.cmake)
                  what="preparing the decompiled source (gen.py)")
@@ -468,7 +473,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     gen_dir = os.path.join(work, "code")
     hooks_list = os.path.join(out, "decomp_hooks.txt")
     extra = (["--mod-hooks"] if code_mods else []) + ["--decomp-hooks", hooks_list]
-    cmd = [sys.executable, os.path.join(s.PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra
+    cmd = [*PY, os.path.join(s.PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra
     env = dict(os.environ, WWHD_RECOMP_MOD_HOOKS="1" if code_mods else "0")
     what = "translating the game code (decomp version)"
     if hasattr(s, "translate_cached"):  # kept by its inputs (build_cache.py): an update with the same translator reuses it
@@ -480,7 +485,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     # 3. native-call rules (tools/decomp_build/native_rules.py, as cmake/Decomp.cmake); fast mode first makes the
     # declaration table from this translation (decl_table.py: the decompilation's decl_lint.py, port mode)
     t0 = time.time()
-    rules = [sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "native_rules.py"), src, out, gen_dir]
+    rules = [*PY, os.path.join(s.PKG, "tools", "decomp_build", "native_rules.py"), src, out, gen_dir]
     if fast and again:  # (the first pass's table: the same translation)
         rules += ["--decl", os.path.join(data_dir, "decomp-cache", "decl-%d" % bool(code_mods), "handoff.tsv")]
     elif fast:
@@ -496,7 +501,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
         denv = dict(tc.env or os.environ, PYTHONPATH=os.pathsep.join(
             [capstone] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])),
             PATH=os.pathsep.join([cxx_dir, os.environ.get("PATH", "")]))
-        s.run_logged([sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "decl_table.py"), src, gen_dir,
+        s.run_logged([*PY, os.path.join(s.PKG, "tools", "decomp_build", "decl_table.py"), src, gen_dir,
                       os.path.join(out, "verify", "image.bin"), rpx, decl, "--jobs", str(jobs), "--no-cache"],
                      env=denv, what="making the declaration table (decl_table.py)")
         shutil.rmtree(lp(os.path.join(decl, "work")), ignore_errors=True)  # (its working files: the table is kept)
@@ -679,7 +684,7 @@ def merge_commands(s, tc, fast, lto, liblto):
     if is_android(s):
         t = s.DECOMP_TOOLS
         if lto:
-            unit_ir = [sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "unit_ir.py")]
+            unit_ir = [*PY, os.path.join(s.PKG, "tools", "decomp_build", "unit_ir.py")]
             cc = sum((["--cc-arg", a] for a in tc.cxx[1:]), ["--cc", tc.cxx[0]])
             tools = sum((["--tool", "%s=%s" % (n, t[n])] for n in ("llvm-link", "llvm-dis", "llvm-as")), [])
             return lambda o, objs: [unit_ir + [o] + tools + cc + objs]
