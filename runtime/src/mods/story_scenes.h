@@ -40,8 +40,10 @@ struct DemoBackend {
     int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed
     void (*release)(Cpu*, const char* reason) = nullptr;
     void (*tick)(Cpu*) = nullptr;
-    // the camera's frame after the game removed a finished demo, before poll() releases it: the demo's last framing
-    // written into the camera's view (true), so no frame of the play camera shows between the demo and what follows
+    // each scene camera frame: after a demo that played to its end, its last framing and lens (the camera body's view,
+    // view cache and HD zoom as the demo drew them) written back (true) until a camera of its own comes (the next demo
+    // plays, a camera step, forget()), so no frame of the camera's own view shows between the demo and what follows
+    // (steps without a camera, a chain, the next demo's start gate)
     bool (*hold)(uint32_t camera) = nullptr;
     // a camera step or the end of the scenes (not a chain): the held last shot goes
     void (*forget)() = nullptr;
