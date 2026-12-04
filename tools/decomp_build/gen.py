@@ -291,7 +291,7 @@ class Glue:
             boot = ("import os, runpy, sys; "
                     "sys.path[:0] = [p for p in os.environ['PYTHONPATH'].split(os.pathsep) if p]; "
                     "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
-            r = subprocess.run([sys.executable, "-c", boot, os.path.join(self.src, "tools", "verify", "mkimage.py"),
+            r = subprocess.run([sys.executable, "-X", "utf8", "-c", boot, os.path.join(self.src, "tools", "verify", "mkimage.py"),
                                 self.rpx, self.image + ".tmp"], env=env, capture_output=True, text=True)
             if r.returncode:
                 sys.exit("gen.py: mkimage.py failed:\n%s%s" % (r.stdout, r.stderr))
