@@ -32,6 +32,9 @@ what is on `devel` and not released yet (also in the
   `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
   stone pillars, and the world editor has it next to the pot. Existing packages are unchanged.
   (`docs/mod-stages.md`, "What pots hold".)
+- **Mod stages: new pictures for misty and glowing materials.** A room's `textures` and `extra_materials` can now give your own
+  picture to the grey textures of the game's blended and scrolling materials too (drifting mist, glows, falling snow), not only to
+  colour textures. (`docs/mod-stages.md`, "New pictures for kit textures".)
 - **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
   now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
   (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
@@ -865,6 +868,8 @@ what is on `devel` and not released yet (also in the
   caption took the stick and all buttons until you pressed A or B, and the game went on: in a fight Link just stood there. The
   caption was also only on the GamePad's picture, so you may not have seen why. Now it stands at the top of the picture you play
   on, smaller, and you keep control: A, B or a tap closes it, or it goes by itself after a few seconds.
+- **Mod stages: no crash on a kit material without textures.** Building a room whose kit room has a material without any
+  texture, such as the even colour of Fairy01's water, stopped the build with an error. Now it is copied as it is.
 
 ### Build and testing
 
