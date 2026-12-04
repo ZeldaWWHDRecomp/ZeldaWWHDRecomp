@@ -11,6 +11,7 @@
 #include "story_notebook_game.h"
 #include "guest_addr.h"
 #include "runtime.h"
+#include "guest_pointer.h"
 #include "input.h"
 #include <atomic>
 #include <array>
@@ -205,7 +206,7 @@ public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
         const uint32_t play=call(kPlay),camera=call(kCamera);
-        if(!play||!camera||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
+        if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
         // Native compulsory admission with no event resource/partners: no stage flags, no
         // event-list pointer replacement and no saved game event bits are involved.
         std::array<uint8_t,0xF4> previous;

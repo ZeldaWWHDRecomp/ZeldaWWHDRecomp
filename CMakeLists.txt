@@ -2358,6 +2358,10 @@ add_executable(story_scenes_native_test runtime/tools/story_scenes_native_test.c
 target_include_directories(story_scenes_native_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(story_scenes_native_test PRIVATE -UNDEBUG)
 add_test(NAME story_scene_native_contract COMMAND story_scenes_native_test)
+add_executable(story_demo_release_test runtime/tools/story_demo_release_test.cpp runtime/src/mods/story_demo.cpp runtime/src/guest_addr_identity.c)
+target_include_directories(story_demo_release_test PRIVATE runtime/include runtime/src runtime/src/mods ${CMAKE_BINARY_DIR}/generated)
+target_compile_options(story_demo_release_test PRIVATE -UNDEBUG)
+add_test(NAME story_demo_release COMMAND story_demo_release_test)
 add_test(NAME mod_world_content_startup COMMAND mod_package_test --world-content-startup
   "${CMAKE_SOURCE_DIR}/examples/guest-mods/sdk-v3-windfall")
 

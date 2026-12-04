@@ -41,6 +41,7 @@ unsigned native_calls=0,end_calls=0,finished=0,sounds=0;
 unsigned particle_calls=0;bool particle_accept=true,particle_identity=true;story_particles::Placement last_particle;
 uint32_t pad_buttons=0;void(*trim_hook)(Cpu*)=nullptr;bool armed=false;unsigned message_status=0,close_ticks=0,reset_calls=0;float fade_rate=0;bool admit_ok=true,advance_close=true;
 std::vector<unsigned> mode_calls;
+uint32_t camera_body=kCamera;  // dCam_getBody: 0x248 while a stage changes (no camera process; the body is at +0x248)
 void* map(uint32_t at,uint32_t bytes){
 #ifdef _WIN32
 return VirtualAlloc(mem::ptr(at),bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
@@ -53,11 +54,11 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     ++native_calls;std::vector<uint32_t> a(args);
     switch(fn){
     case 0x025200D4:return kPlay;
-    case 0x024F8044:return kCamera;
+    case 0x024F8044:return camera_body;
     case 0x0253EC0C:assert(a.size()==9&&a[0]==kPlay+0x51D0&&a[1]==3&&a[2]==1&&a[5]==0&&a[6]==0&&a[7]==0xFFFFFFFF&&a[8]==0xFF);st8(kPlay+0x5290,1);return 1;
     case 0x0253FD1C:if(!admit_ok)return 0;assert(ld8(kPlay+0x5290)==1);st8(kPlay+0x5290,0);st8(kPlay+0x5292,3);st16(kPlay+0x51D0+0xD8,0xFFFF);st32(kPlay+0x51D0+0xC4,0xFFFFFFFF);st32(kPlay+0x51D0+0xC8,0xFFFFFFFF);return 1;
     case 0x0253EFA8:assert(a[0]==kPlay+0x51D0);++end_calls;st8(kPlay+0x5292,0);return 1;
-    case 0x02514F2C:st8(kCamera+4,0);return 0;
+    case 0x02514F2C:assert(a.size()==1&&a[0]==kCamera);st8(kCamera+4,0);return 0;
     case 0x02514F38:st8(kCamera+4,1);return 0;
     case 0x02515280:st32(kCamera+0x600,a[1]);return 1;
     case 0x02515048:return 1;
@@ -183,6 +184,8 @@ int main(){
 
     story_scenes::install([](Cpu*,uint32_t){},[](uint32_t){return std::string();},[](uint32_t address,void(*hook)(Cpu*)){assert(address==0x024FF8A0);trim_hook=hook;});assert(trim_hook);
     admit_ok=false;assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(!story_scenes::active()&&ld8(kPlay+0x5290)==0&&ld8(kPlay+0x5292)==0);admit_ok=true;
+    // a stage changing (no camera: dCam_getBody gives 0x248): no scene starts, no event is ordered, no camera is stopped
+    camera_body=0x248;assert(story_scenes::request("mod","intro"));test_tick(&cpu);assert(!story_scenes::active()&&ld8(kPlay+0x5290)==0&&ld8(kPlay+0x5292)==0&&ld8(kCamera+4)==1);camera_body=kCamera;
     assert(story_scenes::request("mod","intro"));assert(!story_scenes::request("mod","intro"));
     st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==0);
     st8(kPlay+0x5292,0);test_tick(&cpu);assert(story_scenes::active()&&ld8(kPlay+0x5292)==3&&ld32(kCamera+0x600)==2);

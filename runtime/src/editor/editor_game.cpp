@@ -59,6 +59,7 @@
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
 #include "../runtime.h"
+#include "../guest_pointer.h"
 #include "../savestate.h"
 #include "guest_addr.h"
 #include "../mods/mod_stages.h"
@@ -258,7 +259,7 @@ bool fly_start(Cpu* c, std::string& why) {
     if (!(why = ss::control_problem()).empty()) return false;
     if (story_scenes::active()) return why = "a mod scene is running", false;
     const uint32_t play = call(c, kPlayFn), camera = call(c, kCameraFn);
-    if (!play || !camera || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
+    if (!play || !mem::in_mem2(camera) || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
     if (ld8(play + kMode) || ld8(play + kOrderCount)) return why = "an event is running", false;
     // a compulsory event without an event script, as a mod scene starts it (story_scenes.cpp): Link
     // stands still, no stage or save flags are involved
