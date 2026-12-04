@@ -451,6 +451,9 @@ void original(Cpu* c, uint32_t fn) {
     case 0x022C6C68: calls.push_back("getMsg"); c->r[3] = 0x2CF1; break;  // the resident's own line
     case 0x022C36D0: calls.push_back("resident"); break;
     case 0x022C6108: calls.push_back("next"); c->r[3] = 0x10; break;  // next_msgStatus: the game's talk ends
+    case 0x021E6D6C: calls.push_back("ah getMsg"); c->r[3] = 0x36B2; break;  // Ho Ho's own line on the platform (arg 1)
+    case 0x021E6D24: calls.push_back("ah next"); c->r[3] = 0x10; break;
+    case 0x021E6B10: calls.push_back("ah"); break;
     default: assert(!"unexpected original");
     }
 }
@@ -491,7 +494,7 @@ void test_hooks() {
             [](uint32_t, void (*)(Cpu*)) { assert(!"installed despite a conflict"); });
     assert(!installed());
     install([](uint32_t) { return std::string(); }, [](uint32_t a, void (*fn)(Cpu*)) { hooked[a] = fn; });
-    assert(installed() && hooked.size() == 13);
+    assert(installed() && hooked.size() == 16);  // (with Old Man Ho Ho's three)
     Book b = story_store::book();
     // no notebook yet: the bag window shows the save as it is
     b.erase(story_mail::kRecordItem, story_mail::kItemNotebook);
@@ -1617,7 +1620,7 @@ void test_story_store() {
 // version and unknown ids refused, the step's place and where from the entry.
 void test_npc_catalogue() {
     NpcCatalogue& port = npc_catalogue_mutable();
-    assert(port.version == 3 && port.entries.size() >= 40);
+    assert(port.version == 4 && port.entries.size() >= 41 && port.ah_at("sea", 14) == port.find("sea-ah") && !port.ah_at("sea", 11));
     size_t named = 0, talking = 0;
     for (const NpcEntry& e : port.entries) {
         assert(e.name.rfind(e.place + "-", 0) == 0 && !e.where.empty() && (e.day || e.night) && !e.description.empty() && e.figure_message &&
@@ -1625,7 +1628,7 @@ void test_npc_catalogue() {
         for (const NpcActor& a : e.actors) assert(!a.stage.empty() && !a.code.empty() && (a.actor_class != "people" || a.people_number < 19));
         named += e.named, talking += e.talks();
     }
-    assert(named >= 30 && talking == 19);  // the 19 townspeople (daNpcPeople_c) can talk for quests
+    assert(named >= 30 && talking == 20);  // the 19 townspeople (daNpcPeople_c) and Old Man Ho Ho can talk for quests
     // each townsperson is in the table once
     for (int n = 0; n < 19; n++) {
         int found = 0;
@@ -1655,11 +1658,11 @@ void test_npc_catalogue() {
     assert(merchant && merchant->named && !merchant->talks() && merchant->actors[0].code == "Rsh1");
     // a second place is just another table
     const char* stub = R"({"catalogue_format": 3, "place": "testisle", "npcs": [
-        {"id": "testisle-keeper", "since": 4, "own_name": false, "description": "a stub", "figure_message": "0x3800", "where": "Test Isle",
+        {"id": "testisle-keeper", "since": 5, "own_name": false, "description": "a stub", "figure_message": "0x3800", "where": "Test Isle",
          "present": ["night"], "actors": [{"class": "people", "code": "Ub1", "stage": "Tstisl", "room": 0, "layers": ["1"]}]}]})";
     NpcCatalogue two = port;
     std::string why;
-    assert(two.add_table(stub, why) && two.version == 4 && two.entries.size() == port.entries.size() + 1);
+    assert(two.add_table(stub, why) && two.version == 5 && two.entries.size() == port.entries.size() + 1);
     const Resident tk = two.find("testisle-keeper");
     assert(tk && two.entry(tk)->actors[0].people_number == 3 && !two.entry(tk)->has_spot && two.entry(keeper())->name == "windfall-um1");
     // tables are checked: all or nothing
@@ -1683,13 +1686,13 @@ void test_npc_catalogue() {
         "description": "x", "figure_message": "0x37F8", "actors": [{"class": "people", "code": "Um1", "stage": "sea"}], "where": "x",
         "present": ["day"]}]})", why));  // an id twice
     // a manifest naming the stub NPC: refused by the port's catalogue, accepted with the second table, the format unchanged
-    const char* m = R"({"npc_catalogue": 4, "quests_format": 1, "quests": [{"id": "q", "title": "Q", "steps": [{"n": 1, "text": "Go.",
+    const char* m = R"({"npc_catalogue": 5, "quests_format": 1, "quests": [{"id": "q", "title": "Q", "steps": [{"n": 1, "text": "Go.",
         "available": {"time": "day", "text": "by day"}, "npc": {"who": "testisle-keeper", "lines": ["Hi."]}}]}]})";
     std::vector<ManifestQuest> qs;
     std::vector<std::string> warnings;
-    assert(!parse_quests(mods::json::parse(m), qs, why, port) && why.find("needs NPC catalogue version 4") != std::string::npos);
+    assert(!parse_quests(mods::json::parse(m), qs, why, port) && why.find("needs NPC catalogue version 5") != std::string::npos);
     std::string unversioned = m;
-    unversioned.replace(0, std::string(R"({"npc_catalogue": 4, )").size(), "{");
+    unversioned.replace(0, std::string(R"({"npc_catalogue": 5, )").size(), "{");
     assert(!parse_quests(mods::json::parse(unversioned), qs, why, port) && why.find("no NPC named \"testisle-keeper\"") != std::string::npos);
     assert(parse_quests(mods::json::parse(m), qs, why, two, &warnings));
     assert(qs[0].steps[0].resident == tk && qs[0].steps[0].where == "Test Isle" && !qs[0].steps[0].has_place);
@@ -1895,6 +1898,32 @@ void test_takeover_hooks() {
     // done: the resident is the game's again
     calls.clear();
     assert(call(0x022C6C68, kNpc) == 0x2CF1);
+    // Old Man Ho Ho on the Flight Control Platform (sea room 14): his own line until a quest's step names him, then the
+    // quest's line in the same carrier message, his list cleared so the talk ends after the box; then his own again
+    {
+        constexpr uint32_t kAh = kArena + 0xA000;
+        st8(kAh + 0x326, 14), st32(kAh + 0x888, 0x1234);
+        calls.clear();
+        assert(call(0x021E6D6C, kAh) == 0x36B2 && calls == std::vector<std::string>{"ah getMsg"});
+        assert(define("lantern", "Lantern", "sky", "Up there", "", "") == kResultNew && step("lantern", "sky", 1, "Ask the old man.", "") == 1);
+        assert(talk("lantern", "sky", 1, "sea-ah", "All the way up there?\nI see!", 0) == 1);  // (the step is reached already)
+        assert(carry("lantern", "sky", true) == 1);
+        st8(kAh + 0x326, 11);  // another room: not the platform's Ho Ho
+        assert(call(0x021E6D6C, kAh) == 0x36B2);
+        st8(kAh + 0x326, 14);
+        calls.clear();
+        assert(call(0x021E6D6C, kAh) == 0x2CF3 && calls.empty() && ld32(kAh + 0x888) == 0);
+        calls.clear();
+        assert(call(0x021E6D24, kAh, kArena + 0xA800) == 0x10 && calls == std::vector<std::string>{"ah next"});  // (his own: no list, the end)
+        st16(kAh + 0xF8, 1);
+        call(0x021E6B10, kAh);
+        assert(state("lantern", "sky") == 1);
+        st16(kAh + 0xF8, 0);
+        calls.clear();
+        call(0x021E6B10, kAh);
+        assert(calls == std::vector<std::string>{"ah"} && state("lantern", "sky") == kResultDone);
+        assert(call(0x021E6D6C, kAh) == 0x36B2);
+    }
     // no game flag was set by any of it
     assert(std::equal(flags.begin(), flags.end(), mem::ptr(kSave + 0x644)));
 }

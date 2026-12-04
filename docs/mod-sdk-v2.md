@@ -1399,9 +1399,12 @@ ties each actor's pictograph type to its figurine (`dSnap_RegistFig`, figure = t
 message 0x37DD + figure). A figurine that shows a pair or a group doesn't say which actor is which;
 those entries show their description.
 
-A talk is matched where the recipe says the actor stands (stage and room). Only the townspeople
-(class `people`) can speak a quest's lines so far; naming another character is refused with the
-reason. When the characters are out: "by day" is 6:00–18:00, and during the Endless Night (between
+A talk is matched where the recipe says the actor stands (stage and room). The townspeople (class
+`people`) and, from catalogue version 4, Old Man Ho Ho on the Flight Control Platform (`sea-ah`, class
+`npc_ah`, sea room 14) can speak a quest's lines; naming another character is refused with the reason.
+Ho Ho talks as the townspeople do: the step's lines, or the choice box when several quests want him,
+and the reward through the game's get-item event. While no step names him he says his own line, and his
+talk sets no game flag. A mod that names him declares `"npc_catalogue": 4`. When the characters are out: "by day" is 6:00–18:00, and during the Endless Night (between
 the Wind Waker and Nayru's pearl) it is always night. A step whose `available` time never meets its
 character's is accepted with a warning in the log. Some characters move with the story (the recipe's
 `gate`): a couple of the town square follows their own story, two families swap houses, the pirates

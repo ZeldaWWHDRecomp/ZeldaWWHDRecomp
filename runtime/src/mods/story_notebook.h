@@ -158,6 +158,9 @@ void cursor_float(Cpu* c);    // hdMenuItem_c::beginCursorSelection(point)
 void people_message(Cpu* c);  // daNpcPeople_c::getMsg()
 void people_next_message(Cpu* c);  // daNpcPeople_c::next_msgStatus()
 void people_execute(Cpu* c);  // daNpcPeople_Execute(actor)
+void ah_message(Cpu* c);  // daNpcAh_c::getMsg(): Old Man Ho Ho, as the residents
+void ah_next_message(Cpu* c);  // daNpcAh_c::next_msgStatus()
+void ah_execute(Cpu* c);  // daNpc_AhExecute(actor)
 }  // namespace hooks
 // The notebook's icon in the bag window this frame (story_notebook_bag.h), and why; for tests
 IconPlace icon_place();

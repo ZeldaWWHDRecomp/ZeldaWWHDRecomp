@@ -128,6 +128,9 @@ const GameUi* g_ui = nullptr;  // the game's font, sounds and window art (the ga
 const uint32_t kPeopleGetMsg = GC(0x022C6C68);    // daNpcPeople_c::getMsg(): which line a Windfall/Outset resident says
 const uint32_t kPeopleExecute = GC(0x022C36D0);   // daNpcPeople_Execute(actor): the resident's process step
 const uint32_t kPeopleNextMsg = GC(0x022C6108);   // daNpcPeople_c::next_msgStatus(u32* msgNo): what follows a box
+// Old Man Ho Ho (daNpcAh_c, d_a_npc_ah): the same three, and mpMsgNo, the list his next_msgStatus walks (0: the talk ends)
+const uint32_t kAhGetMsg = GC(0x021E6D6C), kAhNextMsg = GC(0x021E6D24), kAhExecute = GC(0x021E6B10);
+constexpr uint32_t kAhMsgList = 0x888;
 const uint32_t kMessageManager = GD(0x101F4B5C);  // the talk's message manager (mSelectNum +0x948: the choice taken)
 constexpr uint32_t kSelectNum = 0x948;
 constexpr uint32_t kMsgContinues = 0x0F, kMsgEnds = 0x10;  // fopMsgStts
@@ -1885,7 +1888,8 @@ void assign_button(Cpu* c) {
 }
 
 // the tracked step's resident (a following one): note where it stands (read-only)
-void note_live_place(Cpu* c, uint32_t npc) {
+bool speaker_is(const NpcEntry& e, Cpu* c, uint32_t npc, bool ah, const std::string& stage);
+void note_live_place(Cpu* c, uint32_t npc, bool ah = false) {
     if (!have_save()) return;
     story_mail::Book b = book();
     const uint16_t tracked = tracked_key(b);
@@ -1901,9 +1905,7 @@ void note_live_place(Cpu* c, uint32_t npc) {
     if (!e) return;
     Cpu probe = *c;
     const uint32_t stage = g_call(&probe, kPlay, {}) + kPlayStartStage;
-    const uint8_t number = ld8(npc + kPeopleNumber);
-    const int room = int8_t(ld8(npc + kActorRoom));
-    const bool here = e->people_at(stage_name(stage), room, number);
+    const bool here = speaker_is(*e, c, npc, ah, stage_name(stage));
     if (!here || !stage_is(stage, "sea")) return;  // the chart's coordinates are the sea's
     g_live = {tracked, step, u32_as_f32(ld32(npc + kActorPos)), u32_as_f32(ld32(npc + kActorPos + 8)), g_step.load()};
 }
@@ -1912,8 +1914,13 @@ void note_live_place(Cpu* c, uint32_t npc) {
 // (story_takeover.h), the resident says the quest's line instead: the game's own selection does not
 // run for this talk (it would set its first-talk flag; nothing is set), the list is cleared so the
 // talk ends after the one box, and our text shows in the carrier message for exactly this talk.
-void people_message(Cpu* c) {
-    if (story_actors::people_message(c)) return;
+// the character `npc` is where it stands: a resident by its number, Ho Ho by his room
+bool speaker_is(const NpcEntry& e, Cpu* c, uint32_t npc, bool ah, const std::string& stage) {
+    (void)c;
+    const int room = int8_t(ld8(npc + kActorRoom));
+    return ah ? e.ah_at(stage, room) : e.people_at(stage, room, ld8(npc + kPeopleNumber));
+}
+void speaker_message(Cpu* c, bool ah) {
     const uint32_t npc = c->r[3];
     const Takeover* live = nullptr;
     Takeover copy;
@@ -1925,13 +1932,11 @@ void people_message(Cpu* c) {
         // the catalogue's character for this resident where it stands (stage and room)
         Cpu probe = *c;  // r3 stays the resident for the game's getMsg
         const uint32_t stage = g_call(&probe, kPlay, {}) + kPlayStartStage;
-        const uint8_t number = ld8(npc + kPeopleNumber);
-        const int room = int8_t(ld8(npc + kActorRoom));
         const NpcCatalogue& catalogue = npc_catalogue();
         const std::string stage_text = stage_name(stage);
         for (size_t i = 0; i < catalogue.entries.size() && !live; i++) {
-            // one of this character's people actors, where the table says it stands
-            if (!catalogue.entries[i].people_at(stage_text, room, number)) continue;
+            // one of this character's actors, where the table says it stands
+            if (!speaker_is(catalogue.entries[i], c, npc, ah, stage_text)) continue;
             if (g_skip_once == Resident(i + 1) && live_takeover(g_takeovers, b, Resident(i + 1), event_flags(), hour_now())) {
                 g_skip_once = kResidentNone;  // after "Never mind": this talk is the game's
                 LOG("[notebook] %s: after \"Never mind\", this talk is the game's", catalogue.entries[i].name.c_str());
@@ -1945,8 +1950,8 @@ void people_message(Cpu* c) {
         }
     }
     if (!live) {
-        g_original(c, kPeopleGetMsg);
-        if (trace()) LOG("[notebook] resident %u says the game's line %X", ld8(npc + kPeopleNumber), c->r[3]);
+        g_original(c, ah ? kAhGetMsg : kPeopleGetMsg);
+        if (trace()) LOG("[notebook] %s says the game's line %X", ah ? "Ho Ho" : "a resident", c->r[3]);
         return;
     }
     g_talk = {};
@@ -1972,17 +1977,21 @@ void people_message(Cpu* c) {
         LOG("[notebook] quest %04X: the resident says the quest's line (step %u)", copy.quest, copy.step);
     }
     story_mail::say(kCarrierMessage, &g_talk.text);
-    st32(npc + kPeopleMsgList, 0);
-    st32(npc + kPeopleUbList, 0);
+    if (ah) st32(npc + kAhMsgList, 0);  // his next_msgStatus: no list, the talk ends after the box (or our choice)
+    else st32(npc + kPeopleMsgList, 0), st32(npc + kPeopleUbList, 0);
     c->r[3] = kCarrierMessage;
 }
+void people_message(Cpu* c) {
+    if (story_actors::people_message(c)) return;
+    speaker_message(c, false);
+}
+void ah_message(Cpu* c) { speaker_message(c, true); }
 
 // next_msgStatus(this, msgNo): after our choice box, the chosen quest's lines continue the same talk; "Never
 // mind" ends it (and the resident's next talk is the game's). Any other box: the game's.
-void people_next_message(Cpu* c) {
-    if (story_actors::people_next_message(c)) return;
+void speaker_next_message(Cpu* c, bool ah) {
     const uint32_t npc = c->r[3], msg_no = c->r[4];
-    if (g_talk.phase != Talk::Choosing || npc != g_talk.npc) return g_original(c, kPeopleNextMsg);
+    if (g_talk.phase != Talk::Choosing || npc != g_talk.npc) return g_original(c, ah ? kAhNextMsg : kPeopleNextMsg);
     const uint32_t manager = ld32(kMessageManager);
     const uint32_t chosen = manager ? ld32(manager + kSelectNum) : 0xFFFFFFFFu;
     if (chosen < g_talk.options.size()) {
@@ -2003,9 +2012,15 @@ void people_next_message(Cpu* c) {
     g_talk = {};
     c->r[3] = kMsgEnds;
 }
+void people_next_message(Cpu* c) {
+    if (story_actors::people_next_message(c)) return;
+    speaker_next_message(c, false);
+}
+void ah_next_message(Cpu* c) { speaker_next_message(c, true); }
 
 // the resident's process step: after our talk, hand over the letter, the reward through the game's
 // own get-item event (the way the game's items order it), and finish the quest
+void speaker_after_step(Cpu* c, uint32_t npc, bool ah);
 void people_execute(Cpu* c) {
     const uint32_t npc = c->r[3];
     const bool mod_actor = story_actors::people_execute(c, true);
@@ -2014,7 +2029,16 @@ void people_execute(Cpu* c) {
         const Cpu keep = *c; c->r[3] = npc;
         story_actors::people_execute(c, false); *c = keep; return;
     }
-    note_live_place(c, npc);
+    speaker_after_step(c, npc, false);
+}
+void ah_execute(Cpu* c) {
+    const uint32_t npc = c->r[3];
+    g_original(c, kAhExecute);
+    speaker_after_step(c, npc, true);
+}
+// after the speaker's own step: the reward through the game's get-item event, the quest's end
+void speaker_after_step(Cpu* c, uint32_t npc, bool ah) {
+    note_live_place(c, npc, ah);
     if (g_talk.phase == Talk::None || npc != g_talk.npc) return;
     const uint16_t command = ld16(npc + kEventCommand);  // the resident's: its talk
     if (g_talk.phase == Talk::Choosing) {
@@ -2247,6 +2271,15 @@ void install(const std::function<std::string(uint32_t)>& replaced_by, const std:
     story_chart::set_tracked_source(tracked_marker);
     g_installed = true;
     LOG("[notebook] the story notebook is in the Delivery Bag");
+    // Old Man Ho Ho can say a quest step's lines too: on his own, so that another mod's replacement of his functions only
+    // leaves his lines the game's (all three or none)
+    const std::pair<uint32_t, void (*)(Cpu*)> ah[] = {{kAhGetMsg, hooks::ah_message}, {kAhNextMsg, hooks::ah_next_message}, {kAhExecute, hooks::ah_execute}};
+    for (const auto& [addr, fn] : ah)
+        if (const std::string other = replaced_by(addr); !other.empty()) {
+            LOG("[notebook] %s replaces %08X: Old Man Ho Ho says only his own lines this session", other.c_str(), addr);
+            return;
+        }
+    for (const auto& [addr, fn] : ah) replace(addr, fn);
 }
 
 // the game's actor list (fopAcIt_Executor's queue): its "people" residents the catalogue knows, where they
@@ -2262,9 +2295,11 @@ std::vector<LiveVillager> scan_villagers(const std::string& stage) {
         const uint32_t a = ld32(n + 0xC);
         if (a < 0x10000000 || a >= 0x50000000) continue;
         const uint32_t sub = ld32(a + kSubMethod);
-        if (sub < 0x10000000 || sub >= 0x50000000 || ld32(sub + 8) != kPeopleExecute) continue;
+        if (sub < 0x10000000 || sub >= 0x50000000) continue;
+        const uint32_t execute = ld32(sub + 8);
+        if (execute != kPeopleExecute && execute != kAhExecute) continue;
         const int room = int8_t(ld8(a + kActorRoom));
-        const Resident who = catalogue.people_at(stage, room, ld8(a + kPeopleNumber));
+        const Resident who = execute == kAhExecute ? catalogue.ah_at(stage, room) : catalogue.people_at(stage, room, ld8(a + kPeopleNumber));
         if (who == kResidentNone || story_actors::owns_resident(a)) continue;  // the mods' own residents are not the game's
         out.push_back({who, a, stage, room, u32_as_f32(ld32(a + kActorPos)), u32_as_f32(ld32(a + kActorPos + 4)), u32_as_f32(ld32(a + kActorPos + 8))});
     }

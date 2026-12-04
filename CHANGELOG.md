@@ -360,6 +360,8 @@ what is on `devel` and not released yet (also in the
   it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
   default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
   log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
+- **Quests: Old Man Ho Ho can speak a quest's lines.** On the Flight Control Platform, a mod's quest step can give its lines
+  to Ho Ho, as to Windfall's townspeople. Without such a quest he says his own. (`docs/mod-sdk-v2.md`, "The NPC catalogue".)
 
 ### Improved
 

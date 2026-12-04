@@ -58,9 +58,17 @@ struct NpcEntry {
             if (a.actor_class == "people" && a.people_number == number && (a.room < 0 || a.room == room) && a.stage == stage) return true;
         return false;
     }
+    // one of this character's "npc_ah" actors (Old Man Ho Ho, daNpcAh_c, stage actor "Ah"): one stands in a room, so the
+    // stage and room tell him
+    bool ah_at(const std::string& stage, int room) const {
+        for (const NpcActor& a : actors)
+            if (a.actor_class == kAhClass && (a.room < 0 || a.room == room) && a.stage == stage) return true;
+        return false;
+    }
+    static constexpr const char* kAhClass = "npc_ah";
     bool talks() const {                // the port can give it a quest's lines
         for (const NpcActor& a : actors)
-            if (a.actor_class == "people") return true;
+            if (a.actor_class == "people" || a.actor_class == kAhClass) return true;
         return false;
     }
 };
@@ -79,6 +87,11 @@ struct NpcCatalogue {
     Resident people_at(const std::string& stage, int room, uint8_t number) const {
         for (size_t i = 0; i < entries.size(); i++)
             if (entries[i].people_at(stage, room, number)) return Resident(i + 1);
+        return kResidentNone;
+    }
+    Resident ah_at(const std::string& stage, int room) const {
+        for (size_t i = 0; i < entries.size(); i++)
+            if (entries[i].ah_at(stage, room)) return Resident(i + 1);
         return kResidentNone;
     }
 
