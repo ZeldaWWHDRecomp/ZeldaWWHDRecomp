@@ -1265,8 +1265,11 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
   light for sRGB), like the kit's own textures, so a picture far away doesn't shimmer. Don't make it larger
   than the room needs (about 64 to 128 pixels per metre): a 1024 x 1024 picture takes 5.6 MiB of the room, a
   512 x 512 one 1.4 MiB, and every room that uses it carries its own copy (see [Memory](#memory)).
-- Only colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit). A material's other textures
-  (masks, the second layer of the sea's edge) stay the kit's.
+- Colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit), and the grey ones of blended and scrolling materials
+  (BC4 and BC5: drifting mist, glows, falling snow, the sea's foam mask). A grey texture's picture is read as numbers, not as
+  colour (no sRGB): the material gets its red, green and blue where the kit's had its grey, and its alpha where the kit's had
+  its mask (BC4: the grey again; BC5: its second channel). For a soft mask, paint the picture white with the mask in its alpha.
+  The packed form of such a picture is BC1 or BC3 without sRGB.
 - Pick a kit material that behaves as the surface should: opaque, cut out or see-through is the material's,
   not the picture's.
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`

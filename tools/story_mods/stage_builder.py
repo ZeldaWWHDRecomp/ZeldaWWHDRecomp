@@ -131,8 +131,15 @@ MAX_PNG = 8 * 1024 * 1024
 # the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
 # this a room's load can fail (d_s_room.cpp:637 "fileList != (0)"); docs/mod-stages.md "Memory"
 ROOM_ARCHIVE_BUDGET = 96 << 20
-# the kit colour formats a picture may replace (BC1, BC2, BC3, RGBA8; 0x4xx the sRGB forms) and the sRGB flag
-COLOUR_FORMATS = {0x31: False, 0x431: True, 0x32: False, 0x432: True, 0x33: False, 0x433: True, 0x1A: False, 0x41A: True}
+# the kit formats a picture may replace and whether the picture is stored as sRGB: the colour formats (BC1, BC2, BC3, RGBA8;
+# 0x4xx their sRGB forms), and the game's one- and two-channel pictures (BC4, BC5: the grey masks of blended and scrolling
+# materials, mist, glows, falling snow). Those are plain numbers, so the new picture is stored as one too (not sRGB), and its
+# channels are read as they are: the texture's channel selection becomes red, green, blue, alpha (override_textures), where the
+# kit's gave its grey in every channel (BC4) or its first in the colours and its second as alpha (BC5)
+COLOUR_FORMATS = {0x31: False, 0x431: True, 0x32: False, 0x432: True, 0x33: False, 0x433: True, 0x1A: False, 0x41A: True,
+                  0x34: False, 0x35: False}
+GREY_FORMATS = (0x34, 0x35)
+CHANNELS_AS_THEY_ARE = 0x00010203  # GX2 component selection: red, green, blue, alpha
 TEXTURE_NAME = re.compile(r'[A-Za-z0-9_.\-]{1,64}')
 MAX_EXTENT = 100000.0      # game units from the room origin
 SAVE_SLOT = 15             # the stage settings' save slot: only the game's test stages use it
@@ -1488,7 +1495,7 @@ def pack_mips(w, h, levels):
 def override_picture(name, fmt, body, packed=frozenset()):
     """(width, height, RGBA8) of the picture replacing kit texture `name` (of GX2 format `fmt`), or a BuildError; a
     packed one is not decoded (RGBA8 None)"""
-    require(fmt in COLOUR_FORMATS, 'texture "%s" is not a colour texture (format 0x%X): its picture cannot be replaced' % (name, fmt))
+    require(fmt in COLOUR_FORMATS, 'texture "%s" is not a picture this builder can replace (format 0x%X): its picture stays the kit\'s' % (name, fmt))
     if body in packed:
         size = png_size(body)
         got = None if size is None else size + (None,)
@@ -1545,6 +1552,8 @@ def override_textures(out, overrides, packed=frozenset(), folder=None):
             out.put('I', surf + 0x40 + 4 * k, offsets[k])              # mip offsets
         out.put('I', t + 0x78, 0)                                      # view: first mip
         out.put('I', t + 0x7C, count)                                  # view: mip levels
+        if fmt in GREY_FORMATS:
+            out.put('I', t + 0x88, CHANNELS_AS_THEY_ARE)                # channel selection: the picture's own
         for k in range(5):
             out.put('I', t + 0x8C + 4 * k, 0)                          # registers: the game initialises them
         out.set_rel(t + 0xB0, at)

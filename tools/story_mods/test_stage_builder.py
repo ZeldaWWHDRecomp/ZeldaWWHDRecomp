@@ -1427,7 +1427,7 @@ class FromGameFiles(unittest.TestCase):
             with open(pic, 'wb') as f:
                 f.write(sb.png(w, h, rows[:-1] + b'\x01'))
             self.assertFalse(sb.build(game, path, out)['cached'])
-            for textures, size in (({'Txy_nothing': pic}, (w, h)), ({'Txy_koori8': pic}, (100, 64)), ({'R_02_grade_B': pic}, (w, h))):
+            for textures, size in (({'Txy_nothing': pic}, (w, h)), ({'Txy_koori8': pic}, (100, 64))):
                 with open(pic, 'wb') as f:
                     f.write(sb.png(size[0], size[1], b''.join(b'\0' + bytes(4 * size[0]) for _ in range(size[1]))))
                 room['textures'] = textures
@@ -1435,6 +1435,10 @@ class FromGameFiles(unittest.TestCase):
                     json.dump(r, f)
                 with self.assertRaises(sb.BuildError):
                     sb.build(game, path, os.path.join(d, 'bad'))
+            # a format the builder doesn't take (a depth or packed-float picture) stays refused; a grey one is taken
+            with self.assertRaises(sb.BuildError):
+                sb.override_picture('x', 0x816, sb.png(w, h, b''.join(b'\0' + bytes(4 * w) for _ in range(h))))
+            self.assertEqual(sb.override_picture('x', 0x34, sb.png(w, h, b''.join(b'\0' + bytes(4 * w) for _ in range(h))))[:2], (w, h))
 
     def test_extra_materials(self):
         # Ice Ring Isle's cave as the kit: the ground's "wall_lower" and "pillar" are copies of the kit's wall material
@@ -1729,6 +1733,53 @@ class FromGameFiles(unittest.TestCase):
             del room['packed_textures']
             self.assertEqual(build()['files'], plain['files'])
             self.assertEqual(os.listdir(folder), [])
+
+    def test_grey_texture_override(self):
+        # Fairy01 room 0 as the kit: its BC5 snow (R_13_snow02, sampled by lambert1_v) given a picture, and its water layer's SC_01,
+        # a material without any texture, drawn too. The picture is stored as plain numbers (RGBA8, not sRGB) with the channel
+        # selection red, green, blue, alpha; its packed form is BC3 without sRGB; the kit's other textures are copied as they are
+        game = os.environ['WWHD_TEST_GAME']
+        w, h = 64, 64
+        rows = b''.join(b'\0' + bytes(v for x in range(w) for v in (255, 255, 255, (x * 4) & 255)) for y in range(h))
+        with tempfile.TemporaryDirectory() as d:
+            pic = os.path.join(d, 'mist.png')
+            with open(pic, 'wb') as f:
+                f.write(sb.png(w, h, rows))
+            r = recipe(1)
+            r['template'] = 'MiniHyo'
+            room = r['rooms'][0]
+            room['kit'] = {'stage': 'Fairy01', 'room': 0}
+            room['ground'] = os.path.join(d, 'room.glb')
+            pos, tris = box_room(-36, -10)
+            sea = [(-30, 0.5, -3), (-30, 0.5, 3), (-20, 0.5, 3), (-20, 0.5, -3)]
+            write_glb(room['ground'], [('room', 0, pos, tris), ('sea', 1, sea, [(0, 1, 2), (0, 2, 3)])], ['snow', 'sea'])
+            room['materials'] = {'snow': 'lambert1_v', 'sea': 'SC_01'}
+            room['textures'] = {'R_13_snow02': pic}
+            room['spawns'][0]['position'] = [-3400, 0, 0]
+            room['exits'][0]['min'], room['exits'][0]['max'] = [-1300, -10, -500], [-1000, 10, 500]
+            path, out = os.path.join(d, 'recipe.json'), os.path.join(d, 'out')
+
+            def build():
+                with open(path, 'w') as f:
+                    json.dump(r, f)
+                return sb.build(game, path, out)
+
+            def texture(name):
+                src = base.Bfres(archive(os.path.join(out, 'Zabc123_Room0.szs'))['Room0.bfres'])
+                t = dict(src.dict(src.rel(0x24)))[name]
+                return src, t
+            self.assertTrue(build()['ok'])
+            src, t = texture('R_13_snow02')
+            self.assertEqual((src.u32(t + 4 + 0x14), src.u32(t + 0x88), src.u32(t + 4 + 0x04)), (0x1A, sb.CHANNELS_AS_THEY_ARE, w))
+            import kit_materials as km
+            src2 = base.Bfres(archive(os.path.join(out, 'Zabc123_Room0.szs'))['Room0.bfres'])
+            mats = km.kit_materials(src2)
+            self.assertIn('SC_01', mats)
+            self.assertEqual(km.texture_names(src2, mats, ['SC_01']), [])  # the material without textures, copied
+            # packed: BC3 (its alpha varies), not sRGB, from a file for numbers
+            r['rooms'][0]['packed_textures'] = {'version': 1, 'pictures': True}
+            asked = build()
+            self.assertEqual([(p['srgb'], p['file'].endswith('-data.wmpx')) for p in asked['pack']], [(False, True)])
 
     def test_kit_materials(self):
         # Outset's room: names, textures, triangle counts and the texture coordinates of its own models; its ground
