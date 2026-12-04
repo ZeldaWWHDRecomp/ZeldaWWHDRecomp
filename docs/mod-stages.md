@@ -328,6 +328,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest), or one of [the game's items](#chest-items). Link opens it from its front (the side `angle` faces). Each chest opens once per save. With `appears_on_switch`, `appears_when_enemies_dead` or `locked_until_switch` it waits (see [Switches and puzzles](#switches-and-puzzles)). |
 | `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`; `rime` is a green ChuChu for a guest mod (see [Enemy variants for guest mods](#enemy-variants-for-guest-mods)). |
 | `bokoblin` | `variant` `stick` (default), `shield` or `machete`. With a `path` it patrols (see [Patrolling Bokoblins](#patrolling-bokoblins)). |
+| `searchlight` | The Forsaken Fortress's searchlight: see [Searchlights](#searchlights). |
 | `keese` | `variant` `normal` (default) or `fire`. |
 | `darknut` | `variant` `darknut` (default), `shield`, `helmet` or `mighty`. |
 | `armos` | The stone Armos (`amos2`): it wakes when Link comes within `wake_radius` metres (1 to 25, default 6) and in its line of sight, hops after him, and is beaten from behind. `wakes_on_switch`: it sleeps until that switch is on (see [Enemies](#enemies)). |
@@ -597,6 +598,9 @@ manifest names only the kind, the variant and these fields:
 | `wizzrobe` | `path` | byte 3: a room path the port writes from the points; it blinks to them at random |
 | `bokoblin` | `path`, `path_closed` | byte 2: a room path the port writes from the points, and type 0: it walks the path (`d_a_bk`'s patrol) |
 | `bokoblin` | `sight_m` | byte 1: how far it sees Link, in 10 units (1 to 25 m; default the game's own) |
+| `searchlight` | `path`, `path_closed` | byte 2: a room path the port writes from the points; the spot sweeps it |
+| `searchlight` | `sets` | angle x's high byte: the switch it turns on when it finds Link (instead of the fortress's catch and jail) |
+| `searchlight` | `stops_on` | byte 3: a switch that keeps it still and dark (otherwise one never set) |
 
 ### Patrolling Bokoblins
 
@@ -616,6 +620,29 @@ noticed Link at). A patrol without `sight_m` and the game's own Bokoblins keep t
 
 Put the points on the floor the Bokoblin walks, and keep its legs in mind on a narrow wall walk: it walks straight from
 point to point, so a corner needs a point of its own.
+
+### Searchlights
+
+`searchlight` places the Forsaken Fortress's own searchlight (`Search`): its lamp, the beam and the lit spot, with
+the game's sound, from the game's own files. Its `position` is the lamp: put it on a tower or a wall, high above the
+ground it sweeps.
+
+```json
+{"id": "tower-light", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 3000}, "sets": "seen",
+ "path_closed": true,
+ "path": [{"x": 1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 2200}, {"x": 1500, "y": 0, "z": 2200}]}
+```
+
+- `path`: 2 to 16 points on the ground; the spot moves from point to point at the game's pace (about 6 m a
+  second), round and round with `"path_closed": true`, as the fortress's lights do. Without a path it stands still.
+- `sets` (needed): the switch it turns on when it finds Link. In the fortress the catch leads to the jail; a mod stage
+  has none, so the light sets this switch instead, and anything that reads a switch can react (a gate, a chest that
+  appears, a scene). It keeps following Link for a while, then goes back to its path.
+- `stops_on`: a switch that, when it is on as the room is entered, keeps the light still and dark.
+- The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is
+  never caught (he is too close to be seen); walls between him and the lamp hide him; standing still inside a barrel
+  hides him too.
 
 An Armos standing on a light floor switch presses it, as Link does (the game's Armos counts as something riding the
 switch): a sleeping Armos placed on one (`wakes_on_switch`) holds it down from the start. An awake Armos chasing

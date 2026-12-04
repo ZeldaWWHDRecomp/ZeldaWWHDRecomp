@@ -445,7 +445,9 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
-
+- **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
+  its lamp, beam and lit spot sweep a path at night, and when it finds Link it turns on a switch of the stage (`sets`)
+  instead of sending him to the fortress's jail.
 ### Improved
 
 - **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit

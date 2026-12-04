@@ -1490,6 +1490,15 @@ int main() {
         RoomActor other = guard;
         other.actor = "darknut";
         assert(!patrol_sight(standing) && !patrol_sight(other) && sight_distance(0xFF) == 0.f && sight_distance(55) == 550.f);
+        // the Forsaken Fortress's searchlight: the switch it sets when it finds Link in angle x's high byte (required: without
+        // it the actor would order the fortress's events), kind a switch never set (or the one that stops it), its room path
+        PuzzleFields sl;
+        assert(!native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && w.find("\"sets\"") != std::string::npos);
+        sl.sets.name = "seen", sl.sets.value = 5;
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.name == "Search" && n.params == 0xBFFFFFFFu && n.angle_x == 0x05FF && n.path.empty());
+        sl.path = {{0, 0, 0}, {800, 0, 0}, {800, 0, 800}}, sl.path_closed = true, sl.stops_on.name = "lights-out", sl.stops_on.value = 7;
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.params == 0x07FFFFFFu && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
+        assert(!native_actor("searchlight", "wide", "", 0, n, w, 0, 0, &sl));
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 
@@ -1505,7 +1514,9 @@ int main() {
               {"id": "c1", "actor": "crystal_switch", "sets": "rime-awake", "position": {"x": 0, "y": 0, "z": 900}},
               {"id": "c2", "actor": "crystal_switch", "sets": "r8-wake", "position": {"x": 0, "y": 0, "z": 990}},
               {"id": "bk1", "actor": "bokoblin", "variant": "machete", "position": {"x": 0, "y": 0, "z": 300}, "sight_m": 8, "path_closed": true,
-               "path": [{"x": 0, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 900}]}]}],
+               "path": [{"x": 0, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 900}]},
+              {"id": "sl1", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 0}, "sets": "r8-wake", "path_closed": true,
+               "path": [{"x": 1000, "y": 0, "z": 0}, {"x": 0, "y": 0, "z": 1000}, {"x": -1000, "y": 0, "z": 0}]}]}],
           "doors": [{"position": {"x": 0, "y": 0, "z": 1500}, "rooms": [0], "lock": "sealed"}],
           "warps": [{"id": "w1", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 100, "y": 100, "z": 100}}]}]})";
         std::vector<Stage> st;
@@ -1522,6 +1533,8 @@ int main() {
         assert(acts[6].get("name").string() == "Bk" && uint32_t(acts[6].get("params").number) == 0xFFFF5040u && acts[6].get("path_byte").number == 2 &&
                acts[6].get("path_loop").boolean && acts[6].get("path").array.size() == 3 && acts[6].get("path").array[1].array[0].number == 700);
         assert(acts[2].get("path_loop").type == Value::Null);  // the Wizzrobe's path stays open
+        assert(acts[7].get("name").string() == "Search" && uint32_t(acts[7].get("params").number) == 0xBFFFFFFFu && acts[7].get("path_byte").number == 2 &&
+               acts[7].get("path_loop").boolean && uint32_t(acts[7].get("angle_x").number) == (wake << 8 | 0xFFu));  // finding Link sets r8-wake
         // the guest mods' tag finds a placed actor by its room and place
         const RoomActor* found = placed_actor(s, 0, 0.5, 400, 499.2);
         assert(found && found->id == "gy1" && found->puzzle.leash == 6 && found->puzzle.appears_on.value == awake);
@@ -1559,6 +1572,8 @@ int main() {
         assert(refused("\"leash_m\": 6", "\"leash\": 6", "actor gy1: unknown field \"leash\""));
         assert(refused("\"wakes_on_switch\": \"r8-wake\"", "\"wakes_on_switch\": \"R8\"", "\"wakes_on_switch\" is a switch"));
         assert(refused("\"sight_m\": 8, \"path_closed\": true,", "\"sight_m\": 30,", "\"sight_m\" is 1 to 25"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"path_closed\"", "a searchlight needs \"sets\""));
+        assert(refused("\"id\": \"sl1\", \"actor\": \"searchlight\",", "\"id\": \"sl1\", \"actor\": \"searchlight\", \"sight_m\": 4,", "\"sight_m\" is not a field of a searchlight"));
         assert(refused("\"variant\": \"rime\", \"position\"", "\"variant\": \"rime\", \"sight_m\": 4, \"position\"", "\"sight_m\" is not a field of a chuchu"));
         {  // a closed path needs the path
             std::string t = m;
