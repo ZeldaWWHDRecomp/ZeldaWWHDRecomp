@@ -498,8 +498,9 @@ what is on `devel` and not released yet (also in the
   (finished, skipped or broken off) the camera follows Link again.
 - **Mod scenes: no play frames between chained scenes, and a smooth way back.** A scene that starts the next one at its
   end now hands over directly: before, about 15 frames of the play camera and HUD showed between the two. And at the end
-  the camera swings from the scene's last shot round Link into the play camera in about 12 frames, as the game leaves a
-  talk, instead of cutting or flying from where it was before the scene.
+  the camera turns from the scene's last shot to Link by itself, as the game leaves a talk, instead of flying from where it
+  was before the scene. When the last shot is far from Link or behind a wall, the way back goes through a short black
+  instead, so the camera never travels through the stage.
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
   Battles and jingles could be heard, the dungeon's or island's own music couldn't.

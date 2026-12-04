@@ -1948,6 +1948,13 @@ last shot is far from Link (more than 15 m) or a wall stands between them, the w
 through black instead: the picture fades out on the last shot, the camera starts close behind
 Link and settles unseen, and the picture fades in with the HUD once it has (at most about two
 seconds), so the camera never travels through the stage.
+The lease snapshot is stored in state-captured runtime memory so loading an older
+mid-scene state can restore control even after the host player has finished that
+scene. The port checks ownership before resetting anything: an unrelated native
+event must retain its camera and control. Press **Plus/Start** during a scene to skip it; the skip press is consumed so it
+does not also open the pause menu. A/B remain available for the message window.
+The scene route remains experimental; native execution is limited to the
+eligible `turn_camera` alternative described above.
 
 Every scene step may have an `id`; `next` names a strictly later step. Without
 `next`, playback continues to the following step. Choice options name their own
