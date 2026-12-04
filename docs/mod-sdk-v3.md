@@ -595,6 +595,14 @@ persistence. The preview has been checked in game at 30 fps, including each type
 defeat and save safety, with targeted full-state and progress-load checks.
 The allowlist below defines the supported variants.
 
+**Beside a mod that replaces an enemy's code.** The port runs the native enemies through the game's own enemy code (each
+kind's create, step, draw and delete). If another code mod replaces one of those functions (`WWHD_REPLACE`), the two can't
+both have it. Then the native enemies of every mod are left out for that start, and the log and a notice over the game say
+which game function and which mod: "The native enemies of sky-island (7) are left out: the game function 023CC070 is replaced
+by rime-observatory." Everything else of every mod runs. The Rime Observatory, for example, replaces the Peahat's step and draw
+for its Star Gyre. A hook before or after a function (`WWHD_HOOK`, `WWHD_HOOK_RETURN`) doesn't clash. Check can't know it
+before the start, as it would have to read the other mod's code.
+
 | `actor` | Fixed variant |
 | --- | --- |
 | `chuchu` | Ordinary green ChuChu, or a declared colour (below) |

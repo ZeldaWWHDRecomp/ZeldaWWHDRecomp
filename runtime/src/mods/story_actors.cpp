@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "story_actors.h"
+#include "../overlay/startup_notices.h"
 #include "mod_actor_clip.h"
 #include "story_scene_needs.h"
 #include "story_world_visuals.h"
@@ -225,8 +226,11 @@ bool bind_talk(Actor* a,uint32_t npc,bool terminal=false,bool restored=false){
     else if(ld16(npc+0xF8)==1)story_mail::say_owned(kCarrier,&g_talk.text,{npc,a->process,uint32_t(a-g_actors.data())+1,ld32(GD(0x1046F0B0)+0x529C)});
     else story_mail::say(kCarrier,&g_talk.text);talk_latch(a,terminal?2:1);return true;
 }
+bool g_enemies_out=false;
+std::string g_enemies_out_note;  // the native enemies couldn't be installed: they stay out (install_hooks)
 bool eligible(const Actor& a) {
     if(a.removed)return false;  // removed by the world editor (deleted from the game, kept for undo)
+    if(g_enemies_out&&a.enemy_token)return false;  // the native enemies are left out this start (install)
     if(a.spec.combat_enabled&&story_items::enemy_defeated(a.combat_marker))return false;
     if(a.spec.carry_break_on_impact&&story_items::prop_broken(a.carry_marker))return false;
     if(!matches(a,a.spec))return false;
@@ -1664,7 +1668,14 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: installed without declarations too (live placement); a failure means "after a restart"
     if(g_live_kinds&&!props&&!story_props::install(replaced_by,replace))LOG("[actors] the editor's live props are not available (they appear after a restart)");
     if(g_live_kinds&&!switches){std::string why;if(!story_switches::install(replaced_by,replace,&why))LOG("[actors] the editor's live switches and doors are not available (they appear after a restart): %s",why.c_str());}
-    if(has_enemies&&!story_enemies::install(replaced_by,replace))exception_report::raise("Cannot install isolated native enemy profiles");
+    // a clash leaves out only the mods' native enemies, never the other code mods (one mod must not stop every other)
+    if(std::string why;has_enemies&&!story_enemies::install(replaced_by,replace,&why)){
+        g_enemies_out=true;std::map<std::string,unsigned> left;for(const auto&a:g_actors)if(a.enemy_token&&!a.removed)++left[a.mod];
+        std::string mods;for(const auto&[m,n]:left)mods+=(mods.empty()?"":", ")+m+" ("+std::to_string(n)+")";
+        g_enemies_out_note="The native enemies of "+mods+" are left out: "+(why.empty()?std::string("the game's enemy tables aren't as expected"):why)+".";
+        LOG("[actors] %s The other code mods run.",g_enemies_out_note.c_str());
+        startup_notices::add(g_enemies_out_note);
+    }
     // walking residents (only with their record memory: a declared route, or the editor)
     const bool patrol=g_live_kinds||std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);});
     if((g_resident_hooks||patrol)&&story_resident_routes::memory()){story_resident_routes::configure(g_original,g_call);if(!story_resident_routes::install(replaced_by,replace))LOG("[actors] resident routes unavailable: residents with a path stand");}
