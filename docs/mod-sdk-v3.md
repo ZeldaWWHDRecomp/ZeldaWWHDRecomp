@@ -1935,10 +1935,20 @@ the scene stays blocked rather than freeing actors the game still uses.
 
 A scene goes on when Link changes room within the stage, for example when a demo
 takes him through a door or over a room's edge. It ends early when the stage changes,
-when the game takes the event over, or when the camera changes. After every end
-(finished, skipped or broken off) the player's camera comes back: the view from before
-the scene if Link is still in the room the scene started in, otherwise the camera
-behind Link.
+when the game takes the event over, or when the camera changes.
+
+A scene whose end starts another scene (`"then": [{"action": "scene", "id": ...}]`)
+hands over to it in the next step: the event, the camera on the last shot and the hidden
+HUD stay, so no frame of play shows between the two. Only the last scene of such a chain
+gives control back. If the next scene can't start, control comes back at once.
+
+After every end (finished, skipped or broken off) the play camera starts from the scene's
+last shot and turns to Link by itself, a short move as the game makes after a talk. When the
+last shot is far from Link (more than 15 m) or a wall stands between them, the way back goes
+through black instead, timed like the game's own stage change: the picture fades out on the
+last shot, the camera starts close behind Link and settles unseen (about one to two seconds of
+black), the picture fades in, and the HUD comes back once it is full. So the camera never
+travels through the stage.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native

@@ -25,11 +25,12 @@
 namespace story_scenes {
 namespace {
 DemoBackend& demo_backend(){static DemoBackend backend;return backend;}
+void forget_shot(){if(demo_backend().forget)demo_backend().forget();}  // a camera step or the end: the demo's held last shot goes
 using namespace story_notebook;
 const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253FD1C),kEnd=GC(0x0253EFA8);
 const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
 const uint32_t kMessageManager=GD(0x101F4B5C),kMessage=GC(0x025F7DB0),kMessageStatus=GC(0x025F795C),kSetMessageStatus=GC(0x025F74D0),kResetMessage=GC(0x025F78C4),kFade=GC(0x025F069C);
-constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326;
+constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326,kAngleY=0x32A;
 const uint32_t kPlayer=GI(0x5B34);
 const uint32_t kCalcTrim=GC(0x024FF8A0),kHideHud=GC(0x025916C4),kShowHud=GC(0x0259169C);
 const uint32_t kSearchActor=GC(0x025D54C4);
@@ -50,6 +51,24 @@ Cpu* g_cpu=nullptr;
 Resolve g_resolve;
 Actions g_actions;ResolvePlace g_places;ResolveParticle g_particle_resolve;std::map<std::string,MusicHook> g_music;
 StopReason g_restore_reason=StopReason::Aborted;uint32_t g_lease_serial=0;
+// A chain: a scene's end ("then") started another scene. The next one takes over this event, the camera holding the
+// last shot and the hidden HUD in the next step, so no frame of play shows between them; the camera, HUD and fade from
+// before the chain's first scene (the lease's snapshot) come back only when the chain ends (end_chain).
+bool g_chain_wanted=false,g_chained=false;
+// The way back to play. Near the scene's last shot (the camera's own last centre and eye) the play camera starts from it
+// and chases Link itself, a short natural ease, as the game leaves a talk. Far from it (more than kNearShot units from
+// Link) or with collision between them (the camera's own line check), the way back goes through black: the camera stays
+// stopped on the last shot while the picture fades out, starts under black and settles, and the picture fades in.
+constexpr float kNearShot=1500.f;
+const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;  // dCamera_c::lineBGCheck
+// Under black the camera starts close behind Link by his facing (where the play camera goes; hidden, so it doesn't
+// matter what stands there) and the picture fades in once it has settled (its eye moving less than kStill units a step
+// for kStillTicks steps), at the earliest after kMinSettleTicks, at the latest after kMaxSettleTicks. The lengths follow
+// the game's own stage change (about 30 steps out, 33 black, 28 in, the HUD last): a fade-out of kFadeOutTicks (the
+// camera seeded once the picture is black), a fade-in of kFadeInTicks, and the HUD only once the picture is full.
+constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=28,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
+constexpr float kStill=3.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
+struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,scissor=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -106,7 +125,7 @@ bool restore_music(){
 }
 bool distinct(motion::Point a,motion::Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z>1e-6;}
 motion::Point motion_point(WorldPoint p){return {p.x,p.y,p.z};}
-bool submit_camera(const motion::Camera& view){if(!motion::valid(view.eye)||!motion::valid(view.target)||!distinct(view.eye,view.target))return false;point(g_scratch+80,{float(view.target.x),float(view.target.y),float(view.target.z)});point(g_scratch+92,{float(view.eye.x),float(view.eye.y),float(view.eye.z)});call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});return true;}
+bool submit_camera(const motion::Camera& view){forget_shot();if(!motion::valid(view.eye)||!motion::valid(view.target)||!distinct(view.eye,view.target))return false;point(g_scratch+80,{float(view.target.x),float(view.target.y),float(view.target.z)});point(g_scratch+92,{float(view.eye.x),float(view.eye.y),float(view.eye.z)});call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});return true;}
 bool preflight(const Entry& entry){
     if(!music_preflight(entry))return false;
     for(const auto& step:entry.scene.steps){
@@ -195,6 +214,8 @@ void restore(bool loaded,bool immediate=false) {
     if(!g_cpu||!g_call||!g_scratch||ld32(g_scratch)!=kMarker){g_cleanup_pending=false;return;}
     const uint32_t play=call(kPlay),camera=call(kCamera);
     const bool ours=owns(play);
+    const bool chain=g_chain_wanted&&!loaded&&g_restore_reason==StopReason::Finished&&ours&&!ld8(play+0x5140+12);
+    g_chain_wanted=false;g_chained=false;
     if(!g_cleanup_pending){
         const uint32_t guest_index=ld32(g_scratch+SceneIndex);
         const Entry* guest=guest_index<g_entries.size()?&g_entries[guest_index]:nullptr;
@@ -235,23 +256,46 @@ void restore(bool loaded,bool immediate=false) {
                 call(kResetMessage,{manager});st8(g_scratch+12,0);
             }
         }
+        if(chain){  // the next scene takes over: the event, the camera on its last shot and the HUD stay as they are
+            g_chained=true;g_cleanup_pending=false;g_active_input.store(false,std::memory_order_relaxed);
+            LOG("[scenes] chained: the next scene takes over the event, the camera and the HUD");
+            return;
+        }
         // The player's camera comes back after every end (finished, skipped or interrupted) while it is the one the
-        // scene took: the view from before the scene where Link still is in that room; elsewhere (a demo or the
-        // scene's steps took him into another room) the reset alone puts it behind Link, as the editor's fly camera does.
+        // scene took (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would
+        // travel from there through walls). Near the last shot it starts from it and chases Link itself; far from it, or
+        // with a wall between, the way back goes through black (g_back, tick()).
+        forget_shot();
+        bool through_black=false;
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
+            if(const uint32_t link=ld32(play+kPlayer)) {
+                const WorldPoint at=position(link);
+                const float ex=u32_as_f32(ld32(camera+0x1C)),ey=u32_as_f32(ld32(camera+0x20)),ez=u32_as_f32(ld32(camera+0x24));
+                const float dx=ex-at.x,dy=ey-(at.y+120),dz=ez-at.z;
+                through_black=!(dx*dx+dy*dy+dz*dz<=kNearShot*kNearShot);
+                if(!through_black){point(g_scratch+80,{at.x,at.y+120,at.z});point(g_scratch+92,{ex,ey,ez});through_black=call(kCameraLineCheck,{camera,g_scratch+80,g_scratch+92,kCameraLineFlags})!=0;}
+            }
             // Camera writes are limited to verified view fields; native reset refreshes caches.
-            if(same_room(play))std::memcpy(mem::ptr(camera+0x10),mem::ptr(g_scratch+32),24);
-            call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
-            st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
-            if(ld8(g_scratch+64))call(kStartCamera,{camera});
+            // the cinema bars stay through the fade-out: on the way through black they go once the picture is black
+            // (back_bars; the trim hook keeps their height until then)
+            if(!through_black){call(kTrim,{camera,ld32(g_scratch+60)});st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));}
+            if(g_curtain.phase==1&&!loaded)through_black=false;  // under the curtain the camera cuts unseen
+            if(through_black) {
+                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.trim=ld32(g_scratch+60);g_back.bars=ld32(g_scratch+148);g_back.scissor=ld32(g_scratch+152);g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
+                LOG("[scenes] the way back to play is long: through black");
+            } else {
+                call(kResetCamera,{camera});
+                if(ld8(g_scratch+64))call(kStartCamera,{camera});
+            }
         }
         if(g_curtain.phase==1&&!loaded){g_curtain.hud=ld8(g_scratch+156)!=0;call(kHideHud);}  // the curtain gives them back
+        else if(through_black){call(kHideHud);scalar_call(kFade,kFadeOutRate);}
         else {
-        call(ld8(g_scratch+156)?kShowHud:kHideHud);
-        // restore visibility even if interrupted after fade-out; not when the scene's end sends Link to another stage
-        // (a stage action): the game's own stage change fades in there, and a picture of the old place between the
-        // scene's fade-out and the change would flash up (dComIfGp next stage: play+0x5140, enabled at +12)
-        if(!(play&&ld8(play+0x5140+12)))scalar_call(kFade,-1.0f);
+            call(ld8(g_scratch+156)?kShowHud:kHideHud);
+            // restore visibility even if interrupted after fade-out; not when the scene's end sends Link to another stage
+            // (a stage action): the game's own stage change fades in there, and a picture of the old place between the
+            // scene's fade-out and the change would flash up (dComIfGp next stage: play+0x5140, enabled at +12)
+            if(!(play&&ld8(play+0x5140+12)))scalar_call(kFade,-1.0f);
         }
         call(kEnd,{play+kControl});
     }
@@ -259,12 +303,67 @@ void restore(bool loaded,bool immediate=false) {
     g_cleanup_pending=false;loaded=loaded||g_cleanup_loaded;g_cleanup_loaded=false;
     if(loaded)LOG("[scenes] state load: scene lease %s",ours?"released":"absent; loaded game event untouched");
 }
+// The way back through black, a logic step at a time: the fade-out for kFadeOutTicks (the camera stopped on the last
+// shot), then the camera reset and started under black until it has settled behind Link, then the fade-in, and the HUD
+// once the picture is full.
+// Another camera (a stage change) or a new scene ends it at once.
+// Ends the way back early (a new scene, another camera): the picture in at once, and the camera (if still the stopped
+// one of the fade-out) and the HUD as they were before the scene, so a new scene's snapshot doesn't take them as stopped
+// and hidden.
+// The cinema bars and the camera's trim as before the scene (on the way through black, once the picture is black).
+void back_bars(uint32_t camera){call(kTrim,{camera,g_back.trim});st32(camera+0x5FC,g_back.bars);st32(camera+0x604,g_back.scissor);}
+void back_cancel(){
+    if(g_back.phase==1&&call(kCamera)==g_back.camera){back_bars(g_back.camera);call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
+    g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);
+}
+void back_step(){
+    if(!g_back.phase)return;
+    const uint32_t camera=call(kCamera);
+    if(!mem::in_mem2(camera)||camera!=g_back.camera){back_cancel();return;}
+    ++g_back.ticks;
+    if(g_back.phase==1&&g_back.ticks>=kFadeOutTicks){
+        const uint32_t play=call(kPlay),link=play?ld32(play+kPlayer):0;
+        if(link){  // start close behind Link by his facing
+            const WorldPoint at=position(link);const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
+            point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
+        }
+        back_bars(camera);call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
+        g_back.phase=2;g_back.ticks=0;g_back.still=0;
+        for(int k=0;k<3;++k)g_back.last[k]=u32_as_f32(ld32(camera+0x1C+4*k));
+    } else if(g_back.phase==2) {
+        float e[3];for(int k=0;k<3;++k)e[k]=u32_as_f32(ld32(camera+0x1C+4*k));
+        const float dx=e[0]-g_back.last[0],dy=e[1]-g_back.last[1],dz=e[2]-g_back.last[2];
+        g_back.still=dx*dx+dy*dy+dz*dz<kStill*kStill?g_back.still+1:0;
+        for(int k=0;k<3;++k)g_back.last[k]=e[k];
+        if((g_back.ticks>=kMinSettleTicks&&g_back.still>=kStillTicks)||g_back.ticks>=kMaxSettleTicks){
+            scalar_call(kFade,kFadeInRate);g_back.phase=3;
+            LOG("[scenes] back to play: the picture fades in (the camera settled after %u steps)",g_back.ticks);
+            g_back.ticks=0;
+        }
+    } else if(g_back.phase==3&&g_back.ticks>=kFadeInTicks) {  // the picture is full: the HUD comes back
+        call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;
+    }
+}
+// The chain ends without a next scene taking over (it was refused, the event was taken, a state was loaded): the
+// whole restore with the chain's first snapshot.
+void end_chain(){if(!g_chained)return;g_chained=false;LOG("[scenes] chain ends: control back");restore(false,true);}
 class NativeDriver final:public Driver {
 public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
+        if(g_back.phase)back_cancel();  // a new scene during the way back through black
+        if(g_chained){  // the event and the snapshot from before the chain stay; a new lease for this scene
+            if(ld32(g_scratch)!=kMarker||!owns(call(kPlay)))return false;
+            g_chained=false;
+            std::memset(mem::ptr(g_scratch+168),0,kScratchBytes-168);st32(g_scratch+SceneIndex,uint32_t(g_current));if(!++g_lease_serial)++g_lease_serial;st32(g_scratch+LeaseID,g_lease_serial);
+            st32(g_scratch+108,0);st8(g_scratch+12,0);st8(g_scratch+13,0);st32(g_scratch+160,0);
+            g_active_input.store(true,std::memory_order_relaxed);
+            LOG("[scenes] %s:%s started (chained: the previous scene's event and camera)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str());
+            return true;
+        }
         const uint32_t play=call(kPlay),camera=call(kCamera);
         if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
+        forget_shot();  // a new event: no last shot from an earlier one
         // Native compulsory admission with no event resource/partners: no stage flags, no
         // event-list pointer replacement and no saved game event bits are involved.
         std::array<uint8_t,0xF4> previous;
@@ -401,7 +500,7 @@ public:
             WorldPoint eye=step.eye,target=step.target;
             if(step.pan){const float t=float(elapsed)/float(step.frames);eye=mix(eye,step.eye_to,t);target=mix(target,step.target_to,t);}
             if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);}
-            point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
+            forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
         } else if(step.kind==SceneStep::Kind::Say) {
             const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;
             if(g_message_phase==0){if(call(kMessage,{manager,kCarrier,0})!=0xFFFFFFFFu)g_message_phase=1;return StepResult::Running;}
@@ -416,7 +515,10 @@ public:
     bool finish() override {
         g_restore_reason=StopReason::Finished;if(!restore_music())return false;
         const auto& end=g_entries[g_current].scene.steps[g_player.step()];
-        return end.then.empty()||(g_actions&&g_actions(g_entries[g_current].mod,end.then));
+        const size_t queued=g_queue.size();
+        const bool ok=end.then.empty()||(g_actions&&g_actions(g_entries[g_current].mod,end.then));
+        g_chain_wanted=ok&&g_queue.size()>queued;  // its actions queued the next scene
+        return ok;
     }
     void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));}
 } g_driver;
@@ -513,6 +615,14 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             // use the game's own cinema-scope height and native camera scissor/projection.
             const float old=u32_as_f32(ld32(camera+0x5FC)),target=u32_as_f32(ld32(camera+0x73C+0x6C));
             if(std::isfinite(target)&&target>=0&&target<=180)st32(camera+0x5FC,f32_as_u32(old+(target-old)*0.25f));
+            // the frame after the game removed a finished demo and before its release: the demo's last shot, not the
+            // play camera the demo had started (that one frame showed between a demo and the next scene)
+            if(demo_backend().hold)demo_backend().hold(camera);
+            return;
+        }
+        if(g_back.phase==1&&camera==g_back.camera) {  // fading out on the last shot: the cinema bars stay as they were
+            const float old=u32_as_f32(ld32(camera+0x5FC)),target=u32_as_f32(ld32(camera+0x73C+0x6C));
+            if(std::isfinite(target)&&target>=0&&target<=180)st32(camera+0x5FC,f32_as_u32(old+(target-old)*0.25f));
             return;
         }
         g_original(c,kCalcTrim);
@@ -565,6 +675,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         for(unsigned i=0;i<g_frame_units&&g_player.active();++i)g_player.tick(g_generation,interrupted,skip||skip_edge);
         g_cpu=nullptr;return;
     }
+    back_step();
     const uint32_t link=ld32(play+kPlayer);
     if(link){
         const std::string stage(reinterpret_cast<const char*>(mem::ptr(play+kStage)),strnlen(reinterpret_cast<const char*>(mem::ptr(play+kStage)),8));
@@ -593,12 +704,15 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         if(skip_edge)g_swallow_plus.store(true,std::memory_order_relaxed);
         g_pending.erase(*g_queue.pop());clear_native_deferral();g_cpu=nullptr;return;
     }
-    if(g_queue.size()&&!ld8(play+kMode)&&!ld8(play+kOrderCount)){
+    const bool chained=g_chained&&ld32(g_scratch)==kMarker&&owns(play);
+    if(g_chained&&(!chained||!g_queue.size()))end_chain();
+    if(g_queue.size()&&(chained||(!ld8(play+kMode)&&!ld8(play+kOrderCount)))){
         g_current=*g_queue.front();
         if(g_native_deferred&&*g_native_deferred!=g_current)clear_native_deferral();
         g_starting=true;
         struct Starting{~Starting(){g_starting=false;}}starting;
-        auto native=g_native_player.start(cpu,g_entries[g_current].mod,g_entries[g_current].scene,g_generation,
+        // a chained scene plays on the event its predecessor holds (the native route would order its own)
+        auto native=chained?story_native_scene_playback::StartResult::WholeFallback:g_native_player.start(cpu,g_entries[g_current].mod,g_entries[g_current].scene,g_generation,
             [](const std::string&mod,const std::vector<StoryAction>&rewards){return rewards.empty()||(g_actions&&g_actions(mod,rewards));});
         if(native==story_native_scene_playback::StartResult::Deferred){
             if(g_abort_pending||g_loaded){clear_native_deferral();g_abort_pending=false;g_cpu=nullptr;return;}
@@ -620,6 +734,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         std::vector<Timing> timing;
         for(const auto& s:g_entries[g_current].scene.steps)timing.push_back({s.kind==SceneStep::Kind::End?0:std::max(1u,s.frames),s.kind==SceneStep::Kind::End,s.successors});
         g_player.start(std::move(timing),g_driver,g_generation,false);
+        if(g_chained)end_chain();  // the chained scene did not take over (its preflight refused it): control back
         if(g_abort_pending){g_abort_pending=false;g_player.stop(StopReason::Aborted);}
     }g_cpu=nullptr;
 }
@@ -627,7 +742,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_back.phase=0;forget_shot();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}
