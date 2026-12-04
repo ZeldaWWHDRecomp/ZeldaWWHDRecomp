@@ -54,21 +54,14 @@ StopReason g_restore_reason=StopReason::Aborted;uint32_t g_lease_serial=0;
 // last shot and the hidden HUD in the next step, so no frame of play shows between them; the camera, HUD and fade from
 // before the chain's first scene (the lease's snapshot) come back only when the chain ends (end_chain).
 bool g_chain_wanted=false,g_chained=false;
-// The way back to play: for kEaseFrames camera frames after a scene's end the drawn view blends from the scene's last shot
-// into the play camera's own (as the game leaves a talk: about 8 frames), instead of cutting to it.
-constexpr unsigned kEaseFrames=12;
-// First the play camera settles unseen: the drawn view holds the start (the last shot, or behind Link) while the camera
-// steers to where it wants (up to kSettleFrames; settled once its eye moves less than kStill units a frame for 3 frames).
-// Then a short swing (under kMaxSwing round Link and kMaxTravel units) blends; a longer one cuts.
-constexpr unsigned kSettleFrames=40,kStillFrames=3;constexpr float kStill=5.f,kMaxSwingDeg=60.f,kMaxTravel=500.f;
-struct Ease{uint32_t camera=0;unsigned left=0,settle=0,still=0;float center[3]{},eye[3]{},last_eye[3]{},prev[3]{},fovy=0;uint16_t bank=0;bool settling=false,primed=false;} g_ease;
-// What the picture is drawn from: the camera process's look-at (view_class: fovy 0xD4, eye 0xDC, centre 0xE8, bank 0x100),
-// which the camera's Run fills each frame and store/view_setup draw from after the trim (the hook below runs between
-// them). The body (dCamera_c) the hook gets sits 0x248 into the process. Its own centre and eye (+0x10/+0x1C) are where
-// it steers from: left alone, so it settles unseen.
-constexpr int32_t kLookFovy=0xD4-0x248,kLookEye=0xDC-0x248,kLookCenter=0xE8-0x248,kLookBank=0x100-0x248;
-// the camera's own line check (dCamera_c::lineBGCheck(start, end, flags), the walls and floors it keeps out of)
-const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;
+// The way back to play. Near the scene's last shot (the camera's own last centre and eye) the play camera starts from it
+// and chases Link itself, a short natural ease, as the game leaves a talk. Far from it (more than kNearShot units from
+// Link) or with collision between them (the camera's own line check), the way back goes through black: the camera stays
+// stopped on the last shot while the picture fades out, starts under black and settles, and the picture fades in.
+constexpr float kNearShot=1500.f;
+const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;  // dCamera_c::lineBGCheck
+constexpr unsigned kBlackTicks=6,kSettleTicks=12;constexpr float kFadeOutRate=1.f/6,kFadeInRate=-1.f/8;
+struct Back{unsigned phase=0,ticks=0;uint32_t camera=0;bool start=false,hud=false;} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -212,32 +205,53 @@ void restore(bool loaded,bool immediate=false) {
             return;
         }
         // The player's camera comes back after every end (finished, skipped or interrupted) while it is the one the
-        // scene took. It eases from the scene's last shot to the play camera behind Link, as the game leaves a talk
-        // (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would travel
-        // from there through walls). A last shot far from Link (another place) is first put close behind him, so the
-        // ease stays short.
+        // scene took (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would
+        // travel from there through walls). Near the last shot it starts from it and chases Link itself; far from it, or
+        // with a wall between, the way back goes through black (g_back, tick()).
+        bool through_black=false;
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
-            // the last shot: held while the play camera settles, then blended into it or (a long way, as from a far shot) cut
-            // to it. Nothing is placed behind Link by his facing: that place may be inside an actor (Nine stood there).
-            g_ease.camera=camera;g_ease.left=0;g_ease.settling=true;g_ease.settle=g_ease.still=0;g_ease.primed=false;
-            // the picture as it was last drawn (its look-at, with the field of view and bank of the scene's shot)
-            for(int k=0;k<3;++k){g_ease.center[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));g_ease.eye[k]=g_ease.last_eye[k]=u32_as_f32(ld32(camera+kLookEye+4*k));}
-            g_ease.fovy=u32_as_f32(ld32(camera+kLookFovy));g_ease.bank=ld16(camera+kLookBank);
+            if(const uint32_t link=ld32(play+kPlayer)) {
+                const WorldPoint at=position(link);
+                const float ex=u32_as_f32(ld32(camera+0x1C)),ey=u32_as_f32(ld32(camera+0x20)),ez=u32_as_f32(ld32(camera+0x24));
+                const float dx=ex-at.x,dy=ey-(at.y+120),dz=ez-at.z;
+                through_black=!(dx*dx+dy*dy+dz*dz<=kNearShot*kNearShot);
+                if(!through_black){point(g_scratch+80,{at.x,at.y+120,at.z});point(g_scratch+92,{ex,ey,ez});through_black=call(kCameraLineCheck,{camera,g_scratch+80,g_scratch+92,kCameraLineFlags})!=0;}
+            }
             // Camera writes are limited to verified view fields; native reset refreshes caches.
-            call(kResetCamera,{camera});call(kTrim,{camera,ld32(g_scratch+60)});
+            call(kTrim,{camera,ld32(g_scratch+60)});
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
-            if(ld8(g_scratch+64))call(kStartCamera,{camera});
+            if(through_black) {
+                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
+                LOG("[scenes] the way back to play is long: through black");
+            } else {
+                call(kResetCamera,{camera});
+                if(ld8(g_scratch+64))call(kStartCamera,{camera});
+            }
         }
-        call(ld8(g_scratch+156)?kShowHud:kHideHud);
-        // restore visibility even if interrupted after fade-out; not when the scene's end sends Link to another stage
-        // (a stage action): the game's own stage change fades in there, and a picture of the old place between the
-        // scene's fade-out and the change would flash up (dComIfGp next stage: play+0x5140, enabled at +12)
-        if(!(play&&ld8(play+0x5140+12)))scalar_call(kFade,-1.0f);
+        if(through_black){call(kHideHud);scalar_call(kFade,kFadeOutRate);}
+        else {
+            call(ld8(g_scratch+156)?kShowHud:kHideHud);
+            // restore visibility even if interrupted after fade-out; not when the scene's end sends Link to another stage
+            // (a stage action): the game's own stage change fades in there, and a picture of the old place between the
+            // scene's fade-out and the change would flash up (dComIfGp next stage: play+0x5140, enabled at +12)
+            if(!(play&&ld8(play+0x5140+12)))scalar_call(kFade,-1.0f);
+        }
         call(kEnd,{play+kControl});
     }
     st32(g_scratch,0);g_active_input.store(false,std::memory_order_relaxed);
     g_cleanup_pending=false;loaded=loaded||g_cleanup_loaded;g_cleanup_loaded=false;
     if(loaded)LOG("[scenes] state load: scene lease %s",ours?"released":"absent; loaded game event untouched");
+}
+// The way back through black, a logic step at a time: black for kBlackTicks (the camera stopped on the last shot), then
+// the camera reset and started under black, kSettleTicks to settle behind Link, then the picture fades in with the HUD.
+// Another camera (a stage change) or a new scene ends it at once.
+void back_step(){
+    if(!g_back.phase)return;
+    const uint32_t camera=call(kCamera);
+    if(!mem::in_mem2(camera)||camera!=g_back.camera){g_back.phase=0;scalar_call(kFade,-1.0f);return;}
+    ++g_back.ticks;
+    if(g_back.phase==1&&g_back.ticks>=kBlackTicks){call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});g_back.phase=2;g_back.ticks=0;}
+    else if(g_back.phase==2&&g_back.ticks>=kSettleTicks){scalar_call(kFade,kFadeInRate);call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;LOG("[scenes] back to play: the picture fades in");}
 }
 // The chain ends without a next scene taking over (it was refused, the event was taken, a state was loaded): the
 // whole restore with the chain's first snapshot.
@@ -246,7 +260,7 @@ class NativeDriver final:public Driver {
 public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
-        g_ease.left=0;g_ease.settling=false;
+        if(g_back.phase){g_back.phase=0;scalar_call(kFade,-1.0f);}  // a new scene during the way back through black
         if(g_chained){  // the event and the snapshot from before the chain stay; a new lease for this scene
             if(ld32(g_scratch)!=kMarker||!owns(call(kPlay)))return false;
             g_chained=false;
@@ -506,52 +520,6 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             return;
         }
         g_original(c,kCalcTrim);
-        if(g_ease.settling&&camera==g_ease.camera&&!g_player.active()) {
-            float c1[3],e1[3];  // the camera's own view this frame (its Run has just drawn it into the look-at)
-            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));e1[k]=u32_as_f32(ld32(camera+kLookEye+4*k));}
-            const float mx=e1[0]-g_ease.prev[0],my=e1[1]-g_ease.prev[1],mz=e1[2]-g_ease.prev[2];
-            g_ease.still=g_ease.primed&&mx*mx+my*my+mz*mz<kStill*kStill?g_ease.still+1:0;
-            for(int k=0;k<3;++k)g_ease.prev[k]=e1[k];
-            g_ease.primed=true;
-            if(++g_ease.settle<kSettleFrames&&g_ease.still<kStillFrames) {  // still steering: the held view
-                point(camera+kLookCenter,{g_ease.center[0],g_ease.center[1],g_ease.center[2]});point(camera+kLookEye,{g_ease.eye[0],g_ease.eye[1],g_ease.eye[2]});
-                st32(camera+kLookFovy,f32_as_u32(g_ease.fovy));st16(camera+kLookBank,g_ease.bank);
-                return;
-            }
-            g_ease.settling=false;
-            // settled: how far the camera would swing round the centre and travel from the held view
-            const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],ox1=e1[0]-c1[0],oz1=e1[2]-c1[2];
-            float swing=std::atan2(ox1,oz1)-std::atan2(ox0,oz0);while(swing>3.14159265f)swing-=6.2831853f;while(swing<-3.14159265f)swing+=6.2831853f;
-            const float tx=e1[0]-g_ease.eye[0],ty=e1[1]-g_ease.eye[1],tz=e1[2]-g_ease.eye[2];
-            if(std::fabs(swing)*180.f/3.14159265f>kMaxSwingDeg||tx*tx+ty*ty+tz*tz>kMaxTravel*kMaxTravel){LOG("[scenes] the camera's way back is long: it cuts to the play camera");return;}
-            g_ease.left=kEaseFrames;
-        }
-        if(g_ease.left&&camera==g_ease.camera&&!g_player.active()) {
-            // the blend from the last shot (smoothstep): the centre in a line, the eye round it (its direction, distance
-            // and height around the centre), so it swings round Link instead of passing through him
-            const float u=1.f-float(--g_ease.left)/float(kEaseFrames),t=u*u*(3.f-2.f*u);
-            float c1[3],e1[3],cn[3];
-            for(int k=0;k<3;++k){c1[k]=u32_as_f32(ld32(camera+kLookCenter+4*k));e1[k]=u32_as_f32(ld32(camera+kLookEye+4*k));cn[k]=g_ease.center[k]+(c1[k]-g_ease.center[k])*t;}
-            const float fovy=g_ease.fovy+(u32_as_f32(ld32(camera+kLookFovy))-g_ease.fovy)*t;
-            const float ox0=g_ease.eye[0]-g_ease.center[0],oz0=g_ease.eye[2]-g_ease.center[2],oy0=g_ease.eye[1]-g_ease.center[1];
-            const float ox1=e1[0]-c1[0],oz1=e1[2]-c1[2],oy1=e1[1]-c1[1];
-            const float r0=std::sqrt(ox0*ox0+oz0*oz0),r1=std::sqrt(ox1*ox1+oz1*oz1),a0=std::atan2(ox0,oz0),a1=std::atan2(ox1,oz1);
-            float da=a1-a0;while(da>3.14159265f)da-=6.2831853f;while(da<-3.14159265f)da+=6.2831853f;
-            const float a=a0+da*t,r=r0+(r1-r0)*t,oy=oy0+(oy1-oy0)*t;
-            const float e[3]={cn[0]+std::sin(a)*r,cn[1]+oy,cn[2]+std::cos(a)*r};
-            // collision-aware: the blended eye must see the centre and get there from its last place without passing
-            // through a wall, a tree or the ground (the camera's own line check); otherwise the blend stops and the play
-            // camera's own view shows at once (a cut, as after a far shot)
-            if(g_scratch&&g_call){
-                const uint32_t from=g_scratch+80,to=g_scratch+92;bool blocked=false;  // the camera steps' points (no scene runs now)
-                point(from,{cn[0],cn[1],cn[2]});point(to,{e[0],e[1],e[2]});{Cpu probe=*c;blocked=g_call(&probe,kCameraLineCheck,{camera,from,to,kCameraLineFlags})!=0;}
-                if(!blocked){point(from,{g_ease.last_eye[0],g_ease.last_eye[1],g_ease.last_eye[2]});Cpu probe=*c;blocked=g_call(&probe,kCameraLineCheck,{camera,from,to,kCameraLineFlags})!=0;}
-                if(blocked){g_ease.left=0;LOG("[scenes] the camera's way back crosses a wall: it cuts to the play camera");return;}
-            }
-            for(int k=0;k<3;++k)g_ease.last_eye[k]=e[k];
-            point(camera+kLookCenter,{cn[0],cn[1],cn[2]});point(camera+kLookEye,{e[0],e[1],e[2]});
-            if(std::isfinite(fovy)&&fovy>1&&fovy<170)st32(camera+kLookFovy,f32_as_u32(fovy));
-        }
     });
     g_trim_installed=true;
 }
@@ -600,6 +568,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         for(unsigned i=0;i<g_frame_units&&g_player.active();++i)g_player.tick(g_generation,interrupted,skip||skip_edge);
         g_cpu=nullptr;return;
     }
+    back_step();
     const uint32_t link=ld32(play+kPlayer);
     if(link){
         const std::string stage(reinterpret_cast<const char*>(mem::ptr(play+kStage)),strnlen(reinterpret_cast<const char*>(mem::ptr(play+kStage)),8));
@@ -666,7 +635,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_ease.left=0;g_ease.settling=false;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_back.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}
