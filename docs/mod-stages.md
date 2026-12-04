@@ -290,7 +290,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 |---|---|
 | `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest), or one of [the game's items](#chest-items). Link opens it from its front (the side `angle` faces). Each chest opens once per save. With `appears_on_switch`, `appears_when_enemies_dead` or `locked_until_switch` it waits (see [Switches and puzzles](#switches-and-puzzles)). |
 | `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`; `rime` is a green ChuChu for a guest mod (see [Enemy variants for guest mods](#enemy-variants-for-guest-mods)). |
-| `bokoblin` | `variant` `stick` (default), `shield` or `machete`. |
+| `bokoblin` | `variant` `stick` (default), `shield` or `machete`. With a `path` it patrols (see [Patrolling Bokoblins](#patrolling-bokoblins)). |
 | `keese` | `variant` `normal` (default) or `fire`. |
 | `darknut` | `variant` `darknut` (default), `shield`, `helmet` or `mighty`. |
 | `armos` | The stone Armos (`amos2`): it wakes when Link comes within `wake_radius` metres (1 to 25, default 6) and in its line of sight, hops after him, and is beaten from behind. `wakes_on_switch`: it sleeps until that switch is on (see [Enemies](#enemies)). |
@@ -533,6 +533,23 @@ manifest names only the kind, the variant and these fields:
 | `peahat` | `notice_m`, `notice_height_m` | bytes 1 and 2: how near Link must come before it dives (defaults 10 m and 5 m); it flies home once Link is `notice_m` + 8 m from its place |
 | `wizzrobe` | `appears_on_switch` | byte 2: it is not there until the switch is on |
 | `wizzrobe` | `path` | byte 3: a room path the port writes from the points; it blinks to them at random |
+| `bokoblin` | `path`, `path_closed` | byte 2: a room path the port writes from the points, and type 0: it walks the path (`d_a_bk`'s patrol) |
+| `bokoblin` | `sight_m` | byte 1: how far it sees Link, in 10 units (1 to 25 m; default the game's own) |
+
+### Patrolling Bokoblins
+
+A Bokoblin with a `path` (2 to 16 points `{x, y, z}` in the room, where it stands on the room's floor) patrols it with
+the game's own patrol, as the guards of the Forsaken Fortress do: it walks from point to point and turns round at the
+ends, or goes round when `path_closed` is true. When it sees Link it comes after him and fights, and when he is gone it
+walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m.
+
+```json
+{"id": "wall-guard", "actor": "bokoblin", "variant": "machete", "position": {"x": -800, "y": 700, "z": 0}, "sight_m": 5.5,
+ "path": [{"x": -800, "y": 700, "z": 0}, {"x": 800, "y": 700, "z": 0}]}
+```
+
+Put the points on the floor the Bokoblin walks, and keep its legs in mind on a narrow wall walk: it walks straight from
+point to point, so a corner needs a point of its own.
 
 An Armos standing on a light floor switch presses it, as Link does (the game's Armos counts as something riding the
 switch): a sleeping Armos placed on one (`wakes_on_switch`) holds it down from the start. An awake Armos chasing

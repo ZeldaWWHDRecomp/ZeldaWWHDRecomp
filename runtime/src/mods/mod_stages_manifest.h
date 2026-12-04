@@ -594,7 +594,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "id", "actor", "variant", "item", "drops", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
-                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness"};
+                                         "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
+                                         "path_closed", "sight_m"};  // a patrolling Bokoblin's
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -1374,6 +1375,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     path.array.push_back(q);
                 }
                 if (!around) e["path_byte"] = Value(double(n.path_byte));
+                if (n.path_loop) e["path_loop"] = Value(true);
             }
             actors.array.push_back(e);
         }

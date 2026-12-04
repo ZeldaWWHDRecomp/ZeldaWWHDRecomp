@@ -360,6 +360,9 @@ what is on `devel` and not released yet (also in the
   it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
   default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
   log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
+- **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
+  Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
+  when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
 
 ### Improved
 

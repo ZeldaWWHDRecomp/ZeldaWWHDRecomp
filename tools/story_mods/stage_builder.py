@@ -494,7 +494,7 @@ def build_dzr(kit_dzr, room, recipe_room):
 def actor_paths(actors):
     """an actor with a `path` ([[x, y, z, arg3], ...]: the lava's glow, which the game's magma floor reads; a Wizzrobe's
     points; a moving platform's or blade trap's line) gets the room path of its own: its number goes into the parameter
-    word's low 16 bits, or into the byte `path_byte` names (3: a Wizzrobe's, d_a_wz; 1: a moving platform's, d_a_hmlif;
+    word's low 16 bits, or into the byte `path_byte` names (3: a Wizzrobe's, d_a_wz; 2: a patrolling Bokoblin's, d_a_bk; 1: a moving platform's, d_a_hmlif;
     0: a blade trap's, d_a_obj_trap). `path_loop` closes the path (the moving platform goes round). Returns the actors
     (copies where changed) and the paths in order, each (points, loop)"""
     out, paths = [], []
@@ -2132,7 +2132,7 @@ def check_recipe(r):
             require(path is None or (isinstance(path, list) and 2 <= len(path) <= 255 and
                                      all(isinstance(q, list) and len(q) == 4 and all(isinstance(v, (int, float)) for v in q) for q in path)),
                     'room %d: invalid actor path' % x['room'])
-            require(a.get('path_byte') in (None, 0, 1, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
+            require(a.get('path_byte') in (None, 0, 1, 2, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
             require(a.get('path_loop') in (None, True, False) and (not a.get('path_loop') or path), 'room %d: invalid actor path loop' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
