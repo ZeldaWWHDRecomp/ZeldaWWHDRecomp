@@ -596,12 +596,14 @@ defeat and save safety, with targeted full-state and progress-load checks.
 The allowlist below defines the supported variants.
 
 **Beside a mod that replaces an enemy's code.** The port runs the native enemies through the game's own enemy code (each
-kind's create, step, draw and delete). If another code mod replaces one of those functions (`WWHD_REPLACE`), the two can't
-both have it. Then the native enemies of every mod are left out for that start, and the log and a notice over the game say
-which game function and which mod: "The native enemies of sky-island (7) are left out: the game function 023CC070 is replaced
-by rime-observatory." Everything else of every mod runs. The Rime Observatory, for example, replaces the Peahat's step and draw
-for its Star Gyre. A hook before or after a function (`WWHD_HOOK`, `WWHD_HOOK_RETURN`) doesn't clash. Check can't know it
-before the start, as it would have to read the other mod's code.
+kind's create, step, draw and delete, and helpers they share: ice, drops, damage). If another code mod replaces one of those
+functions (`WWHD_REPLACE`), the two can't both have it. Then that kind is left out for that start, for every mod, and with it the
+actors that go with one of its actors (a Kargaroc and its rider, a summoner and its summons, a rat hole and its rats). The log and a
+notice over the game say which: "Native enemies left out: sky-island peahat (the game function 023CC070 is replaced by
+rime-observatory)." The other kinds and everything else of every mod run. A kind is never half there: all its functions are the
+port's, or none. If a mod replaces a helper all kinds share, no native enemy is placed. The Rime Observatory, for example, replaces
+the Peahat's step and draw for its Star Gyre, so beside it Peahats are left out and Moblins run. A hook before or after a function
+(`WWHD_HOOK`, `WWHD_HOOK_RETURN`) doesn't clash. Check can't know it before the start, as it would have to read the other mod's code.
 
 | `actor` | Fixed variant |
 | --- | --- |
