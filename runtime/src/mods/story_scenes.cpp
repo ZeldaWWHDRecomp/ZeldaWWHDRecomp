@@ -178,7 +178,9 @@ void curtain_step(uint32_t play){
     if(g_curtain.phase==1){
         if(g_curtain.ticks>=g_curtain.close)curtain_black();
         const bool held=g_curtain.changed?g_curtain.since>=kCurtainHold:g_curtain.ticks>=g_curtain.close+kCurtainHold;
-        const bool waiting=!g_player.active()&&(g_queue.size()||!g_pending.empty());
+        // waiting: for a scene about to start, or for the stage change the game is making (next stage set: play+0x5140,
+        // enabled at +12; the old stage stays up a while)
+        const bool waiting=(!g_player.active()&&(g_queue.size()||!g_pending.empty()))||ld8(play+0x5140+12);
         if((held&&!waiting&&!curtain_awaited())||g_curtain.ticks>=kCurtainMax)curtain_open(kCurtainOpen);
     } else if(g_curtain.phase==2&&g_curtain.ticks>=g_curtain.open){
         g_curtain.phase=0;
@@ -310,7 +312,7 @@ public:
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
             g_demo_fades={};
-            if(step.demo&&step.demo->fade_in&&!g_curtain.phase)curtain_close(call(kPlay),0,ld8(g_scratch+156)!=0);
+            if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
             std::string why;
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}

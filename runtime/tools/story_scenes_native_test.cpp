@@ -373,6 +373,8 @@ int main(){
         for(unsigned i=0;i<30;++i){++demo_frame;test_tick(&cpu);}
         assert(black());  // closed: held at black every step
         // the demo's code changes the stage: the scene ends without the picture or the HUD
+        st8(kPlay+0x5140+12,1);for(unsigned i=0;i<60;++i){test_tick(&cpu);assert(black());}  // the change pending: no opening
+        st8(kPlay+0x5140+12,0);
         stage("isle");test_tick(&cpu);
         assert(!story_scenes::active()&&std::fabs(fade_rate-1.f/30)<1e-6f&&ld8(kPlay+0x5C22)==0);
         st32(graphics+8,f32_as_u32(0.f));st32(graphics+0xC,f32_as_u32(-0.04f));  // the game's own fade-in on the new stage
@@ -398,6 +400,15 @@ int main(){
         demo_frame=10;for(unsigned i=0;i<5&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/20)<1e-6f);  // opened by the demo's fade_in
         demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        // a fade_in demo that starts while the curtain opens closes it again (black, then its own hold and fade-in)
+        stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);stage("isle");test_tick(&cpu);assert(!story_scenes::active());
+        for(unsigned i=0;i<40&&fade_rate>0;++i)test_tick(&cpu);
+        assert(fade_rate<0);test_tick(&cpu);  // opening
+        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active()&&black());
+        demo_frame=10;test_tick(&cpu);assert(std::fabs(fade_rate+1.f/20)<1e-6f);
+        demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        for(unsigned i=0;i<25;++i)test_tick(&cpu);
         // a loaded state has its own picture: the curtain goes
         stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
         story_scenes::state_loaded();for(unsigned i=0;i<5;++i)test_tick(&cpu);
