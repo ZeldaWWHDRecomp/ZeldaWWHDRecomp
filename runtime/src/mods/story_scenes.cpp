@@ -171,8 +171,11 @@ WorldPoint mix(WorldPoint a,WorldPoint b,float t) {return {a.x+(b.x-a.x)*t,a.y+(
 // fades; a scene that ends under it leaves the HUD hidden and the picture black (the curtain gives them back).
 constexpr uint32_t kNoDemoFrame=0xFFFFFFFFu;
 constexpr unsigned kCurtainMinBlack=30,kCurtainSettle=12,kCurtainOpen=demo_scene::kFadeInFrames,kCurtainMax=600;
+// Link on the new stage for kCurtainLink steps: what his first steps start (a quest step from his execute, a scene's
+// trigger) is queued by then and waited for; the stage is never shown without him
+constexpr unsigned kCurtainLink=3;
 const uint32_t kGraphics=GD(0x101F4808);
-struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0;bool changed=false,hud=true;char stage[8]{};} g_curtain;
+struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;bool changed=false,hud=true;char stage[8]{};} g_curtain;
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
 void curtain_close(uint32_t play,unsigned frames,bool hud){
@@ -192,7 +195,7 @@ void curtain_open(unsigned frames){
     LOG("[scenes] curtain opens over %u frames",g_curtain.open);
 }
 // black long enough (a curtain a fade_out closed: kCurtainMinBlack steps) and the new stage's light settled
-bool curtain_ready(){return (!g_curtain.close||g_curtain.black>=kCurtainMinBlack)&&(!g_curtain.changed||g_curtain.since>=kCurtainSettle);}
+bool curtain_ready(){return (!g_curtain.close||g_curtain.black>=kCurtainMinBlack)&&(!g_curtain.changed||(g_curtain.since>=kCurtainSettle&&g_curtain.link>=kCurtainLink));}
 // the active scene still has a demo that opens the curtain (its fade_in), at or after the current step
 bool curtain_awaited(){
     if(!g_player.active()||g_current>=g_entries.size())return false;
@@ -204,7 +207,7 @@ void curtain_step(uint32_t play){
     if(!g_curtain.phase)return;
     ++g_curtain.ticks;
     if(!g_curtain.changed&&std::memcmp(g_curtain.stage,mem::ptr(play+kStage),8)!=0){g_curtain.changed=true;g_curtain.since=0;LOG("[scenes] curtain: the stage changed behind it");}
-    if(g_curtain.changed)++g_curtain.since;
+    if(g_curtain.changed){++g_curtain.since;g_curtain.link=ld32(play+kPlayer)?g_curtain.link+1:0;}
     if(g_curtain.phase==1){
         if(g_curtain.ticks>=g_curtain.close){curtain_black();++g_curtain.black;}
         const bool held=g_curtain.close?curtain_ready():g_curtain.ticks>=kCurtainMinBlack;

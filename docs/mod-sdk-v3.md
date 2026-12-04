@@ -2137,10 +2137,11 @@ next stage while the demo carries him.
   `frame`.
 - The black lasts about as long as the game's own at a stage change: the new
   stage's loading (as the game's, about a second), then 12 frames on the new
-  stage for its light to settle, and at least 30 frames in all. A `fade_in`
-  waits for the same. A scene that arrives on the new stage should start at
-  once: the black waits for one that is queued, but not for one its code starts
-  later.
+  stage for its light to settle, and at least 30 frames in all. It also waits
+  until Link has been on the new stage for 3 frames, so a scene his first steps
+  start (a quest step his code sets, a trigger where he arrives) is waited for.
+  A `fade_in` waits for the same. A scene that a mod's code starts later than
+  that isn't waited for.
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light

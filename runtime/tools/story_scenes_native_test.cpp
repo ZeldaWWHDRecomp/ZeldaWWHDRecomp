@@ -561,6 +561,17 @@ int main(){
         demo_frame=10;test_tick(&cpu);assert(std::fabs(fade_rate+1.f/20)<1e-6f);
         demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         for(unsigned i=0;i<25;++i)test_tick(&cpu);
+        // Link not yet on the new stage (his actor comes some steps after its first frame): the curtain waits for him and
+        // his first steps (a quest step his execute sets starts a scene then), past the settle
+        stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);
+        const uint32_t link=ld32(kPlay+0x5B34);st32(kPlay+0x5B34,0);stage("isle");
+        for(unsigned i=0;i<30;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}
+        st32(kPlay+0x5B34,link);
+        for(unsigned i=0;i<2;++i){test_tick(&cpu);assert(fade_rate>0);}
+        for(unsigned i=0;i<3&&fade_rate>0;++i)test_tick(&cpu);
+        assert(std::fabs(fade_rate+1.f/28)<1e-6f);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);
         // a loaded state has its own picture: the curtain goes
         stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
         story_scenes::state_loaded();for(unsigned i=0;i<5;++i)test_tick(&cpu);
