@@ -252,9 +252,13 @@ void restore(bool loaded,bool immediate=false) {
 // shot), then the camera reset and started under black until it has settled behind Link, then the fade-in, and the HUD
 // once the picture is full.
 // Another camera (a stage change) or a new scene ends it at once.
-// Ends the way back early (a new scene, another camera): the picture in at once, and the HUD as it was before the scene,
-// so a new scene's snapshot doesn't keep it hidden.
-void back_cancel(){g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);}
+// Ends the way back early (a new scene, another camera): the picture in at once, and the camera (if still the stopped
+// one of the fade-out) and the HUD as they were before the scene, so a new scene's snapshot doesn't take them as stopped
+// and hidden.
+void back_cancel(){
+    if(g_back.phase==1&&call(kCamera)==g_back.camera){call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
+    g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);
+}
 void back_step(){
     if(!g_back.phase)return;
     const uint32_t camera=call(kCamera);
