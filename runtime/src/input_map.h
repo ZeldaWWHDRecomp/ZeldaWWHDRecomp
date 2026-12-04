@@ -157,12 +157,12 @@ struct Mapping {
     bool invert_camera_x = false;
     bool face_auto = false;         // Automatic face preset: follow the dominant pad's labels
     // In-game button prompts (issues #110, #141, #143; runtime/src/button_glyphs.cpp)
-    enum class Prompts : uint8_t { kAuto, kOriginal, kXbox, kPlayStation, kGameCube, kKeyboard };
+    enum class Prompts : uint8_t { kAuto, kOriginal, kXbox, kPlayStation, kGameCube, kKeyboard, kNintendo };
     enum class ShoulderNames : uint8_t { kAuto, kNintendo, kNumbered, kXbox };
     Prompts prompts = Prompts::kAuto;            // in-game face-button look
     ShoulderNames shoulder_names = ShoulderNames::kAuto;
     // Face button colours (#584): Off (the game's white buttons), Xbox (green A, red B, blue X, yellow Y) or
-    // GameCube (the GameCube controller's colours: green A, red B, grey X and Y) on the Xbox letters and layout. The
+    // GameCube (the GameCube controller's colours: green A, red B, grey X and Y) on the Xbox and Nintendo looks. The
     // PlayStation shapes keep their own colours with Xbox and GameCube. Saved as "face_colours" (not the
     // default only); the older "button_colours" bool reads as Xbox (true) or Off (false).
     enum class FaceColours : uint8_t { kOff, kXbox, kGameCube };
@@ -296,18 +296,24 @@ PadFamily pad_family();
 //     there moved off the faces to make room), so that remap leaves the whole prompt look as it
 //     was; the moved action's prompt names the button that now carries the virtual action, which
 //     this path cannot draw truthfully.
+//     Nintendo (#584) is drawn as the Xbox look (kXbox: the game's letters, tinted), but `buttons`
+//     are the letters printed on a pad with A right, B bottom, X top and Y left, and `spots` their
+//     places there. Host inputs are named by position, so the letter is the one printed at the
+//     bound position. By label is the exception: on a pad not known as a Nintendo one it means
+//     that the input named A is the button printed A (Android handhelds that send their printed
+//     letters), so A stays A, on the right.
 //   shoulders: Automatic follows the face style (Xbox: LB/RB/LT/RT, PlayStation: L1/R1/L2/R2,
-//     GameCube: L/R/Z; Original: the game's L/R/ZL/ZR; a fixed choice applies with any face layout.
+//     GameCube: L/R/Z; Original and Nintendo: the game's L/R/ZL/ZR; a fixed choice applies with any face layout.
 enum class FaceStyle : uint8_t { kOriginal, kXbox, kPlayStation, kGameCube, kKeyboard };
 enum class ShoulderStyle : uint8_t { kOriginal, kNumbered, kXbox, kGameCube };
 struct PromptStyle {
     FaceStyle face = FaceStyle::kOriginal;
     bool colours = false;         // face colours (only with a face style)
-    bool gamecube_colours = false;  // the Xbox look in the GameCube palette (icons and text; #584)
+    bool gamecube_colours = false;  // the Xbox or Nintendo look in the GameCube palette (icons and text; #584)
     bool text_colours = false;    // action words in their button's colour (only with a face style)
     ShoulderStyle shoulders = ShoulderStyle::kOriginal;
     bool positions = false;       // by label's look: the HUD cluster follows the host face buttons
-    std::array<int, 4> buttons = {0, 1, 2, 3};  // Wii U face -> host A/B/X/Y, or identity for GameCube art
+    std::array<int, 4> buttons = {0, 1, 2, 3};  // Wii U face -> host A/B/X/Y, the printed letter (Nintendo), or identity for GameCube art
     std::array<int, 4> spots = {0, 1, 2, 3};    // HUD cluster: Wii U face -> destination spot
     bool active() const { return face != FaceStyle::kOriginal || shoulders != ShoulderStyle::kOriginal; }
     bool operator==(const PromptStyle&) const = default;
@@ -341,15 +347,15 @@ InputDevice input_device();
 void set_input_device_for_test(InputDevice d);  // tests: a fresh tracker on `d`
 // Whether the two colour options change the prompts of a resolved look, so the settings can dim
 // them where they do nothing (#584; the saved choices are kept): face button colours and coloured
-// face button text with the Xbox and PlayStation looks. The GameCube look always has its own
+// face button text with the Xbox, Nintendo and PlayStation looks. The GameCube look always has its own
 // colours and the game's word colours (white with a blue outline, as on the GameCube); the
 // original look and keyboard / mouse ignore both.
-// The GameCube palette is for the Xbox look; the PlayStation shapes keep their own colours with it
+// The GameCube palette is for the Xbox and Nintendo looks; the PlayStation shapes keep their own colours with it
 // (no pad has GameCube-coloured shapes), which face_colours_shapes_note() says.
 inline bool face_colours_apply(const PromptStyle& s) { return s.face == FaceStyle::kXbox || s.face == FaceStyle::kPlayStation; }
 inline bool text_colours_apply(const PromptStyle& s) { return face_colours_apply(s); }
-inline const char* face_colours_note() { return "Xbox and PlayStation looks only"; }
-inline const char* text_colours_note() { return "Xbox and PlayStation looks only"; }
+inline const char* face_colours_note() { return "Xbox, Nintendo and PlayStation looks only"; }
+inline const char* text_colours_note() { return "Xbox, Nintendo and PlayStation looks only"; }
 inline const char* face_colours_shapes_note() { return "PlayStation shapes keep their own colours"; }
 // The PlayStation look with the GameCube choice: shown in its own colours, so the settings say so
 inline bool face_colours_shapes(const Mapping& m, const PromptStyle& s) {
@@ -359,7 +365,8 @@ const char* face_colours_label(Mapping::FaceColours c);  // for the UI: "Off", "
 // The face layout after putting back a face taken by a virtual action (Jump anywhere, the moon jump
 // or Slow walk; from whichever of them holds it); the bindings' own layout when no single set can be
 // put back.
-// The Controls drawings read it, so that remap does not change their letter arrangement.
+// The Controls drawings read it, so that remap does not change their letter arrangement. With
+// Nintendo prompts it is by position: those drawings always have A right and B at the bottom.
 FaceLayout recovered_face_layout(const Mapping& m);
 // The game's prompts: prompt_style of the bindings the controller in use plays with (active_view)
 // and the pad family. generation() bumps when the controller in use changes, so a cached style

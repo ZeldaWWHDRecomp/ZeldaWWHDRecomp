@@ -4,6 +4,7 @@
 #include "demo_event_image.h"
 #include "guest_addr.h"
 #include "runtime.h"
+#include "guest_pointer.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_mail_book.h"
@@ -525,7 +526,7 @@ bool begin(Cpu* c, std::string& why) {
     call(c, kClearBase, {manager});
     call(c, kSetData, {manager, image_address});
     if (!call(c, kOrderEvent, {manager, 0})) return why = "the game refused the demo event", false;
-    if (g_camera_stopped) { const uint32_t camera = call(c, kCamera, {}); if (camera) { call(c, kStartCamera, {camera}); st32(g_arena + CameraStarted, 1); } }
+    if (g_camera_stopped) { const uint32_t camera = call(c, kCamera, {}); if (mem::in_mem2(camera)) { call(c, kStartCamera, {camera}); st32(g_arena + CameraStarted, camera); } }
     LOG("[demo] started: %zu bytes STB, %zu archive files, %zu participants, %zu messages, origin %s", compiled.stb.size(), compiled.virtual_ids.size(), compiled.participants.size(),
         compiled.messages.size(), spec.origin ? "set" : "none");
     return true;
@@ -909,9 +910,12 @@ void release(Cpu* c, const char* reason) {
     }
     story_demo_parts::attach::release(c, parts(AttachRecord));
     story_demo_parts::light::release(c, parts(LightRecord));
-    if (ld32(g_arena + CameraStarted)) {
+    // CameraStarted holds the camera the demo started. Only that one is stopped again: a stage change (door, death,
+    // a stage set by mod code) or a loaded state cut the demo off, and the camera then is gone (dCam_getBody gives
+    // 0x248 without one) or is the next stage's or the loaded state's, which goes on.
+    if (const uint32_t started = ld32(g_arena + CameraStarted)) {
         const uint32_t camera = call(c, kCamera, {});
-        if (camera) {
+        if (mem::in_mem2(camera) && camera == started) {
             call(c, kStopCamera, {camera});
             // A demo that played to its end leaves the scene's held camera on its last framing (not the
             // view from before the demo), so a following step (another demo, which waits for this one's

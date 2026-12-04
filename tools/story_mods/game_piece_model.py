@@ -454,23 +454,27 @@ def copy_material(w, material, index, name, shader_archive, textures, rename=Non
         out.set_rel(dst_shader + offset, w.strings(target)) if target else out.put('i', dst_shader + offset, 0)
     out.set_rel(dst + 0x24, dst_shader)
     ntex, nsamp = data[material + 0x10], data[material + 0x11]
-    refs = src.rel(material + 0x28)
-    dst_refs = w.block(refs, 8 * ntex)
-    for i in range(ntex):
-        t = src.cstr(src.rel(refs + 8 * i))
-        t = rename.get(t, t) if rename else t
-        out.set_rel(dst_refs + 8 * i, append_string(out, t))
-        out.set_rel(dst_refs + 8 * i + 4, textures[t])
-    out.set_rel(dst + 0x28, dst_refs)
-    samplers = src.rel(material + 0x2C)
-    dst_samplers = w.block(samplers, 24 * nsamp)
-    entries = []
-    for sname, value in src.dict(src.rel(material + 0x30)):
-        at = dst_samplers + value - samplers
-        out.set_rel(at + 0xC, append_string(out, sname))
-        entries.append((sname, at))
-    out.set_rel(dst + 0x2C, dst_samplers)
-    out.set_rel(dst + 0x30, append_dictionary(out, entries))
+    if ntex or nsamp or src.rel(material + 0x30):
+        refs = src.rel(material + 0x28)
+        dst_refs = w.block(refs, 8 * ntex)
+        for i in range(ntex):
+            t = src.cstr(src.rel(refs + 8 * i))
+            t = rename.get(t, t) if rename else t
+            out.set_rel(dst_refs + 8 * i, append_string(out, t))
+            out.set_rel(dst_refs + 8 * i + 4, textures[t])
+        out.set_rel(dst + 0x28, dst_refs)
+        samplers = src.rel(material + 0x2C)
+        dst_samplers = w.block(samplers, 24 * nsamp)
+        entries = []
+        for sname, value in src.dict(src.rel(material + 0x30)):
+            at = dst_samplers + value - samplers
+            out.set_rel(at + 0xC, append_string(out, sname))
+            entries.append((sname, at))
+        out.set_rel(dst + 0x2C, dst_samplers)
+        out.set_rel(dst + 0x30, append_dictionary(out, entries))
+    else:
+        for offset in (0x28, 0x2C, 0x30):  # a material without textures, samplers or their dictionary (an even colour): none either
+            out.put('i', dst + offset, 0)
     params = src.rel(material + 0x34)
     count = src.u16(material + 0x12)
     dst_params = w.block(params, count * 20) if count else 0

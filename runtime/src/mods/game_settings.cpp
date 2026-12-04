@@ -306,10 +306,10 @@ void register_controls() {
         it.id = "controls.prompts", it.tab = "controls", it.label = "Button prompts", it.kind = Kind::Choice;
         it.help = "How the game's button icons look: automatic follows the controller, or the keyboard and mouse, in use.";
         for (M::Prompts p : {M::Prompts::kAuto, M::Prompts::kOriginal, M::Prompts::kXbox, M::Prompts::kPlayStation, M::Prompts::kGameCube,
-                             M::Prompts::kKeyboard})
+                             M::Prompts::kKeyboard, M::Prompts::kNintendo})  // in the enum's order: the value is the index
             it.choices.push_back(capital(input_map::prompts_label(p)));
         it.get = [] { return float(int(input_map::current().prompts)); };
-        it.set = [](float v) { change_mapping([v](M& m) { m.prompts = M::Prompts(std::clamp(int(std::lround(v)), 0, int(M::Prompts::kKeyboard))); }); };
+        it.set = [](float v) { change_mapping([v](M& m) { m.prompts = M::Prompts(std::clamp(int(std::lround(v)), 0, int(M::Prompts::kNintendo))); }); };
         add(std::move(it));
     }
     {
@@ -326,7 +326,7 @@ void register_controls() {
         Item it;
         // #584: a choice now; the values 0 (Off) and 1 (Xbox) are the former toggle's off and on
         it.id = "controls.prompt-colours", it.tab = "controls", it.label = "Face button colours", it.kind = Kind::Choice;
-        it.help = "Xbox colours, or the Xbox letters in GameCube colours (green A, red B, grey X and Y).";
+        it.help = "Xbox or GameCube colours (green A, red B, grey X and Y) for the Xbox and Nintendo looks.";
         for (M::FaceColours f : {M::FaceColours::kOff, M::FaceColours::kXbox, M::FaceColours::kGameCube})
             it.choices.push_back(input_map::face_colours_label(f));
         it.get = [] { return float(int(input_map::current().face_colours)); };
@@ -337,7 +337,7 @@ void register_controls() {
     {
         Item it;
         it.id = "controls.prompt-text-colours", it.tab = "controls", it.label = "Coloured face button text", it.kind = Kind::Toggle;
-        it.help = "Xbox and PlayStation action words in their button's colour; off keeps the game's white.";
+        it.help = "Xbox, Nintendo and PlayStation action words in their button's colour; off keeps the game's white.";
         it.get = [] { return input_map::current().prompt_text_colours ? 1.0f : 0.0f; };
         it.set = [](float v) { change_mapping([v](M& m) { m.prompt_text_colours = v >= 0.5f; }); };
         it.enabled = [] { return input_map::text_colours_apply(input_map::active_prompt_style()); };  // #584

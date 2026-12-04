@@ -625,8 +625,9 @@ cached prompts without a restart. The HUD button cluster also follows the Xbox p
 B right, X left, Y top. In-game shoulder prompts use R1/R2 for R/ZR and L1/L2 for L/ZL in this mode.
 *By position* keeps the game's positions. **Face button colours** picks the Xbox look's colours: *Xbox*
 (green A, red B, blue X, yellow Y), *GameCube* (the same Xbox letters and layout in the GameCube colours: green A,
-red B, grey X and Y, as on pads like the Retroid Pocket 5) or *Off* (white buttons); the PlayStation shapes keep
-their own colours. With Xbox or PlayStation prompts, action words take their
+red B, grey X and Y) or *Off* (white buttons); the PlayStation shapes keep their own colours. **Button prompts:
+Nintendo** takes the same colours with A on the right and B at the bottom, as on pads like the Retroid Pocket 5.
+With Xbox, Nintendo or PlayStation prompts, action words take their
 button's colour (**Coloured face button text** off keeps the game's), and a *custom* set of face
 bindings shows each action's own button, with the HUD cluster drawing each button where it sits on the
 pad (sword on Xbox X: the sword is on the left). See [in-game glyphs](docs/button-glyphs.md).

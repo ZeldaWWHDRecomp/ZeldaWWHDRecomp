@@ -595,6 +595,16 @@ persistence. The preview has been checked in game at 30 fps, including each type
 defeat and save safety, with targeted full-state and progress-load checks.
 The allowlist below defines the supported variants.
 
+**Beside a mod that replaces an enemy's code.** The port runs the native enemies through the game's own enemy code (each
+kind's create, step, draw and delete, and helpers they share: ice, drops, damage). If another code mod replaces one of those
+functions (`WWHD_REPLACE`), the two can't both have it. Then that kind is left out for that start, for every mod, and with it the
+actors that go with one of its actors (a Kargaroc and its rider, a summoner and its summons, a rat hole and its rats). The log and a
+notice over the game say which: "Native enemies left out: sky-island peahat (the game function 023CC070 is replaced by
+rime-observatory)." The other kinds and everything else of every mod run. A kind is never half there: all its functions are the
+port's, or none. If a mod replaces a helper all kinds share, no native enemy is placed. The Rime Observatory, for example, replaces
+the Peahat's step and draw for its Star Gyre, so beside it Peahats are left out and Moblins run. A hook before or after a function
+(`WWHD_HOOK`, `WWHD_HOOK_RETURN`) doesn't clash. Check can't know it before the start, as it would have to read the other mod's code.
+
 | `actor` | Fixed variant |
 | --- | --- |
 | `chuchu` | Ordinary green ChuChu, or a declared colour (below) |
@@ -1922,6 +1932,13 @@ message through the native message core, so restoring control does not require
 another A press. The native route releases its ownership only after the game's
 own event has finished or been cancelled cleanly; if that cannot be confirmed,
 the scene stays blocked rather than freeing actors the game still uses.
+
+A scene goes on when Link changes room within the stage, for example when a demo
+takes him through a door or over a room's edge. It ends early when the stage changes,
+when the game takes the event over, or when the camera changes. After every end
+(finished, skipped or broken off) the player's camera comes back: the view from before
+the scene if Link is still in the room the scene started in, otherwise the camera
+behind Link.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native

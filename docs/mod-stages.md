@@ -150,6 +150,7 @@ optional:
 | `ambient` | `"#rrggbb"`: the room model's ambient colour (also the doors'). |
 | `light_colour` | `"#rrggbb"`: the room model's light colour: the kit materials multiply the texture and the vertex colours by it. |
 | `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
+| `water_colour` | `"#rrggbb"`: the colour of the room's water layer where it is solid (see [A colour for the water](#a-colour-for-the-water)), and of its splashes. |
 | `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
 
 The fields replace those of every palette of the row it starts from (each time of day and weather); the rest of the
@@ -161,7 +162,7 @@ themselves and hardly change (Cave01's lava-lit wall material `E3mR02roomKB_v` k
 floor's `lambert2_v` takes it). Try the light on the materials the room uses. The kit room's own light vectors also stay (a lava kit's orange glow
 from below): a room on a lava kit stays lit orange from below even with Dragon Roost's black dark-room light, while
 Link and the actors go dark. The game's palette has more fields than
-these (the room's other models: water, lava and the sea, and the sky colours): they stay the row's.
+these (the lit side of the water, the room's third and fourth model, and the sky colours): they stay the row's.
 
 ### Light per room
 
@@ -864,6 +865,10 @@ Link swims while the surface is above the floor under him, and stands on the flo
 or drops to the floor as the water leaves him). The pool's floor and walls stay where they are: draw the drained
 floor with a ground material (`lambert103_v`, the deep water's blue, is part of the room's `model` and stays).
 
+The kit's surface is clear, so over a drained floor of another colour the water looks like glass. For blue water that
+sinks as one, draw a second, solid sheet in the same layer and give it a colour:
+[A colour for the water](#a-colour-for-the-water).
+
 - `switch` (required): the switch name or number, as everywhere in the puzzle kit (a floor switch, a crystal switch,
   an AND, ...).
 - `level` (required): where the surface goes while the switch is on. It moves 0.1 to 50 m from the modelled height.
@@ -1172,6 +1177,31 @@ level moves on a switch (a trench that drains): see [Water that drains and fills
 "water_edge": "SC_00_v", "water_deep": "lambert103_v"}`). Other kits' sea materials have names of their own:
 `list_kit_materials` shows them (`SC_` names).
 
+#### A colour for the water
+
+The kit's surface is clear: what one sees as the water's blue is the pool's floor under it. That is right for water that
+stays. Water that [drains](#water-that-drains-and-fills) leaves the floor behind, so its blue has to sink with it. Draw a second
+sheet under the surface, solid, in the same layer, and give it a colour with the light field `water_colour`:
+
+```json
+"lights": {"ice_gallery": {"stage": "MiniHyo", "room": 0, "water_colour": "#002455"}}
+```
+
+- **The sheet:** a flat face of the surface's outline, about 45 units under it, with the same material (`SC_00_v` in MiniHyo room
+  0), all its texture coordinates where the material's picture is white (there v = 0.05). White is solid and shows the colour; the
+  rest of the picture is clear. Both sheets belong to the water layer (the kit room's `model1`), so they sink together. Let the
+  sheet reach a few centimetres into the walls, so that no slit opens while it sinks. The pool's floor and walls can then have
+  any material.
+- **The colour** is the water where the light reaches it; in the shadow it is darker. It counts as light, not as a picture's
+  colour, so it looks brighter on the screen than the same number in a picture: `#002455` shows as about `#01699b`. For a
+  colour you picked from a picture, take each part as (value / 255)^2.2 x 255.
+- **Without the field** the water has the colour of the light's row: in MiniHyo room 0 a milky grey.
+- **What else takes it:** the rings and splashes on the room's water, which then fit it. The game uses it as the colour of the sea,
+  so it also reaches the few things it lights as water (a spring, a tornado, the water round a big octo). Strictly it is
+  the base colour of the room's second model, which is the kit's water layer where the room has one. In a room without it that can
+  be another part of the kit, so set the field only where there is water.
+- The other rooms that share the light get it too. A room's own `light` can have it alone: `{"water_colour": "#002455"}`.
+
 ### Collision is one-sided
 
 The game's collision stops Link only on a face's front (the side its normal points to). A wall Link can reach from
@@ -1252,8 +1282,11 @@ A room can draw its kit materials with **new pictures**: `textures` names kit te
   light for sRGB), like the kit's own textures, so a picture far away doesn't shimmer. Don't make it larger
   than the room needs (about 64 to 128 pixels per metre): a 1024 x 1024 picture takes 5.6 MiB of the room, a
   512 x 512 one 1.4 MiB, and every room that uses it carries its own copy (see [Memory](#memory)).
-- Only colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit). A material's other textures
-  (masks, the second layer of the sea's edge) stay the kit's.
+- Colour textures can be replaced (BC1, BC2, BC3 and RGBA8 in the kit), and the grey ones of blended and scrolling materials
+  (BC4 and BC5: drifting mist, glows, falling snow, the sea's foam mask). A grey texture's picture is read as numbers, not as
+  colour (no sRGB): the material gets its red, green and blue where the kit's had its grey, and its alpha where the kit's had
+  its mask (BC4: the grey again; BC5: its second channel). For a soft mask, paint the picture white with the mask in its alpha.
+  The packed form of such a picture is BC1 or BC3 without sRGB.
 - Pick a kit material that behaves as the surface should: opaque, cut out or see-through is the material's,
   not the picture's.
 - `import_texture` copies a PNG into the package (`assets/<name>.png`) and checks its size; `check_stage`

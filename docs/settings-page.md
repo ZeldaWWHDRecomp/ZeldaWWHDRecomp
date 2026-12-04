@@ -44,7 +44,8 @@ same values.
   wheel zoom (Original / Distance only; `camera.wheel-zoom`, dimmed unless Zoom) and
   wheel zoom smoothing (Off / 0.15 s / 0.3 s / 0.5 s / 1 s; `camera.wheel-smoothing`, dimmed unless Zoom),
   letterbox while targeting.
-- **Controls:** face buttons, button prompts, shoulder names, face button colours (Off / Xbox / GameCube;
+- **Controls:** face buttons, button prompts (Nintendo is the last choice, so the values of the others stay as
+  they were; #584), shoulder names, face button colours (Off / Xbox / GameCube, for the Xbox and Nintendo looks;
   `controls.prompt-colours`, a choice whose values 0 and 1 are the former toggle's off and on) and coloured face
   button text, rumble, stick dead zone, slow walk speed (#626), skip controller selection.
 - **Screen:** gameplay field of view, the boost bar, song list while conducting (Show / Hide;
