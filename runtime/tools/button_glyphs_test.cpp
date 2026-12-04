@@ -1197,6 +1197,25 @@ void options_test() {
     assert(!expect_xbox && !expect_tint && !expect_names && expect_shapes < 0);
     dialog_draw_counts_once();
 
+    // Nintendo (#584): the game's letters at the game's places and its shoulder names, tinted or white.
+    // The pad here is a Nintendo one, so by label puts the Wii U's A on its bottom button, printed B.
+    set_options(F::kPosition, P::kNintendo, N::kAuto, true);
+    assert(expect_tint && expect_names == 0 && expect_shapes < 0 && (expected_buttons == std::array<int, 4>{0, 1, 2, 3}));
+    dialog_draw_counts_once();
+    calculate(true);
+    const Point game_a = position(face_panes[0]);
+    set_options(F::kPosition, P::kOriginal, N::kAuto, true);
+    dialog_draw_counts_once();
+    calculate(true);
+    same_point(position(face_panes[0]), game_a);
+    set_options(F::kPosition, P::kNintendo, N::kAuto, false);
+    assert(!expect_tint && expect_names == 0);
+    dialog_draw_counts_once();
+    set_options(F::kLabels, P::kNintendo, N::kAuto, true);
+    assert((expected_buttons == std::array<int, 4>{1, 0, 3, 2}) && expected_spots == expected_buttons);
+    calculate(true);
+    same_point(position(face_panes[0]), moved);  // where the Xbox look by label draws A: the bottom
+
     // c) PlayStation shapes, coloured and plain; the HUD pictures keep their own colours
     set_options(F::kLabels, P::kPlayStation, N::kAuto, true);
     assert(expect_shapes == 1 && expect_names == 1 && expect_xbox && !expect_tint);
@@ -2285,7 +2304,7 @@ int main() {
     // Position and all 24 custom permutations: letters, colours and shapes share one identity.
     std::array<int, 4> permutation = {0, 1, 2, 3};
     do {
-        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation,
+        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation, input_map::Mapping::Prompts::kNintendo,
                                 input_map::Mapping::Prompts::kGameCube, input_map::Mapping::Prompts::kOriginal}) {
             auto mapping = input_map::Mapping::defaults();
             for (int i = 0; i < 4; ++i) mapping.pad[input_map::kA+i] = input_map::kPadA + permutation[i];
@@ -2311,7 +2330,7 @@ int main() {
     } while (std::next_permutation(permutation.begin(), permutation.end()));
     // Action words follow every face permutation even when icon colours are disabled.
     do {
-        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation,
+        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation, input_map::Mapping::Prompts::kNintendo,
                                 input_map::Mapping::Prompts::kGameCube, input_map::Mapping::Prompts::kOriginal})
             for (auto colours : {input_map::Mapping::FaceColours::kXbox, input_map::Mapping::FaceColours::kOff,
                                  input_map::Mapping::FaceColours::kGameCube}) for (bool text_colours : {true, false})
@@ -2330,7 +2349,9 @@ int main() {
                 for (bool word : {false, true}) {
                     std::strcpy((char*)mem::ptr(text_box + 0x80), word ? words[face] : letters[face]);
                     expected_action = word ? face : -1; hud_letter = !word;
-                    expected_plain = !word && appearance == input_map::Mapping::Prompts::kXbox
+                    const bool letters_look = appearance == input_map::Mapping::Prompts::kXbox ||
+                                              appearance == input_map::Mapping::Prompts::kNintendo;
+                    expected_plain = !word && letters_look
                         ? "ABXY"[expected_buttons[face]] : -1;
                     st16(list + 4, 0); st8(list + 6, 0);
                     Cpu c{}; c.r[3] = text_box;
@@ -2344,12 +2365,13 @@ int main() {
                         constexpr uint32_t ps[] = {0x3C7DD9FF, 0xD9413CFF, 0xD05FB0FF, 0x2AA67DFF};
                         constexpr uint32_t gc[] = {0x58BE36FF, 0xE34B49FF, 0xA9ADB1FF, 0xA9ADB1FF};
                         // Off, or with Original or GameCube prompts, the words keep the game's own colours.
-                        const bool restyled = appearance == input_map::Mapping::Prompts::kXbox ||
+                        const bool restyled = letters_look ||
                                               appearance == input_map::Mapping::Prompts::kPlayStation;
                         const uint32_t want = !text_colours || !restyled ? authored[0]
                             // #584: the Xbox letters in the GameCube palette with Face button colours: GameCube
-                            : appearance == input_map::Mapping::Prompts::kXbox
-                                ? (colours == input_map::Mapping::FaceColours::kGameCube ? gc : xbox)[permutation[face]]
+                            // (the Nintendo look: the colour of the letter it shows)
+                            : letters_look
+                                ? (colours == input_map::Mapping::FaceColours::kGameCube ? gc : xbox)[expected_buttons[face]]
                             : ps[permutation[face]];
                         assert(drawn_ink == want);
                         // A text-only setting change rebuilds cached vertices immediately, except with

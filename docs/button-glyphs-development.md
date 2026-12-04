@@ -16,6 +16,30 @@ and custom face bindings. Original always keeps the game's icons.
 | Automatic | Uses the resolved face bindings | Uses the resolved face bindings |
 | Custom | Uses each bound host face button | Uses each bound host face button |
 
+**Nintendo** (#584) names the letter printed on the bound button of a pad with A right, B bottom, X top and Y
+left, and draws it at that place. `prompt_style` resolves it to the Xbox look's drawing (`FaceStyle::kXbox`: the
+game's letters, tinted), with `buttons` holding the printed letters instead of the host names and `spots` equal to
+them, and with the game's L / R / ZL / ZR as Automatic shoulder names; the hooks, the file select and the Story
+Notebook need nothing of their own. Host inputs are named by position (`kPadA` is the bottom button), and the
+letter follows from that, with one exception:
+
+| Face buttons | Pad known as a Nintendo one (its bottom button is B) | Any other pad |
+|---|---|---|
+| By position | A / B / X / Y in the game's places | the same |
+| By label | B / A / Y / X: the Wii U's A is on the bottom button, printed B | A / B / X / Y in the game's places: the input named A is the button printed A |
+| Automatic | Resolves to By position | Resolves to By label (Xbox labels) |
+| Custom | The letter at each bound button's position | The same |
+
+The exception is for Android handhelds. Android's key codes have names, not places, and SDL takes
+`KEYCODE_BUTTON_A` for the bottom button of an unknown pad. A handheld with Nintendo print either sends the key
+codes by place (its own "Xbox" layout: the right button, printed A, sends B), which is By position, or by print
+(a "Retro" layout: the button printed A sends A), which is By label. Both come from other projects' reports about
+Retroid handhelds; no such handheld was available here. SDL reports Xbox labels in both cases, so
+the port cannot tell them apart; the player's Face buttons choice does. With the wrong one the buttons do the
+wrong thing as well, and the other choice corrects both. A custom set doesn't say which case it is and is read by
+position. (The AYN Odin / Thor pad 2020:0111 is put right in `platform/android_controller.h` and counts as a
+Nintendo pad.)
+
 **GameCube** shows a large teal A, a small red-orange B, lavender X and Y, a purple Z, grey L/R and
 a yellow C-stick, in the GameCube release's HUD colours. Its HUD face buttons follow the
 controller's classic arrangement, spaced in A disc radii measured from that HUD (`gamecube_cluster`,
@@ -60,7 +84,7 @@ draws B). By position keeps the authored positions (roll right, sword bottom), b
 bottom, B right, X left and Y top, and a custom set such as Xbox X for the sword puts the sword on
 the left.
 
-Face-action words use the mapped button's Xbox or PlayStation prompt colour across all layouts, also with **Face button colours** off; with *GameCube* the Xbox look's words take the GameCube palette too (`PromptStyle::gamecube_colours`, #584). With **Coloured face button text** off, they keep the game's own text colours (white). Original and GameCube prompts always keep the game's text colours, so the setting changes nothing there. Custom bindings must use four distinct host face buttons; duplicate bindings or non-face inputs fall back to the complete original icon set because they cannot describe a four-button controller picture. A face button taken by **Jump anywhere**, the moon jump or **Slow walk** is not such a case: the game action there moves off the faces and the virtual action holds its button, so the prompts keep the complete look (style, colours, letters and by-label placement) they had before that remap. The moved action's prompt still sits on that face button, which now carries the virtual input; a truthful prompt for it would need a shoulder or d-pad glyph this path cannot draw, so that is deliberate. Only one game action can be put back: two off-face actions (each virtual action on a face button of its own, or one of them rebound to another face button) fall back to the complete original icon set.
+Face-action words use the mapped button's Xbox, Nintendo or PlayStation prompt colour across all layouts, also with **Face button colours** off; with *GameCube* the Xbox and Nintendo looks' words take the GameCube palette too (`PromptStyle::gamecube_colours`, #584). With **Coloured face button text** off, they keep the game's own text colours (white). Original and GameCube prompts always keep the game's text colours, so the setting changes nothing there. Custom bindings must use four distinct host face buttons; duplicate bindings or non-face inputs fall back to the complete original icon set because they cannot describe a four-button controller picture. A face button taken by **Jump anywhere**, the moon jump or **Slow walk** is not such a case: the game action there moves off the faces and the virtual action holds its button, so the prompts keep the complete look (style, colours, letters and by-label placement) they had before that remap. The moved action's prompt still sits on that face button, which now carries the virtual input; a truthful prompt for it would need a shoulder or d-pad glyph this path cannot draw, so that is deliberate. Only one game action can be put back: two off-face actions (each virtual action on a face button of its own, or one of them rebound to another face button) fall back to the complete original icon set.
 
 The item menu's OK/Back pair keeps the mapped buttons' relative directions while fitting the original menu area: unused vertical rows are removed, and a pair without the rightmost button shifts one position right. The top/bottom pair retains one-third of its empty middle row to give the labels more clearance. The pair stays compact throughout its exit animation; the separate gameplay guide retains the full diamond spacing.
 
@@ -78,9 +102,9 @@ In the settings overlay's **Controls** tab (and the Controls window on macOS), s
 
 | Option | Choices | Default |
 |---|---|---|
-| **Button prompts** | Automatic, Original, Xbox, PlayStation, GameCube, Keyboard / mouse | Automatic: follows the connected pad, or the keyboard and mouse while they are in use (#731); By label retains its Xbox fallback |
+| **Button prompts** | Automatic, Original, Nintendo, Xbox, PlayStation, GameCube, Keyboard / mouse | Automatic: follows the connected pad, or the keyboard and mouse while they are in use (#731); By label retains its Xbox fallback |
 | **Shoulder names** | Automatic, L / R / ZL / ZR, L1 / R1 / L2 / R2, LB / RB / LT / RT | Automatic: follows the button prompts |
-| **Face button colours** | Off, Xbox, GameCube | Xbox; GameCube: the Xbox letters and layout in the GameCube controller's palette (green A, red B, grey X and Y), icons and action text; the PlayStation shapes keep their own colours; Off affects button icons only, leaving mapped action-text colours enabled |
+| **Face button colours** | Off, Xbox, GameCube | Xbox; for the Xbox and Nintendo looks. GameCube: the same letters and layout in the GameCube controller's palette (green A, red B, grey X and Y), icons and action text; the PlayStation shapes keep their own colours; Off affects button icons only, leaving mapped action-text colours enabled |
 | **Coloured face button text** | on, off | on; off keeps the game's own text colours (white); no effect with Original and GameCube prompts |
 
 A fixed **Shoulder names** choice applies with any face-buttons setting. Automatic shoulder

@@ -2,6 +2,7 @@
 //   make -C build/cmake input_map_test && ./build/cmake/input_map_test
 #include "platform/keycodes.h"
 #include <tuple>
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <chrono>
@@ -605,6 +606,7 @@ static void test_prompts() {
     {
         Mapping c = m;
         for (auto [p, icons, text] : {std::tuple{Mapping::Prompts::kXbox, true, true}, std::tuple{Mapping::Prompts::kPlayStation, true, true},
+                                      std::tuple{Mapping::Prompts::kNintendo, true, true},
                                       std::tuple{Mapping::Prompts::kGameCube, false, false}, std::tuple{Mapping::Prompts::kKeyboard, false, false},
                                       std::tuple{Mapping::Prompts::kOriginal, false, false}}) {
             c.prompts = p;
@@ -644,7 +646,8 @@ static void test_prompts() {
     const std::string plain = to_json(d);
     CHECK(plain.find("button_prompts") == std::string::npos && plain.find("shoulder_names") == std::string::npos &&
           plain.find("button_colours") == std::string::npos && plain.find("button_text_colours") == std::string::npos);
-    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube})
+    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube,
+                   Mapping::Prompts::kNintendo})
         for (auto n : {Mapping::ShoulderNames::kAuto, Mapping::ShoulderNames::kNintendo, Mapping::ShoulderNames::kNumbered,
                        Mapping::ShoulderNames::kXbox})
             for (auto c : {Mapping::FaceColours::kOff, Mapping::FaceColours::kXbox, Mapping::FaceColours::kGameCube})
@@ -659,7 +662,7 @@ static void test_prompts() {
                 CHECK(style.text_colours == (text && (style.face == FaceStyle::kXbox || style.face == FaceStyle::kPlayStation)));
                 if (style.face == FaceStyle::kOriginal)
                     CHECK(style.active() == (style.shoulders != ShoulderStyle::kOriginal));
-                // the GameCube palette only on the Xbox look
+                // the GameCube palette only on the Xbox look's letters (Xbox and Nintendo)
                 CHECK(style.gamecube_colours == (c == Mapping::FaceColours::kGameCube && style.face == FaceStyle::kXbox));
                 std::string err;
                 CHECK(from_json(to_json(w), r, &err) && err.empty() && r == w);
@@ -1830,6 +1833,97 @@ static void test_displace_rules() {
 // Jump anywhere / the moon jump on a face button: the game action there moves off the faces (L1,
 // d-pad down, or off). The prompts must look exactly as they did before the remap: style, colours,
 // letters and by-label placement, for any explicit choice.
+// #584: Nintendo prompts: the letters printed on a pad with A right, B bottom, X top and Y left, each in
+// its place there, in the chosen colours.
+static void test_nintendo_prompts() {
+    using A4 = std::array<int, 4>;
+    constexpr A4 same = {0, 1, 2, 3}, swapped = {1, 0, 3, 2};
+    const auto families = {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo};
+    Mapping m = Mapping::defaults();
+    m.prompts = Mapping::Prompts::kNintendo;
+    CHECK(std::string(prompts_label(m.prompts)) == "Nintendo");
+    for (PadFamily f : families) {
+        // by position: A (roll) on the right, B (sword) at the bottom, as the game draws them
+        apply_face_layout(m, FaceLayout::kPosition);
+        PromptStyle s = prompt_style(m, f);
+        CHECK(s.face == FaceStyle::kXbox && s.active() && s.buttons == same && s.spots == same && !s.positions);
+        CHECK(s.shoulders == ShoulderStyle::kOriginal && s.colours && !s.gamecube_colours && s.text_colours);
+        // by label: a pad that names its inputs by the printed letters shows the same; on a pad known as a
+        // Nintendo one the bottom button (printed B) is the Wii U's A, and the prompt says so
+        apply_face_layout(m, FaceLayout::kLabels);
+        s = prompt_style(m, f);
+        const A4 want = f == PadFamily::kNintendo ? swapped : same;
+        CHECK(s.face == FaceStyle::kXbox && s.buttons == want && s.spots == want && !s.positions);
+        CHECK(s.shoulders == ShoulderStyle::kOriginal);
+        CHECK(recovered_face_layout(m) == FaceLayout::kPosition);  // the Controls drawings: A right, B bottom
+        // custom: the sword on the left button (printed Y), the Y item on the bottom one (printed B)
+        apply_face_layout(m, FaceLayout::kPosition);
+        std::swap(m.pad[kB], m.pad[kY]);
+        s = prompt_style(m, f);
+        CHECK(s.buttons == (A4{0, 3, 2, 1}) && s.spots == s.buttons);
+        // any four faces: the letter and its place are those of the bound button's position
+        A4 order = same;
+        do {
+            if (order == same) continue;  // by label, above
+            for (int i = 0; i < 4; ++i) m.pad[kA + i] = kPadA + order[i];
+            s = prompt_style(m, f);
+            for (int i = 0; i < 4; ++i) CHECK(s.buttons[i] == (order[i] ^ 1) && s.spots[i] == hud_spots(m)[i]);
+        } while (std::next_permutation(order.begin(), order.end()));
+        // Jump anywhere on a face button leaves the look as it was
+        for (FaceLayout l : {FaceLayout::kPosition, FaceLayout::kLabels}) {
+            apply_face_layout(m, l);
+            const PromptStyle before = prompt_style(m, f);
+            Mapping j = m;
+            j.pad[kJump] = j.pad[kX];
+            j.pad[kX] = kPadLB;
+            CHECK(prompt_style(j, f) == before);
+        }
+        // bindings that cannot describe four buttons: the game's own icons, the colour options dimmed
+        apply_face_layout(m, FaceLayout::kPosition);
+        Mapping bad = m;
+        bad.pad[kX] = kPadLB;
+        s = prompt_style(bad, f);
+        CHECK(!s.active() && s.buttons == same && s.spots == same && !face_colours_apply(s) && !text_colours_apply(s));
+        // the device in use does not matter: only Automatic follows it
+        CHECK(prompt_style(m, f, InputDevice::kKeyboardMouse) == prompt_style(m, f));
+    }
+    // the colour choices: the palette and the words follow them, letters and places stay
+    for (auto c : {Mapping::FaceColours::kOff, Mapping::FaceColours::kXbox, Mapping::FaceColours::kGameCube})
+        for (bool text : {true, false}) {
+            m.face_colours = c;
+            m.prompt_text_colours = text;
+            const PromptStyle s = prompt_style(m, PadFamily::kXbox);
+            CHECK(s.buttons == same && s.spots == same);
+            CHECK(s.colours == (c != Mapping::FaceColours::kOff) && s.gamecube_colours == (c == Mapping::FaceColours::kGameCube));
+            CHECK(s.text_colours == text && face_colours_apply(s) && text_colours_apply(s) && !face_colours_shapes(m, s));
+        }
+    for (const char* note : {face_colours_note(), text_colours_note()})  // shown where the options are dimmed
+        CHECK(std::string(note) == "Xbox, Nintendo and PlayStation looks only");
+    // a fixed shoulder choice still wins
+    m.shoulder_names = Mapping::ShoulderNames::kXbox;
+    CHECK(prompt_style(m, PadFamily::kUnknown).shoulders == ShoulderStyle::kXbox);
+    // controls.json
+    m = Mapping::defaults();
+    m.prompts = Mapping::Prompts::kNintendo;
+    const std::string text = to_json(m);
+    CHECK(text.find("\"button_prompts\": \"nintendo\"") != std::string::npos);
+    Mapping r;
+    std::string err;
+    CHECK(from_json(text, r, &err) && err.empty() && r == m);
+    // older files keep their look: every value saved before reads as it did
+    for (auto [id, p] : {std::pair{"auto", Mapping::Prompts::kAuto}, std::pair{"original", Mapping::Prompts::kOriginal},
+                         std::pair{"xbox", Mapping::Prompts::kXbox}, std::pair{"playstation", Mapping::Prompts::kPlayStation},
+                         std::pair{"gamecube", Mapping::Prompts::kGameCube}, std::pair{"keyboard", Mapping::Prompts::kKeyboard}}) {
+        CHECK(from_json(std::string("{\"options\": {\"button_prompts\": \"") + id + "\"}}", r, &err) && err.empty() && r.prompts == p);
+    }
+    CHECK(from_json("{\"options\": {}}", r, &err) && r.prompts == Mapping::Prompts::kAuto);
+    // Automatic never picks it
+    for (PadFamily f : families) {
+        const PromptStyle s = prompt_style(Mapping::defaults(), f);
+        CHECK(s.face == (f == PadFamily::kXbox ? FaceStyle::kXbox : f == PadFamily::kPlayStation ? FaceStyle::kPlayStation : FaceStyle::kOriginal));
+    }
+}
+
 static void test_prompt_after_jump_remap() {
     for (auto layout : {FaceLayout::kPosition, FaceLayout::kLabels}) {
         Mapping base = Mapping::defaults();
@@ -2438,6 +2532,7 @@ int main() {
     test_face_layout();
     test_face_auto();
     test_prompts();
+    test_nintendo_prompts();
     test_touch_face();
     test_face_label_text();
     test_names();
