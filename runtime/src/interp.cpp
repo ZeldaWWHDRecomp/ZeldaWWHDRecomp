@@ -837,7 +837,17 @@ bool interp::drawn_eye(float eye[3]) {
 extern "C" void hook_024FFC40(Cpu* c) {
     const uint32_t cam = c->r[3];
     g_last_camera.store(cam, std::memory_order_relaxed);
+    // debug: WWHD_SCENE_TRACE=1 logs what camera_draw draws with (the process's look-at before, j3dSys's view after)
+    static const bool trace = getenv("WWHD_SCENE_TRACE") != nullptr;
+    const auto f = [](uint32_t a) { return (float)ldf32(a); };
+    if (trace)
+        LOG("[interp] draw cam %08X in: fovy %.1f aspect %.3f eye %.0f,%.0f,%.0f centre %.0f,%.0f,%.0f up %.2f,%.2f,%.2f", cam, f(cam + 0xD4), f(cam + 0xD8),
+            f(cam + 0xDC), f(cam + 0xE0), f(cam + 0xE4), f(cam + 0xE8), f(cam + 0xEC), f(cam + 0xF0), f(cam + 0xF4), f(cam + 0xF8), f(cam + 0xFC));
     camera_draw(c);
+    if (trace)
+        LOG("[interp] draw cam %08X out: fovy %.1f eye %.0f,%.0f,%.0f centre %.0f,%.0f,%.0f view row2 %.3f,%.3f,%.3f,%.0f blended %d", cam, f(cam + 0xD4),
+            f(cam + 0xDC), f(cam + 0xE0), f(cam + 0xE4), f(cam + 0xE8), f(cam + 0xEC), f(cam + 0xF0),
+            f(GD(0x104B45F8) + 0x20), f(GD(0x104B45F8) + 0x24), f(GD(0x104B45F8) + 0x28), f(GD(0x104B45F8) + 0x2C), int(interp::g_cam_blended));
     editor::camera_drawn(cam);
     // 60 fps (generated, framegen.h; only while WWHD_FRAMEGEN=1): the camera this frame's scene is drawn
     // with; the renderer makes no in-between frame while another mode already does
