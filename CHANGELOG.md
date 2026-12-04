@@ -885,6 +885,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
+  mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
+  kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name
+  the clash. (`docs/mod-sdk-v3.md`, "Native enemies".)
 - **Windows: setup no longer stops with "The game folder ...data\bin is in use" after linking** (#674, #672, thanks
   @Killjoy7530 and @jhsousa3838-dotcom). Setup links the new game into `data\bin.staging`, starts it once to check
   it, and then renames the folder to `data\bin`. Right after that check run, Windows (usually Windows Defender
