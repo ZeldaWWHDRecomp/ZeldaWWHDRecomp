@@ -3470,7 +3470,7 @@ void controls_prompts_page(input_map::Mapping& m) {
     const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family(), input_map::input_device());
     ImGui::TextUnformatted("Button prompts");
     ImGui::PushID("prompts"); // "automatic" is also a face-buttons choice
-    for (P p : {P::kAuto, P::kOriginal, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
+    for (P p : {P::kAuto, P::kOriginal, P::kNintendo, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
         flow::next(flow::check(input_map::prompts_label(p)));
         if (radio(input_map::prompts_label(p), m.prompts == p)) {
             m.prompts = p;
@@ -3480,9 +3480,11 @@ void controls_prompts_page(input_map::Mapping& m) {
     ImGui::PopID();
     help("Keyboard / mouse shows the first bound keyboard or mouse input; M1-M5 are mouse buttons, Wh+/Wh- are wheel "
          "directions, None means unbound. Xbox and PlayStation show the button bound to each Wii U action. GameCube "
-         "uses the classic coloured face buttons. By position on Xbox, "
+         "uses the classic coloured face buttons. Nintendo is for pads and handhelds with A printed on the right and "
+         "B at the bottom; if the button printed A does what the game shows on B, switch Face buttons between by "
+         "position and by label. By position on Xbox, "
          "roll shows B and sword shows A. Automatic follows what you play with: Keyboard / mouse after a bound key "
-         "or mouse button, else the connected pad; Nintendo keeps the game's look. By label keeps its existing automatic Xbox fallback. "
+         "or mouse button, else the connected pad; a Nintendo pad keeps the game's look. By label keeps its existing automatic Xbox fallback. "
          "Original keeps the game's look. Custom bindings need four distinct face buttons; "
          "otherwise the original icons are used. A face button taken by Jump anywhere, the moon jump or "
          "Slow walk keeps the look; the moved action's prompt names the button that now carries it, and two "
@@ -3530,8 +3532,8 @@ void controls_prompts_page(input_map::Mapping& m) {
     }
     ImGui::PopID();
     ImGui::EndDisabled();
-    help("Xbox: green A, red B, blue X and yellow Y in the Xbox look. GameCube: the Xbox letters and layout in the "
-         "GameCube colours (green A, red B, grey X and Y). The PlayStation shapes keep their own colours (blue cross, "
+    help("For the Xbox and Nintendo looks. Xbox: green A, red B, blue X and yellow Y. GameCube: the same letters and "
+         "layout in the GameCube colours (green A, red B, grey X and Y). The PlayStation shapes keep their own colours (blue cross, "
          "red circle, pink square, green triangle) with either. Off: the game's white buttons, still placed where "
          "the bound buttons sit on the pad.");
     if (!colours_apply) disabled_after(input_map::face_colours_note());

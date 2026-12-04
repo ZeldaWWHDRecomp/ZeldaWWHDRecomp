@@ -39,7 +39,7 @@ using namespace input_map;
 
 static NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()]; }
 static NSString* ns(const char* s) { return [NSString stringWithUTF8String:s]; }
-static NSString* const kPromptColoursTip = @"Xbox: green A, red B, blue X and yellow Y in the Xbox look. GameCube: the Xbox letters and layout "
+static NSString* const kPromptColoursTip = @"For the Xbox and Nintendo looks. Xbox: green A, red B, blue X and yellow Y. GameCube: the same letters and layout "
                                            @"in the GameCube colours (green A, red B, grey X and Y). The PlayStation shapes keep their own colours "
                                            @"with either. Off: the game's white buttons, still placed where the bound buttons sit on the pad.";
 static NSString* const kPromptTextColoursTip = @"Action text follows the mapped button's prompt colour, independently of icon colours. "
@@ -1173,7 +1173,7 @@ static NSTextField* label(NSString* s) {
     // in-game button prompts (#110, #143); the item tags are the Mapping enums
     NSTextField* ppl = label(@"Button prompts:");
     NSPopUpButton* pp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube, Mapping::Prompts::kKeyboard}) {
+    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kNintendo, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube, Mapping::Prompts::kKeyboard}) {
         NSString* t = [NSString stringWithUTF8String:prompts_label(p)];
         [pp addItemWithTitle:[[t substringToIndex:1].uppercaseString stringByAppendingString:[t substringFromIndex:1]]];
         pp.lastItem.tag = (NSInteger)p;
@@ -1181,6 +1181,7 @@ static NSTextField* label(NSString* s) {
     pp.target = self;
     pp.action = @selector(promptsChanged:);
     pp.toolTip = @"Keyboard / mouse displays the first bound key or mouse button (M1-M5, Wh+/Wh-; None if unbound). How the game's button icons look, with any face-button setting. Xbox and PlayStation show the bound face button; GameCube uses the classic coloured face look. By position on Xbox: roll is B, sword is A. "
+                 @"Nintendo is for pads with A printed on the right and B at the bottom; if the button printed A does what the game shows on B, switch Face buttons between by position and by label. "
                  @"Automatic follows what you play with: Keyboard / mouse after a bound key or mouse button, else the connected pad; recognized GameCube adapters use the GameCube look. By label keeps its "
                  @"existing Xbox fallback. Original keeps the game's look. Custom bindings need four "
                  @"distinct face buttons; otherwise the original icons are used. A face button taken by Jump anywhere, "
@@ -2060,12 +2061,18 @@ static int self_test() {
     expect(!c.faceColours.enabled && !c.promptTextColours.enabled && current().face_colours == Mapping::FaceColours::kGameCube &&
                !current().prompt_text_colours,
            "Original: both colour checkboxes dimmed, saved values kept");
-    expect([c.faceColours.toolTip hasPrefix:@"Xbox and PlayStation looks only"], "Original: the dimmed choice says why");
+    expect([c.faceColours.toolTip hasPrefix:@"Xbox, Nintendo and PlayStation looks only"], "Original: the dimmed choice says why");
     [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kXbox];
     [c promptsChanged:c.prompts];
     expect(c.faceColours.enabled && c.promptTextColours.enabled && current().face_colours == Mapping::FaceColours::kGameCube &&
                active_prompt_style().gamecube_colours && [c.faceColours.toolTip isEqualToString:kPromptColoursTip],
            "Xbox: both colour choices available, the GameCube colours on the Xbox letters");
+    [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kNintendo];
+    [c promptsChanged:c.prompts];
+    expect(current().prompts == Mapping::Prompts::kNintendo && [c.prompts.titleOfSelectedItem isEqualToString:@"Nintendo"] &&
+               c.faceColours.enabled && c.promptTextColours.enabled && active_prompt_style().gamecube_colours &&
+               [c.faceColours.toolTip isEqualToString:kPromptColoursTip],
+           "Nintendo: both colour choices available, the GameCube colours on the Nintendo letters");
     [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kPlayStation];
     [c promptsChanged:c.prompts];
     expect(c.faceColours.enabled && [c.faceColours.toolTip hasPrefix:@"PlayStation shapes keep their own colours"] &&

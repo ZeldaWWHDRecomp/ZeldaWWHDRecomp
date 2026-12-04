@@ -336,6 +336,12 @@ what is on `devel` and not released yet (also in the
   3D edges are smoothed as before. Pictures without a HUD (cutscenes, the title's 2D parts) are smoothed as before.
   Metal and Vulkan, with every resolution scale, HDR, frame interpolation and 60 fps (generated). `WWHD_FXAA_HUD=1`
   smooths the whole picture as before; with FXAA off nothing changes.
+- **Button prompts: Nintendo** (#584, thanks @jamescastells). Coloured buttons in the Nintendo layout, for pads and handhelds
+  with A printed on the right, B at the bottom, X on top and Y on the left, such as the Retroid Pocket 5. Choose *Nintendo* in
+  **Settings › Controls › Prompts › Button prompts**; "Face button colours" gives the colours (*GameCube*: green A, red B, grey
+  X and Y), "Coloured face button text" follows them, and the shoulder buttons are L, R, ZL and ZR. If the button printed A
+  swings the sword, switch **Face buttons** between *by position* and *by label*. *Original*, *Automatic* and all other looks
+  stay as they were. (`docs/button-glyphs.md`.)
 - **Face button colours: Off / Xbox / GameCube** (#584, thanks @jamescastells). The "Coloured face buttons" on/off
   setting is now a choice in **Settings › Controls**: *Xbox* (green A, red B, blue X, yellow Y, as before), *GameCube*
   (the Xbox letters and layout in the GameCube look's colours: green A, red B, grey X and Y, to match pads such as the

@@ -630,7 +630,8 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device)
             s.face = gamecube_pad() ? FaceStyle::kGameCube : m.preset.gamecube ? FaceStyle::kOriginal : family == PadFamily::kPlayStation ? FaceStyle::kPlayStation
                    : labels || family == PadFamily::kXbox ? FaceStyle::kXbox : FaceStyle::kOriginal;
             break;
-        case Mapping::Prompts::kXbox: s.face = FaceStyle::kXbox; break;
+        case Mapping::Prompts::kXbox:
+        case Mapping::Prompts::kNintendo: s.face = FaceStyle::kXbox; break;
         case Mapping::Prompts::kPlayStation: s.face = FaceStyle::kPlayStation; break;
         case Mapping::Prompts::kGameCube: s.face = FaceStyle::kGameCube; break;
         case Mapping::Prompts::kKeyboard: break;
@@ -640,12 +641,20 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device)
     if (s.face == FaceStyle::kOriginal || s.face == FaceStyle::kGameCube) s.buttons = {0, 1, 2, 3};
     s.positions = s.face != FaceStyle::kOriginal && labels;
     if (s.face != FaceStyle::kOriginal) s.spots = s.face == FaceStyle::kGameCube ? std::array<int,4>{0,1,2,3} : hud_spots(m);
+    const bool nintendo = faces_known && m.prompts == Mapping::Prompts::kNintendo;
+    if (nintendo) {  // the letter printed on each bound button, drawn where a Nintendo pad has it (#584)
+        if (!labels || family == PadFamily::kNintendo)  // else the input named A is the button printed A
+            for (int& b : s.buttons) b ^= 1;            // south B, east A, west Y, north X
+        s.spots = s.buttons;
+        s.positions = false;
+    }
     s.colours = s.face != FaceStyle::kOriginal && m.face_colours != Mapping::FaceColours::kOff;
     s.gamecube_colours = s.face == FaceStyle::kXbox && m.face_colours == Mapping::FaceColours::kGameCube;
     s.text_colours = text_colours_apply(s) && m.prompt_text_colours;
     switch (m.shoulder_names) {
     case Mapping::ShoulderNames::kAuto:
-        s.shoulders = s.face == FaceStyle::kXbox ? ShoulderStyle::kXbox
+        s.shoulders = nintendo ? ShoulderStyle::kOriginal
+                    : s.face == FaceStyle::kXbox ? ShoulderStyle::kXbox
                     : s.face == FaceStyle::kPlayStation ? ShoulderStyle::kNumbered
                     : s.face == FaceStyle::kGameCube ? ShoulderStyle::kGameCube : ShoulderStyle::kOriginal;
         break;
@@ -674,6 +683,7 @@ const char* face_colours_label(Mapping::FaceColours c) {
 }
 
 FaceLayout recovered_face_layout(const Mapping& m) {
+    if (m.prompts == Mapping::Prompts::kNintendo) return FaceLayout::kPosition;
     const std::array<int, 4> faces = prompt_faces(m);
     if (faces[0] < 0) return face_layout(m);
     bool pos = true;
@@ -689,6 +699,7 @@ const char* prompts_label(Mapping::Prompts p) {
     case Mapping::Prompts::kPlayStation: return "PlayStation";
     case Mapping::Prompts::kGameCube: return "GameCube";
     case Mapping::Prompts::kKeyboard: return "Keyboard / mouse";
+    case Mapping::Prompts::kNintendo: return "Nintendo";
     }
     return "?";
 }
@@ -1440,7 +1451,7 @@ std::string to_json(const Mapping& m) {
         o += a + 1 < kActionCount ? ",\n" : "\n";
     }
     // button prompts: written only when not the default, as face_layout
-    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard"};
+    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard", "nintendo"};
     static const char* const kShoulderIds[] = {"auto", "nintendo", "numbered", "xbox"};
     std::string prompts;
     if (m.prompts != Mapping::Prompts::kAuto)
@@ -1618,6 +1629,7 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             else if (p->s == "playstation") m.prompts = Mapping::Prompts::kPlayStation;
             else if (p->s == "gamecube") m.prompts = Mapping::Prompts::kGameCube;
             else if (p->s == "keyboard") m.prompts = Mapping::Prompts::kKeyboard;
+            else if (p->s == "nintendo") m.prompts = Mapping::Prompts::kNintendo;
             else if (p->s != "auto") warn += "unknown button_prompts \"" + p->s + "\"; ";
         }
         if (const Json* n = op->get("shoulder_names"); n && n->type == Json::Str) {
