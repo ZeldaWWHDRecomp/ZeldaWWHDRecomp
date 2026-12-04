@@ -27,6 +27,9 @@ what is on `devel` and not released yet (also in the
   own (`"packed_textures"`, for a whole room or single pictures), so a hub with many rooms has space for more and larger ones.
   The port packs them carefully when it builds the stage, says what each one gained and lost, and names those where the
   difference can show. Without the setting nothing changes. (`docs/mod-stages.md`, "Packed pictures".)
+- **Mod stages: a colour for a room's water.** The light of a mod's room has a new field, `"water_colour"`. With a solid sheet
+  under the clear surface, water that drains on a switch is blue and sinks as one, instead of a milky grey or the blue staying behind on
+  the floor. Without the field nothing changes. (`docs/mod-stages.md`, "A colour for the water".)
 - **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
   game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
   `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
