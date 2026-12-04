@@ -177,6 +177,9 @@ struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo st
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
 void curtain_close(uint32_t play,unsigned frames,bool hud){
     if(g_curtain.phase==1)return;
+    // opening: back to black the way it came (as far as it got), no jump; the stage and the black so far stay
+    if(g_curtain.phase==2&&!frames){const Curtain was=g_curtain;g_curtain.phase=1;g_curtain.close=std::max(1u,was.ticks);g_curtain.ticks=0;g_curtain.black=kCurtainMinBlack;
+        scalar_call(kFade,1.f/float(g_curtain.close));LOG("[scenes] curtain closes again over %u frames",g_curtain.close);return;}
     g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;
     if(play)std::memcpy(g_curtain.stage,mem::ptr(play+kStage),8);
     if(frames)scalar_call(kFade,1.f/float(frames));else curtain_black();

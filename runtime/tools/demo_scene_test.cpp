@@ -271,7 +271,7 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"keep_time":true})"), "keep_time needs a time change"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"time":[{"frame":0,"hour":1},{"frame":1,"hour":2},{"frame":2,"hour":3},{"frame":3,"hour":4},{"frame":4,"hour":5}],
       "weather":[{"frame":5,"rain":1},{"frame":6,"rain":1},{"frame":7,"rain":1},{"frame":8,"rain":0}]})"), "at most at 8 frames"));
-    // fades: fade_out at a frame (the game's 30 frames by default), fade_in held 12 frames (the light settles), 28 in
+    // fades: fade_out at a frame (the game's 30 frames by default), fade_in at once (the curtain holds the black), 28 in
     {
         const D::Demo f = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":150}})");
         assert(f.fade_out && f.fade_out->frame == 150 && f.fade_out->frames == D::kFadeOutFrames && !f.fade_in);
@@ -279,7 +279,7 @@ int main() {
         assert(g.fade_in && g.fade_in->frames == D::kFadeInFrames && g.fade_in->hold == D::kFadeHoldFrames && !g.fade_out);
         const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":12,"frames":40},"fade_out":{"frame":170,"frames":20}})");
         assert(h.fade_in->hold == 12 && h.fade_in->frames == 40 && h.fade_out->frame == 170 && h.fade_out->frames == 20);
-        assert(D::kFadeOutFrames == 30 && D::kFadeHoldFrames == 12 && D::kFadeInFrames == 28);  // 60 out, 55 in at 60 fps
+        assert(D::kFadeOutFrames == 30 && D::kFadeHoldFrames == 0 && D::kFadeInFrames == 28);  // 60 out, 55 in at 60 fps
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{}})"), "fade_out needs a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":31}})"), "fade_out needs a frame inside the demo"));

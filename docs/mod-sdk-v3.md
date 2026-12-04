@@ -2127,16 +2127,20 @@ next stage while the demo carries him.
 
 ```json
 "fade_out": {"frame": 240, "frames": 30},
-"fade_in": {"hold": 12, "frames": 28}
+"fade_in": {"hold": 0, "frames": 28}
 ```
 
 - Frames are the demo's frames (30 a second). Left out, the lengths are the
   game's own stage change: `fade_out` takes 30 frames, `fade_in` fades in over
-  28 frames, at the earliest 12 frames into the demo (`hold`). `{}` for
-  `fade_in` takes both defaults; `fade_out` needs its `frame`.
-- The black lasts about as long as the game's own at a stage change, about a
-  second with the new stage's loading: at least 30 frames, and 12 frames on the
-  new stage for its light to settle. A `fade_in` waits for the same.
+  28 frames as soon as the black is over (`hold` asks for more black: frames
+  into the demo). `{}` for `fade_in` takes both defaults; `fade_out` needs its
+  `frame`.
+- The black lasts about as long as the game's own at a stage change: the new
+  stage's loading (as the game's, about a second), then 12 frames on the new
+  stage for its light to settle, and at least 30 frames in all. A `fade_in`
+  waits for the same. A scene that arrives on the new stage should start at
+  once: the black waits for one that is queued, but not for one its code starts
+  later.
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light
@@ -2147,7 +2151,8 @@ next stage while the demo carries him.
 - Without such a demo, it opens on its own as soon as it has been black that
   long, over 28 frames. The HUD comes back once the picture is in.
 - A demo with `fade_in` that starts while the picture is not black starts
-  black and opens after its `hold` alone.
+  black and opens after its `hold` alone. One that starts while the black is
+  opening fades it back first.
 - `fade_out` comes after `fade_in`'s `hold` when a demo has both.
 - Loading a state ends the black: the state brings its own picture.
 

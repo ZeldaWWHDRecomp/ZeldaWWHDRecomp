@@ -550,12 +550,14 @@ int main(){
         for(unsigned i=0;i<12&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/28)<1e-6f);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);
-        // a fade_in demo that starts while the curtain opens closes it again (black, then its own hold and fade-in)
+        // a fade_in demo that starts while the curtain opens closes it again: back the way it came (a fade, no jump to
+        // black), then its own fade-in
         stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);stage("isle");test_tick(&cpu);assert(!story_scenes::active());
         for(unsigned i=0;i<40&&fade_rate>0;++i)test_tick(&cpu);
         assert(fade_rate<0);test_tick(&cpu);  // opening
-        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active()&&black());
+        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active()&&fade_rate>0&&fade_rate<1);  // a fade back, not a jump (rate 1)
+        for(unsigned i=0;i<5;++i)test_tick(&cpu);assert(black());
         demo_frame=10;test_tick(&cpu);assert(std::fabs(fade_rate+1.f/20)<1e-6f);
         demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         for(unsigned i=0;i<25;++i)test_tick(&cpu);

@@ -85,9 +85,9 @@ struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const We
 // The picture fading to black inside a demo while its actors play on (`fade_out`), and a demo that starts black and
 // fades in (`fade_in`). The black stays through a stage change in between (story_scenes.cpp, the curtain) until a
 // demo's fade_in or, without one, a short hold on the new stage. Demo frames (30 a second); the defaults are the game's
-// own stage change: 30 frames out, 28 in; the black is the curtain's (about a second with the load), a fade_in's hold
-// at least 12 frames into the demo (the new stage's light settles).
-inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 12, kFadeInFrames = 28, kMaxFadeFrames = 300;
+// own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
+// so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
+inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
 struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
 struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
 struct Demo {
