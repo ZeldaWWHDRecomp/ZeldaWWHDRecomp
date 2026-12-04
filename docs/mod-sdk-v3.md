@@ -1945,7 +1945,7 @@ gives control back. If the next scene can't start, control comes back at once.
 After every end (finished, skipped or broken off) the camera swings from the scene's last
 shot round Link into the play camera in about 12 frames, as the game leaves a talk. A last
 shot more than 15 m from Link starts behind him instead, so the camera never travels
-through the stage.
+through the stage, and so does a swing that would pass a wall, a tree or the ground.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native
