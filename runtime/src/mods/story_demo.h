@@ -45,6 +45,8 @@ Poll poll(Cpu* c);
 // Ends a demo early (skip, abort, state load) and restores the stage's event list. Safe to call
 // any time; does nothing without a demo record in guest memory.
 void release(Cpu* c, const char* reason);
+inline constexpr uint32_t kNoFrame = 0xFFFFFFFFu;
+uint32_t playing_frame();  // the demo's frame while the game plays it, else kNoFrame
 bool active();       // a demo record exists in guest memory (not counting one that is being cleared)
 void tick(Cpu* c);   // once per logic step: finishes clearing a released demo (archives back after a few frames)
 }  // namespace story_demo

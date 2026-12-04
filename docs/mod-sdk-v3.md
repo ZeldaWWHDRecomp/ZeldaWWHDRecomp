@@ -2106,6 +2106,37 @@ use).
   frame order.
 - Thunder and wind can't be set.
 
+#### Fades and stage changes
+
+`fade_out` fades the picture to black at a frame while the demo's actors play
+on. `fade_in` starts a demo black and fades it in. The black stays through a
+stage change in between, for example a flight whose code sends Link to the
+next stage while the demo carries him.
+
+```json
+"fade_out": {"frame": 240, "frames": 30},
+"fade_in": {"hold": 33, "frames": 28}
+```
+
+- Frames are the demo's frames (30 a second). Left out, the lengths are the
+  game's own stage change: `fade_out` takes 30 frames, `fade_in` holds black
+  for 33 frames from the demo's first frame and then fades in over 28 frames.
+  `{}` for `fade_in` takes both defaults; `fade_out` needs its `frame`.
+- From the frame `fade_out` is black, the picture stays black until it opens
+  again. Whatever happens in between happens unseen: the demo's end, the scene's
+  end, a stage change, the game's own fade-in on the new stage, and its light
+  coming up.
+- It opens with the next demo that has a `fade_in`, after that demo's `hold`. A
+  scene that is waiting to start, or whose `fade_in` demo is still to come
+  (after a music step, say), is waited for.
+- Without such a demo, it opens on its own: 33 frames after the new stage's
+  first frame (33 frames after the black without a stage change), over 28
+  frames. The HUD comes back once the picture is in.
+- A demo with `fade_in` that starts while the picture is not black starts
+  black.
+- `fade_out` comes after `fade_in`'s `hold` when a demo has both.
+- Loading a state ends the black: the state brings its own picture.
+
 
 ## Native particles (preview)
 

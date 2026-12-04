@@ -40,6 +40,8 @@ struct DemoBackend {
     int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed
     void (*release)(Cpu*, const char* reason) = nullptr;
     void (*tick)(Cpu*) = nullptr;
+    // the frame of the demo while the game plays it (its fade_out and fade_in are timed on it), else kNoFrame
+    uint32_t (*frame)() = nullptr;
 };
 void register_demo_backend(const DemoBackend& backend);
 uint32_t demo_arena_bytes();  // 0 without a backend

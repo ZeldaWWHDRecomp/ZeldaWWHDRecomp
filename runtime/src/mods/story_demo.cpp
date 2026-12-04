@@ -980,6 +980,7 @@ void tick(Cpu* c) {
     st32(g_arena + Phase, 0);
 }
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
+uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? ld32(kDemoFrame) : kNoFrame; }
 }  // namespace story_demo
 
 namespace {
@@ -998,6 +999,7 @@ const bool g_registered = [] {
     };
     b.release = story_demo::release;
     b.tick = story_demo::tick;
+    b.frame = story_demo::playing_frame;
     story_scenes::register_demo_backend(b);
     return true;
 }();

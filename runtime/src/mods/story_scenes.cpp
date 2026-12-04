@@ -138,6 +138,54 @@ void resident_visual(uint32_t actor) {
 WorldPoint mix(WorldPoint a,WorldPoint b,float t) {return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t};}
 // Snapshot lives in guest scratch as well as the ownership marker, so loading a full state
 // captured mid-scene can release its lease even after the host player has already finished.
+// The curtain: a black picture that outlives a scene and a stage change. A demo's fade_out closes it (the picture fades
+// to black while the demo's actors play on, a stage the demo's code changes to comes in behind it); it opens with a
+// demo's fade_in (after its hold), or, without one to come, a short hold (the new stage's light settles: kCurtainHold
+// steps after its first frame) and the game's own fade-in length. While it is closed the full-screen fade (l_graphics
+// GD 101F4808: +8 rate, +0xC speed, +0x14 colour, +0x1F on) is held at black every step, over the game's own stage
+// fades; a scene that ends under it leaves the HUD hidden and the picture black (the curtain gives them back).
+constexpr uint32_t kNoDemoFrame=0xFFFFFFFFu;
+constexpr unsigned kCurtainHold=demo_scene::kFadeHoldFrames,kCurtainOpen=demo_scene::kFadeInFrames,kCurtainMax=600;
+const uint32_t kGraphics=GD(0x101F4808);
+struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0;bool changed=false,hud=true;char stage[8]{};} g_curtain;
+struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
+void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
+void curtain_close(uint32_t play,unsigned frames,bool hud){
+    if(g_curtain.phase==1)return;
+    g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;
+    if(play)std::memcpy(g_curtain.stage,mem::ptr(play+kStage),8);
+    if(frames)scalar_call(kFade,1.f/float(frames));else curtain_black();
+    LOG("[scenes] curtain closes over %u frames",frames);
+}
+void curtain_open(unsigned frames){
+    if(g_curtain.phase!=1)return;
+    g_curtain.phase=2;g_curtain.ticks=0;g_curtain.open=std::max(1u,frames);
+    scalar_call(kFade,-1.f/float(g_curtain.open));
+    LOG("[scenes] curtain opens over %u frames",g_curtain.open);
+}
+// the active scene still has a demo that opens the curtain (its fade_in), at or after the current step
+bool curtain_awaited(){
+    if(!g_player.active()||g_current>=g_entries.size())return false;
+    const auto& steps=g_entries[g_current].scene.steps;
+    for(size_t i=g_player.step();i<steps.size();++i)if(steps[i].kind==SceneStep::Kind::Demo&&steps[i].demo&&steps[i].demo->fade_in)return true;
+    return false;
+}
+void curtain_step(uint32_t play){
+    if(!g_curtain.phase)return;
+    ++g_curtain.ticks;
+    if(!g_curtain.changed&&std::memcmp(g_curtain.stage,mem::ptr(play+kStage),8)!=0){g_curtain.changed=true;g_curtain.since=0;LOG("[scenes] curtain: the stage changed behind it");}
+    if(g_curtain.changed)++g_curtain.since;
+    if(g_curtain.phase==1){
+        if(g_curtain.ticks>=g_curtain.close)curtain_black();
+        const bool held=g_curtain.changed?g_curtain.since>=kCurtainHold:g_curtain.ticks>=g_curtain.close+kCurtainHold;
+        const bool waiting=!g_player.active()&&(g_queue.size()||!g_pending.empty());
+        if((held&&!waiting&&!curtain_awaited())||g_curtain.ticks>=kCurtainMax)curtain_open(kCurtainOpen);
+    } else if(g_curtain.phase==2&&g_curtain.ticks>=g_curtain.open){
+        g_curtain.phase=0;
+        if(!g_player.active())call(g_curtain.hud?kShowHud:kHideHud);
+        LOG("[scenes] curtain open");
+    }
+}
 void restore(bool loaded,bool immediate=false) {
     immediate=immediate||loaded;
     g_active_input.store(false,std::memory_order_relaxed);
@@ -195,11 +243,14 @@ void restore(bool loaded,bool immediate=false) {
             st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
             if(ld8(g_scratch+64))call(kStartCamera,{camera});
         }
+        if(g_curtain.phase==1&&!loaded){g_curtain.hud=ld8(g_scratch+156)!=0;call(kHideHud);}  // the curtain gives them back
+        else {
         call(ld8(g_scratch+156)?kShowHud:kHideHud);
         // restore visibility even if interrupted after fade-out; not when the scene's end sends Link to another stage
         // (a stage action): the game's own stage change fades in there, and a picture of the old place between the
         // scene's fade-out and the change would flash up (dComIfGp next stage: play+0x5140, enabled at +12)
         if(!(play&&ld8(play+0x5140+12)))scalar_call(kFade,-1.0f);
+        }
         call(kEnd,{play+kControl});
     }
     st32(g_scratch,0);g_active_input.store(false,std::memory_order_relaxed);
@@ -226,7 +277,7 @@ public:
         std::memcpy(mem::ptr(g_scratch+32),mem::ptr(camera+0x10),24);
         std::memcpy(mem::ptr(g_scratch+16),mem::ptr(play+kStage),8);st8(g_scratch+24,ld8(ld32(play+kPlayer)+kRoom));
         st32(g_scratch+60,ld32(camera+0x600));st8(g_scratch+64,ld8(camera+4));
-        st32(g_scratch+148,ld32(camera+0x5FC));st32(g_scratch+152,ld32(camera+0x604));st8(g_scratch+156,ld8(play+GI(0x5C22)));
+        st32(g_scratch+148,ld32(camera+0x5FC));st32(g_scratch+152,ld32(camera+0x604));st8(g_scratch+156,g_curtain.phase?uint8_t(g_curtain.hud):ld8(play+GI(0x5C22)));
         call(kStopCamera,{camera});call(kTrim,{camera,2});call(kHideHud);
         g_active_input.store(true,std::memory_order_relaxed);
         LOG("[scenes] %s:%s started (native compulsory event / direct camera-message fallback)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str());
@@ -257,6 +308,9 @@ public:
             return dispatch_music(found->second,step.cue,step.music_action=="start"?MusicPhase::Start:MusicPhase::Stop,step.fade_frames,StopReason::Finished);
         }else if(step.kind==SceneStep::Kind::Demo){
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
+            // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
+            g_demo_fades={};
+            if(step.demo&&step.demo->fade_in&&!g_curtain.phase)curtain_close(call(kPlay),0,ld8(g_scratch+156)!=0);
             std::string why;
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}
@@ -306,6 +360,12 @@ public:
         if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::Demo){
+            // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
+            if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
+                const auto& d=*step.demo;
+                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
+                if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
+            }
             std::string why;const int poll=demo_backend().poll?demo_backend().poll(g_cpu,why):0;
             if(poll==2)return StepResult::Complete;
             if(poll==3){LOG("[scenes] demo failed: %s",why.c_str());return StepResult::Failed;}
@@ -481,6 +541,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
     if(g_loaded){if(g_player.active())g_player.tick(g_generation);else restore(true);g_loaded=false;g_queue.clear();g_pending.clear();if(g_cleanup_pending){g_cpu=nullptr;return;}}
     else if(g_cleanup_pending){restore(g_cleanup_loaded);g_cpu=nullptr;return;}
     const uint32_t play=call(kPlay);if(!play){g_cpu=nullptr;return;}
+    curtain_step(play);
     const uint32_t buttons=input::read().buttons;
     const bool skip_edge=(buttons&input::kPlus)&&!(g_buttons&input::kPlus);
     g_buttons=buttons;
@@ -564,7 +625,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}

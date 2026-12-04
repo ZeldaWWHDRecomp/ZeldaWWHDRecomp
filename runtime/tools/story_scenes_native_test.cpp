@@ -31,7 +31,8 @@
 #include <utility>
 #include <string_view>
 #endif
-void log_msg(const char*,...){}
+#include <cstdarg>
+void log_msg(const char* f,...){if(!std::getenv("TEST_LOG"))return;va_list a;va_start(a,f);std::vfprintf(stderr,f,a);va_end(a);std::fputc(10,stderr);}
 namespace {
 constexpr uint32_t kArena=0x20000000,kPlay=kArena,kCamera=kArena+0x10000,kManager=kArena+0x20000,kScratch=kArena+0x30000,kActor=kArena+0x40000;
 std::map<uint32_t,void(*)(Cpu*)> choice_hooks;bool native_choice=false;unsigned choice_answer=0;
@@ -345,6 +346,64 @@ int main(){
     assert(story_scenes::request("mod","actor-particle"));test_tick(&cpu);
     assert(!story_scenes::active()&&particle_calls==before_stale_actor);particle_identity=true;
     particle.particle="beacon-sparkle";particle.actor.clear();particle.particle_has_position=true;s.id="beacon-particle";s.steps={particle,end};assert(story_scenes::declare("mod",{s},why));const auto before_beacon=particle_calls;assert(story_scenes::request("mod","beacon-particle"));test_tick(&cpu);assert(particle_calls==before_beacon+1);test_tick(&cpu);test_tick(&cpu);assert(!story_scenes::active());
+    // The curtain (demo fades). A demo's fade_out closes it at its frame (the picture fades to black while the demo
+    // plays on); a stage change behind it ends the scene without a fade-in or the HUD; it opens with a demo's fade_in
+    // after its hold, or, without one to come, a hold on the new stage and the game's own fade-in, then the HUD.
+    {
+        static uint32_t demo_frame=0xFFFFFFFFu;static int demo_poll=1;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){demo_frame=0xFFFFFFFFu;demo_poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return demo_poll;};
+        fake.frame=[]{return demo_frame;};
+        story_scenes::register_demo_backend(fake);
+        const uint32_t graphics=0x101F4808;
+        const auto black=[&]{return u32_as_f32(ld32(graphics+8))==1.f&&u32_as_f32(ld32(graphics+0xC))==0.f&&ld8(graphics+0x1F)==1;};
+        const auto stage=[](const char* name){std::memset(mem::ptr(kPlay+0x5134),0,8);std::memcpy(mem::ptr(kPlay+0x5134),name,std::strlen(name));};
+        SceneStep away;away.kind=SceneStep::Kind::Demo;away.frames=400;away.demo=demo_scene::Demo{};away.demo->frames=200;away.demo->fade_out=demo_scene::FadeOut{50,30};
+        SceneStep arrive;arrive.kind=SceneStep::Kind::Demo;arrive.frames=400;arrive.demo=demo_scene::Demo{};arrive.demo->frames=200;arrive.demo->fade_in=demo_scene::FadeIn{20,10};
+        SceneStep wait;wait.kind=SceneStep::Kind::Wait;wait.frames=40;
+        SceneStep fin;fin.kind=SceneStep::Kind::End;
+        ManifestScene fly;fly.id="fly";fly.steps={away,fin};ManifestScene land;land.id="land";land.steps={arrive,fin};ManifestScene late;late.id="late";late.steps={wait,arrive,fin};
+        assert(story_scenes::declare("fades",{fly,land,late},why));
+        // fade_out at frame 50 over 30 frames
+        st8(kPlay+0x5C22,1);fade_rate=0;
+        assert(story_scenes::request("fades","fly"));test_tick(&cpu);assert(story_scenes::active());
+        demo_frame=49;test_tick(&cpu);assert(fade_rate==0);
+        demo_frame=50;test_tick(&cpu);assert(std::fabs(fade_rate-1.f/30)<1e-6f);
+        for(unsigned i=0;i<30;++i){++demo_frame;test_tick(&cpu);}
+        assert(black());  // closed: held at black every step
+        // the demo's code changes the stage: the scene ends without the picture or the HUD
+        stage("isle");test_tick(&cpu);
+        assert(!story_scenes::active()&&std::fabs(fade_rate-1.f/30)<1e-6f&&ld8(kPlay+0x5C22)==0);
+        st32(graphics+8,f32_as_u32(0.f));st32(graphics+0xC,f32_as_u32(-0.04f));  // the game's own fade-in on the new stage
+        test_tick(&cpu);assert(black());  // held black over it
+        for(unsigned i=0;i<30;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // the hold on the new stage (33 steps)
+        for(unsigned i=0;i<3&&fade_rate>0;++i)test_tick(&cpu);
+        assert(std::fabs(fade_rate+1.f/28)<1e-6f&&ld8(kPlay+0x5C22)==0);  // opens over the game's 28 steps
+        for(unsigned i=0;i<28;++i)test_tick(&cpu);
+        assert(ld8(kPlay+0x5C22)==1);  // open: the HUD back
+        // a demo with fade_in starts black and opens after its hold (10 frames) over its 20
+        fade_rate=0;
+        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active()&&black());
+        demo_frame=9;test_tick(&cpu);assert(fade_rate==0&&black());
+        demo_frame=10;test_tick(&cpu);assert(std::fabs(fade_rate+1.f/20)<1e-6f);
+        demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&ld8(kPlay+0x5C22)==1);
+        // closed (fade_out, a stage change), then a scene whose fade_in demo comes later: the curtain waits for it past the hold
+        stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);
+        demo_frame=50;test_tick(&cpu);for(unsigned i=0;i<30;++i)test_tick(&cpu);assert(black());
+        stage("isle");test_tick(&cpu);assert(!story_scenes::active());
+        assert(story_scenes::request("fades","late"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<45&&story_scenes::active();++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // past the 33 steps: waits for the demo
+        demo_frame=10;for(unsigned i=0;i<5&&fade_rate>0;++i)test_tick(&cpu);
+        assert(std::fabs(fade_rate+1.f/20)<1e-6f);  // opened by the demo's fade_in
+        demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        // a loaded state has its own picture: the curtain goes
+        stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        story_scenes::state_loaded();for(unsigned i=0;i<5;++i)test_tick(&cpu);
+        st32(graphics+8,f32_as_u32(0.5f));test_tick(&cpu);assert(u32_as_f32(ld32(graphics+8))==0.5f);  // no longer held
+        stage("sea");story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;
 }
