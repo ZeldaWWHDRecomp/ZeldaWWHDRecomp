@@ -545,10 +545,15 @@ demo_start_gate::Gate g_gate;
 // The drawn view: the camera's mViewCache (+0x3C: direction R/V/U, centre +0x44, eye +0x50, fovy +0x60, bank), the
 // render input. While a demo plays it is noted each camera frame; its held last shot writes it back, so the picture
 // keeps the demo's last framing and lens (once the demo is released the camera's own lens comes back, a wider view).
-constexpr uint32_t kViewCache = 0x3C, kViewBytes = 0x2C;
-struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; uint8_t drawn[kViewBytes]{}; } g_shot;
+// With it the HD projection zoom (mScale +0x730, mTarget +0x734: camera_draw eases it back to 1 once the cinema-scope
+// mode ends, a wider picture from the same eye and lens) and the trim size (+0x600) the demo drew with.
+constexpr uint32_t kViewCache = 0x3C, kViewBytes = 0x2C, kTrimSize = 0x600, kZoom = 0x730;
+struct Drawn { uint8_t view[kViewBytes]{}; uint32_t trim = 0, zoom[2]{}; };
+void note_drawn(uint32_t camera, Drawn& d) { std::memcpy(d.view, mem::ptr(camera + kViewCache), kViewBytes); d.trim = ld32(camera + kTrimSize); d.zoom[0] = ld32(camera + kZoom); d.zoom[1] = ld32(camera + kZoom + 4); }
+void put_drawn(uint32_t camera, const Drawn& d) { std::memcpy(mem::ptr(camera + kViewCache), d.view, kViewBytes); st32(camera + kTrimSize, d.trim); st32(camera + kZoom, d.zoom[0]); st32(camera + kZoom + 4, d.zoom[1]); }
+struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; Drawn drawn; } g_shot;
 bool g_demo_view = false;
-uint8_t g_demo_drawn[kViewBytes]{};
+Drawn g_demo_drawn;
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
     // resolve every file now (static tables): a wrong archive or file name refuses before anything changes
     demo_scene::Compiled compiled;
@@ -908,13 +913,13 @@ bool hold_last_shot(uint32_t camera) {
     const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
     if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
         g_shot.valid = false;  // a demo plays: its own camera
-        std::memcpy(g_demo_drawn, mem::ptr(camera + kViewCache), kViewBytes); g_demo_view = true;
+        note_drawn(camera, g_demo_drawn); g_demo_view = true;
         return false;
     }
     if (g_shot.valid && camera == g_shot.camera) {  // released after its end: until a camera of its own comes
         for (int k = 0; k < 2; ++k)
             for (int i = 0; i < 3; ++i) st32(centre[k] + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(eye[k] + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
-        if (g_shot.view) std::memcpy(mem::ptr(camera + kViewCache), g_shot.drawn, kViewBytes);
+        if (g_shot.view) put_drawn(camera, g_shot.drawn);
         return true;
     }
     if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
@@ -929,7 +934,7 @@ bool hold_last_shot(uint32_t camera) {
             st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
         }
     }
-    if (g_demo_view) std::memcpy(mem::ptr(camera + kViewCache), g_demo_drawn, kViewBytes);
+    if (g_demo_view) put_drawn(camera, g_demo_drawn);
     return true;
 }
 
@@ -975,7 +980,7 @@ void release(Cpu* c, const char* reason) {
                     k += 12;
                 }
                 call(c, kSetCamera, {camera, at, at + 12});
-                g_shot.valid = true; g_shot.camera = camera; g_shot.view = g_demo_view; std::memcpy(g_shot.drawn, g_demo_drawn, kViewBytes); g_demo_view = false;
+                g_shot.valid = true; g_shot.camera = camera; g_shot.view = g_demo_view; g_shot.drawn = g_demo_drawn; g_demo_view = false;
                 for (int i = 0; i < 3; ++i) g_shot.centre[i] = u32_as_f32(ld32(at + uint32_t(i) * 4)), g_shot.eye[i] = u32_as_f32(ld32(at + 12 + uint32_t(i) * 4));
             }
         }
