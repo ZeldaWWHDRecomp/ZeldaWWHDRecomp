@@ -43,6 +43,8 @@ struct DemoBackend {
     // the camera's frame after the game removed a finished demo, before poll() releases it: the demo's last framing
     // written into the camera's view (true), so no frame of the play camera shows between the demo and what follows
     bool (*hold)(uint32_t camera) = nullptr;
+    // a camera step or the end of the scenes (not a chain): the held last shot goes
+    void (*forget)() = nullptr;
 };
 void register_demo_backend(const DemoBackend& backend);
 uint32_t demo_arena_bytes();  // 0 without a backend

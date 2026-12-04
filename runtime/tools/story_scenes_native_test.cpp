@@ -259,12 +259,19 @@ int main(){
     // A finished demo's last frame: while a scene runs, each camera frame lets the demo hold its last shot (the frame the
     // game has removed the demo and the port has not yet released it showed the play camera between demo and scene)
     {
-        story_scenes::DemoBackend hold;hold.hold=[](uint32_t camera){assert(camera==kCamera);++demo_holds;return false;};
+        // the held shot goes when a camera step runs and when the scene gives control back (a new event too)
+        static unsigned forgets=0;
+        story_scenes::DemoBackend hold;hold.hold=[](uint32_t camera){assert(camera==kCamera);++demo_holds;return false;};hold.forget=[]{++forgets;};
         story_scenes::register_demo_backend(hold);
-        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        assert(story_scenes::request("blend","near-view"));
+        unsigned before=forgets;test_tick(&cpu);assert(story_scenes::active()&&forgets>before);  // the new event, its camera step
         Cpu frame{};frame.r[3]=kCamera;const unsigned holds=demo_holds;trim_hook(&frame);
         assert(demo_holds==holds+1);
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        before=forgets;
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);
+        for(unsigned i=0;i<40&&story_scenes::active();++i){before=forgets;test_tick(&cpu);}
+        assert(!story_scenes::active()&&forgets>before);  // the end
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
     // A last shot far from Link (another place): through black, without a line check
@@ -332,7 +339,7 @@ int main(){
         story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string&,const std::vector<StoryAction>& actions){++finished;for(const auto& a:actions)reward_flags.push_back(a.id);return true;});
     }
     // Interruption by a different native event never resets the new owner's control/camera.
-    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==14&&ld8(kPlay+0x5292)==1);
+    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==15&&ld8(kPlay+0x5292)==1);
     SceneStep move;move.kind=SceneStep::Kind::Move;move.frames=4;s.steps={move,end};assert(!story_scenes::declare("unsupported",{s},why));assert(why.find("placed resident")!=std::string::npos);
     st8(kPlay+0x5292,0);move.actor="resident";move.position={10,0,20};s.id="walking";s.steps={move,end};
     st16(kActor+8,0x175);st32(kActor+0x8A0,kActor+0x2000);st32(kActor+0x8C0,f32_as_u32(30));st32(kActor+0x2000+0x40,f32_as_u32(100));

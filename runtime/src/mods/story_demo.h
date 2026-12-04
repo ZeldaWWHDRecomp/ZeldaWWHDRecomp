@@ -48,6 +48,7 @@ void release(Cpu* c, const char* reason);
 // The camera's frame after the game removed our finished demo and before poll() has released it: writes the demo's
 // last framing (target, eye) into the camera's view and returns true; false otherwise (no demo, or it still runs).
 bool hold_last_shot(uint32_t camera);
+void forget_last_shot();  // a camera step, the scene's end: the held last shot goes
 bool active();       // a demo record exists in guest memory (not counting one that is being cleared)
 void tick(Cpu* c);   // once per logic step: finishes clearing a released demo (archives back after a few frames)
 }  // namespace story_demo

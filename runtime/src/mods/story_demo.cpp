@@ -539,7 +539,10 @@ namespace {
 struct Waiting { demo_scene::Demo demo; bool camera_stopped = false; CharacterResolver characters; };
 std::optional<Waiting> g_waiting;
 demo_start_gate::Gate g_gate;
-bool g_finished = false;  // the last demo played to its end (its last shot is held while the next one waits)
+// A demo that played to its end: its last shot in world space, held on its camera (hold_last_shot) through what
+// follows without a camera of its own (steps without a camera, a chain, the next demo's start gate and loading)
+// until the next demo plays, a camera step runs or the scene ends (forget_last_shot).
+struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; } g_shot;
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
     // resolve every file now (static tables): a wrong archive or file name refuses before anything changes
     demo_scene::Compiled compiled;
@@ -891,19 +894,24 @@ void remove_demo(Cpu* c, bool skipped) {
 }
 }  // namespace
 
+void forget_last_shot() { g_shot.valid = false; }
+
 bool hold_last_shot(uint32_t camera) {
-    if (!recorded() || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
-    if (ld32(g_arena + Phase) == kDraining) {
-        // released, and the next demo waits at the start gate for its cleanup (about 10 steps): its last shot, not
-        // the camera's own view of the event, until the next demo's first shot
-        if (!g_waiting || !g_finished || ld32(g_arena + CameraStarted) != camera) return false;
-    } else if (ld32(g_arena + Phase) != 2) return false;
-    else if (ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) return false;  // it still plays
-    const float ox = u32_as_f32(ld32(g_arena + Origin)), oy = u32_as_f32(ld32(g_arena + Origin + 4)), oz = u32_as_f32(ld32(g_arena + Origin + 8));
-    const float a = u32_as_f32(ld32(g_arena + Origin + 12)) * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
     // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
     const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
+    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
+        g_shot.valid = false;  // a demo plays: its own camera
+        return false;
+    }
+    if (g_shot.valid && camera == g_shot.camera) {  // released after its end: until a camera of its own comes
+        for (int k = 0; k < 2; ++k)
+            for (int i = 0; i < 3; ++i) st32(centre[k] + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(eye[k] + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
+        return true;
+    }
+    if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
+    const float ox = u32_as_f32(ld32(g_arena + Origin)), oy = u32_as_f32(ld32(g_arena + Origin + 4)), oz = u32_as_f32(ld32(g_arena + Origin + 8));
+    const float a = u32_as_f32(ld32(g_arena + Origin + 12)) * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     for (int k = 0; k < 2; ++k) {
         const uint32_t to[2] = {centre[k], eye[k]};
         int i = 0;
@@ -919,9 +927,9 @@ bool hold_last_shot(uint32_t camera) {
 void release(Cpu* c, const char* reason) {
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
+    g_shot.valid = false;  // held again below only after a demo that played to its end
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);
     const bool skipped = std::strcmp(reason, "skipped") == 0 && ld32(g_arena + Phase) >= 2;
-    g_finished = std::strcmp(reason, "finished") == 0;
     // A message still open (skip or abort at a message point): the window closes through its own Close
     // state (out animation, its cleanup, which also gives the demo's suspend count back) and the demo is
     // removed once the window is idle again (tick()), the order the game itself closes a demo message in.
@@ -958,6 +966,8 @@ void release(Cpu* c, const char* reason) {
                     k += 12;
                 }
                 call(c, kSetCamera, {camera, at, at + 12});
+                g_shot.valid = true; g_shot.camera = camera;
+                for (int i = 0; i < 3; ++i) g_shot.centre[i] = u32_as_f32(ld32(at + uint32_t(i) * 4)), g_shot.eye[i] = u32_as_f32(ld32(at + 12 + uint32_t(i) * 4));
             }
         }
     }
@@ -1026,6 +1036,7 @@ const bool g_registered = [] {
     b.release = story_demo::release;
     b.tick = story_demo::tick;
     b.hold = story_demo::hold_last_shot;
+    b.forget = story_demo::forget_last_shot;
     story_scenes::register_demo_backend(b);
     return true;
 }();
