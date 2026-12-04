@@ -235,7 +235,7 @@ int main(){
         assert(camera_resets==resets&&ld8(kCamera+4)==0);  // still fading out: the camera stays on the last shot
         test_tick(&cpu);
         assert(camera_resets==resets+1&&ld8(kCamera+4)==1&&fade_rate>0&&ld8(kPlay+0x5C22)==0);  // started under black
-        for(unsigned i=0;i<23;++i){test_tick(&cpu);assert(fade_rate>0);}  // black for at least 24 steps
+        for(unsigned i=0;i<27;++i){test_tick(&cpu);assert(fade_rate>0);}  // black for at least 28 steps
         test_tick(&cpu);
         assert(std::fabs(fade_rate*20+1)<1e-4f&&ld8(kPlay+0x5C22)==0);  // fading in over 20 steps, the HUD not yet
         for(unsigned i=0;i<19;++i){test_tick(&cpu);assert(ld8(kPlay+0x5C22)==0);}

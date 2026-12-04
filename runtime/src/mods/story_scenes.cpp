@@ -63,10 +63,10 @@ const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFla
 // Under black the camera starts close behind Link by his facing (where the play camera goes; hidden, so it doesn't
 // matter what stands there) and the picture fades in once it has settled (its eye moving less than kStill units a step
 // for kStillTicks steps), at the earliest after kMinSettleTicks, at the latest after kMaxSettleTicks. The lengths follow
-// the game's own stage change (about 30 steps out, 30 black, 28 in, the HUD last): a fade-out of kFadeOutTicks (the
+// the game's own stage change (about 30 steps out, 33 black, 28 in, the HUD last): a fade-out of kFadeOutTicks (the
 // camera seeded once the picture is black), a fade-in of kFadeInTicks, and the HUD only once the picture is full.
-constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=24,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
-constexpr float kStill=5.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
+constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=28,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
+constexpr float kStill=3.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
 struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
