@@ -60,8 +60,11 @@ bool g_chain_wanted=false,g_chained=false;
 // stopped on the last shot while the picture fades out, starts under black and settles, and the picture fades in.
 constexpr float kNearShot=1500.f;
 const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;  // dCamera_c::lineBGCheck
-constexpr unsigned kBlackTicks=6,kSettleTicks=12;constexpr float kFadeOutRate=1.f/6,kFadeInRate=-1.f/8;
-struct Back{unsigned phase=0,ticks=0;uint32_t camera=0;bool start=false,hud=false;} g_back;
+// Under black the camera starts close behind Link by his facing (where the play camera goes; hidden, so it doesn't
+// matter what stands there) and the picture fades in once it has settled (its eye moving less than kStill units a step
+// for kStillTicks steps), at the latest after kMaxSettleTicks.
+constexpr unsigned kBlackTicks=6,kMinSettleTicks=4,kStillTicks=3,kMaxSettleTicks=60;constexpr float kStill=5.f,kFadeOutRate=1.f/6,kFadeInRate=-1.f/8;
+struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -250,8 +253,25 @@ void back_step(){
     const uint32_t camera=call(kCamera);
     if(!mem::in_mem2(camera)||camera!=g_back.camera){g_back.phase=0;scalar_call(kFade,-1.0f);return;}
     ++g_back.ticks;
-    if(g_back.phase==1&&g_back.ticks>=kBlackTicks){call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});g_back.phase=2;g_back.ticks=0;}
-    else if(g_back.phase==2&&g_back.ticks>=kSettleTicks){scalar_call(kFade,kFadeInRate);call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;LOG("[scenes] back to play: the picture fades in");}
+    if(g_back.phase==1&&g_back.ticks>=kBlackTicks){
+        const uint32_t play=call(kPlay),link=play?ld32(play+kPlayer):0;
+        if(link){  // start close behind Link by his facing
+            const WorldPoint at=position(link);const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
+            point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
+        }
+        call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
+        g_back.phase=2;g_back.ticks=0;g_back.still=0;
+        for(int k=0;k<3;++k)g_back.last[k]=u32_as_f32(ld32(camera+0x1C+4*k));
+    } else if(g_back.phase==2) {
+        float e[3];for(int k=0;k<3;++k)e[k]=u32_as_f32(ld32(camera+0x1C+4*k));
+        const float dx=e[0]-g_back.last[0],dy=e[1]-g_back.last[1],dz=e[2]-g_back.last[2];
+        g_back.still=dx*dx+dy*dy+dz*dz<kStill*kStill?g_back.still+1:0;
+        for(int k=0;k<3;++k)g_back.last[k]=e[k];
+        if((g_back.ticks>=kMinSettleTicks&&g_back.still>=kStillTicks)||g_back.ticks>=kMaxSettleTicks){
+            scalar_call(kFade,kFadeInRate);call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;
+            LOG("[scenes] back to play: the picture fades in (the camera settled after %u steps)",g_back.ticks);
+        }
+    }
 }
 // The chain ends without a next scene taking over (it was refused, the event was taken, a state was loaded): the
 // whole restore with the chain's first snapshot.
