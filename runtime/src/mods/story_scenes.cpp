@@ -67,7 +67,7 @@ const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFla
 // camera seeded once the picture is black), a fade-in of kFadeInTicks, and the HUD only once the picture is full.
 constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=28,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
 constexpr float kStill=3.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
-struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0;bool start=false,hud=false;float last[3]{};} g_back;
+struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,scissor=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
@@ -225,10 +225,10 @@ void restore(bool loaded,bool immediate=false) {
             }
             // Camera writes are limited to verified view fields; native reset refreshes caches.
             // the cinema bars stay through the fade-out: on the way through black they go once the picture is black
-            if(!through_black)call(kTrim,{camera,ld32(g_scratch+60)});
-            st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));
+            // (back_bars; the trim hook keeps their height until then)
+            if(!through_black){call(kTrim,{camera,ld32(g_scratch+60)});st32(camera+0x5FC,ld32(g_scratch+148));st32(camera+0x604,ld32(g_scratch+152));}
             if(through_black) {
-                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.trim=ld32(g_scratch+60);g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
+                g_back.phase=1;g_back.ticks=0;g_back.camera=camera;g_back.trim=ld32(g_scratch+60);g_back.bars=ld32(g_scratch+148);g_back.scissor=ld32(g_scratch+152);g_back.start=ld8(g_scratch+64)!=0;g_back.hud=ld8(g_scratch+156)!=0;
                 LOG("[scenes] the way back to play is long: through black");
             } else {
                 call(kResetCamera,{camera});
@@ -256,8 +256,10 @@ void restore(bool loaded,bool immediate=false) {
 // Ends the way back early (a new scene, another camera): the picture in at once, and the camera (if still the stopped
 // one of the fade-out) and the HUD as they were before the scene, so a new scene's snapshot doesn't take them as stopped
 // and hidden.
+// The cinema bars and the camera's trim as before the scene (on the way through black, once the picture is black).
+void back_bars(uint32_t camera){call(kTrim,{camera,g_back.trim});st32(camera+0x5FC,g_back.bars);st32(camera+0x604,g_back.scissor);}
 void back_cancel(){
-    if(g_back.phase==1&&call(kCamera)==g_back.camera){call(kTrim,{g_back.camera,g_back.trim});call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
+    if(g_back.phase==1&&call(kCamera)==g_back.camera){back_bars(g_back.camera);call(kResetCamera,{g_back.camera});if(g_back.start)call(kStartCamera,{g_back.camera});}
     g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);
 }
 void back_step(){
@@ -271,7 +273,7 @@ void back_step(){
             const WorldPoint at=position(link);const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
             point(camera+0x10,{at.x,at.y+120,at.z});point(camera+0x1C,{at.x-sn*600,at.y+250,at.z-cs*600});
         }
-        call(kTrim,{camera,g_back.trim});call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
+        back_bars(camera);call(kResetCamera,{camera});if(g_back.start)call(kStartCamera,{camera});
         g_back.phase=2;g_back.ticks=0;g_back.still=0;
         for(int k=0;k<3;++k)g_back.last[k]=u32_as_f32(ld32(camera+0x1C+4*k));
     } else if(g_back.phase==2) {
@@ -552,6 +554,11 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             // the frame after the game removed a finished demo and before its release: the demo's last shot, not the
             // play camera the demo had started (that one frame showed between a demo and the next scene)
             if(demo_backend().hold)demo_backend().hold(camera);
+            return;
+        }
+        if(g_back.phase==1&&camera==g_back.camera) {  // fading out on the last shot: the cinema bars stay as they were
+            const float old=u32_as_f32(ld32(camera+0x5FC)),target=u32_as_f32(ld32(camera+0x73C+0x6C));
+            if(std::isfinite(target)&&target>=0&&target<=180)st32(camera+0x5FC,f32_as_u32(old+(target-old)*0.25f));
             return;
         }
         g_original(c,kCalcTrim);
