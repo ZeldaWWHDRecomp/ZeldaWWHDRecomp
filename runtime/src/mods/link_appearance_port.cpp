@@ -31,6 +31,7 @@
 
 #include "../input.h"
 #include "../runtime.h"
+#include "../guest_pointer.h"
 #include "../savestate.h"
 #include "console_language.h"
 #include "game_look.h"
@@ -372,7 +373,7 @@ bool stage_start(Cpu* c, std::string& why) {
     if (story_scenes::active()) return why = "a mod scene is running", false;
     const uint32_t play = call(c, kPlayFn), camera = call(c, kCameraFn);
     const uint32_t link = play ? ld32(play + kPlayer) : 0;
-    if (!play || !camera || !link) return why = "Link is not in the scene", false;
+    if (!play || !mem::in_mem2(camera) || !link) return why = "Link is not in the scene", false;
     if (ld8(play + kMode) || ld8(play + kOrderCount)) return why = "an event is running", false;
     // a compulsory event without an event script (as the editor's fly camera and mod scenes start it): Link
     // stands still, no stage or save flags are involved

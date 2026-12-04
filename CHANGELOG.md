@@ -476,6 +476,14 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a door's bars wait for the gate in front of it.** When an `and_switch` opened a gate that stands before a door,
   the bars' camera shot could play first, while the gate was still shut: for almost two seconds one saw the door's leaf from
   close up and the sky beside it. The gate now always opens first, then the bars rise.
+- **Mod scenes: a stage change during a scene no longer stops the game.** When a mod scene with a `demo` step was cut off
+  because the stage changed (a door, Link's death, or a mod's code sending Link elsewhere), the game stopped: ending the scene
+  stopped the camera it had started, but that camera had already gone with the old stage. Now a scene only stops the camera it
+  started, if that camera is still there; a scene also doesn't start while there is no camera.
+- **Mod scenes: a room change no longer ends a scene, and the camera always comes back.** When a scene took Link into
+  another room of the same stage (a demo walking him through a door), the scene stopped there and the camera stayed where
+  the scene had left it: Link could move but you couldn't see him. Now the scene goes on to its end, and after every end
+  (finished, skipped or broken off) the camera follows Link again.
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
   Battles and jingles could be heard, the dungeon's or island's own music couldn't.

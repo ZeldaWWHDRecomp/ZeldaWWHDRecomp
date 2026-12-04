@@ -1932,6 +1932,13 @@ message through the native message core, so restoring control does not require
 another A press. The native route releases its ownership only after the game's
 own event has finished or been cancelled cleanly; if that cannot be confirmed,
 the scene stays blocked rather than freeing actors the game still uses.
+
+A scene goes on when Link changes room within the stage, for example when a demo
+takes him through a door or over a room's edge. It ends early when the stage changes,
+when the game takes the event over, or when the camera changes. After every end
+(finished, skipped or broken off) the player's camera comes back: the view from before
+the scene if Link is still in the room the scene started in, otherwise the camera
+behind Link.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native
