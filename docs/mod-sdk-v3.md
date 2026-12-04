@@ -1944,7 +1944,9 @@ gives control back. If the next scene can't start, control comes back at once.
 
 After every end (finished, skipped or broken off) the play camera starts from the scene's
 last shot and turns to Link by itself, a short move as the game makes after a talk. When the
-last shot is far from Link (more than 15 m) or a wall stands between them, the way back goes
+last shot is far from Link (more than 15 m), a wall stands between them, or it looks at him from
+more than 45° round him (from the side or the front: on its way behind him the camera would sweep
+through whatever stands beside him, also things it doesn't collide with), the way back goes
 through black instead, timed like the game's own stage change: the picture fades out on the
 last shot, the camera starts close behind Link and settles unseen (about one to two seconds of
 black), the picture fades in, and the HUD comes back once it is full. So the camera never
@@ -2125,13 +2127,16 @@ next stage while the demo carries him.
 
 ```json
 "fade_out": {"frame": 240, "frames": 30},
-"fade_in": {"hold": 33, "frames": 28}
+"fade_in": {"hold": 12, "frames": 28}
 ```
 
 - Frames are the demo's frames (30 a second). Left out, the lengths are the
-  game's own stage change: `fade_out` takes 30 frames, `fade_in` holds black
-  for 33 frames from the demo's first frame and then fades in over 28 frames.
-  `{}` for `fade_in` takes both defaults; `fade_out` needs its `frame`.
+  game's own stage change: `fade_out` takes 30 frames, `fade_in` fades in over
+  28 frames, at the earliest 12 frames into the demo (`hold`). `{}` for
+  `fade_in` takes both defaults; `fade_out` needs its `frame`.
+- The black lasts about as long as the game's own at a stage change, about a
+  second with the new stage's loading: at least 30 frames, and 12 frames on the
+  new stage for its light to settle. A `fade_in` waits for the same.
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light
@@ -2139,11 +2144,10 @@ next stage while the demo carries him.
 - It opens with the next demo that has a `fade_in`, after that demo's `hold`. A
   scene that is waiting to start, or whose `fade_in` demo is still to come
   (after a music step, say), is waited for.
-- Without such a demo, it opens on its own: 33 frames after the new stage's
-  first frame (33 frames after the black without a stage change), over 28
-  frames. The HUD comes back once the picture is in.
+- Without such a demo, it opens on its own as soon as it has been black that
+  long, over 28 frames. The HUD comes back once the picture is in.
 - A demo with `fade_in` that starts while the picture is not black starts
-  black.
+  black and opens after its `hold` alone.
 - `fade_out` comes after `fade_in`'s `hold` when a demo has both.
 - Loading a state ends the black: the state brings its own picture.
 

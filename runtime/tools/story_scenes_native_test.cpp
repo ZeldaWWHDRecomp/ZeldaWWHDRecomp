@@ -155,7 +155,7 @@ int main(){
     assert(map(kArena,0x50000)==mem::ptr(kArena));assert(map(0x101F0000,0x10000)==mem::ptr(0x101F0000));clear_guest();st16(kActor+8,0x175);
     Cpu cpu{};story_scenes::set_game_calls(game_call);story_scenes::set_scratch_memory(kScratch);
     test_tick(&cpu);assert(native_calls==0); // no declarations means no guest calls/writes
-    using namespace story_notebook;ManifestScene s;s.id="intro";SceneStep camera;camera.kind=SceneStep::Kind::Camera;camera.frames=2;camera.eye={1,2,3};camera.target={4,5,6};camera.pan=true;camera.eye_to={10,20,30};camera.target_to={40,50,60};
+    using namespace story_notebook;ManifestScene s;s.id="intro";SceneStep camera;camera.kind=SceneStep::Kind::Camera;camera.frames=2;camera.eye={1,2,3};camera.target={4,5,6};camera.pan=true;camera.eye_to={-30,20,1};camera.target_to={40,50,60};
     SceneStep say;say.kind=SceneStep::Kind::Say;say.frames=5;say.text="Hello.";
     SceneStep fade;fade.kind=SceneStep::Kind::Fade;fade.frames=2;
     SceneStep end;end.kind=SceneStep::Kind::End;end.then.push_back({StoryAction::Kind::Flag,"done",1});
@@ -223,10 +223,23 @@ int main(){
         SceneStep near;near.kind=SceneStep::Kind::Camera;near.frames=2;near.eye={300,200,100};near.target={0,100,0};
         SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="near-view";view.steps={near,fin};
         assert(story_scenes::declare("blend",{view},why));
+        // Link faces away from the last shot's eye: the play camera goes there (behind him), a short way round
+        const float lx=u32_as_f32(ld32(kActor+0x314)),lz=u32_as_f32(ld32(kActor+0x31C));
+        const uint16_t facing=uint16_t(int16_t(std::lround(std::atan2(-(300-lx),-(100-lz))*32768.0/3.14159265358979323846)));
+        st16(kActor+0x32A,facing);
         line_blocked=false;unsigned resets=camera_resets,checks=line_checks;
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&line_checks==checks+1&&camera_resets==resets+1&&ld8(kCamera+4)==1&&fade_rate==-1&&ld8(kPlay+0x5C22)==1);
+        // the same shot with Link turned round (the shot in front of him): more than 45 degrees round him, through black
+        // even with nothing in the line check's way (a tent or an actor without collision could stand there)
+        st16(kActor+0x32A,uint16_t(facing+0x8000));resets=camera_resets;checks=line_checks;
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&line_checks==checks&&camera_resets==resets&&ld8(kCamera+4)==0&&fade_rate>0);
+        for(unsigned i=0;i<120&&fade_rate>0;++i)test_tick(&cpu);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);
+        st16(kActor+0x32A,facing);
         line_blocked=true;resets=camera_resets;
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
@@ -309,6 +322,10 @@ int main(){
         SceneStep shot2=shot;shot2.eye={7,8,9};SceneStep end2;end2.kind=SceneStep::Kind::End;
         ManifestScene second;second.id="second";second.steps={shot2,end2};
         assert(story_scenes::declare("chain",{first,second},why));
+        {  // Link faces away from the shots (behind him: the play camera's side, the near hand-back)
+            const float lx=u32_as_f32(ld32(kActor+0x314)),lz=u32_as_f32(ld32(kActor+0x31C));
+            st16(kActor+0x32A,uint16_t(int16_t(std::lround(std::atan2(-(4-lx),-(6-lz))*32768.0/3.14159265358979323846))));
+        }
         story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string& mod,const std::vector<StoryAction>& acts){
             for(const auto& x:acts)if(x.kind==StoryAction::Kind::StartScene&&!story_scenes::request(mod,x.id))return false;return true;});
         const unsigned ends=end_calls,orders=order_calls;const float view=u32_as_f32(ld32(kCamera+0x10));
@@ -340,7 +357,7 @@ int main(){
         story_scenes::set_callbacks([](Cpu*,const std::string&,const std::string&){return kActor;},[](const std::string&,const std::vector<StoryAction>& actions){++finished;for(const auto& a:actions)reward_flags.push_back(a.id);return true;});
     }
     // Interruption by a different native event never resets the new owner's control/camera.
-    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==15&&ld8(kPlay+0x5292)==1);
+    assert(story_scenes::request("mod","intro"));test_tick(&cpu);st8(kPlay+0x5292,1);test_tick(&cpu);assert(!story_scenes::active()&&end_calls==16&&ld8(kPlay+0x5292)==1);
     SceneStep move;move.kind=SceneStep::Kind::Move;move.frames=4;s.steps={move,end};assert(!story_scenes::declare("unsupported",{s},why));assert(why.find("placed resident")!=std::string::npos);
     st8(kPlay+0x5292,0);move.actor="resident";move.position={10,0,20};s.id="walking";s.steps={move,end};
     st16(kActor+8,0x175);st32(kActor+0x8A0,kActor+0x2000);st32(kActor+0x8C0,f32_as_u32(30));st32(kActor+0x2000+0x40,f32_as_u32(100));
@@ -505,7 +522,7 @@ int main(){
         assert(!story_scenes::active()&&std::fabs(fade_rate-1.f/30)<1e-6f&&ld8(kPlay+0x5C22)==0);
         st32(graphics+8,f32_as_u32(0.f));st32(graphics+0xC,f32_as_u32(-0.04f));  // the game's own fade-in on the new stage
         test_tick(&cpu);assert(black());  // held black over it
-        for(unsigned i=0;i<30;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // the hold on the new stage (33 steps)
+        for(unsigned i=0;i<9;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // the new stage's light settles (12 steps)
         for(unsigned i=0;i<3&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/28)<1e-6f&&ld8(kPlay+0x5C22)==0);  // opens over the game's 28 steps
         for(unsigned i=0;i<28;++i)test_tick(&cpu);
@@ -526,6 +543,13 @@ int main(){
         demo_frame=10;for(unsigned i=0;i<5&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/20)<1e-6f);  // opened by the demo's fade_in
         demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        // a stage change the moment the picture is black: the black lasts at least 30 steps, not only the settle
+        stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);stage("isle");test_tick(&cpu);assert(!story_scenes::active());
+        for(unsigned i=0;i<20;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // past the settle: still black
+        for(unsigned i=0;i<12&&fade_rate>0;++i)test_tick(&cpu);
+        assert(std::fabs(fade_rate+1.f/28)<1e-6f);
+        for(unsigned i=0;i<30;++i)test_tick(&cpu);
         // a fade_in demo that starts while the curtain opens closes it again (black, then its own hold and fade-in)
         stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);stage("isle");test_tick(&cpu);assert(!story_scenes::active());

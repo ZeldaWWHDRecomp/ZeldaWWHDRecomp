@@ -60,6 +60,10 @@ bool g_chain_wanted=false,g_chained=false;
 // Link) or with collision between them (the camera's own line check), the way back goes through black: the camera stays
 // stopped on the last shot while the picture fades out, starts under black and settles, and the picture fades in.
 constexpr float kNearShot=1500.f;
+// The camera's line check sees only collision: props without it (a tent, a mast, an actor such as Nine) stand in the
+// way unseen. So a last shot more than kNearTurn degrees round Link from where the play camera goes (behind him, by his
+// facing) goes through black too: on its way round the camera would sweep through whatever stands beside him.
+constexpr float kNearTurn=45.f;
 const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;  // dCamera_c::lineBGCheck
 // Under black the camera starts close behind Link by his facing (where the play camera goes; hidden, so it doesn't
 // matter what stands there) and the picture fades in once it has settled (its eye moving less than kStill units a step
@@ -159,14 +163,16 @@ WorldPoint mix(WorldPoint a,WorldPoint b,float t) {return {a.x+(b.x-a.x)*t,a.y+(
 // captured mid-scene can release its lease even after the host player has already finished.
 // The curtain: a black picture that outlives a scene and a stage change. A demo's fade_out closes it (the picture fades
 // to black while the demo's actors play on, a stage the demo's code changes to comes in behind it); it opens with a
-// demo's fade_in (after its hold), or, without one to come, a short hold (the new stage's light settles: kCurtainHold
-// steps after its first frame) and the game's own fade-in length. While it is closed the full-screen fade (l_graphics
+// demo's fade_in (after its hold), or, without one to come, as soon as it has been black for kCurtainMinBlack steps
+// and the new stage's light has settled (kCurtainSettle steps after its first frame), over the game's own fade-in
+// length: about the game's own black at a stage change (65 frames at 60 fps, the load included; the load has no play
+// steps, so the steps counted here are fewer). A demo's fade_in waits for the same. While it is closed the full-screen fade (l_graphics
 // GD 101F4808: +8 rate, +0xC speed, +0x14 colour, +0x1F on) is held at black every step, over the game's own stage
 // fades; a scene that ends under it leaves the HUD hidden and the picture black (the curtain gives them back).
 constexpr uint32_t kNoDemoFrame=0xFFFFFFFFu;
-constexpr unsigned kCurtainHold=demo_scene::kFadeHoldFrames,kCurtainOpen=demo_scene::kFadeInFrames,kCurtainMax=600;
+constexpr unsigned kCurtainMinBlack=30,kCurtainSettle=12,kCurtainOpen=demo_scene::kFadeInFrames,kCurtainMax=600;
 const uint32_t kGraphics=GD(0x101F4808);
-struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0;bool changed=false,hud=true;char stage[8]{};} g_curtain;
+struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0;bool changed=false,hud=true;char stage[8]{};} g_curtain;
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
 void curtain_close(uint32_t play,unsigned frames,bool hud){
@@ -182,6 +188,8 @@ void curtain_open(unsigned frames){
     scalar_call(kFade,-1.f/float(g_curtain.open));
     LOG("[scenes] curtain opens over %u frames",g_curtain.open);
 }
+// black long enough (a curtain a fade_out closed: kCurtainMinBlack steps) and the new stage's light settled
+bool curtain_ready(){return (!g_curtain.close||g_curtain.black>=kCurtainMinBlack)&&(!g_curtain.changed||g_curtain.since>=kCurtainSettle);}
 // the active scene still has a demo that opens the curtain (its fade_in), at or after the current step
 bool curtain_awaited(){
     if(!g_player.active()||g_current>=g_entries.size())return false;
@@ -195,8 +203,8 @@ void curtain_step(uint32_t play){
     if(!g_curtain.changed&&std::memcmp(g_curtain.stage,mem::ptr(play+kStage),8)!=0){g_curtain.changed=true;g_curtain.since=0;LOG("[scenes] curtain: the stage changed behind it");}
     if(g_curtain.changed)++g_curtain.since;
     if(g_curtain.phase==1){
-        if(g_curtain.ticks>=g_curtain.close)curtain_black();
-        const bool held=g_curtain.changed?g_curtain.since>=kCurtainHold:g_curtain.ticks>=g_curtain.close+kCurtainHold;
+        if(g_curtain.ticks>=g_curtain.close){curtain_black();++g_curtain.black;}
+        const bool held=g_curtain.close?curtain_ready():g_curtain.ticks>=kCurtainMinBlack;
         // waiting: for a scene about to start, or for the stage change the game is making (next stage set: play+0x5140,
         // enabled at +12; the old stage stays up a while)
         const bool waiting=(!g_player.active()&&(g_queue.size()||!g_pending.empty()))||ld8(play+0x5140+12);
@@ -273,6 +281,10 @@ void restore(bool loaded,bool immediate=false) {
                 const float ex=u32_as_f32(ld32(camera+0x1C)),ey=u32_as_f32(ld32(camera+0x20)),ez=u32_as_f32(ld32(camera+0x24));
                 const float dx=ex-at.x,dy=ey-(at.y+120),dz=ez-at.z;
                 through_black=!(dx*dx+dy*dy+dz*dz<=kNearShot*kNearShot);
+                if(!through_black){  // how far round Link the last shot looks from, against behind him
+                    const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,bx=-std::sin(a),bz=-std::cos(a),h=std::sqrt(dx*dx+dz*dz);
+                    through_black=h>1.f&&(dx*bx+dz*bz)/h<std::cos(kNearTurn*3.14159265f/180.f);
+                }
                 if(!through_black){point(g_scratch+80,{at.x,at.y+120,at.z});point(g_scratch+92,{ex,ey,ez});through_black=call(kCameraLineCheck,{camera,g_scratch+80,g_scratch+92,kCameraLineFlags})!=0;}
             }
             // Camera writes are limited to verified view fields; native reset refreshes caches.
@@ -464,7 +476,7 @@ public:
             // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
             if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
                 const auto& d=*step.demo;
-                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
+                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
                 if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
             }
             std::string why;const int poll=demo_backend().poll?demo_backend().poll(g_cpu,why):0;
