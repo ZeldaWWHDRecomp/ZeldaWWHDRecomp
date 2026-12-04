@@ -556,14 +556,7 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
             if(std::isfinite(target)&&target>=0&&target<=180)st32(camera+0x5FC,f32_as_u32(old+(target-old)*0.25f));
             // the frame after the game removed a finished demo and before its release: the demo's last shot, not the
             // play camera the demo had started (that one frame showed between a demo and the next scene)
-            const bool held=demo_backend().hold&&demo_backend().hold(camera);
-            if(static const bool trace=std::getenv("WWHD_SCENE_TRACE")!=nullptr;trace){
-                const auto f=[](uint32_t a){return u32_as_f32(ld32(a));};
-                LOG("[scenes] trace camera run %u held %d body c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f view c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f look c %.0f,%.0f,%.0f e %.0f,%.0f,%.0f fovy %.1f view fovy %.1f body fovy %.1f trim %u zoom %.3f/%.3f",
-                    ld8(camera+4),int(held),f(camera+0x10),f(camera+0x14),f(camera+0x18),f(camera+0x1C),f(camera+0x20),f(camera+0x24),
-                    f(camera+0x44),f(camera+0x48),f(camera+0x4C),f(camera+0x50),f(camera+0x54),f(camera+0x58),
-                    f(camera+0xE8-0x248),f(camera+0xEC-0x248),f(camera+0xF0-0x248),f(camera+0xDC-0x248),f(camera+0xE0-0x248),f(camera+0xE4-0x248),f(camera+0xD4-0x248),f(camera+0x60),f(camera+0x38),ld32(camera+0x600),f(camera+0x730),f(camera+0x734));
-            }
+            if(demo_backend().hold)demo_backend().hold(camera);
             return;
         }
         if(g_back.phase==1&&camera==g_back.camera) {  // fading out on the last shot: the cinema bars stay as they were
