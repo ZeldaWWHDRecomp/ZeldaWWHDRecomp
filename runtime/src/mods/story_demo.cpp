@@ -539,6 +539,7 @@ namespace {
 struct Waiting { demo_scene::Demo demo; bool camera_stopped = false; CharacterResolver characters; };
 std::optional<Waiting> g_waiting;
 demo_start_gate::Gate g_gate;
+bool g_finished = false;  // the last demo played to its end (its last shot is held while the next one waits)
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
     // resolve every file now (static tables): a wrong archive or file name refuses before anything changes
     demo_scene::Compiled compiled;
@@ -891,8 +892,13 @@ void remove_demo(Cpu* c, bool skipped) {
 }  // namespace
 
 bool hold_last_shot(uint32_t camera) {
-    if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
-    if (ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) return false;  // it still plays
+    if (!recorded() || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
+    if (ld32(g_arena + Phase) == kDraining) {
+        // released, and the next demo waits at the start gate for its cleanup (about 10 steps): its last shot, not
+        // the camera's own view of the event, until the next demo's first shot
+        if (!g_waiting || !g_finished || ld32(g_arena + CameraStarted) != camera) return false;
+    } else if (ld32(g_arena + Phase) != 2) return false;
+    else if (ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) return false;  // it still plays
     const float ox = u32_as_f32(ld32(g_arena + Origin)), oy = u32_as_f32(ld32(g_arena + Origin + 4)), oz = u32_as_f32(ld32(g_arena + Origin + 8));
     const float a = u32_as_f32(ld32(g_arena + Origin + 12)) * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
@@ -915,6 +921,7 @@ void release(Cpu* c, const char* reason) {
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);
     const bool skipped = std::strcmp(reason, "skipped") == 0 && ld32(g_arena + Phase) >= 2;
+    g_finished = std::strcmp(reason, "finished") == 0;
     // A message still open (skip or abort at a message point): the window closes through its own Close
     // state (out animation, its cleanup, which also gives the demo's suspend count back) and the demo is
     // removed once the window is idle again (tick()), the order the game itself closes a demo message in.
