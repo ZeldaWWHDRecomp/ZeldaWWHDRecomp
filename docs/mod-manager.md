@@ -273,6 +273,29 @@ helpers. It applies to every profile. Changing any file asks again; removing a
 package forgets its confirmation. Built-in mods, settings presets, content mods
 and Cemu graphics packs without preparation tools need no confirmation.
 
+#### Trust rebuilds (developer mode)
+
+An author rebuilding their own guest mod can keep the confirmation across builds.
+The switch **Trust rebuilds (developer mode)** is on the mod's own page, under
+Details, and is off by default. It is offered only for a guest package
+(`kind: guest`) without setup tools that was installed locally (not from the
+catalogue) and whose current files the player confirmed. While it is on:
+
+- A rebuild of that package (any file changes) loads without asking again. Each
+  time it does, the log says so (`[mod-manager] <id> was rebuilt: not asked again`) and `native_trust` is updated to the new fingerprint.
+- A manifest change that adds or changes a dependency, adds setup tools or changes
+  the kind still asks, as without the switch. Confirming again keeps the switch on.
+- The Mods list shows "Trust rebuilds is on" under the mod, so it is not left on
+  unnoticed.
+
+The switch is stored in `profiles.json` as `trust_rebuilds` (per installation,
+not per profile). Turning it off makes the next change ask again. Catalogue
+installs record their origin (`catalogue_installed`): they never qualify, and a
+catalogue install over a local package turns the switch off; the record stays
+until the package is removed. Packages installed from the catalogue before this record
+existed have none and count as local until their next catalogue update.
+Removing the package forgets both.
+
 Manager 1.3 also recognizes declarative `setup` steps. Packages with a `run_tool`
 preparation step and guest packages use the same trust record. Guest compilation
 keeps its separate ELF fingerprint for address allocation and module-cache validation.

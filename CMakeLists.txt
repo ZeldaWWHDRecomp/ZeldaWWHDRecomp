@@ -1692,6 +1692,7 @@ add_test(NAME mod_story_cache_dir_user COMMAND mod_package_test --story-cache-di
 add_test(NAME mod_content_fs_off COMMAND mod_content_fs_test off)
 add_test(NAME mod_content_fs_on COMMAND mod_content_fs_test on)
 add_test(NAME mod_game_source COMMAND mod_package_test --game-source)
+add_test(NAME mod_trust_rebuilds COMMAND mod_package_test --trust-rebuilds)
 add_test(NAME mod_game_id COMMAND mod_package_test --game-id)
 add_test(NAME mod_actor_textures COMMAND mod_package_test --actor-textures)
 add_test(NAME mod_new_package COMMAND mod_package_test --new-package)

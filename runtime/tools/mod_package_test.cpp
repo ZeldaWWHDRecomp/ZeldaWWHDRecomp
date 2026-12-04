@@ -686,6 +686,39 @@ int main(int argc, char** argv) {
 
     namespace fs=std::filesystem;
     using namespace mods::packages;
+    if(argc==2&&std::string(argv[1])=="--trust-rebuilds") {
+        // developer mode, per mod: rebuilds of a confirmed local guest mod load without asking; nothing else does
+        const auto root=unique_temp("wwhd-trust-rebuilds-");fs::create_directories(root/"source");
+        env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
+        env("WWHD_TEST_TRUST_NATIVE_MODS",nullptr);set_code_mod_support(true);
+        auto build=[&](const char* elf,const char* extra){
+            std::ofstream(root/"source/manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"})"<<extra<<"}";
+            {std::ofstream out(root/"source/mod.elf",std::ios::binary);out<<"\x7f" "ELF\x01\x02"<<elf;}
+            std::string error;assert(install((root/"source").string(),error));
+        };
+        initialize();std::string error;
+        build("1","");
+        assert(!view("dev").native_confirmed&&!view("dev").can_trust_rebuilds);
+        assert(!trust_rebuilds("dev",true,error)&&error.find("you confirmed")!=std::string::npos); // never confirmed: asks
+        assert(confirm_native("dev",error)&&view("dev").can_trust_rebuilds);
+        build("2","");assert(!view("dev").native_confirmed); // off by default: a rebuild asks again
+        assert(!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error)); // files not confirmed: no switch
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error)&&view("dev").trust_rebuilds);
+        build("3","");assert(view("dev").native_confirmed);
+        { // the author's usual way: new files copied into Mods/dev, then a refresh
+            std::ofstream out(fs::path(directory())/"dev"/"mod.elf",std::ios::binary);out<<"" "ELF" "copied";
+        }
+        assert(refresh(error)&&view("dev").native_confirmed);
+        build("4",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // a new dependency asks
+        assert(confirm_native("dev",error));build("5",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(view("dev").native_confirmed);
+        assert(trust_rebuilds("dev",false,error)&&!view("dev").trust_rebuilds);
+        build("6",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // off: asks again
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error));
+        mark_from_catalogue("dev"); // a catalogue install never qualifies, and drops the switch
+        assert(!view("dev").trust_rebuilds&&!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error));
+        build("7","");assert(!view("dev").native_confirmed);
+        fs::remove_all(root);std::cout<<"Trust rebuilds checks passed\n";return 0;
+    }
     if(argc==3&&std::string(argv[1])=="--profile-read-failure") {
         const auto root=unique_temp("wwhd-profile-read-");fs::create_directories(root);
         env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",root.string().c_str());
