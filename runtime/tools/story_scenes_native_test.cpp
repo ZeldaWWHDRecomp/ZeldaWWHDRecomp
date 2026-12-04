@@ -230,11 +230,26 @@ int main(){
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&camera_resets==resets&&ld8(kCamera+4)==0&&fade_rate>0&&ld8(kPlay+0x5C22)==0);  // fading out, stopped
-        for(unsigned i=0;i<6;++i)test_tick(&cpu);
+        assert(std::fabs(fade_rate*24-1)<1e-4f);  // a fade-out of 24 steps, as the game's own stage change
+        for(unsigned i=0;i<23;++i)test_tick(&cpu);
+        assert(camera_resets==resets&&ld8(kCamera+4)==0);  // still fading out: the camera stays on the last shot
+        test_tick(&cpu);
         assert(camera_resets==resets+1&&ld8(kCamera+4)==1&&fade_rate>0&&ld8(kPlay+0x5C22)==0);  // started under black
-        for(unsigned i=0;i<12;++i)test_tick(&cpu);
-        assert(fade_rate<0&&fade_rate>-1&&ld8(kPlay+0x5C22)==1);  // fading in, the HUD back
+        for(unsigned i=0;i<23;++i){test_tick(&cpu);assert(fade_rate>0);}  // black for at least 24 steps
+        test_tick(&cpu);
+        assert(std::fabs(fade_rate*20+1)<1e-4f&&ld8(kPlay+0x5C22)==0);  // fading in over 20 steps, the HUD not yet
+        for(unsigned i=0;i<19;++i){test_tick(&cpu);assert(ld8(kPlay+0x5C22)==0);}
+        test_tick(&cpu);assert(ld8(kPlay+0x5C22)==1);  // the picture full: the HUD back
+        // A new scene during the way back: the picture comes in, and the HUD comes back after that scene (its snapshot
+        // must not take the hidden HUD of the black as the player's)
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        for(unsigned i=0;i<5;++i)test_tick(&cpu);
+        assert(fade_rate>0&&ld8(kPlay+0x5C22)==0);  // fading out
         line_blocked=false;
+        assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&fade_rate==-1&&ld8(kPlay+0x5C22)==1);
     }
     // A finished demo's last frame: while a scene runs, each camera frame lets the demo hold its last shot (the frame the
     // game has removed the demo and the port has not yet released it showed the play camera between demo and scene)
@@ -256,18 +271,20 @@ int main(){
         assert(story_scenes::request("ease","far-view"));test_tick(&cpu);assert(story_scenes::active());
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&line_checks==checks&&camera_resets==resets&&ld8(kCamera+4)==0&&fade_rate>0);
-        for(unsigned i=0;i<6;++i)test_tick(&cpu);
+        for(unsigned i=0;i<24;++i)test_tick(&cpu);
         assert(camera_resets==resets+1&&ld8(kCamera+4)==1&&fade_rate>0);  // started under black
         {  // seeded close behind Link by his facing: 6 m behind him
             const float a=float(int16_t(ld16(kActor+0x32A)))*3.14159265f/32768.f;
             assert(std::fabs(u32_as_f32(ld32(kCamera+0x1C))-(u32_as_f32(ld32(kActor+0x314))-std::sin(a)*600))<1&&
                    std::fabs(u32_as_f32(ld32(kCamera+0x24))-(u32_as_f32(ld32(kActor+0x31C))-std::cos(a)*600))<1);
         }
-        for(unsigned i=0;i<10;++i){  // the camera still moving under black: the picture stays black
+        for(unsigned i=0;i<30;++i){  // the camera still moving under black (past the shortest black): the picture stays black
             st32(kCamera+0x1C,f32_as_u32(u32_as_f32(ld32(kCamera+0x1C))+50));test_tick(&cpu);assert(fade_rate>0&&ld8(kPlay+0x5C22)==0);
         }
-        for(unsigned i=0;i<4;++i)test_tick(&cpu);  // settled: the picture fades in with the HUD
-        assert(fade_rate<0&&ld8(kPlay+0x5C22)==1);
+        for(unsigned i=0;i<3;++i)test_tick(&cpu);  // settled: the picture fades in, the HUD once it is full
+        assert(fade_rate<0&&ld8(kPlay+0x5C22)==0);
+        for(unsigned i=0;i<20;++i)test_tick(&cpu);
+        assert(ld8(kPlay+0x5C22)==1);
     }
     // A chain: a scene whose end ("then") starts the next one hands over in the next step without a frame of play: the
     // event stays (no end, no new order), the camera stays stopped on the last shot and the HUD hidden; only the chain's

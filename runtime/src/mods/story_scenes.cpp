@@ -62,8 +62,11 @@ constexpr float kNearShot=1500.f;
 const uint32_t kCameraLineCheck=GC(0x024FCBE8);constexpr uint32_t kCameraLineFlags=0x7F;  // dCamera_c::lineBGCheck
 // Under black the camera starts close behind Link by his facing (where the play camera goes; hidden, so it doesn't
 // matter what stands there) and the picture fades in once it has settled (its eye moving less than kStill units a step
-// for kStillTicks steps), at the latest after kMaxSettleTicks.
-constexpr unsigned kBlackTicks=6,kMinSettleTicks=4,kStillTicks=3,kMaxSettleTicks=60;constexpr float kStill=5.f,kFadeOutRate=1.f/6,kFadeInRate=-1.f/8;
+// for kStillTicks steps), at the earliest after kMinSettleTicks, at the latest after kMaxSettleTicks. The lengths follow
+// the game's own stage change (about 30 steps out, 30 black, 28 in, the HUD last): a fade-out of kFadeOutTicks (the
+// camera seeded once the picture is black), a fade-in of kFadeInTicks, and the HUD only once the picture is full.
+constexpr unsigned kFadeOutTicks=24,kMinSettleTicks=24,kStillTicks=3,kMaxSettleTicks=60,kFadeInTicks=20;
+constexpr float kStill=5.f,kFadeOutRate=1.f/kFadeOutTicks,kFadeInRate=-1.f/kFadeInTicks;
 struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0;bool start=false,hud=false;float last[3]{};} g_back;
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
@@ -245,15 +248,19 @@ void restore(bool loaded,bool immediate=false) {
     g_cleanup_pending=false;loaded=loaded||g_cleanup_loaded;g_cleanup_loaded=false;
     if(loaded)LOG("[scenes] state load: scene lease %s",ours?"released":"absent; loaded game event untouched");
 }
-// The way back through black, a logic step at a time: black for kBlackTicks (the camera stopped on the last shot), then
-// the camera reset and started under black, kSettleTicks to settle behind Link, then the picture fades in with the HUD.
+// The way back through black, a logic step at a time: the fade-out for kFadeOutTicks (the camera stopped on the last
+// shot), then the camera reset and started under black until it has settled behind Link, then the fade-in, and the HUD
+// once the picture is full.
 // Another camera (a stage change) or a new scene ends it at once.
+// Ends the way back early (a new scene, another camera): the picture in at once, and the HUD as it was before the scene,
+// so a new scene's snapshot doesn't keep it hidden.
+void back_cancel(){g_back.phase=0;scalar_call(kFade,-1.0f);if(g_back.hud)call(kShowHud);}
 void back_step(){
     if(!g_back.phase)return;
     const uint32_t camera=call(kCamera);
-    if(!mem::in_mem2(camera)||camera!=g_back.camera){g_back.phase=0;scalar_call(kFade,-1.0f);return;}
+    if(!mem::in_mem2(camera)||camera!=g_back.camera){back_cancel();return;}
     ++g_back.ticks;
-    if(g_back.phase==1&&g_back.ticks>=kBlackTicks){
+    if(g_back.phase==1&&g_back.ticks>=kFadeOutTicks){
         const uint32_t play=call(kPlay),link=play?ld32(play+kPlayer):0;
         if(link){  // start close behind Link by his facing
             const WorldPoint at=position(link);const float a=float(int16_t(ld16(link+kAngleY)))*3.14159265f/32768.f,sn=std::sin(a),cs=std::cos(a);
@@ -268,9 +275,12 @@ void back_step(){
         g_back.still=dx*dx+dy*dy+dz*dz<kStill*kStill?g_back.still+1:0;
         for(int k=0;k<3;++k)g_back.last[k]=e[k];
         if((g_back.ticks>=kMinSettleTicks&&g_back.still>=kStillTicks)||g_back.ticks>=kMaxSettleTicks){
-            scalar_call(kFade,kFadeInRate);call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;
+            scalar_call(kFade,kFadeInRate);g_back.phase=3;
             LOG("[scenes] back to play: the picture fades in (the camera settled after %u steps)",g_back.ticks);
+            g_back.ticks=0;
         }
+    } else if(g_back.phase==3&&g_back.ticks>=kFadeInTicks) {  // the picture is full: the HUD comes back
+        call(g_back.hud?kShowHud:kHideHud);g_back.phase=0;
     }
 }
 // The chain ends without a next scene taking over (it was refused, the event was taken, a state was loaded): the
@@ -280,7 +290,7 @@ class NativeDriver final:public Driver {
 public:
     bool acquire() override {
         if(!g_cpu||!g_call||!g_scratch||!g_trim_installed||!preflight(g_entries[g_current]))return false;
-        if(g_back.phase){g_back.phase=0;scalar_call(kFade,-1.0f);}  // a new scene during the way back through black
+        if(g_back.phase)back_cancel();  // a new scene during the way back through black
         if(g_chained){  // the event and the snapshot from before the chain stay; a new lease for this scene
             if(ld32(g_scratch)!=kMarker||!owns(call(kPlay)))return false;
             g_chained=false;
