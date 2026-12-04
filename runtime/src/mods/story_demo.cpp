@@ -547,10 +547,12 @@ demo_start_gate::Gate g_gate;
 // keeps the demo's last framing and lens (once the demo is released the camera's own lens comes back, a wider view).
 // With it the HD projection zoom (mScale +0x730, mTarget +0x734: camera_draw eases it back to 1 once the cinema-scope
 // mode ends, a wider picture from the same eye and lens) and the trim size (+0x600) the demo drew with.
-constexpr uint32_t kViewCache = 0x3C, kViewBytes = 0x2C, kTrimSize = 0x600, kZoom = 0x730;
-struct Drawn { uint8_t view[kViewBytes]{}; uint32_t trim = 0, zoom[2]{}; };
-void note_drawn(uint32_t camera, Drawn& d) { std::memcpy(d.view, mem::ptr(camera + kViewCache), kViewBytes); d.trim = ld32(camera + kTrimSize); d.zoom[0] = ld32(camera + kZoom); d.zoom[1] = ld32(camera + kZoom + 4); }
-void put_drawn(uint32_t camera, const Drawn& d) { std::memcpy(mem::ptr(camera + kViewCache), d.view, kViewBytes); st32(camera + kTrimSize, d.trim); st32(camera + kZoom, d.zoom[0]); st32(camera + kZoom + 4, d.zoom[1]); }
+// Above all the body's own view (+0x10: centre, eye, up, bank, fovy +0x38), which the camera's store copies to the
+// process's look-at that camera_draw draws with: the demo's lens is there.
+constexpr uint32_t kBodyView = 0x10, kViewCache = 0x3C, kViewBytes = 0x2C, kTrimSize = 0x600, kZoom = 0x730;
+struct Drawn { uint8_t body[kViewBytes]{}, view[kViewBytes]{}; uint32_t trim = 0, zoom[2]{}; };
+void note_drawn(uint32_t camera, Drawn& d) { std::memcpy(d.body, mem::ptr(camera + kBodyView), kViewBytes); std::memcpy(d.view, mem::ptr(camera + kViewCache), kViewBytes); d.trim = ld32(camera + kTrimSize); d.zoom[0] = ld32(camera + kZoom); d.zoom[1] = ld32(camera + kZoom + 4); }
+void put_drawn(uint32_t camera, const Drawn& d) { std::memcpy(mem::ptr(camera + kBodyView), d.body, kViewBytes); std::memcpy(mem::ptr(camera + 0xD4 - 0x248), d.body + 0x28, 4); /* the process's fovy too */ std::memcpy(mem::ptr(camera + kViewCache), d.view, kViewBytes); st32(camera + kTrimSize, d.trim); st32(camera + kZoom, d.zoom[0]); st32(camera + kZoom + 4, d.zoom[1]); }
 struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; Drawn drawn; } g_shot;
 bool g_demo_view = false;
 Drawn g_demo_drawn;
