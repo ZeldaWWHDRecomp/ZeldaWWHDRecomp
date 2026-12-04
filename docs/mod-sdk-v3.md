@@ -1945,9 +1945,10 @@ gives control back. If the next scene can't start, control comes back at once.
 After every end (finished, skipped or broken off) the play camera starts from the scene's
 last shot and turns to Link by itself, a short move as the game makes after a talk. When the
 last shot is far from Link (more than 15 m) or a wall stands between them, the way back goes
-through black instead: the picture fades out on the last shot, the camera starts close behind
-Link and settles unseen, and the picture fades in with the HUD once it has (at most about two
-seconds), so the camera never travels through the stage.
+through black instead, timed like the game's own stage change: the picture fades out on the
+last shot, the camera starts close behind Link and settles unseen (about one to two seconds of
+black), the picture fades in, and the HUD comes back once it is full. So the camera never
+travels through the stage.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native
