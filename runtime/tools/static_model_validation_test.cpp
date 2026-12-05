@@ -31,7 +31,7 @@ int main(){static_models::ModelInfo info;std::string why;auto doc=document();aut
     doc=document();doc["materials"].array[0]["normalTexture"]=mods::json::parse("{\"index\":0}");bad(doc,bin);
     doc=document();doc.object.erase("scene");assert(static_models::validate_glb(glb(doc,bin),info,why));
     doc=document();doc["accessors"].array[0]["normalized"]=false;assert(static_models::validate_glb(glb(doc,bin),info,why));
-    doc=document();doc["materials"].array[0]["alphaMode"]="BLEND";bad(doc,bin);
+    doc=document();doc["materials"].array[0]["alphaMode"]="BLEND";assert(static_models::validate_glb(glb(doc,bin),info,why));  // a blended material (a glow)
     doc=document();doc["materials"].array[0]["doubleSided"]=true;assert(static_models::validate_glb(glb(doc,bin),info,why)&&info.double_sided_count==1);
     doc=document();doc["materials"].array[0]["doubleSided"]=1;bad(doc,bin);
     doc=document();doc["materials"].array[0]["pbrMetallicRoughness"]["baseColorFactor"]=mods::json::parse("[1,0,1,1]");bad(doc,bin);
@@ -77,11 +77,19 @@ int main(){static_models::ModelInfo info;std::string why;auto doc=document();aut
     doc=with_collision();auto many=doc["meshes"].array[1]["primitives"].array[0];doc["meshes"].array[1]["primitives"].array.assign(64,many);doc["nodes"].array.push_back(mods::json::parse("{\"mesh\":1}"));doc["scenes"].array[0]["nodes"].array.push_back(3);for(unsigned n=0;n<9;++n){doc["nodes"].array.push_back(mods::json::parse("{\"mesh\":1}"));doc["scenes"].array[0]["nodes"].array.push_back(int(4+n));}bad(doc,cube);
     // Several materials: one embedded PNG per material, several primitives (tools/story_mods/multi_material.py).
     auto two=[](){auto d=document();auto p=d["meshes"].array[0]["primitives"].array[0];p["material"]=1;d["meshes"].array[0]["primitives"].array.push_back(p);d["materials"].array.push_back(mods::json::parse(R"({"name":"leaves","alphaMode":"MASK","alphaCutoff":0.4,"doubleSided":true,"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})"));return d;};
-    doc=two();assert(static_models::validate_glb(glb(doc,bin),info,why));assert(info.material_count==2&&info.cutout_count==1&&info.double_sided_count==1&&info.images.size()==1&&info.vertex_count==6&&info.triangle_count==2&&info.texture_bytes==64*8*4);
+    doc=two();assert(static_models::validate_glb(glb(doc,bin),info,why));assert(info.material_names.size()==2&&info.material_names[1]=="leaves");assert(info.material_count==2&&info.cutout_count==1&&info.double_sided_count==1&&info.images.size()==1&&info.vertex_count==6&&info.triangle_count==2&&info.texture_bytes==64*8*4);
     doc=two();doc["images"].array.push_back(doc["images"].array[0]);doc["textures"].array.push_back(mods::json::parse(R"({"source":1})"));doc["materials"].array[1]["pbrMetallicRoughness"]["baseColorTexture"]["index"]=1;
     {auto data=glb(doc,bin);assert(static_models::validate_glb(data,info,why)&&info.images.size()==2&&info.texture_bytes==2*64*8*4);for(const auto& image:info.images)assert(data[image.offset]==137&&data[image.offset+1]=='P'&&image.width==64&&image.height==8);}
     auto refused=[&](const Value& d,const char* words){info.vertex_count=99;assert(!static_models::validate_glb(glb(d,bin),info,why));assert(info.vertex_count==0&&why.find(words)!=std::string::npos);};
-    doc=two();doc["materials"].array[1]["alphaMode"]="BLEND";doc["materials"].array[1].object.erase("alphaCutoff");refused(doc,"blended transparency");
+    // blended materials (soft glows and light: alphaMode BLEND, extras "blend": "alpha" or "add") and vertex colours (not drawn)
+    doc=two();doc["materials"].array[1]["alphaMode"]="BLEND";doc["materials"].array[1].object.erase("alphaCutoff");assert(static_models::validate_glb(glb(doc,bin),info,why));
+    assert(info.material_names.size()==2&&info.material_names[1]=="leaves");  // named, as a manifest names them
+    doc["materials"].array[1]["extras"]=mods::json::parse(R"({"blend":"add","other":1})");assert(static_models::validate_glb(glb(doc,bin),info,why));
+    doc["materials"].array[1]["extras"]=mods::json::parse(R"({"blend":"screen"})");refused(doc,"extras blend must be");
+    doc=two();doc["materials"].array[1]["extras"]=mods::json::parse(R"({"blend":"add"})");refused(doc,"with alphaMode BLEND");
+    doc=two();{auto& at=doc["meshes"].array[0]["primitives"].array[0]["attributes"];at["COLOR_0"]=at.get("NORMAL");}assert(static_models::validate_glb(glb(doc,bin),info,why));
+    doc=two();{auto& at=doc["meshes"].array[0]["primitives"].array[0]["attributes"];at["COLOR_1"]=at.get("NORMAL");}assert(static_models::validate_glb(glb(doc,bin),info,why));
+    doc=two();{auto& at=doc["meshes"].array[0]["primitives"].array[0]["attributes"];at["TANGENT"]=at.get("NORMAL");}refused(doc,"invalid static model attributes");
     doc=two();doc["materials"].array[0]["alphaCutoff"]=0.5;refused(doc,"alphaCutoff needs alphaMode MASK");
     doc=two();doc["materials"].array[1]["alphaCutoff"]=1;refused(doc,"between 0 and 1");
     doc=two();doc["meshes"].array[0]["primitives"].array.pop_back();refused(doc,"every material must be used");
