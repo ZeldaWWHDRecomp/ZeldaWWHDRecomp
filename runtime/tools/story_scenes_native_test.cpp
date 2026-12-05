@@ -113,7 +113,7 @@ bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
-namespace story_mail {void say(uint32_t,const std::u16string*){armed=true;}void unsay(){armed=false;}bool can_say(){return true;}}
+namespace story_mail {void say(uint32_t,const std::u16string*){armed=true;}void unsay(){armed=false;}bool can_say(){return true;}uint32_t choice_number=0;void choice_carrier(uint32_t n){choice_number=n;}}
 namespace story_notebook {const GameUi& game_ui(){static GameUi ui=[] {GameUi u;u.sound=sound;return u;}();return ui;}}
 #ifdef STORY_SCENES_EDITOR_PREVIEW_TEST
 // The world editor (--editor) with no scene declared at start-up: before enable_editor_previews nothing
@@ -414,7 +414,8 @@ int main(){
     s.id="branch";s.steps={choice,left_sound,left_end,right_sound,right_end};assert(story_scenes::declare("mod",{s},why));
     story_scenes::install([](Cpu*,uint32_t){},[](uint32_t){return std::string();},[](uint32_t address,void(*hook)(Cpu*)){assert(address==0x025F7980||address==0x027046D4);choice_hooks[address]=hook;});
     native_choice=true;
-    for(unsigned selected=0;selected<2;++selected){message_status=0;choice_answer=selected;const auto previous_sounds=sounds;const auto previous_rewards=finished;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);assert(story_scene_choice::active());input::PadState pad;pad.lx=.7f;pad.buttons=input::kPlus;story_scenes::mute(pad);assert(pad.lx==.7f&&!(pad.buttons&input::kPlus));for(unsigned n=0;n<20&&story_scenes::active();++n)test_tick(&cpu);assert(!story_scenes::active()&&sounds==previous_sounds+1&&finished==previous_rewards+1&&reward_flags.back()==(selected?"branch-right":"branch-left"));}
+    for(unsigned selected=0;selected<2;++selected){message_status=0;choice_answer=selected;const auto previous_sounds=sounds;const auto previous_rewards=finished;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);assert(story_scene_choice::active()&&story_mail::choice_number==0x2CF3);input::PadState pad;pad.lx=.7f;pad.buttons=input::kPlus;story_scenes::mute(pad);assert(pad.lx==.7f&&!(pad.buttons&input::kPlus));for(unsigned n=0;n<20&&story_scenes::active();++n)test_tick(&cpu);assert(!story_scenes::active()&&sounds==previous_sounds+1&&finished==previous_rewards+1&&reward_flags.back()==(selected?"branch-right":"branch-left"));}
+    assert(story_mail::choice_number==0);  // the carrier's voice back once the choice is answered
     message_status=0;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);const auto before_choice_load=finished;story_scenes::state_loaded();test_tick(&cpu);assert(!story_scenes::active()&&!story_scene_choice::active()&&message_status==0&&finished==before_choice_load);
     // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
     // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
