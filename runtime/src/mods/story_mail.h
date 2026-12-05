@@ -84,6 +84,11 @@ bool can_say();  // the hooks are installed and have text buffers: say() can wor
 // call that sets the caption.
 void caption(uint32_t number, const std::u16string* text);
 void uncaption();
+// A scene's choice box shows mod text in game message `number` (0: none): its entry's speaker, opening sound and
+// voice are silenced meanwhile, as for every mod text
+void choice_carrier(uint32_t number);
+// The line said last (say) opens with game sound `sound` (a voice's opening sound, text_voice.h; 0: none)
+void say_opening(uint8_t sound);
 
 // A get-item message (0x65 + the item number) with the port's text, for a mod item handed out with a
 // game item's get demo (story_treasure_chest.cpp): while armed, the message `number` shows `text` (kept
