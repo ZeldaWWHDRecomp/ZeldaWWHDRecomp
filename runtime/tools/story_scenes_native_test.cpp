@@ -219,8 +219,8 @@ int main(){
     // the ease), the picture stays in. A wall between (the camera's own line check): through black, the camera stopped
     // on the last shot while the picture fades out, then started under black, then the picture fades in with the HUD.
     {
-        SceneStep near;near.kind=SceneStep::Kind::Camera;near.frames=2;near.eye={300,200,100};near.target={0,100,0};
-        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="near-view";view.steps={near,fin};
+        SceneStep close_shot;close_shot.kind=SceneStep::Kind::Camera;close_shot.frames=2;close_shot.eye={300,200,100};close_shot.target={0,100,0};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="near-view";view.steps={close_shot,fin};
         assert(story_scenes::declare("blend",{view},why));
         line_blocked=false;unsigned resets=camera_resets,checks=line_checks;
         assert(story_scenes::request("blend","near-view"));test_tick(&cpu);assert(story_scenes::active());
@@ -276,8 +276,8 @@ int main(){
     }
     // A last shot far from Link (another place): through black, without a line check
     {
-        SceneStep far;far.kind=SceneStep::Kind::Camera;far.frames=2;far.eye={9000,500,9000};far.target={9000,0,9500};
-        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="far-view";view.steps={far,fin};
+        SceneStep distant_shot;distant_shot.kind=SceneStep::Kind::Camera;distant_shot.frames=2;distant_shot.eye={9000,500,9000};distant_shot.target={9000,0,9500};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene view;view.id="far-view";view.steps={distant_shot,fin};
         assert(story_scenes::declare("ease",{view},why));
         const unsigned resets=camera_resets,checks=line_checks;
         assert(story_scenes::request("ease","far-view"));test_tick(&cpu);assert(story_scenes::active());
