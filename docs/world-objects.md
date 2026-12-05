@@ -718,7 +718,7 @@ back at the same place and the same scale:
    export's objects), with the settings in [What the import fixes](mod-editor.md#what-the-import-fixes-for-you).
    The export's own objects and textures are the game's: never in your file or your mod.
 4. In the editor, import the file (Outliner → Models, or `import_model`). Several objects, quads, vertex
-   colours, a blended material or too large textures are fixed on import, each with a note.
+   colours or too large textures are fixed on import, each with a note.
 5. Go to the island (Link in its sea square) and add it: **Add actor → Your model**, or `add_actor
    {"type": "model", "model": "windfallextension"}`. A model made away from its origin is placed at the
    room's origin, the square's centre at sea level, unturned, so it stands where you modelled it; the status
@@ -916,7 +916,7 @@ through the water is in the way (a wall or a pillar standing in it, a house reac
 than the water inside its shore). A house or another object placed later is checked against the water the
 same way.
 
-Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 8 models; a pond has 3 to
+Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 16 models; a pond has 3 to
 48 points, a river 2 to 32 (turns of at most 120 degrees), a waterfall is 100 to 4,000 units wide and falls 80
 to 6,000; the water surface has at most 1,024 triangles. Each prepared body takes about 0.6 to 1 MiB of
 the room's model memory (the surface's water textures and the banks' ground texture come from your game
