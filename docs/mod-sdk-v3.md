@@ -2204,6 +2204,37 @@ python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wai
 - `--model` names the model when an archive has several. An unknown model or
   clip is refused with the names the archive has.
 
+#### Own clips on a game character
+
+A package can give a game character clips of its own (Ho Ho raising his arms,
+pointing, laughing) and play them in a demo on the game's own model:
+
+```json
+"models": [{"id": "hoho_moves", "kind": "game_clips", "source": "assets/hoho_anims.glb",
+            "archive": "Ah", "game_model": "ah"}]
+```
+
+```json
+{"id": "hoho", "model": {"archive": "AhM", "file": "ah.bdl"},
+ "clips": [{"frame": 0, "archive": "AhM", "file": "startle.bck", "loop": false},
+           {"frame": 70, "archive": "AhM", "file": "arms_out.bck", "loop": false}]}
+```
+
+- `source` is a `.glb` of animations only, on joints named as the character's
+  (export its skeleton with `game_skeleton.py`, see above). Each glTF animation is
+  a clip by its name; a joint the clips don't move keeps the model's bind pose.
+- When the package starts, the port makes a renamed copy of the game's archive
+  from your own game files, `<archive>M` (`AhM`): the same model, materials and
+  textures, with your clips after the game's own (`ah_wait01.bck` stays there).
+  A demo's model actor plays them from that archive. The copy is in your mod data
+  on this computer, never in the package, and the game's own `Ah` isn't touched:
+  the resident Ho Ho stays as he is.
+- Refused, with the reason in the log: a clip on a joint the model doesn't have
+  (the message names the model's joints), a clip with the name of one of the
+  game's own clips, a game archive named like the copy, an archive name over 10
+  letters, and a second package making the same copy.
+- The copy is for demos; a placed mod actor can't use a `game_clips` model.
+
 #### Fades and stage changes
 
 `fade_out` fades the picture to black at a frame while the demo's actors play
