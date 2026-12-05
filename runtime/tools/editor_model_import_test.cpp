@@ -281,19 +281,28 @@ int main() {
         assert(has(r.notes, "COLOR_0, TEXCOORD_1"));
         assert(json_of(r.glb).get("meshes").array[0].get("primitives").array[0].get("attributes").object.size() == 3);
     }
-    // blended materials: a cut-out when the texture has transparent parts, else opaque; never refused
+    // blended materials stay blended (soft glows); a file that fits with them is kept byte for byte
     {
         Builder b;
-        const double leaves = b.material("leaves", b.image(png(64, 8, true, 0)), "BLEND");
+        const double glow = b.material("glow", b.image(png(64, 8, true, 0)), "BLEND");
         const double glass = b.material("glass", b.image(png(64, 8, false)), "BLEND");
-        b.node("tree", b.mesh("tree", {b.primitive(quad(), leaves, 4, kQuad), b.primitive(quad(2), glass, 4, kQuad)}));
+        b.node("lamp", b.mesh("lamp", {b.primitive(quad(), glow, 4, kQuad), b.primitive(quad(2), glass, 4, kQuad)}));
+        const auto in = b.glb();
+        static_models::ModelInfo info;
+        std::string why;
+        assert(static_models::validate_glb(in, info, why));
+        mi::Result r;
+        assert(mi::fix(in, r, why) && !r.changed && r.glb == in);
+    }
+    {
+        Builder b;
+        const double glow = b.material("glow", b.image(png(64, 8, true, 0)), "BLEND");
+        Value p = b.primitive(quad(), glow, 4, kQuad);
+        p["attributes"]["TEXCOORD_1"] = b.floats(std::vector<float>(8, 0.f), "VEC2", 2);  // something to fix
+        b.node("lamp", b.mesh("lamp", {p}));
         static_models::ModelInfo info;
         const auto r = fixed(b.glb(), info);
-        assert(info.cutout_count == 1);
-        const Value d = json_of(r.glb);
-        assert(d.get("materials").array[0].get("alphaMode").string() == "MASK" && d.get("materials").array[0].get("alphaCutoff").number == 0.5);
-        assert(d.get("materials").array[1].get("alphaMode").type == Value::Null);
-        assert(has(r.notes, "leaves is drawn as a cut-out") && has(r.notes, "glass has no transparent parts"));
+        assert(info.cutout_count == 0 && json_of(r.glb).get("materials").array[0].get("alphaMode").string() == "BLEND");
     }
     // over the texture budget: scaled down together until they fit 1 MiB; odd sizes rounded to sizes the game takes
     {

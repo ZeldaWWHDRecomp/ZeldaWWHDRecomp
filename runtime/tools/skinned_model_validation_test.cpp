@@ -39,6 +39,9 @@ int main(){skinned_models::ModelInfo info;std::string why;Fixture f;auto valid=[
     x=f;x.doc["materials"].array[0]["doubleSided"]=true;assert(valid(x)&&info.double_sided_count==1);
     x=f;x.doc["materials"].array[0]["alphaMode"]="BLEND";bad(x);assert(why.find("alphaMode BLEND")!=std::string::npos);
     x=f;add_primitive(x,1);assert(valid(x)&&info.material_count==2&&info.vertex_count==6&&info.triangle_count==2&&info.images.size()==1&&info.joints==2);
+    // the materials' names, as a manifest names them for glows and colours (skinned_model_textures)
+    x=f;add_primitive(x,1);x.doc["materials"].array[0]["name"]="brass";x.doc["materials"].array[1]["name"]="band";x.doc["materials"].array[1]["alphaMode"]="MASK";
+    assert(valid(x)&&(info.material_names==std::vector<std::string>{"brass","band"}));
     x=f;add_primitive(x,1);x.doc["meshes"].array[0]["primitives"].array[1]["attributes"].object.erase("WEIGHTS_0");bad(x); // every primitive needs its skin weights
     x=f;add_primitive(x,1);{const auto wi=x.floats({1,0,0,0,.5,.25,0,0,1,0,0,0},"VEC4",3);x.doc["meshes"].array[0]["primitives"].array[1]["attributes"]["WEIGHTS_0"]=int(wi);}bad(x);assert(why.find("normalized")!=std::string::npos);
     x=f;add_primitive(x,1);{const auto ji=x.add({0,1,0,0,0,2,0,0,0,1,0,0},5121,"VEC4",3);x.doc["meshes"].array[0]["primitives"].array[1]["attributes"]["JOINTS_0"]=int(ji);}bad(x); // joint 2 outside the skeleton
