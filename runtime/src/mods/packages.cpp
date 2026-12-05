@@ -1,3 +1,4 @@
+#include "game_clips_source.h"
 #include "../exception_report.h"
 #include "packages.h"
 #include "build_constraint.h"
@@ -244,6 +245,7 @@ Manifest manifest(const fs::path& path){
         require(fs::is_regular_file(checked)&&fs::file_size(checked)<=static_models::kMaxSourceBytes,"Missing or oversized model source");
         std::ifstream input(checked,std::ios::binary);std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
         static_models::ModelInfo info;
+        if(model.kind=="game_clips"){require(game_clips_source::check(bytes,model_error),"Model "+model.id+": "+model_error);continue;}  // the model is the game's (game_clips.py)
         if(model.kind=="skinned"){skinned_models::ModelInfo skin;require(skinned_models::validate_glb(bytes,skin,model_error,static_models::limits(model.high)),"Model "+model.id+": "+model_error);info=skin;
             for(const auto&[texture,file]:model.textures){auto picture=path;for(const auto& part:fs::path(file)){picture/=part;require(!fs::is_symlink(picture),"Model texture paths may not use symlinks");}m.world_pictures.insert(file);}
             require(skinned_models::textures(model,path,bytes,skin,nullptr,model_error),"Model "+model.id+": "+model_error);}
