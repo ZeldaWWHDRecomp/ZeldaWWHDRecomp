@@ -522,7 +522,7 @@ int main(){
         assert(!story_scenes::active()&&std::fabs(fade_rate-1.f/30)<1e-6f&&ld8(kPlay+0x5C22)==0);
         st32(graphics+8,f32_as_u32(0.f));st32(graphics+0xC,f32_as_u32(-0.04f));  // the game's own fade-in on the new stage
         test_tick(&cpu);assert(black());  // held black over it
-        for(unsigned i=0;i<9;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // the new stage's light settles (12 steps)
+        for(unsigned i=0;i<15;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}  // the light settles and Link takes his first steps (18)
         for(unsigned i=0;i<3&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/28)<1e-6f&&ld8(kPlay+0x5C22)==0);  // opens over the game's 28 steps
         for(unsigned i=0;i<28;++i)test_tick(&cpu);
@@ -550,15 +550,16 @@ int main(){
         for(unsigned i=0;i<12&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/28)<1e-6f);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);
-        // a fade_in demo that starts while the curtain opens closes it again: back the way it came (a fade, no jump to
-        // black), then its own fade-in
+        // a fade_in demo that starts while the curtain opens: the picture is held at the level it reached (no dip, no
+        // blink), and the demo's fade-in goes on from there
         stage("sea");assert(story_scenes::request("fades","fly"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);stage("isle");test_tick(&cpu);assert(!story_scenes::active());
         for(unsigned i=0;i<40&&fade_rate>0;++i)test_tick(&cpu);
         assert(fade_rate<0);test_tick(&cpu);  // opening
-        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active()&&fade_rate>0&&fade_rate<1);  // a fade back, not a jump (rate 1)
-        for(unsigned i=0;i<5;++i)test_tick(&cpu);assert(black());
-        demo_frame=10;test_tick(&cpu);assert(std::fabs(fade_rate+1.f/20)<1e-6f);
+        st32(graphics+8,f32_as_u32(0.7f));st32(graphics+0xC,f32_as_u32(-1.f/28));  // the picture part way in
+        assert(story_scenes::request("fades","land"));test_tick(&cpu);assert(story_scenes::active());
+        for(unsigned i=0;i<5;++i){test_tick(&cpu);assert(u32_as_f32(ld32(graphics+8))==0.7f&&u32_as_f32(ld32(graphics+0xC))==0.f);}  // held there: no dip
+        demo_frame=10;test_tick(&cpu);assert(std::fabs(u32_as_f32(ld32(graphics+0xC))+1.f/20)<1e-6f&&u32_as_f32(ld32(graphics+8))==0.7f);  // on from there
         demo_poll=2;for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
         for(unsigned i=0;i<25;++i)test_tick(&cpu);
         // Link not yet on the new stage (his actor comes some steps after its first frame): the curtain waits for him and
@@ -568,7 +569,7 @@ int main(){
         const uint32_t link=ld32(kPlay+0x5B34);st32(kPlay+0x5B34,0);stage("isle");
         for(unsigned i=0;i<30;++i){test_tick(&cpu);assert(black()&&fade_rate>0);}
         st32(kPlay+0x5B34,link);
-        for(unsigned i=0;i<2;++i){test_tick(&cpu);assert(fade_rate>0);}
+        for(unsigned i=0;i<17;++i){test_tick(&cpu);assert(fade_rate>0);}
         for(unsigned i=0;i<3&&fade_rate>0;++i)test_tick(&cpu);
         assert(std::fabs(fade_rate+1.f/28)<1e-6f);
         for(unsigned i=0;i<30;++i)test_tick(&cpu);

@@ -2138,8 +2138,9 @@ next stage while the demo carries him.
 - The black lasts about as long as the game's own at a stage change: the new
   stage's loading (as the game's, about a second), then 12 frames on the new
   stage for its light to settle, and at least 30 frames in all. It also waits
-  until Link has been on the new stage for 3 frames, so a scene his first steps
-  start (a quest step his code sets, a trigger where he arrives) is waited for.
+  until Link has been on the new stage for 18 frames, so a scene his first steps
+  start (a quest step his code sets once his room is known, a trigger where he
+  arrives) is waited for.
   A `fade_in` waits for the same. A scene that a mod's code starts later than
   that isn't waited for.
 - From the frame `fade_out` is black, the picture stays black until it opens
@@ -2153,7 +2154,7 @@ next stage while the demo carries him.
   long, over 28 frames. The HUD comes back once the picture is in.
 - A demo with `fade_in` that starts while the picture is not black starts
   black and opens after its `hold` alone. One that starts while the black is
-  opening fades it back first.
+  opening holds the picture where it is and fades in from there.
 - `fade_out` comes after `fade_in`'s `hold` when a demo has both.
 - Loading a state ends the black: the state brings its own picture.
 
