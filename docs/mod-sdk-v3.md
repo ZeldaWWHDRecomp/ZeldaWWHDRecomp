@@ -2186,6 +2186,24 @@ use).
   frame order.
 - Thunder and wind can't be set.
 
+#### A game character's skeleton
+
+To author your own clips for a character from the game, export its skeleton
+from your own game files:
+
+```
+python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wait01 -o PRIVATE_ah.glb
+```
+
+- The `.glb` holds the model's joints (names, hierarchy and bind pose) as glTF
+  nodes, in metres as mod models are authored, with no mesh. Each `--pose` adds
+  that clip's first frame as a one-key animation (`ah_wait01` is Ho Ho's rest).
+- The file holds the game's data. Its name must contain `PRIVATE`, and it is
+  never written into a mod package (a folder with a `manifest.json`). Keep it
+  on your computer: a package ships only the clips you author against it.
+- `--model` names the model when an archive has several. An unknown model or
+  clip is refused with the names the archive has.
+
 #### Fades and stage changes
 
 `fade_out` fades the picture to black at a frame while the demo's actors play
