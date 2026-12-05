@@ -306,6 +306,9 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","show":{"keys":[{"frame":0,"value":0.5}]}}]})"), "0 (not drawn) or 1"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Link","hidden":true}]})"), "room's own actors"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","params":2,"hidden":true}]})"), "room's own actors"));
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":false,"hidden":true}]})").actors[0].hidden);  // spawn false: the room's own
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":"always","hidden":true}]})"), "room's own actors"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":true,"hidden":true}]})"), "room's own actors"));
     // music: cues started or stopped at demo frames
     {
         const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");

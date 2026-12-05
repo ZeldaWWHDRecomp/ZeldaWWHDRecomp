@@ -367,7 +367,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 }
             }
             if (a.object.contains("hidden") || a.object.contains("show")) {
-                if (x.kind != Actor::Kind::Game || a.object.contains("spawn") || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors");
+                if (x.kind != Actor::Kind::Game || x.spawn != !a.object.contains("spawn") || x.own || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors (no params; \"spawn\" may only be false)");
                 if (a.object.contains("hidden") && a.object.contains("show")) return fail(why, "demo actor " + x.id + ": hidden or show, not both");
                 if (a.object.contains("hidden") && a.get("hidden").type != Value::Bool) return fail(why, "demo actor " + x.id + ": hidden must be true or false");
                 x.hidden = a.get("hidden").boolean;
