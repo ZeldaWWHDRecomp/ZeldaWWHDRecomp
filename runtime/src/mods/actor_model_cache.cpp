@@ -5,6 +5,12 @@
 #include "skinned_model_textures.h"
 #include "../platform/process.h"
 #include <algorithm>
+#include <atomic>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +22,18 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+namespace {
+// a name part no other process or call has: the process id and a counter (side files of one model's preparation)
+std::string unique_suffix(){
+    static std::atomic<unsigned> counter{0};
+#ifdef _WIN32
+    const long pid=long(_getpid());
+#else
+    const long pid=long(::getpid());
+#endif
+    return std::to_string(pid)+"."+std::to_string(counter.fetch_add(1));
+}
+}
 namespace actor_model_cache {
 namespace {
 struct Entry {std::string mod,model,path;unsigned triangles=0;story_notebook::WorldPoint minimum,maximum;std::vector<std::string> clips;mod_actor::ModelRig rig;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;bool shoreline=false;std::string material;};
@@ -119,7 +137,8 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     check(shoreline||material.empty(),"A water surface is a shoreline model");
     if(shoreline){check(!collision&&model.kind=="static","Shoreline requires a collision-free static model");command.push_back("--shoreline");if(!material.empty())command.insert(command.end(),{"--shoreline-material",material});}
     // a detailed model's compressed pictures, for the converter to place; it is done with the file afterwards
-    const auto textures_path=destination.string()+".textures";struct Remove {std::string path;~Remove(){std::error_code e;if(!path.empty())fs::remove(path,e);}} remove_textures{model.high?textures_path:std::string()};
+    // its name is this process's own: two games preparing the same model into one cache never remove each other's
+    const auto textures_path=destination.string()+".textures."+unique_suffix();struct Remove {std::string path;~Remove(){std::error_code e;if(!path.empty())fs::remove(path,e);}} remove_textures{model.high?textures_path:std::string()};
     if(model.high){const auto data=actor_textures_bc::pack(pictures);std::ofstream file(textures_path,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));file.close();check(bool(file),"Cannot write the model's compressed textures");command.insert(command.end(),{"--textures",textures_path});}
     const bool looks=model.kind=="skinned"&&(model.high||!model.looks.empty());if(looks&&!model.high)command.push_back("--looks");
     const auto process=host::run_process(command);

@@ -662,10 +662,8 @@ def build(game, path, identity, out, textures=None, looks=False):
     packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':files[names[1]]}))
     info.update(identity=identity,converter_version=VERSION,animation_converter_version=actor_animation.VERSION,converter_sources=source_hashes,cache_key=key,archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
     os.makedirs(os.path.dirname(os.path.abspath(out)),exist_ok=True)
-    with open(out+'.tmp','wb') as target:target.write(packed)
-    os.replace(out+'.tmp',out)
-    with open(out+'.json.tmp','w') as target:json.dump(info,target,sort_keys=True);target.write('\n')
-    os.replace(out+'.json.tmp',out+'.json');return info
+    base.atomic_write(out,packed)  # (temporary files of this process's own: parallel conversions of one model)
+    base.atomic_write(out+'.json',json.dumps(info,sort_keys=True)+'\n');return info
 
 
 def read_file(path, limit=static.MAX_SOURCE):
