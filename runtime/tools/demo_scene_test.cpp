@@ -300,6 +300,7 @@ int main() {
         std::u16string u = u"Hoy!";
         text_voice::apply_text(v.messages[0].voice, u);  // an opening sound: the text as it is
         assert(u == u"Hoy!" && text_voice::opening(v.messages[0].voice) == 95 && text_voice::opening(v.messages[1].voice) == 0);
+        assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"WREN!!","voice":"orca_yell"}]})").messages[0].voice == (text_voice::Voice{K::Opening, 6}));  // an old man's yell
         for (const auto& n : text_voice::kNamed) assert(n.voice.kind == K::None || (n.voice.kind == K::Opening ? text_voice::opening_known(n.voice.value) : std::find(std::begin(text_voice::kTags), std::end(text_voice::kTags), n.voice.value) != std::end(text_voice::kTags)));
     }
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"x","voice":"wren"}]})"), "unknown voice \"wren\""));

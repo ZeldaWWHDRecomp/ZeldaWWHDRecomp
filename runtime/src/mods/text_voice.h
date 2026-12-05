@@ -33,6 +33,7 @@ inline constexpr Named kNamed[] = {
     {"beedle", {Voice::Kind::Opening, 122}, "Beedle: OHHHHH! A customer!"},
     {"beedle_laugh", {Voice::Kind::Tag, 125}, "Beedle: Yuk yuk yuk!"},
     {"ho_ho", {Voice::Kind::Tag, 259}, "Ho Ho: Ho ho!"},
+    {"orca_yell", {Voice::Kind::Opening, 6}, "Orca: Ah! Stop! Desist! (an old man's yell)"},
 };
 // the clips the game's own messages use (US English message sets), the only ones a number may name
 inline constexpr uint16_t kTags[] = {3, 4, 5, 6, 8, 10, 30, 36, 42, 44, 52, 59, 65, 69, 70, 84, 87, 91, 125, 126, 127, 128, 134,

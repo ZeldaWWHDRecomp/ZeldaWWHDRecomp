@@ -2068,6 +2068,7 @@ character makes as the box opens. Without `voice` the box is silent.
 | `beedle` | Beedle: "OHHHHH! A customer!" |
 | `beedle_laugh` | Beedle: "Yuk yuk yuk!" |
 | `ho_ho` | Ho Ho: "Ho ho!" |
+| `orca_yell` | Orca: "Ah! Stop! Desist!" (an old man's yell) |
 
 - `{"opening": n}`: the sound a game message opens its box with (its attribute;
   Aryll's "Hoy!" is 95). Only numbers a game message uses are taken.
