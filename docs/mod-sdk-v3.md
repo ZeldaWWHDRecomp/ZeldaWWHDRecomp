@@ -1357,8 +1357,25 @@ instance in the active scene and bakes rigid node transforms, including scale;
 one exported metre becomes 100 game units. The manifest's position and
 collision dimensions use game units. The converter preserves the authored
 origin. Use base colour textures with no tint. Alpha clip (`MASK`) cut-outs and
-double-sided materials are supported; blended transparency and additional PBR
-texture inputs (metallic-roughness, normal, occlusion, emissive) are refused.
+double-sided materials are supported; additional PBR texture inputs
+(metallic-roughness, normal, occlusion, emissive) are refused.
+
+**Soft glows, beams and light spots.** A material with `alphaMode` `BLEND` is
+drawn like the game's own glows: its texture's alpha blends it over what is
+behind it (soft edges, a fading beam), in the game's translucent pass after the
+world, and it hides nothing behind it (no depth write). For light, give the
+material `"extras": {"blend": "add"}` (a custom property `blend` = `add` in
+Blender): its colour, weighted by the alpha, is added to what is behind, as the
+lantern light and auras of the game are. `"blend": "alpha"` is the default.
+
+- Only the texture's alpha counts. Vertex colours (`COLOR_0`, ...) may be
+  exported along but are not drawn, so paint the fade into the texture.
+- Blended materials are for rigid models (static and placed mod actors). A
+  skinned model takes `OPAQUE` or `MASK`.
+- Several blended objects are not sorted among themselves. Overlapping additive
+  ones just add up; overlapping alpha-blended ones may show in either order.
+- Stage room materials take the game's own materials by name (below); this
+  mode is for mod models.
 
 The player's machine converts the original GLB to Wii U BFRES using a static
 material, toon texture and shader from the player's own game (for several

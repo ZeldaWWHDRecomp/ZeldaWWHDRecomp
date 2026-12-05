@@ -18,8 +18,9 @@ Material kinds:
   doubleSided (either kind): the faces get a mirrored back copy with reversed winding and normals,
            so both sides are lit from their own side (the template shaders light back faces as if
            they faced away from the light; culling stays on).
-Blended transparency is refused by the reader: the template family has no blended material, and
-blending would need depth sorting the actor draw path doesn't do.
+  blend, add  blended (glTF alphaMode BLEND; extras "blend": "add"): a copy of the cut-out material with the
+           render state and draw buffer of the game's own glows (BLEND_KINDS below): soft alpha over what is
+           behind, or added light. Not sorted among themselves.
 """
 import struct
 
@@ -33,9 +34,52 @@ import notebook_model as base  # noqa: E402
 BuildError = base.BuildError
 
 # GX2 render state words in a BFRES 3.x material (FMAT +0x20, 12 words)
-RS_FLAGS, RS_POLYGON, RS_DEPTH, RS_ALPHA, RS_ALPHA_REF = 0, 1, 2, 3, 4
-MODE_OPAQUE, MODE_ALPHA_MASK = 1, 2
+RS_FLAGS, RS_POLYGON, RS_DEPTH, RS_ALPHA, RS_ALPHA_REF, RS_COLOR, RS_BLEND = 0, 1, 2, 3, 4, 5, 7
+MODE_OPAQUE, MODE_ALPHA_MASK, MODE_TRANSLUCENT = 1, 2, 3
 ALPHA_TEST_ENABLE, ALPHA_FUNC_GEQUAL = 8, 6
+
+# Blended materials (glTF alphaMode BLEND; extras "blend": "add" for light): a copy of the template's cut-out material
+# (its shader writes the texture's alpha) with the render state the game's own glows and beams have (Always.bfres ib
+# "aura", Kantera "_hikari1": additive; yazirushi_01 "yj_hamro5": blended): translucent, blending on, depth test without
+# depth write, no alpha test, and render info draw_buffer_type 4, the translucent pass those glows are drawn in
+# (after the opaque world, so what is behind shows through).
+BLEND_KINDS = ('blend', 'add')
+DEPTH_WRITE = 4                 # GX2 depth control: depth write enable
+COLOR_BLEND_ON = 0x00CC0100     # GX2 colour control: copy, blending on for target 0
+BLEND_ALPHA = 0x25040504        # GX2 blend control: src alpha, one minus src alpha (colour and alpha)
+BLEND_ADD = 0x21040104          # src alpha, one: additive
+DRAW_BUFFER_TRANSLUCENT = 4
+
+
+def template_kind(kind):
+    """The template material a kind is copied from."""
+    return 'mask' if kind in BLEND_KINDS else kind
+
+
+def blend_state(words, kind):
+    """A blended kind's render state words (in place)."""
+    words[RS_FLAGS] = (words[RS_FLAGS] & ~0x33) | 0x10 | MODE_TRANSLUCENT
+    words[RS_DEPTH] = words[RS_DEPTH] & ~DEPTH_WRITE
+    words[RS_ALPHA] = 3
+    words[RS_ALPHA_REF] = 0x3F800000
+    words[RS_COLOR] = COLOR_BLEND_ON
+    words[RS_BLEND] = BLEND_ADD if kind == 'add' else BLEND_ALPHA
+
+
+def set_draw_buffer(f, material, value):
+    """A material's render info draw_buffer_type (its own copy, game_piece_model.copy_material)."""
+    for name, at in f.dict(f.rel(material + 0x1C)):
+        if name == 'draw_buffer_type':
+            f.put('I', at + 8, value)
+            return
+    raise BuildError('the template material has no draw_buffer_type')
+
+
+def draw_buffer(f, material):
+    for name, at in f.dict(f.rel(material + 0x1C)):
+        if name == 'draw_buffer_type':
+            return f.u32(at + 8)
+    return None
 
 
 def require(ok, message):
@@ -154,7 +198,7 @@ def write_textures(w, model, opaque=OPAQUE, mask=MASK):
     fm, fvtx, shape, kinds, all_textures = check_template(src, opaque, mask)
     # textures: one per image, plus the template materials' other textures (the toon ramp) once
     texture_at, texture_names = {}, []
-    used_kinds = sorted({m.kind for m in model.materials})
+    used_kinds = sorted({template_kind(m.kind) for m in model.materials})
     for kind in used_kinds:
         for t in kinds[kind][1][1:]:
             if t not in texture_at:
@@ -204,8 +248,8 @@ def write_model(w, model, identity, texture_at, colour, opaque=OPAQUE, mask=MASK
     # materials: the template material, each with its own colour texture and kind
     materials = []
     for i, m in enumerate(model.materials):
-        require(m.kind in kinds, 'unknown material kind')
-        material, ref_names = kinds[m.kind]
+        require(template_kind(m.kind) in kinds, 'unknown material kind')
+        material, ref_names = kinds[template_kind(m.kind)]
         textures = dict(texture_at)
         textures[ref_names[0]] = texture_at[colour[m.image]]
         name = 'mm_material%02d' % i
@@ -217,6 +261,9 @@ def write_model(w, model, identity, texture_at, colour, opaque=OPAQUE, mask=MASK
         if m.kind == 'mask':  # the template's own alpha test, with the author's cutoff
             words[RS_ALPHA] = ALPHA_TEST_ENABLE | ALPHA_FUNC_GEQUAL
             words[RS_ALPHA_REF] = struct.unpack('>I', struct.pack('>f', m.cutoff))[0]
+        if m.kind in BLEND_KINDS:
+            blend_state(words, m.kind)
+            set_draw_buffer(out, dst, DRAW_BUFFER_TRANSLUCENT)
         struct.pack_into('>12I', out.b, state, *words)
         materials.append((name, dst))
     out.set_rel(dst_model + 0x18, append_dictionary(out, materials))
@@ -320,5 +367,11 @@ def validate_bfres(data, identity, model):
                 f.u32(surface + 0x20) == width * height * 4 and 0 < f.rel(texture + 0xB0) <= len(data) - width * height * 4,
                 'output texture span invalid')
         flags, alpha = f.u32(f.rel(at + 0x20)), f.u32(f.rel(at + 0x20) + 12)
-        require((flags & 3, bool(alpha & ALPHA_TEST_ENABLE)) == ((MODE_ALPHA_MASK, True) if m.kind == 'mask' else (flags & 3, False)),
-                'output material kind mismatch')
+        if m.kind in BLEND_KINDS:
+            words = struct.unpack_from('>12I', f.b, f.rel(at + 0x20))
+            require(flags & 3 == MODE_TRANSLUCENT and not alpha & ALPHA_TEST_ENABLE and not words[RS_DEPTH] & DEPTH_WRITE and
+                    words[RS_BLEND] == (BLEND_ADD if m.kind == 'add' else BLEND_ALPHA) and draw_buffer(f, at) == DRAW_BUFFER_TRANSLUCENT,
+                    'output blended material mismatch')
+        else:
+            require((flags & 3, bool(alpha & ALPHA_TEST_ENABLE)) == ((MODE_ALPHA_MASK, True) if m.kind == 'mask' else (flags & 3, False)),
+                    'output material kind mismatch')
