@@ -2222,6 +2222,30 @@ next stage while the demo carries him.
 - `fade_out` comes after `fade_in`'s `hold` when a demo has both.
 - Loading a state ends the black: the state brings its own picture.
 
+#### Shakes
+
+A demo can shake the camera and rumble the controller the way the game does for
+its earthquakes, landings and heavy blows (its own shake patterns):
+
+```json
+"shakes": [
+  {"frame": 40, "strength": 6},
+  {"frame": 90, "frames": 60, "strength": 3, "rumble": false}
+]
+```
+
+- Without `frames` a shake is a single jolt. With `frames` it is a quake that
+  lasts that long.
+- `strength` is 1–8 (default 4): the game's patterns, stronger and longer up
+  the scale. The game's own jolts use 2 for a light knock, 4 for most blows
+  and 7 for heavy ones.
+- `rumble: false` shakes only the camera. The rumble follows the player's
+  vibration setting, as in the game.
+- Up to 16 shakes, in frame order; quakes may not overlap. A quake still
+  running when the demo ends, or when the player skips the scene, stops there.
+- The camera shakes on a demo with its own camera (`camera` tracks). A demo
+  without one keeps the scene's held camera still; its shakes only rumble.
+
 
 ## Native particles (preview)
 

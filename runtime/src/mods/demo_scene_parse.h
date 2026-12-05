@@ -212,13 +212,32 @@ inline bool music(const Value& st, Demo& d, std::string& why) {
     }
     return true;
 }
+// "shakes": [{"frame", "frames" (a quake; without it a jolt), "strength" 1..8, "rumble"}]
+inline bool shakes(const Value& st, Demo& d, std::string& why) {
+    const auto& list = st.get("shakes");
+    if (list.type == Value::Null) return true;
+    if (list.type != Value::Array || list.array.size() > kMaxShakes) return fail(why, "shakes must be a list of up to 16");
+    uint32_t quake_end = 0;
+    for (const auto& v : list.array) {
+        Shake s;
+        if (!keys_only(v, {"frame", "frames", "strength", "rumble"}) || !integer(v.get("frame"), 0, d.frames > 0 ? d.frames - 1 : 0, s.frame)) return fail(why, "a shake needs a frame inside the demo");
+        if (v.object.contains("frames") && (!integer(v.get("frames"), 1, kMaxFrames, s.frames) || s.frame + s.frames > d.frames)) return fail(why, "a shake's frames must end inside the demo");
+        if (v.object.contains("strength") && !integer(v.get("strength"), 1, kMaxShakeStrength, s.strength)) return fail(why, "shake strength must be 1..8");
+        if (v.object.contains("rumble")) { if (v.get("rumble").type != Value::Bool) return fail(why, "shake rumble must be true or false"); s.rumble = v.get("rumble").boolean; }
+        if (!d.shakes.empty() && s.frame < d.shakes.back().frame) return fail(why, "shakes must be in frame order");
+        if (s.frames && s.frame < quake_end) return fail(why, "quakes may not overlap");
+        if (s.frames) quake_end = s.frame + s.frames;
+        d.shakes.push_back(s);
+    }
+    return true;
+}
 }  // namespace parse_detail
 
 inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
     using namespace parse_detail;
     using mods::json::Value;
     d = {};
-    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music"}) || st.get("type").string() != "demo")
+    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes"}) || st.get("type").string() != "demo")
         return fail(why, "unknown demo field");
     if (!integer(st.get("frames"), 1, kMaxFrames, d.frames)) return fail(why, "demo needs frames 1..9000");
     const auto& origin = st.get("origin");
@@ -399,7 +418,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             d.messages.push_back(x);
         }
     }
-    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why) || !parse_detail::music(st, d, why)) return false;
+    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why) || !parse_detail::music(st, d, why) || !parse_detail::shakes(st, d, why)) return false;
     if (d.actors.empty() && d.eye.keys.empty()) return fail(why, "demo needs a camera or actors");
     return true;
 }

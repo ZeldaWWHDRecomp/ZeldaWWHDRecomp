@@ -23,6 +23,9 @@ what is on `devel` and not released yet (also in the
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
+- **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
+  own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
+  1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
 - **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
   game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
   `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
