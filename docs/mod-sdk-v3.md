@@ -1876,6 +1876,10 @@ pier each time he walks out to the lookout after falling into the sea.
             "radius": 120, "again": true}
 ```
 
+A room or area scene that fails (a demo the game wouldn't start or play, an actor not ready in time) is armed again
+for its next trigger, twice a room visit at most, with a line in the log; a new room visit gives it two more tries.
+A scene the player skipped is never armed again.
+
 A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
 names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
 package loads. A stage that isn't built leaves the package's world content out, with a line in the log.
