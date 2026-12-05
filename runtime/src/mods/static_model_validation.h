@@ -181,7 +181,8 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
             return bad("extras blend must be \"alpha\" or \"add\", with alphaMode BLEND");
         const auto& cutoff=mat.get("alphaCutoff");
         if(cutoff.type!=Value::Null&&(!mask||cutoff.type!=Value::Number||!std::isfinite(cutoff.number)||cutoff.number<=0||cutoff.number>=1))return bad("alphaCutoff needs alphaMode MASK and a value between 0 and 1");
-        if(mask||blend)cutout_image[size_t(texture.get("source").number)]=true;  // its alpha is keptnames.push_back(mat.get("name").string());
+        if(mask||blend)cutout_image[size_t(texture.get("source").number)]=true;  // its alpha is kept
+        names.push_back(mat.get("name").string());
         cutouts+=mask;double_sided+=mat.get("doubleSided").type==Value::Bool&&mat.get("doubleSided").boolean;
         const auto& pbr=mat.get("pbrMetallicRoughness");
         if((mat.get("doubleSided").type!=Value::Null&&mat.get("doubleSided").type!=Value::Bool)||pbr.get("metallicRoughnessTexture").type!=Value::Null)return bad("unsupported material inputs");
