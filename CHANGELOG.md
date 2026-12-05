@@ -490,6 +490,12 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
+  the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
+  renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
+  From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
+  quit path on every system.
+
 - **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
   stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
   decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
