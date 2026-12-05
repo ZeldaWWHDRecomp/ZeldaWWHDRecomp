@@ -258,13 +258,11 @@ bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
     if (playing && !g_models_wait.pending) LOG("[demo] its models are in after %u steps: the demo goes on", g_models_wait.steps - 1);
     return wait;
 }
-void hold_demo_camera();  // below, with the held last shot
 void manager_update(Cpu* c) {
-    if (models_wait(c)) { hold_demo_camera(); c->r[3] = g_models_result; return; }
+    if (models_wait(c)) { c->r[3] = g_models_result; return; }
     g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
     g_models_result = result;
-    if (g_models_wait.pending) hold_demo_camera();  // its first update set the demo's first shot
     if (recorded() && ld32(g_arena + Phase) == 2) {
         const Cpu saved = *c;
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
@@ -977,14 +975,6 @@ void remove_demo(Cpu* c, bool skipped) {
 }  // namespace
 
 void forget_last_shot() { g_shot.valid = false; }
-// While a demo waits for its models (models_wait), its camera (the demo object's dDemo_camera_c at +0x84: flags u8 +4,
-// eye +0x18 (0x10), target +0x30 (0x40)) shows the previous demo's last shot, so a cut to the new shot comes with the
-// models in it, not a few frames before them
-void hold_demo_camera() {
-    const uint32_t pool = ld32(kDemoPool), camera = pool ? ld32(pool + 0x84) : 0;
-    if (!g_shot.valid || camera < 0x10000000u || camera >= 0x50000000u || !(ld8(camera + 4) & 0x50)) return;
-    for (uint32_t i = 0; i < 3; ++i) st32(camera + 0x18 + i * 4, f32_as_u32(g_shot.eye[i])), st32(camera + 0x30 + i * 4, f32_as_u32(g_shot.centre[i]));
-}
 
 bool hold_last_shot(uint32_t camera) {
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
