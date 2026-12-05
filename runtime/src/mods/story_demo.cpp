@@ -1358,6 +1358,11 @@ void draw_trace(Cpu* c) {
         else continue;  // Link
         if (drawn) ids += " " + a.id;
     }
+    // carried actors not taken over yet, and taken-over models before their new slot has the model, are drawn too
+    auto add = [&](const std::string& id) { if ((" " + ids + " ").find(" " + id + " ") == std::string::npos) ids += " " + id; };
+    for (const auto& m : g_carry_models) if (alive(m.actor, m.process) && shown(m.actor)) add(m.id);
+    for (const auto& m : g_taken_models) if (alive(m.actor, m.process) && shown(m.actor)) add(m.id);
+    for (const auto& ch : g_carry_characters) if (alive(ch.actor, ch.process) && shown(ch.actor)) add(ch.character);
     if (frame == kNoFrame) LOG("[demo] drawn f-:%s", ids.c_str());
     else LOG("[demo] drawn f%u:%s", frame, ids.c_str());
 }
