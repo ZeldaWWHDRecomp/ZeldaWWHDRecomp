@@ -26,6 +26,16 @@ what is on `devel` and not released yet (also in the
   smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
   (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
   doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
+- **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
+  own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
+  1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
 - **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
   game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
   `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
@@ -505,6 +515,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
+  actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
+  trigger, up to twice a room visit; a skipped scene is never armed again.
+
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
