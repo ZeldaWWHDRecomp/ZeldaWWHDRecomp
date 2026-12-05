@@ -83,6 +83,14 @@ struct Attach {
 // Time and weather at a frame: hour 0..24, rain 0..1 (0 no rain, 1 the game's full rain).
 struct TimeKey { uint32_t frame = 0; float hour = 0; bool operator==(const TimeKey&) const = default; };
 struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const WeatherKey&) const = default; };
+// The picture fading to black inside a demo while its actors play on (`fade_out`), and a demo that starts black and
+// fades in (`fade_in`). The black stays through a stage change in between (story_scenes.cpp, the curtain) until a
+// demo's fade_in or, without one, a short hold on the new stage. Demo frames (30 a second); the defaults are the game's
+// own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
+// so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
+inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
+struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
+struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
 struct Demo {
     uint32_t frames = 0;
     bool origin_link = false;
@@ -97,6 +105,8 @@ struct Demo {
     std::vector<TimeKey> time;
     std::vector<WeatherKey> weather;
     bool keep_time = false, keep_weather = false;  // otherwise both come back when the demo ends
+    std::optional<FadeOut> fade_out;
+    std::optional<FadeIn> fade_in;
     bool operator==(const Demo&) const = default;
 };
 // The demo's time and weather changes merged per frame, in frame order: each is one CHANGE cut of the

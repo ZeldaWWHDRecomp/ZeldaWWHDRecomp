@@ -271,6 +271,23 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"keep_time":true})"), "keep_time needs a time change"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"time":[{"frame":0,"hour":1},{"frame":1,"hour":2},{"frame":2,"hour":3},{"frame":3,"hour":4},{"frame":4,"hour":5}],
       "weather":[{"frame":5,"rain":1},{"frame":6,"rain":1},{"frame":7,"rain":1},{"frame":8,"rain":0}]})"), "at most at 8 frames"));
+    // fades: fade_out at a frame (the game's 30 frames by default), fade_in at once (the curtain holds the black), 28 in
+    {
+        const D::Demo f = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":150}})");
+        assert(f.fade_out && f.fade_out->frame == 150 && f.fade_out->frames == D::kFadeOutFrames && !f.fade_in);
+        const D::Demo g = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{}})");
+        assert(g.fade_in && g.fade_in->frames == D::kFadeInFrames && g.fade_in->hold == D::kFadeHoldFrames && !g.fade_out);
+        const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":12,"frames":40},"fade_out":{"frame":170,"frames":20}})");
+        assert(h.fade_in->hold == 12 && h.fade_in->frames == 40 && h.fade_out->frame == 170 && h.fade_out->frames == 20);
+        assert(D::kFadeOutFrames == 30 && D::kFadeHoldFrames == 0 && D::kFadeInFrames == 28);  // 60 out, 55 in at 60 fps
+    }
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{}})"), "fade_out needs a frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":31}})"), "fade_out needs a frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":10,"frames":0}})"), "fade_out frames must be 1..300"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"black":3}})"), "unknown fade_in field"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
     // a message's voice: a name, a game clip by number (opening sound or tag), or none
     {
         const D::Demo v = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"Hoy!","voice":"aryll_hoy"},{"frame":20,"text":"Ho ho!","voice":"ho_ho"},{"frame":30,"text":"...","voice":{"opening":173}},{"frame":40,"text":"Yuk!","voice":{"tag":125}},{"frame":50,"text":"Quiet."}]})");
