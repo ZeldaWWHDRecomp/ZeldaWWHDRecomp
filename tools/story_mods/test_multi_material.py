@@ -229,6 +229,37 @@ class MultiMaterialTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('>3f4f3f', out, bone + 0x14), (1, 1, 1, 0, 0, 0, 1, 0, 0, 0))
         self.assertEqual((f.u16(bone + 0xE), f.s32(bone + 0x3C)), (0, 0))
 
+    def test_blended_materials(self):
+        """alphaMode BLEND: a soft glow over what is behind; extras blend "add": light added to it. Both copy the cut-out
+        material (its shader writes the texture's alpha) with the game's own translucent state and draw buffer."""
+        mats = [{'name': 'wall'}, {'name': 'beam', 'alphaMode': 'BLEND', 'doubleSided': True},
+                {'name': 'spot', 'alphaMode': 'BLEND', 'extras': {'blend': 'add', 'other': 1}}]
+        parts, _ = self.parse(glb(mats, [(0, 1), (1, 1), (2, 1)]))
+        self.assertEqual([m.kind for m in parts.materials], ['opaque', 'blend', 'add'])
+        out = multi_material.build_bfres(rich_template(), parts, 'mod_glow', **NAMES)
+        f = base.Bfres(out)
+        (_, fm), = f.dict(f.rel(0x20))
+        materials = f.dict(f.rel(fm + 0x18))
+        states = [struct.unpack_from('>12I', out, f.rel(at + 0x20)) for _, at in materials]
+        buffers = [multi_material.draw_buffer(f, at) for _, at in materials]
+        self.assertEqual(states[0], OPAQUE_STATE)
+        self.assertEqual(buffers, [1, 4, 4])  # the translucent pass for both blended ones
+        for words, blend in ((states[1], 0x25040504), (states[2], 0x21040104)):
+            self.assertEqual(words[0] & 3, 3)                      # translucent
+            self.assertEqual(words[2], 0x49749736 & ~4)            # depth test kept, depth write off
+            self.assertEqual((words[3], words[4]), (3, 0x3F800000))  # no alpha test
+            self.assertEqual(words[5], 0x00CC0100)                 # blending on
+            self.assertEqual(words[7], blend)                      # src alpha with one minus src alpha, or one (additive)
+        programs = [f.cstr(f.rel(f.rel(at + 0x24) + 4)) for _, at in materials]
+        self.assertEqual(programs, ['Original_program', 'Original_cutout_program', 'Original_cutout_program'])
+        # the template's own materials keep their draw buffer (each copy has its own render info)
+        template = base.Bfres(rich_template())
+        (_, tfm), = template.dict(template.rel(0x20))
+        self.assertEqual([multi_material.draw_buffer(template, at) for _, at in template.dict(template.rel(tfm + 0x18))], [1, 1])
+        multi_material.validate_bfres(out, 'mod_glow', parts)
+        # vertex colours are allowed and not drawn
+        self.parse(glb(mats[1:2], [(0, 1)], extra=lambda d: d['meshes'][0]['primitives'][0]['attributes'].update(COLOR_0=d['meshes'][0]['primitives'][0]['attributes']['NORMAL'])))
+
     def test_shared_image_one_texture(self):
         two = [{'name': 'a'}, {'name': 'b', 'alphaMode': 'MASK'}]
         data = glb(two, [(0, 1), (1, 1)], images=[fixture.png(64, 8, bytes(64 * 8 * 4))],
@@ -241,7 +272,8 @@ class MultiMaterialTests(unittest.TestCase):
 
     def test_refusals_with_clear_messages(self):
         cases = [
-            (glb([{'name': 'glass', 'alphaMode': 'BLEND'}], [(0, 1)]), 'blended transparency'),
+            (glb([{'name': 'glow', 'alphaMode': 'BLEND', 'extras': {'blend': 'screen'}}], [(0, 1)]), 'extras blend must be "alpha" or "add"'),
+            (glb([{'name': 'glow', 'extras': {'blend': 'add'}}], [(0, 1)]), 'extras blend needs alphaMode BLEND'),
             (glb([{'name': 'm%d' % i} for i in range(17)], [(i, 1) for i in range(17)]), 'at most 16'),
             (glb([{}], [(0, 1)] * 33), '1 to 32'),
             (glb([{}, {}], [(0, 1)]), 'every material must be used'),

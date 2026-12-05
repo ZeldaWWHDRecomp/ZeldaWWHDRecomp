@@ -20,6 +20,10 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
+  game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
+  `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
+  possible. (`docs/mod-sdk-v3.md`, "Soft glows, beams and light spots".)
 - **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
   the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
   message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
