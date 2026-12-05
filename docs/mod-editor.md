@@ -447,7 +447,7 @@ water as soon as the game has prepared it (a few seconds).
 The window checks the drawing as it changes and lists what is wrong in red (warnings in yellow): an
 outline that crosses itself, too few or too many points, a pond whose water is above the highest ground of
 its sea square (the game doesn't find water there; see [Water](world-objects.md#water)), too many
-triangles for the water surface or the collision, a mod that would have more than 8 models (a body of water
+triangles for the water surface or the collision, a mod that would have more than 16 models (a body of water
 takes two), and what it would be in the way of: the island's people and their routes, doors, chests, event
 areas and other mods' objects (its floor and banks may meet the island's ground, and the ground of your mod's own
 objects it lies on, such as an island ground or a terrace: of those only what rises through the water counts). The outline turns red in
