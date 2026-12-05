@@ -302,6 +302,7 @@ std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host sid
 std::vector<size_t> g_clip_cursor;
 std::vector<demo_scene::ClipSpan> g_clip_spans;         // model actors' clips, for hold_clips
 demo_scene::HoldState g_clip_holds[33];                  // per demo slot
+struct Preroll { uint32_t id = 0, rate = 0; } g_prerolls[33];  // per demo slot: a first clip waiting for its frame
 uint32_t g_lease_serial = 0;
 // ids resolved against the game: "@Link" means Link's demo animation archive that is loaded now
 std::function<int32_t(const demo_scene::Resource&)> resolver(Cpu* c) {
@@ -493,6 +494,10 @@ bool begin(Cpu* c, std::string& why) {
     g_character_refs = compiled.characters;
     g_clip_spans = compiled.clip_spans;
     for (auto& h : g_clip_holds) h.clear();
+    for (auto& p : g_prerolls) p = {};
+    for (const auto& a : g_demo.actors)
+        if (a.kind == demo_scene::Actor::Kind::Model && a.clips.empty())
+            LOG("[demo] model actor %s has no clip: it shows its model's bind pose", a.id.c_str());
     g_clip_cursor.assign(compiled.characters.size(), 0);
     // every participant must exist: the game refuses a whole demo when one named actor is missing
     for (const auto& name : compiled.participants) {
@@ -770,6 +775,28 @@ void hold_clips(Cpu* c) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
         if (slot < 0x10000000u || slot >= 0x50000000u) continue;
         const uint32_t id = ld32(slot + 0x2C);
+        // a model's first clip before its frame: standing in its first pose (the clip player still, at frame 0);
+        // at its frame it plays from its start
+        auto& pre = g_prerolls[index];
+        if (id & 0x10000u) {
+            const bool now = demo_scene::prerolled(g_clip_spans, frame, id);
+            if (now || pre.id == id) {
+                const uint32_t actor = demo00_of(index), morf = actor ? ld32(actor + kDemo00Morf) : 0;
+                if (morf >= 0x10000000u && morf < 0x50000000u && ld32(actor + kDemo00Loaded) == id) {
+                    if (now) {
+                        if (pre.id != id) pre = {id, ld32(morf + 0x98)};
+                        st32(morf + 0x98, f32_as_u32(0.f));
+                        st32(morf + 0x9C, f32_as_u32(0.f));
+                    } else {
+                        st32(morf + 0x98, pre.rate);
+                        st32(morf + 0x9C, f32_as_u32(0.f));
+                        if (trace) LOG("[demo-hold] f%u slot %u: clip %X starts at its frame", frame, index, id);
+                        pre = {};
+                    }
+                }
+                if (now) continue;
+            }
+        }
         if (!(id & 0x10000u) || !demo_scene::held(g_clip_spans, frame, id)) { g_clip_holds[index].clear(); continue; }
         if (id == ld32(slot + 0x5C)) {
             const float shown = u32_as_f32(ld32(slot + 0x30)), held = g_clip_holds[index].step(id, shown, u32_as_f32(ld32(slot + 0x38)));

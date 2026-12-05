@@ -170,17 +170,25 @@ struct CharacterRef { std::string name, character; std::vector<NamedClip> clips;
 // The game's player of a demo clip (dDemo_setDemoData: setFrame(frame - 1), then play) plays it in the clip's own
 // mode, a loop for the game's clips; past its end it wraps to the first pose whatever the demo's frame does. A clip
 // that doesn't loop is held: its demo frame stays inside the clip (hold_frame), so it ends on its last pose.
-struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true; bool operator==(const ClipSpan&) const = default; };
+// preroll: the frames before a model actor's first clip, which has it from frame 0 standing in its first pose (the
+// game's demo model gets its clip player only when its first update has a clip: one set later never played)
+struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; bool operator==(const ClipSpan&) const = default; };
 // true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
 // clip at that frame, on another actor, leaves it alone: the slot doesn't say whose it is)
 inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
     bool hold = false;
     for (const auto& s : spans)
-        if (s.id == id && frame >= s.from && frame < s.to) {
+        if (!s.preroll && s.id == id && frame >= s.from && frame < s.to) {
             if (s.loop) return false;
             hold = true;
         }
     return hold;
+}
+// true while a model actor stands in its first clip's first pose before that clip's frame
+inline bool prerolled(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    for (const auto& s : spans)
+        if (s.preroll && s.id == id && frame >= s.from && frame < s.to) return true;
+    return false;
 }
 // the demo frame a held clip is shown at: the game sets frame - 1 (whole frames) and plays one step on, which must
 // stay below the clip's end (`end`, its frame count) not to wrap; so it ends one frame before its end frame, the

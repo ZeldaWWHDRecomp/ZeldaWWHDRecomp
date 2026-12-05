@@ -180,6 +180,21 @@ int main() {
         D::HoldState fast;  // at a high speed the end is never seen, only the wrap
         assert(fast.step(0x10001, 30.f, 33.f) == 30.f && fast.step(0x10001, 2.f, 33.f) == 32.5f);
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","clips":[{"frame":0,"archive":"Dk","file":"a.bck","blend":61}]}]})"), "clip blend must be 0..60"));
+        // a model actor's first clip after frame 0: the model has it from frame 0, standing in its first pose until then
+        const D::Demo late = parsed(R"({"type":"demo","frames":120,"actors":[{"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"},
+            "clips":[{"frame":12,"archive":"AhM","file":"arms_hold.bck","loop":false},{"frame":60,"archive":"AhM","file":"hug.bck","loop":false,"blend":12}]}]})");
+        D::Compiled lc;
+        assert(D::compile(late, [](const D::Resource& r) -> int32_t { return r.file == "ah.bdl" ? 1 : r.file == "arms_hold.bck" ? 2 : 3; }, lc, why));
+        demo_stb::File lf;
+        assert(demo_stb::parse(lc.stb, lf, why));
+        const std::string lt = demo_stb::dump(lf);
+        assert(has(lt, "  f0 ANIMATION = u32 65537\n  f0 ANIM_MODE = int 3\n  f0 ANIM_FRAME = rate 0\n"));
+        assert(has(lt, "  f12 ANIMATION = u32 65537\n") && !has(lt, "f12 ANIM_TRANSITION") && has(lt, "  f60 ANIM_TRANSITION = 12\n"));
+        assert(D::prerolled(lc.clip_spans, 0, 0x10001) && D::prerolled(lc.clip_spans, 11, 0x10001) && !D::prerolled(lc.clip_spans, 12, 0x10001));
+        assert(!D::held(lc.clip_spans, 5, 0x10001) && D::held(lc.clip_spans, 12, 0x10001));  // the pre-roll isn't a hold
+        const D::Demo early = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"},"clips":[{"frame":0,"archive":"AhM","file":"arms_hold.bck"}]}]})");
+        D::Compiled ec;
+        assert(D::compile(early, [](const D::Resource&) { return int32_t(1); }, ec, why) && ec.clip_spans.size() == 1 && !ec.clip_spans[0].preroll);
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","character":"wren","clips":[{"frame":0,"clip":"wave","blend":-1}]}]})"), "clip blend must be 0..60"));
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"x","spawn":false}]})"), "spawn and params are for game actors"));

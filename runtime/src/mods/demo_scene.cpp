@@ -99,6 +99,16 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         emit(b, o, a.position, S::actor::TXYZ, 0, false);
         emit(b, o, a.rotation, S::actor::RXYZ, 0, false);
         emit(b, o, a.scale, S::actor::SXYZ, 0, false);
+        // a model actor's first clip after frame 0: the model has it from frame 0, standing in its first pose until
+        // its frame (story_demo hold_clips), so the game's demo model makes its clip player (prerolled)
+        if (a.kind == Actor::Kind::Model && !a.clips.empty() && a.clips.front().frame > 0) {
+            uint32_t id;
+            if (!virtual_id(a.clips.front().resource, id)) return false;
+            b.value(o, 0, S::actor::Animation, id);
+            b.immediate_word(o, 0, S::actor::AnimationMode, 3);
+            b.time(o, 0, S::actor::AnimationFrame, 0.f);
+            out.clip_spans.push_back({0, a.clips.front().frame, id, false, true});
+        }
         for (size_t k = 0; k < a.clips.size(); ++k) {
             const auto& c = a.clips[k];
             uint32_t id;
