@@ -509,6 +509,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
+  from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
+  sequence" while drawing the room's map. Such a room now simply has no map picture.
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.

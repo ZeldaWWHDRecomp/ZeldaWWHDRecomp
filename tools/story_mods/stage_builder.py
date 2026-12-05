@@ -1244,6 +1244,8 @@ def room_map(tris, units):
                     if top[k] is None or y > top[k]:
                         top[k] = y
     heights = [v for v in top if v is not None]
+    if not heights:  # no floor to see from above (a room whose collision holds only walls, or edge-on triangles)
+        return None
     lo, hi = min(heights), max(heights)
     rows = bytearray()
     for y in range(h):
