@@ -10,6 +10,7 @@
 // template's, and the game's save file only ever stores the stage's entrance, a place of the game.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -37,6 +38,7 @@ namespace mod_stages {
 
 using mods::json::Value;
 
+inline constexpr unsigned kMaxPointLights = 16;  // a room's point_lights (the game holds 200 point lights; a lantern takes one)
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
 inline constexpr unsigned kMaxExtraMaterials = 8;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS)
 inline constexpr unsigned kMaxExtraPictures = 8;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
@@ -124,6 +126,17 @@ struct Room {
     // the room's pictures stored packed, as the game's own (docs/mod-stages.md, "Packed pictures"): all of them, or these files
     bool pack_all = false;
     std::set<std::string> packed;
+    // "point_lights": coloured lights the port places in the room (mod_stages_lights.h): the game's point lights, as a
+    // lantern's or a torch's, lighting the room's model and the actors near them
+    struct PointLight {
+        std::string id;
+        Point position;
+        std::array<uint8_t, 3> colour{255, 200, 120};
+        double intensity = 1, radius_m = 6, flicker = 0;
+        bool night_only = false;
+        bool operator==(const PointLight&) const = default;
+    };
+    std::vector<PointLight> point_lights;
     bool packs(const std::string& png) const { return pack_all || packed.count(png) > 0; }
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
@@ -451,7 +464,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras", "point_lights"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -496,6 +509,36 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
+                }
+            }
+            if (const Value& pl = rv.get("point_lights"); pl.type != Value::Null) {
+                const std::string rule = "point_lights is a list of up to " + std::to_string(kMaxPointLights) +
+                                         " lights: {\"id\", \"position\", and optionally \"colour\" (\"#rrggbb\"), \"intensity\" (0.1..4), \"radius_m\" (1..50), "
+                                         "\"flicker\" (0..1), \"night_only\" (true: lit from 18:00 to 6:00)}";
+                if (pl.type != Value::Array || pl.array.size() > kMaxPointLights) return why = rat + rule, false;
+                for (const auto& lv : pl.array) {
+                    Room::PointLight l;
+                    if (!keys(lv, {"id", "position", "colour", "intensity", "radius_m", "flicker", "night_only"}) || !id(lv.get("id")) ||
+                        !point(lv.get("position"), kMaxCoordinate, l.position))
+                        return why = rat + rule, false;
+                    l.id = lv.get("id").text;
+                    for (const auto& o : r.point_lights)
+                        if (o.id == l.id) return why = rat + "point light " + l.id + " twice", false;
+                    if (const Value& c = lv.get("colour"); c.type != Value::Null) {
+                        if (c.type != Value::String || c.text.size() != 7 || c.text[0] != '#' ||
+                            !std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; }))
+                            return why = rat + "point light " + l.id + ": colour is \"#rrggbb\"", false;
+                        for (int k = 0; k < 3; ++k) l.colour[k] = uint8_t(std::stoul(c.text.substr(1 + 2 * k, 2), nullptr, 16));
+                    }
+                    if ((lv.get("intensity").type != Value::Null && !number(lv.get("intensity"), 0.1, 4, l.intensity)) ||
+                        (lv.get("radius_m").type != Value::Null && !number(lv.get("radius_m"), 1, 50, l.radius_m)) ||
+                        (lv.get("flicker").type != Value::Null && !number(lv.get("flicker"), 0, 1, l.flicker)))
+                        return why = rat + "point light " + l.id + ": " + rule, false;
+                    if (const Value& n = lv.get("night_only"); n.type != Value::Null) {
+                        if (n.type != Value::Bool) return why = rat + "point light " + l.id + ": night_only is true or false", false;
+                        l.night_only = n.boolean;
+                    }
+                    r.point_lights.push_back(l);
                 }
             }
             if (rv.get("map_image").type != Value::Null) {  // the dungeon map's picture of the room, drawn over its floor's area

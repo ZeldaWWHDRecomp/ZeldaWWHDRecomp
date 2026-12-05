@@ -30,6 +30,7 @@
 #include "guest_hud.h"
 #include "guest_png.h"
 #include "mod_stages_pictures.h"
+#include "mod_stages_check.h"
 #include "picture_packer.h"
 #include "../input.h"
 #include "story_world_placement.h"
@@ -927,9 +928,55 @@ void watch_stage_events();
 void water_tick(Cpu* c);
 void camera_zone_tick();
 void crystal_tick();
+// A room's point lights ("point_lights", docs/mod-stages.md "Point lights"): the game's own point lights, as a lantern's
+// (daEp: a LIGHT_INFLUENCE registered with dKy_plight_set, which the room model's and the actors' lighting take the
+// nearest of; position, colour (s16, a lantern 600/400/120), power, fluctuation, the table index the game writes). The
+// port keeps one in guest memory per declared light and registers it each step it is on (the call returns when it is in
+// the table already); a light that is off (another stage or a room not loaded with Link's, daytime for a night_only one) stays
+// in the table with no power and no colour, so no slot is ever freed by an index that might be stale.
+struct PointLightSlot { uint32_t at = 0; bool registered = false; };
+std::map<std::string, PointLightSlot> g_point_lights;  // "<game stage>/<room>/<id>"
+void point_light_tick(Cpu* c) {
+    const auto p = ss::link_place();
+    const uint32_t save = ld32(GD(0x101F84DC));
+    const float hour = save ? u32_as_f32(ld32(save + 0x44)) / 15.0f : 12.0f;
+    const bool night = hour < 6.0f || hour >= 18.0f;
+    for (const auto& b : g_stages) {
+        const bool here_stage = p.valid && p.stage == b.info.name;
+        const auto loaded = here_stage ? loaded_rooms(b.stage, unsigned(p.room)) : std::vector<unsigned>{};
+        for (const auto& r : b.stage.rooms)
+            for (const auto& l : r.point_lights) {
+                const std::string key = b.info.name + "/" + std::to_string(r.room) + "/" + l.id;
+                auto& slot = g_point_lights[key];
+                const bool on = here_stage && std::find(loaded.begin(), loaded.end(), r.room) != loaded.end() && (!l.night_only || night);
+                if (!slot.at) {
+                    if (!on) continue;
+                    slot.at = mem::host_alloc(0x20, 16);
+                    std::memset(mem::ptr(slot.at), 0, 0x20);
+                }
+                stf32(slot.at + 0x00, float(l.position.x));
+                stf32(slot.at + 0x04, float(l.position.y));
+                stf32(slot.at + 0x08, float(l.position.z));
+                for (int k = 0; k < 3; ++k)
+                    st16(slot.at + 0x0C + 2 * k, uint16_t(int16_t(on ? std::lround(l.colour[k] * l.intensity * 600.0 / 255.0) : 0)));
+                st16(slot.at + 0x12, 0);
+                stf32(slot.at + 0x14, on ? float(l.radius_m * 100.0) : 0.0f);  // power: the reach in game units (a lantern 75..450)
+                stf32(slot.at + 0x18, on ? float(l.flicker * 250.0) : 0.0f);   // fluctuation: a lantern's 250
+                // every step it is on, as the game's lanterns do in their execute (the call returns at once when it is in the
+                // table; a stage change empties the table)
+                if (on) guest_call(c, GC(0x025564B4), {slot.at});  // dKy_plight_set
+                if (on && !slot.registered) {
+                    slot.registered = true;
+                    LOG("[mod-stages] point light %s on (#%02x%02x%02x x %.2f, %.1f m%s)", key.c_str(), l.colour[0], l.colour[1], l.colour[2], l.intensity,
+                        l.radius_m, l.night_only ? ", at night" : "");
+                }
+            }
+    }
+}
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
+    point_light_tick(c);
     draw_map(c);
     watch_stage_events();
     water_tick(c);

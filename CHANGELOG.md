@@ -20,6 +20,8 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: coloured lights.** A room's `"point_lights"` light the room and the actors near them in a colour of
+  their own, with a reach, a flicker and, if wanted, only at night, as the game's lanterns do. Up to 16 a room.
 - **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
