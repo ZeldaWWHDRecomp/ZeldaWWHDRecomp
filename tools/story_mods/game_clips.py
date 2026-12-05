@@ -16,6 +16,7 @@ import math
 import os
 import struct
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notebook_model as base  # noqa: E402
@@ -155,10 +156,19 @@ def build(game, archive, model_name, glb_path, out):
                 joints=[b['name'] for b in bones], clips=clips, own_clips=[c['name'] for c in own],
                 frames={c['name']: c['frames'] for c in own}, textures=textures,
                 archive_bytes=len(packed), archive_sha256=hashlib.sha256(packed).hexdigest())
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    with open(out + '.tmp', 'wb') as target:
-        target.write(packed)
-    os.replace(out + '.tmp', out)
+    # a temporary file of this process's own beside the copy, then renamed over it: two ports preparing the same copy
+    # never write into one file, and a reader gets the old copy or the new one whole
+    folder = os.path.dirname(os.path.abspath(out))
+    os.makedirs(folder, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=os.path.basename(out) + '.', suffix='.tmp', dir=folder)
+    try:
+        with os.fdopen(handle, 'wb') as target:
+            target.write(packed)
+        os.replace(temporary, out)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
     return info
 
 
