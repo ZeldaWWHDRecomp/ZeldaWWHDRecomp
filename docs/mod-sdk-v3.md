@@ -1334,7 +1334,7 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
+`source` is a package-relative `.glb` path with no parent components. Up to 16
 models may be declared per package. Source files are limited to 8 MiB, 4096
 vertices and 8192 triangles per model. A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
@@ -1876,6 +1876,10 @@ pier each time he walks out to the lookout after falling into the sea.
             "radius": 120, "again": true}
 ```
 
+A room or area scene that fails (a demo the game wouldn't start or play, an actor not ready in time) is armed again
+for its next trigger, twice a room visit at most, with a line in the log; a new room visit gives it two more tries.
+A scene the player skipped is never armed again.
+
 A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
 names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
 package loads. A stage that isn't built leaves the package's world content out, with a line in the log.
@@ -1998,6 +2002,18 @@ end rewards. Stop reasons are 0 Finished, 1 Skipped, 2 Aborted, 3 StateLoaded,
 4 Interrupted, 5 Failed and 6 TimedOut. START/STOP receive reason 0; RESTORE receives
 the actual lease exit reason. A data-only scene without
 a registered hook must not declare music steps.
+
+A demo step can start and stop cues at its own frames too, through the same
+callback, so a cue can begin right after a message in the middle of a demo:
+
+```json
+"music": [{"frame": 318, "cue": "flight_up_2b", "action": "start"},
+          {"frame": 600, "cue": "flight_up_2b", "action": "stop", "fade_frames": 30}]
+```
+
+Up to 16 per demo, in frame order; `fade_frames` 0–600. Its cues are restored at
+the scene's end like a music step's (once per cue). A scene with such a demo
+needs the registered callback, as a music step does.
 
 ### Demo steps (preview)
 
@@ -2258,6 +2274,30 @@ next stage while the demo carries him.
   opening holds the picture where it is and fades in from there.
 - `fade_out` comes after `fade_in`'s `hold` when a demo has both.
 - Loading a state ends the black: the state brings its own picture.
+
+#### Shakes
+
+A demo can shake the camera and rumble the controller the way the game does for
+its earthquakes, landings and heavy blows (its own shake patterns):
+
+```json
+"shakes": [
+  {"frame": 40, "strength": 6},
+  {"frame": 90, "frames": 60, "strength": 3, "rumble": false}
+]
+```
+
+- Without `frames` a shake is a single jolt. With `frames` it is a quake that
+  lasts that long.
+- `strength` is 1–8 (default 4): the game's patterns, stronger and longer up
+  the scale. The game's own jolts use 2 for a light knock, 4 for most blows
+  and 7 for heavy ones.
+- `rumble: false` shakes only the camera. The rumble follows the player's
+  vibration setting, as in the game.
+- Up to 16 shakes, in frame order; quakes may not overlap. A quake still
+  running when the demo ends, or when the player skips the scene, stops there.
+- The camera shakes on a demo with its own camera (`camera` tracks). A demo
+  without one keeps the scene's held camera still; its shakes only rumble.
 
 
 ## Native particles (preview)
