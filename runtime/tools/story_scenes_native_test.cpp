@@ -701,6 +701,31 @@ int main(){
         assert(!last_said.empty()&&last_said[0]!=0x0E&&story_mail::last_opening==95);
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
     }
+    // A room scene whose demo failed is armed again for its next trigger, twice a room visit at most; a skipped one never
+    {
+        static int starts=0,poll_result=3;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){++starts;return true;};
+        fake.poll=[](Cpu*,std::string& why){why="the game did not start the demo";return poll_result;};
+        fake.frame=[]{return 0xFFFFFFFFu;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep shown;shown.kind=SceneStep::Kind::Demo;shown.frames=100;shown.demo=demo_scene::Demo{};shown.demo->frames=60;
+        SceneStep fin;fin.kind=SceneStep::Kind::End;
+        ManifestScene meet;meet.id="meet";meet.trigger="room";meet.stage="sea";meet.room=7;meet.steps={shown,fin};
+        assert(story_scenes::declare("rearm",{meet},why));
+        std::memset(mem::ptr(kPlay+0x5134),0,8);std::memcpy(mem::ptr(kPlay+0x5134),"sea",3);st8(kPlay+0x5292,0);
+        st8(kActor+0x326,7);
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==3&&!story_scenes::active());  // the first try and two more, then left for the next room visit
+        st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);  // a new room visit: armed again
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==6&&!story_scenes::active());
+        // skipped: never armed again
+        poll_result=1;st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);test_tick(&cpu);test_tick(&cpu);assert(story_scenes::active()&&starts==7);
+        test_tick(&cpu,true);for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==7&&!story_scenes::active());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;
 }
