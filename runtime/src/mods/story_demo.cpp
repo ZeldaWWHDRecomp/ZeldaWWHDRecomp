@@ -1116,8 +1116,38 @@ void scene_ended() {
     g_hidden_after.clear();
     g_hidden_now.clear();
 }
+// WWHD_DEMO_DRAW_TRACE=1: one line a step while a demo record is there (playing, or being cleared after it), the
+// demo's frame ("-" when it isn't playing) and the ids of its actors that are drawn: a game actor that is there and
+// not hidden (fopAcStts_NODRAW_e), a mod-placed character the same, a model actor whose demo slot has its model
+// (the n-th slot with a model for the n-th model actor). A stand-in that vanishes at a seam shows as an id missing.
+void draw_trace(Cpu* c) {
+    static const bool on = std::getenv("WWHD_DEMO_DRAW_TRACE") != nullptr;
+    if (!on || !recorded()) return;
+    const uint32_t frame = playing_frame(), pool = ld32(kDemoPool);
+    std::vector<uint32_t> model_slots;
+    if (pool)
+        for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
+            const uint32_t slot = call(c, kDemoActor, {pool, index});
+            if (slot >= 0x10000000u && slot < 0x50000000u && (ld32(slot + 0x28) & 0x10000u)) model_slots.push_back(slot);
+        }
+    auto shown = [](uint32_t actor) { return actor && actor != ~0u && !(ld32(actor + kActorStatus) & kNoDraw); };
+    std::string ids;
+    size_t models = 0;
+    uint32_t characters = 0;
+    for (const auto& a : g_demo.actors) {
+        bool drawn = false;
+        if (a.kind == demo_scene::Actor::Kind::Model) { drawn = models < model_slots.size() && ld32(model_slots[models] + 0x48); ++models; }
+        else if (a.kind == demo_scene::Actor::Kind::Character) drawn = shown(character(characters++));
+        else if (a.kind == demo_scene::Actor::Kind::Game) drawn = shown(find_actor(c, a.actor));
+        else continue;  // Link
+        if (drawn) ids += " " + a.id;
+    }
+    if (frame == kNoFrame) LOG("[demo] drawn f-:%s", ids.c_str());
+    else LOG("[demo] drawn f%u:%s", frame, ids.c_str());
+}
 void tick(Cpu* c) {
     if (recorded() && ld32(g_arena + Phase) != kDraining) hide_actors(c);
+    draw_trace(c);
     if (!g_hidden_after.empty()) keep_hidden();
     if (recorded() && ld32(g_arena + Phase) != kDraining && !g_model_data.empty()) quiet_models();  // an NPC created meanwhile sets them again
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
