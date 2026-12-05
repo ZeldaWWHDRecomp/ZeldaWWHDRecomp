@@ -19,6 +19,7 @@
 // Frames are the game's 30 Hz demo frames.
 #pragma once
 #include "mod_json.h"
+#include "text_voice.h"
 
 #include <cmath>
 #include <cstdint>
@@ -84,7 +85,7 @@ inline bool visibility_only(const Actor& a) {
 }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
-struct Message { uint32_t frame = 0; std::string text; bool operator==(const Message&) const = default; };
+struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;

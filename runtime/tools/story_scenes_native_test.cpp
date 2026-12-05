@@ -116,8 +116,8 @@ bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
-std::u16string last_line;  // the last line shown
-namespace story_mail {void say(uint32_t,const std::u16string* t){armed=true;if(t)last_line=*t;}void unsay(){armed=false;}bool can_say(){return true;}}
+std::u16string last_said;
+namespace story_mail {void say(uint32_t,const std::u16string* t){armed=true;if(t)last_said=*t;}void unsay(){armed=false;}bool can_say(){return true;}uint32_t choice_number=0;void choice_carrier(uint32_t n){choice_number=n;}unsigned last_opening=0;void say_opening(uint8_t s){last_opening=s;}}
 namespace story_notebook {const GameUi& game_ui(){static GameUi ui=[] {GameUi u;u.sound=sound;return u;}();return ui;}}
 #ifdef STORY_SCENES_EDITOR_PREVIEW_TEST
 // The world editor (--editor) with no scene declared at start-up: before enable_editor_previews nothing
@@ -418,7 +418,8 @@ int main(){
     s.id="branch";s.steps={choice,left_sound,left_end,right_sound,right_end};assert(story_scenes::declare("mod",{s},why));
     story_scenes::install([](Cpu*,uint32_t){},[](uint32_t){return std::string();},[](uint32_t address,void(*hook)(Cpu*)){assert(address==0x025F7980||address==0x027046D4);choice_hooks[address]=hook;});
     native_choice=true;
-    for(unsigned selected=0;selected<2;++selected){message_status=0;choice_answer=selected;const auto previous_sounds=sounds;const auto previous_rewards=finished;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);assert(story_scene_choice::active());input::PadState pad;pad.lx=.7f;pad.buttons=input::kPlus;story_scenes::mute(pad);assert(pad.lx==.7f&&!(pad.buttons&input::kPlus));for(unsigned n=0;n<20&&story_scenes::active();++n)test_tick(&cpu);assert(!story_scenes::active()&&sounds==previous_sounds+1&&finished==previous_rewards+1&&reward_flags.back()==(selected?"branch-right":"branch-left"));}
+    for(unsigned selected=0;selected<2;++selected){message_status=0;choice_answer=selected;const auto previous_sounds=sounds;const auto previous_rewards=finished;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);assert(story_scene_choice::active()&&story_mail::choice_number==0x2CF3);input::PadState pad;pad.lx=.7f;pad.buttons=input::kPlus;story_scenes::mute(pad);assert(pad.lx==.7f&&!(pad.buttons&input::kPlus));for(unsigned n=0;n<20&&story_scenes::active();++n)test_tick(&cpu);assert(!story_scenes::active()&&sounds==previous_sounds+1&&finished==previous_rewards+1&&reward_flags.back()==(selected?"branch-right":"branch-left"));}
+    assert(story_mail::choice_number==0);  // the carrier's voice back once the choice is answered
     message_status=0;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);const auto before_choice_load=finished;story_scenes::state_loaded();test_tick(&cpu);assert(!story_scenes::active()&&!story_scene_choice::active()&&message_status==0&&finished==before_choice_load);
     // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
     // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
@@ -642,9 +643,9 @@ int main(){
     // a shouted say line: {big} becomes the game's size tag (150 %), back to 100 % at its end
     {
         SceneStep shout=say;shout.text="{big}WREN!!";SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene yell;yell.id="yell";yell.steps={shout,fin};
-        assert(story_scenes::declare("shout",{yell},why));message_status=0;last_line.clear();
+        assert(story_scenes::declare("shout",{yell},why));message_status=0;last_said.clear();
         assert(story_scenes::request("shout","yell"));test_tick(&cpu);test_tick(&cpu);
-        assert(last_line==(std::u16string{0x0E,0,2,2,150}+u"WREN!!"+std::u16string{0x0E,0,2,2,100}));
+        assert(last_said==(std::u16string{0x0E,0,2,2,150}+u"WREN!!"+std::u16string{0x0E,0,2,2,100}));
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
     }
     // A demo's shakes: a jolt at its frame (StartShock), a quake from its frame for its frames (StartQuake, then
@@ -683,6 +684,20 @@ int main(){
         test_tick(&cpu,true);for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&vibration_calls.size()==3&&vibration_calls[2].fn==0x025CB610);
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
+    // a say line's voice: a tag voice goes in front of its text, an opening sound with the line (story_mail)
+    {
+        SceneStep hoho=say;hoho.voice={text_voice::Voice::Kind::Tag,259};SceneStep hoy=say;hoy.voice={text_voice::Voice::Kind::Opening,95};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene voiced;voiced.id="voiced";voiced.steps={hoho,fin};ManifestScene opened;opened.id="opened";opened.steps={hoy,fin};
+        assert(story_scenes::declare("voices",{voiced,opened},why));
+        message_status=0;last_said.clear();story_mail::last_opening=7;
+        assert(story_scenes::request("voices","voiced"));test_tick(&cpu);test_tick(&cpu);
+        assert(last_said.size()>4&&last_said[0]==0x0E&&last_said[1]==4&&last_said[2]==259&&last_said[3]==0&&story_mail::last_opening==0);
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        message_status=0;last_said.clear();
+        assert(story_scenes::request("voices","opened"));test_tick(&cpu);test_tick(&cpu);
+        assert(!last_said.empty()&&last_said[0]!=0x0E&&story_mail::last_opening==95);
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
     }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;
