@@ -15,6 +15,7 @@
 // start of every game function body (PPC_MOD_HOOK in ppc.h).
 //
 // The mod manager builds and loads its frozen, trusted guest set before guest code runs.
+#include "game_archive_copies.h"
 #include "link_appearance.h"
 #include "../editor/editor_game.h"
 #include "story_native_canonical_code_id.h"
@@ -611,6 +612,35 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     // rest of the mod and the game go on
     std::vector<std::string> failed_models;
     for(const auto& model:models) {
+        // a game character's clips (kind game_clips): a renamed player-local copy of the game's archive with them
+        // (game_clips.py, game_archive_copies.h), which a demo's model actor plays
+        if(model.kind=="game_clips") {
+            try {
+                const auto bridge=BuildBridge::installed(std::string(),false);
+                const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
+                const std::string name=game_archive_copies::copy_name(model.game_archive);
+                if(name.empty())throw std::runtime_error("the archive name "+model.game_archive+" is too long for its copy");
+                const auto source=std::filesystem::path(package_dir)/model.source;
+                const auto out=std::filesystem::path(data_dir)/"game_copies"/(name+".szs");
+                std::filesystem::create_directories(out.parent_path());
+                auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",model.game_archive,"--glb",source.string(),"--out",out.string()});
+                if(!model.game_model.empty())command.insert(command.end(),{"--game-model",model.game_model});
+                const auto process=host::run_process(command);
+                if(!process.error.empty()||process.code!=0){std::string reason=process.error;if(reason.empty())reason=process.output;while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();const auto nl=reason.rfind('\n');throw std::runtime_error(nl==std::string::npos?reason:reason.substr(nl+1));}
+                const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
+                const auto result=mods::json::parse(process.output.substr(line==std::string::npos?0:line+1));
+                game_archive_copies::Copy copy{mod,model.id,result.get("copy").string(),model.game_archive,out.string(),result.get("game_model").string(),{},{}};
+                for(const auto& c:result.get("clips").array)copy.clips.push_back(c.string());
+                for(const auto& t:result.get("textures").array)copy.textures.push_back(t.string());
+                if(!game_archive_copies::add(copy,why))throw std::runtime_error(why);
+                LOG("[world] %s: model %s: %s, the copy of %s with %zu clips of its own",mod.c_str(),model.id.c_str(),copy.name.c_str(),copy.archive.c_str(),result.get("own_clips").array.size());
+            } catch(const std::exception& e) {
+                LOG("[world] %s: model %s is not ready: %s",mod.c_str(),model.id.c_str(),e.what());
+                {std::lock_guard guard(g_world_model_notes_mutex);g_world_model_notes.push_back({mod,"Model "+model.id+" is not ready: "+e.what()});}
+                failed_models.push_back(model.id);
+            }
+            continue;
+        }
         const bool actor_uses=std::any_of(actors.begin(),actors.end(),[&](const auto& actor){return actor.kind=="mod"&&actor.model==model.id;});
         const bool item_uses=std::any_of(model_items.begin(),model_items.end(),[&](const auto& item){return item.held_model==model.id;});
         const bool collision_uses=std::any_of(actors.begin(),actors.end(),[&](const auto& actor){return actor.collision_mesh==model.id;});
