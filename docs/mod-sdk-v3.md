@@ -1999,6 +1999,18 @@ end rewards. Stop reasons are 0 Finished, 1 Skipped, 2 Aborted, 3 StateLoaded,
 the actual lease exit reason. A data-only scene without
 a registered hook must not declare music steps.
 
+A demo step can start and stop cues at its own frames too, through the same
+callback, so a cue can begin right after a message in the middle of a demo:
+
+```json
+"music": [{"frame": 318, "cue": "flight_up_2b", "action": "start"},
+          {"frame": 600, "cue": "flight_up_2b", "action": "stop", "fade_frames": 30}]
+```
+
+Up to 16 per demo, in frame order; `fade_frames` 0–600. Its cues are restored at
+the scene's end like a music step's (once per cue). A scene with such a demo
+needs the registered callback, as a music step does.
+
 ### Demo steps (preview)
 
 A `demo` step plays keyframe tracks through the game's own cutscene system, the
