@@ -1334,7 +1334,7 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
+`source` is a package-relative `.glb` path with no parent components. Up to 16
 models may be declared per package. Source files are limited to 8 MiB, 4096
 vertices and 8192 triangles per model. A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
@@ -1357,8 +1357,25 @@ instance in the active scene and bakes rigid node transforms, including scale;
 one exported metre becomes 100 game units. The manifest's position and
 collision dimensions use game units. The converter preserves the authored
 origin. Use base colour textures with no tint. Alpha clip (`MASK`) cut-outs and
-double-sided materials are supported; blended transparency and additional PBR
-texture inputs (metallic-roughness, normal, occlusion, emissive) are refused.
+double-sided materials are supported; additional PBR texture inputs
+(metallic-roughness, normal, occlusion, emissive) are refused.
+
+**Soft glows, beams and light spots.** A material with `alphaMode` `BLEND` is
+drawn like the game's own glows: its texture's alpha blends it over what is
+behind it (soft edges, a fading beam), in the game's translucent pass after the
+world, and it hides nothing behind it (no depth write). For light, give the
+material `"extras": {"blend": "add"}` (a custom property `blend` = `add` in
+Blender): its colour, weighted by the alpha, is added to what is behind, as the
+lantern light and auras of the game are. `"blend": "alpha"` is the default.
+
+- Only the texture's alpha counts. Vertex colours (`COLOR_0`, ...) may be
+  exported along but are not drawn, so paint the fade into the texture.
+- Blended materials are for rigid models (static and placed mod actors). A
+  skinned model takes `OPAQUE` or `MASK`.
+- Several blended objects are not sorted among themselves. Overlapping additive
+  ones just add up; overlapping alpha-blended ones may show in either order.
+- Stage room materials take the game's own materials by name (below); this
+  mode is for mod models.
 
 The player's machine converts the original GLB to Wii U BFRES using a static
 material, toon texture and shader from the player's own game (for several
@@ -1817,7 +1834,7 @@ minutes). Fast-forward intentionally follows the game clock.
 | Step | Fields |
 | --- | --- |
 | `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
-| `say` | `actor`, `text`, duration as a completion deadline |
+| `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
 | `wait` | Duration |
@@ -1858,6 +1875,10 @@ pier each time he walks out to the lookout after falling into the sea.
 "trigger": {"type": "area", "stage": "sea", "room": 44, "position": {"x": -194790, "y": 136, "z": 314530},
             "radius": 120, "again": true}
 ```
+
+A room or area scene that fails (a demo the game wouldn't start or play, an actor not ready in time) is armed again
+for its next trigger, twice a room visit at most, with a line in the log; a new room visit gives it two more tries.
+A scene the player skipped is never armed again.
 
 A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
 names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
@@ -1935,10 +1956,22 @@ the scene stays blocked rather than freeing actors the game still uses.
 
 A scene goes on when Link changes room within the stage, for example when a demo
 takes him through a door or over a room's edge. It ends early when the stage changes,
-when the game takes the event over, or when the camera changes. After every end
-(finished, skipped or broken off) the player's camera comes back: the view from before
-the scene if Link is still in the room the scene started in, otherwise the camera
-behind Link.
+when the game takes the event over, or when the camera changes.
+
+A scene whose end starts another scene (`"then": [{"action": "scene", "id": ...}]`)
+hands over to it in the next step: the event, the camera on the last shot and the hidden
+HUD stay, so no frame of play shows between the two. Only the last scene of such a chain
+gives control back. If the next scene can't start, control comes back at once.
+
+After every end (finished, skipped or broken off) the play camera starts from the scene's
+last shot and turns to Link by itself, a short move as the game makes after a talk. When the
+last shot is far from Link (more than 15 m), a wall stands between them, or it looks at him from
+more than 45° round him (from the side or the front: on its way behind him the camera would sweep
+through whatever stands beside him, also things it doesn't collide with), the way back goes
+through black instead, timed like the game's own stage change: the picture fades out on the
+last shot, the camera starts close behind Link and settles unseen (about one to two seconds of
+black), the picture fades in, and the HUD comes back once it is full. So the camera never
+travels through the stage.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native
@@ -1969,6 +2002,18 @@ end rewards. Stop reasons are 0 Finished, 1 Skipped, 2 Aborted, 3 StateLoaded,
 4 Interrupted, 5 Failed and 6 TimedOut. START/STOP receive reason 0; RESTORE receives
 the actual lease exit reason. A data-only scene without
 a registered hook must not declare music steps.
+
+A demo step can start and stop cues at its own frames too, through the same
+callback, so a cue can begin right after a message in the middle of a demo:
+
+```json
+"music": [{"frame": 318, "cue": "flight_up_2b", "action": "start"},
+          {"frame": 600, "cue": "flight_up_2b", "action": "stop", "fade_frames": 30}]
+```
+
+Up to 16 per demo, in frame order; `fade_frames` 0–600. Its cues are restored at
+the scene's end like a music step's (once per cue). A scene with such a demo
+needs the registered callback, as a music step does.
 
 ### Demo steps (preview)
 
@@ -2024,11 +2069,46 @@ window closes). The step's deadline is its length plus a margin. A demo that the
 start within a few seconds fails the scene instead of keeping control.
 `messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
 show their text in the game's message window at their frame. The demo then
-waits there until the player closes the message with A, and continues. Tracks
+waits there until the player closes the message with A, and continues. The
+window is silent, as every mod text box is (a demo's messages, `say` lines,
+choices, talks, letters and the notebook): no game character's voice or
+opening sound comes with it. Tracks
 that are moving along a curve keep moving while a message is open; the demo's
 next keys wait. Each message adds 20 seconds of reading time to the step's
 deadline. Messages are plain text; choices are not available inside a demo
 (use a `choice` step before or after it).
+
+#### A line's voice
+
+A demo message and a `say` step may give the line a voice: the sound a game
+character makes as the box opens. Without `voice` the box is silent.
+
+```json
+{"frame": 20, "text": "Hoy! You came!", "voice": "aryll_hoy"}
+```
+
+`voice` is one of these names, or a game clip by number:
+
+| Name | The game's line it comes from |
+|---|---|
+| `none` | no voice (the default) |
+| `aryll_hoy` | Aryll: "'Hoy! Big Brother!" |
+| `aryll_big_brother` | Aryll: "Big Brother!" |
+| `aryll_laugh` | Aryll: "Hee hee hee!" |
+| `grandma` | Grandma: "Ohh, ...? Is that you?" |
+| `komali` | Komali: "Huh? Who are you supposed to be?" |
+| `makar` | Makar: "Swordsman... Are you the one who rescued me?" |
+| `beedle` | Beedle: "OHHHHH! A customer!" |
+| `beedle_laugh` | Beedle: "Yuk yuk yuk!" |
+| `ho_ho` | Ho Ho: "Ho ho!" |
+| `orca_yell` | Orca: "Ah! Stop! Desist!" (an old man's yell) |
+
+- `{"opening": n}`: the sound a game message opens its box with (its attribute;
+  Aryll's "Hoy!" is 95). Only numbers a game message uses are taken.
+- `{"tag": n}`: the voice code a game message has in its text (Ho Ho's "Ho ho!"
+  is 259), put in front of the line. Only numbers a game message uses are taken.
+- The voice belongs to that line only; the next line is silent again unless it
+  names one too. The game's own lines keep their voices.
 
 #### Carrying an actor on another's joint
 
@@ -2105,6 +2185,88 @@ use).
 - A demo changes time and weather at up to 8 different frames. Each list is in
   frame order.
 - Thunder and wind can't be set.
+
+#### A game character's skeleton
+
+To author your own clips for a character from the game, export its skeleton
+from your own game files:
+
+```
+python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wait01 -o PRIVATE_ah.glb
+```
+
+- The `.glb` holds the model's joints (names, hierarchy and bind pose) as glTF
+  nodes, in metres as mod models are authored, with no mesh. Each `--pose` adds
+  that clip's first frame as a one-key animation (`ah_wait01` is Ho Ho's rest).
+- The file holds the game's data. Its name must contain `PRIVATE`, and it is
+  never written into a mod package (a folder with a `manifest.json`). Keep it
+  on your computer: a package ships only the clips you author against it.
+- `--model` names the model when an archive has several. An unknown model or
+  clip is refused with the names the archive has.
+
+#### Fades and stage changes
+
+`fade_out` fades the picture to black at a frame while the demo's actors play
+on. `fade_in` starts a demo black and fades it in. The black stays through a
+stage change in between, for example a flight whose code sends Link to the
+next stage while the demo carries him.
+
+```json
+"fade_out": {"frame": 240, "frames": 30},
+"fade_in": {"hold": 0, "frames": 28}
+```
+
+- Frames are the demo's frames (30 a second). Left out, the lengths are the
+  game's own stage change: `fade_out` takes 30 frames, `fade_in` fades in over
+  28 frames as soon as the black is over (`hold` asks for more black: frames
+  into the demo). `{}` for `fade_in` takes both defaults; `fade_out` needs its
+  `frame`.
+- The black lasts about as long as the game's own at a stage change: the new
+  stage's loading (as the game's, about a second), then 12 frames on the new
+  stage for its light to settle, and at least 30 frames in all. It also waits
+  until Link has been on the new stage for 18 frames, so a scene his first steps
+  start (a quest step his code sets once his room is known, a trigger where he
+  arrives) is waited for.
+  A `fade_in` waits for the same. A scene that a mod's code starts later than
+  that isn't waited for.
+- From the frame `fade_out` is black, the picture stays black until it opens
+  again. Whatever happens in between happens unseen: the demo's end, the scene's
+  end, a stage change, the game's own fade-in on the new stage, and its light
+  coming up.
+- It opens with the next demo that has a `fade_in`, after that demo's `hold`. A
+  scene that is waiting to start, or whose `fade_in` demo is still to come
+  (after a music step, say), is waited for.
+- Without such a demo, it opens on its own as soon as it has been black that
+  long, over 28 frames. The HUD comes back once the picture is in.
+- A demo with `fade_in` that starts while the picture is not black starts
+  black and opens after its `hold` alone. One that starts while the black is
+  opening holds the picture where it is and fades in from there.
+- `fade_out` comes after `fade_in`'s `hold` when a demo has both.
+- Loading a state ends the black: the state brings its own picture.
+
+#### Shakes
+
+A demo can shake the camera and rumble the controller the way the game does for
+its earthquakes, landings and heavy blows (its own shake patterns):
+
+```json
+"shakes": [
+  {"frame": 40, "strength": 6},
+  {"frame": 90, "frames": 60, "strength": 3, "rumble": false}
+]
+```
+
+- Without `frames` a shake is a single jolt. With `frames` it is a quake that
+  lasts that long.
+- `strength` is 1–8 (default 4): the game's patterns, stronger and longer up
+  the scale. The game's own jolts use 2 for a light knock, 4 for most blows
+  and 7 for heavy ones.
+- `rumble: false` shakes only the camera. The rumble follows the player's
+  vibration setting, as in the game.
+- Up to 16 shakes, in frame order; quakes may not overlap. A quake still
+  running when the demo ends, or when the player skips the scene, stops there.
+- The camera shakes on a demo with its own camera (`camera` tracks). A demo
+  without one keeps the scene's held camera still; its shakes only rumble.
 
 
 ## Native particles (preview)

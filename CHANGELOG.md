@@ -25,6 +25,23 @@ what is on `devel` and not released yet (also in the
   at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
   profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
   the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
+- **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
+  own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
+  1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
+- **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
+  game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
+  `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
+  possible. (`docs/mod-sdk-v3.md`, "Soft glows, beams and light spots".)
+- **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
+  the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
+  message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
@@ -377,12 +394,23 @@ what is on `devel` and not released yet (also in the
   it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
   default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
   log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
+- **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
+  Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
+  when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
 
 ### Improved
 
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
+- **Mod demos: fades that last through a stage change.** A demo's `fade_out` fades the picture to black at a frame while
+  its actors play on, and `fade_in` starts a demo black and fades it in. The black stays through a stage change in
+  between (a flight that carries Link to the next stage) about as long as the game's own black at a stage change, until
+  the next demo's fade-in or a short hold on the new stage. Before, such a change showed a fade of a few frames, flat dark frames, the new place's light coming up and,
+  between two scenes, play with the HUD. The default lengths are the game's own stage change. (`docs/mod-sdk-v3.md`,
+  "Fades and stage changes".)
 - **Bigger detailed models for mods:** a mod creature with `"detail": "high"` may take 8 MiB of the game's memory instead of 6,
   and its textures 5 MiB instead of 4, so a boss keeps full-size textures also with several looks to change between.
   (`docs/mod-sdk-v3.md`, "Detailed models".)
@@ -486,6 +514,29 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
+  actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
+  trigger, up to twice a room visit; a skipped scene is never armed again.
+
+- **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
+  archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
+  the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
+  demo plays; the character turns its head again afterwards.
+
+- **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
+  the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
+  renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
+  From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
+  quit path on every system.
+
+- **Mod text boxes no longer play a game character's voice.** A mod's lines are shown in the game's own message
+  window, borrowing one of the game's messages, and that message's voice came along: every line of a mod's demo
+  started with Aryll's "Hoy!", and talks played a passer-by's voice. Mod text boxes are now silent (as the game's own
+  system texts), and the game's own lines keep their voices.
+- **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
+  stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
+  decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
+
 - **Setup says which file of your game is missing** (#819, thanks @SlyDevil6858). An extracted game folder with `code`, `content`
   and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
   Now the message names the missing file and the folder, and says what to do.
@@ -501,6 +552,12 @@ what is on `devel` and not released yet (also in the
   another room of the same stage (a demo walking him through a door), the scene stopped there and the camera stayed where
   the scene had left it: Link could move but you couldn't see him. Now the scene goes on to its end, and after every end
   (finished, skipped or broken off) the camera follows Link again.
+- **Mod scenes: no play frames between chained scenes, and a smooth way back.** A scene that starts the next one at its
+  end now hands over directly: before, about 15 frames of the play camera and HUD showed between the two. And at the end
+  the camera turns from the scene's last shot to Link by itself, as the game leaves a talk, instead of flying from where it
+  was before the scene. When the last shot is far from Link, behind a wall or well round him (from his side or front),
+  the way back goes through a short black instead, so the camera never travels through the stage or the things around
+  him.
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
   Battles and jingles could be heard, the dungeon's or island's own music couldn't.

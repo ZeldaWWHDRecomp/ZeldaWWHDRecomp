@@ -478,8 +478,54 @@ void test_portable_mod_progress() {
 
 }  // namespace
 
+// A carrier's attributes while it shows mod text: the game's speaker, opening sound and voice of the entry (MSBT
+// ATR1 bytes 0, 10, 13) give way to a system text's (0, 0, 0xFF) and come back when the mod text is gone; the
+// scene choice's carrier the same. A synthetic MSBT file: header, an LBL1 section, then ATR1 with 23-byte entries.
+void test_silent_carrier() {
+    using namespace story_mail;
+    constexpr uint32_t file = kMsbt + 0x100, atr = file + 0x40, entries = atr + 24, bytes = 23, count = 64;
+    std::memset(mem::ptr(kMsbt), 0, 0x2000);
+    std::memcpy(mem::ptr(file), "MsgStdBn", 8);
+    st32(file + 0x20, 0x4C424C31); st32(file + 0x24, 0x10);   // LBL1, 16 bytes
+    st32(atr, 0x41545231); st32(atr + 4, 8 + bytes * count);  // ATR1
+    st32(atr + 16, count); st32(atr + 20, bytes);
+    const uint32_t entry = entries + bytes * kIndex, other = entries + bytes * (kIndex + 1);
+    const uint8_t game[3] = {0x03, 0x5F, 0x79};  // Aryll, her "Hoy!", her voice (message 3113)
+    auto set = [&](uint32_t e) { st8(e, game[0]); st8(e + 10, game[1]); st8(e + 13, game[2]); };
+    auto is = [&](uint32_t e, uint8_t a, uint8_t b, uint8_t c) { return ld8(e) == a && ld8(e + 10) == b && ld8(e + 13) == c; };
+    set(entry); set(other);
+    st32(kMsbt, file); st32(kMsbt + 4, 0x2000 - 0x100);
+    st32(kSet, kMsbt);
+    // a mod line in the carrier: silent while it is shown
+    static const std::u16string line = u"A mod's line.";
+    say(0x2CF3, &line);
+    st32(kMsg + 0x11C, 0x2CF3);
+    Cpu c{}; c.r[3] = 0x101F4AE8; c.r[4] = kMsg;
+    hooks::get_message(&c);
+    assert(is(entry, 0, 0, 0xFF) && is(other, game[0], game[1], game[2]));  // only the carrier's own entry
+    // the line is gone: the game's own line has its voice again, also when the game looks it up next
+    unsay();
+    assert(is(entry, game[0], game[1], game[2]));
+    hooks::get_message(&c);
+    assert(is(entry, game[0], game[1], game[2]));
+    // the next mod line silences it again; the game's own lookup of the same message after it gets it back
+    say(0x2CF3, &line); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));
+    say(0x2CF3, nullptr); hooks::get_message(&c); assert(is(entry, game[0], game[1], game[2]));
+    // a scene's choice box in the carrier
+    choice_carrier(0x2CF3); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));
+    choice_carrier(0); assert(is(entry, game[0], game[1], game[2]));
+    // a line with a voice's opening sound: the entry opens with it while the line is shown, then its own again
+    say(0x2CF3, &line); say_opening(95); hooks::get_message(&c); assert(is(entry, 0, 95, 0xFF));
+    unsay(); assert(is(entry, game[0], game[1], game[2]));
+    say(0x2CF3, &line); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));  // the next line: silent again
+    unsay();
+    // a loaded state with other values there: left as the state has them
+    say(0x2CF3, &line); hooks::get_message(&c); st8(entry, 0x13); unsay(); assert(ld8(entry) == 0x13);
+    st32(kMsbt, 0); st32(kSet, 0);
+}
+
 int main() {
-    assert(map(kData, 0x10000) && map(kGlobals, 0x10000) && map(kArena, 0x20000));
+    assert(map(kData, 0x10000) && map(kGlobals, 0x10000) && map(kArena, 0x20000) && map(kMsbt & ~0xFFFFu, 0x10000));
     story_store::set_memory(kArena + 0x1C000);
     st16(kGameText, 0x0E), st16(kGameText + 2, 1), st16(kGameText + 8, 'H'), st16(kGameText + 10, 'i');
     test_book();
@@ -488,6 +534,7 @@ int main() {
     test_hooks();
     test_bag_gate();
     test_owned_restore_text();
+    test_silent_carrier();
     test_portable_mod_progress();
     std::puts("story_mail_test: ok");
     return 0;

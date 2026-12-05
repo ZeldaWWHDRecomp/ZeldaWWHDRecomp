@@ -19,6 +19,7 @@
 // Frames are the game's 30 Hz demo frames.
 #pragma once
 #include "mod_json.h"
+#include "text_voice.h"
 
 #include <cmath>
 #include <cstdint>
@@ -66,7 +67,7 @@ struct Actor {
 };
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
-struct Message { uint32_t frame = 0; std::string text; bool operator==(const Message&) const = default; };
+struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;
@@ -82,6 +83,23 @@ struct Attach {
 // Time and weather at a frame: hour 0..24, rain 0..1 (0 no rain, 1 the game's full rain).
 struct TimeKey { uint32_t frame = 0; float hour = 0; bool operator==(const TimeKey&) const = default; };
 struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const WeatherKey&) const = default; };
+// The picture fading to black inside a demo while its actors play on (`fade_out`), and a demo that starts black and
+// fades in (`fade_in`). The black stays through a stage change in between (story_scenes.cpp, the curtain) until a
+// demo's fade_in or, without one, a short hold on the new stage. Demo frames (30 a second); the defaults are the game's
+// own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
+// so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
+inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
+struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
+struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
+// The package's music inside a demo (`music`): a cue started or stopped at a demo frame through the package's music
+// hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
+inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;
+struct MusicCue { uint32_t frame = 0; std::string cue; bool start = true; uint32_t fade_frames = 0; bool operator==(const MusicCue&) const = default; };
+// The game's camera shake and controller rumble (dVibration_c, as its own earthquakes, landings and blows): with
+// `frames` a quake that lasts that long, without it a single jolt. Strength 1..8, the game's own patterns (stronger and
+// longer up the scale); `rumble: false` shakes the camera only. Demo frames.
+inline constexpr uint32_t kMaxShakes = 16, kMaxShakeStrength = 8;
+struct Shake { uint32_t frame = 0, frames = 0, strength = 4; bool rumble = true; bool operator==(const Shake&) const = default; };
 struct Demo {
     uint32_t frames = 0;
     bool origin_link = false;
@@ -96,6 +114,10 @@ struct Demo {
     std::vector<TimeKey> time;
     std::vector<WeatherKey> weather;
     bool keep_time = false, keep_weather = false;  // otherwise both come back when the demo ends
+    std::optional<FadeOut> fade_out;
+    std::optional<FadeIn> fade_in;
+    std::vector<MusicCue> music;
+    std::vector<Shake> shakes;
     bool operator==(const Demo&) const = default;
 };
 // The demo's time and weather changes merged per frame, in frame order: each is one CHANGE cut of the

@@ -29,8 +29,10 @@ struct NativeActor {
     // a room path the actor reads (the builder writes it into the room's path table and gives the actor its number in
     // the parameter word's low 16 bits): points x, y, z and their fourth argument byte
     std::vector<std::array<double, 4>> path;
-    // the parameter byte the path's number goes into (-1: the word's low 16 bits, as the lava's; 3: a Wizzrobe's)
+    // the parameter byte the path's number goes into (-1: the word's low 16 bits, as the lava's; 3: a Wizzrobe's; 2: a
+    // Bokoblin's patrol)
     int path_byte = -1;
+    bool path_loop = false;  // the path goes round (the room path table's closed flag)
 };
 
 // The game's trees: the variants of the stage actor "tree" (their models, collision, sway and cutting are the
@@ -258,8 +260,20 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
     const std::string name = v->name;
     if (actor == "chuchu")
         out.name = name == "red" ? "c_red" : name == "blue" ? "c_blue" : name == "yellow" ? "c_kiiro" : name == "black" ? "c_black" : "c_green";
-    else if (actor == "bokoblin")
+    else if (actor == "bokoblin") {
         out.name = "Bk";
+        // d_a_bk create: type p & 0xF, the distance it sees Link at (p >> 8) & 0xFF (tens of units, 0xFF: its own), its room
+        // path (p >> 16) & 0xFF (0xFF: none). With a path it is a patrol, type 0: it walks the path (d_a_bk jyunkai), turns
+        // round at the ends or goes round a closed path, fights Link when it sees him and goes back to its path, as the
+        // Forsaken Fortress's guards (their type 6 is the lookout that stands at the path's points).
+        if (f.sight > 0) out.params = (out.params & ~0xFF00u) | (uint32_t(std::lround(f.sight * 10)) & 0xFFu) << 8;
+        if (!f.path.empty()) {
+            out.params = (out.params & ~0x000Fu) | 0x00FF0000u;
+            for (const auto& q : f.path) out.path.push_back({q[0], q[1], q[2], 0});
+            out.path_byte = 2;
+            out.path_loop = f.path_closed;
+        }
+    }
     else if (actor == "keese")
         out.name = name == "fire" ? "Fkeeth" : "keeth";
     else

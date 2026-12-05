@@ -64,6 +64,8 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
     // Every triangle primitive is skinned to the one skeleton (one primitive per material; up to 32, as for rigid models).
     const auto& meshes=doc.get("meshes");if(meshes.type!=Value::Array||meshes.array.size()!=1||meshes.array[0].get("primitives").type!=Value::Array||meshes.array[0].get("primitives").array.empty())return fail("one skinned mesh with triangle primitives required");
     if(meshes.array[0].get("primitives").array.size()>static_models::kMaxPrimitives)return fail("the visible mesh has more than 32 primitives");
+    // blended materials (soft glows) are for rigid models, as tools/story_mods/skinned_actor_model.py says
+    if(doc.get("materials").type==Value::Array)for(const auto& m:doc.get("materials").array)if(m.get("alphaMode").type==Value::String&&m.get("alphaMode").text=="BLEND")return fail("blended transparency (alphaMode BLEND) is for rigid models");
     struct Skin {Access indices,weights,positions;};std::vector<Skin> skinned;
     for(const auto&primitive:meshes.array[0].get("primitives").array){const auto&attrs=primitive.get("attributes");if(attrs.type!=Value::Object||attrs.object.size()!=5)return fail("invalid skinned attributes");
         Skin s;if(!accessor(attrs.get("JOINTS_0"),"VEC4",4,{5121,5123},s.indices)||!accessor(attrs.get("WEIGHTS_0"),"VEC4",4,{5126},s.weights)||!accessor(attrs.get("POSITION"),"VEC3",3,{5126},s.positions)||s.indices.count!=s.weights.count||s.positions.count!=s.weights.count)return fail("invalid skin vertex attributes");

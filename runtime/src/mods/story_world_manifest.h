@@ -147,6 +147,7 @@ struct SceneStep {
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
+    text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
     bool operator==(const SceneStep&)const=default;
 };
 struct ManifestScene {
@@ -179,6 +180,7 @@ inline void add_to_room(room_budget::Room& room,const ManifestActor& a){
     if(a.actor=="rat_hole"&&a.kind.empty()&&a.hole.empty())room.add("rat",story_enemy_variants::kRatsPerHole);
     if(a.kind.empty())if(const std::string rider=story_enemy_variants::rider_kind(a.actor,a.variant);!rider.empty())room.add(rider);
 }
+inline constexpr unsigned kMaxModelsPerMod=16;  // declared; the memory of the loaded ones is budgeted per mod (mod_actor_budget.h)
 inline constexpr unsigned kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
 // rat holes in one room: each places 1 + 3 actors (the hole and its rats)
 inline constexpr unsigned kMaxRatHolesPerRoom=2;
@@ -432,7 +434,7 @@ inline bool lines(const Value& v,std::string& text) {
 inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("models");
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>8)return why="models must be a list of up to 8",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxModelsPerMod)return why="models must be a list of up to 16",false;
     auto package_file=[](const std::string& s,const char* extension){
         if(s.size()<5||s.size()>240||s.front()=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.substr(s.size()-4)!=extension)return false;
         for(unsigned char c:s)if(c<32||c==127)return false;
@@ -903,7 +905,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             auto fields=st;fields.object.erase("id");fields.object.erase("next");
             bool step_keys=false;
             if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","frames","seconds"});
-            else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds"});
+            else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds","voice"});
             else if(type=="move")step_keys=keys(fields,{"type","actor","position","frames","seconds"});
             else if(type=="face")step_keys=keys(fields,{"type","actor","position","target_actor"});
             else if(type=="wait")step_keys=keys(fields,{"type","frames","seconds"});
@@ -920,7 +922,8 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
             if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
-            else if(type=="say"){p.kind=SceneStep::Kind::Say;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!lines(st.get("text"),p.text))return why="say needs a known character and text",false;}
+            else if(type=="say"){p.kind=SceneStep::Kind::Say;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!lines(st.get("text"),p.text))return why="say needs a known character and text",false;
+                if(st.object.contains("voice")&&!text_voice::parse(st.get("voice"),p.voice,why))return why="say: "+why,false;}
             else if(type=="move"||type=="face"){p.kind=type=="move"?SceneStep::Kind::Move:SceneStep::Kind::Face;timed=type=="move";p.actor=st.get("actor").string();if(!character(m,p.actor))return why="unknown scene character",false;if(!resident_character(m,p.actor)&&!mod_character(m,p.actor))return why="move/face requires a placed resident or mod actor",false;if(type=="face"&&st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown face target",false;}else if(!point(st.get("position"),p.position))return why="move/face needs a position",false;}
             else if(type=="wait"){p.kind=SceneStep::Kind::Wait;timed=true;}
             else if(type=="sound"){p.kind=SceneStep::Kind::Sound;p.sound=st.get("name").string();if(p.sound!="SE_MENU_CANCEL"&&p.sound!="SE_MENU_DECIDE"&&p.sound!="SE_MENU_CURSOR"&&p.sound!="SE_MENU_MINI_WINDOW_OPEN"&&p.sound!="SE_MENU_MINI_WINDOW_CLOSE")return why="unknown scene sound",false;}

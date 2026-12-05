@@ -11,6 +11,7 @@
 #include "mod_actor.h"
 #include "story_demo_parts.h"
 #include "demo_start_gate.h"
+#include "demo_model_joints.h"
 
 #include <optional>
 
@@ -94,7 +95,11 @@ void (*g_original)(Cpu*, uint32_t) = nullptr;
 bool g_installed = false;
 std::vector<demo_scene::Message> g_messages;  // host copy of the running demo's messages (the record keeps the index)
 std::vector<std::u16string> g_texts;           // their text, kept alive while armed
-void arm(uint32_t index) { if (index < g_texts.size()) story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]); }
+void arm(uint32_t index) {
+    if (index >= g_texts.size()) return;
+    story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]);
+    if (index < g_messages.size()) story_mail::say_opening(text_voice::opening(g_messages[index].voice));
+}
 
 uint32_t call(Cpu* c, uint32_t fn, std::initializer_list<uint32_t> args) { Cpu saved = *c; const uint32_t r = g_call(c, fn, args); *c = saved; return r; }
 std::string cstr(uint32_t p, size_t max = 64) { std::string s; if (!p) return s; for (size_t i = 0; i < max; ++i) { const char ch = char(ld8(p + uint32_t(i))); if (!ch) break; s += ch; } return s; }
@@ -145,6 +150,24 @@ bool archive_loaded(Cpu* c, const std::string& archive) {
 
 // --- the virtual archive bridge (dComIfG_getObjectIDRes / getObjectRes in HD) ---
 bool virtual_name(uint32_t request) { return request && recorded() && cstr(ld32(request), 16) == kVirtualArchive; }
+// The demo's models of the game's archives: their model data's joint callbacks are taken off while it plays
+// (demo_model_joints.h: an NPC's callbacks read the NPC from the model, and the demo's model has none)
+std::vector<bool> g_model_entry;  // virtual id n is a model (.bdl)
+std::vector<uint32_t> g_model_data;
+std::vector<demo_model_joints::Taken> g_joints_taken;
+struct GuestMemory { uint32_t load32(uint32_t a) { return ld32(a); } void store32(uint32_t a, uint32_t v) { st32(a, v); } };
+void quiet_models() {
+    GuestMemory m;
+    for (const uint32_t data : g_model_data)
+        if (const unsigned n = demo_model_joints::quiet(m, data, g_joints_taken))
+            LOG("[demo] a demo model's data %08X: %u joint callbacks of the game's actor off while the demo plays", data, n);
+}
+void restore_models() {
+    GuestMemory m;
+    if (!g_joints_taken.empty()) LOG("[demo] %zu joint callbacks back on the demo models' data", g_joints_taken.size());
+    demo_model_joints::restore(m, g_joints_taken);
+    g_model_data.clear();
+}
 void lookup(Cpu* c, uint32_t fn) {
     const uint32_t request = c->r[4], id = c->r[5];
     if (!virtual_name(request)) { g_original(c, fn); return; }
@@ -155,6 +178,11 @@ void lookup(Cpu* c, uint32_t fn) {
     c->r[4] = req; c->r[5] = ld32(entry + 12);
     g_original(c, fn);
     if (!c->r[3]) LOG("[demo] virtual id %u -> %s id 0x%X: not found", n, cstr(entry, 12).c_str(), ld32(entry + 12));
+    else if (fn == kLookupId && n < g_model_entry.size() && g_model_entry[n]) {
+        // a model's data, before the demo's model actor makes its model of it (and calcs it)
+        if (std::find(g_model_data.begin(), g_model_data.end(), c->r[3]) == g_model_data.end()) g_model_data.push_back(c->r[3]);
+        quiet_models();
+    }
 }
 void lookup_id(Cpu* c) { lookup(c, kLookupId); }
 // getObjectRes(control, {archive}, {name}): the PACKAGE staff's STB by name
@@ -493,7 +521,11 @@ bool begin(Cpu* c, std::string& why) {
     std::memcpy(mem::ptr(g_arena + RetailFlags), mem::ptr(manager + 0x3C), kFlagBytes);
     std::memcpy(mem::ptr(g_arena + SavedArc), mem::ptr(kDemoArcName), 12);
     st32(g_arena + VirtualCount, uint32_t(compiled.virtual_ids.size()));
+    restore_models();  // (a demo that did not drain: only words still cleared are set again)
+    g_model_entry.assign(compiled.virtual_ids.size(), false);
     for (size_t i = 0; i < compiled.virtual_ids.size(); ++i) {
+        const std::string& file = compiled.virtual_ids[i].first.file;
+        g_model_entry[i] = file.size() > 4 && file.compare(file.size() - 4, 4, ".bdl") == 0;
         const uint32_t entry = g_arena + Virtual + uint32_t(i) * 16;
         text(entry, compiled.virtual_ids[i].first.archive);
         st32(entry + 12, compiled.virtual_ids[i].second);
@@ -510,6 +542,7 @@ bool begin(Cpu* c, std::string& why) {
     for (const auto& m : g_messages) {
         std::u16string t;
         if (!story_mail::can_say() || !story_mail::append_utf16(m.text, true, t)) return why = "demo messages need the story system's message hooks", false;
+        text_voice::apply_text(m.voice, t);  // its voice (text_voice.h): a tag in front; an opening sound goes with arm()
         g_texts.push_back(std::move(t));
     }
     st32(g_arena + MessageIndex, 0);
@@ -539,6 +572,23 @@ namespace {
 struct Waiting { demo_scene::Demo demo; bool camera_stopped = false; CharacterResolver characters; };
 std::optional<Waiting> g_waiting;
 demo_start_gate::Gate g_gate;
+// A demo that played to its end: its last shot in world space, held on its camera (hold_last_shot) through what
+// follows without a camera of its own (steps without a camera, a chain, the next demo's start gate and loading)
+// until the next demo plays, a camera step runs or the scene ends (forget_last_shot).
+// The drawn view: the camera's mViewCache (+0x3C: direction R/V/U, centre +0x44, eye +0x50, fovy +0x60, bank), the
+// render input. While a demo plays it is noted each camera frame; its held last shot writes it back, so the picture
+// keeps the demo's last framing and lens (once the demo is released the camera's own lens comes back, a wider view).
+// With it the HD projection zoom (mScale +0x730, mTarget +0x734: camera_draw eases it back to 1 once the cinema-scope
+// mode ends, a wider picture from the same eye and lens) and the trim size (+0x600) the demo drew with.
+// Above all the body's own view (+0x10: centre, eye, up, bank, fovy +0x38), which the camera's store copies to the
+// process's look-at that camera_draw draws with: the demo's lens is there.
+constexpr uint32_t kBodyView = 0x10, kViewCache = 0x3C, kViewBytes = 0x2C, kTrimSize = 0x600, kZoom = 0x730;
+struct Drawn { uint8_t body[kViewBytes]{}, view[kViewBytes]{}; uint32_t trim = 0, zoom[2]{}; };
+void note_drawn(uint32_t camera, Drawn& d) { std::memcpy(d.body, mem::ptr(camera + kBodyView), kViewBytes); std::memcpy(d.view, mem::ptr(camera + kViewCache), kViewBytes); d.trim = ld32(camera + kTrimSize); d.zoom[0] = ld32(camera + kZoom); d.zoom[1] = ld32(camera + kZoom + 4); }
+void put_drawn(uint32_t camera, const Drawn& d) { std::memcpy(mem::ptr(camera + kBodyView), d.body, kViewBytes); std::memcpy(mem::ptr(camera + 0xD4 - 0x248), d.body + 0x28, 4); /* the process's fovy too */ std::memcpy(mem::ptr(camera + kViewCache), d.view, kViewBytes); st32(camera + kTrimSize, d.trim); st32(camera + kZoom, d.zoom[0]); st32(camera + kZoom + 4, d.zoom[1]); }
+struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; Drawn drawn; } g_shot;
+bool g_demo_view = false;
+Drawn g_demo_drawn;
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
     // resolve every file now (static tables): a wrong archive or file name refuses before anything changes
     demo_scene::Compiled compiled;
@@ -890,9 +940,43 @@ void remove_demo(Cpu* c, bool skipped) {
 }
 }  // namespace
 
+void forget_last_shot() { g_shot.valid = false; }
+
+bool hold_last_shot(uint32_t camera) {
+    // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
+    // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
+    const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
+    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
+        g_shot.valid = false;  // a demo plays: its own camera
+        note_drawn(camera, g_demo_drawn); g_demo_view = true;
+        return false;
+    }
+    if (g_shot.valid && camera == g_shot.camera) {  // released after its end: until a camera of its own comes
+        for (int k = 0; k < 2; ++k)
+            for (int i = 0; i < 3; ++i) st32(centre[k] + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(eye[k] + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
+        if (g_shot.view) put_drawn(camera, g_shot.drawn);
+        return true;
+    }
+    if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
+    const float ox = u32_as_f32(ld32(g_arena + Origin)), oy = u32_as_f32(ld32(g_arena + Origin + 4)), oz = u32_as_f32(ld32(g_arena + Origin + 8));
+    const float a = u32_as_f32(ld32(g_arena + Origin + 12)) * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
+    for (int k = 0; k < 2; ++k) {
+        const uint32_t to[2] = {centre[k], eye[k]};
+        int i = 0;
+        for (const auto* t : {&g_demo.target, &g_demo.eye}) {
+            const auto& v = t->keys.back().value;
+            const uint32_t at = to[i++];
+            st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
+        }
+    }
+    if (g_demo_view) put_drawn(camera, g_demo_drawn);
+    return true;
+}
+
 void release(Cpu* c, const char* reason) {
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
+    g_shot.valid = false;  // held again below only after a demo that played to its end
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);
     const bool skipped = std::strcmp(reason, "skipped") == 0 && ld32(g_arena + Phase) >= 2;
     // A message still open (skip or abort at a message point): the window closes through its own Close
@@ -931,6 +1015,8 @@ void release(Cpu* c, const char* reason) {
                     k += 12;
                 }
                 call(c, kSetCamera, {camera, at, at + 12});
+                g_shot.valid = true; g_shot.camera = camera; g_shot.view = g_demo_view; g_shot.drawn = g_demo_drawn; g_demo_view = false;
+                for (int i = 0; i < 3; ++i) g_shot.centre[i] = u32_as_f32(ld32(at + uint32_t(i) * 4)), g_shot.eye[i] = u32_as_f32(ld32(at + 12 + uint32_t(i) * 4));
             }
         }
     }
@@ -959,6 +1045,7 @@ void release(Cpu* c, const char* reason) {
 }
 
 void tick(Cpu* c) {
+    if (recorded() && ld32(g_arena + Phase) != kDraining && !g_model_data.empty()) quiet_models();  // an NPC created meanwhile sets them again
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
     const uint32_t ticks = ld32(g_arena + Ticks) + 1;
     st32(g_arena + Ticks, ticks);
@@ -972,6 +1059,7 @@ void tick(Cpu* c) {
         return;
     }
     if (ticks < 10) return;
+    restore_models();  // the demo's actors are gone
     drop_archives(c);
     if (const uint32_t t = ld32(g_arena + TransformSaved); (t >> 16) && !ld32(kDemoFile))
         if (const uint32_t control = ld32(kDemoControl)) { st8(control + 0x74, uint8_t(t >> 8)); st8(control + 0x75, uint8_t(t)); }
@@ -980,6 +1068,7 @@ void tick(Cpu* c) {
     st32(g_arena + Phase, 0);
 }
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
+uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? ld32(kDemoFrame) : kNoFrame; }
 }  // namespace story_demo
 
 namespace {
@@ -998,6 +1087,9 @@ const bool g_registered = [] {
     };
     b.release = story_demo::release;
     b.tick = story_demo::tick;
+    b.hold = story_demo::hold_last_shot;
+    b.forget = story_demo::forget_last_shot;
+    b.frame = story_demo::playing_frame;
     story_scenes::register_demo_backend(b);
     return true;
 }();

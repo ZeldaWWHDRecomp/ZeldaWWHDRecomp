@@ -1961,8 +1961,9 @@ class DecompRelease(unittest.TestCase):
 
         def run_logged(cmd, cwd=None, env=None, what=""):
             calls.append(cmd)
-            os.makedirs(cmd[3], exist_ok=True)
-            open(os.path.join(cmd[3], "code_000.c"), "w").close()
+            gen_dir = cmd[[i for i, a in enumerate(cmd) if a.endswith("recomp.py")][0] + 2]  # (after rpx)
+            os.makedirs(gen_dir, exist_ok=True)
+            open(os.path.join(gen_dir, "code_000.c"), "w").close()
 
         build = mock.Mock(canonical=build_name == "USA")
         build.name = build_name

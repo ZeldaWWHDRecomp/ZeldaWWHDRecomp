@@ -209,7 +209,7 @@ def read_glb(path):
 MAX_MATERIALS = 16
 MAX_PRIMITIVES = 32
 MAX_TEXTURE_BYTES = 1024 * 1024  # all colour textures of one model, decoded RGBA8 (one 512 x 512 texture)
-KINDS = ('opaque', 'mask')
+KINDS = ('opaque', 'mask', 'blend', 'add')
 # a skinned model with "detail": "high" (static_model_validation.h kHigh)
 HIGH_VERTICES, HIGH_TRIANGLES, HIGH_SIDE = 8192, 12288, 1024
 
@@ -241,7 +241,8 @@ def plain_material(material):
 def read_parts(path, high=False):
     """A rigid model with 1 to 16 materials. Each material has one embedded PNG base colour texture; each
     triangle primitive uses one material (several primitives may share one). Material kinds: opaque
-    (alphaMode OPAQUE) and cut-out (alphaMode MASK, alphaCutoff); a doubleSided material's faces are drawn
+    (alphaMode OPAQUE), cut-out (alphaMode MASK, alphaCutoff) and blended (alphaMode BLEND; extras "blend": "add"
+    for light, multi_material.py BLEND_KINDS); a doubleSided material's faces are drawn
     from both sides (the writer adds a mirrored back copy, lit from its own side).
     high: a skinned model with "detail": "high" (HIGH_* limits). The runtime has decoded, checked and compressed its
     pictures already, so only their sizes are read here."""
@@ -306,8 +307,13 @@ def read_parts(path, high=False):
         label = 'material %d (%s)' % (mi, material.get('name', 'unnamed')) if isinstance(material, dict) else 'material %d' % mi
         require(isinstance(material, dict), label + ': invalid material')
         mode = material.get('alphaMode', 'OPAQUE')
-        require(mode != 'BLEND', label + ': blended transparency (alphaMode BLEND) is not supported; use MASK for cut-out leaves, fences and foliage cards, or OPAQUE')
-        require(mode in ('OPAQUE', 'MASK'), label + ': unknown alphaMode')
+        require(mode in ('OPAQUE', 'MASK', 'BLEND'), label + ': unknown alphaMode')
+        # a blended material (soft glows, beams, light spots): the texture's alpha blends it over what is behind;
+        # extras {"blend": "add"} adds its light instead (multi_material.py BLEND_KINDS)
+        extras = material.get('extras', {})
+        blend = extras.get('blend', 'alpha') if isinstance(extras, dict) else 'alpha'
+        require(blend in ('alpha', 'add'), label + ': extras blend must be "alpha" or "add"')
+        require(mode == 'BLEND' or not (isinstance(extras, dict) and 'blend' in extras), label + ': extras blend needs alphaMode BLEND')
         cutoff = material.get('alphaCutoff', 0.5)
         require(mode == 'MASK' or 'alphaCutoff' not in material, label + ': alphaCutoff needs alphaMode MASK')
         require(type(cutoff) in (int, float) and 0 < cutoff < 1, label + ': alphaCutoff must lie between 0 and 1')
@@ -322,7 +328,8 @@ def read_parts(path, high=False):
         require(isinstance(texture, dict) and type(texture.get('source')) is int and 0 <= texture['source'] < len(images), label + ': invalid texture')
         image = texture['source']
         if image not in used_images: used_images.append(image)
-        out_materials.append(Material(material.get('name', ''), used_images.index(image), 'mask' if mode == 'MASK' else 'opaque', float(cutoff), double))
+        kind = 'mask' if mode == 'MASK' else ('add' if blend == 'add' else 'blend') if mode == 'BLEND' else 'opaque'
+        out_materials.append(Material(material.get('name', ''), used_images.index(image), kind, float(cutoff), double))
     require(all(i in used_images for i in range(len(images))), 'every embedded image must be used by a material')
     require(used_textures == set(range(len(textures))), 'every texture must be used by a material')
     image_data, texture_bytes = [], 0
@@ -355,7 +362,8 @@ def read_parts(path, high=False):
     for pi, prim in enumerate(prims):
         require(isinstance(prim, dict) and prim.get('mode',4) == 4 and not prim.get('targets') and not prim.get('extensions'), 'primitive %d: indexed triangles required' % pi)
         att = prim.get('attributes', {})
-        require(set(att) == {'POSITION','NORMAL','TEXCOORD_0'}, 'primitive %d: POSITION, NORMAL, TEXCOORD_0 required' % pi)
+        # vertex colours (COLOR_0, COLOR_1, ...) are allowed and not drawn: the game's shaders take colour and alpha from the texture
+        require({k for k in att if not k.startswith('COLOR_')} == {'POSITION','NORMAL','TEXCOORD_0'}, 'primitive %d: POSITION, NORMAL, TEXCOORD_0 required' % pi)
         require(type(prim.get('material')) is int and 0 <= prim['material'] < len(materials), 'primitive %d: needs one of the model\'s materials' % pi)
         pos = accessor(att['POSITION'],'VEC3',(5126,)); normals = accessor(att['NORMAL'],'VEC3',(5126,)); uv = accessor(att['TEXCOORD_0'],'VEC2',(5126,)); indices = accessor(prim['indices'],'SCALAR',(5121,5123,5125))
         require(len(pos) == len(normals) == len(uv), 'primitive %d: attribute counts differ' % pi)
