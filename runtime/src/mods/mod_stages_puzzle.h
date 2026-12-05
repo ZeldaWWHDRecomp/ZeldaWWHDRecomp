@@ -71,6 +71,10 @@ struct PuzzleFields {
     double wake_radius = 0, notice = 0, notice_height = 0, leash = 0;
     SwitchRef wakes_on;
     std::vector<std::array<double, 3>> path;
+    // a Bokoblin's patrol: its room path goes round (the path's closed flag; else it turns round at the ends) and the
+    // distance it sees Link at (metres; 0: the game's own)
+    bool path_closed = false;
+    double sight = 0;
     bool operator==(const PuzzleFields&) const = default;
 };
 
@@ -210,11 +214,13 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"armos", {"wake_radius", "wakes_on_switch"}},
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
+        {"bokoblin", {"path", "path_closed", "sight_m"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
-                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness"};
+                                              "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness",
+                                              "path_closed", "sight_m"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
@@ -225,7 +231,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         return false;
     // the enemies' ranges (metres: the game's parameter bytes count 100 units, 1 m, each)
     if (!number("wake_radius", 1, 25, p.wake_radius) || !number("notice_m", 1, 25, p.notice) || !number("notice_height_m", 1, 25, p.notice_height) ||
-        !number("leash_m", 1, 25, p.leash))
+        !number("leash_m", 1, 25, p.leash) || !number("sight_m", 1, 25, p.sight))
         return false;
     if (actor == "peahat" && av.get("variant").string() != "star_gyre")
         for (const char* k : {"leash_m", "appears_on_switch"})
@@ -247,7 +253,8 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
             p.path.push_back(pt);
         }
     }
-    if (!boolean("stays_down", p.stays_down) || !boolean("lit", p.lit) || !boolean("once", p.once) ||
+    if (has("path_closed") && !has("path")) return why = "\"path_closed\" closes a \"path\": give the path's points too", false;
+    if (!boolean("stays_down", p.stays_down) || !boolean("lit", p.lit) || !boolean("once", p.once) || !boolean("path_closed", p.path_closed) ||
         !boolean("appears_when_enemies_dead", p.enemies))
         return false;
     if (!text("weight", p.weight, {"light", "heavy"}) || !text("style", p.style, {"stand", "wooden", "wall"}) || !text("mode", p.mode, {"once", "while"}) ||
