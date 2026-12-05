@@ -20,6 +20,10 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
