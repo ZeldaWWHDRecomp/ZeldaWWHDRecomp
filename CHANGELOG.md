@@ -27,6 +27,10 @@ what is on `devel` and not released yet (also in the
   attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
   is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
   SDK v3 actors keep their 64 points a room.
+- **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
+  `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
+  port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
+  becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
 - **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
@@ -402,6 +406,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
 - **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
   bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
