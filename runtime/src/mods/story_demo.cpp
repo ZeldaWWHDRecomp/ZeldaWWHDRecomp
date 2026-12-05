@@ -980,11 +980,13 @@ void forget_last_shot() { g_shot.valid = false; }
 // While a demo waits for its models (models_wait), its camera (the demo object's dDemo_camera_c at +0x84: flags u8 +4,
 // eye +0x18 (0x10), target +0x30 (0x40)) shows the previous demo's last shot, so a cut to the new shot comes with the
 // models in it, not a few frames before them
+namespace {
 void hold_demo_camera() {
     const uint32_t pool = ld32(kDemoPool), camera = pool ? ld32(pool + 0x84) : 0;
     if (!g_shot.valid || camera < 0x10000000u || camera >= 0x50000000u || !(ld8(camera + 4) & 0x50)) return;
     for (uint32_t i = 0; i < 3; ++i) st32(camera + 0x18 + i * 4, f32_as_u32(g_shot.eye[i])), st32(camera + 0x30 + i * 4, f32_as_u32(g_shot.centre[i]));
 }
+}  // namespace
 
 bool hold_last_shot(uint32_t camera) {
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
