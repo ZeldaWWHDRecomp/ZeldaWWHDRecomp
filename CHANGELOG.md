@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
+  table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
+  skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
