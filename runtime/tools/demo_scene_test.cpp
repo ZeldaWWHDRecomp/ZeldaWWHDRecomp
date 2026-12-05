@@ -172,6 +172,13 @@ int main() {
         // held inside the clip: a step below its end, so the game's player doesn't wrap to the first pose
         assert(D::hold_frame(10.f, 33.f) == 10.f && D::hold_frame(32.4f, 33.f) == 32.4f && D::hold_frame(32.6f, 33.f) == 32.5f && D::hold_frame(400.f, 33.f) == 32.5f);
         assert(D::hold_frame(5.f, 0.f) == 5.f);  // no clip length known yet
+        // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
+        D::HoldState h;
+        assert(h.step(0x10001, 10.f, 33.f) == 10.f && h.step(0x10001, 32.7f, 33.f) == 32.5f);
+        assert(h.step(0x10001, 0.3f, 33.f) == 32.5f && h.step(0x10001, 12.f, 33.f) == 32.5f);  // its repeat stays held
+        assert(h.step(0x10000, 1.f, 20.f) == 1.f);                                               // another clip plays
+        D::HoldState fast;  // at a high speed the end is never seen, only the wrap
+        assert(fast.step(0x10001, 30.f, 33.f) == 30.f && fast.step(0x10001, 2.f, 33.f) == 32.5f);
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","clips":[{"frame":0,"archive":"Dk","file":"a.bck","blend":61}]}]})"), "clip blend must be 0..60"));
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","character":"wren","clips":[{"frame":0,"clip":"wave","blend":-1}]}]})"), "clip blend must be 0..60"));
     }

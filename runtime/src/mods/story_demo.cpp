@@ -301,6 +301,7 @@ CharacterResolver g_characters;                        // mod-placed actors by i
 std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host side; the record keeps the actors)
 std::vector<size_t> g_clip_cursor;
 std::vector<demo_scene::ClipSpan> g_clip_spans;         // model actors' clips, for hold_clips
+demo_scene::HoldState g_clip_holds[33];                  // per demo slot
 uint32_t g_lease_serial = 0;
 // ids resolved against the game: "@Link" means Link's demo animation archive that is loaded now
 std::function<int32_t(const demo_scene::Resource&)> resolver(Cpu* c) {
@@ -491,6 +492,7 @@ bool begin(Cpu* c, std::string& why) {
     st32(g_arena + CharacterCount, uint32_t(compiled.characters.size()));
     g_character_refs = compiled.characters;
     g_clip_spans = compiled.clip_spans;
+    for (auto& h : g_clip_holds) h.clear();
     g_clip_cursor.assign(compiled.characters.size(), 0);
     // every participant must exist: the game refuses a whole demo when one named actor is missing
     for (const auto& name : compiled.participants) {
@@ -748,8 +750,8 @@ void hold_clips(Cpu* c) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
         if (!slot) continue;
         const uint32_t id = ld32(slot + 0x2C);
-        if (!(id & 0x10000u) || id != ld32(slot + 0x5C) || !demo_scene::held(g_clip_spans, frame, id)) continue;
-        const float shown = u32_as_f32(ld32(slot + 0x30)), held = demo_scene::hold_frame(shown, u32_as_f32(ld32(slot + 0x38)));
+        if (!(id & 0x10000u) || id != ld32(slot + 0x5C) || !demo_scene::held(g_clip_spans, frame, id)) { g_clip_holds[index].clear(); continue; }
+        const float shown = u32_as_f32(ld32(slot + 0x30)), held = g_clip_holds[index].step(id, shown, u32_as_f32(ld32(slot + 0x38)));
         if (held != shown) st32(slot + 0x30, f32_as_u32(held));
     }
 }

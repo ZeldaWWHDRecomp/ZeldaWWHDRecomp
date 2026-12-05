@@ -186,6 +186,20 @@ inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id
 // stay below the clip's end (`end`, its frame count) not to wrap; so it ends one frame before its end frame, the
 // last pose a looping player shows
 inline float hold_frame(float frame, float end) { return end >= 1.f && frame > end - 0.5f ? end - 0.5f : frame; }
+// One demo slot's held clip over the ticks. JStudio's own frame of the slot repeats past the clip's end (its hold
+// mode doesn't reach the actor adaptor), so once the clip reached its end, or its frame went back between two
+// ticks (a wrap at a high speed), it stays at the end until the slot shows another clip.
+struct HoldState {
+    uint32_t ended = 0, seen = 0;
+    float last = 0;
+    float step(uint32_t id, float shown, float end) {
+        const bool wrapped = seen == id && shown < last;
+        if (ended != id && end >= 1.f && (shown > end - 0.5f || wrapped)) ended = id;
+        seen = id, last = shown;
+        return ended == id ? end - 0.5f : hold_frame(shown, end);
+    }
+    void clear() { *this = {}; }
+};
 struct Compiled {
     std::vector<uint8_t> stb;
     std::vector<ClipSpan> clip_spans;                         // model actors' clips (hold_clips)
