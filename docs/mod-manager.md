@@ -292,9 +292,11 @@ The switch is stored in `profiles.json` as `trust_rebuilds` (per installation,
 not per profile). Turning it off makes the next change ask again. Catalogue
 installs record their origin (`catalogue_installed`): they never qualify, and a
 catalogue install over a local package turns the switch off; the record stays
-until the package is removed. Packages installed from the catalogue before this record
-existed have none and count as local until their next catalogue update.
-Removing the package forgets both.
+until the package is removed. A package installed from the catalogue before this record
+existed is marked when the catalogue lists the same ID and version. Removing the
+package, or deleting its folder by hand (found at the next start or Refresh), forgets
+its trust records (`native_trust`, `trust_rebuilds`, `catalogue_installed`): a package
+dropped in later under the same ID asks again.
 
 Manager 1.3 also recognizes declarative `setup` steps. Packages with a `run_tool`
 preparation step and guest packages use the same trust record. Guest compilation

@@ -1102,6 +1102,8 @@ inline void community_list(Host& h) {
         }
         for (const auto& v : list) {
             const auto* e = catalogue_entry(snap, v.id);
+            // the catalogue's own package (same version), installed before catalogue installs were recorded
+            if (e && e->version == v.version && (v.trust_rebuilds || v.can_trust_rebuilds)) mods::packages::mark_from_catalogue(v.id);
             bool update = e && newer(e->version, v.version) && unavailable_reason(h, *e).empty();
             Row r = row(facts(v, update));
             auto view = v;

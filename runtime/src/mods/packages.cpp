@@ -618,6 +618,18 @@ void load_traversal_options(const Value& options) {
     }
 }
 void defaults(){database=Value{};database["format_version"]=1;database["active"]="Default";auto& p=profile();save_letterbox_options(p["builtin_options"]);save_fast_forward_options(p["builtin_options"]);save_move_speed_options(p["builtin_options"]);save_traversal_options(p["builtin_options"]);save_lock_on_options(p["builtin_options"]);p["builtin_options"]["quick-use.speed"]=double(quick_use_speed());p["enabled"].type=Value::Object;for(const auto& e:manager::entries())p["builtins"][e.id]=e.enabled();p["builtin_options"]["direct-camera.speed"]=double(camera_speed());p["builtin_options"]["mouse-camera.sensitivity"]=double(mouse_sensitivity());p["builtin_options"]["mouse-camera.first-person"]=double(mouse_first_person_scale());}
+// A package folder deleted by hand (not with Remove): its trust records go with it, so another package dropped in
+// later under the same ID is asked about again. True when something was forgotten (the caller saves).
+bool forget_missing_trust(){
+    if(!fs::exists(root/"Mods"))return false; // no folder read: nothing known to be gone
+    bool changed=false;
+    for(const char* key:{"native_trust","trust_rebuilds","catalogue_installed"}){
+        if(database.get(key).type!=Value::Object)continue;
+        auto& entries=database[key].object;
+        for(auto it=entries.begin();it!=entries.end();)if(records.contains(it->first))++it;else it=entries.erase(it),changed=true;
+    }
+    return changed;
+}
 void scan(bool create=true){records.clear();if(!ready)return;if(create)fs::create_directories(root/"Mods");else if(!fs::exists(root/"Mods"))return;for(const auto& e:fs::directory_iterator(root/"Mods")){if(!e.is_directory()||e.is_symlink()||!id_ok(e.path().filename().string()))continue;Record r;r.path=e.path();try{r.manifest=manifest(e.path());require(r.manifest.id==e.path().filename(),"Folder and manifest IDs differ");}catch(const std::exception& ex){r.manifest.id=e.path().filename().string();r.manifest.name=r.manifest.id;r.manifest.problem=ex.what();}auto id=r.manifest.id;records.emplace(id,std::move(r));}}
 std::string source_warning(const std::vector<catalogue::Step>& steps) {
     catalogue::Sources sources(database.get("game_sources"));
@@ -944,7 +956,7 @@ void prepare_metadata_unlocked() {
     auto messages = repair_graphics();
     for(const auto& message:messages)
         if(std::find(notices.begin(),notices.end(),message)==notices.end())notices.push_back(message);
-    metadata_needs_save=!messages.empty();
+    metadata_needs_save=forget_missing_trust()||!messages.empty();
     // A rebuild offer queues an enable for this profile. Apply it only in a
     // new process whose generated code registered the actual hook marker.
     if (code_mod_support && !profile().get("code_mod_pending").object.empty()) {
@@ -1581,6 +1593,7 @@ void mark_experimental(const std::string& id,bool on){std::string ignored;operat
 });}
 void mark_from_catalogue(const std::string& id){std::string ignored;operation(ignored,[&]{
     require(records.contains(id),"Mod not found");
+    if(from_catalogue(id))return; // already known: nothing to save
     auto previous=database;database["catalogue_installed"][id]=true;database["trust_rebuilds"].object.erase(id);
     try{save();}catch(...){database=previous;throw;}
 });}
@@ -1644,7 +1657,7 @@ bool builtin_change_allowed(const std::string& id,bool on,std::string& error) {
 void remember_builtin(const std::string& id,bool on){std::string error;operation(error,[&]{profile()["builtins"][id]=on;save();dirty=true;});}
 void remember_option(const std::string& id,double value){std::string error;operation(error,[&]{profile()["builtin_options"][id]=value;save();});}
 void remember_option(const std::string& id,const std::string& value){std::string error;operation(error,[&]{profile()["builtin_options"][id]=value;save();});}
-bool refresh(std::string& error){return operation(error,[&]{for(const auto& [id,r]:records)require(!r.active&&!r.loading&&!wanted(id),(r.manifest.kind=="content"||r.manifest.kind=="cemu"||r.manifest.kind=="guest")?"Disable content mods and restart before rescanning":"Disable installed mods before rescanning");scan();dirty=true;});}
+bool refresh(std::string& error){return operation(error,[&]{for(const auto& [id,r]:records)require(!r.active&&!r.loading&&!wanted(id),(r.manifest.kind=="content"||r.manifest.kind=="cemu"||r.manifest.kind=="guest")?"Disable content mods and restart before rescanning":"Disable installed mods before rescanning");scan();auto previous=database;if(forget_missing_trust())try{save();}catch(...){database=previous;throw;}dirty=true;});}
 void set_guest_builder(GuestInspect inspect,GuestBuild build,GuestCacheCheck check) {
     Value requests;requests.type=Value::Array;
     {

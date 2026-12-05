@@ -95,7 +95,8 @@ std::vector<std::pair<std::string,std::string>> unacknowledged_experimental(cons
 bool acknowledge_experimental(const std::string& id,std::string& error);
 // Catalogue installs record the catalogue's flag (a package built before its manifest had it).
 void mark_experimental(const std::string& id,bool on);
-// Catalogue installs record where the package came from: those never qualify for trust_rebuilds().
+// Catalogue installs record where the package came from: those never qualify for trust_rebuilds(). Also called for
+// a package the catalogue lists with the same ID and version (installed from it before this record existed).
 void mark_from_catalogue(const std::string& id);
 // Developer mode, per mod: rebuilds of a guest mod installed locally (no setup tools) whose current files
 // the player confirmed load without asking again. A new or changed dependency, setup tools or another kind still ask.
