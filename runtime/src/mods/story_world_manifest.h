@@ -181,6 +181,7 @@ inline void add_to_room(room_budget::Room& room,const ManifestActor& a){
     if(a.actor=="rat_hole"&&a.kind.empty()&&a.hole.empty())room.add("rat",story_enemy_variants::kRatsPerHole);
     if(a.kind.empty())if(const std::string rider=story_enemy_variants::rider_kind(a.actor,a.variant);!rider.empty())room.add(rider);
 }
+inline constexpr unsigned kMaxModelsPerMod=16;  // declared; the memory of the loaded ones is budgeted per mod (mod_actor_budget.h)
 inline constexpr unsigned kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
 // rat holes in one room: each places 1 + 3 actors (the hole and its rats)
 inline constexpr unsigned kMaxRatHolesPerRoom=2;
@@ -434,7 +435,7 @@ inline bool lines(const Value& v,std::string& text) {
 inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("models");
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>8)return why="models must be a list of up to 8",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxModelsPerMod)return why="models must be a list of up to 16",false;
     auto package_file=[](const std::string& s,const char* extension){
         if(s.size()<5||s.size()>240||s.front()=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.substr(s.size()-4)!=extension)return false;
         for(unsigned char c:s)if(c<32||c==127)return false;
