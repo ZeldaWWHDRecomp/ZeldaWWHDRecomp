@@ -238,15 +238,18 @@ void manager_create(Cpu* c);
 // previous demo's last shot stays on the screen meanwhile (hold_last_shot).
 demo_start_gate::ModelsWait g_models_wait;
 uint32_t g_models_result = 1;
-bool models_ready(Cpu* c) {
+uint32_t g_models_expected = 0;  // the demo's model actors
+bool models_ready(Cpu* c) {  // every model actor has its slot, and the slot its model
     const uint32_t pool = ld32(kDemoPool);
     if (!pool) return false;
+    uint32_t in = 0;
     for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
-        if (slot < 0x10000000u || slot >= 0x50000000u) continue;
-        if ((ld32(slot + 0x28) & 0x10000u) && !ld32(slot + 0x48)) return false;
+        if (slot < 0x10000000u || slot >= 0x50000000u || !(ld32(slot + 0x28) & 0x10000u)) continue;
+        if (!ld32(slot + 0x48)) return false;
+        ++in;
     }
-    return true;
+    return in >= g_models_expected;
 }
 bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
     if (!g_models_wait.pending) return false;
@@ -644,7 +647,8 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
-    g_models_wait.arm(std::any_of(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
+    g_models_expected = uint32_t(std::count_if(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
+    g_models_wait.arm(g_models_expected > 0);
     g_models_result = 1;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
