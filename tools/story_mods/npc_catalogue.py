@@ -192,7 +192,8 @@ def main():
         handle, tmp = tempfile.mkstemp(prefix=os.path.basename(args.out) + '.', suffix='.tmp', dir=folder)  # this process's own
         with os.fdopen(handle, 'w', encoding='utf-8') as fh:
             json.dump(doc, fh, indent=1, ensure_ascii=False)
-        os.replace(tmp, args.out)
+        import notebook_model
+        notebook_model.replace_file(tmp, args.out)
     if args.list:
         for r in recipes:
             for e in r['npcs']:

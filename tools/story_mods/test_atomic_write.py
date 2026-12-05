@@ -40,6 +40,33 @@ class AtomicWriteTest(unittest.TestCase):
             self.assertTrue(data[:4096] in (b'a' * 4096, b'b' * 4096))  # whole: one writer's content, never a mix
             self.assertEqual(sorted(os.listdir(os.path.dirname(path))), sorted([os.path.basename(path), os.path.basename(path) + '.json']))  # no temporaries left
 
+    def test_replace_waits_out_access_denied(self):
+        # Windows: a rename over a file another process renames over (or reads) fails for a moment with "access
+        # denied"; the write tries again, and gives up with the error only when it lasts
+        from unittest import mock
+        real = os.replace
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'out.json')
+            calls = []
+
+            def busy_twice(src, dst):
+                calls.append(dst)
+                if len(calls) <= 2:
+                    raise PermissionError(13, 'Access is denied')
+                return real(src, dst)
+            with mock.patch.object(os, 'replace', side_effect=busy_twice):
+                base.atomic_write(path, 'x')
+            self.assertEqual(len(calls), 3)
+            with open(path) as f:
+                self.assertEqual(f.read(), 'x')
+            with mock.patch.object(os, 'replace', side_effect=PermissionError(13, 'Access is denied')):
+                with self.assertRaises(PermissionError):
+                    base.replace_file(path, path + '.2', attempts=3, wait=0)
+            with mock.patch.object(os, 'replace', side_effect=PermissionError(13, 'Access is denied')):
+                with self.assertRaises(PermissionError):
+                    base.atomic_write(path, 'y')
+            self.assertEqual(sorted(os.listdir(d)), ['out.json'])  # the temporary is gone after a failed write
+
     def test_no_fixed_temporary_names(self):
         fixed = re.compile(r"""\+\s*['"]\.(json\.)?tmp['"]""")
         offenders = [p for p in glob.glob(os.path.join(HERE, '*.py')) if not os.path.basename(p).startswith('test_') and fixed.search(open(p, encoding='utf-8').read())]

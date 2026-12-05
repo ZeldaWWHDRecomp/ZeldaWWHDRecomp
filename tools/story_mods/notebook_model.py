@@ -41,6 +41,20 @@ FMT_RGBA8_SRGB, TILE_LINEAR_ALIGNED = 0x41A, 1
 
 
 
+def replace_file(temporary, path, attempts=100, wait=0.01):
+    """os.replace that waits out Windows sharing: there, renaming over a file that another process is renaming over
+    or reading at that moment fails with PermissionError (access denied) for a moment; elsewhere it never does"""
+    import time
+    for attempt in range(attempts):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(wait)
+
+
 def atomic_write(path, data):
     """Writes `data` (bytes or str) to `path` through a temporary file of this process's own (unique name, same folder)
     and an atomic rename: several games converting the same model into one cache never remove each other's files, and
@@ -52,7 +66,7 @@ def atomic_write(path, data):
     try:
         with os.fdopen(handle, 'wb') as target:
             target.write(data.encode('utf-8') if isinstance(data, str) else data)
-        os.replace(temporary, path)
+        replace_file(temporary, path)
         temporary = None
     finally:
         if temporary and os.path.exists(temporary):
