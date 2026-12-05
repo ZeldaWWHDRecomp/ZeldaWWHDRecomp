@@ -372,12 +372,21 @@ what is on `devel` and not released yet (also in the
   it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
   default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
   log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
+- **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
+  Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
+  when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
 
 ### Improved
 
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
+- **Mod demos: fades that last through a stage change.** A demo's `fade_out` fades the picture to black at a frame while
+  its actors play on, and `fade_in` starts a demo black and fades it in. The black stays through a stage change in
+  between (a flight that carries Link to the next stage) about as long as the game's own black at a stage change, until
+  the next demo's fade-in or a short hold on the new stage. Before, such a change showed a fade of a few frames, flat dark frames, the new place's light coming up and,
+  between two scenes, play with the HUD. The default lengths are the game's own stage change. (`docs/mod-sdk-v3.md`,
+  "Fades and stage changes".)
 - **Bigger detailed models for mods:** a mod creature with `"detail": "high"` may take 8 MiB of the game's memory instead of 6,
   and its textures 5 MiB instead of 4, so a boss keeps full-size textures also with several looks to change between.
   (`docs/mod-sdk-v3.md`, "Detailed models".)
@@ -504,6 +513,12 @@ what is on `devel` and not released yet (also in the
   another room of the same stage (a demo walking him through a door), the scene stopped there and the camera stayed where
   the scene had left it: Link could move but you couldn't see him. Now the scene goes on to its end, and after every end
   (finished, skipped or broken off) the camera follows Link again.
+- **Mod scenes: no play frames between chained scenes, and a smooth way back.** A scene that starts the next one at its
+  end now hands over directly: before, about 15 frames of the play camera and HUD showed between the two. And at the end
+  the camera turns from the scene's last shot to Link by itself, as the game leaves a talk, instead of flying from where it
+  was before the scene. When the last shot is far from Link, behind a wall or well round him (from his side or front),
+  the way back goes through a short black instead, so the camera never travels through the stage or the things around
+  him.
 - **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
   places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
   Battles and jingles could be heard, the dungeon's or island's own music couldn't.

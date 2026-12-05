@@ -40,6 +40,15 @@ struct DemoBackend {
     int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed
     void (*release)(Cpu*, const char* reason) = nullptr;
     void (*tick)(Cpu*) = nullptr;
+    // each scene camera frame: after a demo that played to its end, its last framing and lens (the camera body's view,
+    // view cache and HD zoom as the demo drew them) written back (true) until a camera of its own comes (the next demo
+    // plays, a camera step, forget()), so no frame of the camera's own view shows between the demo and what follows
+    // (steps without a camera, a chain, the next demo's start gate)
+    bool (*hold)(uint32_t camera) = nullptr;
+    // a camera step or the end of the scenes (not a chain): the held last shot goes
+    void (*forget)() = nullptr;
+    // the frame of the demo while the game plays it (its fade_out and fade_in are timed on it), else kNoFrame
+    uint32_t (*frame)() = nullptr;
 };
 void register_demo_backend(const DemoBackend& backend);
 uint32_t demo_arena_bytes();  // 0 without a backend
