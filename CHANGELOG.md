@@ -496,6 +496,10 @@ what is on `devel` and not released yet (also in the
   From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
   quit path on every system.
 
+- **Mod text boxes no longer play a game character's voice.** A mod's lines are shown in the game's own message
+  window, borrowing one of the game's messages, and that message's voice came along: every line of a mod's demo
+  started with Aryll's "Hoy!", and talks played a passer-by's voice. Mod text boxes are now silent (as the game's own
+  system texts), and the game's own lines keep their voices.
 - **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
   stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
   decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
