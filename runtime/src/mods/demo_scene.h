@@ -95,6 +95,11 @@ struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool op
 // hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
 inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;
 struct MusicCue { uint32_t frame = 0; std::string cue; bool start = true; uint32_t fade_frames = 0; bool operator==(const MusicCue&) const = default; };
+// The game's camera shake and controller rumble (dVibration_c, as its own earthquakes, landings and blows): with
+// `frames` a quake that lasts that long, without it a single jolt. Strength 1..8, the game's own patterns (stronger and
+// longer up the scale); `rumble: false` shakes the camera only. Demo frames.
+inline constexpr uint32_t kMaxShakes = 16, kMaxShakeStrength = 8;
+struct Shake { uint32_t frame = 0, frames = 0, strength = 4; bool rumble = true; bool operator==(const Shake&) const = default; };
 struct Demo {
     uint32_t frames = 0;
     bool origin_link = false;
@@ -112,6 +117,7 @@ struct Demo {
     std::optional<FadeOut> fade_out;
     std::optional<FadeIn> fade_in;
     std::vector<MusicCue> music;
+    std::vector<Shake> shakes;
     bool operator==(const Demo&) const = default;
 };
 // The demo's time and weather changes merged per frame, in frame order: each is one CHANGE cut of the
