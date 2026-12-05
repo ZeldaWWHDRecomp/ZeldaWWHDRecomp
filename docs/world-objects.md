@@ -718,7 +718,7 @@ back at the same place and the same scale:
    export's objects), with the settings in [What the import fixes](mod-editor.md#what-the-import-fixes-for-you).
    The export's own objects and textures are the game's: never in your file or your mod.
 4. In the editor, import the file (Outliner → Models, or `import_model`). Several objects, quads, vertex
-   colours, a blended material or too large textures are fixed on import, each with a note.
+   colours or too large textures are fixed on import, each with a note.
 5. Go to the island (Link in its sea square) and add it: **Add actor → Your model**, or `add_actor
    {"type": "model", "model": "windfallextension"}`. A model made away from its origin is placed at the
    room's origin, the square's centre at sea level, unturned, so it stands where you modelled it; the status

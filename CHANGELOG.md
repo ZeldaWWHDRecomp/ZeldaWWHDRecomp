@@ -35,6 +35,10 @@ what is on `devel` and not released yet (also in the
 - **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
   own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
   1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
+- **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
+  game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
+  `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
+  possible. (`docs/mod-sdk-v3.md`, "Soft glows, beams and light spots".)
 - **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
   the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
   message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
@@ -508,6 +512,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
+  archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
+  the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
+  demo plays; the character turns its head again afterwards.
+
 - **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
   the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
   renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
