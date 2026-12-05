@@ -203,6 +203,7 @@ void lookup_name(Cpu* c) {
 uint32_t spawned_actor(Cpu* c, const std::string& name);
 uint32_t carried_model(const std::string& name);  // the carried cast (below): a model actor the next demo takes over
 void carry_near_end(Cpu* c);                      // and its model actors kept near the demo's end
+void carry_place_models(Cpu* c);                  // a taken-over model's model in its new demo slot
 uint32_t character(uint32_t index) {
     if (!recorded() || index >= ld32(g_arena + CharacterCount)) return 0;
     const uint32_t entry = g_arena + Characters + index * 8, actor = ld32(entry);
@@ -251,6 +252,7 @@ uint32_t g_models_expected = 0;  // the demo's model actors
 bool models_ready(Cpu* c) {  // every model actor has its slot, and the slot its model
     const uint32_t pool = ld32(kDemoPool);
     if (!pool) return false;
+    carry_place_models(c);
     uint32_t in = 0;
     for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
@@ -385,7 +387,8 @@ demo_event_image::Origin origin_now(uint32_t link) {
 // first key of its position track (or beside Link), and removed again afterwards.
 const uint32_t kDemo00Execute = GC(0x02121390), kDemo00IsDelete = GC(0x0212290C), kActorQueueHead = GD(0x101F3328);
 constexpr uint32_t kSubMethod = 0xF0, kDemoSlotId = 0x2DC, kDemo00LoadedClip = 0x3D8;
-struct CarriedModel { std::string id, name; demo_scene::Resource model; uint32_t actor = 0, process = 0, methods = 0; };
+struct CarriedModel { std::string id, name; demo_scene::Resource model; uint32_t actor = 0, process = 0, methods = 0, j3d = 0; };
+std::vector<CarriedModel> g_taken_models;  // carried models a demo has taken over (their slot gets their model)
 struct CarriedSpawn { std::string name; uint32_t pid = 0; };
 struct CarriedCharacter { std::string character; uint32_t actor = 0, process = 0, lease = 0; };
 std::vector<CarriedModel> g_carry_models;
@@ -402,15 +405,6 @@ bool spawn_missing(Cpu* c, std::string& why) {
     if (!demo_scene::compile(g_demo, resolver(c), compiled, why)) return false;
     uint32_t count = 0;
     for (const auto& cast : compiled.cast) {
-        if (!cast.own) {
-            if (const uint32_t room = find_actor(c, cast.name)) {
-                LOG("[demo] %s: the room's own (params %08X) plays in the demo; its own code decides whether it shows (\"spawn\": \"always\" creates one for the demo)",
-                    cast.name.c_str(), ld32(room + 0xB0));
-                continue;
-            }
-        }
-        if (!cast.spawn) return why = "actor " + cast.name + " is not in this room", false;
-        if (count >= 8) return why = "a demo creates at most 8 game actors", false;
         // the one the demo before made, carried over: this demo takes it as it stands
         if (auto it = std::find_if(g_carry_spawns.begin(), g_carry_spawns.end(), [&](const CarriedSpawn& s) { return s.name == cast.name; }); it != g_carry_spawns.end()) {
             const uint32_t slot = g_arena + Spawned + count * 16;
@@ -421,6 +415,15 @@ bool spawn_missing(Cpu* c, std::string& why) {
             g_carry_spawns.erase(it);
             continue;
         }
+        if (!cast.own) {
+            if (const uint32_t room = find_actor(c, cast.name)) {
+                LOG("[demo] %s: the room's own (params %08X) plays in the demo; its own code decides whether it shows (\"spawn\": \"always\" creates one for the demo)",
+                    cast.name.c_str(), ld32(room + 0xB0));
+                continue;
+            }
+        }
+        if (!cast.spawn) return why = "actor " + cast.name + " is not in this room", false;
+        if (count >= 8) return why = "a demo creates at most 8 game actors", false;
         const uint32_t name = g_arena + Scratch + 0x60;
         std::memset(mem::ptr(name), 0, 16);
         std::memcpy(mem::ptr(name), cast.name.c_str(), cast.name.size());
@@ -563,7 +566,7 @@ void carry_capture(Cpu* c) {
         for (uint32_t k = 0; k < 0x20; k += 4) st32(g_arena + CarryMethods + k, ld32(methods + k));
         st32(g_arena + CarryMethods + 8, kDemo00IsDelete);
         st32(actor + kSubMethod, g_arena + CarryMethods);
-        g_carry_models.push_back({m.id, name, m.model, actor, ld32(actor + 4), methods});
+        g_carry_models.push_back({m.id, name, m.model, actor, ld32(actor + 4), methods, ld32(slot + 0x48)});
     }
     if (!g_carry_models.empty()) LOG("[demo] %zu model actor(s) stay for the scene's next demo", g_carry_models.size());
 }
@@ -641,6 +644,17 @@ void carry_adopt(Cpu* c, const demo_scene::Demo& next) {
     g_carry_from.clear();
     if (!keep.empty()) LOG("[demo] carried into this demo: %zu model(s), %zu character(s), %zu game actor(s)", g_carry_models.size(), g_carry_characters.size(), g_carry_spawns.size());
 }
+// A taken-over daDemo00 made its model before: its new demo slot doesn't get it from it, so it gets the one it had
+// (dDemo_actor_c +0x48: the demo's models wait and the joints others attach to read it)
+void carry_place_models(Cpu* c) {
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool) return;
+    for (const auto& m : g_taken_models) {
+        if (!alive(m.actor, m.process) || !m.j3d) continue;
+        const uint32_t index = ld8(m.actor + kDemoSlotId), slot = index && index <= 32 ? call(c, kDemoActor, {pool, index}) : 0;
+        if (slot >= 0x10000000u && slot < 0x50000000u && !ld32(slot + 0x48)) st32(slot + 0x48, m.j3d);
+    }
+}
 uint32_t carried_model(const std::string& name) {
     for (auto it = g_carry_models.begin(); it != g_carry_models.end(); ++it) {
         if (it->name != name || !alive(it->actor, it->process)) continue;
@@ -648,6 +662,7 @@ uint32_t carried_model(const std::string& name) {
         st32(actor + kSubMethod, it->methods);       // it executes again, in the new demo's slot
         st32(actor + kDemo00LoadedClip, 0xFFFFFFFFu);  // and takes the new demo's clip (its ids are the new demo's)
         LOG("[demo] %s (%s) goes on in the next demo: the same actor %08X", it->id.c_str(), name.c_str(), actor);
+        g_taken_models.push_back(*it);
         g_carry_models.erase(it);
         return actor;
     }
@@ -822,6 +837,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
     g_carry_captured = false;
+    g_taken_models.clear();
     carry_adopt(c, demo);
     g_models_expected = uint32_t(std::count_if(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
     g_models_wait.arm(g_models_expected > 0);
@@ -1311,7 +1327,7 @@ void draw_trace(Cpu* c) {
     static const bool on = std::getenv("WWHD_DEMO_DRAW_TRACE") != nullptr;
     if (!on) return;
     auto shown = [](uint32_t actor) { return actor && actor != ~0u && !(ld32(actor + kActorStatus) & kNoDraw); };
-    if (!recorded()) {  // between two demos: what is carried over
+    if (!recorded() || ld32(g_arena + Phase) == kDraining) {  // between two demos: what is carried over
         if (g_carry_models.empty() && g_carry_characters.empty() && g_carry_spawns.empty()) return;
         std::string ids;
         for (const auto& m : g_carry_models) if (alive(m.actor, m.process) && shown(m.actor)) ids += " " + m.id;
