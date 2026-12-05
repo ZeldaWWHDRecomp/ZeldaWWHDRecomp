@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
+  own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
+  1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)

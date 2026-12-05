@@ -288,6 +288,20 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
+    // shakes: a jolt (no frames) or a quake (frames), strength 1..8 (default 4), rumble (default true)
+    {
+        const D::Demo q = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5},{"frame":10,"frames":20,"strength":3,"rumble":false},{"frame":30,"strength":8},{"frame":100,"frames":100}]})");
+        assert(q.shakes.size() == 4 && q.shakes[0] == (D::Shake{5, 0, 4, true}) && q.shakes[1] == (D::Shake{10, 20, 3, false}));
+        assert(q.shakes[2] == (D::Shake{30, 0, 8, true}) && q.shakes[3] == (D::Shake{100, 100, 4, true}));
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":60}]})"), "a shake needs a frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":50,"frames":11}]})"), "frames must end inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"strength":9}]})"), "shake strength must be 1..8"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"strength":0}]})"), "shake strength must be 1..8"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"rumble":1}]})"), "rumble must be true or false"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":9},{"frame":5}]})"), "frame order"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"frames":20},{"frame":10},{"frame":15,"frames":5}]})"), "quakes may not overlap"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"power":2}]})"), "a shake needs a frame"));
     // the image: PACKAGE and LIGHT staff, WAIT then CHANGE cuts with the game's Hour / Weather properties
     demo_event_image::Spec lit;
     lit.origin = demo_event_image::Origin{1, 2, 3, 0};
