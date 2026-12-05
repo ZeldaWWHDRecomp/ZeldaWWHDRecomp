@@ -183,6 +183,32 @@ constexpr unsigned kCurtainLink=18;
 const uint32_t kGraphics=GD(0x101F4808);
 struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
+// A demo's shakes (demo_scene.h Shake): the game's camera shake and rumble (dVibration_c in the play's game info), a
+// jolt (StartShock) or a quake (StartQuake) the scene stops at its end frame, when the demo ends and in restore.
+const uint32_t kShock=GC(0x025CB374),kQuake=GC(0x025CB408),kStopQuake=GC(0x025CB610);
+constexpr uint32_t kVibration=0x599C,ShakeAxis=240;  // ShakeAxis: the shake's direction (up), 12 bytes of scratch
+struct DemoShakes{size_t next=0;bool quaking=false;uint32_t until=0;} g_demo_shakes;
+// The camera's shake offsets (dCamera_c, its shakeCamera fills them every step) go on the view only where the play
+// camera draws outside an event: a demo's own camera (its tracks) leaves them out, and so does the play camera in the
+// scene's event (dCamera_c's event flag), so during a demo with shakes the scene adds them to the view (the camera process, dCamera_c - 0x248: fovy 0xD4, eye 0xDC, centre 0xE8, bank 0x100) after the step's
+// execute and before the draw, as the play camera would. They fade out by themselves after a shake.
+constexpr uint32_t kBodyToView=0x248,kCenterShake=0x56C,kEyeShake=0x578,kFovyShake=0x584,kBankShake=0x588;
+void shake_view(){
+    const uint32_t body=call(kCamera);if(!body)return;const uint32_t view=body-kBodyToView;
+    for(uint32_t i=0;i<12;i+=4){
+        st32(view+0xDC+i,f32_as_u32(u32_as_f32(ld32(view+0xDC+i))+u32_as_f32(ld32(body+kEyeShake+i))));
+        st32(view+0xE8+i,f32_as_u32(u32_as_f32(ld32(view+0xE8+i))+u32_as_f32(ld32(body+kCenterShake+i))));
+    }
+    st32(view+0xD4,f32_as_u32(u32_as_f32(ld32(view+0xD4))+u32_as_f32(ld32(body+kFovyShake))));
+    st16(view+0x100,uint16_t(ld16(view+0x100)+ld16(body+kBankShake)));
+}
+void stop_quake(){if(!g_demo_shakes.quaking)return;g_demo_shakes.quaking=false;call(kStopQuake,{call(kPlay)+kVibration,0xFFFFFFFFu});}
+void shake(const demo_scene::Shake& s){
+    const uint32_t vibration=call(kPlay)+kVibration,axis=g_scratch+ShakeAxis;point(axis,{0,1,0});
+    const uint32_t flags=s.rumble?0xFFFFFFDFu:0xFFFFFFDEu;  // the game's own -0x21 (camera and rumble); bit 0 is the rumble
+    if(!s.frames){call(kShock,{vibration,s.strength,flags,axis});return;}
+    stop_quake();call(kQuake,{vibration,s.strength,flags,axis});g_demo_shakes.quaking=true;g_demo_shakes.until=s.frame+s.frames;
+}
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
 void curtain_close(uint32_t play,unsigned frames,bool hud){
     if(g_curtain.phase==1)return;
@@ -249,7 +275,7 @@ void restore(bool loaded,bool immediate=false) {
             host?host->mod.c_str():"invalid",host?host->scene.id.c_str():"invalid",unsigned(g_restore_reason),unsigned(ours));
     }
     if(g_cpu&&demo_backend().release)demo_backend().release(g_cpu,loaded?"state load":g_restore_reason==StopReason::Skipped?"skipped":"scene ended");
-    finish_move();release_actors();restore_music();story_scene_choice::close(g_cpu);story_mail::choice_carrier(0);g_camera_follow.reset();
+    finish_move();release_actors();restore_music();stop_quake();story_scene_choice::close(g_cpu);story_mail::choice_carrier(0);g_camera_follow.reset();
     if(ours) {
         const uint32_t manager=ld32(kMessageManager);
         if(manager&&ld8(g_scratch+12)) {
@@ -438,7 +464,7 @@ public:
         }else if(step.kind==SceneStep::Kind::Demo){
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
-            g_demo_fades={};g_demo_music_next=0;
+            g_demo_fades={};g_demo_music_next=0;stop_quake();g_demo_shakes={};
             if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
             std::string why;
             const std::string mod=g_entries[g_current].mod;
@@ -503,8 +529,12 @@ public:
                     if(!dispatch_music(found->second,m.cue,m.start?MusicPhase::Start:MusicPhase::Stop,m.fade_frames,StopReason::Finished))LOG("[scenes] demo music %s %s: the music hook refused it",m.start?"start":"stop",m.cue.c_str());
                     else LOG("[scenes] demo music %s %s at demo frame %u",m.start?"start":"stop",m.cue.c_str(),frame);
                 }
+                if(g_demo_shakes.quaking&&frame>=g_demo_shakes.until)stop_quake();
+                for(;g_demo_shakes.next<d.shakes.size()&&frame>=d.shakes[g_demo_shakes.next].frame;++g_demo_shakes.next)shake(d.shakes[g_demo_shakes.next]);
+                if(!d.shakes.empty())shake_view();
             }
             std::string why;const int poll=demo_backend().poll?demo_backend().poll(g_cpu,why):0;
+            if(poll!=1)stop_quake();
             if(poll==2)return StepResult::Complete;
             if(poll==3){LOG("[scenes] demo failed: %s",why.c_str());return StepResult::Failed;}
             if(poll==0)return StepResult::Failed;
