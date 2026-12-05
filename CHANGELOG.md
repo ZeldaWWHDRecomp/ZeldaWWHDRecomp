@@ -497,6 +497,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
+
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the

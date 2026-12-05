@@ -40,6 +40,24 @@ TEXTURE = "koni_BessoKenrosyo_128x128"  # the template's colour texture (its too
 FMT_RGBA8_SRGB, TILE_LINEAR_ALIGNED = 0x41A, 1
 
 
+
+def atomic_write(path, data):
+    """Writes `data` (bytes or str) to `path` through a temporary file of this process's own (unique name, same folder)
+    and an atomic rename: several games converting the same model into one cache never remove each other's files, and
+    a reader sees the old file or the new one whole."""
+    import tempfile
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=os.path.basename(path) + '.', suffix='.tmp', dir=folder)
+    try:
+        with os.fdopen(handle, 'wb') as target:
+            target.write(data.encode('utf-8') if isinstance(data, str) else data)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.remove(temporary)
+
 class BuildError(Exception):
     pass
 
@@ -326,10 +344,7 @@ def build(game, out, glb_path, scale=None):
     bfres, s = build_bfres(files["Vbeso.bfres"], read_glb(glb_path), scale)
     archive = yaz0_stored(sarc({"Vbeso.bfres": bfres, "vbeso.sharcfb": files["vbeso.sharcfb"]}))
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    tmp = out + ".tmp"
-    with open(tmp, "wb") as fh:
-        fh.write(archive)
-    os.replace(tmp, out)
+    atomic_write(out, archive)
     return s
 
 
