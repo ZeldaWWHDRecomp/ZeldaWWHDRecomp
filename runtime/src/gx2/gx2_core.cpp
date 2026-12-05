@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
+#include "render_gate.h"
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -545,7 +546,7 @@ static void render_thread_main() {
                 const uint64_t idle = rprof::enabled() ? rprof::now_ns() : 0;
                 // even frame delivery: a held frame is presented at its time while no commands come
                 // (a timed wait wakes up to a millisecond late: it ends 0.3 ms early, the rest yields)
-                for (int64_t due; g_q_pending.empty() && (due = render::present_due()) != 0;) {
+                for (int64_t due; g_q_pending.empty() && !render_gate::closed() && (due = render::present_due()) != 0;) {
                     const int64_t now = steady_ns();
                     if (now < due - 300'000) {
                         g_q_cv.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::nanoseconds(due - 300'000)));
@@ -565,7 +566,7 @@ static void render_thread_main() {
                     lk.lock();
                 }
                 // the game waits at its swap for depth-peek answers: retire their copy now (depth_peek.h)
-                while (g_q_pending.empty() && gfx::depth_peek::wanted()) {
+                while (g_q_pending.empty() && !render_gate::closed() && gfx::depth_peek::wanted()) {
                     lk.unlock();
                     {
                         std::lock_guard<std::recursive_mutex> ex(g_exec_mutex);
@@ -574,7 +575,7 @@ static void render_thread_main() {
                     lk.lock();
                     if (gfx::depth_peek::wanted()) g_q_cv.wait_for(lk, std::chrono::microseconds(200));
                 }
-                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || gfx::depth_peek::wanted(); });
+                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || (!render_gate::closed() && gfx::depth_peek::wanted()); });
                 if (g_q_pending.empty()) { lk.unlock(); continue; }  // woken for depth-peek answers: retire them
                 if (idle) rprof::add_idle(rprof::now_ns() - idle);
             }
@@ -831,12 +832,13 @@ void quiesce_quest_presentation() {
 }
 #endif
 void checkpoint_present_observer() {
-    if (!present_observer::enabled()) return;
+    if (!present_observer::enabled() || render_gate::closed()) return;
     render_sync();
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([] { gfxvk::flush_present_observer(); });
 }
 void checkpoint_vulkan_caches() {
+    if (render_gate::closed()) return;
     render_sync();
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([] { gfxvk::save_renderer_caches(); });
@@ -846,8 +848,16 @@ void shutdown_vulkan_caches() {
     gfxvk::disable_background_renderer_caches();
     background_cache_checkpoint().stop();
     render_sync();
-    std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
-    host::with_autorelease_pool([] { gfxvk::shutdown_renderer_caches(); });
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
+        // from here the render thread runs only fences and presents nothing: the game goes on sending frames until the
+        // process ends (Android: the activity closes it seconds later), and the caches below are gone (issue #849)
+        render_gate::close();
+        host::with_autorelease_pool([] { gfxvk::shutdown_renderer_caches(); });
+    }
+    // tests: the game runs on for this long after the shutdown, sending frames, as on Android while the activity
+    // closes (every quit path comes here: Quit Game, the file select's Quit, closing the window, Cmd+Q)
+    if (const char* linger = getenv("WWHD_QUIT_LINGER_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::strtoul(linger, nullptr, 10)));
 }
 #endif
 
@@ -966,6 +976,7 @@ static void execute_op(Op op, const uint32* p, uint32 n);
 // every op is counted and (sampled) timed for the render-thread profiler (render_prof.h); display-list
 // calls are not timed themselves: their ops are
 static void execute_one(Op op, const uint32* p, uint32 n) {
+    if (!render_gate::runs(op == OP_FENCE)) [[unlikely]] return;  // the renderer is shut down (quitting: render_gate.h)
 #ifdef WWHD_DECOMP_FAST
     if (drawoff::g_census) drawoff::g_tag = op;  // (the census notes which command read a range)
 #endif

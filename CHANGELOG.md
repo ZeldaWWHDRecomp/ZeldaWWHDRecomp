@@ -493,6 +493,12 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
+  the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
+  renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
+  From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
+  quit path on every system.
+
 - **Mod text boxes no longer play a game character's voice.** A mod's lines are shown in the game's own message
   window, borrowing one of the game's messages, and that message's voice came along: every line of a mod's demo
   started with Aryll's "Hoy!", and talks played a passer-by's voice. Mod text boxes are now silent (as the game's own
