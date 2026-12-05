@@ -306,6 +306,9 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","show":{"keys":[{"frame":0,"value":0.5}]}}]})"), "0 (not drawn) or 1"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Link","hidden":true}]})"), "room's own actors"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","params":2,"hidden":true}]})"), "room's own actors"));
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":false,"hidden":true}]})").actors[0].hidden);  // spawn false: the room's own
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":"always","hidden":true}]})"), "room's own actors"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":true,"hidden":true}]})"), "room's own actors"));
     // doors: a room's door opened or closed at a frame (by its stage name, params picking one of several)
     {
         const D::Demo dd = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":40,"actor":"door10","params":"0x0FFFF009","action":"open"},{"frame":150,"actor":"door10","action":"close"}]})");
