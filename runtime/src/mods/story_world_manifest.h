@@ -45,7 +45,11 @@ struct ManifestModel { std::string id,source,kind="static"; std::string kit_stag
     // A skinned model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits), pictures
     // code can show on its materials (id -> package file), and how its materials look from the start.
     struct Look {std::string material;float glow=0,red=1,green=1,blue=1;};
-    bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks; };
+    bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks;
+    // kind "game_clips" (docs/mod-sdk-v3.md "Own clips on a game character"): the package's clips (`source`, a .glb of
+    // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
+    // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
+    std::string game_archive,game_model; };
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -442,10 +446,16 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
     };
     std::vector<ManifestModel> parsed;
     for(const auto& v:list.array){
-        if(!keys(v,{"id","source","kind","kit","material","materials","detail","textures"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
+        if(!keys(v,{"id","source","kind","kit","material","materials","detail","textures","archive","game_model"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
         const std::string kind=v.object.contains("kind")?v.get("kind").string():"static";
-        if(kind!="static"&&kind!="skinned"&&kind!="kit")return why="model kind must be static, skinned or kit",false;
+        if(kind!="static"&&kind!="skinned"&&kind!="kit"&&kind!="game_clips")return why="model kind must be static, skinned, kit or game_clips",false;
         ManifestModel model{v.get("id").text,{},kind};
+        {   // a game character's archive (up to 10 letters, digits or _: its copy adds an M) and model (up to 15)
+            auto game_name=[](const Value& x,size_t most){return x.type==Value::String&&!x.text.empty()&&x.text.size()<=most&&x.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")==std::string::npos;};
+            if(kind=="game_clips"){if(!game_name(v.get("archive"),10)||(v.object.contains("game_model")&&!game_name(v.get("game_model"),15)))return why="model "+model.id+": game_clips names the game's archive (\"Ah\", up to 10 letters) and may name its model (\"ah\")",false;
+                model.game_archive=v.get("archive").text;if(v.object.contains("game_model"))model.game_model=v.get("game_model").text;}
+            else if(v.object.contains("archive")||v.object.contains("game_model"))return why="model "+model.id+": archive and game_model are for kind game_clips",false;
+        }
         if(kind=="kit"){
             // a kit room, as a mod stage room's: a stage of the game (up to 7 letters, digits, _) and a room 0..63
             const auto& kit=v.get("kit");const std::string stage=kit.get("stage").string();
@@ -573,6 +583,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             a.kind="mod";a.actor="mod";a.model=v.get("model").string();
             if(!declared(m,"models",a.model))return why="mod actor names an undeclared model",false;
             bool skinned_model=false;for(const auto& model:models)if(model.id==a.model){skinned_model=model.kind=="skinned";a.kit_model=model.kind=="kit";}
+            for(const auto& model:models)if(model.id==a.model&&model.kind=="game_clips")return why="actor "+a.id+": model "+model.id+" is a game character's clips (kind game_clips): a demo's model actor plays them from the archive "+model.game_archive+"M",false;
             if(v.object.contains("look_at")){
                 const auto& look=v.get("look_at");if(!skinned_model)return why="look_at requires a skinned model",false;
                 if(!keys(look,{"head","yaw_degrees","pitch_degrees","rate_degrees","radius","upper_body"})||!bone_name(look.get("head"))||!number(look.get("yaw_degrees"),0,180,a.look_at.yaw_degrees)||!number(look.get("pitch_degrees"),0,90,a.look_at.pitch_degrees)||!number(look.get("rate_degrees"),0,1080,a.look_at.rate_degrees,true)||!number(look.get("radius"),0,1000000,a.look_at.radius,true))return why="invalid bounded look_at settings",false;
