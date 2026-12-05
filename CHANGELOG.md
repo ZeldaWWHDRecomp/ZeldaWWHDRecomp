@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
+  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
+  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)

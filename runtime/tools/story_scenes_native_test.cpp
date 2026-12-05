@@ -116,7 +116,8 @@ bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
-namespace story_mail {void say(uint32_t,const std::u16string*){armed=true;}void unsay(){armed=false;}bool can_say(){return true;}}
+std::u16string last_line;  // the last line shown
+namespace story_mail {void say(uint32_t,const std::u16string* t){armed=true;if(t)last_line=*t;}void unsay(){armed=false;}bool can_say(){return true;}}
 namespace story_notebook {const GameUi& game_ui(){static GameUi ui=[] {GameUi u;u.sound=sound;return u;}();return ui;}}
 #ifdef STORY_SCENES_EDITOR_PREVIEW_TEST
 // The world editor (--editor) with no scene declared at start-up: before enable_editor_previews nothing
@@ -637,6 +638,14 @@ int main(){
         test_tick(&cpu,true);for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&heard.empty());
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
+    // a shouted say line: {big} becomes the game's size tag (150 %), back to 100 % at its end
+    {
+        SceneStep shout=say;shout.text="{big}WREN!!";SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene yell;yell.id="yell";yell.steps={shout,fin};
+        assert(story_scenes::declare("shout",{yell},why));message_status=0;last_line.clear();
+        assert(story_scenes::request("shout","yell"));test_tick(&cpu);test_tick(&cpu);
+        assert(last_line==(std::u16string{0x0E,0,2,2,150}+u"WREN!!"+std::u16string{0x0E,0,2,2,100}));
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
     }
     // A demo's shakes: a jolt at its frame (StartShock), a quake from its frame for its frames (StartQuake, then
     // StopQuake), the game's own flags (-0x21: camera and rumble; without bit 0 with rumble off), up as the direction;
