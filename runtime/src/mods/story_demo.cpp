@@ -975,10 +975,18 @@ bool hold_last_shot(uint32_t camera) {
     return true;
 }
 
+// A room actor hidden when its demo ends stays hidden until the scene's next demo plays (which then decides) or the
+// scenes end (scene_ended: finished, skipped, interrupted, a new event, a loaded state), so it doesn't show for the
+// steps between two demos of a scene that both hide it (or that a model stands in for it). Kept with its process id:
+// an actor gone meanwhile (a stage change) is left alone.
+struct Hidden { uint32_t actor = 0, process = 0; };
+std::vector<Hidden> g_hidden_now, g_hidden_after;
 void release(Cpu* c, const char* reason) {
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     g_shot.valid = false;  // held again below only after a demo that played to its end
+    g_hidden_after = std::move(g_hidden_now);  // hidden until the scene's next demo or its end (keep_hidden)
+    g_hidden_now.clear();
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);
     const bool skipped = std::strcmp(reason, "skipped") == 0 && ld32(g_arena + Phase) >= 2;
     // A message still open (skip or abort at a message point): the window closes through its own Close
@@ -1050,16 +1058,33 @@ void release(Cpu* c, const char* reason) {
 // +0x2E0), which fopAc_Draw takes back after each draw, set again every step before the draw; nothing else of the
 // actor changes, and it is drawn again as soon as the demo shows it or ends (skip, a loaded state)
 constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
+// (g_hidden_now, g_hidden_after: see release and keep_hidden)
 void hide_actors(Cpu* c) {
     const uint32_t frame = playing_frame();
     if (frame == kNoFrame) return;
+    g_hidden_after.clear();  // a demo plays: it decides
+    g_hidden_now.clear();
     for (const auto& a : g_demo.actors) {
         if (a.kind != demo_scene::Actor::Kind::Game || demo_scene::shown(a, frame)) continue;
-        if (const uint32_t actor = find_actor(c, a.actor); actor && actor != ~0u) st32(actor + kActorStatus, ld32(actor + kActorStatus) | kNoDraw);
+        if (const uint32_t actor = find_actor(c, a.actor); actor && actor != ~0u) {
+            st32(actor + kActorStatus, ld32(actor + kActorStatus) | kNoDraw);
+            g_hidden_now.push_back({actor, ld32(actor + 4)});
+        }
     }
+}
+void keep_hidden() {
+    if (playing_frame() != kNoFrame) return;
+    for (const auto& h : g_hidden_after)
+        if (ld32(h.actor + 4) == h.process) st32(h.actor + kActorStatus, ld32(h.actor + kActorStatus) | kNoDraw);
+}
+void scene_ended() {
+    if (!g_hidden_after.empty()) LOG("[demo] the scene ended: %zu hidden actor(s) shown again", g_hidden_after.size());
+    g_hidden_after.clear();
+    g_hidden_now.clear();
 }
 void tick(Cpu* c) {
     if (recorded() && ld32(g_arena + Phase) != kDraining) hide_actors(c);
+    if (!g_hidden_after.empty()) keep_hidden();
     if (recorded() && ld32(g_arena + Phase) != kDraining && !g_model_data.empty()) quiet_models();  // an NPC created meanwhile sets them again
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
     const uint32_t ticks = ld32(g_arena + Ticks) + 1;
@@ -1104,6 +1129,7 @@ const bool g_registered = [] {
     b.tick = story_demo::tick;
     b.hold = story_demo::hold_last_shot;
     b.forget = story_demo::forget_last_shot;
+    b.scene_ended = story_demo::scene_ended;
     b.frame = story_demo::playing_frame;
     story_scenes::register_demo_backend(b);
     return true;
