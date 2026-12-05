@@ -414,6 +414,24 @@ int main() {
         g.arm();
         assert(g.step(false, true) == G::Step::GiveUp);  // another demo took over meanwhile
     }
+    // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
+    {
+        namespace G = demo_start_gate;
+        G::ModelsWait w;
+        w.arm(false);
+        assert(!w.step(true, false));  // no models: never waits
+        w.arm(true);
+        assert(!w.step(false, false) && w.steps == 0);  // not playing yet
+        assert(!w.step(true, false));                    // the first update makes the actors
+        assert(w.step(true, false) && w.step(true, false) && w.step(true, false));  // loading
+        assert(w.step(true, true));                      // in: one step more for the first draw
+        assert(!w.step(true, true) && !w.pending);       // goes on
+        assert(!w.step(true, false));
+        w.arm(true);
+        assert(!w.step(true, false));
+        for (int i = 0; i < 29; ++i) assert(w.step(true, false));
+        assert(!w.step(true, false) && !w.pending);  // never in: goes on after 30 steps
+    }
     {
         // issue #285: Link starts a demo at his first position key (world keys: the world; an origin:
         // turned by the demo's angle around it), facing his first rotation key; without a position

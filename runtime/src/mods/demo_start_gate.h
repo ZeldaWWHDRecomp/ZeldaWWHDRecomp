@@ -22,4 +22,18 @@ struct Gate {
         return Step::Wait;
     }
 };
+// A demo with model actors waits on its first frame until they are in: the first update of the playing demo makes
+// them (go), then every step waits until all are ready and one step more (their first draw), at most `limit` steps.
+struct ModelsWait {
+    bool pending = false;
+    uint32_t steps = 0, ready_for = 0;
+    void arm(bool models) { pending = models; steps = 0; ready_for = 0; }
+    // true: the demo stays on its first frame this step
+    bool step(bool playing, bool ready, uint32_t limit = 30) {
+        if (!pending || !playing) return false;
+        if (!steps++) return false;
+        if ((ready && ++ready_for > 1) || steps > limit) { pending = false; return false; }
+        return true;
+    }
+};
 }  // namespace demo_start_gate

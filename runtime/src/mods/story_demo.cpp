@@ -231,9 +231,35 @@ uint32_t image_at() { const uint32_t at = ld32(g_arena + ImageAt); return at ? a
 story_demo_parts::Context parts(uint32_t record) { return {g_arena + record, g_arena + PartsScratch, call, g_call}; }
 // dDemo_manager_c::update, then the demo's values go to actors whose own code doesn't read a demo slot
 void manager_create(Cpu* c);
+// A demo's model actors (the game's daDemo00) are made by the demo manager's first update of the demo and take a
+// few steps to load their model: a demo that opened on one showed the place empty for its first 3 or 4 frames. The
+// demo waits on its first frame until every slot with a model (its shape id, +0x28, a demo file 0x10000|n) has the
+// model in it (+0x48), then one step more for its first draw, at most 30 steps (demo_start_gate::ModelsWait); the
+// previous demo's last shot stays on the screen meanwhile (hold_last_shot).
+demo_start_gate::ModelsWait g_models_wait;
+uint32_t g_models_result = 1;
+bool models_ready(Cpu* c) {
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool) return false;
+    for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
+        const uint32_t slot = call(c, kDemoActor, {pool, index});
+        if (slot < 0x10000000u || slot >= 0x50000000u) continue;
+        if ((ld32(slot + 0x28) & 0x10000u) && !ld32(slot + 0x48)) return false;
+    }
+    return true;
+}
+bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
+    if (!g_models_wait.pending) return false;
+    const bool playing = recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1;
+    const bool wait = g_models_wait.step(playing, playing && g_models_wait.steps && models_ready(c));
+    if (playing && !g_models_wait.pending) LOG("[demo] its models are in after %u steps: the demo goes on", g_models_wait.steps - 1);
+    return wait;
+}
 void manager_update(Cpu* c) {
+    if (models_wait(c)) { c->r[3] = g_models_result; return; }
     g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
+    g_models_result = result;
     if (recorded() && ld32(g_arena + Phase) == 2) {
         const Cpu saved = *c;
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
@@ -618,6 +644,8 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
+    g_models_wait.arm(std::any_of(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
+    g_models_result = 1;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
     (void)c;
@@ -948,7 +976,8 @@ bool hold_last_shot(uint32_t camera) {
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
     // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
     const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
-    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
+    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 &&
+        !(g_models_wait.pending && g_shot.valid && camera == g_shot.camera)) {  // (its models still loading: the last shot stays)
         g_shot.valid = false;  // a demo plays: its own camera
         note_drawn(camera, g_demo_drawn); g_demo_view = true;
         return false;
@@ -985,6 +1014,7 @@ void release(Cpu* c, const char* reason) {
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     g_shot.valid = false;  // held again below only after a demo that played to its end
+    g_models_wait.pending = false;
     g_hidden_after = std::move(g_hidden_now);  // hidden until the scene's next demo or its end (keep_hidden)
     g_hidden_now.clear();
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);

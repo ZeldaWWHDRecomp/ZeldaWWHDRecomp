@@ -2042,7 +2042,7 @@ the demo and ends it.
   - a game actor by its stage name, with `"actor": "Dk"`, for example. When the room has none, the port creates one for the demo at the first key of its position track (or beside Link), moves it along its tracks also where its own code doesn't know cutscenes (a pig, an enemy), and removes it afterwards; `"params"` (a number or `"0x..."`) are its creation parameters. `"spawn": false` requires the room's own actor instead; without it the step fails with a reason in the log and the scene ends cleanly.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
-  - a model from the player's game, with `"model": {"archive", "file"}`.
+  - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture.
   - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
 - **Hiding a room actor.** A room's own actor can be left out of the picture for the demo with `"hidden": true`, or

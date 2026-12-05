@@ -510,6 +510,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
+  the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
+  in (at most a second), with the previous demo's last shot still on the screen.
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
