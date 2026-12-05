@@ -743,7 +743,8 @@ void hold_clips(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);
     if (!pool || g_clip_spans.empty()) return;
     const uint32_t frame = ld32(kDemoFrame);
-    for (uint32_t index = 1; index <= 32; ++index) {
+    // dDemo_object_c: its actor count in its first byte, the actors at words 1..count (dDemo_object_c::getActor)
+    for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
         if (!slot) continue;
         const uint32_t id = ld32(slot + 0x2C);
