@@ -292,8 +292,9 @@ check lists what the import will change, and the import changes it in the copy i
   Blender): kept, since they may be meant so, but said, because the model is then lit from the wrong side
   and looks dark where the light falls. In Blender: Edit Mode, select all, Mesh → Normals → Recalculate
   Outside, and export again.
-- **Blended transparency** (`alphaMode` `BLEND`): drawn as a cut-out (`MASK`, alpha below 0.5 see-through)
-  when the texture has transparent parts, else opaque.
+- **Blended transparency** (`alphaMode` `BLEND`) is kept: the game draws it as its own soft glows (see
+  mod-sdk-v3, "Soft glows, beams and light spots"). For cut-out leaves and fences use Blender's Alpha Clip
+  (`MASK`), which writes depth.
 - **Textures**: a JPEG, a 16-bit or palette PNG is converted to a plain PNG; a texture over 512 pixels, or
   of a size the game can't take (width a multiple of 64, height of 8), is scaled to the nearest size it
   takes; when all textures of the model together are over 1 MiB, the largest are halved until they fit.
