@@ -315,6 +315,25 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":9},{"frame":5}]})"), "frame order"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"frames":20},{"frame":10},{"frame":15,"frames":5}]})"), "quakes may not overlap"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"power":2}]})"), "a shake needs a frame"));
+    // a message's voice: a name, a game clip by number (opening sound or tag), or none
+    {
+        const D::Demo v = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"Hoy!","voice":"aryll_hoy"},{"frame":20,"text":"Ho ho!","voice":"ho_ho"},{"frame":30,"text":"...","voice":{"opening":173}},{"frame":40,"text":"Yuk!","voice":{"tag":125}},{"frame":50,"text":"Quiet."}]})");
+        using K = text_voice::Voice::Kind;
+        assert(v.messages[0].voice == (text_voice::Voice{K::Opening, 95}) && v.messages[1].voice == (text_voice::Voice{K::Tag, 259}));
+        assert(v.messages[2].voice == (text_voice::Voice{K::Opening, 173}) && v.messages[3].voice == (text_voice::Voice{K::Tag, 125}) && v.messages[4].voice.kind == K::None);
+        std::u16string t = u"Ho ho!";
+        text_voice::apply_text(v.messages[1].voice, t);
+        assert(t.size() == 10 && t[0] == 0x0E && t[1] == 4 && t[2] == 259 && t[3] == 0 && t.substr(4) == u"Ho ho!");
+        std::u16string u = u"Hoy!";
+        text_voice::apply_text(v.messages[0].voice, u);  // an opening sound: the text as it is
+        assert(u == u"Hoy!" && text_voice::opening(v.messages[0].voice) == 95 && text_voice::opening(v.messages[1].voice) == 0);
+        assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"WREN!!","voice":"orca_yell"}]})").messages[0].voice == (text_voice::Voice{K::Opening, 6}));  // an old man's yell
+        for (const auto& n : text_voice::kNamed) assert(n.voice.kind == K::None || (n.voice.kind == K::Opening ? text_voice::opening_known(n.voice.value) : std::find(std::begin(text_voice::kTags), std::end(text_voice::kTags), n.voice.value) != std::end(text_voice::kTags)));
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"x","voice":"wren"}]})"), "unknown voice \"wren\""));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"x","voice":{"opening":16}}]})"), "not one the game's messages use"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"x","voice":{"tag":1}}]})"), "not one the game's messages use"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"x","voice":{"opening":95,"tag":259}}]})"), "voice must be a name"));
     // the image: PACKAGE and LIGHT staff, WAIT then CHANGE cuts with the game's Hour / Weather properties
     demo_event_image::Spec lit;
     lit.origin = demo_event_image::Origin{1, 2, 3, 0};
