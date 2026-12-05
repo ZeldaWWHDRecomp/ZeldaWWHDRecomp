@@ -525,6 +525,27 @@ int main() {
             return parse(parse_json(t), m, why);
         };
         assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        {   // "scroll": u, v repeats a second and a wobble; parsed, in the recipe, up to 8 a room
+            auto with = [&](const std::string& fields, unsigned copies = 1) {
+                std::string x = "\"extra_materials\": {";
+                for (unsigned k = 0; k < copies; ++k)
+                    x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {\"T\": \"p/a.png\"}" + fields + "}";
+                std::string t = kValid;
+                t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+                return parse(parse_json(t), m, why);
+            };
+            assert(with(", \"scroll\": {\"u\": 0.5, \"wobble\": {\"v\": 0.05, \"seconds\": 2}}"));
+            const auto& x = m[0].rooms[0].extra_materials.at("m0");
+            assert(x.scroll && x.scroll_u == .5 && x.scroll_v == 0 && x.wobble_v == .05 && x.wobble_seconds == 2);
+            const Value sc = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0").get("scroll");
+            assert(sc.get("u").number == .5 && sc.get("v").type == Value::Null && sc.get("wobble").get("seconds").number == 2 && sc.get("wobble").get("v").number == .05);
+            for (const char* wrong : {"{}", "{\"u\": 0}", "{\"u\": 11}", "{\"w\": 1}", "{\"u\": 1, \"wobble\": {\"u\": 0.1}}", "{\"wobble\": {\"seconds\": 2}}",
+                                      "{\"u\": 1, \"wobble\": {\"u\": 2, \"seconds\": 2}}", "{\"u\": 1, \"wobble\": {\"u\": 0.1, \"seconds\": 30}}"})
+                assert(!with(std::string(", \"scroll\": ") + wrong) && why.find("scroll") != std::string::npos);
+            assert(with(", \"scroll\": {\"v\": -1}", std::min(kMaxScrolling, kMaxExtraMaterials)));
+            if constexpr (kMaxExtraMaterials > kMaxScrolling) assert(!with(", \"scroll\": {\"v\": -1}", kMaxScrolling + 1) && why.find("scroll") != std::string::npos);
+        }
         // check: a missing picture and a size the builder refuses are errors at the extra material's field
         auto png = [](uint32_t w, uint32_t h) {
             std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};

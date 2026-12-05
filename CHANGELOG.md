@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
+  (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
+  the port writes the material a texture animation of its own. Up to 8 a room.
 - **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a

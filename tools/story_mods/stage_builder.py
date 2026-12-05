@@ -126,6 +126,22 @@ MAX_TEXTURES = 8           # texture overrides per room
 MAX_EXTRA_MATERIALS = 8    # extra materials per room (kit materials cloned to sample new pictures)
 MAX_EXTRA_PICTURES = 8     # distinct new pictures the extra materials of a room sample
 MAX_EXTRA_TEXTURES = 4     # textures one extra material gives new pictures
+MAX_SCROLLING = 8          # extra materials with a scroll of their own ("scroll"; Nintendo's most: 8 scrolling materials a room)
+SCROLL_SPEED = 10.0        # repeats a second
+WOBBLE_SECONDS = (0.5, 20.0)
+
+
+def check_scroll(v):
+    """an extra material's "scroll": {"u", "v"} repeats of its picture a second (-10..10) and an optional "wobble":
+    {"u", "v"} repeats (0..1) and "seconds" (0.5..20); something has to move"""
+    fin = lambda x, lo, hi: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and lo <= x <= hi
+    if not (isinstance(v, dict) and set(v) <= {'u', 'v', 'wobble'} and all(fin(v[k], -SCROLL_SPEED, SCROLL_SPEED) for k in 'uv' if k in v)):
+        return False
+    w = v.get('wobble')
+    if w is not None and not (isinstance(w, dict) and set(w) <= {'u', 'v', 'seconds'} and fin(w.get('seconds'), *WOBBLE_SECONDS) and
+                              all(fin(w[k], 0, 1) for k in 'uv' if k in w) and any(w.get(k) for k in 'uv')):
+        return False
+    return bool(v.get('u') or v.get('v') or w)
 MAX_TEXTURE_SIDE = 1024
 MAX_PNG = 8 * 1024 * 1024
 # the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
@@ -1742,6 +1758,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     out.put('H', 0x52, len(names))
     pictures = override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}),
                                  packed, folder)
+    scrolls = {x: e['scroll'] for x, e in recipe_room.get('extra_materials', {}).items() if 'scroll' in e}  # their own SRT rows
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
@@ -1755,8 +1772,8 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         members[name + '.sharcfb'] = kit_files[archive]
         # the kit model's material animations (falling water, foam, a glow), their rows for the used materials only
         for group, _ in ANIMATION_GROUPS:
-            if src.rel(group) and kit_model in dict(src.dict(src.rel(group))):
-                animation = gp.copy_animation(w, kit_model, used, name, dst, group, sources)
+            if (src.rel(group) and kit_model in dict(src.dict(src.rel(group)))) or (group == 0x34 and any(m in scrolls for m in used)):
+                animation = gp.copy_animation(w, kit_model, used, name, dst, group, sources, scrolls)
                 if animation is not None:
                     animations[group].append((name, animation))
     out.set_rel(0x20, append_dictionary(out, models))
@@ -2114,13 +2131,15 @@ def check_recipe(r):
         require(isinstance(extras, dict) and len(extras) <= MAX_EXTRA_MATERIALS, 'room %d: up to %d extra materials' % (x['room'], MAX_EXTRA_MATERIALS))
         require(not (extras and x.get('kit_ground')), 'room %d: a kit room used as it is has no extra materials' % x['room'])
         for xname, e in extras.items():
-            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures'} and
+            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures', 'scroll'} and
+                    ('scroll' not in e or check_scroll(e['scroll'])) and
                     isinstance(e.get('from'), str) and 0 < len(e['from']) <= 64 and isinstance(e.get('textures'), dict) and
                     0 < len(e['textures']) <= MAX_EXTRA_TEXTURES and
                     all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v for k, v in e['textures'].items()),
                     'room %d: an extra material is {"from": "<kit material>", "textures": {"<kit texture>": "<png>"}} (1 to %d textures)' % (x['room'], MAX_EXTRA_TEXTURES))
         require(len({v for e in extras.values() for v in e['textures'].values()}) <= MAX_EXTRA_PICTURES,
                 'room %d: the extra materials give up to %d distinct pictures' % (x['room'], MAX_EXTRA_PICTURES))
+        require(sum('scroll' in e for e in extras.values()) <= MAX_SCROLLING, 'room %d: up to %d scrolling extra materials' % (x['room'], MAX_SCROLLING))
         water = x.get('water')
         require(water is None or (isinstance(water, dict) and set(water) == {'level'} and isinstance(water['level'], (int, float)) and
                                   abs(water['level']) <= MAX_EXTENT), 'room %d: water is {"level": <height>}' % x['room'])

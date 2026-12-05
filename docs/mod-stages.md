@@ -1325,6 +1325,15 @@ textures.
 - Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
   once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
   lists it under `unused_extra_materials`).
+- `"scroll"` moves the copy's picture on its own: `{"u": 0, "v": 0.4}` is 0.4 repeats of the picture a second along its
+  V (flowing water, drifting fog, a conveyor), -10 to 10 on each axis. `"wobble": {"u": 0.06, "seconds": 3}` adds a sway
+  of up to one repeat on each axis (`u`, `v`, 0 to 1; `v` a quarter turn behind `u`) with that period (0.5 to 20 s): the
+  slow shimmer of water. The port writes the copy a texture animation of its own, as the game's lava and waterfalls have
+  (a translation of its first picture): into the kit model's animation when it has one, so the speed is rounded to a
+  whole number of repeats over its length (Dragon Roost's cavern rooms: 14 s, steps of 0.07 a second), else into one of
+  20 s (steps of 0.05). The kit material's shader must move its picture: the floors and walls of the game's dungeons do.
+  Up to 8 a room (Nintendo's most). Example:
+  `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
