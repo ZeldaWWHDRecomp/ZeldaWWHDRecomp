@@ -99,12 +99,18 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         emit(b, o, a.position, S::actor::TXYZ, 0, false);
         emit(b, o, a.rotation, S::actor::RXYZ, 0, false);
         emit(b, o, a.scale, S::actor::SXYZ, 0, false);
-        for (const auto& c : a.clips) {
+        for (size_t k = 0; k < a.clips.size(); ++k) {
+            const auto& c = a.clips[k];
             uint32_t id;
             if (!virtual_id(c.resource, id)) return false;
+            // the morph from the pose shown before (dDemo_actor_c's transition, the game's setAnm morph): the
+            // default for every clip after the first; the first has no pose before it and keeps the game's own
+            const int32_t blend = c.blend >= 0 ? c.blend : k ? kDefaultBlend : -1;
+            if (blend >= 0) b.immediate(o, c.frame, S::actor::AnimationTransition, {float(blend)});
             b.value(o, c.frame, S::actor::Animation, id);
             b.immediate_word(o, c.frame, S::actor::AnimationMode, c.loop ? 1 : 3);  // JStudio: 1 repeat, 3 hold the end
             b.time(o, c.frame, S::actor::AnimationFrame, 30.f * c.speed);
+            out.clip_spans.push_back({c.frame, k + 1 < a.clips.size() ? a.clips[k + 1].frame : d.frames + 1, id, c.loop});
         }
         for (const auto& m : a.modes) {
             b.value(o, m.frame, S::actor::Animation, m.mode);

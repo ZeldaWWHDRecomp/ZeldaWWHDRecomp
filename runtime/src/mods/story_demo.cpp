@@ -219,6 +219,7 @@ void search_name(Cpu* c) {
 }
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
+void hold_clips(Cpu* c);
 // The demo message window's idle execute: the window is noted for a release with a message open.
 void demo_window_wait(Cpu* c) {
     if (recorded()) st32(g_arena + WindowAt, c->r[3]);
@@ -238,6 +239,7 @@ void manager_update(Cpu* c) {
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
+        hold_clips(c);
         *c = saved;
     }
     c->r[3] = result;
@@ -298,6 +300,7 @@ bool g_camera_stopped = false;
 CharacterResolver g_characters;                        // mod-placed actors by id (the scene's characters)
 std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host side; the record keeps the actors)
 std::vector<size_t> g_clip_cursor;
+std::vector<demo_scene::ClipSpan> g_clip_spans;         // model actors' clips, for hold_clips
 uint32_t g_lease_serial = 0;
 // ids resolved against the game: "@Link" means Link's demo animation archive that is loaded now
 std::function<int32_t(const demo_scene::Resource&)> resolver(Cpu* c) {
@@ -487,6 +490,7 @@ bool begin(Cpu* c, std::string& why) {
     }
     st32(g_arena + CharacterCount, uint32_t(compiled.characters.size()));
     g_character_refs = compiled.characters;
+    g_clip_spans = compiled.clip_spans;
     g_clip_cursor.assign(compiled.characters.size(), 0);
     // every participant must exist: the game refuses a whole demo when one named actor is missing
     for (const auto& name : compiled.participants) {
@@ -711,7 +715,7 @@ Poll poll(Cpu* c) {
                 mod_actor::Identity id;
                 const auto& clip = clips[g_clip_cursor[i]++];
                 if (mod_actor::identify(c, character(uint32_t(i)), id)) {
-                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, 6, clip.loop);
+                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop);
                     LOG("[demo] %s plays its clip %s at demo frame %u%s", g_character_refs[i].character.c_str(), clip.clip.c_str(), frame, ok ? "" : " (refused)");
                 }
             }
@@ -730,6 +734,24 @@ Poll poll(Cpu* c) {
 }
 
 namespace {
+// A model actor's clip that doesn't loop ends on its last pose. The demo slot (dDemo_actor_c) has its clip id at
+// +0x2C (+0x5C: the one its actor's model plays, after dDemo_setDemoData took it), the demo's frame of it at +0x30
+// and the clip's frame count at +0x38 (from the model's player); the actor's dDemo_setDemoData shows frame - 1 and
+// plays a step in the clip's own mode, which wraps a game clip past its end. Run after the demo manager's update
+// wrote this tick's frames, before the actors take them.
+void hold_clips(Cpu* c) {
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool || g_clip_spans.empty()) return;
+    const uint32_t frame = ld32(kDemoFrame);
+    for (uint32_t index = 1; index <= 32; ++index) {
+        const uint32_t slot = call(c, kDemoActor, {pool, index});
+        if (!slot) continue;
+        const uint32_t id = ld32(slot + 0x2C);
+        if (!(id & 0x10000u) || id != ld32(slot + 0x5C) || !demo_scene::held(g_clip_spans, frame, id)) continue;
+        const float shown = u32_as_f32(ld32(slot + 0x30)), held = demo_scene::hold_frame(shown, u32_as_f32(ld32(slot + 0x38)));
+        if (held != shown) st32(slot + 0x30, f32_as_u32(held));
+    }
+}
 // A demo slot's values (dDemo_actor_c: flags +4, translation +8, scale +0x14, rotation s16 +0x20) go to an
 // actor whose code doesn't read its slot: mod actors through their scene lease, resident villagers with
 // their own matrix update, any other actor (enemies, objects) by its position, angles and scale.
@@ -1032,6 +1054,7 @@ void release(Cpu* c, const char* reason) {
     }
     st32(g_arena + CharacterCount, 0);
     g_character_refs.clear();
+    g_clip_spans.clear();
     if (ld32(g_arena + DemoFlagSet) && ld8(kDemoMessageFlag)) { call(c, kDemoMessageOff, {}); LOG("[demo] demo message flag off (was on at release; now %u)", ld8(kDemoMessageFlag)); }
     st32(g_arena + DemoFlagSet, 0);
     LOG("[demo] released (%s)%s", reason, ours ? (ld32(g_arena + WindowClosing) ? ": demo data removed after the message window" : ": demo data removed") : "");

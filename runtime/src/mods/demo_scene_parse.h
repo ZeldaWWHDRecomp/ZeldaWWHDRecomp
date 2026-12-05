@@ -54,7 +54,7 @@ inline bool hexbytes(const Value& v, std::vector<uint8_t>& out, size_t max) {
 // demo itself always plays from the port's virtual archive, so the game's checks of the running
 // demo's archive name (Demo04, Demo08, Demo29, Demo37, Demo45, Demo46) never see these names.
 inline bool resource(const Value& v, const char* ext, Resource& out, std::string& why) {
-    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop"})) return fail(why, "resource needs archive and file");
+    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop", "blend"})) return fail(why, "resource needs archive and file");
     out.archive = v.get("archive").string();
     out.file = v.get("file").string();
     if (!plain(out.archive, 11)) return fail(why, "invalid archive name \"" + out.archive + "\"");
@@ -269,19 +269,21 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 if (x.kind == Actor::Kind::Character) {
                     for (const auto& c : clips.array) {
                         NamedClip clip;
-                        if (!keys_only(c, {"frame", "clip", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
+                        if (!keys_only(c, {"frame", "clip", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
                         clip.clip = c.get("clip").string();
                         if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                        if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                         x.named_clips.push_back(clip);
                     }
                     if (!frame_order(x.named_clips)) return fail(why, "demo clips must be in frame order");
                 }
                 for (const auto& c : x.kind == Actor::Kind::Character ? std::vector<Value>{} : clips.array) {
                     Clip clip;
-                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
+                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
                     if (!resource(c, ".bck", clip.resource, why)) return fail(why, "demo actor " + x.id + ": " + why);
                     if (c.object.contains("speed") && !real(c.get("speed"), 0, 8, clip.speed)) return fail(why, "clip speed must be 0..8");
                     if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                    if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                     x.clips.push_back(clip);
                 }
                 if (!frame_order(x.clips)) return fail(why, "demo clips must be in frame order");

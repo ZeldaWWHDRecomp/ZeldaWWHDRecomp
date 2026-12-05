@@ -131,8 +131,10 @@ int main() {
         demo_stb::File gf;
         assert(demo_stb::parse(gc.stb, gf, why));
         const std::string gt = demo_stb::dump(gf);
-        assert(has(gt, "  f0 ANIMATION = u32 65536\n  f0 ANIM_MODE = int 3\n"));
-        assert(has(gt, "  f30 ANIMATION = u32 65537\n  f30 ANIM_MODE = int 1\n"));
+        // the first clip keeps the game's morph (no pose before it), the next takes the default; each with its span
+        assert(has(gt, "  f0 ANIMATION = u32 65536\n  f0 ANIM_MODE = int 3\n") && !has(gt, "f0 ANIM_TRANSITION"));
+        assert(has(gt, "  f30 ANIM_TRANSITION = 6\n  f30 ANIMATION = u32 65537\n  f30 ANIM_MODE = int 1\n"));
+        assert(gc.clip_spans == (std::vector<D::ClipSpan>{{0, 30, 0x10000, false}, {30, 121, 0x10001, true}}));
         // Link: {bck} with hands and a 4-frame blend (the game's 3-byte form); {bck, btp, btk} as data id 1 (the retail layout)
         assert(has(gt, "  f0 ANIMATION = u32 512\n  f0 ANIM_MODE = int 3\n  f0 ANIM_FRAME = rate 30\n  f0 reserved 129 00000004000000003200773903000004\n"));
         assert(has(gt, "  f30 reserved 129 00000004000000013a03008a0067006a39020000"));
@@ -142,6 +144,36 @@ int main() {
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","clips":[{"frame":0,"archive":"Dk","file":"fly1.bck","loop":1}]}]})"), "loop must be true or false"));
         D::Compiled bad;
         assert(!D::compile(g, [&](const D::Resource& r) { return r.file == "07b_cl_cut8.btk" ? -1 : ids(r); }, bad, why) && has(why, "Link has no demo animation 07b_cl_cut8.btk"));
+    }
+    // clip blends: a model actor's clip morphs from the pose before over its "blend" frames (the first one too when
+    // it says so), a character's clip keeps its own; 0..60; a clip that doesn't loop is held inside its frames
+    {
+        const D::Demo b = parsed(R"({"type":"demo","frames":200,
+          "actors":[{"id":"bird","actor":"Dk","clips":[{"frame":0,"archive":"Dk","file":"a.bck","blend":3},
+                                                     {"frame":40,"archive":"Dk","file":"b.bck","loop":false,"blend":12},
+                                                     {"frame":90,"archive":"Dk","file":"a.bck","blend":0}]},
+                    {"id":"twin","actor":"Bk","clips":[{"frame":100,"archive":"Dk","file":"b.bck"}]},
+                    {"id":"wren","character":"wren","clips":[{"frame":0,"clip":"wave","loop":false,"blend":10},{"frame":50,"clip":"idle"}]}]})");
+        assert(b.actors[0].clips[0].blend == 3 && b.actors[0].clips[1].blend == 12 && b.actors[0].clips[2].blend == 0 && b.actors[1].clips[0].blend == -1);
+        assert(b.actors[2].named_clips[0].blend == 10 && b.actors[2].named_clips[1].blend == -1);
+        D::Compiled bc;
+        assert(D::compile(b, [](const D::Resource& r) -> int32_t { return r.file == "a.bck" ? 1 : 2; }, bc, why));
+        demo_stb::File bf;
+        assert(demo_stb::parse(bc.stb, bf, why));
+        const std::string bt = demo_stb::dump(bf);
+        assert(has(bt, "  f0 ANIM_TRANSITION = 3\n  f0 ANIMATION = u32 65536\n"));
+        assert(has(bt, "  f40 ANIM_TRANSITION = 12\n  f40 ANIMATION = u32 65537\n  f40 ANIM_MODE = int 3\n"));
+        assert(has(bt, "  f90 ANIM_TRANSITION = 0\n  f90 ANIMATION = u32 65536\n"));
+        assert(has(bt, "  f100 ANIMATION = u32 65537\n  f100 ANIM_MODE = int 1\n") && !has(bt, "f100 ANIM_TRANSITION"));
+        assert(bc.characters[0].clips[0].blend == 10);
+        // b.bck held on the bird from 40 to 90; from 100 the twin loops it, so the shared slot clip is left alone
+        assert(!D::held(bc.clip_spans, 39, 0x10001) && D::held(bc.clip_spans, 40, 0x10001) && D::held(bc.clip_spans, 89, 0x10001));
+        assert(!D::held(bc.clip_spans, 95, 0x10001) && !D::held(bc.clip_spans, 120, 0x10001) && !D::held(bc.clip_spans, 60, 0x10000));
+        // held inside the clip: a step below its end, so the game's player doesn't wrap to the first pose
+        assert(D::hold_frame(10.f, 33.f) == 10.f && D::hold_frame(32.4f, 33.f) == 32.4f && D::hold_frame(32.6f, 33.f) == 32.5f && D::hold_frame(400.f, 33.f) == 32.5f);
+        assert(D::hold_frame(5.f, 0.f) == 5.f);  // no clip length known yet
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","clips":[{"frame":0,"archive":"Dk","file":"a.bck","blend":61}]}]})"), "clip blend must be 0..60"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","character":"wren","clips":[{"frame":0,"clip":"wave","blend":-1}]}]})"), "clip blend must be 0..60"));
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"x","spawn":false}]})"), "spawn and params are for game actors"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","model":{"archive":"Dk","file":"dk.bdl"}}]})"), "one of actor, model or character"));
