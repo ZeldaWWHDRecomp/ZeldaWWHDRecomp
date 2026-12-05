@@ -416,6 +416,32 @@ int main(){
     native_choice=true;
     for(unsigned selected=0;selected<2;++selected){message_status=0;choice_answer=selected;const auto previous_sounds=sounds;const auto previous_rewards=finished;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);assert(story_scene_choice::active());input::PadState pad;pad.lx=.7f;pad.buttons=input::kPlus;story_scenes::mute(pad);assert(pad.lx==.7f&&!(pad.buttons&input::kPlus));for(unsigned n=0;n<20&&story_scenes::active();++n)test_tick(&cpu);assert(!story_scenes::active()&&sounds==previous_sounds+1&&finished==previous_rewards+1&&reward_flags.back()==(selected?"branch-right":"branch-left"));}
     message_status=0;assert(story_scenes::request("mod","branch"));test_tick(&cpu);test_tick(&cpu);const auto before_choice_load=finished;story_scenes::state_loaded();test_tick(&cpu);assert(!story_scenes::active()&&!story_scene_choice::active()&&message_status==0&&finished==before_choice_load);
+    // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
+    // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
+    {
+        static int poll=1;static unsigned holds=0,forgets=0;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return poll;};
+        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep look;look.kind=SceneStep::Kind::Demo;look.frames=400;look.demo=demo_scene::Demo{};look.demo->frames=20;
+        auto ask=choice;ask.successors={2,4};
+        auto yes=se;yes.successors={3};auto yes_end=end;yes_end.then={{StoryAction::Kind::Flag,"ferry-yes",1}};auto no=se;no.successors={5};auto no_end=end;no_end.then={{StoryAction::Kind::Flag,"ferry-no",1}};
+        ask.choices={{"Yes","yes",2},{"No","no",4}};
+        ManifestScene up;up.id="up";up.steps={look,ask,yes,yes_end,no,no_end};assert(story_scenes::declare("ferry",{up},why));
+        for(unsigned selected=0;selected<2;++selected){
+            message_status=0;choice_answer=selected;reward_flags.clear();
+            assert(story_scenes::request("ferry","up"));test_tick(&cpu);assert(story_scenes::active()&&!story_scene_choice::active());
+            test_tick(&cpu);poll=2;test_tick(&cpu);  // the demo plays to its end
+            for(unsigned i=0;i<3&&!story_scene_choice::active();++i)test_tick(&cpu);
+            assert(story_scene_choice::active());
+            Cpu frame{};frame.r[3]=kCamera;trim_hook(&frame);  // a camera frame with the demo's last shot held
+            for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+            assert(!story_scenes::active()&&reward_flags.size()==1&&reward_flags[0]==(selected?"ferry-no":"ferry-yes"));
+        }
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     native_choice=false;
 
     // Music has a real owned callback; missing/failed hooks cannot silently award rewards.
