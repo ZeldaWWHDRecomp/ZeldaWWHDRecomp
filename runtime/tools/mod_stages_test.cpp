@@ -1349,6 +1349,12 @@ int main() {
         assert(native_actor("chuchu", "red", "", 0, n, w) && n.name == "c_red");
         assert(!native_actor("chuchu", "frost", "", 0, n, w) && w.find("rime") != std::string::npos && w.find("yellow") != std::string::npos);
         assert(native_actor("bokoblin", "machete", "", 0, n, w) && n.params == 0xFFFFFF44u && native_actor("keese", "fire", "", 0, n, w) && n.name == "Fkeeth");
+        assert(n.path.empty() && native_actor("bokoblin", "", "", 0, n, w) && n.params == 0xFFFFFF04u && n.path.empty());  // without a path: stands (type 4)
+        PuzzleFields bk;  // a patrol (the Forsaken Fortress's guards: sight 5.5 m, a room path in byte 2): type 0, the path's number given by the builder
+        bk.path = {{0, 0, 0}, {600, 0, 0}, {600, 0, 600}}, bk.path_closed = true, bk.sight = 5.5;
+        assert(native_actor("bokoblin", "shield", "", 0, n, w, 0, 0, &bk) && n.name == "Bk" && n.params == 0xFFFF3720u && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
+        bk.path_closed = false, bk.sight = 0;
+        assert(native_actor("bokoblin", "", "", 0, n, w, 0, 0, &bk) && n.params == 0xFFFFFF00u && !n.path_loop);
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 
@@ -1362,7 +1368,9 @@ int main() {
                "path": [{"x": -500, "y": 0, "z": 0}, {"x": -800, "y": 200, "z": 300}, {"x": -200, "y": 0, "z": 300}]},
               {"id": "chu1", "actor": "chuchu", "variant": "rime", "position": {"x": 0, "y": 0, "z": -500}},
               {"id": "c1", "actor": "crystal_switch", "sets": "rime-awake", "position": {"x": 0, "y": 0, "z": 900}},
-              {"id": "c2", "actor": "crystal_switch", "sets": "r8-wake", "position": {"x": 0, "y": 0, "z": 990}}]}],
+              {"id": "c2", "actor": "crystal_switch", "sets": "r8-wake", "position": {"x": 0, "y": 0, "z": 990}},
+              {"id": "bk1", "actor": "bokoblin", "variant": "machete", "position": {"x": 0, "y": 0, "z": 300}, "sight_m": 8, "path_closed": true,
+               "path": [{"x": 0, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 900}]}]}],
           "doors": [{"position": {"x": 0, "y": 0, "z": 1500}, "rooms": [0], "lock": "sealed"}],
           "warps": [{"id": "w1", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 100, "y": 100, "z": 100}}]}]})";
         std::vector<Stage> st;
@@ -1376,6 +1384,9 @@ int main() {
         assert(uint32_t(acts[2].get("params").number) == 0xFFFFFF00u && acts[2].get("path_byte").number == 3 && acts[2].get("path").array.size() == 3);
         assert(acts[2].get("path").array[1].array[0].number == -800 && acts[2].get("path").array[1].array[1].number == 200);  // the points as given
         assert(acts[3].get("name").string() == "c_green");
+        assert(acts[6].get("name").string() == "Bk" && uint32_t(acts[6].get("params").number) == 0xFFFF5040u && acts[6].get("path_byte").number == 2 &&
+               acts[6].get("path_loop").boolean && acts[6].get("path").array.size() == 3 && acts[6].get("path").array[1].array[0].number == 700);
+        assert(acts[2].get("path_loop").type == Value::Null);  // the Wizzrobe's path stays open
         // the guest mods' tag finds a placed actor by its room and place
         const RoomActor* found = placed_actor(s, 0, 0.5, 400, 499.2);
         assert(found && found->id == "gy1" && found->puzzle.leash == 6 && found->puzzle.appears_on.value == awake);
@@ -1412,6 +1423,17 @@ int main() {
         assert(refused("\"id\": \"rime\"", "\"id\": \"Rime\"", "a stage id \"Rime\""));
         assert(refused("\"leash_m\": 6", "\"leash\": 6", "actor gy1: unknown field \"leash\""));
         assert(refused("\"wakes_on_switch\": \"r8-wake\"", "\"wakes_on_switch\": \"R8\"", "\"wakes_on_switch\" is a switch"));
+        assert(refused("\"sight_m\": 8, \"path_closed\": true,", "\"sight_m\": 30,", "\"sight_m\" is 1 to 25"));
+        assert(refused("\"variant\": \"rime\", \"position\"", "\"variant\": \"rime\", \"sight_m\": 4, \"position\"", "\"sight_m\" is not a field of a chuchu"));
+        {  // a closed path needs the path
+            std::string t = m;
+            const size_t a = t.find(",\n               \"path\": [{\"x\": 0, \"y\": 0, \"z\": 300}");
+            assert(a != std::string::npos);
+            t.erase(a, t.find("]}]}],", a) + 1 - a);
+            std::vector<Stage> o;
+            std::string why;
+            assert(!parse(parse_json(t), o, why) && why.find("\"path_closed\" closes a \"path\"") != std::string::npos);
+        }
         // Check counts the new enemies for an enemies door, and the editor's list of switches the game sets
         const std::string door = R"({"stages": [{"id": "g", "template": "Siren", "entrance": {"stage": "sea", "room": 44, "point": 0},
           "rooms": [{"room": 0, "ground": "a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],

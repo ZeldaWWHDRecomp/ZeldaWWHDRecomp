@@ -1952,10 +1952,22 @@ the scene stays blocked rather than freeing actors the game still uses.
 
 A scene goes on when Link changes room within the stage, for example when a demo
 takes him through a door or over a room's edge. It ends early when the stage changes,
-when the game takes the event over, or when the camera changes. After every end
-(finished, skipped or broken off) the player's camera comes back: the view from before
-the scene if Link is still in the room the scene started in, otherwise the camera
-behind Link.
+when the game takes the event over, or when the camera changes.
+
+A scene whose end starts another scene (`"then": [{"action": "scene", "id": ...}]`)
+hands over to it in the next step: the event, the camera on the last shot and the hidden
+HUD stay, so no frame of play shows between the two. Only the last scene of such a chain
+gives control back. If the next scene can't start, control comes back at once.
+
+After every end (finished, skipped or broken off) the play camera starts from the scene's
+last shot and turns to Link by itself, a short move as the game makes after a talk. When the
+last shot is far from Link (more than 15 m), a wall stands between them, or it looks at him from
+more than 45° round him (from the side or the front: on its way behind him the camera would sweep
+through whatever stands beside him, also things it doesn't collide with), the way back goes
+through black instead, timed like the game's own stage change: the picture fades out on the
+last shot, the camera starts close behind Link and settles unseen (about one to two seconds of
+black), the picture fades in, and the HUD comes back once it is full. So the camera never
+travels through the stage.
 The lease snapshot is stored in state-captured runtime memory so loading an older
 mid-scene state can restore control even after the host player has finished that
 scene. The port checks ownership before resetting anything: an unrelated native
@@ -2122,6 +2134,46 @@ use).
 - A demo changes time and weather at up to 8 different frames. Each list is in
   frame order.
 - Thunder and wind can't be set.
+
+#### Fades and stage changes
+
+`fade_out` fades the picture to black at a frame while the demo's actors play
+on. `fade_in` starts a demo black and fades it in. The black stays through a
+stage change in between, for example a flight whose code sends Link to the
+next stage while the demo carries him.
+
+```json
+"fade_out": {"frame": 240, "frames": 30},
+"fade_in": {"hold": 0, "frames": 28}
+```
+
+- Frames are the demo's frames (30 a second). Left out, the lengths are the
+  game's own stage change: `fade_out` takes 30 frames, `fade_in` fades in over
+  28 frames as soon as the black is over (`hold` asks for more black: frames
+  into the demo). `{}` for `fade_in` takes both defaults; `fade_out` needs its
+  `frame`.
+- The black lasts about as long as the game's own at a stage change: the new
+  stage's loading (as the game's, about a second), then 12 frames on the new
+  stage for its light to settle, and at least 30 frames in all. It also waits
+  until Link has been on the new stage for 18 frames, so a scene his first steps
+  start (a quest step his code sets once his room is known, a trigger where he
+  arrives) is waited for.
+  A `fade_in` waits for the same. A scene that a mod's code starts later than
+  that isn't waited for.
+- From the frame `fade_out` is black, the picture stays black until it opens
+  again. Whatever happens in between happens unseen: the demo's end, the scene's
+  end, a stage change, the game's own fade-in on the new stage, and its light
+  coming up.
+- It opens with the next demo that has a `fade_in`, after that demo's `hold`. A
+  scene that is waiting to start, or whose `fade_in` demo is still to come
+  (after a music step, say), is waited for.
+- Without such a demo, it opens on its own as soon as it has been black that
+  long, over 28 frames. The HUD comes back once the picture is in.
+- A demo with `fade_in` that starts while the picture is not black starts
+  black and opens after its `hold` alone. One that starts while the black is
+  opening holds the picture where it is and fades in from there.
+- `fade_out` comes after `fade_in`'s `hold` when a demo has both.
+- Loading a state ends the black: the state brings its own picture.
 
 
 ## Native particles (preview)
