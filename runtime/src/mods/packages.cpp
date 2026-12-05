@@ -246,7 +246,8 @@ Manifest manifest(const fs::path& path){
         if(model.kind=="skinned"){skinned_models::ModelInfo skin;require(skinned_models::validate_glb(bytes,skin,model_error,static_models::limits(model.high)),"Model "+model.id+": "+model_error);info=skin;
             for(const auto&[texture,file]:model.textures){auto picture=path;for(const auto& part:fs::path(file)){picture/=part;require(!fs::is_symlink(picture),"Model texture paths may not use symlinks");}m.world_pictures.insert(file);}
             require(skinned_models::textures(model,path,bytes,skin,nullptr,model_error),"Model "+model.id+": "+model_error);}
-        else require(static_models::validate_glb(bytes,info,model_error,std::any_of(v.get("actors").array.begin(),v.get("actors").array.end(),[&](const auto& actor){return actor.get("collision").get("mesh").string()==model.id;})),"Model "+model.id+": "+model_error);
+        else{require(static_models::validate_glb(bytes,info,model_error,std::any_of(v.get("actors").array.begin(),v.get("actors").array.end(),[&](const auto& actor){return actor.get("collision").get("mesh").string()==model.id;}),static_models::limits(model.high)),"Model "+model.id+": "+model_error);
+            if(model.high)require(skinned_models::textures(model,path,bytes,info,nullptr,model_error),"Model "+model.id+": "+model_error);}
         // every colour texture (a model may have up to 16 materials, one PNG each)
         auto images=info.images;if(images.empty())images.push_back({info.image_offset,info.image_size,info.texture_width,info.texture_height});
         for(const auto& image:images){const auto pixels=guestmods::hud::decode_png(std::span<const uint8_t>(bytes).subspan(image.offset,image.size));

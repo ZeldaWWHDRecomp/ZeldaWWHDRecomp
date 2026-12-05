@@ -20,6 +20,12 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
+  12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
+  set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
+  smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
+  (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
+  doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
 - **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
   game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
   `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was

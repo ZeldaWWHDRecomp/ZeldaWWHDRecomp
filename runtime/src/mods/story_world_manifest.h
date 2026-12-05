@@ -42,8 +42,8 @@ struct StoryAction {
 // ground is; built on the player's machine (tools/story_mods/kit_model.py, story_kit_models.h) and drawn like a
 // game piece, with the background light of the room it stands in (docs/world-objects.md, "Kit models").
 struct ManifestModel { std::string id,source,kind="static"; std::string kit_stage; int kit_room=-1; std::string kit_material; std::vector<std::pair<std::string,std::string>> kit_materials;
-    // A skinned model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits), pictures
-    // code can show on its materials (id -> package file), and how its materials look from the start.
+    // A model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits; static or skinned)
+    // and, for a skinned one, pictures code can show on its materials (id -> package file) and how its materials look from the start.
     struct Look {std::string material;float glow=0,red=1,green=1,blue=1;};
     bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks; };
 struct ManifestLookAt {
@@ -457,9 +457,10 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
             if(v.object.contains("materials")){const auto& mm=v.get("materials");if(mm.type!=Value::Object||mm.object.size()>16)return why="model "+model.id+": materials maps up to 16 model materials to kit materials",false;
                 for(const auto&[name,kit_name]:mm.object){if(!material_name(Value(name))||!material_name(kit_name))return why="model "+model.id+": invalid material mapping",false;model.kit_materials.emplace_back(name,kit_name.text);}}
         }else if(v.object.contains("kit")||v.object.contains("material")||(kind!="skinned"&&v.object.contains("materials")))return why="model "+model.id+": kit and material are for kind kit, materials for the kinds kit and skinned",false;
-        if(kind!="skinned"&&(v.object.contains("detail")||v.object.contains("textures")))return why="model "+model.id+": detail and textures are for kind skinned",false;
+        if(kind=="kit"&&v.object.contains("detail"))return why="model "+model.id+": detail is for the kinds static and skinned",false;
+        if(kind!="skinned"&&v.object.contains("textures"))return why="model "+model.id+": textures are for kind skinned",false;
+        if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
         if(kind=="skinned"){
-            if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
             if(v.object.contains("textures")){const auto& t=v.get("textures");
                 if(!model.high)return why="model "+model.id+": textures (pictures code shows on its materials) need \"detail\": \"high\"",false;
                 if(t.type!=Value::Object||t.object.empty()||t.object.size()>16)return why="model "+model.id+": textures maps 1 to 16 ids to PNG files of the package",false;
