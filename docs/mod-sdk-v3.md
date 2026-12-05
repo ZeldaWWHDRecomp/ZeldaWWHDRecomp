@@ -2024,7 +2024,10 @@ window closes). The step's deadline is its length plus a margin. A demo that the
 start within a few seconds fails the scene instead of keeping control.
 `messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
 show their text in the game's message window at their frame. The demo then
-waits there until the player closes the message with A, and continues. Tracks
+waits there until the player closes the message with A, and continues. The
+window is silent, as every mod text box is (a demo's messages, `say` lines,
+choices, talks, letters and the notebook): no game character's voice or
+opening sound comes with it. Tracks
 that are moving along a curve keep moving while a message is open; the demo's
 next keys wait. Each message adds 20 seconds of reading time to the step's
 deadline. Messages are plain text; choices are not available inside a demo
