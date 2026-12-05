@@ -22,6 +22,12 @@ int main() {
         std::vector<ManifestScene> sc;std::string w;
         assert(parse_scenes(m,sc,w)&&sc.size()==1&&sc[0].stage=="stage:rime"&&sc[0].room==5);
     }
+    { // up to 16 models a package (kMaxModelsPerMod)
+        auto list=[](unsigned n){std::string j=R"({"models":[)";for(unsigned i=0;i<n;++i)j+=(i?",":"")+std::string(R"({"id":"m)")+std::to_string(i)+R"(","source":"assets/m.glb"})";return mods::json::parse(j+"]}");};
+        std::vector<ManifestModel> models;std::string reason;
+        assert(parse_models(list(16),models,reason)&&models.size()==16);
+        assert(!parse_models(list(17),models,reason)&&reason.find("up to 16")!=std::string::npos);
+    }
     { // a skinned model's details
         std::vector<ManifestModel> models;std::string reason;
         auto parse=[&](const std::string& fields,const char* kind="skinned"){return parse_models(mods::json::parse(R"({"models":[{"id":"wyrm","source":"assets/wyrm.glb","kind":")"+std::string(kind)+"\""+(fields.empty()?"":","+fields)+"}]}"),models,reason);};

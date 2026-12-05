@@ -80,6 +80,19 @@ RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
 std::set<size_t> g_fired;
+// A room or area scene that failed (StopReason::Failed: a demo the game wouldn't start or play, an actor not ready) is
+// armed again for its next trigger, at most kMaxRearms times a room visit, so a broken scene can't loop; a skipped or
+// aborted scene, a loaded state or an interruption never re-arms it.
+inline constexpr unsigned kMaxRearms=2;
+std::map<size_t,unsigned> g_rearms;
+void rearm_failed(size_t index){
+    if(index>=g_entries.size())return;const auto& s=g_entries[index].scene;
+    if(s.trigger!="room"&&s.trigger!="area")return;
+    unsigned& count=g_rearms[index];
+    if(count>=kMaxRearms){LOG("[scenes] %s:%s failed again: not armed again this room visit (%u tries)",g_entries[index].mod.c_str(),s.id.c_str(),count+1);return;}
+    ++count;g_fired.erase(index);
+    LOG("[scenes] %s:%s failed: armed again for its next trigger (%u of %u)",g_entries[index].mod.c_str(),s.id.c_str(),count,kMaxRearms);
+}
 size_t g_current=0;
 Player g_player;
 story_native_scene_playback::Player g_native_player;
@@ -119,13 +132,18 @@ void release_actors(){
     for(unsigned i=0;i<16;++i){const uint32_t slot=g_scratch+ActorLeases+i*ActorLeaseStride,actor=ld32(slot);if(!actor)continue;
         mod_actor::Identity value;if(mod_actor::identify(g_cpu,actor,value)&&value.mod==g_entries[index].mod&&value.process_id==ld32(slot+4)&&value.token==ld32(slot+8))mod_actor::end_scene(g_cpu,value,ld32(g_scratch+LeaseID));st32(slot,0);}
 }
-bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if(step.kind==SceneStep::Kind::Music&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
+std::set<std::string> g_demo_music_started;  // the cues a demo step of the scene started or stopped (restored at its end)
+size_t g_demo_music_next=0;  // the running demo step's next music cue
+bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if((step.kind==SceneStep::Kind::Music||(step.kind==SceneStep::Kind::Demo&&step.demo&&!step.demo->music.empty()))&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
 bool dispatch_music(const MusicHook& hook,const std::string& cue,MusicPhase phase,unsigned fade,StopReason reason){try{return hook(g_cpu,cue,phase,fade,reason);}catch(...){LOG("[scenes] owned music hook raised an exception");return false;}}
 bool restore_music(){
     const uint32_t index=ld32(g_scratch+SceneIndex);if(index>=g_entries.size())return false;const auto& entry=g_entries[index];const auto found=g_music.find(entry.mod);bool success=true;
     std::set<std::string> restored;
     for(size_t i=0;i<entry.scene.steps.size();++i){const uint32_t at=g_scratch+MusicMask+uint32_t(i/32)*4;const uint32_t bit=1u<<(i%32);if(!(ld32(at)&bit))continue;st32(at,ld32(at)&~bit);
-        const auto& step=entry.scene.steps[i];if(step.kind==SceneStep::Kind::Music&&restored.insert(step.cue).second&&found!=g_music.end()){if(!dispatch_music(found->second,step.cue,MusicPhase::Restore,step.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),step.cue.c_str());}}}return success;
+        const auto& step=entry.scene.steps[i];
+        if(step.kind==SceneStep::Kind::Demo&&step.demo&&found!=g_music.end())  // a demo's music: the cues it started or stopped
+            for(const auto& m:step.demo->music)if(g_demo_music_started.count(m.cue)&&restored.insert(m.cue).second&&!dispatch_music(found->second,m.cue,MusicPhase::Restore,m.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),m.cue.c_str());}
+        if(step.kind==SceneStep::Kind::Music&&restored.insert(step.cue).second&&found!=g_music.end()){if(!dispatch_music(found->second,step.cue,MusicPhase::Restore,step.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),step.cue.c_str());}}}g_demo_music_started.clear();return success;
 }
 bool distinct(motion::Point a,motion::Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z>1e-6;}
 motion::Point motion_point(WorldPoint p){return {p.x,p.y,p.z};}
@@ -178,6 +196,32 @@ constexpr unsigned kCurtainLink=18;
 const uint32_t kGraphics=GD(0x101F4808);
 struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
+// A demo's shakes (demo_scene.h Shake): the game's camera shake and rumble (dVibration_c in the play's game info), a
+// jolt (StartShock) or a quake (StartQuake) the scene stops at its end frame, when the demo ends and in restore.
+const uint32_t kShock=GC(0x025CB374),kQuake=GC(0x025CB408),kStopQuake=GC(0x025CB610);
+constexpr uint32_t kVibration=0x599C,ShakeAxis=240;  // ShakeAxis: the shake's direction (up), 12 bytes of scratch
+struct DemoShakes{size_t next=0;bool quaking=false;uint32_t until=0;} g_demo_shakes;
+// The camera's shake offsets (dCamera_c, its shakeCamera fills them every step) go on the view only where the play
+// camera draws outside an event: a demo's own camera (its tracks) leaves them out, and so does the play camera in the
+// scene's event (dCamera_c's event flag), so during a demo with shakes the scene adds them to the view (the camera process, dCamera_c - 0x248: fovy 0xD4, eye 0xDC, centre 0xE8, bank 0x100) after the step's
+// execute and before the draw, as the play camera would. They fade out by themselves after a shake.
+constexpr uint32_t kBodyToView=0x248,kCenterShake=0x56C,kEyeShake=0x578,kFovyShake=0x584,kBankShake=0x588;
+void shake_view(){
+    const uint32_t body=call(kCamera);if(!body)return;const uint32_t view=body-kBodyToView;
+    for(uint32_t i=0;i<12;i+=4){
+        st32(view+0xDC+i,f32_as_u32(u32_as_f32(ld32(view+0xDC+i))+u32_as_f32(ld32(body+kEyeShake+i))));
+        st32(view+0xE8+i,f32_as_u32(u32_as_f32(ld32(view+0xE8+i))+u32_as_f32(ld32(body+kCenterShake+i))));
+    }
+    st32(view+0xD4,f32_as_u32(u32_as_f32(ld32(view+0xD4))+u32_as_f32(ld32(body+kFovyShake))));
+    st16(view+0x100,uint16_t(ld16(view+0x100)+ld16(body+kBankShake)));
+}
+void stop_quake(){if(!g_demo_shakes.quaking)return;g_demo_shakes.quaking=false;call(kStopQuake,{call(kPlay)+kVibration,0xFFFFFFFFu});}
+void shake(const demo_scene::Shake& s){
+    const uint32_t vibration=call(kPlay)+kVibration,axis=g_scratch+ShakeAxis;point(axis,{0,1,0});
+    const uint32_t flags=s.rumble?0xFFFFFFDFu:0xFFFFFFDEu;  // the game's own -0x21 (camera and rumble); bit 0 is the rumble
+    if(!s.frames){call(kShock,{vibration,s.strength,flags,axis});return;}
+    stop_quake();call(kQuake,{vibration,s.strength,flags,axis});g_demo_shakes.quaking=true;g_demo_shakes.until=s.frame+s.frames;
+}
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
 void curtain_close(uint32_t play,unsigned frames,bool hud){
     if(g_curtain.phase==1)return;
@@ -244,7 +288,7 @@ void restore(bool loaded,bool immediate=false) {
             host?host->mod.c_str():"invalid",host?host->scene.id.c_str():"invalid",unsigned(g_restore_reason),unsigned(ours));
     }
     if(g_cpu&&demo_backend().release)demo_backend().release(g_cpu,loaded?"state load":g_restore_reason==StopReason::Skipped?"skipped":"scene ended");
-    finish_move();release_actors();restore_music();story_scene_choice::close(g_cpu);story_mail::choice_carrier(0);g_camera_follow.reset();
+    finish_move();release_actors();restore_music();stop_quake();story_scene_choice::close(g_cpu);story_mail::choice_carrier(0);g_camera_follow.reset();
     if(ours) {
         const uint32_t manager=ld32(kMessageManager);
         if(manager&&ld8(g_scratch+12)) {
@@ -433,7 +477,7 @@ public:
         }else if(step.kind==SceneStep::Kind::Demo){
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
-            g_demo_fades={};
+            g_demo_fades={};g_demo_music_next=0;stop_quake();g_demo_shakes={};
             if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
             std::string why;
             const std::string mod=g_entries[g_current].mod;
@@ -490,8 +534,20 @@ public:
                 const auto& d=*step.demo;
                 if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
                 if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
+                // its music cues, through the package's music hook (as music steps; restored at the scene's end)
+                for(;g_demo_music_next<d.music.size()&&frame>=d.music[g_demo_music_next].frame;++g_demo_music_next){
+                    const auto& m=d.music[g_demo_music_next];const auto found=g_music.find(g_entries[g_current].mod);if(found==g_music.end())break;
+                    const uint32_t at=g_scratch+MusicMask+uint32_t(index/32)*4;st32(at,ld32(at)|(1u<<(index%32)));
+                    g_demo_music_started.insert(m.cue);  // restored once, as a music step's cue (started or stopped)
+                    if(!dispatch_music(found->second,m.cue,m.start?MusicPhase::Start:MusicPhase::Stop,m.fade_frames,StopReason::Finished))LOG("[scenes] demo music %s %s: the music hook refused it",m.start?"start":"stop",m.cue.c_str());
+                    else LOG("[scenes] demo music %s %s at demo frame %u",m.start?"start":"stop",m.cue.c_str(),frame);
+                }
+                if(g_demo_shakes.quaking&&frame>=g_demo_shakes.until)stop_quake();
+                for(;g_demo_shakes.next<d.shakes.size()&&frame>=d.shakes[g_demo_shakes.next].frame;++g_demo_shakes.next)shake(d.shakes[g_demo_shakes.next]);
+                if(!d.shakes.empty())shake_view();
             }
             std::string why;const int poll=demo_backend().poll?demo_backend().poll(g_cpu,why):0;
+            if(poll!=1)stop_quake();
             if(poll==2)return StepResult::Complete;
             if(poll==3){LOG("[scenes] demo failed: %s",why.c_str());return StepResult::Failed;}
             if(poll==0)return StepResult::Failed;
@@ -544,7 +600,7 @@ public:
         g_chain_wanted=ok&&g_queue.size()>queued;  // its actions queued the next scene
         return ok;
     }
-    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));}
+    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));if(reason==StopReason::Failed)rearm_failed(g_current);}
 } g_driver;
 }
 void set_game_calls(uint32_t (*fn)(Cpu*,uint32_t,std::initializer_list<uint32_t>)){g_call=fn;}
@@ -670,7 +726,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const auto reason=g_native_player.stop_reason();
         if(reason&&(*reason==StopReason::StateLoaded||*reason==StopReason::Interrupted)){g_queue.clear();g_pending.clear();}
         g_active_input.store(g_native_player.active(),std::memory_order_relaxed);
-        if(result!=story_native_scene_playback::TickResult::Active)LOG("[scenes] native alternative ended (%u)",unsigned(result));
+        if(result!=story_native_scene_playback::TickResult::Active){LOG("[scenes] native alternative ended (%u)",unsigned(result));if(reason&&*reason==StopReason::Failed)rearm_failed(g_current);}
         g_cpu=nullptr;return;
     }
     if(g_abort_pending){g_abort_pending=false;g_restore_reason=StopReason::Aborted;if(g_player.active())g_player.stop(StopReason::Aborted);else restore(false,true);g_cpu=nullptr;return;}
@@ -706,7 +762,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const unsigned room=ld8(link+kRoom);const std::string room_key=stage+":"+std::to_string(room);
         if(room_key!=g_room){
             clear_native_deferral();
-            g_room=room_key;g_fired.clear();
+            g_room=room_key;g_fired.clear();g_rearms.clear();
             g_queue.discard([&](size_t i){const auto& s=g_entries[i].scene;const bool remove=(s.trigger=="room"||s.trigger=="area")&&(s.stage!=stage||s.room!=room);if(remove)g_pending.erase(i);return remove;});
         }
         if(g_suppress_loaded_room) {
