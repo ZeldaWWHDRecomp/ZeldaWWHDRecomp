@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#include "game_archive_copies.h"
 #include "story_demo.h"
 
 #include "demo_event_image.h"
@@ -112,6 +113,8 @@ uint32_t crc32(const std::string& s) {
 }
 // The game's id of a file in an archive: its position in the archive's row of the id table.
 int32_t resource_id(const demo_scene::Resource& r) {
+    // a game archive's renamed copy (game_archive_copies.h: AhM): its own numbering, the game's id table doesn't know it
+    if (const int32_t copy = game_archive_copies::resource_index(r.archive, r.file); copy >= 0 || game_archive_copies::find(r.archive)) return copy;
     const uint32_t hash = crc32(r.archive), rows = ld32(kIdTableCount);
     if (rows > 4096) return -1;
     for (uint32_t i = 0; i < rows; ++i) {

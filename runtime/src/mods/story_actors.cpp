@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "game_archive_copies.h"
 #include "story_actors.h"
 #include "../overlay/startup_notices.h"
 #include "mod_actor_clip.h"
@@ -1658,7 +1659,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: the mod actor profile also without a declared model actor, so the first one (or the first
     // island building) placed in the editor appears at once; without --editor nothing changes
     if(g_live_kinds&&!has_mod)mod_actor::editor_enable();
-    if((has_mod||g_live_kinds)&&!mod_actor::install(replaced_by,replace)){if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
+    if((has_mod||g_live_kinds||game_archive_copies::any())&&!mod_actor::install(replaced_by,replace)){  // (a game archive's copy: its table hook)
+    if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
     if(has_mod){mod_actor_shadow_proof::configure(g_original,g_call);mod_actor_shadow_proof::install(replaced_by,replace);}
     const bool props=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.prop_token!=0;});
     const bool switches=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.switch_token!=0;});
