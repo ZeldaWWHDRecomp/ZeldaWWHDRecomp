@@ -2207,6 +2207,7 @@ size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
 - `{/}` goes back to the normal size. The text always ends at the normal size.
 - Other braces stay as they are. A size outside 50..250 is refused.
 - The game has no shaking text; pair a shout with a demo's `shakes`.
+
 #### A game character's skeleton
 
 To author your own clips for a character from the game, export its skeleton
