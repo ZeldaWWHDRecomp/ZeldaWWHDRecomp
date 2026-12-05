@@ -284,6 +284,16 @@ class ChunkFiles(unittest.TestCase):
         with self.assertRaises(sb.BuildError):
             sb.check_room_table(d, [{'rooms': [0, 1]}])
 
+    def test_room_triangle_limits(self):
+        """a room's visible model may have Nintendo's most (40,000; Hyrule Castle 34,584), its collision stays at 20,000;
+        a room past that with no _col mesh is told to give it one"""
+        self.assertEqual((sb.MAX_VISIBLE_TRIANGLES, sb.MAX_TRIANGLES), (40000, 20000))
+        n = 20001
+        verts = [(float(i % 200) * 10, 0.0, float(i // 200) * 10) for i in range(202 * 2)]
+        tris = [(i % 200, i % 200 + 1, i % 200 + 200, 0) for i in range(n)]
+        with self.assertRaisesRegex(sb.BuildError, 'collision exceeds 20000 triangles.*_col mesh'):
+            sb.build_dzb(verts, tris, 0)
+
     def test_room_file(self):
         r = recipe(1)['rooms'][0]
         r['spawns'].append({'point': 5, 'position': [1, 2, 3], 'angle': 180, 'start': 'fall'})

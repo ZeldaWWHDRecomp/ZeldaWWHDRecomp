@@ -20,6 +20,13 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: rooms as full as Nintendo's.** A room's ground model may draw 40,000 triangles (was 20,000; Hyrule Castle
+  has 34,584); collision stays at 20,000, so a room with more visible triangles has a `_col` mesh of its own. A room holds
+  474 points of actors (was 64; Outset places 474 actors). What a room can really hold is now checked against what the
+  game has: the actors of the rooms loaded together must fit its actor heap (8.5 of its 10 MiB) and its tables of bodies,
+  attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
+  is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
+  SDK v3 actors keep their 64 points a room.
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)

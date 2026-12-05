@@ -827,11 +827,20 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (!only.empty() && s.id != only) continue;
                 for (const auto& room : s.rooms) {
                     room_budget::Room use;
+                    use.limit = room_budget::kRoomPoints;
                     unsigned decorations = 0, loaded = 0;
+                    room_budget::Shared shared;  // what the rooms loaded with it take of the game's heaps and tables
                     for (const auto& a : room.actors) mod_stages::decor_kind(a.actor) ? void(++decorations) : use.add(a.actor);
                     for (const unsigned n : mod_stages::loaded_rooms(s, room.room))
                         for (const auto& o : s.rooms)
-                            if (o.room == n) loaded += mod_stages::shared_points(o);
+                            if (o.room == n) {
+                                loaded += mod_stages::shared_points(o);
+                                for (const auto& a : o.actors) {
+                                    unsigned times = 1;
+                                    const auto c = mod_stages::shared_cost(a, times);
+                                    shared.add(c, times);
+                                }
+                            }
                     Value v;
                     v["stage"] = s.id;
                     v["room"] = double(room.room);
@@ -840,7 +849,16 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     v["decorations"] = double(decorations);
                     v["decorations_max"] = double(mod_stages::kMaxRoomDecorations);
                     v["loaded_points"] = double(loaded);
-                    v["loaded_points_max"] = double(room_budget::kLoadedPoints);
+                    // the rooms loaded together, against the limits the stage is refused above (room_actor_budget.h Shared)
+                    Value& l = v["loaded_use"];
+                    l["actor_heap_kib"] = std::round(shared.use.heap), l["actor_heap_max_kib"] = room_budget::kHeapKiB;
+                    l["object_heap_kib"] = std::round(shared.use.object), l["object_heap_max_kib"] = room_budget::kObjectKiB;
+                    l["attack_shapes"] = double(shared.use.attack), l["attack_shapes_max"] = double(room_budget::kAttack);
+                    l["targets"] = double(shared.use.target), l["targets_max"] = double(room_budget::kTarget);
+                    l["bodies"] = double(shared.use.body), l["bodies_max"] = double(room_budget::kBody);
+                    l["colliders"] = double(shared.use.colliders), l["colliders_max"] = double(room_budget::kColliders);
+                    l["collision_models"] = double(shared.use.collision), l["collision_models_max"] = double(room_budget::kCollision);
+                    l["lights"] = double(shared.use.lights), l["lights_max"] = double(room_budget::kLights);
                     rooms.array.push_back(v);
                 }
             }

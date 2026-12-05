@@ -1134,7 +1134,10 @@ int main() {
             bad += !refused(five + at("h", "heat_shimmer", ""), "up to 4 ambient effects");
             for (int i = 0; i < 25; ++i) many += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
             bad += !refused(many, "up to 24 decorations");
-            for (unsigned i = 0; i < room_budget::kRoomPoints; ++i) full += at("p" + std::to_string(i), "pot", "") + ",";
+            // a room of 474 points whose actors fit the game's tables (200 pots, 190 lights, 84 trees)
+            for (unsigned i = 0; i < 200; ++i) full += at("p" + std::to_string(i), "pot", "") + ",";
+            for (unsigned i = 0; i < 190; ++i) full += at("l" + std::to_string(i), "light", "") + ",";
+            for (unsigned i = 0; i < 84; ++i) full += at("t" + std::to_string(i), "tree", "\"variant\": \"bushy\"") + ",";
             for (int i = 0; i < 24; ++i) full += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
             std::vector<Stage> o;
             assert(parse(parse_json(room(full)), o, w));
@@ -1145,13 +1148,21 @@ int main() {
                 return t;
             };
             auto takes = [&](const std::string& list) { return parse(parse_json(room(list)), o, w); };
-            static_assert(room_budget::kRoomPoints == 16 * room_budget::kHeaviest, "a room of 16 of any kind (the limit before the points) must stay valid");
+            static_assert(room_budget::kRoomPoints == 474, "Nintendo's fullest room places 474 actors");
+            static_assert(room_budget::kRoomPoints >= 16 * room_budget::kHeaviest, "a room of 16 of any kind (the limit before the points) must stay valid");
             assert(takes(many_of(64, "pot")) && takes(many_of(32, "chuchu")) && takes(many_of(16, "darknut")) && takes(many_of(16, "bokoblin")));
-            bad += !refused(many_of(65, "pot"), "take 65 points of the 64 a room holds (65 pot x 1)");
-            bad += !refused(many_of(33, "chuchu"), "take 66 points of the 64 a room holds (33 chuchu x 2)");
-            bad += !refused(many_of(17, "darknut"), "take 68 points of the 64 a room holds (17 darknut x 4)");
-            bad += !refused(many_of(12, "bokoblin") + "," + many_of(8, "keese") + "," + many_of(1, "pot"), "take 65 points of the 64 a room holds (12 bokoblin x 4, 8 keese x 2, 1 pot x 1)");
-            // the rooms loaded together: a warning above kLoadedPoints, with each room's points
+            assert(takes(many_of(240, "pot")) && takes(many_of(48, "wizzrobe")) && takes(many_of(57, "darknut")));
+            // one point more than a room holds; then the game's tables and heaps (room_actor_budget.h Shared), one room alone
+            std::string over;
+            for (unsigned i = 0; i < 191; ++i) over += at("l" + std::to_string(i), "light", "") + ",";
+            bad += !refused(over + many_of(142, "bokoblin"), "take 759 points of the 474 a room holds");
+            bad += !refused(many_of(119, "bokoblin"), "take 476 points of the 474 a room holds (119 bokoblin x 4)");
+            bad += !refused(many_of(241, "pot"), "bodies 241 of 240");
+            bad += !refused(many_of(49, "wizzrobe"), "actor heap 8.6 of 8.5 MiB");
+            bad += !refused(many_of(58, "darknut"), "targets 754 of 752");
+            assert(takes(over + many_of(2, "pot")));  // 191 lights fit
+            bad += !refused(over + at("l191", "light", "") + "," + at("l192", "light", ""), "lights 193 of 192");
+            // the rooms loaded together: refused when they need more of the game's tables or heaps than it has
             auto joined = [&](unsigned pots) {
                 auto m = parse_json(room(many_of(pots, "pot")));
                 auto& s = m["stages"].array[0];
@@ -1163,15 +1174,14 @@ int main() {
                     s["rooms"].array.push_back(copy);
                 }
                 s["joins"] = parse_json("[[0, 1], [0, 2], [0, 3]]");
+                std::vector<Stage> stages;
                 std::string said;
-                for (const auto& p : check(m, [](const std::string&) { return std::vector<uint8_t>(); }))
-                    if (p.message.find("points of actors") != std::string::npos) said += p.severity + " " + p.field + ": " + p.message + "\n";
-                return said;
+                return parse(m, stages, said) ? std::string() : said;
             };
-            assert(parse(parse_json(room(many_of(1, "pot"))), o, w) && joined(56).empty());
-            const std::string said = joined(57);
-            assert(said.find("warning rooms/0: ") == 0 && said.find("0 (57), 1 (57), 2 (57), 3 (57) have 228 points") != std::string::npos && said.find("more than the 224") != std::string::npos);
-            assert(said.find("rooms/1") == std::string::npos);  // a neighbour loads the hub and itself only
+            assert(joined(60).empty());  // 240 pots in the four rooms the hub loads
+            const std::string said = joined(61);
+            assert(said.find("room 0: ") != std::string::npos && said.find("(rooms 0, 1, 2, 3)") != std::string::npos && said.find("bodies 244 of 240") != std::string::npos);
+            // a neighbour loads the hub and itself only (122 pots): the hub's is the refusal
             RoomActor stairs, flies, cloth;
             stairs.actor = "rising_stairs", flies.actor = "ambient", flies.variant = "fireflies", flies.decor.count = 12, cloth.actor = "decoration", cloth.variant = "tapestry";
             assert(shared_points(stairs) == 15 && shared_points(flies) == 12 && shared_points(cloth) == 4);

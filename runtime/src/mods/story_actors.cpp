@@ -795,7 +795,7 @@ void room_loaded(Cpu* c,int room) {
         }
         if(a.game&&!a.game_batch&&a.game_planted){const uint32_t now=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
             if(a.game_planted==story_game_objects::planted_mark(now)&&a.game_room==now)continue;a.game_planted=0;}  // gone this visit; a new visit makes it again
-        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kRoomPoints)break;
+        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kSdkRoomPoints)break;
         std::string reserved_flag=a.spec.flag;
         if(a.switch_token){const Actor* source=nullptr;for(const auto& candidate:g_actors)if(candidate.spec.actor=="switch"&&candidate.switch_token==a.switch_source&&candidate.mod==a.mod)source=&candidate;if(!source)continue;reserved_flag=source->spec.switch_flag;}
         if(!reserved_flag.empty()){
