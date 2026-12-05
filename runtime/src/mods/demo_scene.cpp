@@ -74,6 +74,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
     std::map<std::string, std::pair<size_t, const Actor*>> objects;  // demo id -> builder object
     unsigned models = 0, characters = 0;
     for (const auto& a : d.actors) {
+        if (visibility_only(a)) continue;  // only hidden or shown (story_demo): the event holds it as it is
         std::string name = a.actor;
         if (a.kind == Actor::Kind::Model) name = "d_act" + std::to_string(models++);
         else if (a.kind == Actor::Kind::Character) {

@@ -291,6 +291,21 @@ int main() {
     // a shouted line: size marks become the game's size tag when shown; a size the game can't take is refused
     assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{big}WREN!!"}]})").messages[0].text == "{big}WREN!!");
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{size:400}WREN!!"}]})"), "50..250"));
+    // a room actor hidden for the demo, or shown by a 0/1 track: left out of the demo's cast when that's all it does
+    {
+        const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"},{"id":"hoho","actor":"Ah","hidden":true},{"id":"door","actor":"door10","show":{"keys":[{"frame":0,"value":0},{"frame":120,"value":1}]}}]})");
+        assert(h.actors[1].hidden && !D::shown(h.actors[1], 0) && !D::shown(h.actors[1], 150) && !h.actors[1].spawn);
+        assert(!D::shown(h.actors[2], 0) && !D::shown(h.actors[2], 119) && D::shown(h.actors[2], 120) && D::shown(h.actors[0], 5));
+        assert(D::visibility_only(h.actors[1]) && D::visibility_only(h.actors[2]) && !D::visibility_only(h.actors[0]));
+        D::Compiled hc;
+        std::string hw;
+        assert(D::compile(h, [](const D::Resource&) { return int32_t(0); }, hc, hw) && hc.participants == (std::vector<std::string>{"Dk"}));
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","hidden":1}]})"), "hidden must be true or false"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","hidden":true,"show":{"keys":[{"frame":0,"value":1}]}}]})"), "not both"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","show":{"keys":[{"frame":0,"value":0.5}]}}]})"), "0 (not drawn) or 1"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Link","hidden":true}]})"), "room's own actors"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","params":2,"hidden":true}]})"), "room's own actors"));
     // music: cues started or stopped at demo frames
     {
         const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");

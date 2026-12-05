@@ -1013,7 +1013,20 @@ void release(Cpu* c, const char* reason) {
     g_texts.clear();
 }
 
+// The room's actors a demo hides (demo_scene.h shown): the game's no-draw status bit (fopAcStts_NODRAW_e, actor status
+// +0x2E0), which fopAc_Draw takes back after each draw, set again every step before the draw; nothing else of the
+// actor changes, and it is drawn again as soon as the demo shows it or ends (skip, a loaded state)
+constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
+void hide_actors(Cpu* c) {
+    const uint32_t frame = playing_frame();
+    if (frame == kNoFrame) return;
+    for (const auto& a : g_demo.actors) {
+        if (a.kind != demo_scene::Actor::Kind::Game || demo_scene::shown(a, frame)) continue;
+        if (const uint32_t actor = find_actor(c, a.actor); actor && actor != ~0u) st32(actor + kActorStatus, ld32(actor + kActorStatus) | kNoDraw);
+    }
+}
 void tick(Cpu* c) {
+    if (recorded() && ld32(g_arena + Phase) != kDraining) hide_actors(c);
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
     const uint32_t ticks = ld32(g_arena + Ticks) + 1;
     st32(g_arena + Ticks, ticks);
