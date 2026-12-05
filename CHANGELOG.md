@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
 - **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
   own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
   1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)

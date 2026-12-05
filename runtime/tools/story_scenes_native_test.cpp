@@ -56,8 +56,8 @@ uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     ++native_calls;std::vector<uint32_t> a(args);
     switch(fn){
     case 0x025200D4:return kPlay;
-    case 0x025CB374:case 0x025CB408:assert(a.size()==4&&a[0]==kPlay+0x599C&&u32_as_f32(ld32(a[3]+4))==1.f&&u32_as_f32(ld32(a[3]))==0.f);vibration_calls.push_back({fn,a[1],a[2]});return 1;  // dVibration_c::StartShock, StartQuake
     case 0x025CB610:assert(a.size()==2&&a[0]==kPlay+0x599C&&a[1]==0xFFFFFFFFu);vibration_calls.push_back({0x025CB610,0,0});return 1;  // dVibration_c::StopQuake
+    case 0x025CB374:case 0x025CB408:assert(a.size()==4&&a[0]==kPlay+0x599C&&u32_as_f32(ld32(a[3]+4))==1.f&&u32_as_f32(ld32(a[3]))==0.f);vibration_calls.push_back({fn,a[1],a[2]});return 1;  // dVibration_c::StartShock, StartQuake
     case 0x024F8044:return camera_body;
     case 0x0253EC0C:++order_calls;assert(a.size()==9&&a[0]==kPlay+0x51D0&&a[1]==3&&a[2]==1&&a[5]==0&&a[6]==0&&a[7]==0xFFFFFFFF&&a[8]==0xFF);st8(kPlay+0x5290,1);return 1;
     case 0x0253FD1C:if(!admit_ok)return 0;assert(ld8(kPlay+0x5290)==1);st8(kPlay+0x5290,0);st8(kPlay+0x5292,3);st16(kPlay+0x51D0+0xD8,0xFFFF);st32(kPlay+0x51D0+0xC4,0xFFFFFFFF);st32(kPlay+0x51D0+0xC8,0xFFFFFFFF);return 1;
@@ -607,6 +607,36 @@ int main(){
         story_scenes::state_loaded();for(unsigned i=0;i<5;++i)test_tick(&cpu);
         st32(graphics+8,f32_as_u32(0.5f));test_tick(&cpu);assert(u32_as_f32(ld32(graphics+8))==0.5f);  // no longer held
         stage("sea");story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
+    // A demo's music: cues started and stopped at their demo frames through the package's music hook; the cues it
+    // started or stopped are restored at the scene's end; a package without a music hook can't start such a scene
+    {
+        static uint32_t demo_frame=0xFFFFFFFFu;static int demo_poll=1;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){demo_frame=0xFFFFFFFFu;demo_poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return demo_poll;};
+        fake.frame=[]{return demo_frame;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep played;played.kind=SceneStep::Kind::Demo;played.frames=400;played.demo=demo_scene::Demo{};played.demo->frames=300;
+        played.demo->music={{100,"flight_up",true,0},{200,"flight_down",false,30}};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene arrival;arrival.id="arrival";arrival.steps={played,fin};
+        assert(story_scenes::declare("demo-music",{arrival},why));
+        assert(!story_scenes::request("demo-music","arrival")||(test_tick(&cpu),!story_scenes::active()));  // no music hook: refused
+        std::vector<std::pair<std::string,story_scenes::MusicPhase>> heard;
+        assert(story_scenes::register_music_hook("demo-music",[&](Cpu*,const std::string& cue,story_scenes::MusicPhase phase,unsigned fade,story_scenes::StopReason){assert(fade==(cue=="flight_down"?30u:0u));heard.push_back({cue,phase});return true;}));
+        using P=story_scenes::MusicPhase;
+        assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);assert(story_scenes::active());
+        demo_frame=99;test_tick(&cpu);assert(heard.empty());
+        demo_frame=100;test_tick(&cpu);assert(heard==(std::vector<std::pair<std::string,P>>{{"flight_up",P::Start}}));
+        demo_frame=150;test_tick(&cpu);assert(heard.size()==1);
+        demo_frame=210;test_tick(&cpu);assert(heard.size()==2&&heard[1]==std::make_pair(std::string("flight_down"),P::Stop));
+        demo_poll=2;for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.size()==4&&heard[2]==std::make_pair(std::string("flight_up"),P::Restore)&&heard[3]==std::make_pair(std::string("flight_down"),P::Restore));  // once per cue it started or stopped
+        // skipped before its first cue: nothing to restore
+        heard.clear();assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        test_tick(&cpu,true);for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.empty());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
     // A demo's shakes: a jolt at its frame (StartShock), a quake from its frame for its frames (StartQuake, then
     // StopQuake), the game's own flags (-0x21: camera and rumble; without bit 0 with rumble off), up as the direction;

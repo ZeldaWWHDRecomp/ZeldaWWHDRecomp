@@ -119,13 +119,18 @@ void release_actors(){
     for(unsigned i=0;i<16;++i){const uint32_t slot=g_scratch+ActorLeases+i*ActorLeaseStride,actor=ld32(slot);if(!actor)continue;
         mod_actor::Identity value;if(mod_actor::identify(g_cpu,actor,value)&&value.mod==g_entries[index].mod&&value.process_id==ld32(slot+4)&&value.token==ld32(slot+8))mod_actor::end_scene(g_cpu,value,ld32(g_scratch+LeaseID));st32(slot,0);}
 }
-bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if(step.kind==SceneStep::Kind::Music&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
+std::set<std::string> g_demo_music_started;  // the cues a demo step of the scene started or stopped (restored at its end)
+size_t g_demo_music_next=0;  // the running demo step's next music cue
+bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if((step.kind==SceneStep::Kind::Music||(step.kind==SceneStep::Kind::Demo&&step.demo&&!step.demo->music.empty()))&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
 bool dispatch_music(const MusicHook& hook,const std::string& cue,MusicPhase phase,unsigned fade,StopReason reason){try{return hook(g_cpu,cue,phase,fade,reason);}catch(...){LOG("[scenes] owned music hook raised an exception");return false;}}
 bool restore_music(){
     const uint32_t index=ld32(g_scratch+SceneIndex);if(index>=g_entries.size())return false;const auto& entry=g_entries[index];const auto found=g_music.find(entry.mod);bool success=true;
     std::set<std::string> restored;
     for(size_t i=0;i<entry.scene.steps.size();++i){const uint32_t at=g_scratch+MusicMask+uint32_t(i/32)*4;const uint32_t bit=1u<<(i%32);if(!(ld32(at)&bit))continue;st32(at,ld32(at)&~bit);
-        const auto& step=entry.scene.steps[i];if(step.kind==SceneStep::Kind::Music&&restored.insert(step.cue).second&&found!=g_music.end()){if(!dispatch_music(found->second,step.cue,MusicPhase::Restore,step.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),step.cue.c_str());}}}return success;
+        const auto& step=entry.scene.steps[i];
+        if(step.kind==SceneStep::Kind::Demo&&step.demo&&found!=g_music.end())  // a demo's music: the cues it started or stopped
+            for(const auto& m:step.demo->music)if(g_demo_music_started.count(m.cue)&&restored.insert(m.cue).second&&!dispatch_music(found->second,m.cue,MusicPhase::Restore,m.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),m.cue.c_str());}
+        if(step.kind==SceneStep::Kind::Music&&restored.insert(step.cue).second&&found!=g_music.end()){if(!dispatch_music(found->second,step.cue,MusicPhase::Restore,step.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),step.cue.c_str());}}}g_demo_music_started.clear();return success;
 }
 bool distinct(motion::Point a,motion::Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z>1e-6;}
 motion::Point motion_point(WorldPoint p){return {p.x,p.y,p.z};}
@@ -459,7 +464,7 @@ public:
         }else if(step.kind==SceneStep::Kind::Demo){
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
-            g_demo_fades={};stop_quake();g_demo_shakes={};
+            g_demo_fades={};g_demo_music_next=0;stop_quake();g_demo_shakes={};
             if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
             std::string why;
             const std::string mod=g_entries[g_current].mod;
@@ -515,6 +520,14 @@ public:
                 const auto& d=*step.demo;
                 if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
                 if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
+                // its music cues, through the package's music hook (as music steps; restored at the scene's end)
+                for(;g_demo_music_next<d.music.size()&&frame>=d.music[g_demo_music_next].frame;++g_demo_music_next){
+                    const auto& m=d.music[g_demo_music_next];const auto found=g_music.find(g_entries[g_current].mod);if(found==g_music.end())break;
+                    const uint32_t at=g_scratch+MusicMask+uint32_t(index/32)*4;st32(at,ld32(at)|(1u<<(index%32)));
+                    g_demo_music_started.insert(m.cue);  // restored once, as a music step's cue (started or stopped)
+                    if(!dispatch_music(found->second,m.cue,m.start?MusicPhase::Start:MusicPhase::Stop,m.fade_frames,StopReason::Finished))LOG("[scenes] demo music %s %s: the music hook refused it",m.start?"start":"stop",m.cue.c_str());
+                    else LOG("[scenes] demo music %s %s at demo frame %u",m.start?"start":"stop",m.cue.c_str(),frame);
+                }
                 if(g_demo_shakes.quaking&&frame>=g_demo_shakes.until)stop_quake();
                 for(;g_demo_shakes.next<d.shakes.size()&&frame>=d.shakes[g_demo_shakes.next].frame;++g_demo_shakes.next)shake(d.shakes[g_demo_shakes.next]);
                 if(!d.shakes.empty())shake_view();

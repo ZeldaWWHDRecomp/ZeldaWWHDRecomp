@@ -288,6 +288,16 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
+    // music: cues started or stopped at demo frames
+    {
+        const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");
+        assert(m.music.size() == 2 && m.music[0] == (D::MusicCue{318, "flight_up_2b", true, 0}) && m.music[1] == (D::MusicCue{390, "flight.up", false, 30}));
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":60,"cue":"x","action":"start"}]})"), "a frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":5,"cue":"x y","action":"start"}]})"), "textual id"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":5,"cue":"x","action":"play"}]})"), "start or stop"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":5,"cue":"x","action":"stop","fade_frames":601}]})"), "0..600"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":9,"cue":"x","action":"start"},{"frame":5,"cue":"y","action":"start"}]})"), "frame order"));
     // shakes: a jolt (no frames) or a quake (frames), strength 1..8 (default 4), rumble (default true)
     {
         const D::Demo q = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5},{"frame":10,"frames":20,"strength":3,"rumble":false},{"frame":30,"strength":8},{"frame":100,"frames":100}]})");
