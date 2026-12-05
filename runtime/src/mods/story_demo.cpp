@@ -95,7 +95,11 @@ void (*g_original)(Cpu*, uint32_t) = nullptr;
 bool g_installed = false;
 std::vector<demo_scene::Message> g_messages;  // host copy of the running demo's messages (the record keeps the index)
 std::vector<std::u16string> g_texts;           // their text, kept alive while armed
-void arm(uint32_t index) { if (index < g_texts.size()) story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]); }
+void arm(uint32_t index) {
+    if (index >= g_texts.size()) return;
+    story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]);
+    if (index < g_messages.size()) story_mail::say_opening(text_voice::opening(g_messages[index].voice));
+}
 
 uint32_t call(Cpu* c, uint32_t fn, std::initializer_list<uint32_t> args) { Cpu saved = *c; const uint32_t r = g_call(c, fn, args); *c = saved; return r; }
 std::string cstr(uint32_t p, size_t max = 64) { std::string s; if (!p) return s; for (size_t i = 0; i < max; ++i) { const char ch = char(ld8(p + uint32_t(i))); if (!ch) break; s += ch; } return s; }
@@ -512,6 +516,7 @@ bool begin(Cpu* c, std::string& why) {
         std::u16string t;
         if (!story_mail::can_say()) return why = "demo messages need the story system's message hooks", false;
         if (!text_size::append(m.text, true, t, why)) return false;  // {big}, {small} ... (text_size.h)
+        text_voice::apply_text(m.voice, t);  // its voice (text_voice.h): a tag in front; an opening sound goes with arm()
         g_texts.push_back(std::move(t));
     }
     st32(g_arena + MessageIndex, 0);
