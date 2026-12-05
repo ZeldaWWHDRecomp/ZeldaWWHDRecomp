@@ -192,8 +192,15 @@ def main():
         handle, tmp = tempfile.mkstemp(prefix=os.path.basename(args.out) + '.', suffix='.tmp', dir=folder)  # this process's own
         with os.fdopen(handle, 'w', encoding='utf-8') as fh:
             json.dump(doc, fh, indent=1, ensure_ascii=False)
-        import notebook_model
-        notebook_model.replace_file(tmp, args.out)
+        import time
+        for attempt in range(100):  # as notebook_model.replace_file: Windows refuses a rename over a file in use for a moment
+            try:
+                os.replace(tmp, args.out)
+                break
+            except PermissionError:
+                if attempt == 99:
+                    raise
+                time.sleep(0.01)
     if args.list:
         for r in recipes:
             for e in r['npcs']:
