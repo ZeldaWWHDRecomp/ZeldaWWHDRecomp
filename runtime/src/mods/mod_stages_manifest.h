@@ -38,8 +38,10 @@ namespace mod_stages {
 using mods::json::Value;
 
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
-inline constexpr unsigned kMaxExtraMaterials = 8;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS)
-inline constexpr unsigned kMaxExtraPictures = 8;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
+inline constexpr unsigned kMaxExtraMaterials = 64;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS; Nintendo's most: 57)
+inline constexpr unsigned kMaxExtraPictures = 64;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
+inline constexpr unsigned kMaxBlended = 30;         // extra materials drawn blended (MAX_BLENDED; Windfall's 30)
+inline constexpr unsigned kMaxMoving = 8;           // extra materials moving like another kit material (MAX_MOVING; Nintendo's most: 8)
 inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxChests = 32;
@@ -118,6 +120,8 @@ struct Room {
     struct ExtraMaterial {
         std::string from;
         std::map<std::string, std::string> textures;  // kit texture the copy samples -> the package's PNG
+        std::string blend;       // "alpha" or "add": drawn blended over what is behind ("" as its kit material)
+        std::string moves_like;  // a kit material whose texture animation the copy plays ("" its own kit material's)
         bool operator==(const ExtraMaterial&) const = default;
     };
     std::map<std::string, ExtraMaterial> extra_materials;
@@ -516,17 +520,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 const Value& xs = rv.get("extra_materials");
                 const std::string shape = "extra_materials maps up to " + std::to_string(kMaxExtraMaterials) +
                                           " new material names to {\"from\": \"<kit material>\", \"textures\": {\"<kit texture>\": \"<.png of the package>\"}} (1 to " +
-                                          std::to_string(kMaxExtraTextures) + " textures)";
+                                          std::to_string(kMaxExtraTextures) + " textures; optional \"blend\": \"alpha\" or \"add\", \"moves_like\": \"<kit material>\")";
                 if (xs.type != Value::Object || xs.object.size() > kMaxExtraMaterials) return why = rat + shape, false;
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no extra materials", false;
                 std::set<std::string> pictures;
                 for (const auto& [name, xv] : xs.object) {
                     Room::ExtraMaterial x;
-                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures"}) || xv.get("from").type != Value::String ||
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like"}) || xv.get("from").type != Value::String ||
                         xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
                         xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
                         return why = rat + shape, false;
                     x.from = xv.get("from").text;
+                    if (const Value& b = xv.get("blend"); b.type != Value::Null) {
+                        if (b.type != Value::String || (b.text != "alpha" && b.text != "add")) return why = rat + "extra material " + name + ": blend is \"alpha\" or \"add\"", false;
+                        x.blend = b.text;
+                    }
+                    if (const Value& m = xv.get("moves_like"); m.type != Value::Null) {
+                        if (m.type != Value::String || m.text.empty() || m.text.size() > 64) return why = rat + "extra material " + name + ": moves_like names a kit material", false;
+                        x.moves_like = m.text;
+                    }
                     for (const auto& [k, tv] : xv.get("textures").object) {
                         if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
                             return why = rat + "extra material " + name + ": textures maps a texture of its kit material (as list_kit_materials shows it) to a .png file of the package", false;
@@ -537,6 +549,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (pictures.size() > kMaxExtraPictures)
                     return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
+                unsigned blended = 0, moving = 0;
+                for (const auto& [k, x] : r.extra_materials) blended += !x.blend.empty(), moving += !x.moves_like.empty();
+                if (blended > kMaxBlended) return why = rat + "up to " + std::to_string(kMaxBlended) + " extra materials of a room are blended", false;
+                if (moving > kMaxMoving) return why = rat + "up to " + std::to_string(kMaxMoving) + " extra materials of a room move like another", false;
             }
             if (const Value& pv = rv.get("packed_textures"); pv.type != Value::Null) {
                 std::set<std::string> used;
@@ -1240,6 +1256,8 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 Value& tex = e["textures"];
                 tex.type = Value::Object;
                 for (const auto& [k, png] : x.textures) tex[k] = ground(png);
+                if (!x.blend.empty()) e["blend"] = x.blend;
+                if (!x.moves_like.empty()) e["moves_like"] = x.moves_like;
                 xs[name] = e;
             }
         }

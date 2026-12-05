@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: rooms with Nintendo's number of materials.** A room may have 64 extra materials (was 8) with 64 pictures
+  of their own (was 8); the Earth Temple has 57. An extra material can be drawn blended (`"blend": "alpha"`, a veil or a
+  window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
+  texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
+  4096 x 4096 (was 1024), 16 MiB of them a room.
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)

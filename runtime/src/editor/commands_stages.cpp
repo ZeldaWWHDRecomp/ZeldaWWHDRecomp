@@ -409,16 +409,17 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!pkg) return r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         const fs::path from = fs::u8path(text(p, "file"));
-        const auto bytes = read_bytes(from, 8u << 20);
+        const auto bytes = read_bytes(from, guestmods::hud::kMaxRoomPictureFile);
         static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
         if (bytes.size() < 33 || std::memcmp(bytes.data(), sig, 8) != 0 || std::memcmp(bytes.data() + 12, "IHDR", 4) != 0)
-            return why = "\"file\" is a .png file of up to 8 MiB", r;
+            return why = "\"file\" is a .png file of up to 32 MiB", r;
         auto be32 = [&](size_t o) { return (uint32_t(bytes[o]) << 24) | (uint32_t(bytes[o + 1]) << 16) | (uint32_t(bytes[o + 2]) << 8) | bytes[o + 3]; };
         const uint32_t width = be32(16), height = be32(20);
         const uint8_t depth = bytes[24], colour = bytes[25], interlace = bytes[28];
         if (depth != 8 || (colour != 2 && colour != 6) || interlace) return why = "the picture must be an 8-bit RGB or RGBA PNG without interlacing", r;
-        if (width < 64 || width > 1024 || width % 64 || height < 8 || height > 1024 || height % 8)
-            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)", r;
+        // up to 1024 a side as it is, 4096 packed (packed_textures): the room's check says which
+        if (width < 64 || width > picture_packer::kMaxSide || width % 64 || height < 8 || height > picture_packer::kMaxSide || height % 8)
+            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..4096 wide (a multiple of 64) and 8..4096 high (a multiple of 8; above 1024 only packed)", r;
         std::string as = text(p, "as");
         if (as.empty()) {
             std::string stem;
@@ -429,7 +430,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         const fs::path to = fs::u8path(pkg->dir) / fs::u8path(as);
         std::error_code ec;
         if (fs::exists(to, ec)) {
-            const auto old = read_bytes(to, 8u << 20);
+            const auto old = read_bytes(to, guestmods::hud::kMaxRoomPictureFile);
             if (old != bytes && !p.get("confirm").boolean) return why = "the package has a different " + as + ": \"confirm\": true replaces it", r;
         }
         fs::create_directories(to.parent_path(), ec);
@@ -797,10 +798,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         Package* pkg = package(p, why);
         if (!pkg) return r;
         const std::string only = text(p, "stage");
-        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 16u << 20); }, only,
+        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 32u << 20); }, only,
                                                 [](const std::vector<uint8_t>& png) {
                                                     try {
-                                                        return picture_packer::has_alpha(guestmods::hud::decode_png(png).rgba);
+                                                        return picture_packer::has_alpha(guestmods::hud::decode_room_png(png).rgba);
                                                     } catch (const std::exception&) {
                                                         return true;  // unreadable: the build says so
                                                     }

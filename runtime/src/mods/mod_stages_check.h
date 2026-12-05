@@ -897,9 +897,10 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 const uint32_t w = be32(16), h = be32(20);
                 if (pic[24] != 8 || (pic[25] != 2 && pic[25] != 6) || pic[28])
                     out.push_back({"error", s.id, field, at + png + " must be an 8-bit RGB or RGBA PNG without interlacing"});
-                else if (w < 64 || w > 1024 || w % 64 || h < 8 || h > 1024 || h % 8)
-                    out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) +
-                                                         ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
+                else if (const uint32_t side = r.packs(png) ? picture_packer::kMaxSide : 1024; w < 64 || w > side || w % 64 || h < 8 || h > side || h % 8)
+                    out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) + ": it must be 64.." + std::to_string(side) +
+                                                         " wide (a multiple of 64) and 8.." + std::to_string(side) + " high (a multiple of 8)" +
+                                                         (r.packs(png) ? "" : "; a packed picture (packed_textures) may be up to 4096")});
                 else
                     // a packed RGBA picture without transparent parts takes half of one with: told apart when the caller can decode it
                     archive += r.packs(png) ? packed_bytes(w, h, pic[25] == 6 && (!has_alpha || has_alpha(pic))) : override_bytes(w, h);
