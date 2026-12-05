@@ -464,7 +464,8 @@ public:
             call(kSetAnm,{actor,kWalkTable,1});
         } else if(step.kind==SceneStep::Kind::Say) {
             g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text))return false;
-            story_mail::say(kCarrier,&g_text);g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
+            text_voice::apply_text(step.voice,g_text);  // its voice (text_voice.h): a tag in front, or the box's opening sound
+            story_mail::say(kCarrier,&g_text);story_mail::say_opening(text_voice::opening(step.voice));g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
         } else if(step.kind==SceneStep::Kind::Sound) {
             const auto& ui=story_notebook::game_ui();if(!ui.sound)return false;ui.sound(g_cpu,step.sound.c_str());
         } else if(step.kind==SceneStep::Kind::Fade) scalar_call(kFade,(step.fade_in?-1.0f:1.0f)*float(g_frame_units)/float(step.frames));

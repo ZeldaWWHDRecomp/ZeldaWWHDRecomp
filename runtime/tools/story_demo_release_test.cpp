@@ -24,7 +24,7 @@
 void log_msg(const char*, ...) {}
 namespace demo_scene { bool compile(const Demo&, const Resolver&, Compiled&, std::string& why, uint32_t) { why = "stub"; return false; } }
 namespace demo_event_image { bool make(const Spec&, std::vector<uint8_t>&, std::string& why) { why = "stub"; return false; } }
-namespace story_mail { void say(uint32_t, const std::u16string*) {} void unsay() {} bool can_say() { return false; } }
+namespace story_mail { void say(uint32_t, const std::u16string*) {} void unsay() {} bool can_say() { return false; } void say_opening(uint8_t) {} }
 namespace story_scenes {
 bool any_demo_step(const std::function<bool(const demo_scene::Demo&)>&) { return false; }
 bool editor_previews() { return false; }

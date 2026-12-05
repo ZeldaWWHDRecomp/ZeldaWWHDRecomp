@@ -514,6 +514,11 @@ void test_silent_carrier() {
     // a scene's choice box in the carrier
     choice_carrier(0x2CF3); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));
     choice_carrier(0); assert(is(entry, game[0], game[1], game[2]));
+    // a line with a voice's opening sound: the entry opens with it while the line is shown, then its own again
+    say(0x2CF3, &line); say_opening(95); hooks::get_message(&c); assert(is(entry, 0, 95, 0xFF));
+    unsay(); assert(is(entry, game[0], game[1], game[2]));
+    say(0x2CF3, &line); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));  // the next line: silent again
+    unsay();
     // a loaded state with other values there: left as the state has them
     say(0x2CF3, &line); hooks::get_message(&c); st8(entry, 0x13); unsay(); assert(ld8(entry) == 0x13);
     st32(kMsbt, 0); st32(kSet, 0);

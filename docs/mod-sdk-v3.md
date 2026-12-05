@@ -1817,7 +1817,7 @@ minutes). Fast-forward intentionally follows the game clock.
 | Step | Fields |
 | --- | --- |
 | `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
-| `say` | `actor`, `text`, duration as a completion deadline |
+| `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
 | `wait` | Duration |
@@ -2044,6 +2044,38 @@ that are moving along a curve keep moving while a message is open; the demo's
 next keys wait. Each message adds 20 seconds of reading time to the step's
 deadline. Messages are plain text; choices are not available inside a demo
 (use a `choice` step before or after it).
+
+#### A line's voice
+
+A demo message and a `say` step may give the line a voice: the sound a game
+character makes as the box opens. Without `voice` the box is silent.
+
+```json
+{"frame": 20, "text": "Hoy! You came!", "voice": "aryll_hoy"}
+```
+
+`voice` is one of these names, or a game clip by number:
+
+| Name | The game's line it comes from |
+|---|---|
+| `none` | no voice (the default) |
+| `aryll_hoy` | Aryll: "'Hoy! Big Brother!" |
+| `aryll_big_brother` | Aryll: "Big Brother!" |
+| `aryll_laugh` | Aryll: "Hee hee hee!" |
+| `grandma` | Grandma: "Ohh, ...? Is that you?" |
+| `komali` | Komali: "Huh? Who are you supposed to be?" |
+| `makar` | Makar: "Swordsman... Are you the one who rescued me?" |
+| `beedle` | Beedle: "OHHHHH! A customer!" |
+| `beedle_laugh` | Beedle: "Yuk yuk yuk!" |
+| `ho_ho` | Ho Ho: "Ho ho!" |
+| `orca_yell` | Orca: "Ah! Stop! Desist!" (an old man's yell) |
+
+- `{"opening": n}`: the sound a game message opens its box with (its attribute;
+  Aryll's "Hoy!" is 95). Only numbers a game message uses are taken.
+- `{"tag": n}`: the voice code a game message has in its text (Ho Ho's "Ho ho!"
+  is 259), put in front of the line. Only numbers a game message uses are taken.
+- The voice belongs to that line only; the next line is silent again unless it
+  names one too. The game's own lines keep their voices.
 
 #### Carrying an actor on another's joint
 
