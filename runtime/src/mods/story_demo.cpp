@@ -234,8 +234,9 @@ void manager_create(Cpu* c);
 // A demo's model actors (the game's daDemo00) are made by the demo manager's first update of the demo and take a
 // few steps to load their model: a demo that opened on one showed the place empty for its first 3 or 4 frames. The
 // demo waits on its first frame until every slot with a model (its shape id, +0x28, a demo file 0x10000|n) has the
-// model in it (+0x48), then one step more for its first draw, at most 30 steps (demo_start_gate::ModelsWait); the
-// previous demo's last shot stays on the screen meanwhile (hold_last_shot).
+// model in it (+0x48), then one step more for its first draw, at most 30 steps (demo_start_gate::ModelsWait). (The
+// game's camera takes the demo's first shot in that first update, at the switch into the demo: a cut to a new shot
+// still comes a step or two before the models; keeping the last shot there would need a hook on the camera.)
 demo_start_gate::ModelsWait g_models_wait;
 uint32_t g_models_result = 1;
 uint32_t g_models_expected = 0;  // the demo's model actors
@@ -980,8 +981,7 @@ bool hold_last_shot(uint32_t camera) {
     // the camera's own centre and eye (+0x10, +0x1C: where it steers from) and the picture's look-at in its process
     // (centre 0xE8, eye 0xDC; the body sits 0x248 into the process), which this frame is drawn from
     const uint32_t centre[2] = {camera + 0x10, camera + 0xE8 - 0x248}, eye[2] = {camera + 0x1C, camera + 0xDC - 0x248};
-    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 &&
-        !(g_models_wait.pending && g_shot.valid && camera == g_shot.camera)) {  // (its models still loading: the last shot stays)
+    if (recorded() && ld32(g_arena + Phase) != kDraining && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1) {
         g_shot.valid = false;  // a demo plays: its own camera
         note_drawn(camera, g_demo_drawn); g_demo_view = true;
         return false;
