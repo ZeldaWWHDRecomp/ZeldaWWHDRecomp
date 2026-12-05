@@ -1032,14 +1032,22 @@ void hide_actors(Cpu* c) {
 // calcMtx (02125FA4) placing the shutter, its collision (mpBgW +0x4E8) out of the play's BgS while it is up, and its
 // sounds. Its action, flags, lock and event state stay as they are (the scene's event holds it); at the demo's end
 // it is back as it was (height, matrix, collision).
-const uint32_t kDoorVtable = GD(0x1000DE80), kDoorMtx = GC(0x02125FA4), kBgRelease = GC(0x020087EC), kBgRegist = GC(0x024EEA6C), kSeStart = GC(0x025E1A40);
-constexpr uint32_t kDoorHeight = 0x4F0, kDoorBgW = 0x4E8, kDoorSpeed = 0x370, kPlayBgS = 0x12A0;
-struct DoorState { uint32_t actor = 0, process = 0; float start = 0, bars = 0; bool released = false, moving = false, open = false; };
+const uint32_t kDoorVtable = GD(0x1000DE80), kBgRelease = GC(0x020087EC), kBgRegist = GC(0x024EEA6C), kSeStart = GC(0x025E1A40);
+constexpr uint32_t kDoorBgW = 0x4E8, kPlayBgS = 0x12A0;
+// The door's and its bars' models are lifted by their base matrix's height (J3DModel +0xC8, its y at +0xE4) from the
+// matrix the game gave them (its own calcMtx places a knob door's panel by the door's home angle, which isn't always
+// the angle the game drew it at: so the matrices are kept as they were and only raised), and given back at the end.
+constexpr uint32_t kBaseMtx = 0xC8, kDoorModel = 0x4E4;
+struct DoorState { uint32_t actor = 0, process = 0; float start = 0; bool released = false, moving = false, open = false;
+                   std::array<uint32_t, 12> door{}, bars{}; bool has_bars = false; float height = 0, speed = 0; };  // the lift and its speed: ours (the door's own fields untouched)
 // its stop bars (dDoor_stop_c at +0x4C4: model, mOffsY +4 (0: down, barring the door), present +8): up with the shutter,
 // their calcMtx (0252BA9C); back down at the end when they were down (the lock is the door's own state, untouched)
 constexpr uint32_t kDoorStop = 0x4C4;
-const uint32_t kStopMtx = GC(0x0252BA9C);
-void place_bars(Cpu* c, uint32_t door, float offset) { if (!ld8(door + kDoorStop + 8) || !ld32(door + kDoorStop)) return; st32(door + kDoorStop + 4, f32_as_u32(offset)); call(c, kStopMtx, {door + kDoorStop, door}); }
+void save_mtx(uint32_t model, std::array<uint32_t, 12>& out) { for (uint32_t i = 0; i < 12; ++i) out[i] = ld32(model + kBaseMtx + i * 4); }
+void place_mtx(uint32_t model, const std::array<uint32_t, 12>& saved, float lift) {
+    for (uint32_t i = 0; i < 12; ++i) st32(model + kBaseMtx + i * 4, saved[i]);
+    st32(model + kBaseMtx + 7 * 4, f32_as_u32(u32_as_f32(saved[7]) + lift));
+}
 std::vector<DoorState> g_door_states;
 size_t g_door_next = 0;
 uint32_t door_actor(Cpu* c, const demo_scene::DoorMove& m) {
@@ -1058,34 +1066,39 @@ void move_doors(Cpu* c) {
         if (!actor) { LOG("[demo] door %s: no door10 of that name%s in the room", m.actor.c_str(), m.params ? " and params" : ""); continue; }
         auto found = std::find_if(g_door_states.begin(), g_door_states.end(), [&](const DoorState& d) { return d.actor == actor; });
         if (found == g_door_states.end()) {
-            g_door_states.push_back({actor, ld32(actor + 4), u32_as_f32(ld32(actor + kDoorHeight)), u32_as_f32(ld32(actor + kDoorStop + 4))});
+            DoorState d{actor, ld32(actor + 4), 0};
+            if (const uint32_t model = ld32(actor + kDoorModel)) save_mtx(model, d.door);
+            if (const uint32_t bars = ld32(actor + kDoorStop); bars && ld8(actor + kDoorStop + 8)) { save_mtx(bars, d.bars); d.has_bars = true; }
+            g_door_states.push_back(d);
             found = g_door_states.end() - 1;
         }
         found->open = m.open; found->moving = true;
-        st32(actor + kDoorSpeed, f32_as_u32(0));
+        found->speed = 0;
         const uint32_t bgs = call(c, kPlay, {}) + kPlayBgS, bgw = ld32(actor + kDoorBgW);
         if (m.open && bgw && !found->released) { call(c, kBgRelease, {bgs, bgw}); found->released = true; }
         if (!m.open && bgw && found->released) { call(c, kBgRegist, {bgs, bgw, actor}); found->released = false; }
         door_sound(c, actor, m.open ? 0x6907 : 0x6908);
         LOG("[demo] door %s %s at demo frame %u", m.actor.c_str(), m.open ? "opens" : "closes", frame);
     }
+    // every step until the demo ends: the door's own execute places its panel again by its own (closed) height, so the
+    // lift goes on top after it (the scene's tick comes after the execute, before the draw) also once it stands still
     for (auto& d : g_door_states) {
-        if (!d.moving || ld32(d.actor + 4) != d.process) continue;
-        const float target = d.open ? 300.f : 0.f, top = d.open ? 30.f : 60.f, step = d.open ? 4.f : 6.f;
-        float speed = std::min(top, u32_as_f32(ld32(d.actor + kDoorSpeed)) + step), height = u32_as_f32(ld32(d.actor + kDoorHeight));
-        height = d.open ? std::min(target, height + speed) : std::max(target, height - speed);
-        st32(d.actor + kDoorSpeed, f32_as_u32(speed)); st32(d.actor + kDoorHeight, f32_as_u32(height));
-        call(c, kDoorMtx, {d.actor});
-        place_bars(c, d.actor, std::max(d.bars, height));  // the bars go up with the shutter and down with it to where they were
-        if (height == target) { d.moving = false; st32(d.actor + kDoorSpeed, f32_as_u32(0)); door_sound(c, d.actor, d.open ? 0x6909 : 0x690A); }
+        if (ld32(d.actor + 4) != d.process) continue;
+        if (d.moving) {
+            const float target = d.open ? 300.f : 0.f, top = d.open ? 30.f : 60.f, step = d.open ? 4.f : 6.f;
+            d.speed = std::min(top, d.speed + step);
+            d.height = d.open ? std::min(target, d.height + d.speed) : std::max(target, d.height - d.speed);
+            if (d.height == target) { d.moving = false; d.speed = 0; door_sound(c, d.actor, d.open ? 0x6909 : 0x690A); }
+        }
+        if (const uint32_t model = ld32(d.actor + kDoorModel)) place_mtx(model, d.door, d.height);
+        if (d.has_bars) if (const uint32_t bars = ld32(d.actor + kDoorStop)) place_mtx(bars, d.bars, d.height);  // the bars with it
     }
 }
 void restore_doors(Cpu* c) {
     for (const auto& d : g_door_states) {
         if (ld32(d.actor + 4) != d.process || ld32(d.actor + 0xB4) != kDoorVtable) continue;  // gone (a stage change, a loaded state)
-        st32(d.actor + kDoorHeight, f32_as_u32(d.start)); st32(d.actor + kDoorSpeed, f32_as_u32(0));
-        call(c, kDoorMtx, {d.actor});
-        place_bars(c, d.actor, d.bars);
+        if (const uint32_t model = ld32(d.actor + kDoorModel)) place_mtx(model, d.door, 0);
+        if (d.has_bars) if (const uint32_t bars = ld32(d.actor + kDoorStop)) place_mtx(bars, d.bars, 0);
         if (d.released && ld32(d.actor + kDoorBgW)) call(c, kBgRegist, {call(c, kPlay, {}) + kPlayBgS, ld32(d.actor + kDoorBgW), d.actor});
     }
     if (!g_door_states.empty()) LOG("[demo] %zu door(s) back as they were", g_door_states.size());
