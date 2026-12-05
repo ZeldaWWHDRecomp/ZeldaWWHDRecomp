@@ -745,7 +745,7 @@ int main(int argc, char** argv) {
         fs::create_directories(source);
         std::ofstream(source/"manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
         {std::ofstream elf(source/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02" "rebuilt",13);}
-        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"capabilities":"deps=;api=1;heap=262144;save=;mic="}}})";
+        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"capabilities":"deps=;api=1;heap=262144;save=;permissions="}}})";
         set_code_mod_support(true);
         initialize();
         assert(view("dev").native_confirmed&&view("dev").trust_rebuilds);

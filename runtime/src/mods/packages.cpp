@@ -449,7 +449,7 @@ std::string capability_key(const Manifest& m){
     std::string key="deps=";for(const auto& d:m.dependencies)key+=d.id+">="+d.version+",";
     key+=";api="+std::to_string(m.guest_api)+";heap="+std::to_string(m.heap_size)+";save=";
     if(m.save_profile.present)key+=m.save_profile.provider+"/"+m.save_profile.identity;
-    key+=";mic=";for(const auto& o:m.options)if(!o.permission.empty())key+=o.id+",";
+    key+=";permissions=";for(const auto& o:m.options)if(!o.permission.empty())key+=o.id+"="+o.permission+",";
     return key;}
 bool from_catalogue(const std::string& id){return database.get("catalogue_installed").get(id).type==Value::Bool;}
 bool rebuild_trust_possible(const Manifest& m){return m.kind=="guest"&&m.setup_tools.empty()&&!from_catalogue(m.id)&&database.get("native_trust").get(m.id).type==Value::String;}
