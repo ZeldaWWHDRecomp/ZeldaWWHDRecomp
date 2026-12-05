@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)

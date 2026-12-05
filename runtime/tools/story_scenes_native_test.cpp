@@ -605,6 +605,36 @@ int main(){
         st32(graphics+8,f32_as_u32(0.5f));test_tick(&cpu);assert(u32_as_f32(ld32(graphics+8))==0.5f);  // no longer held
         stage("sea");story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
+    // A demo's music: cues started and stopped at their demo frames through the package's music hook; the cues it
+    // started or stopped are restored at the scene's end; a package without a music hook can't start such a scene
+    {
+        static uint32_t demo_frame=0xFFFFFFFFu;static int demo_poll=1;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){demo_frame=0xFFFFFFFFu;demo_poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return demo_poll;};
+        fake.frame=[]{return demo_frame;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep played;played.kind=SceneStep::Kind::Demo;played.frames=400;played.demo=demo_scene::Demo{};played.demo->frames=300;
+        played.demo->music={{100,"flight_up",true,0},{200,"flight_down",false,30}};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene arrival;arrival.id="arrival";arrival.steps={played,fin};
+        assert(story_scenes::declare("demo-music",{arrival},why));
+        assert(!story_scenes::request("demo-music","arrival")||(test_tick(&cpu),!story_scenes::active()));  // no music hook: refused
+        std::vector<std::pair<std::string,story_scenes::MusicPhase>> heard;
+        assert(story_scenes::register_music_hook("demo-music",[&](Cpu*,const std::string& cue,story_scenes::MusicPhase phase,unsigned fade,story_scenes::StopReason){assert(fade==(cue=="flight_down"?30u:0u));heard.push_back({cue,phase});return true;}));
+        using P=story_scenes::MusicPhase;
+        assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);assert(story_scenes::active());
+        demo_frame=99;test_tick(&cpu);assert(heard.empty());
+        demo_frame=100;test_tick(&cpu);assert(heard==(std::vector<std::pair<std::string,P>>{{"flight_up",P::Start}}));
+        demo_frame=150;test_tick(&cpu);assert(heard.size()==1);
+        demo_frame=210;test_tick(&cpu);assert(heard.size()==2&&heard[1]==std::make_pair(std::string("flight_down"),P::Stop));
+        demo_poll=2;for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.size()==4&&heard[2]==std::make_pair(std::string("flight_up"),P::Restore)&&heard[3]==std::make_pair(std::string("flight_down"),P::Restore));  // once per cue it started or stopped
+        // skipped before its first cue: nothing to restore
+        heard.clear();assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        test_tick(&cpu,true);for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.empty());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;
 }

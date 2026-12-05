@@ -90,6 +90,10 @@ struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const We
 inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
 struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
 struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
+// The package's music inside a demo (`music`): a cue started or stopped at a demo frame through the package's music
+// hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
+inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;
+struct MusicCue { uint32_t frame = 0; std::string cue; bool start = true; uint32_t fade_frames = 0; bool operator==(const MusicCue&) const = default; };
 struct Demo {
     uint32_t frames = 0;
     bool origin_link = false;
@@ -106,6 +110,7 @@ struct Demo {
     bool keep_time = false, keep_weather = false;  // otherwise both come back when the demo ends
     std::optional<FadeOut> fade_out;
     std::optional<FadeIn> fade_in;
+    std::vector<MusicCue> music;
     bool operator==(const Demo&) const = default;
 };
 // The demo's time and weather changes merged per frame, in frame order: each is one CHANGE cut of the
