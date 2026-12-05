@@ -535,6 +535,7 @@ bool begin(Cpu* c, std::string& why) {
 }
 }  // namespace
 
+void restore_doors(Cpu* c);  // the demo's doors back as they were (below)
 namespace {
 // a demo step requested while the previous demo is still being cleared (host side: a state load ends
 // the scene, and release() drops it)
@@ -584,6 +585,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     std::memset(mem::ptr(g_arena), 0, Stb);
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
+    restore_doors(c);  // (a demo that did not drain: its doors back first)
     g_demo = demo;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
@@ -1025,8 +1027,73 @@ void hide_actors(Cpu* c) {
         if (const uint32_t actor = find_actor(c, a.actor); actor && actor != ~0u) st32(actor + kActorStatus, ld32(actor + kActorStatus) | kNoDraw);
     }
 }
+// The demo's doors (demo_scene.h DoorMove): door10 (vtable 1000DE80 at +0xB4) moved as its own openProc / closeProc
+// move it: mOpenHeight (+0x4F0) chased to 300 at a speed (+0x370) chased to 30 by 4 (down: to 0, 60 by 6), its
+// calcMtx (02125FA4) placing the shutter, its collision (mpBgW +0x4E8) out of the play's BgS while it is up, and its
+// sounds. Its action, flags, lock and event state stay as they are (the scene's event holds it); at the demo's end
+// it is back as it was (height, matrix, collision).
+const uint32_t kDoorVtable = GD(0x1000DE80), kDoorMtx = GC(0x02125FA4), kBgRelease = GC(0x020087EC), kBgRegist = GC(0x024EEA6C), kSeStart = GC(0x025E1A40);
+constexpr uint32_t kDoorHeight = 0x4F0, kDoorBgW = 0x4E8, kDoorSpeed = 0x370, kPlayBgS = 0x12A0;
+struct DoorState { uint32_t actor = 0, process = 0; float start = 0, bars = 0; bool released = false, moving = false, open = false; };
+// its stop bars (dDoor_stop_c at +0x4C4: model, mOffsY +4 (0: down, barring the door), present +8): up with the shutter,
+// their calcMtx (0252BA9C); back down at the end when they were down (the lock is the door's own state, untouched)
+constexpr uint32_t kDoorStop = 0x4C4;
+const uint32_t kStopMtx = GC(0x0252BA9C);
+void place_bars(Cpu* c, uint32_t door, float offset) { if (!ld8(door + kDoorStop + 8) || !ld32(door + kDoorStop)) return; st32(door + kDoorStop + 4, f32_as_u32(offset)); call(c, kStopMtx, {door + kDoorStop, door}); }
+std::vector<DoorState> g_door_states;
+size_t g_door_next = 0;
+uint32_t door_actor(Cpu* c, const demo_scene::DoorMove& m) {
+    std::memset(mem::ptr(g_arena + Scratch), 0, 16);
+    std::memcpy(mem::ptr(g_arena + Scratch), m.actor.c_str(), std::min<size_t>(m.actor.size(), 15));
+    const uint32_t actor = call(c, kSearchFromName, {g_arena + Scratch, m.params ? 0xFFFFFFFFu : 0u, m.params.value_or(0)});
+    return actor && ld32(actor + 0xB4) == kDoorVtable ? actor : 0;
+}
+void door_sound(Cpu* c, uint32_t actor, uint32_t id) { call(c, kSeStart, {id, actor + 0x37C, 0, 0}); }
+void move_doors(Cpu* c) {
+    const uint32_t frame = playing_frame();
+    if (frame == kNoFrame) return;
+    for (; g_door_next < g_demo.doors.size() && frame >= g_demo.doors[g_door_next].frame; ++g_door_next) {
+        const auto& m = g_demo.doors[g_door_next];
+        const uint32_t actor = door_actor(c, m);
+        if (!actor) { LOG("[demo] door %s: no door10 of that name%s in the room", m.actor.c_str(), m.params ? " and params" : ""); continue; }
+        auto found = std::find_if(g_door_states.begin(), g_door_states.end(), [&](const DoorState& d) { return d.actor == actor; });
+        if (found == g_door_states.end()) {
+            g_door_states.push_back({actor, ld32(actor + 4), u32_as_f32(ld32(actor + kDoorHeight)), u32_as_f32(ld32(actor + kDoorStop + 4))});
+            found = g_door_states.end() - 1;
+        }
+        found->open = m.open; found->moving = true;
+        st32(actor + kDoorSpeed, f32_as_u32(0));
+        const uint32_t bgs = call(c, kPlay, {}) + kPlayBgS, bgw = ld32(actor + kDoorBgW);
+        if (m.open && bgw && !found->released) { call(c, kBgRelease, {bgs, bgw}); found->released = true; }
+        if (!m.open && bgw && found->released) { call(c, kBgRegist, {bgs, bgw, actor}); found->released = false; }
+        door_sound(c, actor, m.open ? 0x6907 : 0x6908);
+        LOG("[demo] door %s %s at demo frame %u", m.actor.c_str(), m.open ? "opens" : "closes", frame);
+    }
+    for (auto& d : g_door_states) {
+        if (!d.moving || ld32(d.actor + 4) != d.process) continue;
+        const float target = d.open ? 300.f : 0.f, top = d.open ? 30.f : 60.f, step = d.open ? 4.f : 6.f;
+        float speed = std::min(top, u32_as_f32(ld32(d.actor + kDoorSpeed)) + step), height = u32_as_f32(ld32(d.actor + kDoorHeight));
+        height = d.open ? std::min(target, height + speed) : std::max(target, height - speed);
+        st32(d.actor + kDoorSpeed, f32_as_u32(speed)); st32(d.actor + kDoorHeight, f32_as_u32(height));
+        call(c, kDoorMtx, {d.actor});
+        place_bars(c, d.actor, std::max(d.bars, height));  // the bars go up with the shutter and down with it to where they were
+        if (height == target) { d.moving = false; st32(d.actor + kDoorSpeed, f32_as_u32(0)); door_sound(c, d.actor, d.open ? 0x6909 : 0x690A); }
+    }
+}
+void restore_doors(Cpu* c) {
+    for (const auto& d : g_door_states) {
+        if (ld32(d.actor + 4) != d.process || ld32(d.actor + 0xB4) != kDoorVtable) continue;  // gone (a stage change, a loaded state)
+        st32(d.actor + kDoorHeight, f32_as_u32(d.start)); st32(d.actor + kDoorSpeed, f32_as_u32(0));
+        call(c, kDoorMtx, {d.actor});
+        place_bars(c, d.actor, d.bars);
+        if (d.released && ld32(d.actor + kDoorBgW)) call(c, kBgRegist, {call(c, kPlay, {}) + kPlayBgS, ld32(d.actor + kDoorBgW), d.actor});
+    }
+    if (!g_door_states.empty()) LOG("[demo] %zu door(s) back as they were", g_door_states.size());
+    g_door_states.clear();
+    g_door_next = 0;
+}
 void tick(Cpu* c) {
-    if (recorded() && ld32(g_arena + Phase) != kDraining) hide_actors(c);
+    if (recorded() && ld32(g_arena + Phase) != kDraining) { hide_actors(c); move_doors(c); }
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
     const uint32_t ticks = ld32(g_arena + Ticks) + 1;
     st32(g_arena + Ticks, ticks);
@@ -1040,6 +1107,7 @@ void tick(Cpu* c) {
         return;
     }
     if (ticks < 10) return;
+    restore_doors(c);  // the demo's actors are gone
     drop_archives(c);
     if (const uint32_t t = ld32(g_arena + TransformSaved); (t >> 16) && !ld32(kDemoFile))
         if (const uint32_t control = ld32(kDemoControl)) { st8(control + 0x74, uint8_t(t >> 8)); st8(control + 0x75, uint8_t(t)); }

@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: doors.** A demo can open and close a room's stone shutter door at a frame (`doors`), its bars too, as
+  the game moves them; the door's lock and the player's way through are as they were when the demo ends.
+  (`docs/mod-sdk-v3.md`, "Doors".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it is back when the demo ends. (`docs/mod-sdk-v3.md`,
   "Hiding a room actor".)

@@ -2028,6 +2028,11 @@ the demo and ends it.
   - a model from the player's game, with `"model": {"archive", "file"}`.
   - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
+- **Doors.** `"doors": [{"frame": 120, "actor": "door10", "params": "0x0FFFF009", "action": "open"}, {"frame": 300,
+  "actor": "door10", "action": "close"}]` raises or lowers a room's stone shutter door (door10) at a demo frame, as the
+  game moves it: its speed, its sounds, its stop bars going up with it, its collision away while it is up. `actor` is
+  its stage name; `params` picks one of several. Its lock, and whether the player may pass, don't change: at the demo's
+  end the door is as it was (shut and barred, if it was). Up to 8 a demo, in frame order.
 - **Hiding a room actor.** A room's own actor can be left out of the picture for the demo with `"hidden": true`, or
   shown and hidden at frames with a `show` track of 0 and 1 keys (`{"curve": "step", "keys": [{"frame": 0, "value": 0},
   {"frame": 120, "value": 1}]}`): `{"id": "hoho", "actor": "Ah", "hidden": true}`. It isn't drawn, and nothing else

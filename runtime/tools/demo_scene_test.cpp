@@ -306,6 +306,15 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","show":{"keys":[{"frame":0,"value":0.5}]}}]})"), "0 (not drawn) or 1"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Link","hidden":true}]})"), "room's own actors"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","params":2,"hidden":true}]})"), "room's own actors"));
+    // doors: a room's door opened or closed at a frame (by its stage name, params picking one of several)
+    {
+        const D::Demo dd = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":40,"actor":"door10","params":"0x0FFFF009","action":"open"},{"frame":150,"actor":"door10","action":"close"}]})");
+        assert(dd.doors.size() == 2 && dd.doors[0] == (D::DoorMove{40, "door10", 0x0FFFF009u, true}) && dd.doors[1].params == std::nullopt && !dd.doors[1].open);
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":5,"actor":"door10","action":"lift"}]})"), "open or close"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":60,"actor":"door10","action":"open"}]})"), "frame inside the demo"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":5,"action":"open"}]})"), "door actor"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"doors":[{"frame":9,"actor":"d","action":"open"},{"frame":5,"actor":"d","action":"close"}]})"), "frame order"));
     // music: cues started or stopped at demo frames
     {
         const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");

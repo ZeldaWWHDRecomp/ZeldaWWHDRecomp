@@ -213,6 +213,32 @@ inline bool music(const Value& st, Demo& d, std::string& why) {
     }
     return true;
 }
+// "doors": [{"frame", "actor", "params", "action": "open" | "close"}]
+inline bool doors(const Value& st, Demo& d, std::string& why) {
+    const auto& list = st.get("doors");
+    if (list.type == Value::Null) return true;
+    if (list.type != Value::Array || list.array.size() > kMaxDoors) return fail(why, "doors must be a list of up to 8");
+    for (const auto& v : list.array) {
+        DoorMove m;
+        if (!keys_only(v, {"frame", "actor", "params", "action"}) || !integer(v.get("frame"), 0, d.frames > 0 ? d.frames - 1 : 0, m.frame)) return fail(why, "a door needs a frame inside the demo");
+        m.actor = v.get("actor").string();
+        if (!plain(m.actor, 7)) return fail(why, "a door needs the room's door actor (its stage name)");
+        if (v.object.contains("params")) {
+            const auto& p = v.get("params");
+            uint32_t value = 0;
+            if (p.type == Value::String && p.text.size() > 2 && p.text.size() <= 10 && p.text.compare(0, 2, "0x") == 0 && p.text.find_first_not_of("0123456789abcdefABCDEF", 2) == std::string::npos)
+                value = uint32_t(std::stoul(p.text.substr(2), nullptr, 16));
+            else if (!integer(p, 0, 4294967295.0, value)) return fail(why, "door params must be a number or \"0x\" hex");
+            m.params = value;
+        }
+        const std::string action = v.get("action").string();
+        if (action != "open" && action != "close") return fail(why, "a door's action is open or close");
+        m.open = action == "open";
+        if (!d.doors.empty() && m.frame < d.doors.back().frame) return fail(why, "doors must be in frame order");
+        d.doors.push_back(m);
+    }
+    return true;
+}
 // "shakes": [{"frame", "frames" (a quake; without it a jolt), "strength" 1..8, "rumble"}]
 inline bool shakes(const Value& st, Demo& d, std::string& why) {
     const auto& list = st.get("shakes");
@@ -238,7 +264,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
     using namespace parse_detail;
     using mods::json::Value;
     d = {};
-    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes"}) || st.get("type").string() != "demo")
+    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes", "doors"}) || st.get("type").string() != "demo")
         return fail(why, "unknown demo field");
     if (!integer(st.get("frames"), 1, kMaxFrames, d.frames)) return fail(why, "demo needs frames 1..9000");
     const auto& origin = st.get("origin");
@@ -433,7 +459,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             d.messages.push_back(x);
         }
     }
-    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why) || !parse_detail::music(st, d, why) || !parse_detail::shakes(st, d, why)) return false;
+    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why) || !parse_detail::music(st, d, why) || !parse_detail::shakes(st, d, why) || !parse_detail::doors(st, d, why)) return false;
     if (d.actors.empty() && d.eye.keys.empty()) return fail(why, "demo needs a camera or actors");
     return true;
 }
