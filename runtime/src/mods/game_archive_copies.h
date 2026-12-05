@@ -24,6 +24,7 @@ struct Copy {
     std::string path;           // the copy's file in the player's mod data
     std::string model;          // the model in it (ah)
     std::vector<std::string> clips, textures;  // in the copy's resource order (the game's clips first)
+    std::vector<std::string> btps;             // its texture pattern animations ("maba": the blink), after the textures
 };
 inline constexpr size_t kMaxName = 11;  // a demo's archive names (demo_scene_parse.h)
 // the copy's name for a game archive: its name with an M; empty when that is too long
@@ -76,8 +77,10 @@ inline int32_t resource_index(const std::string& archive, const std::string& fil
         if (file == c.clips[i] + ".bck") return int32_t(2 + i);
     for (size_t i = 0; i < c.textures.size(); ++i)
         if (file == c.textures[i] + ".bti") return int32_t(2 + c.clips.size() + i);
+    for (size_t i = 0; i < c.btps.size(); ++i)
+        if (file == c.btps[i] + ".btp") return int32_t(2 + c.clips.size() + c.textures.size() + i);
     return -1;
 }
 inline bool any() { std::lock_guard lock(g_mutex); return !g_copies.empty(); }  // (mod_actor installs the archive table hook for them)
-inline uint32_t slots(const Copy& copy) { return uint32_t(2 + copy.clips.size() + copy.textures.size()); }
+inline uint32_t slots(const Copy& copy) { return uint32_t(2 + copy.clips.size() + copy.textures.size() + copy.btps.size()); }
 }  // namespace game_archive_copies

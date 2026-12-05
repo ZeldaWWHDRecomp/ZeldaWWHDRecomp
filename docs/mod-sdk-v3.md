@@ -2166,6 +2166,10 @@ pointing, laughing) and play them in a demo on the game's own model:
   game's own clips, a game archive named like the copy, an archive name over 10
   letters, and a second package making the same copy.
 - The copy is for demos; a placed mod actor can't use a `game_clips` model.
+- A model actor can play one of the archive's texture pattern animations from the
+  start: `"btp": {"archive": "AhM", "file": "maba.btp"}` is Ho Ho's blink (his
+  archive also has `hou.btp`, his cheeks). Without it, his eyes stay as the model
+  has them. Any model of the game's archives takes `btp` the same way.
 
 #### Fades and stage changes
 

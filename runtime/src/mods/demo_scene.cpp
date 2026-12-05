@@ -95,6 +95,11 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             uint32_t shape;
             if (!virtual_id(a.model, shape)) return false;
             b.value(o, 0, S::actor::Shape, shape);
+            if (!a.btp.file.empty()) {  // its texture pattern (daDemo00: data selector 0, a btp, before its model is made)
+                uint32_t btp;
+                if (!virtual_id(a.btp, btp)) return false;
+                b.data(o, 0, 0, {0x3B, 0x02, 0, 0, 0, 0, uint8_t(btp >> 24), uint8_t(btp >> 16), uint8_t(btp >> 8), uint8_t(btp)});
+            }
         }
         emit(b, o, a.position, S::actor::TXYZ, 0, false);
         emit(b, o, a.rotation, S::actor::RXYZ, 0, false);

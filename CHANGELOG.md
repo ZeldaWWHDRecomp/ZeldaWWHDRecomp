@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: a model's eyes.** A demo's model actor can play one of its archive's texture pattern animations (`btp`:
+  Ho Ho's blink), so a game character's model blinks as the game's own does. (`docs/mod-sdk-v3.md`, "Own clips on a
+  game character".)
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

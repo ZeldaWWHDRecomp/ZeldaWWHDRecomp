@@ -288,6 +288,10 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
+    // a model's eyes: a texture pattern animation of the archive it plays from the start (daDemo00's btp)
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"h","model":{"archive":"AhM","file":"ah.bdl"},"btp":{"archive":"AhM","file":"maba.btp"}}]})").actors[0].btp == (D::Resource{"AhM", "maba.btp"}));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"h","actor":"Ah","btp":{"archive":"Ah","file":"maba.btp"}}]})"), "btp is for a model"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"h","model":{"archive":"AhM","file":"ah.bdl"},"btp":{"archive":"AhM","file":"maba.bck"}}]})"), "btp"));
     // the image: PACKAGE and LIGHT staff, WAIT then CHANGE cuts with the game's Hour / Weather properties
     demo_event_image::Spec lit;
     lit.origin = demo_event_image::Origin{1, 2, 3, 0};
