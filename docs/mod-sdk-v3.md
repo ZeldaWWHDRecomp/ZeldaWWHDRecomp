@@ -1357,8 +1357,25 @@ instance in the active scene and bakes rigid node transforms, including scale;
 one exported metre becomes 100 game units. The manifest's position and
 collision dimensions use game units. The converter preserves the authored
 origin. Use base colour textures with no tint. Alpha clip (`MASK`) cut-outs and
-double-sided materials are supported; blended transparency and additional PBR
-texture inputs (metallic-roughness, normal, occlusion, emissive) are refused.
+double-sided materials are supported; additional PBR texture inputs
+(metallic-roughness, normal, occlusion, emissive) are refused.
+
+**Soft glows, beams and light spots.** A material with `alphaMode` `BLEND` is
+drawn like the game's own glows: its texture's alpha blends it over what is
+behind it (soft edges, a fading beam), in the game's translucent pass after the
+world, and it hides nothing behind it (no depth write). For light, give the
+material `"extras": {"blend": "add"}` (a custom property `blend` = `add` in
+Blender): its colour, weighted by the alpha, is added to what is behind, as the
+lantern light and auras of the game are. `"blend": "alpha"` is the default.
+
+- Only the texture's alpha counts. Vertex colours (`COLOR_0`, ...) may be
+  exported along but are not drawn, so paint the fade into the texture.
+- Blended materials are for rigid models (static and placed mod actors). A
+  skinned model takes `OPAQUE` or `MASK`.
+- Several blended objects are not sorted among themselves. Overlapping additive
+  ones just add up; overlapping alpha-blended ones may show in either order.
+- Stage room materials take the game's own materials by name (below); this
+  mode is for mod models.
 
 The player's machine converts the original GLB to Wii U BFRES using a static
 material, toon texture and shader from the player's own game (for several
@@ -1817,7 +1834,7 @@ minutes). Fast-forward intentionally follows the game clock.
 | Step | Fields |
 | --- | --- |
 | `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
-| `say` | `actor`, `text`, duration as a completion deadline |
+| `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
 | `wait` | Duration |
@@ -2036,11 +2053,46 @@ window closes). The step's deadline is its length plus a margin. A demo that the
 start within a few seconds fails the scene instead of keeping control.
 `messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
 show their text in the game's message window at their frame. The demo then
-waits there until the player closes the message with A, and continues. Tracks
+waits there until the player closes the message with A, and continues. The
+window is silent, as every mod text box is (a demo's messages, `say` lines,
+choices, talks, letters and the notebook): no game character's voice or
+opening sound comes with it. Tracks
 that are moving along a curve keep moving while a message is open; the demo's
 next keys wait. Each message adds 20 seconds of reading time to the step's
 deadline. Messages are plain text; choices are not available inside a demo
 (use a `choice` step before or after it).
+
+#### A line's voice
+
+A demo message and a `say` step may give the line a voice: the sound a game
+character makes as the box opens. Without `voice` the box is silent.
+
+```json
+{"frame": 20, "text": "Hoy! You came!", "voice": "aryll_hoy"}
+```
+
+`voice` is one of these names, or a game clip by number:
+
+| Name | The game's line it comes from |
+|---|---|
+| `none` | no voice (the default) |
+| `aryll_hoy` | Aryll: "'Hoy! Big Brother!" |
+| `aryll_big_brother` | Aryll: "Big Brother!" |
+| `aryll_laugh` | Aryll: "Hee hee hee!" |
+| `grandma` | Grandma: "Ohh, ...? Is that you?" |
+| `komali` | Komali: "Huh? Who are you supposed to be?" |
+| `makar` | Makar: "Swordsman... Are you the one who rescued me?" |
+| `beedle` | Beedle: "OHHHHH! A customer!" |
+| `beedle_laugh` | Beedle: "Yuk yuk yuk!" |
+| `ho_ho` | Ho Ho: "Ho ho!" |
+| `orca_yell` | Orca: "Ah! Stop! Desist!" (an old man's yell) |
+
+- `{"opening": n}`: the sound a game message opens its box with (its attribute;
+  Aryll's "Hoy!" is 95). Only numbers a game message uses are taken.
+- `{"tag": n}`: the voice code a game message has in its text (Ho Ho's "Ho ho!"
+  is 259), put in front of the line. Only numbers a game message uses are taken.
+- The voice belongs to that line only; the next line is silent again unless it
+  names one too. The game's own lines keep their voices.
 
 #### Carrying an actor on another's joint
 

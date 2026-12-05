@@ -375,9 +375,10 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (messages.type != Value::Array || messages.array.size() > 16) return fail(why, "demo messages must be a list of up to 16");
         for (const auto& m : messages.array) {
             Message x;
-            if (!keys_only(m, {"frame", "text"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
+            if (!keys_only(m, {"frame", "text", "voice"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
                 return fail(why, "demo message needs a frame before the end and text");
             x.text = m.get("text").text;
+            if (m.object.contains("voice") && !text_voice::parse(m.get("voice"), x.voice, why)) return fail(why, "demo message: " + why);
             if (!d.messages.empty() && x.frame <= d.messages.back().frame) return fail(why, "demo message frames must increase");
             d.messages.push_back(x);
         }

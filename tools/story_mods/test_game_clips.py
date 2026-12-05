@@ -15,8 +15,8 @@ BONES = [dict(name='center', parent=-1, translation=[0, 36.8, 0], rotation=[0, 0
          dict(name='shoulderL', parent=1, translation=[4, 44, 2], rotation=[0, 0, 0, 1], scale=[1, 1, 1])]
 
 
-def glb(names, channels_on, extra=None):
-    """nodes named `names`; one clip 'wave' turning the nodes `channels_on` over a second"""
+def glb(names, channels_on, extra=None, clip='wave'):
+    """nodes named `names`; one clip `clip` turning the nodes `channels_on` over a second"""
     binary = bytearray()
     accessors, views = [], []
 
@@ -35,7 +35,7 @@ def glb(names, channels_on, extra=None):
     for n in channels_on:
         samplers.append(dict(input=t, output=add([[0, 0, 0, 1], [0, 0, 0.7071, 0.7071]], 'VEC4')))
         channels.append(dict(sampler=len(samplers) - 1, target=dict(node=names.index(n), path='rotation')))
-    doc = dict(asset=dict(version='2.0'), nodes=[dict(name=n) for n in names], animations=[dict(name='wave', samplers=samplers, channels=channels)],
+    doc = dict(asset=dict(version='2.0'), nodes=[dict(name=n) for n in names], animations=[dict(name=clip, samplers=samplers, channels=channels)],
                accessors=accessors, bufferViews=views, buffers=[dict(byteLength=len(binary))])
     if extra:
         doc.update(extra)
@@ -89,6 +89,27 @@ class GameClipsTest(unittest.TestCase):
                 f.write(glb(['center'], ['center']))
             with self.assertRaisesRegex(gc.ClipError, 'archive named AhM already'):
                 gc.build(d, 'Ah', 'ah', clips, os.path.join(d, 'out.szs'))
+
+    @unittest.skipUnless(os.environ.get('WWHD_TEST_GAME'), 'set WWHD_TEST_GAME to a game folder to copy Ho Ho\'s archive')
+    def test_same_name_new_content_rebuilt(self):
+        # an updated package keeps its id, model id and clips file name: the copy is made again from the new clips
+        # every time, never taken over from the last one
+        import tempfile
+        game = os.environ['WWHD_TEST_GAME']
+        with tempfile.TemporaryDirectory() as d:
+            clips, out = os.path.join(d, 'clips.glb'), os.path.join(d, 'copies', 'AhM.szs')
+            with open(clips, 'wb') as f:
+                f.write(glb(['center', 'backbone'], ['backbone'], clip='startle'))
+            old = gc.build(game, 'Ah', 'ah', clips, out)
+            with open(clips, 'wb') as f:
+                f.write(glb(['center', 'backbone'], ['backbone'], clip='startle_new'))
+            new = gc.build(game, 'Ah', 'ah', clips, out)
+            self.assertEqual((old['own_clips'], new['own_clips']), (['startle'], ['startle_new']))
+            self.assertNotEqual(old['archive_sha256'], new['archive_sha256'])
+            with open(out, 'rb') as f:
+                import hashlib
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), new['archive_sha256'])
+            self.assertEqual(os.listdir(os.path.dirname(out)), ['AhM.szs'])  # no temporary file left behind
 
     def test_not_a_glb(self):
         with self.assertRaisesRegex(gc.ClipError, 'not a GLB'):

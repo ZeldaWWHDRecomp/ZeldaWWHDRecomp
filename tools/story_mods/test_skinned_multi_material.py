@@ -307,7 +307,7 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
             (skinned_glb([{'name': 'm%d' % i} for i in range(17)], [(i, LOWER) for i in range(17)]), 'at most 16'),
             (skinned_glb([{}] * 5, [(i, LOWER) for i in range(5)], images=[fixture.png(512, 128, bytes(512 * 128 * 4))] * 5), '1 MiB'),
             (skinned_glb([{}], [(0, LOWER)] * 33), '1 to 32'),
-            (skinned_glb([{'name': 'glass', 'alphaMode': 'BLEND'}, {}], [(0, LOWER), (1, UPPER)]), 'blended transparency'),
+            (skinned_glb([{'name': 'glass', 'alphaMode': 'BLEND'}, {}], [(0, LOWER), (1, UPPER)]), 'blended transparency (alphaMode BLEND) is for rigid models'),
             (skinned_glb([{}, {}], [(0, LOWER)]), 'every material must be used'),
             (skinned_glb([{}, {}], [(0, LOWER), (1, UPPER)], extra=missing_weights), 'primitive 1: POSITION, NORMAL, TEXCOORD_0, JOINTS_0 and WEIGHTS_0'),
             (skinned_glb([{}, {}], [(0, LOWER), (1, strip(.5, 1., 0., lambda y: ((0, 2), (.5, .5))))]), 'primitive 1: invalid skin weights/joints'),
