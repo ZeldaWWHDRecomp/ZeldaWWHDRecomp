@@ -110,7 +110,8 @@ bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
-namespace story_mail {void say(uint32_t,const std::u16string*){armed=true;}void unsay(){armed=false;}bool can_say(){return true;}uint32_t choice_number=0;void choice_carrier(uint32_t n){choice_number=n;}}
+std::u16string last_said;
+namespace story_mail {void say(uint32_t,const std::u16string* t){armed=true;if(t)last_said=*t;}void unsay(){armed=false;}bool can_say(){return true;}uint32_t choice_number=0;void choice_carrier(uint32_t n){choice_number=n;}unsigned last_opening=0;void say_opening(uint8_t s){last_opening=s;}}
 namespace story_notebook {const GameUi& game_ui(){static GameUi ui=[] {GameUi u;u.sound=sound;return u;}();return ui;}}
 #ifdef STORY_SCENES_EDITOR_PREVIEW_TEST
 // The world editor (--editor) with no scene declared at start-up: before enable_editor_previews nothing
@@ -346,6 +347,20 @@ int main(){
     assert(story_scenes::request("mod","actor-particle"));test_tick(&cpu);
     assert(!story_scenes::active()&&particle_calls==before_stale_actor);particle_identity=true;
     particle.particle="beacon-sparkle";particle.actor.clear();particle.particle_has_position=true;s.id="beacon-particle";s.steps={particle,end};assert(story_scenes::declare("mod",{s},why));const auto before_beacon=particle_calls;assert(story_scenes::request("mod","beacon-particle"));test_tick(&cpu);assert(particle_calls==before_beacon+1);test_tick(&cpu);test_tick(&cpu);assert(!story_scenes::active());
+    // a say line's voice: a tag voice goes in front of its text, an opening sound with the line (story_mail)
+    {
+        SceneStep hoho=say;hoho.voice={text_voice::Voice::Kind::Tag,259};SceneStep hoy=say;hoy.voice={text_voice::Voice::Kind::Opening,95};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene voiced;voiced.id="voiced";voiced.steps={hoho,fin};ManifestScene opened;opened.id="opened";opened.steps={hoy,fin};
+        assert(story_scenes::declare("voices",{voiced,opened},why));
+        message_status=0;last_said.clear();story_mail::last_opening=7;
+        assert(story_scenes::request("voices","voiced"));test_tick(&cpu);test_tick(&cpu);
+        assert(last_said.size()>4&&last_said[0]==0x0E&&last_said[1]==4&&last_said[2]==259&&last_said[3]==0&&story_mail::last_opening==0);
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+        message_status=0;last_said.clear();
+        assert(story_scenes::request("voices","opened"));test_tick(&cpu);test_tick(&cpu);
+        assert(!last_said.empty()&&last_said[0]!=0x0E&&story_mail::last_opening==95);
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+    }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;
 }

@@ -20,6 +20,9 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
+  the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
+  message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)

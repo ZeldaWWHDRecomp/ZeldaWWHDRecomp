@@ -34,6 +34,7 @@
 #include "story_mail_book.h"
 
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <cstdlib>
 #include <map>
@@ -117,6 +118,7 @@ struct Override {
     const std::u16string* text = nullptr;
     uint32_t msbt = 0, index = 0;
     bool keyed = false;
+    uint8_t opening = 0;  // the sound its box opens with (text_voice.h; 0: none)
 };
 constexpr uint32_t kPrefixRoom = 64, kSlotBytes = 2048;  // 64 + 2 * (kMaxUnits + 1) fits
 uint32_t g_buffers = 0;  // four slots: the letter, the notebook's get message, a resident's line (say), a caption
@@ -238,7 +240,7 @@ bool mod_letter(uint32_t self) { return int32_t(ld32(self + kNumReadable)) == kM
 // back as soon as no mod text uses it, so the game's own lines keep theirs.
 constexpr uint32_t kAtrSpeaker = 0, kAtrSound = 10, kAtrVoice = 13;
 constexpr uint8_t kSilent[3] = {0, 0, 0xFF};
-struct Muted { uint32_t entry = 0; uint8_t saved[3]{}; const Override* owner = nullptr; uint32_t msbt = 0, index = 0, number = 0; };
+struct Muted { uint32_t entry = 0; uint8_t saved[3]{}, written[3]{}; const Override* owner = nullptr; uint32_t msbt = 0, index = 0, number = 0; };
 std::vector<Muted> g_muted;
 uint32_t g_choice_number = 0;  // a scene's choice box shows mod text in this message (story_scene_choice)
 // The ATR1 entry of a message (an MSBT object: +0 its file, +4 the file's size; sections from 0x20: magic, size,
@@ -266,7 +268,7 @@ void settle_muted() {
         const Muted& m = g_muted[i];
         const Override* o = m.owner;
         if (o ? o->text && o->keyed && o->msbt == m.msbt && o->index == m.index : g_choice_number && m.number == g_choice_number) { ++i; continue; }
-        if (ld8(m.entry + kAtrSpeaker) == kSilent[0] && ld8(m.entry + kAtrSound) == kSilent[1] && ld8(m.entry + kAtrVoice) == kSilent[2]) {
+        if (ld8(m.entry + kAtrSpeaker) == m.written[0] && ld8(m.entry + kAtrSound) == m.written[1] && ld8(m.entry + kAtrVoice) == m.written[2]) {
             st8(m.entry + kAtrSpeaker, m.saved[0]); st8(m.entry + kAtrSound, m.saved[1]); st8(m.entry + kAtrVoice, m.saved[2]);
         }
         g_muted.erase(g_muted.begin() + long(i));
@@ -275,10 +277,17 @@ void settle_muted() {
 void mute(const Override* o, uint32_t msbt, uint32_t index, uint32_t number) {
     const uint32_t entry = attribute_entry(msbt, index);
     if (!entry) return;
-    for (auto& m : g_muted) if (m.entry == entry) { m.owner = o; m.msbt = msbt; m.index = index; m.number = number; return; }
-    const Muted m{entry, {ld8(entry + kAtrSpeaker), ld8(entry + kAtrSound), ld8(entry + kAtrVoice)}, o, msbt, index, number};
-    st8(entry + kAtrSpeaker, kSilent[0]); st8(entry + kAtrSound, kSilent[1]); st8(entry + kAtrVoice, kSilent[2]);
-    g_muted.push_back(m);
+    // a mod line's own voice: the opening sound it names (text_voice.h), else none
+    const uint8_t written[3] = {kSilent[0], o && o->opening ? o->opening : kSilent[1], kSilent[2]};
+    Muted* m = nullptr;
+    for (auto& x : g_muted) if (x.entry == entry) m = &x;
+    if (!m) {
+        g_muted.push_back(Muted{entry, {ld8(entry + kAtrSpeaker), ld8(entry + kAtrSound), ld8(entry + kAtrVoice)}, {}, o, msbt, index, number});
+        m = &g_muted.back();
+    }
+    m->owner = o; m->msbt = msbt; m->index = index; m->number = number;
+    std::memcpy(m->written, written, 3);
+    st8(entry + kAtrSpeaker, written[0]); st8(entry + kAtrSound, written[1]); st8(entry + kAtrVoice, written[2]);
 }
 
 }  // namespace
@@ -403,6 +412,7 @@ void say(uint32_t number, const std::u16string* text) {
     g_npc_text = text && g_buffers ? Override{number, g_buffers + 2 * kSlotBytes, text} : Override{};
 }
 void unsay() { if(!g_say_restore_pending)clear_say_record();else g_say_owner={};g_npc_text = {};settle_muted(); }
+void say_opening(uint8_t sound) { g_npc_text.opening = g_npc_text.text ? sound : 0; }
 void set_say_restore_record(uint32_t guest,uint32_t bytes){g_say_restore_record=bytes>=kSayRecordBytes&&!(guest&3)&&snapshot_range(guest,kSayRecordBytes)?guest:0;clear_say_record();}
 void say_owned(uint32_t number,const std::u16string* text,SayOwner owner){if(text&&text->size()>kMaxUnits)text=nullptr;say(number,text);if(g_npc_text.text)g_say_owner=owner;}
 bool restore_say_owner(uint32_t number,SayOwner& owner){g_say_restore_pending=false;return read_say_record(number,owner);}
