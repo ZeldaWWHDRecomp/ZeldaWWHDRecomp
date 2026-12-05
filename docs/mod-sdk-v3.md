@@ -1334,7 +1334,7 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
+`source` is a package-relative `.glb` path with no parent components. Up to 16
 models may be declared per package. Source files are limited to 8 MiB, 4096
 vertices and 8192 triangles per model. A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
@@ -1998,6 +1998,18 @@ end rewards. Stop reasons are 0 Finished, 1 Skipped, 2 Aborted, 3 StateLoaded,
 4 Interrupted, 5 Failed and 6 TimedOut. START/STOP receive reason 0; RESTORE receives
 the actual lease exit reason. A data-only scene without
 a registered hook must not declare music steps.
+
+A demo step can start and stop cues at its own frames too, through the same
+callback, so a cue can begin right after a message in the middle of a demo:
+
+```json
+"music": [{"frame": 318, "cue": "flight_up_2b", "action": "start"},
+          {"frame": 600, "cue": "flight_up_2b", "action": "stop", "fade_frames": 30}]
+```
+
+Up to 16 per demo, in frame order; `fade_frames` 0–600. Its cues are restored at
+the scene's end like a music step's (once per cue). A scene with such a demo
+needs the registered callback, as a music step does.
 
 ### Demo steps (preview)
 

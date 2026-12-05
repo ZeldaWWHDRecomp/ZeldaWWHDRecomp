@@ -24,6 +24,9 @@ what is on `devel` and not released yet (also in the
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
   package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
 - **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
   game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
   `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
@@ -389,6 +392,8 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
