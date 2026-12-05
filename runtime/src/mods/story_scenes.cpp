@@ -244,7 +244,7 @@ void restore(bool loaded,bool immediate=false) {
             host?host->mod.c_str():"invalid",host?host->scene.id.c_str():"invalid",unsigned(g_restore_reason),unsigned(ours));
     }
     if(g_cpu&&demo_backend().release)demo_backend().release(g_cpu,loaded?"state load":g_restore_reason==StopReason::Skipped?"skipped":"scene ended");
-    finish_move();release_actors();restore_music();story_scene_choice::close(g_cpu);g_camera_follow.reset();
+    finish_move();release_actors();restore_music();story_scene_choice::close(g_cpu);story_mail::choice_carrier(0);g_camera_follow.reset();
     if(ours) {
         const uint32_t manager=ld32(kMessageManager);
         if(manager&&ld8(g_scratch+12)) {
@@ -464,7 +464,8 @@ public:
             call(kSetAnm,{actor,kWalkTable,1});
         } else if(step.kind==SceneStep::Kind::Say) {
             g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text))return false;
-            story_mail::say(kCarrier,&g_text);g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
+            text_voice::apply_text(step.voice,g_text);  // its voice (text_voice.h): a tag in front, or the box's opening sound
+            story_mail::say(kCarrier,&g_text);story_mail::say_opening(text_voice::opening(step.voice));g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
         } else if(step.kind==SceneStep::Kind::Sound) {
             const auto& ui=story_notebook::game_ui();if(!ui.sound)return false;ui.sound(g_cpu,step.sound.c_str());
         } else if(step.kind==SceneStep::Kind::Fade) scalar_call(kFade,(step.fade_in?-1.0f:1.0f)*float(g_frame_units)/float(step.frames));
@@ -496,9 +497,9 @@ public:
             if(poll==0)return StepResult::Failed;
             return StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Choice){
-            if(!g_message_phase){const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;const uint32_t status=call(kMessageStatus,{manager});if(status!=0&&status!=15)return StepResult::Running;if(!story_scene_choice::begin(g_cpu,g_choice_labels,step.default_choice))return StepResult::Failed;g_message_phase=1;return StepResult::Running;}
-            unsigned selected=0;const auto result=story_scene_choice::poll(g_cpu,selected);if(result==story_scene_choice::Result::Failed)return StepResult::Failed;
-            if(result==story_scene_choice::Result::Complete){if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Running;
+            if(!g_message_phase){const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;const uint32_t status=call(kMessageStatus,{manager});if(status!=0&&status!=15)return StepResult::Running;story_mail::choice_carrier(kCarrier);if(!story_scene_choice::begin(g_cpu,g_choice_labels,step.default_choice)){story_mail::choice_carrier(0);return StepResult::Failed;}g_message_phase=1;return StepResult::Running;}
+            unsigned selected=0;const auto result=story_scene_choice::poll(g_cpu,selected);if(result==story_scene_choice::Result::Failed){story_mail::choice_carrier(0);return StepResult::Failed;}
+            if(result==story_scene_choice::Result::Complete){story_mail::choice_carrier(0);if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Walk||(step.kind==SceneStep::Kind::Move&&identity(resolve(step.actor)).token)){
             const uint32_t actor=resolve(step.actor);const auto value=identity(actor);if(!value.token||actor!=ld32(g_scratch+176)||value.process_id!=ld32(g_scratch+180))return StepResult::Failed;mod_actor::MotionState state;if(!mod_actor::get_motion(g_cpu,value,state))return StepResult::Failed;return state.finished?StepResult::Complete:StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Move) {

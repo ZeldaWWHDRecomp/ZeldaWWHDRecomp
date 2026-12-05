@@ -24,6 +24,9 @@ what is on `devel` and not released yet (also in the
   game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
   `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
   possible. (`docs/mod-sdk-v3.md`, "Soft glows, beams and light spots".)
+- **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
+  the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
+  message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
@@ -494,6 +497,16 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
+  the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
+  renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
+  From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
+  quit path on every system.
+
+- **Mod text boxes no longer play a game character's voice.** A mod's lines are shown in the game's own message
+  window, borrowing one of the game's messages, and that message's voice came along: every line of a mod's demo
+  started with Aryll's "Hoy!", and talks played a passer-by's voice. Mod text boxes are now silent (as the game's own
+  system texts), and the game's own lines keep their voices.
 - **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
   stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
   decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
