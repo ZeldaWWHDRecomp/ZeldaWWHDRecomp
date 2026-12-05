@@ -490,6 +490,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
+  archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
+  the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
+  demo plays; the character turns its head again afterwards.
+
 - **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
   stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
   decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
