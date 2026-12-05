@@ -81,6 +81,19 @@ RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
 std::set<size_t> g_fired;
+// A room or area scene that failed (StopReason::Failed: a demo the game wouldn't start or play, an actor not ready) is
+// armed again for its next trigger, at most kMaxRearms times a room visit, so a broken scene can't loop; a skipped or
+// aborted scene, a loaded state or an interruption never re-arms it.
+inline constexpr unsigned kMaxRearms=2;
+std::map<size_t,unsigned> g_rearms;
+void rearm_failed(size_t index){
+    if(index>=g_entries.size())return;const auto& s=g_entries[index].scene;
+    if(s.trigger!="room"&&s.trigger!="area")return;
+    unsigned& count=g_rearms[index];
+    if(count>=kMaxRearms){LOG("[scenes] %s:%s failed again: not armed again this room visit (%u tries)",g_entries[index].mod.c_str(),s.id.c_str(),count+1);return;}
+    ++count;g_fired.erase(index);
+    LOG("[scenes] %s:%s failed: armed again for its next trigger (%u of %u)",g_entries[index].mod.c_str(),s.id.c_str(),count,kMaxRearms);
+}
 size_t g_current=0;
 Player g_player;
 story_native_scene_playback::Player g_native_player;
@@ -588,7 +601,7 @@ public:
         g_chain_wanted=ok&&g_queue.size()>queued;  // its actions queued the next scene
         return ok;
     }
-    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));}
+    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));if(reason==StopReason::Failed)rearm_failed(g_current);}
 } g_driver;
 }
 void set_game_calls(uint32_t (*fn)(Cpu*,uint32_t,std::initializer_list<uint32_t>)){g_call=fn;}
@@ -714,7 +727,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const auto reason=g_native_player.stop_reason();
         if(reason&&(*reason==StopReason::StateLoaded||*reason==StopReason::Interrupted)){g_queue.clear();g_pending.clear();}
         g_active_input.store(g_native_player.active(),std::memory_order_relaxed);
-        if(result!=story_native_scene_playback::TickResult::Active)LOG("[scenes] native alternative ended (%u)",unsigned(result));
+        if(result!=story_native_scene_playback::TickResult::Active){LOG("[scenes] native alternative ended (%u)",unsigned(result));if(reason&&*reason==StopReason::Failed)rearm_failed(g_current);}
         g_cpu=nullptr;return;
     }
     if(g_abort_pending){g_abort_pending=false;g_restore_reason=StopReason::Aborted;if(g_player.active())g_player.stop(StopReason::Aborted);else restore(false,true);g_cpu=nullptr;return;}
@@ -750,7 +763,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const unsigned room=ld8(link+kRoom);const std::string room_key=stage+":"+std::to_string(room);
         if(room_key!=g_room){
             clear_native_deferral();
-            g_room=room_key;g_fired.clear();
+            g_room=room_key;g_fired.clear();g_rearms.clear();
             g_queue.discard([&](size_t i){const auto& s=g_entries[i].scene;const bool remove=(s.trigger=="room"||s.trigger=="area")&&(s.stage!=stage||s.room!=room);if(remove)g_pending.erase(i);return remove;});
         }
         if(g_suppress_loaded_room) {

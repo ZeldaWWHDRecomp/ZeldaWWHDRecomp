@@ -26,6 +26,10 @@ what is on `devel` and not released yet (also in the
 - **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
   smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
   normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
@@ -397,6 +401,8 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
@@ -509,6 +515,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
+  actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
+  trigger, up to twice a room visit; a skipped scene is never armed again.
+
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the

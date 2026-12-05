@@ -1729,15 +1729,23 @@ void water_tool() {
     CHECK(ok(r) && actor_of(s, "pond-b")->get("model").string() == actor_of(s, "pond")->get("model").string());
     CHECK(ok(s.run("edit_water", json(R"({"id": "pond-b", "rim": 0})"))) && actor_of(s, "pond-b")->get("model").string() != actor_of(s, "pond")->get("model").string());
     CHECK(s.manifest("editor-test")->get("models").array.size() == 4);
-    // eight models at most: a third body of water would make ten
+    // sixteen models at most (kMaxModelsPerMod): bodies of water up to 16, a ninth would make eighteen
     r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-200000],[1400,-200000],[1000,-199500]], "level": 300})"));
     CHECK(ok(r) && r.get("result").get("ok").boolean);
     CHECK(ok(s.run("add_pond", json(R"({"points": [[600,-200000],[1400,-200000],[1000,-199500]], "level": 300})"))));
     r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-199000],[1400,-199000],[1000,-198500]], "level": 300})"));
     CHECK(ok(r) && r.get("result").get("ok").boolean);  // 6 + 2 = 8
     CHECK(ok(s.run("add_pond", json(R"({"id": "pond-d", "points": [[600,-199000],[1400,-199000],[1000,-198500]], "level": 300})"))));
-    r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-198000],[1400,-198000],[1000,-197500]], "level": 300})"));
+    for (int k = 0; k < 4; ++k) {  // 10, 12, 14, 16
+        const int z = -198000 + k * 1000;
+        const std::string pond = "{\"id\": \"pond-x" + std::to_string(k) + "\", \"points\": [[600," + std::to_string(z) + "],[1400," + std::to_string(z) + "],[1000," + std::to_string(z + 500) + "]], \"level\": 300}";
+        CHECK(ok(s.run("add_pond", json(pond.c_str()))));
+    }
+    CHECK(s.manifest("editor-test")->get("models").array.size() == 16);
+    r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-194000],[1400,-194000],[1000,-193500]], "level": 300})"));
     CHECK(ok(r) && !r.get("result").get("ok").boolean && r.get("result").get("problems").array[0].get("field").string() == "models");
+    for (int k = 0; k < 4; ++k) CHECK(ok(s.run("remove_actor", json(("{\"id\": \"pond-x" + std::to_string(k) + "\", \"confirm\": true}").c_str()))));
+    CHECK(s.manifest("editor-test")->get("models").array.size() == 8);
     // removing a body of water takes its models along (once nothing uses them)
     CHECK(ok(s.run("remove_actor", json(R"({"id": "pond-d", "confirm": true})"))) && s.manifest("editor-test")->get("models").array.size() == 6);
     CHECK(ok(s.run("remove_actor", json(R"({"id": "pond-b", "confirm": true})"))) && s.manifest("editor-test")->get("models").array.size() == 4);

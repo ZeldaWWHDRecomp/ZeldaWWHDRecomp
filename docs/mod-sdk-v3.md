@@ -1334,7 +1334,7 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
+`source` is a package-relative `.glb` path with no parent components. Up to 16
 models may be declared per package. Source files are limited to 8 MiB, 4096
 vertices and 8192 triangles per model. A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
@@ -1876,6 +1876,10 @@ pier each time he walks out to the lookout after falling into the sea.
             "radius": 120, "again": true}
 ```
 
+A room or area scene that fails (a demo the game wouldn't start or play, an actor not ready in time) is armed again
+for its next trigger, twice a room visit at most, with a line in the log; a new room visit gives it two more tries.
+A scene the player skipped is never armed again.
+
 A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
 names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
 package loads. A stage that isn't built leaves the package's world content out, with a line in the log.
@@ -2203,6 +2207,23 @@ size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
 - `{/}` goes back to the normal size. The text always ends at the normal size.
 - Other braces stay as they are. A size outside 50..250 is refused.
 - The game has no shaking text; pair a shout with a demo's `shakes`.
+#### A game character's skeleton
+
+To author your own clips for a character from the game, export its skeleton
+from your own game files:
+
+```
+python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wait01 -o PRIVATE_ah.glb
+```
+
+- The `.glb` holds the model's joints (names, hierarchy and bind pose) as glTF
+  nodes, in metres as mod models are authored, with no mesh. Each `--pose` adds
+  that clip's first frame as a one-key animation (`ah_wait01` is Ho Ho's rest).
+- The file holds the game's data. Its name must contain `PRIVATE`, and it is
+  never written into a mod package (a folder with a `manifest.json`). Keep it
+  on your computer: a package ships only the clips you author against it.
+- `--model` names the model when an archive has several. An unknown model or
+  clip is refused with the names the archive has.
 
 #### Fades and stage changes
 
