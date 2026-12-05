@@ -497,6 +497,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
+  archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
+  the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
+  demo plays; the character turns its head again afterwards.
+
 - **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
   the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
   renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
