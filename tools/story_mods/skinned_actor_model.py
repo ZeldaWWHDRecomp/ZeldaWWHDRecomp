@@ -192,6 +192,9 @@ def read_parts(doc, binary, bones, high=False):
         path = os.path.join(tmpdir, 'geometry.glb')
         with open(path, 'wb') as tmp: tmp.write(pack_glb(clean, binary))
         parts, info = static.read_parts(path, high)
+    # blended transparency is for rigid models (multi_material.py BLEND_KINDS): the skinned template's shader is opaque
+    for mi, m in enumerate(parts.materials):
+        require(m.kind in ('opaque', 'mask'), 'material %d (%s): blended transparency (alphaMode BLEND) is for rigid models; a skinned model takes OPAQUE or MASK' % (mi, m.name or 'unnamed'))
     require(len(parts.parts) == len(influences) and all(len(p.pos) == len(i) for p, i in zip(parts.parts, influences)), 'skin vertex count mismatch')
     positions = [p for part in parts.parts for p in part.pos]
     info.update(kind='skinned', bones=len(bones), weights_per_vertex=2, bounds_min=[min(p[k] for p in positions) for k in range(3)], bounds_max=[max(p[k] for p in positions) for k in range(3)])
