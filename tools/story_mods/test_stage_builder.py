@@ -1659,6 +1659,24 @@ class FromGameFiles(unittest.TestCase):
                 built.clear()
                 self.assertEqual(sb.build(game, path, os.path.join(d, 'many'))['files'], fresh['files'])
                 self.assertEqual(built, [[2]])
+                # an updated package keeps its file names: a picture and a room's ground with the same paths and new
+                # content build their rooms again, never the old archives from the cache
+                rows = b''.join(bytes([0]) + bytes(v for x in range(w) for v in (x & 255, 200, y & 255, 255)) for y in range(h))
+                with open(pics[0], 'wb') as f:
+                    f.write(sb.png(w, h, rows))
+                built.clear()
+                pictured = sb.build(game, path, os.path.join(d, 'many'))
+                self.assertFalse(pictured['cached'])
+                self.assertEqual(built, [[0, 2]])
+                for k in (0, 2):
+                    self.assertNotEqual(pictured['files']['Zabc123_Room%d.szs' % k], fresh['files']['Zabc123_Room%d.szs' % k])
+                pos, tris = box_room(-40, -10)
+                write_glb(r['rooms'][1]['ground'], [('room', 0, pos, tris)], ['ice'])
+                built.clear()
+                grounded = sb.build(game, path, os.path.join(d, 'many'))
+                self.assertEqual(built, [[1]])
+                self.assertNotEqual(grounded['files']['Zabc123_Room1.szs'], pictured['files']['Zabc123_Room1.szs'])
+                self.assertEqual(grounded['files'], sb.build(game, path, os.path.join(d, 'fresh2'))['files'])
             finally:
                 sb.build_rooms = original
                 if old is None:

@@ -399,6 +399,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
 - **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
   bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
@@ -516,6 +519,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
   from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
   sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.
