@@ -516,6 +516,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.
