@@ -916,7 +916,7 @@ through the water is in the way (a wall or a pillar standing in it, a house reac
 than the water inside its shore). A house or another object placed later is checked against the water the
 same way.
 
-Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 8 models; a pond has 3 to
+Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 16 models; a pond has 3 to
 48 points, a river 2 to 32 (turns of at most 120 degrees), a waterfall is 100 to 4,000 units wide and falls 80
 to 6,000; the water surface has at most 1,024 triangles. Each prepared body takes about 0.6 to 1 MiB of
 the room's model memory (the surface's water textures and the banks' ground texture come from your game
