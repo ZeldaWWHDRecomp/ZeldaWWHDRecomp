@@ -65,6 +65,7 @@ struct Manifest {
     std::vector<std::pair<std::string,std::string>> content_hashes;
     std::shared_ptr<cemu::Pack> graphics;
     uint32_t heap_size=256*1024;
+    int guest_api=0;  // guest.api_version
     std::vector<catalogue::Step> setup;
     std::vector<std::string> setup_tools;
     bool experimental=false;
@@ -264,6 +265,7 @@ Manifest manifest(const fs::path& path){
         const auto& guest=v.get("guest");
         require(guest.type==Value::Object&&guest.get("api_version").type==Value::Number&&
                 guest.get("api_version").number==1,"Unsupported guest mod API");
+        m.guest_api=int(guest.get("api_version").number);
         const auto& heap=guest.get("heap_size");
         if(heap.type!=Value::Null){require(heap.type==Value::Number&&heap.number>=0&&heap.number<=8*1024*1024&&std::floor(heap.number)==heap.number,"Invalid guest heap size");m.heap_size=(uint32_t(heap.number)+15)&~15u;}
         m.binary=guest.get("elf").type==Value::Null?"mod.elf":string_field(guest,"elf",false,512);
@@ -441,10 +443,17 @@ const std::string& trust_fingerprint(const Manifest& m){return m.trust_fingerpri
 // Trust rebuilds (developer mode, per mod): a guest package installed locally, without setup tools, that the
 // player confirmed once keeps that confirmation when its files change, while its dependencies stay those it had
 // when the switch was turned on (or last confirmed). Catalogue installs never qualify.
-std::string dependency_key(const Manifest& m){std::string key;for(const auto& d:m.dependencies)key+=d.id+">="+d.version+",";return key;}
+// what the package may do beyond its files: its dependencies, guest API, heap, save profile claim and permissions;
+// a change of any of them asks again
+std::string capability_key(const Manifest& m){
+    std::string key="deps=";for(const auto& d:m.dependencies)key+=d.id+">="+d.version+",";
+    key+=";api="+std::to_string(m.guest_api)+";heap="+std::to_string(m.heap_size)+";save=";
+    if(m.save_profile.present)key+=m.save_profile.provider+"/"+m.save_profile.identity;
+    key+=";mic=";for(const auto& o:m.options)if(!o.permission.empty())key+=o.id+",";
+    return key;}
 bool from_catalogue(const std::string& id){return database.get("catalogue_installed").get(id).type==Value::Bool;}
 bool rebuild_trust_possible(const Manifest& m){return m.kind=="guest"&&m.setup_tools.empty()&&!from_catalogue(m.id)&&database.get("native_trust").get(m.id).type==Value::String;}
-bool rebuild_trusted(const Manifest& m){const auto& t=database.get("trust_rebuilds").get(m.id);return t.type==Value::Object&&rebuild_trust_possible(m)&&t.get("dependencies").string()==dependency_key(m);}
+bool rebuild_trusted(const Manifest& m){const auto& t=database.get("trust_rebuilds").get(m.id);return t.type==Value::Object&&rebuild_trust_possible(m)&&t.get("capabilities").string()==capability_key(m);}
 bool confirmed(const Record& r){const auto& m=r.manifest;const auto& fingerprint=trust_fingerprint(m);return (m.kind!="native"&&m.kind!="guest"&&m.setup_tools.empty())||test_trusted(m.id)||(!fingerprint.empty()&&database.get("native_trust").get(m.id).string()==fingerprint)||rebuild_trusted(m);}
 // Experimental: the package's manifest says so, or the catalogue entry it was installed from did.
 bool experimental(const Record& r){const auto& flag=database.get("catalogue_experimental").get(r.manifest.id);return r.manifest.experimental||(flag.type==Value::Bool&&flag.boolean);}
@@ -1601,7 +1610,7 @@ bool trust_rebuilds(const std::string& id,bool on,std::string& error){return ope
     auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;
     require(!on||(rebuild_trust_possible(m)&&database.get("native_trust").get(id).string()==trust_fingerprint(m)),"Only a guest mod installed locally, without setup tools, whose current files you confirmed can trust its rebuilds");
     auto previous=database;
-    if(on){Value t;t.type=Value::Object;t.object["dependencies"]=dependency_key(m);database["trust_rebuilds"][id]=t;}
+    if(on){Value t;t.type=Value::Object;t.object["capabilities"]=capability_key(m);database["trust_rebuilds"][id]=t;}
     else database["trust_rebuilds"].object.erase(id);
     try{save();}catch(...){database=previous;throw;}
     fprintf(stderr,"[mod-manager] trust rebuilds %s for %s\n",on?"on":"off",id.c_str());
@@ -1613,7 +1622,7 @@ std::vector<std::pair<std::string,std::string>> unconfirmed_native(const std::st
     std::function<void(const std::string&)> visit=[&](const std::string& current){auto it=records.find(current);if(it==records.end()||enabled.contains(current)||!seen.insert(current).second)return;for(const auto& d:it->second.manifest.dependencies)if(!d.id.starts_with("builtin:"))visit(d.id);if(!confirmed(it->second)){auto name=it->second.manifest.name;if(!it->second.manifest.setup_tools.empty()){name+=" (setup tools:";for(const auto& tool:it->second.manifest.setup_tools)name+=" "+tool;name+=")";}result.emplace_back(current,std::move(name));}};
     visit(id);return result;
 }
-bool confirm_native(const std::string& id,std::string& error){return operation(error,[&]{auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;require((m.kind=="native"||m.kind=="guest"||!m.setup_tools.empty())&&m.problem.empty()&&!trust_fingerprint(m).empty(),"This package has no loadable native code");auto previous=database;database["native_trust"][id]=trust_fingerprint(m);if(database.get("trust_rebuilds").get(id).type==Value::Object)database["trust_rebuilds"][id]["dependencies"]=dependency_key(m);try{save();}catch(...){database=previous;throw;}});}
+bool confirm_native(const std::string& id,std::string& error){return operation(error,[&]{auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;require((m.kind=="native"||m.kind=="guest"||!m.setup_tools.empty())&&m.problem.empty()&&!trust_fingerprint(m).empty(),"This package has no loadable native code");auto previous=database;database["native_trust"][id]=trust_fingerprint(m);if(database.get("trust_rebuilds").get(id).type==Value::Object)database["trust_rebuilds"][id]["capabilities"]=capability_key(m);try{save();}catch(...){database=previous;throw;}});}
 OptionObserver g_option_observer;
 void set_option_observer(OptionObserver observer){g_option_observer=std::move(observer);}
 bool configure(const std::string& id,const std::string& option_id,const Value& value,std::string& error){bool live=false;const bool ok=configure_option(id,option_id,value,error,live);if(ok&&g_option_observer)g_option_observer(id,option_id,value,live);return ok;}

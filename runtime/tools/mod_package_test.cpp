@@ -711,6 +711,13 @@ int main(int argc, char** argv) {
         assert(refresh(error)&&view("dev").native_confirmed);
         build("4",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // a new dependency asks
         assert(confirm_native("dev",error));build("5",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(view("dev").native_confirmed);
+        { // more than a dependency widens what the mod may do: a permission (the microphone) asks again
+            const char* mic=R"(,"dependencies":[{"id":"builtin:jump-anywhere"}],"options":[{"id":"talk","name":"Talk","type":"bool","default":false,"permission":"microphone"}])";
+            build("5a",mic);assert(!view("dev").native_confirmed);
+            assert(confirm_native("dev",error));build("5b",mic);assert(view("dev").native_confirmed);
+            build("5c",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // and so does dropping it
+            assert(confirm_native("dev",error));
+        }
         assert(trust_rebuilds("dev",false,error)&&!view("dev").trust_rebuilds);
         build("6",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // off: asks again
         assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error));
@@ -738,7 +745,7 @@ int main(int argc, char** argv) {
         fs::create_directories(source);
         std::ofstream(source/"manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
         {std::ofstream elf(source/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02" "rebuilt",13);}
-        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"dependencies":""}}})";
+        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"capabilities":"deps=;api=1;heap=262144;save=;mic="}}})";
         set_code_mod_support(true);
         initialize();
         assert(view("dev").native_confirmed&&view("dev").trust_rebuilds);

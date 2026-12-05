@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
+  switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
+  at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
+  profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
+  the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)

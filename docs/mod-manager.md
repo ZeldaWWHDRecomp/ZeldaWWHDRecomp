@@ -283,8 +283,10 @@ catalogue) and whose current files the player confirmed. While it is on:
 
 - A rebuild of that package (any file changes) loads without asking again. Each
   time it does, the log says so (`[mod-manager] <id> was rebuilt: not asked again`) and `native_trust` is updated to the new fingerprint.
-- A manifest change that adds or changes a dependency, adds setup tools or changes
-  the kind still asks, as without the switch. Confirming again keeps the switch on.
+- A manifest change that widens what the mod may do still asks, as without the
+  switch: a dependency added or changed, setup tools, the kind, the guest API
+  version, the heap size, a `save_profile` claim, or an option asking for a
+  permission (the microphone). Confirming again keeps the switch on.
 - The Mods list shows "Trust rebuilds is on" under the mod, so it is not left on
   unnoticed.
 
@@ -293,7 +295,8 @@ not per profile). Turning it off makes the next change ask again. Catalogue
 installs record their origin (`catalogue_installed`): they never qualify, and a
 catalogue install over a local package turns the switch off; the record stays
 until the package is removed. A package installed from the catalogue before this record
-existed is marked when the catalogue lists the same ID and version. Removing the
+existed isn't marked: the catalogue publishes the archive's SHA-256, not the installed
+files', so it can't be told apart from an author's own build of the same version. Removing the
 package, or deleting its folder by hand (found at the next start or Refresh), forgets
 its trust records (`native_trust`, `trust_rebuilds`, `catalogue_installed`): a package
 dropped in later under the same ID asks again.
