@@ -152,9 +152,14 @@ optional:
 | `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
 | `water_colour` | `"#rrggbb"`: the colour of the room's water layer where it is solid (see [A colour for the water](#a-colour-for-the-water)), and of its splashes. |
 | `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
+| `light_from` | `{"x", "y", "z"}` (game units, in the room): where the room's main light comes from. Link, the actors and the room are lit from there (the game's light vector, `LGTV`; Nintendo's caves put it high above, Abesso's at (-1000, 20000, 0)). Without it a room has its kit room's, or the sun's and moon's when the kit room has none. |
+| `light_power` | How strong that light is, 0 to 10 (Nintendo's rooms: 0.8 to 1). |
+| `light_hd` | `[a, b]`, 0 to 10: two more numbers of the light vector the HD game reads; Nintendo's rooms set both to the power. In the test, 3 instead of 1 gave Link a longer, darker shadow. |
+| `light_tint` | `"#rrggbb"`: the light vector's colour (white in all of Nintendo's rooms); a red one darkens a green tunic. |
+| `light_flicker` | 0 to 255: how much the light wavers (0 in Nintendo's rooms). |
 
 The fields replace those of every palette of the row it starts from (each time of day and weather); the rest of the
-palette stays as the row has it. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
+palette stays as the row has it. The `light_*` fields are the room's own whatever its palettes: a named or stage light gives them to each of its rooms. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
 from 0 to 55 m; its dark room is black with fog from 8 to 30 m; the outside face has 360 m of fog.
 
 How much a room's colours show depends on the kit material: most take the light colour fully, but some glow by

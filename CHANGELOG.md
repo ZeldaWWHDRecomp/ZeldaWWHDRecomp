@@ -20,6 +20,10 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod stages: a light direction for each room.** A room's light (its own, a named one or the stage's) can say where
+  the room's main light comes from (`light_from`), how strong it is (`light_power`), the two numbers the HD game reads
+  beside it (`light_hd`), its colour (`light_tint`) and how much it wavers (`light_flicker`): the room file's light vector,
+  which a mod room took from its kit room until now. 239 of Nintendo's 414 rooms have one.
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
