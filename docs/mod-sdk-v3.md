@@ -1334,7 +1334,7 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
+`source` is a package-relative `.glb` path with no parent components. Up to 16
 models may be declared per package. Source files are limited to 8 MiB, 4096
 vertices and 8192 triangles per model. A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one

@@ -385,6 +385,8 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
