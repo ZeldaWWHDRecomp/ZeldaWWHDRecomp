@@ -173,13 +173,33 @@ inline bool light(const Value& st, Demo& d, std::string& why) {
     if (light_points(d).size() > kMaxLightPoints) return fail(why, "a demo changes time and weather at most at 8 frames");
     return true;
 }
+// "fade_out": {"frame", "frames"}, "fade_in": {"frames", "hold"} ({} for the game's own lengths)
+inline bool fades(const Value& st, Demo& d, std::string& why) {
+    const auto& out = st.get("fade_out");
+    if (out.type != Value::Null) {
+        FadeOut f;
+        if (out.type != Value::Object || !keys_only(out, {"frame", "frames"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
+        if (out.object.contains("frames") && !integer(out.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_out frames must be 1..300");
+        d.fade_out = f;
+    }
+    const auto& in = st.get("fade_in");
+    if (in.type != Value::Null) {
+        FadeIn f;
+        if (in.type != Value::Object || !keys_only(in, {"frames", "hold"})) return fail(why, "unknown fade_in field");
+        if (in.object.contains("frames") && !integer(in.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_in frames must be 1..300");
+        if (in.object.contains("hold") && !integer(in.get("hold"), 0, d.frames, f.hold)) return fail(why, "fade_in hold must be a frame inside the demo");
+        d.fade_in = f;
+    }
+    if (d.fade_in && d.fade_out && d.fade_out->frame < d.fade_in->hold) return fail(why, "fade_out must come after fade_in's hold");
+    return true;
+}
 }  // namespace parse_detail
 
 inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
     using namespace parse_detail;
     using mods::json::Value;
     d = {};
-    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather"}) || st.get("type").string() != "demo")
+    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in"}) || st.get("type").string() != "demo")
         return fail(why, "unknown demo field");
     if (!integer(st.get("frames"), 1, kMaxFrames, d.frames)) return fail(why, "demo needs frames 1..9000");
     const auto& origin = st.get("origin");
@@ -359,7 +379,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             d.messages.push_back(x);
         }
     }
-    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why)) return false;
+    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why)) return false;
     if (d.actors.empty() && d.eye.keys.empty()) return fail(why, "demo needs a camera or actors");
     return true;
 }
