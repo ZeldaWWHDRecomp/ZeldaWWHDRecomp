@@ -516,6 +516,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
