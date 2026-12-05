@@ -414,6 +414,21 @@ int main() {
         g.arm();
         assert(g.step(false, true) == G::Step::GiveUp);  // another demo took over meanwhile
     }
+    // the cast a demo hands on to the next demo of its scene: same id for the same thing
+    {
+        const D::Demo one = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},
+            {"id":"wren","character":"wren"},{"id":"roc","actor":"Dk","params":"0x00000001"},{"id":"bird","model":{"archive":"Kamome","file":"ka.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        const D::Demo two = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"roc","actor":"Dk","params":"0x00000001"},
+            {"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},{"id":"wren","character":"wren"},{"id":"bird","model":{"archive":"Kamome","file":"kb.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        assert(D::carried(one.actors, two.actors) == (std::vector<std::string>{"roc", "hoho", "wren"}));  // not the bird (another model), not hidden ones or Link
+        auto other = two;
+        other.actors[0].params = 2;           // another Dk
+        other.actors[2].character = "nine";   // another character under the same id
+        assert(D::carried(one.actors, other.actors) == (std::vector<std::string>{"hoho"}));
+        assert(D::carried(one.actors, {}).empty() && D::carried({}, two.actors).empty());
+    }
     // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
     {
         namespace G = demo_start_gate;
