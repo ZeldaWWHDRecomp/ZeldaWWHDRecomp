@@ -20,6 +20,10 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
 - **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
   instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
   Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
