@@ -717,7 +717,7 @@ Poll poll(Cpu* c) {
                 mod_actor::Identity id;
                 const auto& clip = clips[g_clip_cursor[i]++];
                 if (mod_actor::identify(c, character(uint32_t(i)), id)) {
-                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop);
+                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop, true);  // from its start, as listed
                     LOG("[demo] %s plays its clip %s at demo frame %u%s", g_character_refs[i].character.c_str(), clip.clip.c_str(), frame, ok ? "" : " (refused)");
                 }
             }
