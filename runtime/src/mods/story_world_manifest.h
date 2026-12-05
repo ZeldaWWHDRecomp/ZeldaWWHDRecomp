@@ -236,6 +236,9 @@ inline bool read_flag(const Value&m,const Value&v,std::string&out,std::string&wh
     if(!flag_id(v)||!known_flag(m,v.text))return why="flag condition requires a same-manifest flag producer",false;
     out=v.text;return true;
 }
+// A placed actor's scale on each axis: up to the game's own largest placement scale (25.5: a stage file keeps an
+// actor's scale as a byte of tenths); a scaled collision body still has to fit 1 km each way
+inline constexpr float kMaxActorScale=25.5f;
 inline bool point(const Value& v,WorldPoint& p,float limit=350000) {
     if(v.type!=Value::Object) return false;
     for(auto key:{"x","y","z"}) if(v.get(key).type!=Value::Number||!std::isfinite(v.get(key).number)||std::fabs(v.get(key).number)>limit) return false;
@@ -348,7 +351,7 @@ inline bool game_object_fields(const Value& v,unsigned need,ManifestActor& a,std
     if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
     if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
     if(e->yaw_only&&(a.rotation.x!=0||a.rotation.z!=0))return why="actor "+a.id+": a game object turns about the vertical axis only (rotation x and z are 0)",false;
-    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,10))return why="invalid actor scale",false;
+    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,kMaxActorScale))return why="invalid actor scale",false;
     if(a.scale.x!=a.scale.y||a.scale.x!=a.scale.z||a.scale.x<e->scale_min||a.scale.x>e->scale_max){
         char limits[64];if(e->scale_min==e->scale_max)std::snprintf(limits,sizeof limits,"scale %g only",double(e->scale_min));else std::snprintf(limits,sizeof limits,"a uniform scale from %g to %g",double(e->scale_min),double(e->scale_max));
         return why="actor "+a.id+": \""+a.actor+"\" takes "+limits,false;}
@@ -669,7 +672,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         if(a.actor!="sign"&&a.actor!="resident"&&a.actor!="chest"&&!prop&&!switch_actor&&!door&&!enemy&&!(a.actor=="mod"&&a.kind=="mod"))return why="unknown or unsupported flag-setting actor: "+a.actor,false;
         if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
         if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
-        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,10)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
+        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,kMaxActorScale)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
         if(v.object.contains("group")){if(!id(v.get("group"))||!a.world_object()||a.behaviour!="static")return why="actor "+a.id+": group names the composition of static world objects it belongs to (an id)",false;a.group=v.get("group").text;}
         if((v.object.contains("buoyancy")||v.object.contains("drift")||v.object.contains("anchor"))&&!a.water_object())return why="motion settings require floating or drifting behaviour",false;
         // a kit model: a static world object turned about the vertical axis only, at its own size (as game pieces)

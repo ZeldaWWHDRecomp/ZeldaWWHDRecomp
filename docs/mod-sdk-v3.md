@@ -19,7 +19,7 @@ read at startup; enabling or changing a package requires a restart.
 `actors` is an array. Each native actor has an `id`, `actor`, `stage`, `room`, and
 `position` with numeric `x`, `y`, `z`. Optional `rotation` uses **degrees** on each
 axis, limited to ±360. Optional `scale` has three positive components, each at
-most 10; the default is one on each axis. Positions must be finite and within
+most 25.5 (the game's own largest placement scale); the default is one on each axis. Positions must be finite and within
 ±350000 game units. Room numbers are 0–63 and stage names are at most eight
 ASCII letters, digits or underscores. An actor or room path in one of the package's
 own [mod stages](mod-stages.md#your-own-models-in-your-stage) names it as

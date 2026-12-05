@@ -287,6 +287,9 @@ int main() {
     v=example();v["actors"].array[1].object.erase("flag");assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["position"]["x"]=350001;assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["scale"]["x"]=-1;assert(!parse_actors(v,actors,why));
+    // up to the game's own largest placement scale (25.5) on each axis, not beyond
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":25.5,"y":12,"z":25.5})");assert(parse_actors(v,actors,why)&&actors[0].scale.x==25.5f&&actors[0].scale.y==12);
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":1,"y":25.6,"z":1})");assert(!parse_actors(v,actors,why)&&why=="invalid actor scale");
     v=example();v["actors"].array[0]["params"]=0;assert(!parse_actors(v,actors,why));
     v=example();auto actor=v["actors"].array[0];for(int i=0;i<15;++i){actor["id"]="extra"+std::to_string(i);v["actors"].array.push_back(actor);}assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["then"].array[0]["id"]="missing";assert(!parse_actors(v,actors,why));

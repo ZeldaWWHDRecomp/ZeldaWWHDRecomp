@@ -385,6 +385,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
