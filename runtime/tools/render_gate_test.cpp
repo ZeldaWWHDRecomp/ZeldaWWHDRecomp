@@ -54,25 +54,30 @@ void send(int command) {
 int main() {
     cache = new Cache;
     std::thread render(render_thread);
-    int fences = 0;
-    std::atomic<bool> quit{false};
+    int fences = 0, drawn = 0;
+    std::atomic<bool> quit{false}, shut{false};
     std::thread game([&] {  // frames: 50 draws, then the swap's fence wait
         for (int frame = 0; frame < 400; ++frame) {
             for (int i = 0; i < 50; ++i) send(0);
+            if (frame == 100) {  // the quit comes while this frame's draws are in flight (some may have run)
+                quit = true;
+                while (!shut) std::this_thread::yield();
+            }
             send(++fences);
             std::unique_lock<std::mutex> lk(queue_mutex);
             const int id = fences;
             fenced.wait(lk, [&] { return fence_done >= id; });  // ends also after the shutdown
-            if (frame == 100) quit = true;
         }
     });
     while (!quit) std::this_thread::yield();
     {  // gx2::shutdown_vulkan_caches: under the execution lock
         std::lock_guard<std::recursive_mutex> lk(exec);
         gx2::render_gate::close();
+        drawn = cache->passes;
         delete cache;
         cache = nullptr;
     }
+    shut = true;
     game.join();
     {
         std::lock_guard<std::mutex> lk(queue_mutex);
@@ -80,7 +85,8 @@ int main() {
         queued.notify_one();
     }
     render.join();
-    assert(gx2::render_gate::closed() && fence_done == 400 && draws_after >= 50 * 250);
+    // every draw ran before the shutdown or was dropped after it; the 299 frames after it entirely dropped
+    assert(gx2::render_gate::closed() && fence_done == 400 && drawn + draws_after == 400 * 50 && draws_after >= 299 * 50 && drawn >= 100 * 50);
     std::printf("render gate: %d draws dropped after the shutdown, every fence answered\n", draws_after);
     return 0;
 }
