@@ -12,6 +12,7 @@
 #include "mod_actor.h"
 #include "story_demo_parts.h"
 #include "demo_start_gate.h"
+#include "demo_model_joints.h"
 
 #include <optional>
 
@@ -95,7 +96,11 @@ void (*g_original)(Cpu*, uint32_t) = nullptr;
 bool g_installed = false;
 std::vector<demo_scene::Message> g_messages;  // host copy of the running demo's messages (the record keeps the index)
 std::vector<std::u16string> g_texts;           // their text, kept alive while armed
-void arm(uint32_t index) { if (index < g_texts.size()) story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]); }
+void arm(uint32_t index) {
+    if (index >= g_texts.size()) return;
+    story_mail::say(ld32(g_arena + MessageNumbers + ((index + ld32(g_arena + MessageCodeFirst)) % 2) * 4), &g_texts[index]);
+    if (index < g_messages.size()) story_mail::say_opening(text_voice::opening(g_messages[index].voice));
+}
 
 uint32_t call(Cpu* c, uint32_t fn, std::initializer_list<uint32_t> args) { Cpu saved = *c; const uint32_t r = g_call(c, fn, args); *c = saved; return r; }
 std::string cstr(uint32_t p, size_t max = 64) { std::string s; if (!p) return s; for (size_t i = 0; i < max; ++i) { const char ch = char(ld8(p + uint32_t(i))); if (!ch) break; s += ch; } return s; }
@@ -148,6 +153,24 @@ bool archive_loaded(Cpu* c, const std::string& archive) {
 
 // --- the virtual archive bridge (dComIfG_getObjectIDRes / getObjectRes in HD) ---
 bool virtual_name(uint32_t request) { return request && recorded() && cstr(ld32(request), 16) == kVirtualArchive; }
+// The demo's models of the game's archives: their model data's joint callbacks are taken off while it plays
+// (demo_model_joints.h: an NPC's callbacks read the NPC from the model, and the demo's model has none)
+std::vector<bool> g_model_entry;  // virtual id n is a model (.bdl)
+std::vector<uint32_t> g_model_data;
+std::vector<demo_model_joints::Taken> g_joints_taken;
+struct GuestMemory { uint32_t load32(uint32_t a) { return ld32(a); } void store32(uint32_t a, uint32_t v) { st32(a, v); } };
+void quiet_models() {
+    GuestMemory m;
+    for (const uint32_t data : g_model_data)
+        if (const unsigned n = demo_model_joints::quiet(m, data, g_joints_taken))
+            LOG("[demo] a demo model's data %08X: %u joint callbacks of the game's actor off while the demo plays", data, n);
+}
+void restore_models() {
+    GuestMemory m;
+    if (!g_joints_taken.empty()) LOG("[demo] %zu joint callbacks back on the demo models' data", g_joints_taken.size());
+    demo_model_joints::restore(m, g_joints_taken);
+    g_model_data.clear();
+}
 void lookup(Cpu* c, uint32_t fn) {
     const uint32_t request = c->r[4], id = c->r[5];
     if (!virtual_name(request)) { g_original(c, fn); return; }
@@ -158,6 +181,11 @@ void lookup(Cpu* c, uint32_t fn) {
     c->r[4] = req; c->r[5] = ld32(entry + 12);
     g_original(c, fn);
     if (!c->r[3]) LOG("[demo] virtual id %u -> %s id 0x%X: not found", n, cstr(entry, 12).c_str(), ld32(entry + 12));
+    else if (fn == kLookupId && n < g_model_entry.size() && g_model_entry[n]) {
+        // a model's data, before the demo's model actor makes its model of it (and calcs it)
+        if (std::find(g_model_data.begin(), g_model_data.end(), c->r[3]) == g_model_data.end()) g_model_data.push_back(c->r[3]);
+        quiet_models();
+    }
 }
 void lookup_id(Cpu* c) { lookup(c, kLookupId); }
 // getObjectRes(control, {archive}, {name}): the PACKAGE staff's STB by name
@@ -496,7 +524,11 @@ bool begin(Cpu* c, std::string& why) {
     std::memcpy(mem::ptr(g_arena + RetailFlags), mem::ptr(manager + 0x3C), kFlagBytes);
     std::memcpy(mem::ptr(g_arena + SavedArc), mem::ptr(kDemoArcName), 12);
     st32(g_arena + VirtualCount, uint32_t(compiled.virtual_ids.size()));
+    restore_models();  // (a demo that did not drain: only words still cleared are set again)
+    g_model_entry.assign(compiled.virtual_ids.size(), false);
     for (size_t i = 0; i < compiled.virtual_ids.size(); ++i) {
+        const std::string& file = compiled.virtual_ids[i].first.file;
+        g_model_entry[i] = file.size() > 4 && file.compare(file.size() - 4, 4, ".bdl") == 0;
         const uint32_t entry = g_arena + Virtual + uint32_t(i) * 16;
         text(entry, compiled.virtual_ids[i].first.archive);
         st32(entry + 12, compiled.virtual_ids[i].second);
@@ -513,6 +545,7 @@ bool begin(Cpu* c, std::string& why) {
     for (const auto& m : g_messages) {
         std::u16string t;
         if (!story_mail::can_say() || !story_mail::append_utf16(m.text, true, t)) return why = "demo messages need the story system's message hooks", false;
+        text_voice::apply_text(m.voice, t);  // its voice (text_voice.h): a tag in front; an opening sound goes with arm()
         g_texts.push_back(std::move(t));
     }
     st32(g_arena + MessageIndex, 0);
@@ -1015,6 +1048,7 @@ void release(Cpu* c, const char* reason) {
 }
 
 void tick(Cpu* c) {
+    if (recorded() && ld32(g_arena + Phase) != kDraining && !g_model_data.empty()) quiet_models();  // an NPC created meanwhile sets them again
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;
     const uint32_t ticks = ld32(g_arena + Ticks) + 1;
     st32(g_arena + Ticks, ticks);
@@ -1028,6 +1062,7 @@ void tick(Cpu* c) {
         return;
     }
     if (ticks < 10) return;
+    restore_models();  // the demo's actors are gone
     drop_archives(c);
     if (const uint32_t t = ld32(g_arena + TransformSaved); (t >> 16) && !ld32(kDemoFile))
         if (const uint32_t control = ld32(kDemoControl)) { st8(control + 0x74, uint8_t(t >> 8)); st8(control + 0x75, uint8_t(t)); }

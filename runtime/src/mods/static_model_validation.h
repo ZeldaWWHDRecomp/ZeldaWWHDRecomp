@@ -94,7 +94,10 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         if(p.type!=Value::Object||p.get("targets").type!=Value::Null||p.get("extensions").type!=Value::Null||(p.get("mode").type!=Value::Null&&!integer(p.get("mode"),4,4)))return fail("static model must use unextended triangles without morphs");
         Primitive q;const auto& at=p.get("attributes");
         if(at.type!=Value::Object||!accessor(at.get("POSITION"),"VEC3",3,false,q.pos)||!accessor(p.get("indices"),"SCALAR",1,true,q.idx)||q.idx.count%3)return fail("invalid model attributes or indices");
-        if(!collision&&(at.object.size()!=3||!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.pos.count!=q.nrm.count||q.pos.count!=q.uv.count))return fail("invalid static model attributes");
+        // vertex colours (COLOR_0, COLOR_1, ...) may come along and are not drawn: the game's shaders take colour and alpha
+        // from the texture
+        size_t colours=0;if(at.type==Value::Object)for(const auto& [k,v]:at.object)colours+=k.rfind("COLOR_",0)==0;
+        if(!collision&&(at.object.size()!=3+colours||!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.pos.count!=q.nrm.count||q.pos.count!=q.uv.count))return fail("invalid static model attributes");
         if(collision){if(at.get("NORMAL").type!=Value::Null&&(!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||q.nrm.count!=q.pos.count))return fail("invalid collision normals");if(at.get("TEXCOORD_0").type!=Value::Null&&(!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.uv.count!=q.pos.count))return fail("invalid collision UVs");for(const auto& [key,value]:at.object)if(key!="POSITION"&&key!="NORMAL"&&key!="TEXCOORD_0")return fail("unsupported collision attributes");}
         vertices+=q.pos.count;triangles+=q.idx.count/3;
         // a double-sided material draws a mirrored back copy of its faces: they count twice toward the limits
@@ -169,12 +172,17 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         const auto& texture=textures.array[size_t(colour.get("index").number)];
         if(!integer(texture.get("source"),0,images.array.size()-1))return bad("model needs embedded base colour PNG on UV0");
         used_texture[size_t(colour.get("index").number)]=true;used_image[size_t(texture.get("source").number)]=true;
-        const auto& mode=mat.get("alphaMode");const bool mask=mode.type==Value::String&&mode.text=="MASK";
-        if(mode.type==Value::String&&mode.text=="BLEND")return bad("blended transparency (alphaMode BLEND) is not supported; use MASK for cut-out leaves, fences and foliage cards, or OPAQUE");
-        if(mode.type!=Value::Null&&!(mode.type==Value::String&&(mode.text=="OPAQUE"||mask)))return bad("unsupported material inputs (alphaMode)");
+        const auto& mode=mat.get("alphaMode");const bool mask=mode.type==Value::String&&mode.text=="MASK",blend=mode.type==Value::String&&mode.text=="BLEND";
+        if(mode.type!=Value::Null&&!(mode.type==Value::String&&(mode.text=="OPAQUE"||mask||blend)))return bad("unsupported material inputs (alphaMode)");
+        // a blended material (a soft glow, beam or light spot: the texture's alpha blends it; extras "blend": "add" adds its
+        // light): drawn like the game's own glows (tools/story_mods/multi_material.py BLEND_KINDS)
+        const auto& extras_blend=mat.get("extras").get("blend");
+        if(extras_blend.type!=Value::Null&&(!blend||extras_blend.type!=Value::String||(extras_blend.text!="alpha"&&extras_blend.text!="add")))
+            return bad("extras blend must be \"alpha\" or \"add\", with alphaMode BLEND");
         const auto& cutoff=mat.get("alphaCutoff");
         if(cutoff.type!=Value::Null&&(!mask||cutoff.type!=Value::Number||!std::isfinite(cutoff.number)||cutoff.number<=0||cutoff.number>=1))return bad("alphaCutoff needs alphaMode MASK and a value between 0 and 1");
-        if(mask)cutout_image[size_t(texture.get("source").number)]=true;names.push_back(mat.get("name").string());
+        if(mask||blend)cutout_image[size_t(texture.get("source").number)]=true;  // its alpha is kept
+        names.push_back(mat.get("name").string());
         cutouts+=mask;double_sided+=mat.get("doubleSided").type==Value::Bool&&mat.get("doubleSided").boolean;
         const auto& pbr=mat.get("pbrMetallicRoughness");
         if((mat.get("doubleSided").type!=Value::Null&&mat.get("doubleSided").type!=Value::Bool)||pbr.get("metallicRoughnessTexture").type!=Value::Null)return bad("unsupported material inputs");
