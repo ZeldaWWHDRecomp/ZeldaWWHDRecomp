@@ -1331,7 +1331,10 @@ textures.
   slow shimmer of water. The port writes the copy a texture animation of its own, as the game's lava and waterfalls have
   (a translation of its first picture): into the kit model's animation when it has one, so the speed is rounded to a
   whole number of repeats over its length (Dragon Roost's cavern rooms: 14 s, steps of 0.07 a second), else into one of
-  20 s (steps of 0.05). The kit material's shader must move its picture: the floors and walls of the game's dungeons do.
+  20 s (steps of 0.05). The kit material's shader must apply the texture matrix, and not all do: Dragon Roost Cavern's
+  floor (`M_NewD2` room 12, `E3mR00jimen1_v`) flows, the Earth Temple's (`M_Dai` room 3, `GDR03yuka_v`) stays still with
+  the same scroll. Try the `from` material in the game; a kit material the game itself scrolls (its lava, its waterfalls)
+  always moves.
   Up to 8 a room (Nintendo's most). Example:
   `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
