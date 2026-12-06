@@ -75,6 +75,9 @@ struct PuzzleFields {
     // distance it sees Link at (metres; 0: the game's own)
     bool path_closed = false;
     double sight = 0;
+    // a searchlight that catches Link as the fortress's does (its "caught": the place its catch sends him; the manifest's
+    // RoomActor keeps the place), instead of setting a switch ("sets")
+    bool caught = false;
     bool operator==(const PuzzleFields&) const = default;
 };
 
@@ -215,6 +218,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
         {"bokoblin", {"path", "path_closed", "sight_m"}},
+        {"searchlight", {"sets", "stops_on", "path", "path_closed"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",

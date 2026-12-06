@@ -159,9 +159,14 @@ inline std::string variant_tag(const std::string& actor, const std::string& vari
 // a metre range of an enemy's field as its parameter byte (100 units a step; 0xFF: the game's default)
 inline uint32_t metres_byte(double m) { return m > 0 ? uint32_t(std::clamp(std::lround(m), 1L, 25L)) : 0xFFu; }
 
+// The fortress's catch events a searchlight orders by name (d_a_obj_search modeFind), and their shape in the builder
+// (stage_events.search_event: find, with Link in a barrel, with his back to a wall).
+inline constexpr std::pair<const char*, const char*> kSearchCatchEvents[] = {
+    {"find", "Search_Light_Find"}, {"barrel", "Search_Light_Find_With_Barrel"}, {"wall", "Search_Light_Find_Wall"}};
+
 // the kinds, for messages
 inline constexpr const char* kKinds =
-    "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
+    "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, searchlight, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
     "and_switch, area_switch, fire, lava_flame, decoration or ambient";
 
 // `actor`/`variant` -> the native entry; a chest's `flag` is its chest bit (0..31); `fields` an enemy's own fields
@@ -202,7 +207,7 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
     if (!variant.empty() && (actor == "pot" || actor == "big_pot")) return why = actor + " has no variants", false;
     if (actor == "pot") return out.name = "kotubo", out.params = 0x707FFF3Fu, true;
     if (actor == "big_pot") return out.name = "ootubo1", out.params = 0x717FFF3Fu, true;
-    if (!stage_enemy(actor)) return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + "; the gates: shutter, big_gate, drop_ladder, rising_stairs or light_bridge)", false;
+    if (!stage_enemy(actor) && actor != "searchlight") return why = "\"" + actor + "\" is not an actor a stage's room can hold (" + kKinds + "; the gates: shutter, big_gate, drop_ladder, rising_stairs or light_bridge)", false;
     auto variants_of = [&](const std::string& kind) {
         std::string list;
         for (const auto& v : kStageVariants)
@@ -229,6 +234,31 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
         const uint32_t marker = std::string(v->name) == "star_gyre" ? kStarGyreMarker : 0xFFu;
         out.name = "p_hat";
         out.params = marker << 24 | metres_byte(f.notice_height) << 16 | metres_byte(f.notice) << 8 | 0x00u;
+        return true;
+    }
+    if (actor == "searchlight") {
+        // The Forsaken Fortress's searchlight (Search, d_a_obj_search; its archive is the game's own, loaded on any stage):
+        // the lamp with its housing, the beam and the lit spot. Parameter word: kind (p >> 24): the spot's width, and a
+        // switch that stops it when the room is entered (stops_on; otherwise one never set, which also gives the
+        // fortress's narrow spot); its room path (p >> 16) & 0xFF, swept from point to point; control (p >> 8) and type
+        // p & 0xFF the fortress's own (0xFF: scale 1). The switch it turns on when it finds Link is angle x's high byte:
+        // with one it never orders the fortress's events (its light-up, the catch and the jail), it sets the switch.
+        // Link is found after 15 steps in the beam, not within 20 m of the lamp, and not while he stands still in a barrel.
+        // With "caught" instead of a switch (angle x 0xFFFF) it catches Link as in the fortress: it plays the fortress's catch
+        // event (kSearchCatchEvents, written into the stage's event list) and, when that ends, its stage change; the port
+        // sends him to the "caught" place instead of the fortress's jail (mod_stages::SearchCatch).
+        if (!variant.empty()) return why = "searchlight: no variants", false;
+        if (f.sets.given() == f.caught)
+            return why = "a searchlight needs one of \"sets\" (the switch it turns on when it finds Link) or \"caught\" (the place its catch sends him)", false;
+        const uint32_t kind = f.stops_on.given() ? f.stops_on.value & 0xFFu : kNeverSwitch;
+        out.name = "Search";
+        out.params = kind << 24 | 0xFFu << 16 | 0xFFFFu;
+        out.angle_x = f.caught ? uint16_t(0xFFFF) : uint16_t((f.sets.value & 0xFFu) << 8 | 0xFFu);
+        if (!f.path.empty()) {
+            for (const auto& q : f.path) out.path.push_back({q[0], q[1], q[2], 0});
+            out.path_byte = 2;
+            out.path_loop = f.path_closed;
+        }
         return true;
     }
     if (actor == "wizzrobe") {
