@@ -27,6 +27,9 @@ struct PadState {
     bool touch = false;
     float tx = 0, ty = 0;                  // touch position on the GamePad screen, 0..1 from top left
     uint32_t virt = 0;                     // kVirt* bits (never reach the game); last: positional initialisers stay
+    // Menu confirm / Menu back (issue #858): outside play the game gets (buttons & ~menu_off) | menu_on
+    // (input_map::menu_buttons). Both 0 unless one of the two menu bindings is set: no change then.
+    uint32_t menu_on = 0, menu_off = 0;
 };
 
 // Mouse button order: left, right, middle, side 4, side 5 (converted by the host).
