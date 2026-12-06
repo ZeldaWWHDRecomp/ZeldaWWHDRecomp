@@ -40,6 +40,7 @@ using mods::json::Value;
 
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
 inline constexpr unsigned kMaxExtraMaterials = 64;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS; Nintendo's most: 57)
+inline constexpr unsigned kMaxMappedMaterials = 64;  // a room's "materials" map (stage_builder.py takes any number; Nintendo's fullest room: 57 materials)
 inline constexpr unsigned kMaxExtraPictures = 64;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
 inline constexpr unsigned kMaxBlended = 30;         // extra materials drawn blended (MAX_BLENDED; Windfall's 30)
 inline constexpr unsigned kMaxMoving = 8;           // extra materials moving like another kit material (MAX_MOVING; Nintendo's most: 8)
@@ -595,7 +596,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.material = rv.get("material").text;
             }
             if (rv.get("materials").type != Value::Null) {
-                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > 16) return why = rat + "materials maps up to 16 model materials to kit materials", false;
+                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > kMaxMappedMaterials)
+                    return why = rat + "materials maps up to " + std::to_string(kMaxMappedMaterials) + " model materials to kit materials", false;
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;

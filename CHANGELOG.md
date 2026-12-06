@@ -439,6 +439,8 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
+  materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
   what the controller delivers in each direction and the length the game gets after the dead zone and range
   (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.

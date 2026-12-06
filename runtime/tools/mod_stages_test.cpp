@@ -150,6 +150,19 @@ int main() {
     assert(parse(parse_json(kValid), stages, why) && why.empty());
     assert(stages.size() == 2);
     const Stage s = stages[0];  // a copy: stages is parsed into again below
+    {   // a room's "materials" map takes up to 64 model material names (Nintendo's fullest room has 57 materials)
+        auto mapped = [&](unsigned n) {
+            std::string m;
+            for (unsigned i = 0; i < n; ++i) m += std::string(i ? ", " : "") + "\"part" + std::to_string(i) + "\": \"wall_v\"";
+            std::string t = kValid;
+            t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), std::strlen("\"materials\": {\"wall\": \"wall_v\"}"), "\"materials\": {" + m + "}");
+            std::vector<Stage> out;
+            return parse(parse_json(t), out, why) && out[0].rooms[0].materials.size() == n;
+        };
+        assert(mapped(kMaxMappedMaterials) && kMaxMappedMaterials == 64);
+        assert(!mapped(kMaxMappedMaterials + 1) && why.find("materials maps up to 64 model materials") != std::string::npos);
+        why.clear();
+    }
     assert(s.id == "chamber" && s.template_stage == "Cave01" && s.kind == "cave" && s.music_like == "Cave01");
     assert(s.entrance.stage == "sea" && !s.entrance.own && s.entrance.room == 34 && s.entrance.point == 1);
     assert(s.rooms.size() == 2 && s.rooms[1].kit == 1);  // kit: the room's own number when left out
