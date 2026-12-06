@@ -1178,23 +1178,43 @@ void manager_create(Cpu* c) {
     }
     g_original(c, kManagerCreate);
     if (!recorded() || ld32(kDemoFile) != g_arena + Stb) return;
-    // create also applied frame 0 to the slots before the origin was set: a slot says "translation
-    // set" at (0,0,0) until the first update, and an actor that executes in between and takes its slot's
-    // place every frame (Link in his demo clips, once he has been in a demo before) would stand there
-    // for a frame. The participants' slots wait for the first update, which sets them with the origin.
+    // create applied frame 0 to the slots (TControl::forward(0)) with the transform flags off (above): in the demo's own
+    // frame, without its origin (measured: a key at 150,0,0 reads 150,0,0 there, the first update's 299000,538,-201500 is
+    // the origin and that). The game's own demo update runs before the event step that created the demo, so the first
+    // update comes a frame later, after this frame is drawn: the participants are placed in the world here (the origin
+    // and its angle, as the update does) and frame 0 is applied now (start_clips, the characters, carried and created
+    // actors), so the demo's first drawn frame is its start (a mount with its riders, in its place and pose).
     const Cpu saved = *c;
     const uint32_t pool = ld32(kDemoPool), play = call(c, kPlay, {});
-    unsigned cleared = 0, characters = 0;
+    const bool has_origin = g_demo.origin_link || g_demo.origin;
+    const demo_scene::Vec origin{u32_as_f32(ld32(g_arena + Origin)), u32_as_f32(ld32(g_arena + Origin + 4)), u32_as_f32(ld32(g_arena + Origin + 8))};
+    const float angle = has_origin ? u32_as_f32(ld32(g_arena + Origin + 12)) : 0.f;
+    unsigned placed = 0, characters = 0;
     for (const auto& d : g_demo.actors) {
         uint32_t actor = 0;
         if (d.kind == demo_scene::Actor::Kind::Link) actor = play ? ld32(play + kPlayer) : 0;
         else if (d.kind == demo_scene::Actor::Kind::Character) actor = character(characters++);
         else if (d.kind == demo_scene::Actor::Kind::Game) actor = find_actor(c, d.actor);
-        const uint32_t id = actor ? ld8(actor + 0x2DC) : 0;
+        const uint32_t id = actor && actor != ~0u ? ld8(actor + 0x2DC) : 0;
         const uint32_t slot = pool && id && id <= 32 ? call(c, kDemoActor, {pool, id}) : 0;
-        if (slot && (ld16(slot + 4) & 0x0E)) { st16(slot + 4, uint16_t(ld16(slot + 4) & ~0x0Eu)); ++cleared; }
+        if (!slot || !(ld16(slot + 4) & 0x0E)) continue;
+        if (has_origin) {  // the update's own placement: the origin and its angle (flags: 2 translation, 8 rotation)
+            const uint16_t flags = ld16(slot + 4);
+            if (flags & 2) {
+                const demo_scene::Vec w = demo_scene::to_world(origin, angle, {u32_as_f32(ld32(slot + 8)), u32_as_f32(ld32(slot + 12)), u32_as_f32(ld32(slot + 16))});
+                st32(slot + 8, f32_as_u32(w.x)); st32(slot + 12, f32_as_u32(w.y)); st32(slot + 16, f32_as_u32(w.z));
+            }
+            if (flags & 8) st16(slot + 0x22, uint16_t(demo_scene::yaw_to_world(int16_t(ld16(slot + 0x22)), angle)));
+        }
+        ++placed;
     }
-    if (cleared) LOG("[demo] created: %u actor slots wait for the first update", cleared);
+    if (placed) LOG("[demo] created: frame 0 applied before its first drawn frame (%u actor slots placed in the world)", placed);
+    g_first_applied = true;
+    start_clips(c);
+    parts_update(c);
+    if (ld32(g_arena + CharacterCount)) apply_characters(c);
+    if (ld32(g_arena + SpawnCount)) apply_spawned(c);
+    hold_clips(c);
     place_link(c);
     *c = saved;
 }

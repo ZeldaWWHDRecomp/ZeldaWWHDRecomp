@@ -76,9 +76,17 @@ constexpr uint32_t kDemoFile = 0x101D6004, kDemoMode = 0x101D6010, kDemoPool = 0
 constexpr uint32_t kActor = 0x20300000, kSlot = 0x20301000, kPool = 0x20301800, kProcess = 0x1234;
 constexpr uint32_t CharacterCount = 0x03C, Characters = 0x400, Stb = 0xF80, kManagerUpdate = 0x025291C8;
 unsigned updates = 0;
-void (*update_hook)(Cpu*) = nullptr;
+void (*update_hook)(Cpu*) = nullptr, (*create_hook)(Cpu*) = nullptr;
+constexpr uint32_t kManagerCreate = 0x02528CEC;
 // the game's dDemo_manager_c::update: this frame's track values in the character's demo slot
 void original(Cpu* c, uint32_t fn) {
+    if (fn == kManagerCreate) {  // dDemo_manager_c::create: the game plays our data from here, frame 0 in the slots
+        st32(kDemoFile, kArena + Stb); st32(kDemoMode, 1);
+        st16(kSlot + 4, 2 | 8);
+        st32(kSlot + 8, f32_as_u32(100.f)); st32(kSlot + 12, f32_as_u32(200.f)); st32(kSlot + 16, f32_as_u32(300.f));
+        st16(kSlot + 0x20, 0); st16(kSlot + 0x22, 0x4000); st16(kSlot + 0x24, 0);
+        return;
+    }
     if (fn != kManagerUpdate) return;
     ++updates;
     st16(kSlot + 4, 2 | 8);  // translation and rotation set
@@ -112,8 +120,17 @@ bool at_track(uint32_t actor) {
 int first_frame() {
     Cpu cpu{};
     story_demo::configure(kArena, demo_game, original);
-    story_demo::install([](uint32_t) { return std::string(); }, [](uint32_t fn, void (*f)(Cpu*)) { if (fn == kManagerUpdate) update_hook = f; });
-    assert(update_hook);
+    story_demo::install([](uint32_t) { return std::string(); }, [](uint32_t fn, void (*f)(Cpu*)) {
+        if (fn == kManagerUpdate) update_hook = f;
+        if (fn == kManagerCreate) create_hook = f;
+    });
+    assert(update_hook && create_hook);
+    // the demo created in the event step, after the frame's demo update (n48h: home1): the game's create puts frame 0 in
+    // the slots and the character takes it there, before this frame is drawn and before any update
+    demo_at(1, 0, 0);
+    cpu.r[3] = kArena + Stb;
+    create_hook(&cpu);
+    assert(updates == 0 && at_track(kActor));
     // the first update of the playing demo (the game started our data; poll() hasn't run yet): the character is on
     // its track in this update, before it is drawn
     demo_at(1, kArena + Stb, 1);
