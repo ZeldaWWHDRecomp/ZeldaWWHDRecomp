@@ -559,6 +559,12 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
+  A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
+  0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
+  the demo went on under the box: the camera moved and cut to the next shots, the actors' tracks ran on, and the
+  port's own timing (held clips, hidden actors, doors, fades) came late after it. Now the whole demo waits for the
+  press, as the game's own cutscenes do.
 - **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
   actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
   so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
