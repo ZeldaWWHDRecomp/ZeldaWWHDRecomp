@@ -178,23 +178,32 @@ int main() {
         assert(D::switch_blend(bc.clip_spans, 95, 0x10000) == 0 && D::switch_blend(bc.clip_spans, 100, 0x10001) == -1);
         assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == 12 && D::switch_blend(bc.clip_spans, 41, 0x10001) == 12);  // a step off
         assert(D::switch_blend(bc.clip_spans, 50, 0x10009) == -1);  // no such clip
-        // the demo's time over six message points: the step a message's code runs in advances the demo to the
-        // message's frame and suspends it there (the game's counter goes on); the player presses 1..40 steps later
+        // a demo with six message points and camera cuts after them: while a box waits for the press the update is
+        // held, so the camera (each STB object) and the frame counter stand still; a cut fires at its authored frame
+        // after the press, never under the box. Without the hold the cut at 45 came during the first wait.
         {
-            const uint32_t at[6] = {30, 31, 90, 200, 201, 260}, waits[6] = {5, 40, 1, 17, 3, 9}, frames = 300;
-            D::DemoClock clock;
-            uint32_t game = 0, stb = 0, next = 0, wait = 0, counted = 0;
-            bool suspended = false;
-            while (stb < frames) {
-                ++game;  // one step of the game's demo update
-                if (suspended && wait == 0) suspended = false, ++next;  // the press came before this step: it goes on
-                if (suspended) --wait;
-                else if (++stb; next < 6 && stb == at[next]) suspended = true, wait = waits[next];
-                if (suspended) ++counted;
-                clock.step(game, suspended, suspended ? at[next] : 0);
-                assert(clock.time(game) == stb);
+            const uint32_t at[6] = {30, 31, 90, 200, 201, 260}, waits[6] = {60, 40, 1, 17, 3, 9}, cuts[3] = {45, 120, 261}, frames = 300;
+            for (const bool hold : {true, false}) {
+                uint32_t game = 0, counter = 0, stb = 0, next = 0, wait = 0, cut = 0;
+                int32_t suspend = 0;
+                bool cut_under_box = false;
+                while (stb < frames && game < 1000) {
+                    ++game;
+                    if (suspend > 0 && wait == 0) suspend = 0, ++next;  // the press: the window counts the suspension back
+                    if (suspend > 0) --wait;
+                    if (!hold || !D::demo_update_held(suspend)) {
+                        ++stb, ++counter;  // the game's demo update: every object a step on, the frame counter with it
+                        if (suspend == 0 && next < 6 && stb == at[next] + 1) suspend = 1, wait = waits[next];  // the suspend item
+                    }
+                    if (cut < 3 && stb >= cuts[cut]) {
+                        cut_under_box |= suspend > 0 && stb > at[next] + 1;
+                        ++cut;
+                    }
+                    if (hold) assert(counter == stb);
+                }
+                assert(cut == 3 && stb == frames);
+                assert(cut_under_box == !hold);
             }
-            assert(game - counted + 6 == stb);  // counting the suspended steps would be six behind at the end
         }
         // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
         D::HoldState h;

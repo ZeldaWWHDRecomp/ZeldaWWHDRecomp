@@ -73,20 +73,12 @@ struct Actor {
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
-// The demo's own time (the STB's, which the key frames are in) from the game's frame counter, which goes on while
-// the demo stands at a message point waiting for the player's press. At a message point the demo's time is the
-// message's frame: each suspended step sets the offset so the time reads it there, and after the press the time
-// goes on from it. Counting the suspended steps instead drifts a step at each message (the step the message's
-// code runs in advances the demo and suspends it); this can't, however many messages or however long each pause.
-struct DemoClock {
-    uint32_t offset = 0;
-    // a step of the game's counter `game_frame`, after the game's demo update; `message_frame`: when the demo is
-    // suspended, the frame of the message it stands at
-    void step(uint32_t game_frame, bool suspended, uint32_t message_frame) {
-        if (suspended) offset = game_frame - (message_frame < game_frame ? message_frame : game_frame);
-    }
-    uint32_t time(uint32_t game_frame) const { return game_frame - (offset < game_frame ? offset : game_frame); }
-};
+// A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
+// (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
+// would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,
+// shakes, sounds, and its frame counter. The port holds the whole update while that count is up, as the game's own
+// cutscenes stand at a box: nothing of the demo moves on until the press, and the frame counter is the demo's time.
+inline bool demo_update_held(int32_t message_suspend) { return message_suspend > 0; }
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;

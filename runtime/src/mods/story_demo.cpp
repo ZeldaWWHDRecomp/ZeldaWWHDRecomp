@@ -37,11 +37,9 @@ constexpr uint32_t kProcessLayer = 0x2C;  // base_process_class: the layer the p
 const uint32_t kResidentAnm = GC(0x022BED70), kResidentPlayAnm = GC(0x022C2D6C), kResidentPlayTex = GC(0x022C2CC0);
 const uint32_t kResidentWalk = GD(0x101C31BA), kResidentWait = GD(0x101C31B4);  // daNpcPeople_c walk/wait animation tables (as the routes use)
 const uint32_t kDemoActor = GC(0x02526E70), kDemoPool = GD(0x101D5FFC), kResidentMtx = GC(0x022BF3A0), kDemoFrame = GD(0x101D6008);
-// The demo's frame in its own time (the STB's, which the scene's key frames are in). The game's frame counter
-// (kDemoFrame) goes on while the demo stands at a message point waiting for the player's press (JStudio's control
-// suspended: its +0x38 count), the demo's time stays at the message's frame (demo_scene::DemoClock).
-demo_scene::DemoClock g_clock;
-uint32_t demo_frame() { return g_clock.time(ld32(kDemoFrame)); }
+// The demo's frame in its own time (the STB's, which the scene's key frames are in): the game's frame counter, held
+// with the rest of the demo's update while it stands at a message point (manager_update, demo_scene::demo_update_held)
+uint32_t demo_frame() { return ld32(kDemoFrame); }
 const uint32_t kFindDemoMessage = GC(0x025F60EC);  // message resources: demo message code -> message label (the demo window's lookup)
 const uint32_t kDemoMessageOn = GC(0x025DB58C), kDemoMessageOff = GC(0x025DB59C);  // fopMsgM_demoMsgFlagOn / Off
 // the demo message window (HD parts object): its idle state's execute (it polls the demo's message code),
@@ -240,12 +238,13 @@ story_demo_parts::Context parts(uint32_t record) { return {g_arena + record, g_a
 // dDemo_manager_c::update, then the demo's values go to actors whose own code doesn't read a demo slot
 void manager_create(Cpu* c);
 void manager_update(Cpu* c) {
-    g_original(c, kManagerUpdate);
+    // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
+    const uint32_t control = ld32(kDemoControl);
+    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
+        c->r[3] = 1;  // what the game's update returns with a demo file
+    else
+        g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
-    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1)
-        if (const uint32_t control = ld32(kDemoControl); control && int32_t(ld32(control + 0x38)) > 0)
-            // suspended: at the next message's point (only messages suspend the demo; the index moves on at the press)
-            if (const uint32_t index = ld32(g_arena + MessageIndex); index < g_messages.size()) g_clock.step(ld32(kDemoFrame), true, g_messages[index].frame);
     if (recorded() && ld32(g_arena + Phase) == 2) {
         const Cpu saved = *c;
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
@@ -639,7 +638,6 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
-    g_clock = {};
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
     (void)c;
