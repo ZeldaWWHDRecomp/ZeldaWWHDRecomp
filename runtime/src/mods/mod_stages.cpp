@@ -252,8 +252,8 @@ bool pack_pictures(const fs::path& dir, const Value& list, const std::string& pr
             write_file(progress, mods::json::dump(p));
         }
         try {
-            const std::string png = read_file(picture, 8u << 20);
-            const auto pixels = guestmods::hud::decode_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
+            const std::string png = read_file(picture, guestmods::hud::kMaxRoomPictureFile);
+            const auto pixels = guestmods::hud::decode_room_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
             const auto packed = picture_packer::pack(pixels.rgba, pixels.width, pixels.height, v.get("srgb").boolean);
             if (!packed.levels) return why = picture.filename().string() + " can't be packed: its size", false;
             const auto bytes = picture_packer::file(packed, picture_packer::loss(pixels.rgba, packed));

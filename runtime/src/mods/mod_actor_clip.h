@@ -6,9 +6,11 @@
 #include <cmath>
 #include <cstdint>
 namespace mod_actor {
-// Bones per model: the matrix table of the game's skinning shaders has 64 entries (MdlMtx, 3072 bytes), and every part of a
-// model uses the whole skeleton.
-inline constexpr unsigned kMaxBones=64;
+// Bones per model: more than Nintendo's largest skeleton (Gohdan, 73 bones, 70 of them skinning matrices). The game's skinning
+// shaders declare a table of 64 matrices (MdlMtx, 3072 bytes), but the game binds the model's whole table and the port's
+// shaders read it whole (the uniform block is sized by the shader's dynamic index, LATTE_GLSL_DYNAMIC_UNIFORM_BLOCK_SIZE):
+// Gohdan's 70 draw in the game, and every part of a mod model uses the whole skeleton.
+inline constexpr unsigned kMaxBones=80;
 }
 namespace mod_actor::clip {
 // Clips per model: each is one animation resource (a few KiB for its curve tables); what they really cost is their sampled

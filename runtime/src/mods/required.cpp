@@ -79,6 +79,7 @@ bool install(const Context& c) {
             catalogue::StagedPackage package(*entry, c.port, c.build, packages::platform_key(), c.work, loaded.fixture_root, c.fetch);
             std::string error, id;
             catalogue::require(packages::install(package.path().string(), error, &id), error);
+            packages::mark_from_catalogue(id);
             fprintf(stderr, "[mods] %s %s installed from the catalogue: the story system's required package\n", kStoryNotebook.c_str(), entry->version.c_str());
         }
         ok = keep_enabled(why);

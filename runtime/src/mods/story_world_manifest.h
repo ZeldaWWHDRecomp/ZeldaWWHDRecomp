@@ -43,10 +43,14 @@ struct StoryAction {
 // ground is; built on the player's machine (tools/story_mods/kit_model.py, story_kit_models.h) and drawn like a
 // game piece, with the background light of the room it stands in (docs/world-objects.md, "Kit models").
 struct ManifestModel { std::string id,source,kind="static"; std::string kit_stage; int kit_room=-1; std::string kit_material; std::vector<std::pair<std::string,std::string>> kit_materials;
-    // A skinned model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits), pictures
-    // code can show on its materials (id -> package file), and how its materials look from the start.
+    // A model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits; static or skinned)
+    // and, for a skinned one, pictures code can show on its materials (id -> package file) and how its materials look from the start.
     struct Look {std::string material;float glow=0,red=1,green=1,blue=1;};
-    bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks; };
+    bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks;
+    // kind "game_clips" (docs/mod-sdk-v3.md "Own clips on a game character"): the package's clips (`source`, a .glb of
+    // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
+    // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
+    std::string game_archive,game_model; };
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -238,6 +242,9 @@ inline bool read_flag(const Value&m,const Value&v,std::string&out,std::string&wh
     if(!flag_id(v)||!known_flag(m,v.text))return why="flag condition requires a same-manifest flag producer",false;
     out=v.text;return true;
 }
+// A placed actor's scale on each axis: up to the game's own largest placement scale (25.5: a stage file keeps an
+// actor's scale as a byte of tenths); a scaled collision body still has to fit 1 km each way
+inline constexpr float kMaxActorScale=25.5f;
 inline bool point(const Value& v,WorldPoint& p,float limit=350000) {
     if(v.type!=Value::Object) return false;
     for(auto key:{"x","y","z"}) if(v.get(key).type!=Value::Number||!std::isfinite(v.get(key).number)||std::fabs(v.get(key).number)>limit) return false;
@@ -350,7 +357,7 @@ inline bool game_object_fields(const Value& v,unsigned need,ManifestActor& a,std
     if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
     if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
     if(e->yaw_only&&(a.rotation.x!=0||a.rotation.z!=0))return why="actor "+a.id+": a game object turns about the vertical axis only (rotation x and z are 0)",false;
-    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,10))return why="invalid actor scale",false;
+    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,kMaxActorScale))return why="invalid actor scale",false;
     if(a.scale.x!=a.scale.y||a.scale.x!=a.scale.z||a.scale.x<e->scale_min||a.scale.x>e->scale_max){
         char limits[64];if(e->scale_min==e->scale_max)std::snprintf(limits,sizeof limits,"scale %g only",double(e->scale_min));else std::snprintf(limits,sizeof limits,"a uniform scale from %g to %g",double(e->scale_min),double(e->scale_max));
         return why="actor "+a.id+": \""+a.actor+"\" takes "+limits,false;}
@@ -443,10 +450,16 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
     };
     std::vector<ManifestModel> parsed;
     for(const auto& v:list.array){
-        if(!keys(v,{"id","source","kind","kit","material","materials","detail","textures"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
+        if(!keys(v,{"id","source","kind","kit","material","materials","detail","textures","archive","game_model"})||!id(v.get("id"))||v.get("source").type!=Value::String)return why="invalid model declaration",false;
         const std::string kind=v.object.contains("kind")?v.get("kind").string():"static";
-        if(kind!="static"&&kind!="skinned"&&kind!="kit")return why="model kind must be static, skinned or kit",false;
+        if(kind!="static"&&kind!="skinned"&&kind!="kit"&&kind!="game_clips")return why="model kind must be static, skinned, kit or game_clips",false;
         ManifestModel model{v.get("id").text,{},kind};
+        {   // a game character's archive (up to 10 letters, digits or _: its copy adds an M) and model (up to 15)
+            auto game_name=[](const Value& x,size_t most){return x.type==Value::String&&!x.text.empty()&&x.text.size()<=most&&x.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")==std::string::npos;};
+            if(kind=="game_clips"){if(!game_name(v.get("archive"),10)||(v.object.contains("game_model")&&!game_name(v.get("game_model"),15)))return why="model "+model.id+": game_clips names the game's archive (\"Ah\", up to 10 letters) and may name its model (\"ah\")",false;
+                model.game_archive=v.get("archive").text;if(v.object.contains("game_model"))model.game_model=v.get("game_model").text;}
+            else if(v.object.contains("archive")||v.object.contains("game_model"))return why="model "+model.id+": archive and game_model are for kind game_clips",false;
+        }
         if(kind=="kit"){
             // a kit room, as a mod stage room's: a stage of the game (up to 7 letters, digits, _) and a room 0..63
             const auto& kit=v.get("kit");const std::string stage=kit.get("stage").string();
@@ -458,9 +471,10 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
             if(v.object.contains("materials")){const auto& mm=v.get("materials");if(mm.type!=Value::Object||mm.object.size()>16)return why="model "+model.id+": materials maps up to 16 model materials to kit materials",false;
                 for(const auto&[name,kit_name]:mm.object){if(!material_name(Value(name))||!material_name(kit_name))return why="model "+model.id+": invalid material mapping",false;model.kit_materials.emplace_back(name,kit_name.text);}}
         }else if(v.object.contains("kit")||v.object.contains("material")||(kind!="skinned"&&v.object.contains("materials")))return why="model "+model.id+": kit and material are for kind kit, materials for the kinds kit and skinned",false;
-        if(kind!="skinned"&&(v.object.contains("detail")||v.object.contains("textures")))return why="model "+model.id+": detail and textures are for kind skinned",false;
+        if(kind=="kit"&&v.object.contains("detail"))return why="model "+model.id+": detail is for the kinds static and skinned",false;
+        if(kind!="skinned"&&v.object.contains("textures"))return why="model "+model.id+": textures are for kind skinned",false;
+        if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
         if(kind=="skinned"){
-            if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
             if(v.object.contains("textures")){const auto& t=v.get("textures");
                 if(!model.high)return why="model "+model.id+": textures (pictures code shows on its materials) need \"detail\": \"high\"",false;
                 if(t.type!=Value::Object||t.object.empty()||t.object.size()>16)return why="model "+model.id+": textures maps 1 to 16 ids to PNG files of the package",false;
@@ -574,6 +588,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             a.kind="mod";a.actor="mod";a.model=v.get("model").string();
             if(!declared(m,"models",a.model))return why="mod actor names an undeclared model",false;
             bool skinned_model=false;for(const auto& model:models)if(model.id==a.model){skinned_model=model.kind=="skinned";a.kit_model=model.kind=="kit";}
+            for(const auto& model:models)if(model.id==a.model&&model.kind=="game_clips")return why="actor "+a.id+": model "+model.id+" is a game character's clips (kind game_clips): a demo's model actor plays them from the archive "+model.game_archive+"M",false;
             if(v.object.contains("look_at")){
                 const auto& look=v.get("look_at");if(!skinned_model)return why="look_at requires a skinned model",false;
                 if(!keys(look,{"head","yaw_degrees","pitch_degrees","rate_degrees","radius","upper_body"})||!bone_name(look.get("head"))||!number(look.get("yaw_degrees"),0,180,a.look_at.yaw_degrees)||!number(look.get("pitch_degrees"),0,90,a.look_at.pitch_degrees)||!number(look.get("rate_degrees"),0,1080,a.look_at.rate_degrees,true)||!number(look.get("radius"),0,1000000,a.look_at.radius,true))return why="invalid bounded look_at settings",false;
@@ -671,7 +686,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         if(a.actor!="sign"&&a.actor!="resident"&&a.actor!="chest"&&!prop&&!switch_actor&&!door&&!enemy&&!(a.actor=="mod"&&a.kind=="mod"))return why="unknown or unsupported flag-setting actor: "+a.actor,false;
         if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
         if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
-        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,10)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
+        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,kMaxActorScale)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
         if(v.object.contains("group")){if(!id(v.get("group"))||!a.world_object()||a.behaviour!="static")return why="actor "+a.id+": group names the composition of static world objects it belongs to (an id)",false;a.group=v.get("group").text;}
         if((v.object.contains("buoyancy")||v.object.contains("drift")||v.object.contains("anchor"))&&!a.water_object())return why="motion settings require floating or drifting behaviour",false;
         // a kit model: a static world object turned about the vertical axis only, at its own size (as game pieces)
