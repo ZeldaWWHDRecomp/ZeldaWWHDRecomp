@@ -75,6 +75,9 @@ struct PuzzleFields {
     // distance it sees Link at (metres; 0: the game's own)
     bool path_closed = false;
     double sight = 0;
+    // a searchlight that catches Link as the fortress's does (its "caught": the place its catch sends him; the manifest's
+    // RoomActor keeps the place), instead of setting a switch ("sets")
+    bool caught = false;
     bool operator==(const PuzzleFields&) const = default;
 };
 

@@ -164,4 +164,19 @@ private:
     std::string id_;
 };
 
+// For an execute of the process `proc` (its execute function `execute_fn`): when it is a searchlight of a mod stage
+// with "caught" (mod_stages_actors.h), the stage change its catch asks for at the end of the fortress's catch event (the
+// jail, majroom: d_a_obj_search modeFind) goes to its "caught" place instead, when this goes. Game thread.
+class SearchCatch {
+public:
+    SearchCatch(uint32_t proc, uint32_t execute_fn);
+    ~SearchCatch();
+    SearchCatch(const SearchCatch&) = delete;
+    SearchCatch& operator=(const SearchCatch&) = delete;
+private:
+    std::string stage_, id_;
+    unsigned room_ = 0, point_ = 0;
+    bool active_ = false;
+};
+
 }  // namespace mod_stages

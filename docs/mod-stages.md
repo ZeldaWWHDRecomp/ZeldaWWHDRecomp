@@ -600,6 +600,7 @@ manifest names only the kind, the variant and these fields:
 | `bokoblin` | `sight_m` | byte 1: how far it sees Link, in 10 units (1 to 25 m; default the game's own) |
 | `searchlight` | `path`, `path_closed` | byte 2: a room path the port writes from the points; the spot sweeps it |
 | `searchlight` | `sets` | angle x's high byte: the switch it turns on when it finds Link (instead of the fortress's catch and jail) |
+| `searchlight` | `caught` | angle x 0xFFFF: the fortress's catch; the stage's event list gets the fortress's catch events (`Search_Light_Find`, `_With_Barrel`, `_Wall`) and its stage change goes to the place instead of the jail (`majroom`) |
 | `searchlight` | `stops_on` | byte 3: a switch that keeps it still and dark (otherwise one never set) |
 
 ### Patrolling Bokoblins
@@ -628,18 +629,25 @@ the game's sound, from the game's own files. Its `position` is the lamp: put it 
 ground it sweeps.
 
 ```json
-{"id": "tower-light", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 3000}, "sets": "seen",
+{"id": "tower-light", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 3000}, "caught": {"room": 0, "point": 7},
  "path_closed": true,
  "path": [{"x": 1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 2200}, {"x": 1500, "y": 0, "z": 2200}]}
 ```
 
 - `path`: 2 to 16 points on the ground; the spot moves from point to point at the game's pace (about 6 m a
   second), round and round with `"path_closed": true`, as the fortress's lights do. Without a path it stands still.
-- `sets` (needed): the switch it turns on when it finds Link. In the fortress the catch leads to the jail; a mod stage
-  has none, so the light sets this switch instead, and anything that reads a switch can react (a gate, a chest that
-  appears, a scene). It keeps following Link for a while, then goes back to its path.
+- What it does when it finds Link, one of these two:
+  - `caught`: it catches him as in the fortress. The game's own catch plays (the alarm music, the camera above
+    Link while he looks round and gives up, the same three shots as the fortress's: one for a barrel, one with his
+    back to a wall), and then he is sent to this place instead of the fortress's jail: `{"room": n, "point": n}`, a
+    spawn point of the stage, or with `"stage"` another stage (`"stage:<id>"` one of the package's, or a game stage).
+    Put him somewhere out of the light's reach, as the fortress's jail is.
+  - `sets`: the switch it turns on when it finds Link, instead of catching him. Anything that reads a switch can
+    react (a gate, a chest that appears, a scene). It keeps following Link for a while, then goes back to its path.
 - `stops_on`: a switch that, when it is on as the room is entered, keeps the light still and dark.
 - The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
+  (the fortress's lights that come on in a cutscene), which a mod stage's light has none of.
 - The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is
   never caught (he is too close to be seen); walls between him and the lamp hide him; standing still inside a barrel
   hides him too.

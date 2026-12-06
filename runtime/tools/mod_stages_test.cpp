@@ -1499,6 +1499,11 @@ int main() {
         sl.path = {{0, 0, 0}, {800, 0, 0}, {800, 0, 800}}, sl.path_closed = true, sl.stops_on.name = "lights-out", sl.stops_on.value = 7;
         assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.params == 0x07FFFFFFu && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
         assert(!native_actor("searchlight", "wide", "", 0, n, w, 0, 0, &sl));
+        // with "caught" instead it catches Link as in the fortress: no switch in angle x (0xFFFF, the game's catch); one of the two
+        sl.caught = true;
+        assert(!native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && w.find("one of") != std::string::npos);
+        sl.sets = SwitchRef{};
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.angle_x == 0xFFFF && n.params == 0x07FFFFFFu);
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 
@@ -1572,7 +1577,31 @@ int main() {
         assert(refused("\"leash_m\": 6", "\"leash\": 6", "actor gy1: unknown field \"leash\""));
         assert(refused("\"wakes_on_switch\": \"r8-wake\"", "\"wakes_on_switch\": \"R8\"", "\"wakes_on_switch\" is a switch"));
         assert(refused("\"sight_m\": 8, \"path_closed\": true,", "\"sight_m\": 30,", "\"sight_m\" is 1 to 25"));
-        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"path_closed\"", "a searchlight needs \"sets\""));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"path_closed\"", "a searchlight needs one of \"sets\""));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"sets\": \"r8-wake\", \"caught\": {\"room\": 0, \"point\": 0}, \"path_closed\"",
+                       "a searchlight needs one of"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"caught\": {\"room\": 0, \"point\": 3}, \"path_closed\"", "searchlight sl1 sends Link to a spawn"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"caught\": {\"room\": 0}, \"path_closed\"", "\"caught\" is a place"));
+        assert(refused("\"wake_radius\": 8,", "\"wake_radius\": 8, \"caught\": {\"room\": 0, \"point\": 0},", "\"caught\" is a searchlight's"));
+        {  // a catching searchlight: the fortress's three catch events go into the stage's event list (the builder writes Nintendo's shape)
+            std::string t = m;
+            const std::string from = "\"sets\": \"r8-wake\", \"path_closed\"";
+            t.replace(t.find(from), from.size(), "\"caught\": {\"room\": 0, \"point\": 0}, \"path_closed\"");
+            std::vector<Stage> o;
+            std::string why;
+            assert(parse(parse_json(t), o, why));
+            const RoomActor& lamp = o[0].rooms[0].actors[7];
+            assert(lamp.puzzle.caught && lamp.caught.own && lamp.caught.stage.empty() && lamp.caught.room == 0 && lamp.caught.point == 0);
+            const Value rc = recipe(o[0], "Zabcdef", {}, [](const std::string& p) { return "/x/" + p; });
+            assert(uint32_t(rc.get("rooms").array[0].get("actors").array[7].get("angle_x").number) == 0xFFFFu);
+            std::vector<std::string> names;
+            for (const auto& e : rc.get("events").array)
+                if (e.get("search").type == Value::String) names.push_back(e.get("name").string() + "/" + e.get("search").string());
+            assert((names == std::vector<std::string>{"Search_Light_Find/find", "Search_Light_Find_With_Barrel/barrel", "Search_Light_Find_Wall/wall"}));
+            // a lamp that sets a switch orders none of them
+            const Value rs = recipe(s, "Zabcdef", {}, [](const std::string& p) { return "/x/" + p; });
+            for (const auto& e : rs.get("events").array) assert(e.get("search").type == Value::Null);
+        }
         assert(refused("\"id\": \"sl1\", \"actor\": \"searchlight\",", "\"id\": \"sl1\", \"actor\": \"searchlight\", \"sight_m\": 4,", "\"sight_m\" is not a field of a searchlight"));
         assert(refused("\"variant\": \"rime\", \"position\"", "\"variant\": \"rime\", \"sight_m\": 4, \"position\"", "\"sight_m\" is not a field of a chuchu"));
         {  // a closed path needs the path

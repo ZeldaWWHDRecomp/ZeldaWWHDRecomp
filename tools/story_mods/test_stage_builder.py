@@ -1356,6 +1356,34 @@ class FromGameFiles(unittest.TestCase):
             self.assertEqual(new.names().count(name), 1, name)
             self.assertEqual(new.describe(name), old.describe(name), name)
 
+    def test_searchlight_events_as_the_fortress(self):
+        """the searchlight's catch events added to a template's list are the fortress's own (MajyuE's event_list.dat):
+        the same staff, cuts in the same order and the same properties; only the event flags differ"""
+        game = os.environ['WWHD_TEST_GAME']
+
+        def lists(stage):
+            f = gp.room_files(game, '%s_Stage.szs' % stage)
+            return sb.embedded_files(base.Bfres(f[[n for n in f if n.endswith('.bfres')][0]]))
+
+        def shape(d):  # without the flags (each list numbers its own)
+            return [(s['name'], s['type'], [(c['name'], len(c['wait']), c['props']) for c in s['cuts']]) for s in d['staff']]
+        fortress = se.EventList(lists('MajyuE')['event_list.dat'])
+        siren = lists('Siren')['event_list.dat']
+        specs = [{'name': name, 'search': kind} for kind, (name, _, _) in se.SEARCH_EVENTS.items()]
+        merged, idx = se.merge_events(siren, specs)
+        new = se.EventList(merged)
+        for kind, (name, _, _) in se.SEARCH_EVENTS.items():
+            mine, theirs = new.describe(name), fortress.describe(name)
+            self.assertEqual(sorted(shape(mine)), sorted(shape(theirs)), name)
+            self.assertEqual((mine['priority'], mine['jingle']), (theirs['priority'], theirs['jingle']), name)
+            # the event ends with the TIMEKEEPER's last count, as the fortress's
+            keeper = [st for st in mine['staff'] if st['name'] == 'TIMEKEEPER'][0]
+            self.assertEqual(mine['end'][0], keeper['cuts'][-1]['set'], name)
+        self.assertEqual(sorted(idx), sorted(n for n, _, _ in se.SEARCH_EVENTS.values()))
+        self.assertEqual(new.names()[:len(se.EventList(siren).names())], se.EventList(siren).names())
+        with self.assertRaises(se.EventError):  # the light looks its events up by these names only
+            se.merge_events(siren, [{'name': 'Search_Light_Find', 'search': 'wall'}])
+
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']
         with tempfile.TemporaryDirectory() as d:

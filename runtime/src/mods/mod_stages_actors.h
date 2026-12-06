@@ -159,6 +159,11 @@ inline std::string variant_tag(const std::string& actor, const std::string& vari
 // a metre range of an enemy's field as its parameter byte (100 units a step; 0xFF: the game's default)
 inline uint32_t metres_byte(double m) { return m > 0 ? uint32_t(std::clamp(std::lround(m), 1L, 25L)) : 0xFFu; }
 
+// The fortress's catch events a searchlight orders by name (d_a_obj_search modeFind), and their shape in the builder
+// (stage_events.search_event: find, with Link in a barrel, with his back to a wall).
+inline constexpr std::pair<const char*, const char*> kSearchCatchEvents[] = {
+    {"find", "Search_Light_Find"}, {"barrel", "Search_Light_Find_With_Barrel"}, {"wall", "Search_Light_Find_Wall"}};
+
 // the kinds, for messages
 inline constexpr const char* kKinds =
     "chuchu, bokoblin, keese, darknut, armos, peahat, wizzrobe, searchlight, pot, big_pot, tree, chest, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, "
@@ -239,13 +244,16 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
         // p & 0xFF the fortress's own (0xFF: scale 1). The switch it turns on when it finds Link is angle x's high byte:
         // with one it never orders the fortress's events (its light-up, the catch and the jail), it sets the switch.
         // Link is found after 15 steps in the beam, not within 20 m of the lamp, and not while he stands still in a barrel.
+        // With "caught" instead of a switch (angle x 0xFFFF) it catches Link as in the fortress: it plays the fortress's catch
+        // event (kSearchCatchEvents, written into the stage's event list) and, when that ends, its stage change; the port
+        // sends him to the "caught" place instead of the fortress's jail (mod_stages::SearchCatch).
         if (!variant.empty()) return why = "searchlight: no variants", false;
-        if (!f.sets.given())
-            return why = "a searchlight needs \"sets\": the switch it turns on when it finds Link (the Forsaken Fortress's catch and jail are not in a mod stage)", false;
+        if (f.sets.given() == f.caught)
+            return why = "a searchlight needs one of \"sets\" (the switch it turns on when it finds Link) or \"caught\" (the place its catch sends him)", false;
         const uint32_t kind = f.stops_on.given() ? f.stops_on.value & 0xFFu : kNeverSwitch;
         out.name = "Search";
         out.params = kind << 24 | 0xFFu << 16 | 0xFFFFu;
-        out.angle_x = uint16_t((f.sets.value & 0xFFu) << 8 | 0xFFu);
+        out.angle_x = f.caught ? uint16_t(0xFFFF) : uint16_t((f.sets.value & 0xFFu) << 8 | 0xFFu);
         if (!f.path.empty()) {
             for (const auto& q : f.path) out.path.push_back({q[0], q[1], q[2], 0});
             out.path_byte = 2;

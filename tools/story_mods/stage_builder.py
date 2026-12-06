@@ -2318,6 +2318,10 @@ def check_events(r):
         require(isinstance(e, dict) and isinstance(e.get('name'), str) and EVENT_NAME.fullmatch(e['name']) and e['name'] not in names,
                 'a gate event has a name of its own (letters, digits, _; up to 31)')
         names.add(e['name'])
+        if 'search' in e:  # a searchlight's catch (stage_events.search_event): Nintendo's shape, nothing else to give
+            require(e['search'] in stage_events.SEARCH_EVENTS and e['name'] == stage_events.SEARCH_EVENTS[e['search']][0] and set(e) == {'name', 'search'},
+                    'event %s: a searchlight event is {"name", "search": find, barrel or wall}' % e['name'])
+            continue
         require(not e.get('map') or len(e['name']) <= 14, 'a map event\'s name is up to 14 characters')
         require(_point(e.get('center')) and _point(e.get('eye')), 'event %s: center and eye are points' % e['name'])
         for k, lo, hi in (('move', 1, 900), ('hold', 1, 900), ('fovy', 10, 120), ('priority', 0, 255), ('jingle', 0, 1)):
