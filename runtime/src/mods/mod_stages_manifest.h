@@ -769,6 +769,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             for (const auto& av : actors.array) {
                 RoomActor a;
                 const auto actor_keys = {"camera", "cutscene", "length_m", "tall", "stops_on",  // a gate's (mod_stages_events.h), a fire's
+                                         "opens_when_enemies_dead",  // an earth shutter's
                                          "id", "actor", "variant", "item", "drops", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",

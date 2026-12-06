@@ -1855,6 +1855,35 @@ int main() {
         assert(refused(R"("length_m": 9)", R"("length_m": 7)", "4.5, 6, 9, 12 or 15"));
         assert(refused(R"("length_m": 9)", R"("length_m": 9, "speed": 2)", "moving platforms"));
         assert(refused(R"("variant": "earth")", R"("variant": "fire")", "tower (default), wind or earth"));
+        // the earth shutter's own enemies mode (d_a_shutter2, switch 0xFF): no switch; only that shutter; true only
+        assert(refused(R"("variant": "earth", "switch": "open-shutter",)", R"("variant": "earth", "opens_when_enemies_dead": true, "switch": "open-shutter",)",
+                       "has no \"switch\""));
+        assert(refused(R"("id": "door2", "actor": "shutter", "switch": 9,)", R"("id": "door2", "actor": "shutter", "opens_when_enemies_dead": true,)",
+                       "the earth shutter's"));
+        assert(refused(R"("variant": "earth", "switch": "open-shutter",)", R"("variant": "earth", "opens_when_enemies_dead": false,)", "is true"));
+        assert(refused(R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter",)",
+                       R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter", "opens_when_enemies_dead": true,)", "field of a gate"));
+        {
+            std::string t = gates;
+            const std::string from = R"("variant": "earth", "switch": "open-shutter",)";
+            t.replace(t.find(from), from.size(), R"("variant": "earth", "opens_when_enemies_dead": true,)");
+            std::vector<Stage> o;
+            std::string why;
+            assert(parse(parse_json(t), o, why));
+            const Value re = recipe(o[0], "Zgate000", {{"gates", "Zgate000"}}, [](const std::string& p) { return p; });
+            const auto& ea = re.get("rooms").array[0].get("actors").array[4];
+            assert(ea.get("name").string() == "Htobi3" && uint32_t(ea.get("params").number) == 0xFFu);
+            bool open_ev = false, close_ev = false;  // its shots: the game's R04DOOROPEN and R04DOORCLOSE
+            for (const auto& e : re.get("events").array) open_ev |= e.get("name").string() == "R04DOOROPEN", close_ev |= e.get("name").string() == "R04DOORCLOSE";
+            assert(open_ev && close_ev);
+            // before a door it has no switch the door could take as bars
+            Stage barred = o[0];
+            Door d;
+            d.a = d.b = 0, d.lock = "none", d.position = {0, 0, 2100}, d.angle = 180;
+            barred.doors.push_back(d);
+            const GateBars gb = gate_bars(barred, barred.doors.back());
+            assert(gb.conflict.find("opens when the enemies are dead") != std::string::npos);
+        }
         assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"seconds": 40})", "0.5 to 20"));
         assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"position": {"x": 0, "y": 0, "z": 0}})", "both position and target"));
         assert(refused(R"("cutscene": false,)", R"("cutscene": false, "camera": {"seconds": 1},)", "takes no \"camera\""));
