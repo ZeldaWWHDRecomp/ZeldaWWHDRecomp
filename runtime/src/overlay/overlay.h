@@ -116,4 +116,6 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)());
 // frame (the Metal backend draws colours as they are; the Vulkan renderer converts in its shader).
 void linearize_colors(ImDrawData* d,bool fresh_copy=false);
 
+// debug: the controller inputs WWHD_TEST_PAD holds this TV frame (input_map::kPadCount values, max-merged into v)
+void test_pad_values(float* v);
 }  // namespace overlay
