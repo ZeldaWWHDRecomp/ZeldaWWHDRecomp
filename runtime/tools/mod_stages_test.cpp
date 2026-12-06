@@ -11,6 +11,7 @@
 #include <string>
 
 #include "mods/mod_stages_check.h"
+#include "mods/mod_stages_lights.h"
 #include "mods/mod_stages_manifest.h"
 
 using mods::json::Value;
@@ -365,6 +366,7 @@ int main() {
             const auto& ls = m[0].rooms[0].point_lights;
             assert(ls.size() == 2 && ls[0].colour == (std::array<uint8_t, 3>{255, 0x80, 0x20}) && ls[0].intensity == 1.5 && ls[0].radius_m == 8 && ls[0].flicker == .6 &&
                    ls[0].night_only && ls[0].position.y == 200 && ls[1].radius_m == 6 && !ls[1].night_only && ls[1].colour[0] == 255);
+            const Room::PointLight lantern = ls[0];  // (later parses replace the stage)
             for (const char* wrong : {"[{\"id\": \"a\"}]", "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"colour\": \"red\"}]",
                                       "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"radius_m\": 60}]",
                                       "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"intensity\": 0}]",
@@ -375,6 +377,19 @@ int main() {
                 t.replace(t.find("\"spawns\""), 0, std::string("\"point_lights\": ") + wrong + ", ");
                 assert(!parse(parse_json(t), m, why) && why.find("point") != std::string::npos);
             }
+            // the light's record: the HD game's 0x30 bytes, 1.0 at +0x20 (its dKy_setLight reads it; every game light has it),
+            // the game's table index at +0x1C left alone; off: no colour, no power
+            static_assert(lights::kBytes == 0x30 && lights::kHdField == 0x20);
+            std::array<uint8_t, lights::kBytes> rec;
+            rec.fill(0xAB);
+            lights::write(rec.data(), lantern, true);
+            auto be32 = [&](size_t at) { return uint32_t(rec[at]) << 24 | uint32_t(rec[at + 1]) << 16 | uint32_t(rec[at + 2]) << 8 | rec[at + 3]; };
+            auto bef = [&](size_t at) { const uint32_t v = be32(at); float f; std::memcpy(&f, &v, 4); return f; };
+            assert(bef(0x00) == 100 && bef(0x04) == 200 && bef(0x08) == -50);
+            assert((rec[0x0C] << 8 | rec[0x0D]) == 900 && (rec[0x0E] << 8 | rec[0x0F]) == 452 && (rec[0x10] << 8 | rec[0x11]) == 113);  // #ff8020 x 1.5 x 600/255
+            assert(bef(0x14) == 800 && std::fabs(bef(0x18) - 150) < 1e-3 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
+            lights::write(rec.data(), lantern, false);
+            assert(rec[0x0C] == 0 && rec[0x0D] == 0 && bef(0x14) == 0 && bef(0x18) == 0 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
             std::string many = "[";
             for (unsigned i = 0; i <= kMaxPointLights; ++i) many += std::string(i ? ", " : "") + "{\"id\": \"l" + std::to_string(i) + "\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}";
             std::string t = kValid;

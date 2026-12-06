@@ -31,6 +31,7 @@
 #include "guest_png.h"
 #include "mod_stages_pictures.h"
 #include "mod_stages_check.h"
+#include "mod_stages_lights.h"
 #include "picture_packer.h"
 #include "../input.h"
 #include "story_world_placement.h"
@@ -934,11 +935,7 @@ void crystal_tick();
 // port keeps one in guest memory per declared light and registers it each step it is on (the call returns when it is in
 // the table already); a light that is off (another stage or a room not loaded with Link's, daytime for a night_only one) stays
 // in the table with no power and no colour, so no slot is ever freed by an index that might be stale.
-// The HD game's LIGHT_INFLUENCE is longer than the decomp's 0x20 bytes: its dKy_setLight (0255E854), which hands every
-// point light to the HD light manager (0273862C), also reads a float at +0x20 (scaled, passed beside the power). Every
-// light of the game has 1.0 there (the lanterns, measured with their LIGHT_INFLUENCE in memory). A light of 0x20 bytes
-// had whatever followed it there: lights cut off in a hard-edged disc, or weren't drawn at all.
-constexpr uint32_t kLightBytes = 0x30;
+constexpr uint32_t kLightBytes = lights::kBytes;  // the HD game's light record (mod_stages_lights.h)
 struct PointLightSlot { uint32_t at = 0; bool registered = false; };
 std::map<std::string, PointLightSlot> g_point_lights;  // "<game stage>/<room>/<id>"
 void point_light_tick(Cpu* c) {
@@ -959,15 +956,7 @@ void point_light_tick(Cpu* c) {
                     slot.at = mem::host_alloc(kLightBytes, 16);
                     std::memset(mem::ptr(slot.at), 0, kLightBytes);
                 }
-                stf32(slot.at + 0x00, float(l.position.x));
-                stf32(slot.at + 0x04, float(l.position.y));
-                stf32(slot.at + 0x08, float(l.position.z));
-                for (int k = 0; k < 3; ++k)
-                    st16(slot.at + 0x0C + 2 * k, uint16_t(int16_t(on ? std::lround(l.colour[k] * l.intensity * 600.0 / 255.0) : 0)));
-                st16(slot.at + 0x12, 0);
-                stf32(slot.at + 0x14, on ? float(l.radius_m * 100.0) : 0.0f);  // power: the reach in game units (a lantern 75..450)
-                stf32(slot.at + 0x18, on ? float(l.flicker * 250.0) : 0.0f);   // fluctuation: a lantern's 250
-                stf32(slot.at + 0x20, 1.0f);  // the HD game's own field (see kLightBytes): 1 in all of the game's lights
+                lights::write(static_cast<uint8_t*>(mem::ptr(slot.at)), l, on);
                 // every step it is on, as the game's lanterns do in their execute (the call returns at once when it is in the
                 // table; a stage change empties the table)
                 if (on) guest_call(c, GC(0x025564B4), {slot.at});  // dKy_plight_set
