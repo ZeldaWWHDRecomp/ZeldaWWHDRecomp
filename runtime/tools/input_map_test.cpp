@@ -1632,6 +1632,27 @@ static void test_virtual_actions() {
 }
 
 // issue #626: the slow walk, a third virtual action that scales the left stick while held
+static void test_stick_readout() {
+    // issue #854: a receiver that delivers 0.91 up: the preview says so, and the length after the 15% dead zone
+    Mapping m = Mapping::defaults();
+    float v[kPadCount] = {};
+    CHECK(stick_readout(v, false, 0, 0).empty());  // at rest: nothing
+    v[kPadLSUp] = 0.9072f;
+    v[kPadLSRight] = 0.01f;  // drift below 0.02: left out
+    input::PadState s = controller_state(m, v);
+    CHECK(std::fabs(s.ly - 0.8908f) < 1e-3f);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 0.89");
+    v[kPadLSRight] = 0.42f;  // two directions: both raw, then the length
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly).rfind("\u21910.91 \u21920.42 \u00B7 ", 0) == 0);
+    CHECK(stick_readout(v, true, 0, 0).empty());  // the right stick rests
+    // with Left stick range 112% the same stick reaches full
+    m.left_range = 1.12f;
+    v[kPadLSRight] = 0;
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 1.00");
+}
+
 static void test_slow_walk() {
     auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
     Mapping m = Mapping::defaults();
@@ -2624,6 +2645,7 @@ int main() {
     test_files();
     test_virtual_actions();
     test_slow_walk();
+    test_stick_readout();
     test_play_buttons();
     test_displace_rules();
     test_prompt_after_jump_remap();

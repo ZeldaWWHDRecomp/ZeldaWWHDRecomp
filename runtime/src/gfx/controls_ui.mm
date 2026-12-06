@@ -834,6 +834,10 @@ static NSRect x_rect(NSRect chip) { return NSMakeRect(NSMaxX(chip) - 7, chip.ori
             draw_centered(p.text, NSMakePoint(cc.x, cc.y - p.capR * 0.42),
                           [NSFont systemFontOfSize:std::max<CGFloat>(8, p.capR * 0.34) weight:NSFontWeightBold],
                           [self lit:p.action] ? NSColor.whiteColor : P.buttonText);
+            // issue #854: the numbers (raw tilt per direction, the length the game gets) below the stick while pushed
+            if (const std::string nums = stick_readout(st.pad, p.stick == 1, st.stick[p.stick][0], st.stick[p.stick][1]); !nums.empty())
+                draw_centered(ns(nums), NSMakePoint(p.c.x, p.c.y + p.R + std::max<CGFloat>(8, p.R * 0.3)),
+                              [NSFont monospacedDigitSystemFontOfSize:std::max<CGFloat>(9, p.R * 0.28) weight:NSFontWeightMedium], accent());
             break;
         }
         case kPartShoulder: break;

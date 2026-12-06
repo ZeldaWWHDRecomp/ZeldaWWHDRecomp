@@ -436,6 +436,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
 - **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
   own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
   still has to fit 1 km each way.
