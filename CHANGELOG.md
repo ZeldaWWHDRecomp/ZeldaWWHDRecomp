@@ -445,6 +445,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
+  its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
+  game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
+  or it turns on a switch of the stage (`sets`).
 - **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
   another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
   `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
@@ -580,6 +584,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+  Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
+  Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
+  bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
 - **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
   A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
   0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
@@ -612,6 +620,11 @@ what is on `devel` and not released yet (also in the
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.
+- **Randomizer: Beedle's Rock Spire shop sells out the right item.** When the shop ship at Rock Spire Isle sold the
+  same item twice (two Pieces of Heart, for example), buying the second one marked the first slot as sold: the item
+  stayed for sale and the tracker never saw it bought. Each slot now sets its own sold-out flag (TWWHD Randomizer's
+  fix, SuperDude88/TWWHD-Randomizer#180, taken into the built-in randomizer for the USA, European and Japanese
+  games). Randomized games made before this keep the old behaviour: make the game again to get the fix.
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
@@ -1063,6 +1076,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
 - **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
   black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
   The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.

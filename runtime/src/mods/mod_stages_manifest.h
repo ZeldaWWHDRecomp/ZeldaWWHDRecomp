@@ -95,6 +95,7 @@ struct RoomActor {
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     MovingFields moving;         // a moving platform's or trap's fields (mod_stages_moving.h)
     DecorFields decor;           // a decoration's or ambient effect's fields (mod_stages_decor.h)
+    Place caught;                // a searchlight's "caught": where its catch sends Link (puzzle.caught says it has one)
     bool operator==(const RoomActor&) const = default;
 };
 // A light (docs/mod-stages.md "Light"): a row of a game stage's light ("stage", "room") and/or palette fields
@@ -773,7 +774,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
-                                         "path_closed", "sight_m"};  // a patrolling Bokoblin's
+                                         "path_closed", "sight_m",   // a patrolling Bokoblin's
+                                         "caught"};                  // a searchlight's
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -812,6 +814,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
+                if (av.get("caught").type != Value::Null && a.actor != "searchlight") return why = rat + "actor " + a.id + ": \"caught\" is a searchlight's", false;
                 if (std::string w; !parse_gate(a.actor, av, a.gate, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 if (gate_kind(a.actor)) {  // the gates with their camera shots (mod_stages_events.h)
                     if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
@@ -834,6 +837,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")" +
                                      (std::string(k) == "switch" ? " and the gates (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" : ""), false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                if (av.get("caught").type != Value::Null) {  // a searchlight's catch: the place it sends Link (mod_stages_actors.h)
+                    if (!parse_place(av.get("caught"), true, a.caught))
+                        return why = rat + "actor " + a.id + ": \"caught\" is a place {\"room\", \"point\"} of the stage, or with \"stage\" (a game stage, or \"stage:<id>\")", false;
+                    a.puzzle.caught = true;
+                }
                 for (const char* k : {"radius_m", "height_m", "count"})
                     if (av.get(k).type != Value::Null && a.actor != "ambient" && !(std::strcmp(k, "height_m") == 0 && a.actor == "decoration"))
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of an ambient effect", false;
@@ -1195,6 +1203,18 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (!spawn_of(*target, e.to.room, e.to.point)) return why = "stage " + s.id + ": exit " + e.id + " leads to a spawn its stage does not have", false;
             }
+        for (const auto& r : s.rooms)  // a searchlight's catch: where it sends Link
+            for (const auto& a : r.actors) {
+                if (!a.puzzle.caught || !a.caught.own) continue;
+                const Stage* target = &s;
+                if (!a.caught.stage.empty()) {
+                    auto it = std::find_if(out.begin(), out.end(), [&](const Stage& o) { return o.id == a.caught.stage; });
+                    if (it == out.end()) return why = "stage " + s.id + ": searchlight " + a.id + " sends Link to a stage the package does not declare", false;
+                    target = &*it;
+                }
+                if (!spawn_of(*target, a.caught.room, a.caught.point))
+                    return why = "stage " + s.id + ": searchlight " + a.id + " sends Link to a spawn its stage does not have", false;
+            }
         for (const auto& n : s.entries) {
             if (!spawn_of(s, n.to_room, n.to_point)) return why = "stage " + s.id + ": entry " + n.id + " leads to a spawn the stage does not have", false;
             // a hole: Link falls in, so he arrives falling from above, as from the game's own holes
@@ -1379,6 +1399,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         const WaterFields& w = room.water;
         if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
         r["events"].array.push_back(shot_event_value(water_event_name(room.room), w.camera_target, 0, w.camera_position, w.camera_target, w.seconds));
+    }
+    // a searchlight that catches Link orders the fortress's catch events by name (stage_events.search_event)
+    if (std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
+            return std::any_of(room.actors.begin(), room.actors.end(), [](const RoomActor& a) { return a.actor == "searchlight" && a.puzzle.caught; });
+        })) {
+        if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
+        for (const auto& [kind, name] : kSearchCatchEvents) {
+            Value e;
+            e["name"] = name;
+            e["search"] = kind;
+            r["events"].array.push_back(e);
+        }
     }
     std::map<const RoomActor*, std::string> crystal_events;  // the crystal switches' shots (mod_stages_puzzle.h): a map event each
     for (const auto& room : s.rooms)

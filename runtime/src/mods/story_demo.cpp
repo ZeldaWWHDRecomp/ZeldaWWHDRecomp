@@ -1574,6 +1574,12 @@ void link_demo_data(Cpu* c, uint32_t link) {
     g_looking = target;
 }
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
+// a demo message is up and the demo waits for the player's press (JStudio's control suspended at its point)
+bool waiting_at_message() {
+    if (!active() || ld32(kDemoFile) != g_arena + Stb || ld32(kDemoMode) != 1) return false;
+    const uint32_t control = ld32(kDemoControl);
+    return control && int32_t(ld32(control + 0x38)) > 0;
+}
 uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? demo_frame() : kNoFrame; }
 }  // namespace story_demo
 
@@ -1589,6 +1595,7 @@ const bool g_registered = [] {
     b.poll = [](Cpu* c, std::string& why) {
         const auto p = story_demo::poll(c);
         why = p.why;
+        if (p.state == story_demo::Poll::State::Running && story_demo::waiting_at_message()) return 4;
         return p.state == story_demo::Poll::State::Running ? 1 : p.state == story_demo::Poll::State::Done ? 2 : p.state == story_demo::Poll::State::Failed ? 3 : 0;
     };
     b.release = story_demo::release;
