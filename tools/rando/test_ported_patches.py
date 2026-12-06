@@ -180,7 +180,7 @@ class PortedPatches(unittest.TestCase):
         c = Checker(folder, build).run()
         self.assertEqual(c.problems, [])
         self.assertGreater(c.counts.get('branch', 0), 400)
-        self.assertEqual(c.counts.get('relocation'), 290)
+        self.assertEqual(c.counts.get('relocation'), 291)
         return c
 
     def test_european_patches(self):
