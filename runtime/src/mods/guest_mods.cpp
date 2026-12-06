@@ -857,7 +857,6 @@ void svc_input(Cpu* c) {
 }
 // ---- light spots (light_spot.h; docs/mod-sdk-v3.md "Light spots"): a mod's spots of one step are drawn until its next
 // step, through HD's directed lights as the Forsaken Fortress's searchlights draw theirs (d_a_obj_search _draw)
-std::vector<light_spot::Spot> g_spots_next,g_spots_shown;  // (game thread)
 std::map<std::string,unsigned> g_spots_counted;
 void light_spot_call(Cpu* c,float strength) {
     const uint32_t rgb=c->r[3];
@@ -876,7 +875,8 @@ void light_spot_call(Cpu* c,float strength) {
         return;
     }
     ++n;
-    g_spots_next.push_back(s);
+    if(light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+    light_spot::queue().next.push_back(s);
     c->r[3]=1;
 }
 void svc_light_spot(Cpu* c) {light_spot_call(c,1.f);}
@@ -2442,13 +2442,14 @@ void draw_frame(Cpu* c,uint64_t step) {
 // outer, intensity 0, attenuation)
 void light_spots_draw(Cpu* c) {
     static const uint32_t kManager=GD(0x101F8A20),kEnqueueExtra=GC(0x027386D4),kBlack=GD(0x104A01CC);
-    if(g_spots_shown.empty())return;
+    const auto& shown=light_spot::queue().shown;
+    if(shown.empty())return;
     const uint32_t manager=ld32(kManager);
     if(!manager)return;
     static uint32_t scratch=0;  // apex, direction, colour
     if(!scratch)scratch=mem::runtime_alloc(0x30,16);
     if(!scratch)return;
-    for(const auto& s:g_spots_shown){
+    for(const auto& s:shown){
         for(unsigned k=0;k<3;++k){st32(scratch+k*4,f32_as_u32(s.apex[k]));st32(scratch+0xC+k*4,f32_as_u32(s.direction[k]));}
         for(unsigned k=0;k<4;++k)st32(scratch+0x18+k*4,f32_as_u32(s.color[k]));
         Cpu k=*c;
@@ -2457,8 +2458,7 @@ void light_spots_draw(Cpu* c) {
     }
 }
 void logic_service(Cpu* c) {
-    g_spots_shown.swap(g_spots_next);  // this step's spots (the mods' actors ran in it) are drawn until the next
-    g_spots_next.clear();
+    light_spot::end_step();  // this step's spots (the mods' actors ran in it) are drawn until the next
     g_spots_counted.clear();
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.

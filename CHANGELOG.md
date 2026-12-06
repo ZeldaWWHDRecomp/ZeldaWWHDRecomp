@@ -446,7 +446,8 @@ what is on `devel` and not released yet (also in the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
-  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
   (`docs/mod-sdk-v3.md`, "Light spots".)
 
 ### Improved
