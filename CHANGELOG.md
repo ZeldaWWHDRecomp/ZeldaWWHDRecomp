@@ -564,6 +564,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
   from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
   sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
