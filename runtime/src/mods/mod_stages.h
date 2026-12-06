@@ -148,5 +148,20 @@ struct ActorTag {
     double leash_m = 0;                 // a Star Gyre's "leash_m" (0 none)
 };
 bool actor_tag(uint32_t actor, ActorTag& out);
+// For an execute of the process `proc` (its execute function `execute_fn`): when it is a patrolling Bokoblin of the mod
+// stage Link is in with "sight_m" (mod_stages_actors.h patrol_sight), the game's shared patrol notice distance is
+// its own sight for that execute and back to the game's when this goes. Game thread.
+class PatrolSight {
+public:
+    PatrolSight(uint32_t proc, uint32_t execute_fn);
+    ~PatrolSight();
+    PatrolSight(const PatrolSight&) = delete;
+    PatrolSight& operator=(const PatrolSight&) = delete;
+private:
+    uint32_t saved_ = 0, proc_ = 0;  // proc_: traced (WWHD_PATROL_TRACE)
+    int16_t action_ = -1;
+    bool active_ = false;
+    std::string id_;
+};
 
 }  // namespace mod_stages

@@ -1399,16 +1399,22 @@ bool current(std::string& mod, std::string& id) {
     mod = b->info.mod, id = b->info.id;
     return true;
 }
-bool actor_tag(uint32_t actor, ActorTag& out) {
-    out = ActorTag{};
-    const Built* b = by_name(current_stage());
-    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return false;
+// the manifest's actor of the mod stage Link is in that the game's actor at `actor` is (by its home room and place)
+const RoomActor* placed_of(uint32_t actor, const Built*& b) {
+    b = by_name(current_stage());
+    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return nullptr;
     // fopAc_ac_c::home (runtime/guest/include/wwhd/actor.h): pos (3 f32) at 0x2EC, roomNo (s8) at 0x2EC + 0x12
     const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
     const float x = ldf32(actor + 0x2EC), y = ldf32(actor + 0x2F0), z = ldf32(actor + 0x2F4);
-    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
-    const RoomActor* a = placed_actor(b->stage, unsigned(room), x, y, z);
+    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return nullptr;
+    return placed_actor(b->stage, unsigned(room), x, y, z);
+}
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(actor, b);
     if (!a) return false;
+    const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
     out.mod = b->info.mod, out.stage = b->info.id, out.id = a->id, out.kind = a->actor;
     out.variant = variant_tag(a->actor, a->variant);
     out.room = unsigned(room);
@@ -1416,6 +1422,30 @@ bool actor_tag(uint32_t actor, ActorTag& out) {
     out.wakes_on_switch = a->puzzle.wakes_on.given() ? a->puzzle.wakes_on.value : 0xFF;
     out.leash_m = a->puzzle.leash;
     return true;
+}
+// d_a_bk: daBk_Execute, l_bkHIO's mNoticeDist (the patrol's notice distance, 1000) and the actor's sight byte
+// (mSightRangePrm, from its params' byte 1)
+const uint32_t kBkExecute = GC(0x0209BD1C), kBkNoticeDistance = GD(0x10462368 + 0x24);
+constexpr uint32_t kBkSightByte = 0x3D1;
+constexpr uint32_t kBkPlayerDistance = 0x434, kBkAction = 0x49C + 6;  // mPlayerDistance, dr.mAction (0 jyunkai, 3 path_run, 4 fight_run)
+PatrolSight::PatrolSight(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kBkExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "bokoblin" || a->puzzle.path.empty()) return;
+    // WWHD_PATROL_TRACE: the distance a mod stage's patrol notices Link at (with "sight_m" or the game's 10 m)
+    static const bool trace = std::getenv("WWHD_PATROL_TRACE") != nullptr;
+    if (trace) proc_ = proc, action_ = int16_t(ld16(proc + kBkAction)), id_ = a->id;
+    const float distance = patrol_sight(*a) ? sight_distance(ld8(proc + kBkSightByte)) : 0.f;
+    if (distance <= 0) return;
+    saved_ = ld32(kBkNoticeDistance), active_ = true;
+    stf32(kBkNoticeDistance, distance);
+}
+PatrolSight::~PatrolSight() {
+    if (proc_ && (action_ == 0 || action_ == 3) && int16_t(ld16(proc_ + kBkAction)) == 4)
+        LOG("[mod-stages] patrol %s notices Link %.0f units away (its notice distance %.0f)", id_.c_str(), ldf32(proc_ + kBkPlayerDistance),
+            ldf32(kBkNoticeDistance));
+    if (active_) st32(kBkNoticeDistance, saved_);
 }
 // The stage's chests with a "then" (opened) and its darknuts with one (their defeat switch set): a change of the
 // working record while Link is in the stage runs the actions. The record the game takes on entering (or from

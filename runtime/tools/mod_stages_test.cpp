@@ -564,6 +564,17 @@ int main() {
             assert(!with(", \"moves_like\": \"\"") && !with(", \"moves_like\": 3"));
             assert(with(", \"blend\": \"add\"", kMaxBlended) && !with(", \"blend\": \"add\"", kMaxBlended + 1) && why.find("30 extra materials") != std::string::npos);
             assert(with(", \"moves_like\": \"lava_v\"", kMaxMoving) && !with(", \"moves_like\": \"lava_v\"", kMaxMoving + 1) && why.find("move like") != std::string::npos);
+            assert(with(", \"scroll\": {\"u\": 0.5, \"wobble\": {\"v\": 0.05, \"seconds\": 2}}"));
+            const auto& x = m[0].rooms[0].extra_materials.at("m0");
+            assert(x.scroll && x.scroll_u == .5 && x.scroll_v == 0 && x.wobble_v == .05 && x.wobble_seconds == 2);
+            const Value sc = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0").get("scroll");
+            assert(sc.get("u").number == .5 && sc.get("v").type == Value::Null && sc.get("wobble").get("seconds").number == 2 && sc.get("wobble").get("v").number == .05);
+            for (const char* wrong : {"{}", "{\"u\": 0}", "{\"u\": 11}", "{\"w\": 1}", "{\"u\": 1, \"wobble\": {\"u\": 0.1}}", "{\"wobble\": {\"seconds\": 2}}",
+                                      "{\"u\": 1, \"wobble\": {\"u\": 2, \"seconds\": 2}}", "{\"u\": 1, \"wobble\": {\"u\": 0.1, \"seconds\": 30}}"})
+                assert(!with(std::string(", \"scroll\": ") + wrong) && why.find("scroll") != std::string::npos);
+            assert(with(", \"scroll\": {\"v\": -1}", std::min(kMaxScrolling, kMaxExtraMaterials)));
+            if constexpr (kMaxExtraMaterials > kMaxScrolling) assert(!with(", \"scroll\": {\"v\": -1}", kMaxScrolling + 1) && why.find("scroll") != std::string::npos);
         }
         // check: a missing picture and a size the builder refuses are errors at the extra material's field
         auto png = [](uint32_t w, uint32_t h) {
@@ -1406,6 +1417,18 @@ int main() {
         assert(native_actor("bokoblin", "shield", "", 0, n, w, 0, 0, &bk) && n.name == "Bk" && n.params == 0xFFFF3720u && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
         bk.path_closed = false, bk.sight = 0;
         assert(native_actor("bokoblin", "", "", 0, n, w, 0, 0, &bk) && n.params == 0xFFFFFF00u && !n.path_loop);
+        // its patrol notices Link at its own sight only with "sight_m" (the game's patrols keep l_bkHIO's 10 m); the byte
+        // gives tens of units: 15 m is byte 150, 1500 units
+        RoomActor guard;
+        guard.actor = "bokoblin", guard.puzzle.path = {{0, 0, 0}, {600, 0, 0}};
+        assert(!patrol_sight(guard));
+        guard.puzzle.sight = 15;
+        assert(patrol_sight(guard) && native_actor("bokoblin", "", "", 0, n, w, 0, 0, &guard.puzzle) && sight_distance(uint8_t(n.params >> 8)) == 1500.f);
+        RoomActor standing = guard;
+        standing.puzzle.path.clear();  // a standing one: the game uses its sight byte itself
+        RoomActor other = guard;
+        other.actor = "darknut";
+        assert(!patrol_sight(standing) && !patrol_sight(other) && sight_distance(0xFF) == 0.f && sight_distance(55) == 550.f);
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 

@@ -468,6 +468,39 @@ int main() {
         g.arm();
         assert(g.step(false, true) == G::Step::GiveUp);  // another demo took over meanwhile
     }
+    // the cast a demo hands on to the next demo of its scene: same id for the same thing
+    {
+        const D::Demo one = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},
+            {"id":"wren","character":"wren"},{"id":"roc","actor":"Dk","params":"0x00000001"},{"id":"bird","model":{"archive":"Kamome","file":"ka.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        const D::Demo two = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"roc","actor":"Dk","params":"0x00000001"},
+            {"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},{"id":"wren","character":"wren"},{"id":"bird","model":{"archive":"Kamome","file":"kb.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        assert(D::carried(one.actors, two.actors) == (std::vector<std::string>{"roc", "hoho", "wren"}));  // not the bird (another model), not hidden ones or Link
+        auto other = two;
+        other.actors[0].params = 2;           // another Dk
+        other.actors[2].character = "nine";   // another character under the same id
+        assert(D::carried(one.actors, other.actors) == (std::vector<std::string>{"hoho"}));
+        assert(D::carried(one.actors, {}).empty() && D::carried({}, two.actors).empty());
+        // a chained demo with six messages still carries its cast: the capture's frame (the game's counter) reaches
+        // the end before the game ends the demo on its own time; one step of lag a message would have missed it
+        {
+            const uint32_t at[6] = {10, 11, 20, 35, 50, 55}, frames = 60;
+            uint32_t game = 0, stb = 0, next = 0, wait = 0, counted = 0;
+            bool suspended = false, captured = false, lagged = false;
+            while (stb < frames) {  // the game ends the demo when its own time reaches the end
+                ++game;
+                if (suspended && wait == 0) suspended = false, ++next;
+                if (suspended) --wait;
+                else if (++stb; next < 6 && stb == at[next]) suspended = true, wait = 3 + next;
+                if (suspended) ++counted;
+                captured |= stb < frames && D::carry_due(game, frames);
+                lagged |= stb < frames && D::carry_due(game - counted, frames);
+            }
+            assert(captured && !lagged);
+            assert(!D::carry_due(10, 0) && !D::carry_due(57, 60) && D::carry_due(58, 60));
+        }
+    }
     // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
     {
         namespace G = demo_start_gate;
