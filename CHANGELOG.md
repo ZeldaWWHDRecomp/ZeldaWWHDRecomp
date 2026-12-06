@@ -1059,6 +1059,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
 - **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
   its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
   vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's

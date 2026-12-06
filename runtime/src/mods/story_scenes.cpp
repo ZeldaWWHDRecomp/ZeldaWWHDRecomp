@@ -558,11 +558,12 @@ public:
             if(poll==2)return StepResult::Complete;
             if(poll==3){LOG("[scenes] demo failed: %s",why.c_str());return StepResult::Failed;}
             if(poll==0)return StepResult::Failed;
+            if(poll==4)return StepResult::Waiting;  // a demo message waits for the press (the demo stands still too)
             return StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Choice){
             if(!g_message_phase){const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;const uint32_t status=call(kMessageStatus,{manager});if(status!=0&&status!=15)return StepResult::Running;story_mail::choice_carrier(kCarrier);if(!story_scene_choice::begin(g_cpu,g_choice_labels,step.default_choice)){story_mail::choice_carrier(0);return StepResult::Failed;}g_message_phase=1;return StepResult::Running;}
             unsigned selected=0;const auto result=story_scene_choice::poll(g_cpu,selected);if(result==story_scene_choice::Result::Failed){story_mail::choice_carrier(0);return StepResult::Failed;}
-            if(result==story_scene_choice::Result::Complete){story_mail::choice_carrier(0);if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Running;
+            if(result==story_scene_choice::Result::Complete){story_mail::choice_carrier(0);if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Waiting;  // the choice is open
         }else if(step.kind==SceneStep::Kind::Walk||(step.kind==SceneStep::Kind::Move&&identity(resolve(step.actor)).token)){
             const uint32_t actor=resolve(step.actor);const auto value=identity(actor);if(!value.token||actor!=ld32(g_scratch+176)||value.process_id!=ld32(g_scratch+180))return StepResult::Failed;mod_actor::MotionState state;if(!mod_actor::get_motion(g_cpu,value,state))return StepResult::Failed;return state.finished?StepResult::Complete:StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Move) {
@@ -594,7 +595,7 @@ public:
             const uint32_t status=call(kMessageStatus,{manager});
             if(g_message_phase==1&&status==14){call(kSetMessageStatus,{manager,16});g_message_phase=2;}
             else if(g_message_phase==2&&(status==18)){call(kSetMessageStatus,{manager,19});story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}
-            return StepResult::Running;
+            return g_message_phase==2?StepResult::Waiting:StepResult::Running;  // shown: the player reads it
         }
         return elapsed>=std::max(1u,step.frames)?StepResult::Complete:StepResult::Running;
     }
