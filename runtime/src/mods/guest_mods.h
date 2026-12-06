@@ -18,6 +18,10 @@ namespace story_native_event_depth {class Tracker;struct Call;}
 namespace story_native_outer_return {class OuterReturn;}
 namespace story_native_restore_resume {class Boundary;}
 namespace guestmods {
+// The editor's check of a "game_clips" model against the game's model (guest_mods.cpp; game_clips.py --check):
+// 0 fine (result: the tool's JSON), 1 a problem (why), -1 not checked here (why).
+int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, std::string& result,
+                     std::string& why);
 // Internal observer capability only; registration does not install hooks, change
 // owners, publish native events or enable any public route. Immutable once set.
 // Resolver is pure/noexcept and supplies a persistent Tracker and fresh native
