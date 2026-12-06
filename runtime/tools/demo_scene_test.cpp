@@ -428,6 +428,24 @@ int main() {
         other.actors[2].character = "nine";   // another character under the same id
         assert(D::carried(one.actors, other.actors) == (std::vector<std::string>{"hoho"}));
         assert(D::carried(one.actors, {}).empty() && D::carried({}, two.actors).empty());
+        // a chained demo with six messages still carries its cast: the capture's frame (the game's counter) reaches
+        // the end before the game ends the demo on its own time; one step of lag a message would have missed it
+        {
+            const uint32_t at[6] = {10, 11, 20, 35, 50, 55}, frames = 60;
+            uint32_t game = 0, stb = 0, next = 0, wait = 0, counted = 0;
+            bool suspended = false, captured = false, lagged = false;
+            while (stb < frames) {  // the game ends the demo when its own time reaches the end
+                ++game;
+                if (suspended && wait == 0) suspended = false, ++next;
+                if (suspended) --wait;
+                else if (++stb; next < 6 && stb == at[next]) suspended = true, wait = 3 + next;
+                if (suspended) ++counted;
+                captured |= stb < frames && D::carry_due(game, frames);
+                lagged |= stb < frames && D::carry_due(game - counted, frames);
+            }
+            assert(captured && !lagged);
+            assert(!D::carry_due(10, 0) && !D::carry_due(57, 60) && D::carry_due(58, 60));
+        }
     }
     // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
     {

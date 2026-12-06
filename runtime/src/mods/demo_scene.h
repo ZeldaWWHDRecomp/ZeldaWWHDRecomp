@@ -103,6 +103,11 @@ inline std::vector<std::string> carried(const std::vector<Actor>& before, const 
             if (carries(a, b)) { out.push_back(b.id); break; }
     return out;
 }
+// When the carry takes the demo's cast, near its end: by the game's frame counter, which runs on at message points
+// while the demo's own time stands, so it is never behind the demo and the capture comes before the game ends it,
+// however many messages the demo has (`frames`: the demo's length)
+inline constexpr uint32_t kCarryLead = 2;
+inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h

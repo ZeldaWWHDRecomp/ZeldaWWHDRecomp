@@ -571,7 +571,7 @@ void carry_capture(Cpu* c) {
     if (!g_carry_models.empty()) LOG("[demo] %zu model actor(s) stay for the scene's next demo", g_carry_models.size());
 }
 void carry_near_end(Cpu* c) {
-    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && g_demo.frames && ld32(kDemoFrame) + 2 >= g_demo.frames) carry_capture(c);
+    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && demo_scene::carry_due(ld32(kDemoFrame), g_demo.frames)) carry_capture(c);
 }
 void carry_drop_models(Cpu* c, bool all, const std::vector<std::string>& keep = {}) {
     for (auto it = g_carry_models.begin(); it != g_carry_models.end();) {
