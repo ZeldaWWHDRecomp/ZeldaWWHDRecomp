@@ -49,7 +49,7 @@ const std::vector<CommandInfo> kCommands = {
      true},
     {"move_actor", "Moves a placed actor.", {{"id", "string", "", true}, {"position", "point", "{x, y, z} in world units", true}, {"mod", "string", ""}}, true},
     {"rotate_actor", "Turns a placed actor.", {{"id", "string", "", true}, {"rotation", "point", "{x, y, z} in degrees", true}, {"mod", "string", ""}}, true},
-    {"scale_actor", "Scales a placed actor.", {{"id", "string", "", true}, {"scale", "point", "{x, y, z}, each above 0 and up to 10", true}, {"mod", "string", ""}}, true},
+    {"scale_actor", "Scales a placed actor.", {{"id", "string", "", true}, {"scale", "point", "{x, y, z}, each above 0 and up to 25.5", true}, {"mod", "string", ""}}, true},
     {"set_dialogue", "Sets what a placed actor says (up to three lines).", {{"id", "string", "", true}, {"lines", "any", "a string or a list of up to three strings", true}, {"mod", "string", ""}}, true},
     {"list_models", "The open mod's models and the actors that use them.", {{"mod", "string", ""}}},
     {"list_scenes", "The open mod's scenes.", {{"mod", "string", ""}}},

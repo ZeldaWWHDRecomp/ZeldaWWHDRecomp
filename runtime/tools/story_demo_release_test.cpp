@@ -34,7 +34,7 @@ namespace mod_actor {
 bool identify(Cpu*, uint32_t, Identity&) { return false; }
 bool begin_scene(Cpu*, const Identity&, uint32_t) { return false; }
 bool end_scene(Cpu*, const Identity&, uint32_t) { return false; }
-bool scene_animation(Cpu*, const Identity&, uint32_t, const std::string&, float, bool) { return false; }
+bool scene_animation(Cpu*, const Identity&, uint32_t, const std::string&, float, bool, bool) { return false; }
 bool scene_pose(Cpu*, const Identity&, uint32_t, story_notebook::WorldPoint, story_notebook::WorldPoint) { return false; }
 }  // namespace mod_actor
 namespace story_demo_parts {

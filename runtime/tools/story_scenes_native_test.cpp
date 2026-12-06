@@ -112,7 +112,7 @@ bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoi
 bool begin_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.mod=="mod"&&id.token==1&&id.process_id==ld32(kActor+4));if(actor_lease&&actor_lease!=lease)return false;actor_lease=lease;++actor_claims;return true;}
 bool end_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.process_id==ld32(kActor+4)&&lease==actor_lease);actor_lease=0;++actor_releases;return true;}
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>& points,float speed){assert(lease==actor_lease&&points.size()>=2&&speed>0);++actor_paths;last_path=points;walk_finished=false;return true;}
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop,bool){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}

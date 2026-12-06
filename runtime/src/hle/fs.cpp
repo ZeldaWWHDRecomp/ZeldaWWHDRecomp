@@ -3,6 +3,7 @@
 //   /vol/code/...     -> <game>/code/...
 //   /vol/meta/...     -> <game>/meta/...
 //   /vol/save/...     -> <save dir>/...
+#include "../mods/game_archive_copies.h"
 #include "../mods/story_mail.h"
 #include "../mods/actor_model_cache.h"
 #include "../mods/game_layouts.h"
@@ -209,6 +210,7 @@ std::string merged_language_pack(const std::string& guest, const std::string& mo
 std::string read_path(const std::string& guest,const std::string& mode="rb") {
     if(const char* trace=std::getenv("WWHD_MOD_ACTOR_HEAPS");trace&&std::string(trace)=="1"&&guest.find("/mod")!=std::string::npos)LOG("[mod_actor_fs] %s mode=%s override=%s",guest.c_str(),mode.c_str(),actor_model_cache::archive_for(guest).c_str());
     if(mode=="r"||mode=="rb")if(auto model=actor_model_cache::archive_for(guest);!model.empty())return model;
+    if(mode=="r"||mode=="rb")if(auto copy=game_archive_copies::path_for(guest);!copy.empty())return copy;  // a game archive's renamed copy (game_archive_copies.h)
     if(mode=="r"||mode=="rb")if(auto model=story_mail::model_override(guest);!model.empty())return model;  // the story notebook's model
     if(mode=="r"||mode=="rb")if(auto lyt=story_lyt_screen::archive_for(guest);!lyt.empty())return lyt;  // a story layout (story_lyt_screen.h)
     if(mode=="r"||mode=="rb")if(auto stage=mod_stages::archive_for(guest);!stage.empty())return stage;  // a mod stage (mod_stages.h)
