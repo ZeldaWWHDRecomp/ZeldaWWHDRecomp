@@ -1120,6 +1120,14 @@ void demo_tools() {
     CHECK(!is_error(v) && lanes.find("\"bird.position\"") != std::string::npos && lanes.find("Up there!") != std::string::npos && lanes.find("problem") == std::string::npos);
     v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":45,"move":false})"));
     CHECK(!is_error(v) && text_of(v).find("\"y\":800") != std::string::npos);
+    // the demo's fades through the step tool: a white fade in, a warm fade out; demo_lanes reports them; a colour out of
+    // range is the game's refusal
+    CHECK(!is_error(call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_in":{"hold":5,"color":[1,1,1]},"fade_out":{"frame":80,"color":[1,0.9,0.8]}}})"))));
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("\"fade_out\":{") != std::string::npos && text_of(v).find("\"hold\":5") != std::string::npos);
+    v = call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_out":{"frame":80,"color":[3,0,0]}}})"));
+    CHECK(is_error(v) && text_of(v).find("fade_out color") != std::string::npos);
+    CHECK(!is_error(call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_in":null,"fade_out":null}})"))));
     // one key edit, one undo step
     CHECK(!is_error(call(h, "remove_demo_key", json(R"({"scene":"flight","step":1,"lane":"bird.position","frame":45})"))));
     CHECK(text_of(call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"))).find("\"keys\":[0,90]") != std::string::npos);
