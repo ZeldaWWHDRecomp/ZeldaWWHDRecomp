@@ -23,8 +23,8 @@ what is on `devel` and not released yet (also in the
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
   and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
-  on Y and still confirm with the bottom button and go back with the right one. Unbound by default: the menus use A
-  and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
   back when the scene ends. (`docs/mod-sdk-v3.md`,

@@ -477,6 +477,12 @@ void merge_buttons(input::PadState& s, const input::PadState& b);
 std::array<int, 2> menu_pads(const std::array<int, kActionCount>& pad);
 // The same for the keyboard: confirm's and back's keys (two slots each); none: A's / B's keys
 std::array<std::array<int, kKeysPerAction>, 2> menu_keys(const Mapping& m);
+// The bindings as the menus read them (outside play): A and B on menu_pads, and a game button whose input a menu
+// input took moves to the A or B input left free (X on the bottom button with Menu confirm there: X goes to B's
+// old input, so the item menu can still assign X). The menu actions themselves are unbound in it. Without menu
+// bindings: the bindings unchanged.
+std::array<int, kActionCount> menu_view(const std::array<int, kActionCount>& pad);
+std::array<std::array<int, kKeysPerAction>, kActionCount> menu_key_view(const Mapping& m);
 inline uint32_t menu_buttons(const input::PadState& s) { return (s.buttons & ~s.menu_off) | s.menu_on; }
 void set_menu_buttons(input::PadState& s, uint32_t menu);  // menu_on / menu_off from the buttons outside play
 // The game's A / B as the menus read them (mods/controller_play.cpp, once per read): outside play
@@ -493,6 +499,12 @@ struct MenuGate {
 // to the A or B input it freed. Unbound faces: by position.
 std::array<int, 4> menu_faces(const std::array<int, kActionCount>& pad);
 int menu_input(int action);  // menu_faces of the controller in use (as face_input), action kA..kY
+// The game's button pictures (button_glyphs, active_prompt_style) follow the menu bindings outside play: the
+// hosts' game read tells (mods/controller_play.cpp); a change bumps generation() only for a set with menu bindings.
+void set_menu_context(bool menus);
+bool menu_context();
+Mapping menu_prompt_view(const Mapping& m);  // pad = menu_view, keys = menu_key_view
+Mapping prompt_mapping();  // current(), as menu_prompt_view outside play (keyboard prompts)
 // Slow walk (issue #626): with input::kVirtSlowWalk held, the left stick's length times `share` (clamped
 // to kMinSlowWalk..kMaxSlowWalk), direction kept. The hosts call it on the merged pad (keyboard, controllers,
 // touch), after the dead zone and range, before the game reads it.

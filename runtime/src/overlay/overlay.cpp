@@ -4876,4 +4876,7 @@ void linearize_colors(ImDrawData* d,bool fresh_copy) {
         }
 }
 
+// WWHD_TEST_PAD's controller inputs now (see test_pad), for the hosts' WWHD_TEST_PAD_GAME
+void test_pad_values(float* v) { test_pad(v); }
+
 }  // namespace overlay

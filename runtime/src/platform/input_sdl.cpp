@@ -1618,6 +1618,14 @@ PadState read() {
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
     if (no_host) s = PadState{};
+    // debug: WWHD_TEST_PAD_GAME=1 also plays WWHD_TEST_PAD's held inputs into the game as one controller with
+    // the shared bindings (scripted controller runs; WWHD_TEST_PAD alone reaches only the overlay)
+    static const bool test_pad_game = getenv("WWHD_TEST_PAD_GAME") && getenv("WWHD_TEST_PAD");
+    if (test_pad_game) {
+        float v[input_map::kPadCount] = {};
+        overlay::test_pad_values(v);
+        s = input_map::combine(s, input_map::controller_state(input_map::current(), v));
+    }
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
     s.buttons |= dsweep::pad_buttons(frame);  // a title D-sweep (setup) passes the boot's notice screen

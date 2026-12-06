@@ -884,25 +884,11 @@ input::PadState keyboard_state(const Mapping& m, const bool* keys, int count) {
         }
     // issue #858: outside play a bound Menu confirm / Menu back key presses A / B instead of A / B's own
     // keys, and nothing else
-    const auto mk = menu_keys(m);
-    const auto menu_key = [&](int k) {
-        for (const auto& set : mk)
-            for (int c : set) if (c != kNoKey && c == k) return true;
-        return false;
-    };
-    const auto held = [&](int k) { return k >= 0 && k < count && keys[k]; };
+    const auto kv = menu_key_view(m);
     uint32_t menu = 0;
-    for (int a = 0; a < kScreenshot; a++) {
-        const uint32_t bit = action_bit(a);
-        if (!bit) continue;
-        const int over = a == kA ? 0 : a == kB ? 1 : -1;
-        if (over >= 0 && (mk[over][0] != kNoKey || mk[over][1] != kNoKey)) {
-            if (held(mk[over][0]) || held(mk[over][1])) menu |= bit;
-            continue;
-        }
-        for (int k : m.keys[a])
-            if (held(k) && !menu_key(k)) menu |= bit;
-    }
+    for (int a = 0; a < kScreenshot; a++)
+        for (int k : kv[a])
+            if (k >= 0 && k < count && keys[k]) menu |= action_bit(a);
     set_menu_buttons(s, menu);
     s.lx = v[kLRight] - v[kLLeft];
     s.ly = v[kLUp] - v[kLDown];
@@ -946,6 +932,30 @@ std::array<int, 2> menu_pads(const std::array<int, kActionCount>& pad) {
     return {c, b};
 }
 
+std::array<std::array<int, kKeysPerAction>, kActionCount> menu_key_view(const Mapping& m) {
+    auto v = m.keys;
+    const auto mk = menu_keys(m);
+    v[kMenuConfirm] = v[kMenuBack] = {kNoKey, kNoKey};
+    const auto bound = [](const std::array<int, kKeysPerAction>& k) { return k[0] != kNoKey || k[1] != kNoKey; };
+    if (!bound(mk[0]) && !bound(mk[1])) return v;
+    if (bound(mk[0])) v[kA] = mk[0];
+    if (bound(mk[1])) v[kB] = mk[1];
+    const auto in = [](const std::array<int, kKeysPerAction>& set, int k) { return k != kNoKey && (set[0] == k || set[1] == k); };
+    const auto menu_key = [&](int k) { return (bound(mk[0]) && in(mk[0], k)) || (bound(mk[1]) && in(mk[1], k)); };
+    std::vector<int> freed;
+    for (int a : {(int)kA, (int)kB})
+        for (int k : m.keys[a])
+            if (k != kNoKey && !in(v[kA], k) && !in(v[kB], k) && std::find(freed.begin(), freed.end(), k) == freed.end())
+                freed.push_back(k);
+    size_t next = 0;
+    for (int a = 0; a < kScreenshot; a++) {
+        if (a == kA || a == kB || !action_bit(a)) continue;
+        for (int& k : v[a])
+            if (menu_key(k)) k = next < freed.size() ? freed[next++] : kNoKey;
+    }
+    return v;
+}
+
 std::array<std::array<int, kKeysPerAction>, 2> menu_keys(const Mapping& m) {
     const auto none = [](const std::array<int, kKeysPerAction>& k) { return k[0] == kNoKey && k[1] == kNoKey; };
     const auto meets = [](const std::array<int, kKeysPerAction>& x, const std::array<int, kKeysPerAction>& y) {
@@ -959,22 +969,33 @@ std::array<std::array<int, kKeysPerAction>, 2> menu_keys(const Mapping& m) {
     return r;
 }
 
-// issue #858: the buttons the held controller inputs press outside play (`held(p)`: input p is held): the
-// menu inputs press A / B, and A / B's own inputs and every game button on a menu input press nothing
+std::array<int, kActionCount> menu_view(const std::array<int, kActionCount>& pad) {
+    std::array<int, kActionCount> v = pad;
+    const auto mp = menu_pads(pad);
+    v[kMenuConfirm] = v[kMenuBack] = kPadNone;
+    if (mp[0] == kPadNone && mp[1] == kPadNone) return v;
+    if (mp[0] != kPadNone) v[kA] = mp[0];
+    if (mp[1] != kPadNone) v[kB] = mp[1];
+    // A's and B's play inputs that no menu input took: free for the buttons the menu inputs displaced
+    int freed[2] = {kPadNone, kPadNone}, n = 0;
+    for (int old : {pad[kA], pad[kB]})
+        if (old != kPadNone && old != v[kA] && old != v[kB] && (n == 0 || freed[0] != old)) freed[n++] = old;
+    int next = 0;
+    for (int a = 0; a < kScreenshot; a++) {
+        if (a == kA || a == kB || !action_bit(a) || pad[a] == kPadNone) continue;
+        if ((mp[0] != kPadNone && pad[a] == mp[0]) || (mp[1] != kPadNone && pad[a] == mp[1]))
+            v[a] = next < n ? freed[next++] : kPadNone;
+    }
+    return v;
+}
+
+// issue #858: the buttons the held controller inputs press outside play (`held(p)`: input p is held)
 template <class Held>
 static uint32_t menu_from(const std::array<int, kActionCount>& pad, Held held) {
-    const auto mp = menu_pads(pad);
+    const auto v = menu_view(pad);
     uint32_t menu = 0;
-    for (int a = 0; a < kScreenshot; a++) {
-        const uint32_t bit = action_bit(a);
-        if (!bit) continue;
-        const int over = a == kA ? 0 : a == kB ? 1 : -1;
-        if (over >= 0 && mp[over] != kPadNone) {
-            if (held(mp[over])) menu |= bit;
-            continue;
-        }
-        if (pad[a] != kPadNone && pad[a] != mp[0] && pad[a] != mp[1] && held(pad[a])) menu |= bit;
-    }
+    for (int a = 0; a < kScreenshot; a++)
+        if (action_bit(a) && v[a] != kPadNone && held(v[a])) menu |= action_bit(a);
     return menu;
 }
 
@@ -1180,7 +1201,29 @@ Mapping active_view(const Mapping& m) {
     return guid.empty() && name.empty() ? m : view_for(m, profile_index(m, guid, name));
 }
 
-PromptStyle active_prompt_style() { return prompt_style(active_view(current()), pad_family(), input_device()); }
+// issue #858: outside play the button pictures follow the menu bindings (Menu confirm's button is the A picture)
+static std::atomic<bool> g_menu_context{false};
+static bool has_menu_bindings(const Mapping& m) {
+    const auto mp = menu_pads(m.pad);
+    const auto mk = menu_keys(m);
+    return mp[0] != kPadNone || mp[1] != kPadNone || mk[0][0] != kNoKey || mk[0][1] != kNoKey || mk[1][0] != kNoKey ||
+           mk[1][1] != kNoKey;
+}
+Mapping menu_prompt_view(const Mapping& m) {
+    Mapping v = m;
+    v.pad = menu_view(m.pad);
+    v.keys = menu_key_view(m);
+    return v;
+}
+bool menu_context() { return g_menu_context.load(std::memory_order_relaxed); }
+Mapping prompt_mapping() {
+    const Mapping m = current();
+    return menu_context() ? menu_prompt_view(m) : m;
+}
+PromptStyle active_prompt_style() {
+    const Mapping v = active_view(current());
+    return prompt_style(menu_context() ? menu_prompt_view(v) : v, pad_family(), input_device());
+}
 
 void store_view(Mapping& m, const Mapping& view, int index) {
     if (index < 0 || index >= (int)m.controllers.size()) {
@@ -1258,19 +1301,11 @@ uint32_t MenuGate::apply(const input::PadState& s, bool play) {
 }
 
 std::array<int, 4> menu_faces(const std::array<int, kActionCount>& pad) {
-    std::array<int, 4> f;
-    for (int i = 0; i < 4; i++) f[i] = pad[kA + i] != kPadNone ? pad[kA + i] : kFaceByPosition[i];
-    const int a = f[0], b = f[1];
-    const auto mp = menu_pads(pad);
-    if (mp[0] != kPadNone) f[0] = mp[0];
-    if (mp[1] != kPadNone) f[1] = mp[1];
-    for (int i = 2; i < 4; i++) {
-        if (f[i] != f[0] && f[i] != f[1]) continue;
-        f[i] = kPadNone;
-        for (int c : {a, b})
-            if (c != f[0] && c != f[1] && c != f[5 - i]) { f[i] = c; break; }
-    }
-    return f;
+    auto filled = pad;
+    for (int i = 0; i < 4; i++)
+        if (filled[kA + i] == kPadNone) filled[kA + i] = kFaceByPosition[i];
+    const auto v = menu_view(filled);
+    return {v[kA], v[kB], v[kX], v[kY]};
 }
 
 input::PadState combine(const input::PadState& a, const input::PadState& b) {
@@ -2102,6 +2137,15 @@ void set_current(const Mapping& requested, bool save) {
 }
 
 uint32_t generation() { return g_gen.load(); }
+
+void set_menu_context(bool menus) {
+    if (g_menu_context.exchange(menus, std::memory_order_relaxed) == menus) return;
+    // only a set with menu bindings looks different in menus: then the prompts are rebuilt once (button_glyphs)
+    const Mapping m = current();
+    bool any = has_menu_bindings(m);
+    for (const auto& c : m.controllers) any = any || menu_pads(c.pad)[0] != kPadNone || menu_pads(c.pad)[1] != kPadNone;
+    if (any) g_gen++;
+}
 bool file_select_quit() { return g_file_select_quit.load(std::memory_order_relaxed); }
 bool skip_controller_selection() { return g_skip_controller_selection.load(std::memory_order_relaxed); }
 bool background_controllers() { return g_background_controllers.load(std::memory_order_relaxed); }

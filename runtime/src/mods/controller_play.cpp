@@ -54,6 +54,7 @@ void pad_play_rules(input::PadState& p) {
     // (input_map::menu_buttons); a button held across the change between the two is held back until let go
     {
         static input_map::MenuGate gate;
+        input_map::set_menu_context(!in_play);  // the button pictures follow the menu bindings outside play
         const uint32_t was = p.buttons;
         p.buttons = gate.apply(p, in_play);
         if (trace_on() && p.buttons != was) trace("menu buttons: %04X -> %04X (%s)", was, p.buttons, in_play ? "in play" : "menus");

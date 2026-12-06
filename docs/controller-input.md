@@ -236,13 +236,14 @@ lines under Slow walk: a controller input and a key each. They are the A and B t
 separate from the A and B that Link uses while you play. So the sword can sit on Y while the menus
 still confirm with the bottom button and go back with the right one, as on an Xbox or a Switch.
 
-They apply whenever Link is not under your control: the title screen and file select, the pause and
-item menus, talks and message choices, shops, cutscenes, and the Settings overlay with its on-screen
-keyboard. While you play, A and B stay as bound. Outside play, a bound Menu confirm input presses only
-A there (it never also uses or assigns the item it carries in play), and A's own inputs press nothing
-of their own. The same goes for Menu back and B. A button held when the game switches between play
-and a menu stays idle until you let go. Closing a message with the button that is your sword in play
-does not also swing the sword.
+They apply whenever Link is not under your control: the title screen and file select, the pause and item
+menus, talks and message choices, shops, cutscenes, and the Settings overlay with its on-screen
+keyboard. While you play, A and B stay as bound. Outside play, a bound Menu confirm input presses only A
+there (it never also uses or assigns the item it carries in play), and the same goes for Menu back and
+B. A game button that loses its input to them in menus moves to A's or B's play input, which the menus
+no longer use, so the item menu can still assign every item button. A button held when the game switches
+between play and a menu stays idle until you let go. Closing a message with the button that is your
+sword in play does not also swing the sword.
 
 Unbound (the default, shown as **as A** / **as B**), the menus read A's and B's own inputs as before,
 so nothing changes until you bind one. If only one is bound and it sits on the other's button (Menu
@@ -254,12 +255,13 @@ unbound.
 Example with an Xbox controller and the default layout (by position: bottom = Wii U B, right = A,
 top = X): bind Wii U **B** (the sword) to Y (top), Wii U **X** to A (bottom), **Menu confirm** to A
 (bottom) and **Menu back** to B (right). In play the top button swings the sword and the bottom
-button uses the X item. In menus the bottom button confirms and the right one goes back.
+button uses the X item. In menus the bottom button confirms, the right one goes back and the top one
+is X.
 
-The button pictures in the game (Controls › Button prompts) follow the play bindings: in a menu, the
-picture for A shows A's play button, not Menu confirm's. Saved as `MenuConfirm` and `MenuBack` in
-`keyboard` and `controller` (and in each controller's own bindings). Older files load with both
-unbound.
+The button pictures in the game (Controls › Button prompts) follow them too: in menus, talks and the
+title, the A picture shows Menu confirm's button and the B picture Menu back's; in play they show the
+play bindings again. Saved as `MenuConfirm` and `MenuBack` in `keyboard` and `controller` (and in each
+controller's own bindings). Older files load with both unbound.
 
 ## The item ring
 

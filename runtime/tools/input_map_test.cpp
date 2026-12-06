@@ -1778,7 +1778,14 @@ static void test_menu_bindings() {
     auto south = pad(m, {kPadA}), east = pad(m, {kPadB}), north = pad(m, {kPadY});
     CHECK(south.buttons == X && menu_buttons(south) == A);   // play: the item; menus: confirm only
     CHECK(east.buttons == A && menu_buttons(east) == B);     // play: A (action); menus: back
-    CHECK(north.buttons == B && menu_buttons(north) == 0);   // play: the sword; menus: nothing (B is east's)
+    CHECK(north.buttons == B && menu_buttons(north) == X);   // play: the sword; menus: X, moved off south (item menu)
+    {
+        const auto v = menu_view(m.pad);
+        CHECK(v[kA] == kPadA && v[kB] == kPadB && v[kX] == kPadY && v[kY] == kPadX);
+        CHECK(v[kMenuConfirm] == kPadNone && v[kMenuBack] == kPadNone);
+        for (int a = kL; a < kScreenshot; a++) CHECK(v[a] == m.pad[a]);  // the rest unchanged
+        CHECK(menu_view(d.pad) == ([&] { auto x = d.pad; return x; })());  // no menu bindings: unchanged
+    }
     CHECK(menu_buttons(pad(m, {kPadX})) == Y);               // west stays Y in both
     CHECK(menu_buttons(pad(m, {kPadA, kPadB})) == (A | B));
     // a confirm on a button no game action uses: only the menus read it
@@ -1794,7 +1801,8 @@ static void test_menu_bindings() {
     auto i = press(k, {kVK_ANSI_I});
     CHECK(i.buttons == Y && menu_buttons(i) == A);
     auto kk = press(k, {kVK_ANSI_K});
-    CHECK(kk.buttons == A && menu_buttons(kk) == 0);
+    CHECK(kk.buttons == A && menu_buttons(kk) == Y);  // A's freed key carries Y (moved off I) in menus
+    CHECK(menu_key_view(k)[kY][0] == kVK_ANSI_K && menu_key_view(k)[kA][0] == kVK_ANSI_I);
     CHECK(menu_buttons(press(k, {kVK_ANSI_J})) == B);
     // the keyboard's binding does not change a controller's (and the other way round)
     CHECK(menu_buttons(pad(k, {kPadB})) == A && menu_buttons(press(m, {kVK_ANSI_K})) == A);
@@ -1924,13 +1932,36 @@ static void test_menu_bindings() {
         pr.controllers.push_back(c);
         CHECK(from_json(to_json(pr), r, &err) && r.controllers.size() == 1 && r.controllers[0].pad[kMenuConfirm] == kPadA);
     }
-    // the menu bindings never change the prompt look (it reads only A, B, X, Y)
+    // the button pictures: in play the menu bindings change nothing; in menus (menu_prompt_view) the A picture is
+    // Menu confirm's button
     {
         Mapping q = d;
         q.pad[kMenuConfirm] = kPadA;
         q.pad[kMenuBack] = kPadB;
         for (PadFamily fam : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo})
             CHECK(prompt_style(q, fam) == prompt_style(d, fam));
+        const auto play = prompt_style(d, PadFamily::kXbox), menus = prompt_style(menu_prompt_view(q), PadFamily::kXbox);
+        CHECK(play.buttons[0] == 1 && play.buttons[1] == 0);    // play: A is the right button, B the bottom one
+        CHECK(menus.buttons[0] == 0 && menus.buttons[1] == 1);  // menus: A (confirm) bottom, B (back) right
+        CHECK(prompt_style(menu_prompt_view(d), PadFamily::kXbox) == play);  // no menu bindings: the same
+        Mapping kq = d;
+        kq.keys[kMenuConfirm] = {kVK_ANSI_G, kNoKey};
+        CHECK(prompt_key_label(menu_prompt_view(kq), kA) == "G" && prompt_key_label(kq, kA) == "K");
+        // the hosts report the context; only a set with menu bindings rebuilds the prompts
+        set_current(d, false);
+        uint32_t g0 = generation();
+        set_menu_context(true);
+        CHECK(menu_context() && generation() == g0);
+        set_menu_context(false);
+        set_current(q, false);
+        g0 = generation();
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);  // no change: no rebuild
+        set_menu_context(false);
+        CHECK(generation() == g0 + 2 && !menu_context());
+        set_current(Mapping::defaults(), false);
     }
 }
 
