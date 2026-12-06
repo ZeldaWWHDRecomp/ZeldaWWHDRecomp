@@ -2061,7 +2061,7 @@ void code_mod_dialog() {
 #endif
     if(popup::begin("Rebuild code-mod support",true,0,closable)) {
         // the X, a tap outside, Esc or B: Later, Hide or Cancel (never cancels a rebuild on desktop)
-        const bool back=navigation_pressed(input_map::face_input(input_map::kB));
+        const bool back=navigation_pressed(input_map::menu_input(input_map::kB));
         const bool dismissed=popup::dismissed(back);
         if(dismissed&&back)g_pad_b_used=true;
         ImGui::PushTextWrapPos(popup::wrap_pos(30));
@@ -2133,7 +2133,7 @@ void restart_notice_frame(bool draw) {
                          ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive();
     const bool open = g_restart_notice.update(g_restart_items, ImGui::GetTime(), blocked);
     if (!draw) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     auto answer = restart::dialog(g_restart_notice, open, restart_possible(code), back);
     if (answer == restart::Answer::Later && back) g_pad_b_used = true;
     if (answer == restart::Answer::RestartNow) restart_now(code.ready);
@@ -2499,7 +2499,7 @@ modsui::Host& mods_host() {
 
 void tab_mods() {
     auto& h = mods_host();
-    h.back = navigation_pressed(input_map::face_input(input_map::kB));
+    h.back = navigation_pressed(input_map::menu_input(input_map::kB));
     modsui::draw(h, restart::summary(g_restart_items));
     if (h.b_used) g_pad_b_used = true;
 }
@@ -2742,7 +2742,7 @@ void load_gyro() {
 // the Gyro dialog (Controls > Controller > Gyro..., gyro_popup.h): what it changes is saved at once
 void gyro_window(bool& open) {
     motion::Settings g = motion::settings(), before = g;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     if (gyro::dialog(open, g, back)) g_pad_b_used = true;  // B closed the dialog: the menu stays open
     open = false;
     if (!(g == before)) save_gyro(g);
@@ -2800,7 +2800,7 @@ void controller_setup_frame() {
     io.values = pad && int(pad->values.size()) >= input_map::kPadCount ? pad->values.data() : nullptr;
     io.labels = labels;
     io.now = now_s();
-    io.back = !setup_state().takes_controller() && navigation_pressed(input_map::face_input(input_map::kB));
+    io.back = !setup_state().takes_controller() && navigation_pressed(input_map::menu_input(input_map::kB));
     const Answer a = frame(setup_state(), input_map::current(), io);
     if (io.back) g_pad_b_used = true;  // B answered the setup: the menu stays open
     // its own steps take the controller: no shortcut (hold Select closes the menu) while they run
@@ -2857,7 +2857,7 @@ void touch_question_check(bool open) {
 }
 void touch_question_frame() {
     if (!g_touch_question.load()) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const touch_question::Answer answer = touch_question::frame(back);
     if (back) g_pad_b_used = true;
     static int test_frames = 0;
@@ -2884,7 +2884,7 @@ void remote_pad_pairing_frame() {
         return;
     }
     if (!popup::begin(kTitle, code && !open_now)) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const bool dismissed = popup::dismissed(back);
     if (dismissed && back) g_pad_b_used = true;
     if (!code) {
@@ -3065,6 +3065,43 @@ void slow_walk_row(const input_map::Mapping& m) {
     ImGui::PopID();
 }
 
+// Menu confirm / Menu back (issue #858): the menus' A and B on inputs of their own, outside play only (the
+// title, file select, menus, talks, choices and this overlay). Unbound ("as A" / "as B"): A and B's inputs.
+void menu_rows(const input_map::Mapping& m) {
+    using namespace input_map;
+    for (int a : {(int)kMenuConfirm, (int)kMenuBack}) {
+        ImGui::PushID(a);
+        if (a == kMenuBack) flow::next(flow::text(action_label(a)), 24);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(action_label(a));
+        const char* same = a == kMenuConfirm ? "as A" : "as B";
+        // unbound, it may have the other one's swapped input (input_map::menu_pads): shown as "(swap)"
+        const int i = a == kMenuConfirm ? 0 : 1;
+        const int pad = menu_pads(m.pad)[i], key = menu_keys(m)[i][0];
+        for (int col : {(int)kColPad, (int)kColKey0}) {
+            std::string label = U.cap_action == a && (U.cap_col == col || U.cap_col == kColAny) ? std::string("Press...")
+                              : col == kColPad ? (m.pad[a] != kPadNone ? std::string(pad_short_label(m.pad[a]))
+                                                  : pad != kPadNone  ? std::string(pad_short_label(pad)) + " (swap)"
+                                                                     : std::string(same))
+                                               : (m.keys[a][0] != kNoKey ? key_short_label(m.keys[a][0])
+                                                  : key != kNoKey        ? key_short_label(key) + " (swap)"
+                                                                         : std::string(same));
+            label += "##m" + std::to_string(col);
+            flow::next(flow::button(label.c_str()));
+            if (ImGui::Button(label.c_str()) && U.cap_action < 0) start_capture(a, col);
+            if (binding_clear_requested(U.cap_action >= 0 || U.capture_completed)) clear_binding(a, col);
+            help(a == kMenuConfirm
+                     ? "Confirms in menus, talks, choices, the title and file select and in Settings, instead of A. "
+                       "Link's A in play stays as bound. Unbound (\"as A\"): A's inputs confirm, as before. "
+                       "Right-click or X clears it."
+                     : "Goes back in menus, talks, choices, the title and file select and in Settings, instead of B. "
+                       "Link's B (the sword) in play stays as bound. Unbound (\"as B\"): B's inputs go back, as before. "
+                       "Right-click or X clears it.");
+        }
+        ImGui::PopID();
+    }
+}
+
 // Jump anywhere, the moon jump and the slow walk: their own inputs (they never press the game's L)
 void jump_row(const input_map::Mapping& m) {
     using namespace input_map;
@@ -3091,6 +3128,7 @@ void jump_row(const input_map::Mapping& m) {
         ImGui::TextDisabled("%s", mods::jump_anywhere() ? "(moon jump: Mods > Cheats)" : "(off: Mods > Jump anywhere)");
     }
     slow_walk_row(m);
+    menu_rows(m);
 }
 
 // The item ring (mods/item_ring.h): hold X, Y or R to pick an item. One switch (on for touch by default,
@@ -3696,7 +3734,7 @@ void tab_controls() {
         ImGui::EndTabBar();
     }
     // the question when Jump or the moon jump takes a game button, and Controller details
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     if (g_displace.active()) {
         input_map::Mapping view = edit_current();
         if (controller_setup::displace_dialog(g_displace, view, back))
@@ -4019,7 +4057,7 @@ void quit_row(bool& open) {
         if (test == quitprompt::Answer::Quit) forced = quit::Answer::Quit;
         if (test == quitprompt::Answer::Cancel) forced = quit::Answer::Cancel;
     }
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced);
     if (answer == quit::Answer::None) return;
     asked = -1;
@@ -4125,7 +4163,7 @@ void settings_window() {
                     case kShortcuts: tab_shortcuts(); break;
                     case kAbout: tab_about(); break;
                     default:  // an added tab
-                        popup::tab_back() = {navigation_pressed(input_map::face_input(input_map::kB)), false};
+                        popup::tab_back() = {navigation_pressed(input_map::menu_input(input_map::kB)), false};
                         if (tabs[i].draw) tabs[i].draw();
                         if (popup::tab_back().used) g_pad_b_used = true;
                         break;
@@ -4145,7 +4183,7 @@ void settings_window() {
     ImGui::End();
     // B (not while choosing an input or in a list) or the close button closes the menu
     if (!open) set_open(false, OpenReason::CloseButton);
-    if (U.cap_action < 0 && navigation_pressed(input_map::face_input(input_map::kB)) && !g_pad_b_used && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+    if (U.cap_action < 0 && navigation_pressed(input_map::menu_input(input_map::kB)) && !g_pad_b_used && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         set_open(false, OpenReason::B);
     g_pad_b_used = false;
 }
@@ -4444,8 +4482,8 @@ void prepare_menu_input(ImGuiIO& io, bool open, bool mouse_used) {
     const bool opening_quit = quit == QuitShortcut::PendingGame || quit == QuitShortcut::PendingSettings;
     // The opening chord must not activate a Settings control before the confirmation is drawn.
     U.capture_navigation_gate.filter(U.nav_values.data(), capturing_at_start || U.capture_completed || opening_quit);
-    const int face[4] = {input_map::face_input(input_map::kA), input_map::face_input(input_map::kB),
-                          input_map::face_input(input_map::kX), input_map::face_input(input_map::kY)};
+    const int face[4] = {input_map::menu_input(input_map::kA), input_map::menu_input(input_map::kB),
+                          input_map::menu_input(input_map::kX), input_map::menu_input(input_map::kY)};
     U.gamepad_navigation.feed(io, U.nav_values.data(), U.nav_prev.data(), open && U.cap_action < 0 && !capturing_at_start, mouse_used, face);  // the text prompt reads the controller itself
     popup::controller_nav() = (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) != 0;  // dialogs: a selection, stick scrolling
 }
@@ -4762,7 +4800,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
             mf.activated = g.ActiveId != 0 && g.ActiveIdIsJustActivated;
             mf.edited = g.ActiveIdHasBeenEditedThisFrame;
             mf.popups = g.OpenPopupStack.Size;
-            mf.back = navigation_pressed(input_map::face_input(input_map::kB)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+            mf.back = navigation_pressed(input_map::menu_input(input_map::kB)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         }
         menu_sounds::observe(mf);
     }
@@ -4838,5 +4876,8 @@ void linearize_colors(ImDrawData* d,bool fresh_copy) {
                     table[c & 0xFF];
         }
 }
+
+// WWHD_TEST_PAD's controller inputs now (see test_pad), for the hosts' WWHD_TEST_PAD_GAME
+void test_pad_values(float* v) { test_pad(v); }
 
 }  // namespace overlay

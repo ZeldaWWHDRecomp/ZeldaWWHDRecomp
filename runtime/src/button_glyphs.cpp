@@ -304,7 +304,7 @@ const input_map::Mapping& keyboard_mapping() {
     thread_local uint32_t generation=~0u;
     thread_local input_map::Mapping mapping;
     const uint32_t now=input_map::generation();
-    if (now!=generation) { mapping=input_map::current(); generation=now; }
+    if (now!=generation) { mapping=input_map::prompt_mapping(); generation=now; }  // menus: the menu keys (#858)
     return mapping;
 }
 
