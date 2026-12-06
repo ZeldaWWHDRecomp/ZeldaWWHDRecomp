@@ -1387,6 +1387,25 @@ package's local data cache; do not ship them in packages. Editing the model or
 changing the player template invalidates its cache key. Packages and this
 repository must never include game-derived material or shader templates.
 
+### Draw distance (`cull_far`)
+
+A mod model (a mod actor or a world object) is drawn up to the game's own cull
+distance. Big things seen from far can ask for more with `"cull_far"`, in the
+game's cull units of about 50 m each (1..64). The game raises the same value,
+fopAcM_setCullSizeFar, for its own big actors: its windmill 3, its ferris wheel
+and pirate ship 10.
+
+```json
+{"id": "cloud_bank", "kind": "mod", "model": "isle_cloud", "cull_far": 10, ...}
+```
+
+Without it, an island ground or kit model is drawn across its square (16), an
+animated (skinned) mod actor such as a creature in a demo up to 4 units (about
+200 m), and any other mod model at the game's default 1. The cull box follows
+the model's scaled bounds, so a large model is not culled early near the edge
+of the view. In the world editor and through MCP it is the actor's `cull_far`
+property (`set_actor`).
+
 ### Game materials by name
 
 A static world object's model can use the game's own materials instead of, or next to, its own textures: declare
