@@ -587,6 +587,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
+  every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
+  but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end
+  stays on its last frame.
 - **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
   and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
   demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.

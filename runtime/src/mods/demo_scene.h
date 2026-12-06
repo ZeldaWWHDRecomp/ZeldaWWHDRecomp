@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <string>
@@ -120,9 +121,63 @@ struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; 
 // A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
 // (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
 // would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,
-// shakes, sounds, and its frame counter. The port holds the whole update while that count is up, as the game's own
-// cutscenes stand at a box: nothing of the demo moves on until the press, and the frame counter is the demo's time.
+// shakes, sounds, and its frame counter. The port holds the whole update while that count is up: the tracks, the camera
+// and the frame counter (the demo's time) wait for the press. The actors' clips do not (clips_through_hold).
 inline bool demo_update_held(int32_t message_suspend) { return message_suspend > 0; }
+// The clips under a held update, as in the game's own cutscenes at a box: there the message suspends the control
+// (dDemo_manager_c::update, stb::TObject::forward), which still runs each object's on_wait with the frame, so every
+// time-driven value ages on (TAdaptor::adaptor_updateVariableValue). A clip's frame is one (its rate per second,
+// update_time_), so the actors go on animating while the box waits. Here only the clip frames age: an actor object's
+// values 0 (the animation frame) and 1 (the texture frame), then its adaptor takes them (do_update with 0 frames, as the
+// true-60 evaluate pass runs it). Positions, the camera and the keys stay. A looping clip goes round; one that holds
+// its end stops there (its once mode). HD layout: a control's objects at +0x10 (node at object +8), its seconds per
+// frame (f64) at +0x58; an object's bSequence_ +0x1A, status +0x2C (2 wait, 4 suspend), adaptor +0x34; an adaptor's
+// values +0, count +4 (14: JStudio::TAdaptor_actor, the only one with 14); a value {f32 value, u32 age, update,
+// param, output}, 0x14 bytes. Returns the actors whose clips aged.
+struct HoldMemory {
+    std::function<uint32_t(uint32_t)> ld32;
+    std::function<uint8_t(uint32_t)> ld8;
+    std::function<void(uint32_t, uint32_t)> st32;
+    std::function<void(uint32_t output, uint32_t adaptor, float value)> output;  // a value's output (its vtable +0xC)
+    std::function<void(uint32_t adaptor, uint32_t object)> update;                // the adaptor's do_update, 0 frames
+};
+inline constexpr uint32_t kActorValueCount = 14;
+inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32_t update_time) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    if (!at(control)) return 0;
+    const uint64_t bits = uint64_t(m.ld32(control + 0x58)) << 32 | m.ld32(control + 0x5C);
+    double seconds;
+    std::memcpy(&seconds, &bits, 8);
+    if (!(seconds > 0 && seconds < 1)) return 0;
+    unsigned aged = 0;
+    const uint32_t end = control + 0x10;
+    uint32_t node = m.ld32(end);
+    for (int k = 0; at(node) && node != end && k < 512; ++k) {
+        const uint32_t object = node - 8;
+        node = m.ld32(node);
+        const uint32_t status = m.ld32(object + 0x2C), adaptor = m.ld32(object + 0x34);
+        if ((status != 2 && status != 4) || !m.ld8(object + 0x1A) || !at(adaptor) || m.ld32(adaptor + 4) != kActorValueCount) continue;
+        const uint32_t values = m.ld32(adaptor);
+        if (!at(values)) continue;
+        bool any = false;
+        for (uint32_t i = 0; i < 2; ++i) {
+            const uint32_t v = values + i * 0x14, age = m.ld32(v + 4);
+            if (m.ld32(v + 8) != update_time || age == 0xFFFFFFFFu) continue;
+            m.st32(v + 4, age + 1);
+            const uint32_t rate_bits = m.ld32(v + 0xC);
+            float rate;
+            std::memcpy(&rate, &rate_bits, 4);
+            const float value = float(double(age + 1) * seconds * double(rate));
+            uint32_t value_bits;
+            std::memcpy(&value_bits, &value, 4);
+            m.st32(v, value_bits);
+            if (const uint32_t output = m.ld32(v + 0x10); at(output)) m.output(output, adaptor, value);
+            any = true;
+        }
+        if (any) ++aged, m.update(adaptor, object);
+    }
+    return aged;
+}
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;

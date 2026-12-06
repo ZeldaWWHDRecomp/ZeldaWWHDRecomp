@@ -1,3 +1,5 @@
+#include <cstring>
+#include <map>
 // SPDX-License-Identifier: MPL-2.0
 // Mod demo step: manifest parsing, checks and the compiled STB (read back with demo_stb).
 #include "mods/demo_event_image.h"
@@ -44,7 +46,53 @@ static const char* kBird = R"({"type":"demo","frames":240,"origin":"link",
  "particles":[{"frame":50,"id":33059,"actor":"bird","joint":"j_dk_ashi_r3"}],
  "messages":[{"frame":60,"text":"Help!"},{"frame":150,"text":"Big brother!"}]})";
 
+// the clips under a message hold: an actor object's time-driven clip frames age a frame and its adaptor takes them; its
+// position (a function value), a camera object and an ended actor stay
+void test_clips_through_hold() {
+    std::map<uint32_t, uint32_t> mem;
+    auto f = [](float x) { uint32_t b; std::memcpy(&b, &x, 4); return b; };
+    auto as_f = [](uint32_t b) { float x; std::memcpy(&x, &b, 4); return x; };
+    const uint32_t control = 0x20000000, update_time = 0x02839DB4, update_fn = 0x02839DF4;
+    const double spf = 1.0 / 30.0;
+    uint64_t bits;
+    std::memcpy(&bits, &spf, 8);
+    mem[control + 0x58] = uint32_t(bits >> 32), mem[control + 0x5C] = uint32_t(bits);
+    // three objects: an actor (waiting), a camera (11 values), an actor that ended (status 1)
+    const uint32_t objects[3] = {0x20001000, 0x20002000, 0x20003000}, adaptors[3] = {0x20011000, 0x20012000, 0x20013000};
+    const uint32_t counts[3] = {14, 11, 14}, status[3] = {2, 2, 1};
+    uint32_t prev = control + 0x10;
+    for (int i = 0; i < 3; ++i) {
+        mem[prev] = objects[i] + 8, prev = objects[i] + 8;
+        mem[objects[i] + 0x2C] = status[i], mem[objects[i] + 0x34] = adaptors[i];
+        mem[adaptors[i]] = adaptors[i] + 0x100, mem[adaptors[i] + 4] = counts[i];
+        const uint32_t v = adaptors[i] + 0x100;
+        mem[v + 4] = 45, mem[v + 8] = update_time, mem[v + 0xC] = f(30.f), mem[v] = f(45.f);  // the clip frame: 30 per second, 45 frames in
+        mem[v + 0x14 + 4] = 10, mem[v + 0x14 + 8] = update_fn;                                 // (texture frame: a function value)
+        mem[v + 0x28 * 2 - 0x14 + 4] = 7;                                                      // a position (value 3...) not touched
+    }
+    mem[prev] = control + 0x10;
+    std::map<uint32_t, uint8_t> bytes = {{objects[0] + 0x1A, 1}, {objects[1] + 0x1A, 1}, {objects[2] + 0x1A, 1}};
+    std::vector<uint32_t> updated;
+    std::vector<float> outputs;
+    D::HoldMemory m;
+    m.ld32 = [&](uint32_t a) { return mem.count(a) ? mem[a] : 0u; };
+    m.ld8 = [&](uint32_t a) { return bytes.count(a) ? bytes[a] : uint8_t(0); };
+    m.st32 = [&](uint32_t a, uint32_t v) { mem[a] = v; };
+    m.output = [&](uint32_t, uint32_t, float v) { outputs.push_back(v); };
+    m.update = [&](uint32_t adaptor, uint32_t) { updated.push_back(adaptor); };
+    mem[adaptors[0] + 0x100 + 0x10] = 0x20020000;  // the actor's clip frame has an output
+    for (int step = 0; step < 3; ++step) assert(D::clips_through_hold(m, control, update_time) == 1);
+    const uint32_t v = adaptors[0] + 0x100;
+    assert(mem[v + 4] == 48 && std::fabs(as_f(mem[v]) - 48.f) < 1e-3f);       // three frames on: 48
+    assert(mem[v + 0x14 + 4] == 10);                                           // the function value waits
+    assert(updated == std::vector<uint32_t>(3, adaptors[0]) && outputs.size() == 3 && std::fabs(outputs[2] - 48.f) < 1e-3f);
+    assert(mem[adaptors[1] + 0x100 + 4] == 45 && mem[adaptors[2] + 0x100 + 4] == 45);  // the camera and the ended actor stay
+    mem[v + 4] = 0xFFFFFFFFu;                                                  // a saturated age stays
+    assert(D::clips_through_hold(m, control, update_time) == 0 && mem[v + 4] == 0xFFFFFFFFu);
+    assert(D::clips_through_hold(m, 0, update_time) == 0);
+}
 int main() {
+    test_clips_through_hold();
     const D::Demo d = parsed(kBird);
     assert(d.frames == 240 && d.origin_link && d.actors.size() == 3 && d.messages.size() == 2);
     // the game's ids of the referenced files (from its resource id tables)
