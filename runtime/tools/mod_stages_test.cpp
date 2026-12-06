@@ -603,6 +603,17 @@ int main() {
             assert(!with(", \"moves_like\": \"\"") && !with(", \"moves_like\": 3"));
             assert(with(", \"blend\": \"add\"", kMaxBlended) && !with(", \"blend\": \"add\"", kMaxBlended + 1) && why.find("30 extra materials") != std::string::npos);
             assert(with(", \"moves_like\": \"lava_v\"", kMaxMoving) && !with(", \"moves_like\": \"lava_v\"", kMaxMoving + 1) && why.find("move like") != std::string::npos);
+            assert(with(", \"scroll\": {\"u\": 0.5, \"wobble\": {\"v\": 0.05, \"seconds\": 2}}"));
+            const auto& x = m[0].rooms[0].extra_materials.at("m0");
+            assert(x.scroll && x.scroll_u == .5 && x.scroll_v == 0 && x.wobble_v == .05 && x.wobble_seconds == 2);
+            const Value sc = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0").get("scroll");
+            assert(sc.get("u").number == .5 && sc.get("v").type == Value::Null && sc.get("wobble").get("seconds").number == 2 && sc.get("wobble").get("v").number == .05);
+            for (const char* wrong : {"{}", "{\"u\": 0}", "{\"u\": 11}", "{\"w\": 1}", "{\"u\": 1, \"wobble\": {\"u\": 0.1}}", "{\"wobble\": {\"seconds\": 2}}",
+                                      "{\"u\": 1, \"wobble\": {\"u\": 2, \"seconds\": 2}}", "{\"u\": 1, \"wobble\": {\"u\": 0.1, \"seconds\": 30}}"})
+                assert(!with(std::string(", \"scroll\": ") + wrong) && why.find("scroll") != std::string::npos);
+            assert(with(", \"scroll\": {\"v\": -1}", std::min(kMaxScrolling, kMaxExtraMaterials)));
+            if constexpr (kMaxExtraMaterials > kMaxScrolling) assert(!with(", \"scroll\": {\"v\": -1}", kMaxScrolling + 1) && why.find("scroll") != std::string::npos);
         }
         // check: a missing picture and a size the builder refuses are errors at the extra material's field
         auto png = [](uint32_t w, uint32_t h) {
