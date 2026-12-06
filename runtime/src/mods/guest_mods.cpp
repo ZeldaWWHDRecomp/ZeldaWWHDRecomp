@@ -129,6 +129,7 @@
 #include "runtime.h"
 #include "../platform/host.h"
 #include "wwhd_guest_abi.h"
+#include "light_spot.h"
 
 namespace {std::recursive_mutex&native_hook_mutex(){static std::recursive_mutex mutex;return mutex;}
 std::atomic<bool> native_hooks_sealed{false},native_hooks_fault{false},guest_init_started{false};
@@ -854,6 +855,30 @@ void svc_input(Cpu* c) {
     st32(a,p.buttons);stf32(a+4,p.lx);stf32(a+8,p.ly);stf32(a+12,p.rx);stf32(a+16,p.ry);
     st32(a+20,p.touch);stf32(a+24,p.tx);stf32(a+28,p.ty);
 }
+// ---- light spots (light_spot.h; docs/mod-sdk-v3.md "Light spots"): a mod's spots of one step are drawn until its next
+// step, through HD's directed lights as the Forsaken Fortress's searchlights draw theirs (d_a_obj_search _draw)
+std::vector<light_spot::Spot> g_spots_next,g_spots_shown;  // (game thread)
+std::map<std::string,unsigned> g_spots_counted;
+void svc_light_spot(Cpu* c) {
+    const uint32_t rgb=c->r[3];
+    c->r[3]=0;
+    auto& mod=owner(c);
+    light_spot::Spot s;
+    if(!light_spot::make({float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)},{float(c->f[4].ps0),float(c->f[5].ps0),float(c->f[6].ps0)},float(c->f[7].ps0),rgb,s)){
+        static std::set<std::string> told;
+        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot refused: the lens on the spot or more than 300 m from it, or a radius outside 20..5000",mod.id.c_str());
+        return;
+    }
+    unsigned& n=g_spots_counted[mod.id];
+    if(n>=light_spot::kMaxSpots){
+        static std::set<std::string> told;
+        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot: more than %u spots in one step (the rest are left out)",mod.id.c_str(),light_spot::kMaxSpots);
+        return;
+    }
+    ++n;
+    g_spots_next.push_back(s);
+    c->r[3]=1;
+}
 void svc_logic_dt(Cpu* c) {c->f[1].ps0=1.0/30.0;}  // one 30 Hz logic step (every mode)
 void svc_logic_step(Cpu* c) {uint64_t step=g_logic_step.load(std::memory_order_relaxed);c->r[3]=uint32_t(step>>32);c->r[4]=uint32_t(step);}
 bool setting_buffer(const Loaded& mod,uint32_t address,uint32_t bytes) {
@@ -1320,6 +1345,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_native_actor_profile_register",svc_native_actor_profile_register},
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
+    {"wwhd_light_spot",svc_light_spot},
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},{"wwhd_actor_set_scale",svc_actor_set_scale},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
     {"wwhd_actor_play",svc_actor_play},{"wwhd_actor_play_speed",svc_actor_play_speed},{"wwhd_actor_clip_get",svc_actor_clip_get},{"wwhd_actor_clip_passed",svc_actor_clip_passed},
@@ -2409,7 +2435,29 @@ void draw_frame(Cpu* c,uint64_t step) {
         *c=saved;
     }
 }
+// at Link's draw (game_hooks.cpp, fpcM_Draw): the spots of the last step into HD's directed lights, as Search's _draw
+// does in its own draw: hdRenderCommandMgr_c::enqueueExtra(manager, apex, direction, colour, 0, sead's black, inner,
+// outer, intensity 0, attenuation)
+void light_spots_draw(Cpu* c) {
+    static const uint32_t kManager=GD(0x101F8A20),kEnqueueExtra=GC(0x027386D4),kBlack=GD(0x104A01CC);
+    if(g_spots_shown.empty())return;
+    const uint32_t manager=ld32(kManager);
+    if(!manager)return;
+    static uint32_t scratch=0;  // apex, direction, colour
+    if(!scratch)scratch=mem::runtime_alloc(0x30,16);
+    if(!scratch)return;
+    for(const auto& s:g_spots_shown){
+        for(unsigned k=0;k<3;++k){st32(scratch+k*4,f32_as_u32(s.apex[k]));st32(scratch+0xC+k*4,f32_as_u32(s.direction[k]));}
+        for(unsigned k=0;k<4;++k)st32(scratch+0x18+k*4,f32_as_u32(s.color[k]));
+        Cpu k=*c;
+        k.f[1].ps0=k.f[1].ps1=s.inner;k.f[2].ps0=k.f[2].ps1=s.outer;k.f[3].ps0=k.f[3].ps1=0;k.f[4].ps0=k.f[4].ps1=light_spot::kAttenuation;
+        guest_call(&k,kEnqueueExtra,{manager,scratch,scratch+0xC,scratch+0x18,0,kBlack});
+    }
+}
 void logic_service(Cpu* c) {
+    g_spots_shown.swap(g_spots_next);  // this step's spots (the mods' actors ran in it) are drawn until the next
+    g_spots_next.clear();
+    g_spots_counted.clear();
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.
     if(g_native_scenes)story_native_event_game_thread::observe_logic(c);

@@ -1622,6 +1622,25 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### Light spots
+
+A lamp of your own can light the ground the way the Forsaken Fortress's searchlights do: a lit disc where its beam
+meets the ground, with the ground, the walls and Link inside it lit and shaded by the game's own light. Call
+`wwhd_light_spot` once a step for each lamp (from an actor's execute, for example):
+
+```c
+/* the lens, the spot on the ground, the lit disc's radius (game units), the colour 0xRRGGBB */
+wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8);
+```
+
+- A spot shows until your mod's next step, so a lamp that sweeps just gives its new spot each step; one you stop
+  calling for goes out.
+- `radius`: 20 to 5000 units (0.2 to 50 m) at the spot. The light is a narrow cone from far behind the lens along the
+  beam, as the game's searchlights are, so the disc keeps nearly the same size a little before and past the spot.
+- Up to 8 spots a step for each mod; the lens and the spot must be 1 to 30000 units apart. Refused calls return 0 and
+  the log says why once.
+- It is light, not a model: your lamp and its beam are your own models.
+
 ### Scale from code
 
 `wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same

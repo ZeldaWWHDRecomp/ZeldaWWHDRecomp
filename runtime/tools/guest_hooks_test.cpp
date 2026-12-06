@@ -1319,6 +1319,11 @@ int main() {
     // the declared size (mod_actor::scale_refusal)
     c.r[3]=first_handle;c.f[1].ps0=0.4;c.f[2].ps0=0.4;c.f[3].ps0=12.5;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==1&&mod_actor::scale_set.z==12.5f&&mod_actor::scale_set.x==0.4f);
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
+    // wwhd_light_spot: lens and spot in f1..f6, the radius in f7, the colour in r3; up to 8 a step (light_spot.h); refused
+    // with the lens on the spot
+    for(int k=0;k<9;++k){c.f[1].ps0=0;c.f[2].ps0=3000;c.f[3].ps0=0;c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[7].ps0=400;c.r[3]=0xFFF0C8;
+        guestmods::svc_light_spot(&c);assert(c.r[3]==(k<8?1u:0u));}
+    c.f[4].ps0=0;c.f[5].ps0=3000;c.f[6].ps0=0;c.r[3]=0xFFFFFF;guestmods::svc_light_spot(&c);assert(c.r[3]==0);
     {story_notebook::ManifestActor beam;beam.kind="mod";beam.model="cone";
      assert(!mod_actor::scale_refusal(beam,{0.4f,0.4f,12.5f})&&!mod_actor::scale_refusal(beam,{25.5f,0.01f,1}));
      assert(mod_actor::scale_refusal(beam,{0,1,1})&&mod_actor::scale_refusal(beam,{1,26,1})&&mod_actor::scale_refusal(beam,{1,1,NAN}));
