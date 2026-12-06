@@ -429,7 +429,7 @@ class Detailed(unittest.TestCase):
     def test_limits(self):
         good = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
         self.build(good)
-        for entries, words in ((good[:2], 'another model'), ([('image0', (2048, 64, 0x431))] + good[1:], 'invalid compressed texture'),
+        for entries, words in ((good[:2], 'another model'), ([('image0', (4096, 64, 0x431))] + good[1:], 'invalid compressed texture'),
                                ([('image0', (64, 64, 0x1A))] + good[1:], 'invalid compressed texture'), (pictures_file(good)[:-100], 'truncated'), (b'nope' * 8, 'invalid compressed')):
             with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
 
@@ -482,14 +482,14 @@ class Bones(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('make_wyrm', path); wyrm = importlib.util.module_from_spec(spec); spec.loader.exec_module(wyrm)
         wyrm.CLIPS = {'rest': (.2, wyrm.CLIPS['rest'][1])}
         wyrm.MATERIALS = {k: ((64, 64), pixel, extra) for k, (_, pixel, extra) in wyrm.MATERIALS.items()}
-        for spine, fine in ((60, True), (61, False)):  # the spine, the head, the jaw and two eyelids
+        for spine, fine in ((76, True), (77, False)):  # the spine, the head, the jaw and two eyelids
             wyrm.SPINE, (wyrm.HEAD, wyrm.JAW, wyrm.LID_L, wyrm.LID_R) = spine, range(spine, spine + 4)
             wyrm.JOINTS = ([('spine%02d' % i, i - 1, (0., 0., -wyrm.STEP * i)) for i in range(spine)] +
                            [('head', 0, (0., .05, .55)), ('jaw', spine, (0., -.12, .75)), ('lid_l', spine, (.27, .2, 1.05)), ('lid_r', spine, (-.27, .2, 1.05))])
             data = wyrm.make()
-            if fine: self.assertEqual(parse(data)[1]['bones'], 64)
+            if fine: self.assertEqual(parse(data)[1]['bones'], 80)
             else:
-                with self.assertRaisesRegex(skin.BuildError, '1 to 64'): parse(data)
+                with self.assertRaisesRegex(skin.BuildError, '1 to 80'): parse(data)
 
 
 class RichCreature(unittest.TestCase):

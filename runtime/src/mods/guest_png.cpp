@@ -8,7 +8,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
-#define STBI_MAX_DIMENSIONS 2048
+#define STBI_MAX_DIMENSIONS 4096  // decode_png keeps HUD textures at 2048 itself; decode_room_png takes 4096
 #include "../../third_party/stb/stb_image.h"
 
 namespace guestmods::hud {
@@ -26,6 +26,18 @@ Pixels decode_png(std::span<const uint8_t> bytes) {
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> pixels(
         stbi_load_from_memory(bytes.data(),int(bytes.size()),&width,&height,&channels,4),stbi_image_free);
     require(bool(pixels),"HUD PNG could not be decoded");
+    return {uint32_t(width),uint32_t(height),{pixels.get(),pixels.get()+size_t(width)*height*4}};
+}
+Pixels decode_room_png(std::span<const uint8_t> bytes) {
+    constexpr std::array<uint8_t,8> signature{137,80,78,71,13,10,26,10};
+    require(bytes.size()>=signature.size()&&bytes.size()<=kMaxRoomPictureFile&&
+            std::equal(signature.begin(),signature.end(),bytes.begin()),"a room picture must be a PNG of at most 32 MiB");
+    int width=0,height=0,channels=0;
+    require(stbi_info_from_memory(bytes.data(),int(bytes.size()),&width,&height,&channels)&&
+            width>0&&height>0&&width<=int(kMaxRoomPictureDimension)&&height<=int(kMaxRoomPictureDimension),"a room picture's size is invalid or over 4096 pixels");
+    std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(bytes.data(),int(bytes.size()),&width,&height,&channels,4),stbi_image_free);
+    require(bool(pixels),"a room picture could not be decoded");
     return {uint32_t(width),uint32_t(height),{pixels.get(),pixels.get()+size_t(width)*height*4}};
 }
 Pixels load_png(const std::filesystem::path& root,const std::string& relative) try {
