@@ -1,4 +1,5 @@
 #include "text_size.h"
+#include "../fade_hold.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_scene_choice.h"
@@ -227,6 +228,22 @@ void shake(const demo_scene::Shake& s){
 // the curtain's colour on the game's fade (its alpha byte stays the game's); black unless a demo's fade gave one
 void curtain_paint(){st32(kGraphics+0x14,(ld32(kGraphics+0x14)&0xFFu)|g_curtain.color);}
 void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));curtain_paint();st8(kGraphics+0x1F,1);}
+// A coloured curtain held each drawn frame, before the game's fade (fade_hold.h), also through the loading when no
+// play step runs. The stage change dims the picture with the display's own fader (HD: l_display's fader, black unless
+// dScnPlyAPI_setWipeColor gives it another colour), out to full and in again over the new stage, under which the
+// curtain's colour went grey, black, grey (a cloud pass: white, grey, black, grey, the new stage). The fader takes the
+// curtain's colour, and the game's fade stays on, full while closed, in that colour. WWHD_FADE_TRACE=1 logs both.
+const uint32_t kDisplay=GD(0x101F86B4);  // l_display (mDoGph_DisplayHD*): its fader at +0x440, the fader's colour at +8
+void curtain_frame(){
+    static const bool trace=std::getenv("WWHD_FADE_TRACE")!=nullptr;
+    if(trace){static uint32_t n=0;if(g_curtain.phase||n%60==0){LOG("[fade] frame %u curtain %u ticks %u rate %.3f speed %.3f color %08X fade %u fader %08X",n,g_curtain.phase,g_curtain.ticks,u32_as_f32(ld32(kGraphics+8)),u32_as_f32(ld32(kGraphics+0xC)),ld32(kGraphics+0x14),ld8(kGraphics+0x1F),ld32(kDisplay)?ld32(ld32(ld32(kDisplay)+0x440)+8):0u);}++n;}
+    if(!g_curtain.phase||!g_curtain.color)return;
+    // the display's own fader (the stage change's dim to black and back; dScnPlyAPI_setWipeColor sets its colour): ours
+    if(const uint32_t display=ld32(kDisplay);display>=0x10000000u&&display<0x50000000u)
+        if(const uint32_t fader=ld32(display+0x440);fader>=0x10000000u&&fader<0x50000000u)st32(fader+8,(ld32(fader+8)&0xFFu)|g_curtain.color);
+    if(g_curtain.phase==1&&!g_curtain.freeze&&g_curtain.ticks>=g_curtain.close){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));}
+    st8(kGraphics+0x1F,1);curtain_paint();
+}
 void curtain_close(uint32_t play,unsigned frames,bool hud,uint32_t color=0){
     if(g_curtain.phase==1)return;
     // opening when a demo with fade_in starts: the picture stays at the level it reached (no dip back, no blink) until
@@ -699,6 +716,7 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
     if((has_demo_steps()||g_editor_previews)&&demo_backend().configured&&demo_backend().configured())demo_backend().install(replaced_by,replace);
     const bool needs_choice=g_editor_previews||std::any_of(g_entries.begin(),g_entries.end(),[](const Entry& entry){return std::any_of(entry.scene.steps.begin(),entry.scene.steps.end(),[](const SceneStep& step){return step.kind==SceneStep::Kind::Choice;});});
     if(needs_choice&&!g_choice_installed){story_scene_choice::configure(original_fn,g_call,g_scratch+ChoiceScratch,scene_lease);g_choice_installed=story_scene_choice::install(replaced_by,replace);}
+    fade_hold::before_calc=curtain_frame;
     if(g_trim_installed)return;
     const auto other=replaced_by(kCalcTrim);
     if(!other.empty()){LOG("[scenes] %s owns camera trim; scenes disabled this session",other.c_str());return;}
