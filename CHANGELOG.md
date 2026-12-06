@@ -1059,6 +1059,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
 - **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
   black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
   The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.
