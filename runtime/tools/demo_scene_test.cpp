@@ -558,6 +558,17 @@ int main() {
         assert(w.hides(false));  // no models, or the wait is over: at once
     }
     {
+        // Link without a position track stays where he stands through his modes (a clip of his would put him at the
+        // world's origin): his place at the start becomes his one key, in the demo's frame
+        D::Demo roc = parsed(R"({"type":"demo","frames":300,"actors":[{"id":"link","actor":"Link","rotation":{"keys":[{"frame":0,"value":{"x":0,"y":95,"z":0}}]},
+            "modes":[{"frame":0,"mode":"wait"}]}]})");
+        const D::Vec here{298828.3f, 537.5f, -201748.4f}, origin{298000, 500, -201000};
+        assert(D::pin_link(roc, here, origin, 30) && roc.actors[0].position.keys.size() == 1 && roc.actors[0].position.keys[0].frame == 0);
+        const D::Vec back = D::to_world(origin, 30, roc.actors[0].position.keys[0].value);
+        assert(std::fabs(back.x - here.x) < 0.05f && std::fabs(back.y - here.y) < 0.01f && std::fabs(back.z - here.z) < 0.05f);
+        assert(!D::pin_link(roc, here, origin, 30));  // a track now (or one of its own): unchanged
+        D::Demo unpinned = parsed(R"({"type":"demo","frames":30,"actors":[{"id":"link","actor":"Link"}]})");
+        assert(!D::pin_link(unpinned, here, {}, 0) && unpinned.actors[0].position.keys.empty());  // no modes: the demo leaves him alone
         // issue #285: Link starts a demo at his first position key (world keys: the world; an origin:
         // turned by the demo's angle around it), facing his first rotation key; without a position
         // track he stays where he is
