@@ -21,6 +21,7 @@
 #include "mod_json.h"
 #include "text_voice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -143,8 +144,15 @@ struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const We
 // own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
 // so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
 inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
-struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
-struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
+// `color`: the fade's colour (red, green, blue 0..1; black without it), packed for the game's fade colour (0xRRGGBB00,
+// its alpha byte the game's): a fade_out's colour stays on the curtain through a stage change, and the next demo's
+// fade_in opens from it (or from its own colour, when it starts the curtain itself)
+struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames, color = 0; bool operator==(const FadeOut&) const = default; };
+struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; std::optional<uint32_t> color; bool operator==(const FadeIn&) const = default; };
+inline uint32_t fade_color(float r, float g, float b) {
+    auto byte = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
+    return byte(r) << 24 | byte(g) << 16 | byte(b) << 8;
+}
 // The package's music inside a demo (`music`): a cue started or stopped at a demo frame through the package's music
 // hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
 inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;

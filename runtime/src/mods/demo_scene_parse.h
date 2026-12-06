@@ -174,21 +174,34 @@ inline bool light(const Value& st, Demo& d, std::string& why) {
     if (light_points(d).size() > kMaxLightPoints) return fail(why, "a demo changes time and weather at most at 8 frames");
     return true;
 }
-// "fade_out": {"frame", "frames"}, "fade_in": {"frames", "hold"} ({} for the game's own lengths)
+// "fade_out": {"frame", "frames", "color"}, "fade_in": {"frames", "hold", "color"} ({} for the game's own lengths, black)
+inline bool fade_color_field(const Value& f, uint32_t& out) {
+    const auto& c = f.get("color");
+    if (c.type != Value::Array || c.array.size() != 3) return false;
+    float v[3];
+    for (size_t i = 0; i < 3; ++i) {
+        if (c.array[i].type != Value::Number || !std::isfinite(c.array[i].number) || c.array[i].number < 0 || c.array[i].number > 1) return false;
+        v[i] = float(c.array[i].number);
+    }
+    out = fade_color(v[0], v[1], v[2]);
+    return true;
+}
 inline bool fades(const Value& st, Demo& d, std::string& why) {
     const auto& out = st.get("fade_out");
     if (out.type != Value::Null) {
         FadeOut f;
-        if (out.type != Value::Object || !keys_only(out, {"frame", "frames"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
+        if (out.type != Value::Object || !keys_only(out, {"frame", "frames", "color"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
         if (out.object.contains("frames") && !integer(out.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_out frames must be 1..300");
+        if (out.object.contains("color") && !fade_color_field(out, f.color)) return fail(why, "fade_out color is [red, green, blue], each 0..1");
         d.fade_out = f;
     }
     const auto& in = st.get("fade_in");
     if (in.type != Value::Null) {
         FadeIn f;
-        if (in.type != Value::Object || !keys_only(in, {"frames", "hold"})) return fail(why, "unknown fade_in field");
+        if (in.type != Value::Object || !keys_only(in, {"frames", "hold", "color"})) return fail(why, "unknown fade_in field");
         if (in.object.contains("frames") && !integer(in.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_in frames must be 1..300");
         if (in.object.contains("hold") && !integer(in.get("hold"), 0, d.frames, f.hold)) return fail(why, "fade_in hold must be a frame inside the demo");
+        if (in.object.contains("color")) { uint32_t c = 0; if (!fade_color_field(in, c)) return fail(why, "fade_in color is [red, green, blue], each 0..1"); f.color = c; }
         d.fade_in = f;
     }
     if (d.fade_in && d.fade_out && d.fade_out->frame < d.fade_in->hold) return fail(why, "fade_out must come after fade_in's hold");
