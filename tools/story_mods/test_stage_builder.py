@@ -550,6 +550,11 @@ class Map(unittest.TestCase):
         self.assertEqual(px(50, 25)[3], 0xFF)          # inside
         self.assertGreater(px(50, 25)[0], 0x60)
         self.assertEqual(sb.png(w, h, rows)[:8], b'\x89PNG\r\n\x1a\n')
+        # a room whose collision has only walls (or floor triangles edge-on from above, as stray walls classed as floor):
+        # no map, never a crash ("min() arg is an empty sequence")
+        edge_on = [((0, 0, 0), (0, 100, 0), (0, 0, 100)), ((50, 0, 0), (50, 80, 0), (50, 0, 200))]
+        self.assertIsNone(sb.room_map(edge_on, 20.0))
+        self.assertIsNone(sb.room_map([], 20.0))
 
 
 def depth_two(d):

@@ -554,6 +554,9 @@ what is on `devel` and not released yet (also in the
   changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
   `"blend"` (0 to 60 frames) sets it per clip, on game models and on mod characters. A mod character's demo clip
   starts from its beginning at its frame even when the character plays that clip already.
+- **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
+  from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
+  sequence" while drawing the room's map. Such a room now simply has no map picture.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
