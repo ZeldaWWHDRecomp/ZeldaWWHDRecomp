@@ -1622,6 +1622,20 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### Scale from code
+
+`wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
+limit as the manifest's `scale`), which stays until it is set again. Set it in `execute` every step it changes:
+a searchlight's beam, for example, is a unit cone along +z from its tip that the code places at the lamp's lens,
+turns to the spot on the ground and stretches to the spot's distance each step (`z` the distance, `x` and `y` the
+cone's width there). The model's view bounds follow the scale, so a stretched beam is not culled early.
+
+The scale is refused (0, with one line in the log naming the actor and why) for an actor whose bodies follow its
+declared size: a world object (its collision mesh is built at the declared scale), an original mod enemy, a
+carried prop, and an actor with grapple points; and while a scene or a carry has the actor, like the other
+services. The actor's collision cylinder is not scaled: it stays as declared or as `wwhd_actor_set_collision` set
+it, so give a stretched model no collision or set the cylinder too.
+
 ### Clips from code
 
 `wwhd_actor_set_animation` starts a clip with a blend, and the actor's path and conversations do the same. A
@@ -1841,6 +1855,13 @@ A talk's `lines` remains linear. Scene `choice` steps provide two explicit forwa
 `seconds` (not both). Frames are 60 Hz timeline units; the base 30 Hz game logic
 advances two units per service. Validation caps the longest possible path at 18000 units (five
 minutes). Fast-forward intentionally follows the game clock.
+
+A step's duration is its deadline, but the time a box waits for the player isn't counted: while a `say`
+message is shown, a `choice` is up or a `demo` stands at one of its messages, neither the step's
+clock nor the scene's five minutes run, so a player can read as long as they like (the log says
+"step N waits for the player's box" once per step). A package that depends on this can say so with
+`"requires": {"scene_waits_for_boxes": 1}`; an older port, whose scenes end after a box stays open
+too long, refuses the package as an unknown requirement.
 
 | Step | Fields |
 | --- | --- |
@@ -2295,6 +2316,10 @@ next stage while the demo carries him.
   arrives) is waited for.
   A `fade_in` waits for the same. A scene that a mod's code starts later than
   that isn't waited for.
+- `"color": [red, green, blue]` (each 0 to 1) fades to a colour instead of black, for example a cloud pass
+  between two flights (`"fade_out": {"frame": 190, "frames": 12, "color": [0.92, 0.95, 1.0]}`). The colour stays
+  through the stage change, and the next demo's `fade_in` opens from it. A `fade_in` with a `color` of its own
+  opens from that colour; it matters for a demo that starts the curtain itself (no `fade_out` before it).
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light

@@ -32,6 +32,16 @@ effect immediately and are saved as `left_stick_range` and `right_stick_range`
 in the controls file's `options` (stored as factors, 1.0 to 1.5). Files without
 these keys load at 100%; values outside the range are clamped.
 
+**A stick that stops short of full tilt.** Some controllers and receivers deliver less than full tilt
+in a direction even though the stick is pushed all the way (issue #854: a receiver in PC mode gave
+about 91% up and down after a while, and full tilt again after the controller was switched off and on).
+Link then walks more slowly in that direction, and the preview's dot still looks almost full. While a
+stick is pushed, the preview in Controls → Controller (and the macOS Controls window) shows the numbers
+below it: what the controller delivers in each direction it is pushed, then the stick's length the game
+gets after the dead zone and the range. `↑0.91 · 0.89` means the controller gives 0.91 up and the game
+gets 0.89; a full stick reads `↑1.00 · 1.00`. When a direction stays below about 0.95, raise **Left
+stick range** (or Right) until the second number reaches 1.00: 112% for a stick that gives 0.91.
+
 **Invert camera up/down** inverts the camera only: the follow camera, first-person
 views and item aiming (bow, hookshot, boomerang, grappling hook, telescope, Picto
 Box) and the mouse camera. It is applied where the game's camera reads the right

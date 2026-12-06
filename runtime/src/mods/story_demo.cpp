@@ -694,6 +694,12 @@ bool begin(Cpu* c, std::string& why) {
     const uint32_t window = ld32(g_arena + Kept), window_code = window ? ld32(window + 0x154) : 0;
     const uint32_t first_code = demo_scene::first_message_code(window_code);
     st32(g_arena + MessageCodeFirst, first_code);
+    {   // Link without a position track stays where he is through his modes and clips (demo_scene::pin_link)
+        const demo_scene::Vec here{u32_as_f32(ld32(link + 0x314)), u32_as_f32(ld32(link + 0x318)), u32_as_f32(ld32(link + 0x31C))};
+        const demo_scene::Vec origin = g_demo.origin_link ? here : g_demo.origin ? demo_scene::Vec{g_demo.origin->x, g_demo.origin->y, g_demo.origin->z} : demo_scene::Vec{};
+        if (demo_scene::pin_link(g_demo, here, origin, g_demo.origin_link || g_demo.origin ? g_demo.angle : 0.f))
+            LOG("[demo] Link has no position track: he stays where he stands (%.0f %.0f %.0f) through his modes", here.x, here.y, here.z);
+    }
     demo_scene::Compiled compiled;
     if (!demo_scene::compile(g_demo, resolver(c), compiled, why, first_code)) return false;
     // the mod-placed actors behind MA00..: present now, mod actors leased from their own motion
@@ -1401,6 +1407,9 @@ constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
 void hide_actors(Cpu* c) {
     const uint32_t frame = playing_frame();
     if (frame == kNoFrame) return;
+    // not before the demo's models are in: the resident a model stands in for stays until it is drawn (an earlier
+    // demo's hidden ones stay hidden meanwhile: keep_hidden)
+    if (!g_models_wait.hides(!g_models_wait.pending || models_ready(c))) return;
     g_hidden_after.clear();  // a demo plays: it decides
     g_hidden_now.clear();
     for (const auto& a : g_demo.actors) {
@@ -1510,6 +1519,12 @@ void tick(Cpu* c) {
     st32(g_arena + Phase, 0);
 }
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
+// a demo message is up and the demo waits for the player's press (JStudio's control suspended at its point)
+bool waiting_at_message() {
+    if (!active() || ld32(kDemoFile) != g_arena + Stb || ld32(kDemoMode) != 1) return false;
+    const uint32_t control = ld32(kDemoControl);
+    return control && int32_t(ld32(control + 0x38)) > 0;
+}
 uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? demo_frame() : kNoFrame; }
 }  // namespace story_demo
 
@@ -1525,6 +1540,7 @@ const bool g_registered = [] {
     b.poll = [](Cpu* c, std::string& why) {
         const auto p = story_demo::poll(c);
         why = p.why;
+        if (p.state == story_demo::Poll::State::Running && story_demo::waiting_at_message()) return 4;
         return p.state == story_demo::Poll::State::Running ? 1 : p.state == story_demo::Poll::State::Done ? 2 : p.state == story_demo::Poll::State::Failed ? 3 : 0;
     };
     b.release = story_demo::release;

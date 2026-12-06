@@ -25,6 +25,13 @@ what is on `devel` and not released yet (also in the
   and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
   on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
   them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
+- **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
+  flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
+  the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
+- **Mods: scale from code.** `wwhd_actor_set_scale(handle, x, y, z)` stretches a mod model each step, up to 25.5 on
+  each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
+  follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
+  (`docs/mod-sdk-v3.md`, "Scale from code".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
   back when the scene ends. (`docs/mod-sdk-v3.md`,
@@ -66,6 +73,8 @@ what is on `devel` and not released yet (also in the
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
   becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: coloured lights.** A room's `"point_lights"` light the room and the actors near them in a colour of
+  their own, with a reach, a flicker and, if wanted, only at night, as the game's lanterns do. Up to 16 a room.
 - **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
   (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
   the port writes the material a texture animation of its own. Up to 8 a room.
@@ -444,6 +453,14 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
+  materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
+- **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
+  stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
+  editor's `check_stage` now warn, naming the actor, the room and the stage.
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
 - **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
   fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
   him at that distance while it walks its path; the game's own Bokoblins are unchanged.
@@ -564,6 +581,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+  Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
+  Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
+  bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
 - **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
   A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
   0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
@@ -585,6 +606,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
   from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
   sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
@@ -1043,6 +1068,23 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
+- **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
+  black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
+  The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.
+- **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
+  its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
+  vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
+  layer; afterwards it goes back to its room, or, when the room is gone, comes again when the room loads.
+- **Mods: a model texture of the wrong size says what is wrong.** A static model whose texture is, for example,
+  16 x 64 pixels was refused with "model texture exceeds 512 pixels". The message now names the texture, its size and
+  the rule: the width a multiple of 64 and the height of 8, each at most 512, or 2048 with `"detail": "high"`.
+- **Mod demos: Link without a position track stays where he stands.** A demo that played one of Link's clips or
+  modes without a position track for him put him at the world's origin; on the sea that unloaded the room he stood in.
+  He now stays where he was when the demo started, as the docs promised.
 - **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
   mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
   kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name

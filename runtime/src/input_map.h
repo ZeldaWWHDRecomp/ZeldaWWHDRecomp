@@ -510,6 +510,11 @@ Mapping prompt_mapping();  // current(), as menu_prompt_view outside play (keybo
 // touch), after the dead zone and range, before the game reads it.
 void apply_slow_walk(input::PadState& s, float share);
 float slow_walk_share();  // current().slow_walk_share, any thread (hosts poll it)
+// The Controls preview's numbers under a stick (issue #854): what the controller delivers in each direction it is
+// pushed (its raw axis, 0..1) and the stick's length the game gets after the dead zone and the stick range (x, y:
+// controller_state's). "↑0.91 · 0.89": a receiver that stops short of full tilt shows it, where the drawn dot
+// looks full. `right`: the right stick. "" when the stick rests (nothing above 0.02).
+std::string stick_readout(const float values[kPadCount], bool right, float x, float y);
 
 // ---- virtual actions on game buttons (Jump anywhere, the moon jump) ----
 // Binding Jump or the moon jump to a controller input that a game button uses asks what happens to

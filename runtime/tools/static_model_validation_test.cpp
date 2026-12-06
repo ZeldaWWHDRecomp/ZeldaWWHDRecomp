@@ -101,6 +101,13 @@ int main(){static_models::ModelInfo info;std::string why;auto doc=document();aut
     doc=two();doc["meshes"].array[0]["primitives"].array[1]["material"]=2;refused(doc,"model's materials");
     doc=two();doc["images"].array.push_back(doc["images"].array[0]);refused(doc,"every embedded image");
     doc=two();doc["textures"].array.push_back(doc["textures"].array[0]);refused(doc,"every texture");
+    {   // a texture of a side the game can't take: the error names the texture, its size and the rule (a beam's 16 x 8 picture)
+        auto narrow=binary();narrow[104+19]=16;auto d=document();d["images"].array[0]["name"]="isle_beam";
+        assert(!static_models::validate_glb(glb(d,narrow),info,why));
+        assert(why.find("isle_beam is 16 x 8: its width must be a multiple of 64 and its height a multiple of 8, each at most 512 (or 2048 with \"detail\": \"high\")")!=std::string::npos);
+        assert(!static_models::validate_glb(glb(d,narrow),info,why,false,static_models::kHigh)&&why.find("each at most 2048")!=std::string::npos&&why.find("(or")==std::string::npos);
+        d["images"].array[0].object.erase("name");assert(!static_models::validate_glb(glb(d,narrow),info,why)&&why.find("texture 1 is 16 x 8")!=std::string::npos);
+    }
     // double-sided faces count twice: 2100 vertices fit once, mirrored they do not
     {auto d=document();d["accessors"].array[0]["count"]=2100;d["accessors"].array[1]["count"]=2100;d["accessors"].array[2]["count"]=2100;const int lens[]={2100*12,2100*12,2100*8,6,101};int off=0;for(int n=0;n<5;++n){d["bufferViews"].array[n]["byteOffset"]=off;d["bufferViews"].array[n]["byteLength"]=lens[n];off+=(lens[n]+3)/4*4;}d["buffers"].array[0]["byteLength"]=off-3;std::vector<uint8_t> big(off);const auto small=binary();for(int k=0;k<2100;++k){big[2100*12+k*12+6]=0x80;big[2100*12+k*12+7]=0x3f;}big[2100*32+2]=1;big[2100*32+4]=2;std::copy(small.begin()+104,small.begin()+205,big.begin()+2100*32+8);
      assert(static_models::validate_glb(glb(d,big),info,why));d["materials"].array[0]["doubleSided"]=true;assert(!static_models::validate_glb(glb(d,big),info,why)&&why.find("double-sided")!=std::string::npos);}

@@ -5,6 +5,8 @@
 void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's draw counters start anew with the seeds)
 #endif
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -1608,6 +1610,9 @@ void cancel_portable_arrival(const std::string&why){
 }
 
 std::atomic<int> g_conv_result{0};  // a convenience slot's save finished: +slot written, -slot not
+std::mutex g_conv_why_mutex;
+std::string g_conv_why;  // why the last convenience save was not written
+const long long g_run_started = static_cast<long long>(std::time(nullptr));
 
 void do_portable_save(Cpu* c, int slot) {
     // the convenience slots (last session, auto saves) save quietly: a log line, no message
@@ -1615,6 +1620,7 @@ void do_portable_save(Cpu* c, int slot) {
     auto fail = [&](const std::string& shown, const std::string& why) {
         if (quiet) {
             LOG("[savestate] %s: not saved (%s)", slot_label(slot).c_str(), why.c_str());
+            { std::lock_guard lock(g_conv_why_mutex); g_conv_why = why; }
             g_conv_result = -slot;
         } else {
             message("%s", shown.c_str());
@@ -2346,20 +2352,53 @@ void set_auto_save_minutes(int minutes) {
     LOG("[savestate] auto save: %s", o.autosave_minutes ? (std::to_string(o.autosave_minutes) + " min").c_str() : "off");
 }
 
+namespace {
+// issue #876: the quit couldn't save Link's place (a game menu's flag still set, a cutscene...): the newest Auto save
+// written in this run becomes the Last session when it is newer than the one there (conv::last_session_fallback)
+bool last_session_from_auto_save(const std::string& why) {
+    auto mtime = [](const std::string& path) -> long long { struct stat st{}; return stat(path.c_str(), &st) == 0 ? static_cast<long long>(st.st_mtime) : 0; };
+    std::vector<conv::StateFile> saves;
+    for (int n = 1; n <= conv::kAutoSaves; ++n) saves.push_back({conv::kAutoSaveBase + n, mtime(slot_path(conv::kAutoSaveBase + n, pstate::kExtension))});
+    const std::string target = slot_path(conv::kLastSessionSlot, pstate::kExtension);
+    const int slot = conv::last_session_fallback(saves, mtime(target), g_run_started);
+    if (!slot) {
+        LOG("[savestate] Last session: not saved (%s), and no Auto save of this run is newer than the one there", why.c_str());
+        return false;
+    }
+    std::ifstream in(slot_path(slot, pstate::kExtension), std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    const std::string tmp = target + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!in || bytes.empty() || !out) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    }
+    if (!host::replace_file(tmp, target)) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    LOG("[savestate] Last session written from %s (Link's place couldn't be saved at the quit: %s)", slot_label(slot).c_str(), why.c_str());
+    return true;
+}
+}  // namespace
+
 bool save_last_session(int timeout_ms) {
     if (!conv::last_session_enabled(getenv("WWHD_LAST_SESSION"), getenv("WWHD_NO_HOST_INPUT") != nullptr)) return false;
-    if (!in_gameplay() || g_loading.load()) return false;
+    // every skipped Last session says why in the log
+    if (!in_gameplay()) { LOG("[savestate] Last session: not saved (not in gameplay: stage %s)", stage_name().c_str()); return false; }
+    if (g_loading.load()) return last_session_from_auto_save("a state is loading");
     g_conv_result = 0;
     g_psave_req = conv::kLastSessionSlot;
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < until) {
         const int r = g_conv_result.load();
         if (r == conv::kLastSessionSlot) return true;
-        if (r == -conv::kLastSessionSlot) return false;
+        if (r == -conv::kLastSessionSlot) {
+            std::string why;
+            { std::lock_guard lock(g_conv_why_mutex); why = g_conv_why; }
+            return last_session_from_auto_save(why);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     LOG("[savestate] last session: the game did not save within %d ms", timeout_ms);
-    return false;
+    return last_session_from_auto_save("the game did not save in time");
 }
 
 namespace {

@@ -169,6 +169,37 @@ from below): a room on a lava kit stays lit orange from below even with Dragon R
 Link and the actors go dark. The game's palette has more fields than
 these (the lit side of the water, the room's third and fourth model, and the sky colours): they stay the row's.
 
+### Point lights
+
+A lantern by a door, a fire in a hearth, a glowing crystal: `"point_lights"` in a room places coloured lights that light
+the room's model and the actors near them, as the game's lanterns and torches do (the game's own point lights; it holds 200
+in all).
+
+```json
+{"room": 0, "point_lights": [
+  {"id": "ledge-lantern", "position": {"x": 1200, "y": 180, "z": -400}, "colour": "#ffa040", "intensity": 1.5,
+   "radius_m": 8, "flicker": 0.6, "night_only": true}
+]}
+```
+
+| Field | |
+|---|---|
+| `id` | A name of your own (letters, digits, `_`, `-`). |
+| `position` | Where the light is, in the room (game units). |
+| `colour` | `"#rrggbb"`, default `#ffc878` (a warm lamp). |
+| `intensity` | 0.1 to 4, default 1: how bright the colour shines (at 1 a full red is as bright as the red of the game's lanterns). |
+| `radius_m` | 1 to 50 metres, default 6: how far it reaches. |
+| `flicker` | 0 to 1, default 0: how much it wavers (a lantern's flame is 1). |
+| `night_only` | `true`: lit from 18:00 to 6:00 only, as the game's town lamps. |
+
+- A light shines while Link is in its room or a room loaded with it, as an actor there would.
+- The HD game draws every point light in a pass of its own over the whole picture (the game's lanterns too), with a soft
+  falloff of its own: there is no limit of lights per wall or floor piece, and no need to split the ground round them.
+  Measured: 16 lights in one room at intensity 0.45 to 0.65 all draw as soft glows, on the floor and on a wall beside
+  them. How far a glow shows is mostly its intensity's doing; `radius_m` 3 and 12 gave glows of about the same size.
+- Up to 16 a room. The lights are the port's: no actor and no model. Put a lantern, a torch or a lamp (a decoration) at
+  the same place for something to see; a `light` actor's own glow stays its own colour.
+
 ### Light per room
 
 Nintendo's dungeons light every room: each room of Dragon Roost Cavern, the Forbidden Woods and the Tower of the Gods
@@ -215,9 +246,9 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `kit` | A room of the game whose materials, textures and light the room uses: a room number of the template, or `{"stage": "M_NewD2", "room": 3}` for a room of any stage. Default: the template's room of the room's own number. |
 | `ground` | The room's model: a `.glb` file of the package (see [The ground model](#the-ground-model)), or `"kit"`: the kit room itself, its models and its collision, as the game has it. |
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
-| `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
+| `materials` | Optional: the model's material names mapped to kit materials (up to 64), for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
-| `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
+| `extra_materials` | Optional: up to 64 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `packed_textures` | Optional: `true` stores all the room's own pictures the way the game stores its own, in about an eighth of the memory; a list (`["stage-tex/wall.png"]`) only those (see [Packed pictures](#packed-pictures)). Without it they are stored exactly. |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
@@ -638,8 +669,10 @@ When the package loads, the port changes `stage:<id>` to the stage's game name, 
 one on a game stage: it is made when Link enters its room, walks its path against the room's collision (your
 ground model's, as the stage was built: it stops at your walls), and a code mod finds it with `wwhd_actor_find`.
 Only the declaring package's own stages can be named; a stage that is not built (the player's game files can't make
-it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. The
-editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
+it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. An
+actor's `room` must be one of the stage's rooms: in a room the stage doesn't have (renumbered or removed) the actor
+never appears, and the log and Check (`check_stage`) warn with "actor X is in room N of stage Y, which has no room
+N". The editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
 
 ### Chest items
 
