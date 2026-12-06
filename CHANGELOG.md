@@ -1071,6 +1071,9 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature's clip blend trailed a clip that moves
+  fast (a bird's wingbeat after its glide) and caught up in one frame at the blend's end. The blend is now a crossfade
+  from the pose it started from to the clip's pose of each frame, so it ends on the clip without a jump.
 - **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
   the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
   the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
