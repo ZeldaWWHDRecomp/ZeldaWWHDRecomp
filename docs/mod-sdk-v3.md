@@ -2295,6 +2295,10 @@ next stage while the demo carries him.
   arrives) is waited for.
   A `fade_in` waits for the same. A scene that a mod's code starts later than
   that isn't waited for.
+- `"color": [red, green, blue]` (each 0 to 1) fades to a colour instead of black, for example a cloud pass
+  between two flights (`"fade_out": {"frame": 190, "frames": 12, "color": [0.92, 0.95, 1.0]}`). The colour stays
+  through the stage change, and the next demo's `fade_in` opens from it. A `fade_in` with a `color` of its own
+  opens from that colour; it matters for a demo that starts the curtain itself (no `fade_out` before it).
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light

@@ -367,11 +367,17 @@ int main() {
         const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":12,"frames":40},"fade_out":{"frame":170,"frames":20}})");
         assert(h.fade_in->hold == 12 && h.fade_in->frames == 40 && h.fade_out->frame == 170 && h.fade_out->frames == 20);
         assert(D::kFadeOutFrames == 30 && D::kFadeHoldFrames == 0 && D::kFadeInFrames == 28);  // 60 out, 55 in at 60 fps
+        // a colour (the flights' cloud pass): packed for the game's fade colour, its alpha byte left to the game; black without
+        const D::Demo w = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":190,"frames":12,"color":[0.92,0.95,1.0]},"fade_in":{"color":[1,1,1]}})");
+        assert(w.fade_out->color == 0xEBF2FF00u && w.fade_in->color && *w.fade_in->color == 0xFFFFFF00u);
+        assert(f.fade_out->color == 0 && !g.fade_in->color && D::fade_color(0, 0, 0) == 0 && D::fade_color(2, -1, 0.5f) == 0xFF008000u);
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{}})"), "fade_out needs a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":31}})"), "fade_out needs a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":10,"frames":0}})"), "fade_out frames must be 1..300"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"black":3}})"), "unknown fade_in field"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":10,"color":[1,1]}})"), "fade_out color is [red, green, blue]"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"color":[1,2,1]}})"), "fade_in color is [red, green, blue]"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
