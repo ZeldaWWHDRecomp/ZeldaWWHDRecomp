@@ -1062,6 +1062,9 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 - **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature's clip blend trailed a clip that moves
   fast (a bird's wingbeat after its glide) and caught up in one frame at the blend's end. The blend is now a crossfade
   from the pose it started from to the clip's pose of each frame, so it ends on the clip without a jump.
+- **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
+  black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
+  The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.
 - **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
   its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
   vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
