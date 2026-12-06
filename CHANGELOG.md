@@ -576,6 +576,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+  Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
+  Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
+  bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
 - **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
   A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
   0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
