@@ -39,9 +39,9 @@ const uint32_t kResidentWalk = GD(0x101C31BA), kResidentWait = GD(0x101C31B4);  
 const uint32_t kDemoActor = GC(0x02526E70), kDemoPool = GD(0x101D5FFC), kResidentMtx = GC(0x022BF3A0), kDemoFrame = GD(0x101D6008);
 // The demo's frame in its own time (the STB's, which the scene's key frames are in). The game's frame counter
 // (kDemoFrame) goes on while the demo stands at a message point waiting for the player's press (JStudio's control
-// suspended: its +0x38 count), the demo's time doesn't: the steps spent suspended are taken off.
-uint32_t g_suspended_steps = 0;
-uint32_t demo_frame() { const uint32_t f = ld32(kDemoFrame); return f - std::min(f, g_suspended_steps); }
+// suspended: its +0x38 count), the demo's time stays at the message's frame (demo_scene::DemoClock).
+demo_scene::DemoClock g_clock;
+uint32_t demo_frame() { return g_clock.time(ld32(kDemoFrame)); }
 const uint32_t kFindDemoMessage = GC(0x025F60EC);  // message resources: demo message code -> message label (the demo window's lookup)
 const uint32_t kDemoMessageOn = GC(0x025DB58C), kDemoMessageOff = GC(0x025DB59C);  // fopMsgM_demoMsgFlagOn / Off
 // the demo message window (HD parts object): its idle state's execute (it polls the demo's message code),
@@ -243,7 +243,9 @@ void manager_update(Cpu* c) {
     g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
     if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1)
-        if (const uint32_t control = ld32(kDemoControl); control && int32_t(ld32(control + 0x38)) > 0) ++g_suspended_steps;
+        if (const uint32_t control = ld32(kDemoControl); control && int32_t(ld32(control + 0x38)) > 0)
+            // suspended: at the next message's point (only messages suspend the demo; the index moves on at the press)
+            if (const uint32_t index = ld32(g_arena + MessageIndex); index < g_messages.size()) g_clock.step(ld32(kDemoFrame), true, g_messages[index].frame);
     if (recorded() && ld32(g_arena + Phase) == 2) {
         const Cpu saved = *c;
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
@@ -637,7 +639,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
-    g_suspended_steps = 0;
+    g_clock = {};
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
     (void)c;

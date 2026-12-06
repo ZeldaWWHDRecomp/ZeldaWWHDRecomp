@@ -178,6 +178,24 @@ int main() {
         assert(D::switch_blend(bc.clip_spans, 95, 0x10000) == 0 && D::switch_blend(bc.clip_spans, 100, 0x10001) == -1);
         assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == 12 && D::switch_blend(bc.clip_spans, 41, 0x10001) == 12);  // a step off
         assert(D::switch_blend(bc.clip_spans, 50, 0x10009) == -1);  // no such clip
+        // the demo's time over six message points: the step a message's code runs in advances the demo to the
+        // message's frame and suspends it there (the game's counter goes on); the player presses 1..40 steps later
+        {
+            const uint32_t at[6] = {30, 31, 90, 200, 201, 260}, waits[6] = {5, 40, 1, 17, 3, 9}, frames = 300;
+            D::DemoClock clock;
+            uint32_t game = 0, stb = 0, next = 0, wait = 0, counted = 0;
+            bool suspended = false;
+            while (stb < frames) {
+                ++game;  // one step of the game's demo update
+                if (suspended && wait == 0) suspended = false, ++next;  // the press came before this step: it goes on
+                if (suspended) --wait;
+                else if (++stb; next < 6 && stb == at[next]) suspended = true, wait = waits[next];
+                if (suspended) ++counted;
+                clock.step(game, suspended, suspended ? at[next] : 0);
+                assert(clock.time(game) == stb);
+            }
+            assert(game - counted + 6 == stb);  // counting the suspended steps would be six behind at the end
+        }
         // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
         D::HoldState h;
         assert(h.step(0x10001, 10.f, 33.f) == 10.f && h.step(0x10001, 32.7f, 33.f) == 32.5f);
