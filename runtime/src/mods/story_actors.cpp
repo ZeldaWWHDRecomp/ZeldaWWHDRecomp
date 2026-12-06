@@ -1695,7 +1695,9 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     if((g_resident_hooks||patrol)&&story_resident_routes::memory()){story_resident_routes::configure(g_original,g_call);if(!story_resident_routes::install(replaced_by,replace))LOG("[actors] resident routes unavailable: residents with a path stand");}
     if(patrol&&story_resident_routes::installed()&&true){
         story_enemies::set_route_provider([](story_enemies::Token t)->uint32_t{for(const auto&a:g_actors)if(a.enemy_token==t&&patrols(a.spec)&&a.route_slot>=0)return story_resident_routes::route_address(unsigned(a.route_slot));return 0;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
+        // (the editor asks for the hooks too, for enemies it may add: only a declared patrol makes it worth a line)
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);}))
+            LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
     }
     // Kargaroc riders: the Kargaroc's own request for its rider becomes the rider declaration ("<id>.rider"), bound
     // like a created actor (its process, identity row and ownership binding)
@@ -1743,7 +1745,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
                 return story_room_paths::answer(a.mod,a.spec.room_path,number,room,std::string(reinterpret_cast<const char*>(mem::ptr(kStage)),strnlen(reinterpret_cast<const char*>(mem::ptr(kStage)),8)));
             return 0;});
         story_enemies::set_next_path_provider([](uint32_t path,int room,uint32_t& out){if(!story_room_paths::is_record(path))return false;out=story_room_paths::next_record(path,room);return true;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.enemy_token&&!a.spec.room_path.empty();}))
+            LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
     }
     for(const auto& h:hooks)replace(h.first,h.second);g_installed=true;
 }
