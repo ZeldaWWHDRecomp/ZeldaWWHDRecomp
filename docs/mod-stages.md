@@ -188,6 +188,10 @@ in all).
 | `night_only` | `true`: lit from 18:00 to 6:00 only, as the game's town lamps. |
 
 - A light shines while Link is in its room or a room loaded with it, as an actor there would.
+- The HD game draws every point light in a pass of its own over the whole picture (the game's lanterns too), with a soft
+  falloff of its own: there is no limit of lights per wall or floor piece, and no need to split the ground round them.
+  Measured: 16 lights in one room at intensity 0.45 to 0.65 all draw as soft glows, on the floor and on a wall beside
+  them. How far a glow shows is mostly its intensity's doing; `radius_m` 3 and 12 gave glows of about the same size.
 - Up to 16 a room. The lights are the port's: no actor and no model. Put a lantern, a torch or a lamp (a decoration) at
   the same place for something to see; a `light` actor's own glow stays its own colour.
 
