@@ -291,10 +291,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             } else if (what == "chest" || what == "enemy" || what == "pot" || what == "big_pot") {
                 Value a;
                 a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)  // one placed at the same spot before keeps its id
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
                 a["actor"] = what == "enemy" ? (p.get("actor").type == Value::String ? p.get("actor").text : std::string("bokoblin")) : what;
                 if (p.get("variant").type == Value::String) a["variant"] = p.get("variant").text;
                 if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
-                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch"})
+                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
+                                          "path_closed", "sight_m",               // a patrolling Bokoblin's
+                                          "caught", "sets", "stops_on"})         // a searchlight's (mod_stages_actors.h)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
                 }
@@ -309,6 +313,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
                 a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                if (a.get("actor").string() == "searchlight") {  // the lamp 25 m above where Link stands; its spot sweeps the path
+                    a["position"] = point_value(place.position.x, place.position.y + 2500, place.position.z);
+                    r["note"] = "the lamp is 25 m above Link: move it onto a tower; its spot sweeps path_points at night (16:00 to 4:00)";
+                }
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
             } else if (what == "lava" || what == "heat_shimmer") {

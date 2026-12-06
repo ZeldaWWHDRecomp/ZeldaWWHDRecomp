@@ -1094,6 +1094,13 @@ void demo_tools() {
     for (const char* n : {"demo_lanes", "demo_pose", "set_demo_key", "move_demo_key", "remove_demo_key", "set_demo_curve", "add_demo_event", "edit_demo_event",
                           "remove_demo_event", "add_demo_actor", "remove_demo_actor"})
         CHECK(names.count(n) == 1);
+    // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage") {
+            const Value& props = t.get("inputSchema").get("properties");
+            CHECK(props.get("caught").get("type").string() == "object" && props.get("path_closed").get("type").string() == "boolean" &&
+                  props.object.contains("stops_on") && props.object.contains("sets"));
+        }
     CHECK(!is_error(call(h, "add_scene", json(R"({"id":"flight"})"))));
     Value v = call(h, "add_scene_step", json(R"({"scene":"flight","type":"demo","fields":{"frames":90}})"));
     CHECK(!is_error(v));
