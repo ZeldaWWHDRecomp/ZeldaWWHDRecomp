@@ -2,6 +2,7 @@
 // demo_scene::parse (included by demo_scene.h): header-only, so every target that reads mod manifests
 // (story_world_manifest.h) checks demo steps without linking the STB writer.
 #pragma once
+#include "text_size.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -416,6 +417,11 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 return fail(why, "demo message needs a frame before the end and text");
             x.text = m.get("text").text;
             if (m.object.contains("voice") && !text_voice::parse(m.get("voice"), x.voice, why)) return fail(why, "demo message: " + why);
+            {
+                std::u16string checked;
+                std::string w;
+                if (!text_size::append(x.text, true, checked, w)) return fail(why, "demo message: " + w);
+            }
             if (!d.messages.empty() && x.frame <= d.messages.back().frame) return fail(why, "demo message frames must increase");
             d.messages.push_back(x);
         }

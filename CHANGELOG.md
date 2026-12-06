@@ -25,6 +25,9 @@ what is on `devel` and not released yet (also in the
   at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
   profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
   the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
+- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
+  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
+  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

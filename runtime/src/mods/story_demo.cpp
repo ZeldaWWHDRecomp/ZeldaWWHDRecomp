@@ -12,6 +12,7 @@
 #include "mod_actor.h"
 #include "story_demo_parts.h"
 #include "demo_start_gate.h"
+#include "text_size.h"
 #include "demo_model_joints.h"
 
 #include <optional>
@@ -555,7 +556,8 @@ bool begin(Cpu* c, std::string& why) {
     g_texts.clear();
     for (const auto& m : g_messages) {
         std::u16string t;
-        if (!story_mail::can_say() || !story_mail::append_utf16(m.text, true, t)) return why = "demo messages need the story system's message hooks", false;
+        if (!story_mail::can_say()) return why = "demo messages need the story system's message hooks", false;
+        if (!text_size::append(m.text, true, t, why)) return false;  // {big}, {small} ... (text_size.h)
         text_voice::apply_text(m.voice, t);  // its voice (text_voice.h): a tag in front; an opening sound goes with arm()
         g_texts.push_back(std::move(t));
     }

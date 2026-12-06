@@ -2186,6 +2186,22 @@ use).
   frame order.
 - Thunder and wind can't be set.
 
+#### Shouts and asides
+
+A demo message, a `say` line and a choice's question can change the text's
+size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
+
+```json
+{"frame": 40, "text": "{big}WREN!!"}
+{"type": "say", "text": "Miss!\n{big}Miss Tetra!"}
+```
+
+- `{big}` is 150 %, `{huge}` 200 % and `{small}` 75 %, the sizes the game's
+  messages use. `{size:N}` takes any size from 50 to 250 %.
+- `{/}` goes back to the normal size. The text always ends at the normal size.
+- Other braces stay as they are. A size outside 50..250 is refused.
+- The game has no shaking text; pair a shout with a demo's `shakes`.
+
 #### A game character's skeleton
 
 To author your own clips for a character from the game, export its skeleton

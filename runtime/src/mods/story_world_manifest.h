@@ -1,5 +1,6 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
+#include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
 #include <algorithm>
@@ -435,7 +436,7 @@ inline bool lines(const Value& v,std::string& text) {
     else if(v.type==Value::Array&&v.array.size()<=3) {for(const auto& l:v.array){if(l.type!=Value::String)return false;if(!text.empty())text+='\n';text+=l.text;}}
     else return false;
     unsigned breaks=0;for(char c:text)breaks+=c=='\n';
-    std::u16string ignored;return !text.empty()&&text.size()<=240&&breaks<=2&&story_mail::append_utf16(text,true,ignored);
+    std::u16string ignored;std::string why;return !text.empty()&&text.size()<=240&&breaks<=2&&text_size::append(text,true,ignored,why);  // ({big}, {small} ...: text_size.h)
 }
 }
 inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& out,std::string& why) {
