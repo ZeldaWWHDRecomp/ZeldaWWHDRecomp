@@ -470,6 +470,11 @@ private:
     Package* package(const Value& params, std::string& why);
     const Package* find(const std::string& mod) const;
     Value dispatch(const std::string& command, const Value& params, std::string& why, bool& ok);
+    // a batch (editor MCP gap 4): its commands' changes go into this mod's manifest unchecked; batch_command
+    // validates the result once at the end, as one undo step (or puts everything back)
+    std::string batch_mod_;
+    bool batching_ = false;
+    Value batch_command(const Value& params, std::string& why, bool& ok);
     // Applies `edit` to a copy of the mod's manifest; kept only when the copy validates.
     bool change(Package& p, const std::string& label, const std::function<bool(Value&, std::string&)>& edit, Value& result,
                 std::string& why);

@@ -1049,6 +1049,7 @@ A script that plays as Link needs these:
 | `get_water` | `id`, `mod`? | a body of water's parameters in world units, a river's steps and levels |
 | `set_scene` | `id`, `property` (`trigger`, `steps`, `native`), `value`, `mod`? | (`null` removes a trigger or the native version) |
 | `set_quest_step` | `quest`, `step`, `property`, `value`, `mod`? | `place` is `{x, z}` at sea, or inside a building `{stage, room, sea: {x, z}, point}` (or `x`, `y`, `z` instead of `point`); `available` may use `flag` and `not_flag` (a flag id or a list) with its `text` |
+| `batch` | `commands`, `mod`? | several changes of the open mod as one: `commands` is `[{command, params}]` (1 to 64) in order; each runs as on its own (its error stops the batch and names it: `commands[1] (set_stage_field): ...`), the package rules are checked once on the result, one undo step, and on any error nothing is kept. For states that only exist as a whole: a small-key door with its key chest, a switch and the gate it opens renamed together (`sets` and `switch` at once), a scene step that branches are pointed to. Only changes that need no confirmation and no file (those run on their own) |
 | `undo`, `redo`, `history` | | |
 | `validate` | `mod`? | the checks, with the first problem |
 | `check_package` | `mod`? | every problem, each with what it is about |
