@@ -134,7 +134,7 @@ int main() {
         // the first clip keeps the game's morph (no pose before it), the next takes the default; each with its span
         assert(has(gt, "  f0 ANIMATION = u32 65536\n  f0 ANIM_MODE = int 3\n") && !has(gt, "f0 ANIM_TRANSITION"));
         assert(has(gt, "  f30 ANIM_TRANSITION = 6\n  f30 ANIMATION = u32 65537\n  f30 ANIM_MODE = int 1\n"));
-        assert(gc.clip_spans == (std::vector<D::ClipSpan>{{0, 30, 0x10000, false}, {30, 121, 0x10001, true}}));
+        assert(gc.clip_spans == (std::vector<D::ClipSpan>{{0, 30, 0x10000, false, false, -1}, {30, 121, 0x10001, true, false, 6}}));
         // Link: {bck} with hands and a 4-frame blend (the game's 3-byte form); {bck, btp, btk} as data id 1 (the retail layout)
         assert(has(gt, "  f0 ANIMATION = u32 512\n  f0 ANIM_MODE = int 3\n  f0 ANIM_FRAME = rate 30\n  f0 reserved 129 00000004000000003200773903000004\n"));
         assert(has(gt, "  f30 reserved 129 00000004000000013a03008a0067006a39020000"));
@@ -172,6 +172,39 @@ int main() {
         // held inside the clip: a step below its end, so the game's player doesn't wrap to the first pose
         assert(D::hold_frame(10.f, 33.f) == 10.f && D::hold_frame(32.4f, 33.f) == 32.4f && D::hold_frame(32.6f, 33.f) == 32.5f && D::hold_frame(400.f, 33.f) == 32.5f);
         assert(D::hold_frame(5.f, 0.f) == 5.f);  // no clip length known yet
+        // the morph each switch takes, by the clip's own span: the explicit blend, the default after the first, none
+        // for the first; a clip set again takes its later key's blend
+        assert(D::switch_blend(bc.clip_spans, 0, 0x10000) == 3 && D::switch_blend(bc.clip_spans, 40, 0x10001) == 12);
+        assert(D::switch_blend(bc.clip_spans, 95, 0x10000) == 0 && D::switch_blend(bc.clip_spans, 100, 0x10001) == -1);
+        assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == 12 && D::switch_blend(bc.clip_spans, 41, 0x10001) == 12);  // a step off
+        assert(D::switch_blend(bc.clip_spans, 50, 0x10009) == -1);  // no such clip
+        // a demo with six message points and camera cuts after them: while a box waits for the press the update is
+        // held, so the camera (each STB object) and the frame counter stand still; a cut fires at its authored frame
+        // after the press, never under the box. Without the hold the cut at 45 came during the first wait.
+        {
+            const uint32_t at[6] = {30, 31, 90, 200, 201, 260}, waits[6] = {60, 40, 1, 17, 3, 9}, cuts[3] = {45, 120, 261}, frames = 300;
+            for (const bool hold : {true, false}) {
+                uint32_t game = 0, counter = 0, stb = 0, next = 0, wait = 0, cut = 0;
+                int32_t suspend = 0;
+                bool cut_under_box = false;
+                while (stb < frames && game < 1000) {
+                    ++game;
+                    if (suspend > 0 && wait == 0) suspend = 0, ++next;  // the press: the window counts the suspension back
+                    if (suspend > 0) --wait;
+                    if (!hold || !D::demo_update_held(suspend)) {
+                        ++stb, ++counter;  // the game's demo update: every object a step on, the frame counter with it
+                        if (suspend == 0 && next < 6 && stb == at[next] + 1) suspend = 1, wait = waits[next];  // the suspend item
+                    }
+                    if (cut < 3 && stb >= cuts[cut]) {
+                        cut_under_box |= suspend > 0 && stb > at[next] + 1;
+                        ++cut;
+                    }
+                    if (hold) assert(counter == stb);
+                }
+                assert(cut == 3 && stb == frames);
+                assert(cut_under_box == !hold);
+            }
+        }
         // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
         D::HoldState h;
         assert(h.step(0x10001, 10.f, 33.f) == 10.f && h.step(0x10001, 32.7f, 33.f) == 32.5f);
@@ -334,11 +367,17 @@ int main() {
         const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":12,"frames":40},"fade_out":{"frame":170,"frames":20}})");
         assert(h.fade_in->hold == 12 && h.fade_in->frames == 40 && h.fade_out->frame == 170 && h.fade_out->frames == 20);
         assert(D::kFadeOutFrames == 30 && D::kFadeHoldFrames == 0 && D::kFadeInFrames == 28);  // 60 out, 55 in at 60 fps
+        // a colour (the flights' cloud pass): packed for the game's fade colour, its alpha byte left to the game; black without
+        const D::Demo w = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":190,"frames":12,"color":[0.92,0.95,1.0]},"fade_in":{"color":[1,1,1]}})");
+        assert(w.fade_out->color == 0xEBF2FF00u && w.fade_in->color && *w.fade_in->color == 0xFFFFFF00u);
+        assert(f.fade_out->color == 0 && !g.fade_in->color && D::fade_color(0, 0, 0) == 0 && D::fade_color(2, -1, 0.5f) == 0xFF008000u);
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{}})"), "fade_out needs a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":31}})"), "fade_out needs a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":10,"frames":0}})"), "fade_out frames must be 1..300"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"black":3}})"), "unknown fade_in field"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_out":{"frame":10,"color":[1,1]}})"), "fade_out color is [red, green, blue]"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"color":[1,2,1]}})"), "fade_in color is [red, green, blue]"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
@@ -468,6 +507,39 @@ int main() {
         g.arm();
         assert(g.step(false, true) == G::Step::GiveUp);  // another demo took over meanwhile
     }
+    // the cast a demo hands on to the next demo of its scene: same id for the same thing
+    {
+        const D::Demo one = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},
+            {"id":"wren","character":"wren"},{"id":"roc","actor":"Dk","params":"0x00000001"},{"id":"bird","model":{"archive":"Kamome","file":"ka.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        const D::Demo two = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"roc","actor":"Dk","params":"0x00000001"},
+            {"id":"hoho","model":{"archive":"AhM","file":"ah.bdl"}},{"id":"wren","character":"wren"},{"id":"bird","model":{"archive":"Kamome","file":"kb.bdl"}},
+            {"id":"r","actor":"Ah","hidden":true},{"id":"link","actor":"Link"}]})");
+        assert(D::carried(one.actors, two.actors) == (std::vector<std::string>{"roc", "hoho", "wren"}));  // not the bird (another model), not hidden ones or Link
+        auto other = two;
+        other.actors[0].params = 2;           // another Dk
+        other.actors[2].character = "nine";   // another character under the same id
+        assert(D::carried(one.actors, other.actors) == (std::vector<std::string>{"hoho"}));
+        assert(D::carried(one.actors, {}).empty() && D::carried({}, two.actors).empty());
+        // a chained demo with six messages still carries its cast: the capture's frame (the game's counter) reaches
+        // the end before the game ends the demo on its own time; one step of lag a message would have missed it
+        {
+            const uint32_t at[6] = {10, 11, 20, 35, 50, 55}, frames = 60;
+            uint32_t game = 0, stb = 0, next = 0, wait = 0, counted = 0;
+            bool suspended = false, captured = false, lagged = false;
+            while (stb < frames) {  // the game ends the demo when its own time reaches the end
+                ++game;
+                if (suspended && wait == 0) suspended = false, ++next;
+                if (suspended) --wait;
+                else if (++stb; next < 6 && stb == at[next]) suspended = true, wait = 3 + next;
+                if (suspended) ++counted;
+                captured |= stb < frames && D::carry_due(game, frames);
+                lagged |= stb < frames && D::carry_due(game - counted, frames);
+            }
+            assert(captured && !lagged);
+            assert(!D::carry_due(10, 0) && !D::carry_due(57, 60) && D::carry_due(58, 60));
+        }
+    }
     // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
     {
         namespace G = demo_start_gate;
@@ -485,8 +557,24 @@ int main() {
         assert(!w.step(true, false));
         for (int i = 0; i < 29; ++i) assert(w.step(true, false));
         assert(!w.step(true, false) && !w.pending);  // never in: goes on after 30 steps
+        // the room's actors it hides wait for the models: the resident a model stands in for stays drawn till then
+        w.arm(true);
+        assert(!w.hides(false) && w.hides(true));
+        w.arm(false);
+        assert(w.hides(false));  // no models, or the wait is over: at once
     }
     {
+        // Link without a position track stays where he stands through his modes (a clip of his would put him at the
+        // world's origin): his place at the start becomes his one key, in the demo's frame
+        D::Demo roc = parsed(R"({"type":"demo","frames":300,"actors":[{"id":"link","actor":"Link","rotation":{"keys":[{"frame":0,"value":{"x":0,"y":95,"z":0}}]},
+            "modes":[{"frame":0,"mode":"wait"}]}]})");
+        const D::Vec here{298828.3f, 537.5f, -201748.4f}, origin{298000, 500, -201000};
+        assert(D::pin_link(roc, here, origin, 30) && roc.actors[0].position.keys.size() == 1 && roc.actors[0].position.keys[0].frame == 0);
+        const D::Vec back = D::to_world(origin, 30, roc.actors[0].position.keys[0].value);
+        assert(std::fabs(back.x - here.x) < 0.05f && std::fabs(back.y - here.y) < 0.01f && std::fabs(back.z - here.z) < 0.05f);
+        assert(!D::pin_link(roc, here, origin, 30));  // a track now (or one of its own): unchanged
+        D::Demo unpinned = parsed(R"({"type":"demo","frames":30,"actors":[{"id":"link","actor":"Link"}]})");
+        assert(!D::pin_link(unpinned, here, {}, 0) && unpinned.actors[0].position.keys.empty());  // no modes: the demo leaves him alone
         // issue #285: Link starts a demo at his first position key (world keys: the world; an origin:
         // turned by the demo's angle around it), facing his first rotation key; without a position
         // track he stays where he is

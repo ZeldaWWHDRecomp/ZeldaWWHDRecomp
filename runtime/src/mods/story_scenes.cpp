@@ -1,4 +1,5 @@
 #include "text_size.h"
+#include "../fade_hold.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_scene_choice.h"
@@ -196,7 +197,7 @@ constexpr unsigned kCurtainMinBlack=30,kCurtainSettle=12,kCurtainOpen=demo_scene
 // before his first steps count (the sky island's reunion: actor at +8, the quest step at +22 steps from the new stage)
 constexpr unsigned kCurtainLink=18;
 const uint32_t kGraphics=GD(0x101F4808);
-struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;
+struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;uint32_t color=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;  // color: 0xRRGGBB00 (demo_scene::fade_color)
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
 // A demo's shakes (demo_scene.h Shake): the game's camera shake and rumble (dVibration_c in the play's game info), a
 // jolt (StartShock) or a quake (StartQuake) the scene stops at its end frame, when the demo ends and in restore.
@@ -224,24 +225,44 @@ void shake(const demo_scene::Shake& s){
     if(!s.frames){call(kShock,{vibration,s.strength,flags,axis});return;}
     stop_quake();call(kQuake,{vibration,s.strength,flags,axis});g_demo_shakes.quaking=true;g_demo_shakes.until=s.frame+s.frames;
 }
-void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
-void curtain_close(uint32_t play,unsigned frames,bool hud){
+// the curtain's colour on the game's fade (its alpha byte stays the game's); black unless a demo's fade gave one
+void curtain_paint(){st32(kGraphics+0x14,(ld32(kGraphics+0x14)&0xFFu)|g_curtain.color);}
+void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));curtain_paint();st8(kGraphics+0x1F,1);}
+// A coloured curtain held each drawn frame, before the game's fade (fade_hold.h), also through the loading when no
+// play step runs. The stage change dims the picture with the display's own fader (HD: l_display's fader, black unless
+// dScnPlyAPI_setWipeColor gives it another colour), out to full and in again over the new stage, under which the
+// curtain's colour went grey, black, grey (a cloud pass: white, grey, black, grey, the new stage). The fader takes the
+// curtain's colour, and the game's fade stays on, full while closed, in that colour. WWHD_FADE_TRACE=1 logs both.
+const uint32_t kDisplay=GD(0x101F86B4);  // l_display (mDoGph_DisplayHD*): its fader at +0x440, the fader's colour at +8
+void curtain_frame(){
+    static const bool trace=std::getenv("WWHD_FADE_TRACE")!=nullptr;
+    if(trace){static uint32_t n=0;if(g_curtain.phase||n%60==0){LOG("[fade] frame %u curtain %u ticks %u rate %.3f speed %.3f color %08X fade %u fader %08X",n,g_curtain.phase,g_curtain.ticks,u32_as_f32(ld32(kGraphics+8)),u32_as_f32(ld32(kGraphics+0xC)),ld32(kGraphics+0x14),ld8(kGraphics+0x1F),ld32(kDisplay)?ld32(ld32(ld32(kDisplay)+0x440)+8):0u);}++n;}
+    if(!g_curtain.phase||!g_curtain.color)return;
+    // the display's own fader (the stage change's dim to black and back; dScnPlyAPI_setWipeColor sets its colour): ours
+    if(const uint32_t display=ld32(kDisplay);display>=0x10000000u&&display<0x50000000u)
+        if(const uint32_t fader=ld32(display+0x440);fader>=0x10000000u&&fader<0x50000000u)st32(fader+8,(ld32(fader+8)&0xFFu)|g_curtain.color);
+    if(g_curtain.phase==1&&!g_curtain.freeze&&g_curtain.ticks>=g_curtain.close){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));}
+    st8(kGraphics+0x1F,1);curtain_paint();
+}
+void curtain_close(uint32_t play,unsigned frames,bool hud,uint32_t color=0){
     if(g_curtain.phase==1)return;
     // opening when a demo with fade_in starts: the picture stays at the level it reached (no dip back, no blink) until
     // that demo opens it from there; the stage and the black so far stay
     if(g_curtain.phase==2&&!frames){g_curtain.phase=1;g_curtain.freeze=true;g_curtain.ticks=0;g_curtain.close=0;g_curtain.black=kCurtainMinBlack;
         st32(kGraphics+0xC,f32_as_u32(0.f));LOG("[scenes] curtain held where it is for the next demo's fade_in");return;}
-    g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;
+    g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;g_curtain.color=color;
     if(play)std::memcpy(g_curtain.stage,mem::ptr(play+kStage),8);
-    if(frames)scalar_call(kFade,1.f/float(frames));else curtain_black();
+    if(frames){scalar_call(kFade,1.f/float(frames));curtain_paint();}else curtain_black();
     LOG("[scenes] curtain closes over %u frames",frames);
 }
-void curtain_open(unsigned frames){
+void curtain_open(unsigned frames,std::optional<uint32_t> color={}){
     if(g_curtain.phase!=1)return;
+    if(color)g_curtain.color=*color;
     g_curtain.phase=2;g_curtain.ticks=0;g_curtain.open=std::max(1u,frames);
     // from a held level: on from there (the game's fade-in would start again from black)
     if(g_curtain.freeze){g_curtain.freeze=false;st32(kGraphics+0xC,f32_as_u32(-1.f/float(g_curtain.open)));st8(kGraphics+0x1F,1);}
     else scalar_call(kFade,-1.f/float(g_curtain.open));
+    curtain_paint();
     LOG("[scenes] curtain opens over %u frames",g_curtain.open);
 }
 // black long enough (a curtain a fade_out closed: kCurtainMinBlack steps) and the new stage's light settled
@@ -258,6 +279,7 @@ void curtain_step(uint32_t play){
     ++g_curtain.ticks;
     if(!g_curtain.changed&&std::memcmp(g_curtain.stage,mem::ptr(play+kStage),8)!=0){g_curtain.changed=true;g_curtain.since=0;LOG("[scenes] curtain: the stage changed behind it");}
     if(g_curtain.changed){++g_curtain.since;g_curtain.link=ld32(play+kPlayer)?g_curtain.link+1:0;}
+    curtain_paint();  // its colour over the game's own stage fades too
     if(g_curtain.phase==1){
         if(g_curtain.freeze)st32(kGraphics+0xC,f32_as_u32(0.f));  // held at its level
         else if(g_curtain.ticks>=g_curtain.close){curtain_black();++g_curtain.black;}
@@ -480,7 +502,7 @@ public:
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
             g_demo_fades={};g_demo_music_next=0;stop_quake();g_demo_shakes={};
-            if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
+            if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0,step.demo->fade_in->color.value_or(g_curtain.phase?g_curtain.color:0u));
             std::string why;
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}
@@ -534,8 +556,8 @@ public:
             // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
             if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
                 const auto& d=*step.demo;
-                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
-                if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
+                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames,d.fade_in->color);}
+                if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0,d.fade_out->color);}
                 // its music cues, through the package's music hook (as music steps; restored at the scene's end)
                 for(;g_demo_music_next<d.music.size()&&frame>=d.music[g_demo_music_next].frame;++g_demo_music_next){
                     const auto& m=d.music[g_demo_music_next];const auto found=g_music.find(g_entries[g_current].mod);if(found==g_music.end())break;
@@ -686,6 +708,7 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
     if((has_demo_steps()||g_editor_previews)&&demo_backend().configured&&demo_backend().configured())demo_backend().install(replaced_by,replace);
     const bool needs_choice=g_editor_previews||std::any_of(g_entries.begin(),g_entries.end(),[](const Entry& entry){return std::any_of(entry.scene.steps.begin(),entry.scene.steps.end(),[](const SceneStep& step){return step.kind==SceneStep::Kind::Choice;});});
     if(needs_choice&&!g_choice_installed){story_scene_choice::configure(original_fn,g_call,g_scratch+ChoiceScratch,scene_lease);g_choice_installed=story_scene_choice::install(replaced_by,replace);}
+    fade_hold::before_calc=curtain_frame;
     if(g_trim_installed)return;
     const auto other=replaced_by(kCalcTrim);
     if(!other.empty()){LOG("[scenes] %s owns camera trim; scenes disabled this session",other.c_str());return;}

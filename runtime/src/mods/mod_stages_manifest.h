@@ -38,12 +38,15 @@ namespace mod_stages {
 
 using mods::json::Value;
 
+inline constexpr unsigned kMaxPointLights = 16;  // a room's point_lights (the game holds 200 point lights; a lantern takes one)
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
 inline constexpr unsigned kMaxExtraMaterials = 64;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS; Nintendo's most: 57)
+inline constexpr unsigned kMaxMappedMaterials = 64;  // a room's "materials" map (stage_builder.py takes any number; Nintendo's fullest room: 57 materials)
 inline constexpr unsigned kMaxExtraPictures = 64;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
 inline constexpr unsigned kMaxBlended = 30;         // extra materials drawn blended (MAX_BLENDED; Windfall's 30)
 inline constexpr unsigned kMaxMoving = 8;           // extra materials moving like another kit material (MAX_MOVING; Nintendo's most: 8)
 inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
+inline constexpr unsigned kMaxScrolling = 8;       // extra materials with a scroll of their own (MAX_SCROLLING; Nintendo's most: 8)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
@@ -129,6 +132,10 @@ struct Room {
     struct ExtraMaterial {
         std::string from;
         std::map<std::string, std::string> textures;  // kit texture the copy samples -> the package's PNG
+        // "scroll": its picture moves on its own (stage_builder.py check_scroll): u, v repeats a second (-10..10), and a
+        // wobble of up to one repeat on each axis with a period in seconds (0.5..20); scrolls() when it is given
+        double scroll_u = 0, scroll_v = 0, wobble_u = 0, wobble_v = 0, wobble_seconds = 0;
+        bool scroll = false;
         std::string blend;       // "alpha" or "add": drawn blended over what is behind ("" as its kit material)
         std::string moves_like;  // a kit material whose texture animation the copy plays ("" its own kit material's)
         bool operator==(const ExtraMaterial&) const = default;
@@ -137,6 +144,17 @@ struct Room {
     // the room's pictures stored packed, as the game's own (docs/mod-stages.md, "Packed pictures"): all of them, or these files
     bool pack_all = false;
     std::set<std::string> packed;
+    // "point_lights": coloured lights the port places in the room (mod_stages_lights.h): the game's point lights, as a
+    // lantern's or a torch's, lighting the room's model and the actors near them
+    struct PointLight {
+        std::string id;
+        Point position;
+        std::array<uint8_t, 3> colour{255, 200, 120};
+        double intensity = 1, radius_m = 6, flicker = 0;
+        bool night_only = false;
+        bool operator==(const PointLight&) const = default;
+    };
+    std::vector<PointLight> point_lights;
     bool packs(const std::string& png) const { return pack_all || packed.count(png) > 0; }
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
@@ -549,7 +567,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras", "point_lights"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -590,10 +608,41 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.material = rv.get("material").text;
             }
             if (rv.get("materials").type != Value::Null) {
-                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > 16) return why = rat + "materials maps up to 16 model materials to kit materials", false;
+                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > kMaxMappedMaterials)
+                    return why = rat + "materials maps up to " + std::to_string(kMaxMappedMaterials) + " model materials to kit materials", false;
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
+                }
+            }
+            if (const Value& pl = rv.get("point_lights"); pl.type != Value::Null) {
+                const std::string rule = "point_lights is a list of up to " + std::to_string(kMaxPointLights) +
+                                         " lights: {\"id\", \"position\", and optionally \"colour\" (\"#rrggbb\"), \"intensity\" (0.1..4), \"radius_m\" (1..50), "
+                                         "\"flicker\" (0..1), \"night_only\" (true: lit from 18:00 to 6:00)}";
+                if (pl.type != Value::Array || pl.array.size() > kMaxPointLights) return why = rat + rule, false;
+                for (const auto& lv : pl.array) {
+                    Room::PointLight l;
+                    if (!keys(lv, {"id", "position", "colour", "intensity", "radius_m", "flicker", "night_only"}) || !id(lv.get("id")) ||
+                        !point(lv.get("position"), kMaxCoordinate, l.position))
+                        return why = rat + rule, false;
+                    l.id = lv.get("id").text;
+                    for (const auto& o : r.point_lights)
+                        if (o.id == l.id) return why = rat + "point light " + l.id + " twice", false;
+                    if (const Value& c = lv.get("colour"); c.type != Value::Null) {
+                        if (c.type != Value::String || c.text.size() != 7 || c.text[0] != '#' ||
+                            !std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; }))
+                            return why = rat + "point light " + l.id + ": colour is \"#rrggbb\"", false;
+                        for (int k = 0; k < 3; ++k) l.colour[k] = uint8_t(std::stoul(c.text.substr(1 + 2 * k, 2), nullptr, 16));
+                    }
+                    if ((lv.get("intensity").type != Value::Null && !number(lv.get("intensity"), 0.1, 4, l.intensity)) ||
+                        (lv.get("radius_m").type != Value::Null && !number(lv.get("radius_m"), 1, 50, l.radius_m)) ||
+                        (lv.get("flicker").type != Value::Null && !number(lv.get("flicker"), 0, 1, l.flicker)))
+                        return why = rat + "point light " + l.id + ": " + rule, false;
+                    if (const Value& n = lv.get("night_only"); n.type != Value::Null) {
+                        if (n.type != Value::Bool) return why = rat + "point light " + l.id + ": night_only is true or false", false;
+                        l.night_only = n.boolean;
+                    }
+                    r.point_lights.push_back(l);
                 }
             }
             if (rv.get("map_image").type != Value::Null) {  // the dungeon map's picture of the room, drawn over its floor's area
@@ -620,7 +669,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 std::set<std::string> pictures;
                 for (const auto& [name, xv] : xs.object) {
                     Room::ExtraMaterial x;
-                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like"}) || xv.get("from").type != Value::String ||
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like", "scroll"}) || xv.get("from").type != Value::String ||
                         xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
                         xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
                         return why = rat + shape, false;
@@ -633,6 +682,22 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (m.type != Value::String || m.text.empty() || m.text.size() > 64) return why = rat + "extra material " + name + ": moves_like names a kit material", false;
                         x.moves_like = m.text;
                     }
+                    if (const Value& sv = xv.get("scroll"); sv.type != Value::Null) {
+                        const std::string rule = "extra material " + name + ": scroll is {\"u\", \"v\"} (repeats of its picture a second, -10..10) and "
+                                                 "optionally \"wobble\": {\"u\", \"v\" (0..1 repeats), \"seconds\" (0.5..20)}; something has to move";
+                        if (!keys(sv, {"u", "v", "wobble"})) return why = rat + rule, false;
+                        if ((sv.get("u").type != Value::Null && !number(sv.get("u"), -10, 10, x.scroll_u)) ||
+                            (sv.get("v").type != Value::Null && !number(sv.get("v"), -10, 10, x.scroll_v)))
+                            return why = rat + rule, false;
+                        if (const Value& wv = sv.get("wobble"); wv.type != Value::Null) {
+                            if (!keys(wv, {"u", "v", "seconds"}) || !number(wv.get("seconds"), 0.5, 20, x.wobble_seconds) ||
+                                (wv.get("u").type != Value::Null && !number(wv.get("u"), 0, 1, x.wobble_u)) ||
+                                (wv.get("v").type != Value::Null && !number(wv.get("v"), 0, 1, x.wobble_v)) || (!x.wobble_u && !x.wobble_v))
+                                return why = rat + rule, false;
+                        }
+                        if (!x.scroll_u && !x.scroll_v && !x.wobble_seconds) return why = rat + rule, false;
+                        x.scroll = true;
+                    }
                     for (const auto& [k, tv] : xv.get("textures").object) {
                         if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
                             return why = rat + "extra material " + name + ": textures maps a texture of its kit material (as list_kit_materials shows it) to a .png file of the package", false;
@@ -643,6 +708,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (pictures.size() > kMaxExtraPictures)
                     return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
+                if (std::count_if(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.scroll; }) > long(kMaxScrolling))
+                    return why = rat + "up to " + std::to_string(kMaxScrolling) + " extra materials of a room scroll", false;
                 unsigned blended = 0, moving = 0;
                 for (const auto& [k, x] : r.extra_materials) blended += !x.blend.empty(), moving += !x.moves_like.empty();
                 if (blended > kMaxBlended) return why = rat + "up to " + std::to_string(kMaxBlended) + " extra materials of a room are blended", false;
@@ -1216,6 +1283,14 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
 // it, so an actor of the manifest is found by its room and that place (within 2 units: the table stores floats). The
 // guest mods' tag (mod_stages.h actor_tag). An enemy wins over another actor at the same place (an Armos standing on a
 // floor switch: the hooks that ask are an enemy's). nullptr when none is there.
+// A patrolling Bokoblin of a mod stage that gives "sight_m": its patrol notices Link at its own sight distance. The
+// game's patrol (d_a_bk jyunkai / path_run, in Bk_move) reads the shared l_bkHIO notice distance (10 m) and not the
+// actor's sight byte, which only a standing one uses; the port puts the byte's distance there for this actor's
+// execute (mod_stages::PatrolSight). A patrol without "sight_m" and the game's own Bokoblins keep the game's 10 m.
+inline bool patrol_sight(const RoomActor& a) { return a.actor == "bokoblin" && !a.puzzle.path.empty() && a.puzzle.sight > 0; }
+// the notice distance (game units) a Bokoblin's sight byte gives (tens of units), 0 for 0xFF (the game's own)
+inline float sight_distance(uint8_t byte) { return byte == 0xFF ? 0.f : float(byte) * 10.f; }
+
 inline const RoomActor* placed_actor(const Stage& s, unsigned room, double x, double y, double z) {
     if (room >= s.rooms.size()) return nullptr;
     const RoomActor* best = nullptr;
@@ -1352,6 +1427,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 Value& tex = e["textures"];
                 tex.type = Value::Object;
                 for (const auto& [k, png] : x.textures) tex[k] = ground(png);
+                if (x.scroll) {
+                    Value& sc = e["scroll"];
+                    sc.type = Value::Object;
+                    if (x.scroll_u) sc["u"] = Value(x.scroll_u);
+                    if (x.scroll_v) sc["v"] = Value(x.scroll_v);
+                    if (x.wobble_seconds) {
+                        Value& wb = sc["wobble"];
+                        wb["seconds"] = Value(x.wobble_seconds);
+                        if (x.wobble_u) wb["u"] = Value(x.wobble_u);
+                        if (x.wobble_v) wb["v"] = Value(x.wobble_v);
+                    }
+                }
                 if (!x.blend.empty()) e["blend"] = x.blend;
                 if (!x.moves_like.empty()) e["moves_like"] = x.moves_like;
                 xs[name] = e;

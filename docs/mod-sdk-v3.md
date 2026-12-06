@@ -1622,6 +1622,20 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### Scale from code
+
+`wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
+limit as the manifest's `scale`), which stays until it is set again. Set it in `execute` every step it changes:
+a searchlight's beam, for example, is a unit cone along +z from its tip that the code places at the lamp's lens,
+turns to the spot on the ground and stretches to the spot's distance each step (`z` the distance, `x` and `y` the
+cone's width there). The model's view bounds follow the scale, so a stretched beam is not culled early.
+
+The scale is refused (0, with one line in the log naming the actor and why) for an actor whose bodies follow its
+declared size: a world object (its collision mesh is built at the declared scale), an original mod enemy, a
+carried prop, and an actor with grapple points; and while a scene or a carry has the actor, like the other
+services. The actor's collision cylinder is not scaled: it stays as declared or as `wwhd_actor_set_collision` set
+it, so give a stretched model no collision or set the cylinder too.
+
 ### Clips from code
 
 `wwhd_actor_set_animation` starts a clip with a blend, and the actor's path and conversations do the same. A
@@ -2057,7 +2071,7 @@ the demo and ends it.
   - a game actor by its stage name, with `"actor": "Dk"`, for example. When the room has none, the port creates one for the demo at the first key of its position track (or beside Link), moves it along its tracks also where its own code doesn't know cutscenes (a pig, an enemy), and removes it afterwards; `"params"` (a number or `"0x..."`) are its creation parameters. `"spawn": false` requires the room's own actor instead; without it the step fails with a reason in the log and the scene ends cleanly.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
-  - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
+  - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. When the scene's next demo has an actor again under the same id (the same model, mod character, or game actor the demo created, with the same params), that actor stays as the demo left it, drawn, through the steps between the two demos, and the next demo takes the same actor over: no empty place at the seam. What the next demo doesn't have goes when it starts, and everything at the end of the scenes. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
   - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
 - **Hiding a room actor.** A room's own actor can be left out of the picture for the demo with `"hidden": true`, or
@@ -2295,6 +2309,10 @@ next stage while the demo carries him.
   arrives) is waited for.
   A `fade_in` waits for the same. A scene that a mod's code starts later than
   that isn't waited for.
+- `"color": [red, green, blue]` (each 0 to 1) fades to a colour instead of black, for example a cloud pass
+  between two flights (`"fade_out": {"frame": 190, "frames": 12, "color": [0.92, 0.95, 1.0]}`). The colour stays
+  through the stage change, and the next demo's `fade_in` opens from it. A `fade_in` with a `color` of its own
+  opens from that colour; it matters for a demo that starts the curtain itself (no `fade_out` before it).
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light

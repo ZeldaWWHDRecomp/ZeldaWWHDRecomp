@@ -35,5 +35,8 @@ struct ModelsWait {
         if ((ready && ++ready_for > 1) || steps > limit) { pending = false; return false; }
         return true;
     }
+    // The room's actors the demo hides go once its models are in (`models_in`: every model slot has its model) or the
+    // wait is over: a room actor a model stands in for stays drawn until the model is, so no frame shows neither.
+    bool hides(bool models_in) const { return !pending || models_in; }
 };
 }  // namespace demo_start_gate

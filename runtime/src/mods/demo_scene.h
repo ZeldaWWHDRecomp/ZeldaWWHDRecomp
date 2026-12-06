@@ -21,6 +21,7 @@
 #include "mod_json.h"
 #include "text_voice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -88,9 +89,40 @@ inline bool visibility_only(const Actor& a) {
     return a.kind == Actor::Kind::Game && (a.hidden || !a.show.keys.empty()) && a.position.keys.empty() && a.rotation.keys.empty() && a.scale.keys.empty() &&
            a.clips.empty() && a.modes.empty() && a.data.empty();
 }
+// The cast a demo hands on to the next demo of its scene: an actor of `before` whose id the next demo has for the same
+// thing (a model of the same archive file, the same mod-placed character, the same game actor with the same params)
+// stays as it is across the seam (story_demo.cpp: not removed at its demo's end, taken over by the next) instead of
+// going and being made again. Returns the ids, in `after`'s order.
+inline bool carries(const Actor& a, const Actor& b) {
+    if (a.id != b.id || a.kind != b.kind || visibility_only(a) || visibility_only(b)) return false;
+    switch (a.kind) {
+    case Actor::Kind::Model: return a.model == b.model;
+    case Actor::Kind::Character: return a.character == b.character;
+    case Actor::Kind::Game: return a.actor == b.actor && a.params == b.params && a.own == b.own;
+    default: return false;  // Link is always there
+    }
+}
+inline std::vector<std::string> carried(const std::vector<Actor>& before, const std::vector<Actor>& after) {
+    std::vector<std::string> out;
+    for (const auto& b : after)
+        for (const auto& a : before)
+            if (carries(a, b)) { out.push_back(b.id); break; }
+    return out;
+}
+// When the carry takes the demo's cast, near its end: by the game's frame counter, which runs on at message points
+// while the demo's own time stands, so it is never behind the demo and the capture comes before the game ends it,
+// however many messages the demo has (`frames`: the demo's length)
+inline constexpr uint32_t kCarryLead = 2;
+inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
+// A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
+// (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
+// would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,
+// shakes, sounds, and its frame counter. The port holds the whole update while that count is up, as the game's own
+// cutscenes stand at a box: nothing of the demo moves on until the press, and the frame counter is the demo's time.
+inline bool demo_update_held(int32_t message_suspend) { return message_suspend > 0; }
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;
@@ -112,8 +144,15 @@ struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const We
 // own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
 // so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
 inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
-struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
-struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
+// `color`: the fade's colour (red, green, blue 0..1; black without it), packed for the game's fade colour (0xRRGGBB00,
+// its alpha byte the game's): a fade_out's colour stays on the curtain through a stage change, and the next demo's
+// fade_in opens from it (or from its own colour, when it starts the curtain itself)
+struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames, color = 0; bool operator==(const FadeOut&) const = default; };
+struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; std::optional<uint32_t> color; bool operator==(const FadeIn&) const = default; };
+inline uint32_t fade_color(float r, float g, float b) {
+    auto byte = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
+    return byte(r) << 24 | byte(g) << 16 | byte(b) << 8;
+}
 // The package's music inside a demo (`music`): a cue started or stopped at a demo frame through the package's music
 // hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
 inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;
@@ -178,6 +217,22 @@ inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
 }
+inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
+    const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
+    return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
+}
+// Link without a position track stays where he is, also through his clips and modes: one of his demo animations
+// places him at the demo's translation for him, which without a key is the world's origin (the sky island's roc demo
+// took him to 0, 0, 0 and the game unloaded the sea room he stood in). His place when the demo starts (`here`, in the
+// world) becomes his one position key (in the demo's frame: origin and angle as the demo started). True when it did.
+inline bool pin_link(Demo& d, const Vec& here, const Vec& origin, float angle) {
+    for (auto& a : d.actors) {
+        if (a.kind != Actor::Kind::Link || !a.position.keys.empty() || a.modes.empty()) continue;
+        a.position.keys.push_back({0, to_local(origin, angle, here)});
+        return true;
+    }
+    return false;
+}
 // Where Link stands when a demo with his position track starts: its first key, in the world, and his
 // heading (degrees) from the first rotation key (origin and angle as the demo started; none: the
 // world). The game moves Link onto his track only in a few of his demo modes (its own cutscenes start
@@ -201,7 +256,20 @@ struct CharacterRef { std::string name, character; std::vector<NamedClip> clips;
 // that doesn't loop is held: its demo frame stays inside the clip (hold_frame), so it ends on its last pose.
 // preroll: the frames before a model actor's first clip, which has it from frame 0 standing in its first pose (the
 // game's demo model gets its clip player only when its first update has a clip: one set later never played)
-struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; bool operator==(const ClipSpan&) const = default; };
+// blend: the morph into it (frames; -1: none asked, the game's own); the port hands it to the model at the switch
+struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; int32_t blend = -1; bool operator==(const ClipSpan&) const = default; };
+// the morph a model's switch to clip `id` at `frame` takes: the blend of that clip's span whose start is nearest the
+// frame (the port's count of a demo's frames can be a step off the game's around a message point), -1 for none
+inline int32_t switch_blend(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    int32_t blend = -1;
+    uint64_t best = ~uint64_t(0);
+    for (const auto& s : spans) {
+        if (s.preroll || s.id != id) continue;
+        const uint64_t d = s.from > frame ? s.from - frame : frame - s.from;
+        if (d <= best) best = d, blend = s.blend;
+    }
+    return blend;
+}
 // true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
 // clip at that frame, on another actor, leaves it alone: the slot doesn't say whose it is)
 inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
