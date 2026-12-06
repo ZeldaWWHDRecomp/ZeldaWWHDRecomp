@@ -41,6 +41,9 @@ what is on `devel` and not released yet (also in the
   attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
   is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
   SDK v3 actors keep their 64 points a room.
+- **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
+  table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
+  skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

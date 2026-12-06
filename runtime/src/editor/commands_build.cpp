@@ -101,7 +101,7 @@ std::string model_message(const std::string& why) {
         {"base colour", "Material: every material needs an embedded base colour PNG on UV0."},
         {"material", "Material: up to 16 simple materials, each with one base colour texture (opaque, MASK cut-out or BLEND), no extensions."},
         {"primitives", "Mesh: the visible mesh has 1 to 32 triangle primitives."},
-        {"skin joints", "Bones: a skinned model has 1 to 64 bones."},
+        {"skin joints", "Bones: a skinned model has 1 to 80 bones."},
         {"bone", "Bones: bone names are letters, digits and _ (up to 31), each once."},
         {"joint", "Bones: the skeleton must be one connected hierarchy with unit-scale joints."},
         {"clips allowed", "Clips: a model has at most 64 animation clips."},

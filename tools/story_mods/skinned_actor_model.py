@@ -26,7 +26,7 @@ ARCHIVE = 'content/Common/Object/Fobj00.szs'
 # colour texture's alpha. Every output material copies it; opaque ones turn the alpha test off.
 PARTS_ARCHIVE = 'content/Common/Object/Fobj01.szs'
 TEMPLATES = {ARCHIVE: 'fobj00', PARTS_ARCHIVE: 'fobj01'}
-MAX_JOINTS = 64  # the matrix table of the template's skinning shaders; runtime/src/mods/mod_actor_clip.h kMaxBones
+MAX_JOINTS = 80  # one skinning matrix a bone; runtime/src/mods/mod_actor_clip.h kMaxBones says why more than the shaders' 64 work
 
 
 def document(path):
