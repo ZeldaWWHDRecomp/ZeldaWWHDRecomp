@@ -92,6 +92,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #ifdef WWHD_VK_SMOOTH
 #include "gfx/vulkan/frame_breakdown.h"
 #include "gfx/vulkan/smooth_defaults.h"
+#include "fade_hold.h"
 #endif
 
 
@@ -3671,6 +3672,7 @@ extern "C" void hook_02571B1C(Cpu* c) { with_drawn_camera(c, f_02571B1C_orig, "s
 extern "C" void f_025F06A8_orig(Cpu* c);
 extern "C" void hook_025F06A8(Cpu* c) {
     using namespace interp;
+    if (fade_hold::before_calc) fade_hold::before_calc();  // a mod scene's coloured curtain (fade_hold.h)
     if (!enabled()) {
         f_025F06A8_orig(c);
         return;
