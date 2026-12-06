@@ -207,6 +207,8 @@ void editor_enable();
 void heap_sample(Cpu*); // WWHD_MOD_ACTOR_HEAPS=1 only: logs the game heaps' free bytes per stage and room
 bool install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 void state_loaded();
+// tests: whether room `room`'s scene is there (the game's room status table and scene search otherwise); nullptr: the game's
+void set_room_scene_check(bool(*check)(Cpu*,int));
 bool talking(uint32_t actor);
 bool failed(uint32_t declaration_token);
 void retry(uint32_t declaration_token);

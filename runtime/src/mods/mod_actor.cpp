@@ -759,7 +759,9 @@ bool carry_step(Cpu*c,uint32_t a,uint32_t play,uint32_t player){
 mod_actor_scene_room::Rooms scene_rooms;
 // the scene's actors in the stage's layer meanwhile (mod_actor_scene_room.h): fopAcM_setStageLayer / fopAcM_setRoomLayer
 // (fpcM_ChangeLayerID, done by the process manager's next priority pass), the rooms' scene ids (getStatusProcID)
+bool (*room_scene_check)(Cpu*,int)=nullptr;  // tests: a stand-in (set_room_scene_check)
 bool room_scene_alive(Cpu*c,int room){
+    if(room_scene_check)return room_scene_check(c,room);
     if(room<0||room>63)return false;const uint32_t id=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
     return id&&id!=0xFFFFFFFFu&&call(c,GC(0x025DC80C),{id})!=0;  // fopScnM_SearchByID
 }
@@ -1334,6 +1336,7 @@ bool reload_path(uint32_t a,uint32_t token){
     write_motion(a+Motion,m);return true;
 }
 bool stop_path(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);if(!a||carry_busy(a)||ld32(a+SceneLease))return false;auto state=read_motion(a+Motion);state.enabled=false;write_motion(a+Motion,state);if(!declaration(a)->spec.combat_enabled||read_combat(a).phase==uint32_t(combat::Phase::Alive))animate(c,a,"idle",6,true);return true;}
+void set_room_scene_check(bool(*check)(Cpu*,int)){room_scene_check=check;}
 bool begin_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||!lease||carry_busy(a)||ld32(a+SceneLease))return false;write_motion(a+SavedMotion,read_motion(a+Motion));st32(a+SavedClip,ld32(a+ClipIndex));st32(a+SavedLoop,ld32(a+ClipLoop));number(a+SavedFrame,ld32(a+Morf)?number(ld32(a+Morf)+0x9C):0);if(rig_block(a))number(rig_block(a)+SceneSpeed,asked_speed(a));st32(a+SceneLease,lease);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);combat::cancel_attack(state);write_combat(a,state);st32(a+0x39C,0);}auto stopped=read_motion(a+Motion);stopped.enabled=false;write_motion(a+Motion,stopped);scene_layer_begin(c,a);return true;}
 bool end_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||!lease||carry_busy(a)||ld32(a+SceneLease)!=lease)return false;write_motion(a+Motion,read_motion(a+SavedMotion));const auto*d=declaration(a);const uint32_t clip=ld32(a+SavedClip);if(clip<d->clips.size()){const float frame=number(a+SavedFrame);if(!std::isfinite(frame)||frame<0||frame>900)return false;st32(a+ClipIndex,0xFFFFFFFFu);if(!animate(c,a,d->clips[clip],0,ld32(a+SavedLoop)!=0,{rig_block(a)?number(rig_block(a)+SceneSpeed):1.f}))return false;if(ld32(a+Morf)){number(ld32(a+Morf)+0x9C,frame);clip_started(a,frame);}}st32(a+SceneLease,0);return true;}
 bool scene_path(Cpu*c,const Identity&id,uint32_t lease,const std::vector<story_notebook::WorldPoint>&points,float speed){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&path_impl(a,points,speed,false);}
