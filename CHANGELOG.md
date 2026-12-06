@@ -1041,6 +1041,10 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
+  its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
+  vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
+  layer; afterwards it goes back to its room, or, when the room is gone, comes again when the room loads.
 - **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
   mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
   kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name
