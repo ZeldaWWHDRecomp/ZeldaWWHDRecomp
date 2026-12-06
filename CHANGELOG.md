@@ -20,14 +20,17 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
+  it only from or until a frame (`show` track), without changing it; it is back when the demo ends. (`docs/mod-sdk-v3.md`,
+  "Hiding a room actor".)
+- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
+  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
+  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
 - **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
   switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
   at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
   profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
   the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
-- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
-  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
-  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
 - **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
   12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
   set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
