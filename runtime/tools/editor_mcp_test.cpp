@@ -1120,6 +1120,18 @@ void demo_tools() {
     CHECK(!is_error(v) && lanes.find("\"bird.position\"") != std::string::npos && lanes.find("Up there!") != std::string::npos && lanes.find("problem") == std::string::npos);
     v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":45,"move":false})"));
     CHECK(!is_error(v) && text_of(v).find("\"y\":800") != std::string::npos);
+    // Link's look and his keys from where he stands, through the tools: his look_at list, the flag, the pose reports both
+    CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"hero","actor":"Link"}})"))));
+    CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"hero","event":{"frame":10,"actor":"bird"}})"))));
+    v = call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"bird","event":{"frame":0,"actor":"hero"}})"));
+    CHECK(is_error(v) && text_of(v).find("Link's") != std::string::npos);
+    CHECK(!is_error(call(h, "set_demo_key", json(R"({"scene":"flight","step":1,"lane":"hero.position","frame":0,"value":{"x":0,"y":0,"z":200}})"))));
+    CHECK(!is_error(call(h, "edit_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero","fields":{"position_relative":true}})"))));
+    v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":20,"move":false})"));
+    CHECK(!is_error(v) && text_of(v).find("\"look_at\":\"bird\"") != std::string::npos);
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("looks at bird") != std::string::npos && text_of(v).find("\"position_relative\":true") != std::string::npos);
+    CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero"})"))));
     // one key edit, one undo step
     CHECK(!is_error(call(h, "remove_demo_key", json(R"({"scene":"flight","step":1,"lane":"bird.position","frame":45})"))));
     CHECK(text_of(call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"))).find("\"keys\":[0,90]") != std::string::npos);
