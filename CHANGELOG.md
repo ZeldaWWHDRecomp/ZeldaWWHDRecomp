@@ -1069,6 +1069,9 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 - **Mod demos: Link without a position track stays where he stands.** A demo that played one of Link's clips or
   modes without a position track for him put him at the world's origin; on the sea that unloaded the room he stood in.
   He now stays where he was when the demo started, as the docs promised.
+- **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature blending between two far poses (a bird's
+  wingbeat and its glide) folded its bones in during the blend and snapped back as it ended: the game's blend never
+  normalises the rotations it mixes. The port normalises them before each step of a blend.
 - **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
   mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
   kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name

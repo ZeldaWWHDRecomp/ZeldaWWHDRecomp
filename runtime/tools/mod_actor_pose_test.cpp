@@ -35,5 +35,18 @@ int main(){
     // what is refused
     assert(valid({})&&valid(put)&&valid(rotate({0,0,0,2},0)));
     for(const Bone& b:{Bone{Replace,1},Bone{64|Rotate,1},rotate({0,0,0,0},0),rotate({NAN,0,0,1},0),rotate(about(0,1),0,1.5f),rotate(about(0,1),0,-1),Bone{Move,1,{0,0,0,1},{20000,0,0},1},Bone{Scale,1,{0,0,0,1},{},9},Bone{Scale,1,{0,0,0,1},{},-1}})assert(!valid(b));
+    {   // a 16-step morph between two far poses (a wing swept back -> forward-down, 150 degrees): the game's plain lerp
+        // shrinks the held quaternion (the bone folds) until the last step restores the clip's unit rotation; normalised
+        // before each step it stays a rotation and moves on evenly
+        const Quaternion from=about(1,150),to=about(1,0);
+        auto length=[](const Quaternion&q){float n=0;for(float v:q)n+=v*v;return std::sqrt(n);};
+        Quaternion plain=from,fixed=from;float smallest=1,smallest_fixed=1,prev=0;
+        for(int k=1;k<=16;++k){const float cur=k/16.f,ratio=(cur-prev)/(1-prev);prev=cur;
+            plain=game_morph_step(plain,to,ratio);fixed=game_morph_step(fixed,to,ratio);
+            if(k<16){smallest=std::min(smallest,length(plain));smallest_fixed=std::min(smallest_fixed,length(fixed));normalize(fixed);}}
+        assert(smallest<0.8f);           // the game's own: well below a rotation mid-morph
+        assert(smallest_fixed>0.95f);     // normalised before each step: one step's lerp only (at most 5% here)
+        assert(std::fabs(length(fixed)-1)<1e-3f&&std::fabs(fixed[3]-to[3])<1e-3f);  // ends on the clip
+    }
     std::puts("mod_actor_pose: ok");return 0;
 }

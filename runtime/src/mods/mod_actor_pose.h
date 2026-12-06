@@ -26,6 +26,16 @@ inline Vector turn(const Quaternion&q,const Vector&v){
     return {v[0]+q[3]*t[0]+q[1]*t[2]-q[2]*t[1],v[1]+q[3]*t[1]+q[2]*t[0]-q[0]*t[2],v[2]+q[3]*t[2]+q[0]*t[1]-q[1]*t[0]};
 }
 inline bool normalize(Quaternion&q){float n=0;for(float v:q)n+=v*v;if(!(n>1e-8f)||!std::isfinite(n))return false;n=1/std::sqrt(n);for(float&v:q)v*=n;return true;}
+// The game's clip morph (mDoExt_McaMorf's joint calc): each draw moves the held rotation toward the new clip's by
+// ratio = (morph now - morph before) / (1 - morph before) with JMAQuatLerp, a plain lerp that is never normalised.
+// Across a morph between poses far apart the held quaternion shrinks, its matrix shrinks the bone (a wing folds in),
+// and at the morph's end the clip's unit rotation comes back in one frame: the snap. The port normalises the held
+// rotations of a mod model's morph before each draw (mod_actor.cpp normalize_morph).
+inline Quaternion game_morph_step(const Quaternion&held,const Quaternion&target,float ratio){
+    float dot=0;for(int k=0;k<4;++k)dot+=held[k]*target[k];
+    Quaternion out;for(int k=0;k<4;++k)out[k]=dot<0?held[k]-ratio*(held[k]+target[k]):held[k]-ratio*(held[k]-target[k]);
+    return out;
+}
 inline Quaternion between(const Quaternion&a,Quaternion b,float t){
     if(t<=0)return a;if(t>=1)return b;
     float dot=0;for(int k=0;k<4;++k)dot+=a[k]*b[k];if(dot<0){dot=-dot;for(float&v:b)v=-v;}
