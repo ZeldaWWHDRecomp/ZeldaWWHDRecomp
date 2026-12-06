@@ -448,6 +448,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
+  frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
+  `edit_scene_step`.
 - **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
   materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
