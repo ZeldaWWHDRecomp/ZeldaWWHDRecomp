@@ -824,7 +824,7 @@ void json_area(int step, const Value& s) {
 }
 // a demo step: its actors, the selected key or event, keys and events added at the cursor
 const char* const kDemoCurves[] = {"linear", "smooth", "bspline", "step"};
-const char* const kDemoLists[] = {"messages", "weather", "time", "sounds", "particles", "attach", "detach", "clips", "modes", "data"};
+const char* const kDemoLists[] = {"messages", "weather", "time", "sounds", "particles", "attach", "detach", "clips", "modes", "data", "look_at"};
 const char* const kActorKinds[] = {"game actor", "Link", "model (archive/file)", "mod character"};
 // a template for a new event of a list (its frame comes from the cursor)
 std::string demo_event_template(const std::string& list, const Value& st) {
@@ -838,6 +838,7 @@ std::string demo_event_template(const std::string& list, const Value& st) {
     if (list == "detach") return R"({"actor": ""})";
     if (list == "clips") return R"({"archive": "", "file": ".bck"})";
     if (list == "modes") return R"({"mode": "walk"})";
+    if (list == "look_at") return R"({"actor": ")" + first + R"("})";  // Link's head follows it (null: he looks ahead)
     return R"({"data": ""})";
 }
 bool ends_with(const std::string& s, const char* tail) {
@@ -960,6 +961,19 @@ void demo_inspector(int n, const Value& m, const Value& st) {
                 Value p = prm_step(n);
                 p["id"] = a.get("id");
                 command("remove_demo_actor", p);
+            }
+            if (a.get("kind").string() == "link") {  // his position keys from where he stands (position_relative)
+                bool relative = a.get("position_relative").boolean;
+                if (ImGui::Checkbox("keys from where he stands", &relative)) {
+                    Value p = prm_step(n), f;
+                    p["id"] = a.get("id");
+                    f["position_relative"] = relative ? Value(true) : Value();
+                    p["fields"] = f;
+                    command("edit_demo_actor", p);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Link's position keys are offsets from where the player left him when the demo starts\n"
+                                      "(in the demo's frame): \"three steps toward Wren\" from any start. His look: the look_at list.");
             }
             ImGui::PopID();
         }
@@ -1237,7 +1251,7 @@ void demo_inspector(int n, const Value& m, const Value& st) {
             if (ImGui::Selectable(l, C.d_new_list == l)) C.d_new_list = l, C.d_fields_for.clear(), C.e_query.clear();
         ImGui::EndCombo();
     }
-    const bool per_actor = C.d_new_list == "clips" || C.d_new_list == "modes" || C.d_new_list == "data";
+    const bool per_actor = C.d_new_list == "clips" || C.d_new_list == "modes" || C.d_new_list == "data" || C.d_new_list == "look_at";
     if (per_actor) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);

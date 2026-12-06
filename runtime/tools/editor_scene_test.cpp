@@ -651,6 +651,35 @@ void demo_steps() {
     CHECK(ok(run("remove_demo_event", R"("list": "detach", "index": 0)")));
     CHECK(ok(run("remove_demo_event", R"("list": "attach", "index": 0)")));
     CHECK(ok(run("remove_demo_actor", R"("id": "guide")")));
+    // Link: whom his head follows (look_at, a list of his like his modes) and his keys from where he stands
+    CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link"})")));
+    CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 20, "actor": "bird"})")));
+    CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 90, "actor": null})")));
+    CHECK(!ok(run("add_demo_event", R"("list": "look_at", "actor": "bird", "event": {"frame": 0, "actor": "hero"})")));  // Link's only
+    CHECK(!ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 0, "actor": "nobody"})")));  // the game's check
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"origin\": {\"x\": 0, \"y\": 0, \"z\": 0}}}").c_str()))));
+    CHECK(ok(run("set_demo_key", R"("lane": "hero.position", "frame": 0, "value": {"x": 0, "y": 0, "z": 300})")));
+    CHECK(ok(run("edit_demo_actor", R"("id": "hero", "fields": {"position_relative": true})")) && valid(s));
+    lanes = run("demo_lanes", "\"mod\": \"scene-test\"").get("result");
+    bool looks = false, relative = false;
+    for (const auto& e : lanes.get("events").array)
+        if (e.get("list").string() == "look_at")
+            looks = e.get("actor").string() == "hero" && e.get("items").array.size() == 2 && e.get("items").array[0].get("label").string() == "looks at bird" &&
+                    e.get("items").array[1].get("label").string() == "looks ahead";
+    for (const auto& a : lanes.get("actors").array) relative |= a.get("id").string() == "hero" && a.get("position_relative").boolean;
+    if (lanes.object.contains("problem")) std::fprintf(stderr, "  problem: %s\n", lanes.get("problem").string().c_str());
+    CHECK(looks && relative && !lanes.object.contains("problem"));
+    pose = run("demo_pose", "\"frame\": 30, \"move\": false").get("result");
+    const Value& hero = pose.get("actors").array[1];
+    CHECK(hero.get("look_at").string() == "bird" && near(hero.get("position").get("x").number, 200) && near(hero.get("position").get("z").number, -201400 + 300));
+    pose = run("demo_pose", "\"frame\": 100, \"move\": false").get("result");
+    CHECK(!pose.get("actors").array[1].object.contains("look_at"));  // he looks ahead again
+    // the whole demo's look (a string) shows as one event at frame 0 and becomes a list when it is edited
+    CHECK(ok(run("edit_demo_actor", R"("id": "hero", "fields": {"look_at": "bird"})")));
+    CHECK(ok(run("edit_demo_event", R"("list": "look_at", "actor": "hero", "index": 0, "fields": {"actor": "bird"})")));
+    CHECK(step_at(s, "flight", n).get("actors").array[1].get("look_at").type == Value::Array);
+    CHECK(ok(run("remove_demo_actor", R"("id": "hero")")));
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"origin\": \"link\"}}").c_str()))));
     // undo and redo of key edits
     CHECK(ok(run("remove_demo_key", R"("lane": "bird.position", "frame": 50)")));
     CHECK(step_at(s, "flight", n).get("actors").array[0].get("position").get("keys").array.size() == 2);
