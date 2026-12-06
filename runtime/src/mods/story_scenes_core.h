@@ -14,7 +14,9 @@ namespace story_scenes {
 inline constexpr float kAreaAgainMargin=60.f;
 inline bool area_rearmed(float distance_squared,float radius){const float r=radius+kAreaAgainMargin;return distance_squared>r*r;}
 enum class StopReason { Finished, Skipped, Aborted, StateLoaded, Interrupted, Failed, TimedOut };
-enum class StepResult { Running, Complete, Failed };
+// Waiting: a message box is open for the player to read (a say, a choice, a demo's message): the step's clock stands
+// still, so a slow reader never runs its deadline out (the game's own events wait on an open box for as long as it takes)
+enum class StepResult { Running, Complete, Failed, Waiting };
 struct Timing { unsigned frames = 0; bool terminal = false; std::vector<size_t> successors{}; };
 // Explicit edges form a forward DAG. All declared steps must be reachable and all
 // paths must end, so an unselected branch can never hide a dead end or overlong path.
@@ -94,8 +96,10 @@ public:
         const StepResult result = driver_->update(index_, ++elapsed_);
         if(!active_)return; // callbacks may abort their scene
         if (result == StepResult::Failed) return stop(StopReason::Failed);
+        if (result == StepResult::Waiting) { --elapsed_; --total_; return; }  // the player reads: no time passes for the scene
         // Durations are deadlines: dialogue/movement that fails to complete aborts instead of
-        // advancing and silently applying its rewards. A wait backend completes at its duration.
+        // advancing and silently applying its rewards (a box the player still reads is Waiting, not counted).
+        // A wait backend completes at its duration.
         if (result == StepResult::Running) {
             if (elapsed_ >= step.frames) stop(StopReason::TimedOut);
             return;

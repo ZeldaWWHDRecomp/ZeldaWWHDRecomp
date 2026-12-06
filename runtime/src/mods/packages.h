@@ -131,8 +131,15 @@ std::vector<std::string> startup_problems();
 // Notices are consumed once by the Mods tab.
 std::vector<std::string> take_notices();
 // One-line notices over the game (overlay/mods_tab.h shows each for a few seconds): any thread.
-void post_toast(const std::string& text);
-std::vector<std::string> take_toasts();
+// centre: a notice the player must not miss (a game action refused): larger, in the middle of the screen, longer.
+// album: about the picto album: it goes when the album closes.
+struct Toast {
+    std::string text;
+    bool centre = false, album = false;
+};
+void post_toast(const std::string& text, bool centre = false, bool album = false);
+bool toasts_waiting();  // posted and not taken yet: the overlay draws a frame to show them
+std::vector<Toast> take_toasts();
 void disable_all();
 // GameCube player models (kind "player-model", player_model_packages.h): installed by install() from an archive or
 // folder with a Link.arc, converted on a thread afterwards (the package's status says how far). Each save file 1..3
