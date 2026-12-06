@@ -88,6 +88,31 @@ inline bool visibility_only(const Actor& a) {
     return a.kind == Actor::Kind::Game && (a.hidden || !a.show.keys.empty()) && a.position.keys.empty() && a.rotation.keys.empty() && a.scale.keys.empty() &&
            a.clips.empty() && a.modes.empty() && a.data.empty();
 }
+// The cast a demo hands on to the next demo of its scene: an actor of `before` whose id the next demo has for the same
+// thing (a model of the same archive file, the same mod-placed character, the same game actor with the same params)
+// stays as it is across the seam (story_demo.cpp: not removed at its demo's end, taken over by the next) instead of
+// going and being made again. Returns the ids, in `after`'s order.
+inline bool carries(const Actor& a, const Actor& b) {
+    if (a.id != b.id || a.kind != b.kind || visibility_only(a) || visibility_only(b)) return false;
+    switch (a.kind) {
+    case Actor::Kind::Model: return a.model == b.model;
+    case Actor::Kind::Character: return a.character == b.character;
+    case Actor::Kind::Game: return a.actor == b.actor && a.params == b.params && a.own == b.own;
+    default: return false;  // Link is always there
+    }
+}
+inline std::vector<std::string> carried(const std::vector<Actor>& before, const std::vector<Actor>& after) {
+    std::vector<std::string> out;
+    for (const auto& b : after)
+        for (const auto& a : before)
+            if (carries(a, b)) { out.push_back(b.id); break; }
+    return out;
+}
+// When the carry takes the demo's cast, near its end: by the game's frame counter, which runs on at message points
+// while the demo's own time stands, so it is never behind the demo and the capture comes before the game ends it,
+// however many messages the demo has (`frames`: the demo's length)
+inline constexpr uint32_t kCarryLead = 2;
+inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
