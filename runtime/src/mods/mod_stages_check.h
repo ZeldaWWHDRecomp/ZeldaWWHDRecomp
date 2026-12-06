@@ -263,9 +263,9 @@ inline std::vector<std::array<double, 3>> one_sided_walls(const GlbCollision& c,
         walkable[i] = solid[i] || s == "col_shallow";
     }
     // the first face a ray meets (Moller-Trumbore), or n
-    auto ray = [&](const std::array<double, 3>& o, const std::array<double, 3>& d, size_t skip, double far, double& hit_t) {
+    auto ray = [&](const std::array<double, 3>& o, const std::array<double, 3>& d, size_t skip, double max_t, double& hit_t) {
         size_t best = n;
-        hit_t = far;
+        hit_t = max_t;
         for (size_t j = 0; j < n; ++j) {
             if (j == skip || area[j] <= 0 || !solid[j]) continue;
             const auto& t = c.triangles[j];
