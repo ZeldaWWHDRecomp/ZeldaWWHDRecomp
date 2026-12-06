@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
+  buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
+  and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
 - **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
   flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
   the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
@@ -451,6 +456,9 @@ what is on `devel` and not released yet (also in the
   or it turns on a switch of the stage (`sets`).
 ### Improved
 
+- **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
+  frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
+  `edit_scene_step`.
 - **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
   materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
@@ -1071,6 +1079,9 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature's clip blend trailed a clip that moves
+  fast (a bird's wingbeat after its glide) and caught up in one frame at the blend's end. The blend is now a crossfade
+  from the pose it started from to the clip's pose of each frame, so it ends on the clip without a jump.
 - **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
   the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
   the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
