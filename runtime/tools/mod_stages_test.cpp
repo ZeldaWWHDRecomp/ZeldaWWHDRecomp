@@ -1454,6 +1454,18 @@ int main() {
         assert(native_actor("bokoblin", "shield", "", 0, n, w, 0, 0, &bk) && n.name == "Bk" && n.params == 0xFFFF3720u && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
         bk.path_closed = false, bk.sight = 0;
         assert(native_actor("bokoblin", "", "", 0, n, w, 0, 0, &bk) && n.params == 0xFFFFFF00u && !n.path_loop);
+        // its patrol notices Link at its own sight only with "sight_m" (the game's patrols keep l_bkHIO's 10 m); the byte
+        // gives tens of units: 15 m is byte 150, 1500 units
+        RoomActor guard;
+        guard.actor = "bokoblin", guard.puzzle.path = {{0, 0, 0}, {600, 0, 0}};
+        assert(!patrol_sight(guard));
+        guard.puzzle.sight = 15;
+        assert(patrol_sight(guard) && native_actor("bokoblin", "", "", 0, n, w, 0, 0, &guard.puzzle) && sight_distance(uint8_t(n.params >> 8)) == 1500.f);
+        RoomActor standing = guard;
+        standing.puzzle.path.clear();  // a standing one: the game uses its sight byte itself
+        RoomActor other = guard;
+        other.actor = "darknut";
+        assert(!patrol_sight(standing) && !patrol_sight(other) && sight_distance(0xFF) == 0.f && sight_distance(55) == 550.f);
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 

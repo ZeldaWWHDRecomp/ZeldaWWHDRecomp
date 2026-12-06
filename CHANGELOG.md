@@ -441,6 +441,9 @@ what is on `devel` and not released yet (also in the
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
   stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
   editor's `check_stage` now warn, naming the actor, the room and the stage.
+- **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
+  fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
+  him at that distance while it walks its path; the game's own Bokoblins are unchanged.
 - **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
   own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
   still has to fit 1 km each way.
@@ -558,6 +561,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
+  actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
+  so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
+  takes the same actor over. `WWHD_DEMO_DRAW_TRACE=1` logs which demo actors are drawn each step, to check seams.
 - **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
   the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
   in (at most a second), so its clips start at their first pose when they appear.

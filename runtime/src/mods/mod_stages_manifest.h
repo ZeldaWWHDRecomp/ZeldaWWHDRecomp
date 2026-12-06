@@ -1258,6 +1258,14 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
 // it, so an actor of the manifest is found by its room and that place (within 2 units: the table stores floats). The
 // guest mods' tag (mod_stages.h actor_tag). An enemy wins over another actor at the same place (an Armos standing on a
 // floor switch: the hooks that ask are an enemy's). nullptr when none is there.
+// A patrolling Bokoblin of a mod stage that gives "sight_m": its patrol notices Link at its own sight distance. The
+// game's patrol (d_a_bk jyunkai / path_run, in Bk_move) reads the shared l_bkHIO notice distance (10 m) and not the
+// actor's sight byte, which only a standing one uses; the port puts the byte's distance there for this actor's
+// execute (mod_stages::PatrolSight). A patrol without "sight_m" and the game's own Bokoblins keep the game's 10 m.
+inline bool patrol_sight(const RoomActor& a) { return a.actor == "bokoblin" && !a.puzzle.path.empty() && a.puzzle.sight > 0; }
+// the notice distance (game units) a Bokoblin's sight byte gives (tens of units), 0 for 0xFF (the game's own)
+inline float sight_distance(uint8_t byte) { return byte == 0xFF ? 0.f : float(byte) * 10.f; }
+
 inline const RoomActor* placed_actor(const Stage& s, unsigned room, double x, double y, double z) {
     if (room >= s.rooms.size()) return nullptr;
     const RoomActor* best = nullptr;
