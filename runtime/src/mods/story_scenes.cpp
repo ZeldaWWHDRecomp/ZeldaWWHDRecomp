@@ -532,6 +532,13 @@ public:
         return true;
     }
     StepResult update(size_t index,unsigned elapsed) override {
+        const StepResult r=update_step(index,elapsed);
+        // once per step: its box is up and the scene waits for the player (no deadline runs meanwhile)
+        static size_t told=~size_t(0);static uint64_t told_scene=0;
+        if(r==StepResult::Waiting&&(told!=index||told_scene!=g_lease_serial)){told=index;told_scene=g_lease_serial;LOG("[scenes] step %zu waits for the player's box",index);}
+        return r;
+    }
+    StepResult update_step(size_t index,unsigned elapsed) {
         const SceneStep& step=g_entries[g_current].scene.steps[index];
         if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view))return StepResult::Failed;
