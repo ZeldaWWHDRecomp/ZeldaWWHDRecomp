@@ -256,6 +256,7 @@ void manager_create(Cpu* c);
 demo_start_gate::ModelsWait g_models_wait;
 uint32_t g_models_result = 1;
 uint32_t g_models_expected = 0;  // the demo's model actors
+bool g_first_applied = false;    // its first played update was logged (manager_update)
 bool models_ready(Cpu* c) {  // every model actor has its slot, and the slot its model
     const uint32_t pool = ld32(kDemoPool);
     if (!pool) return false;
@@ -276,19 +277,37 @@ bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
     if (playing && !g_models_wait.pending) LOG("[demo] its models are in after %u steps: the demo goes on", g_models_wait.steps - 1);
     return wait;
 }
+void start_clips(Cpu* c);
+// The demo's values go to its actors in every update of our playing demo, its first one included. The game's logic
+// step runs this update before the actors execute; poll() marks the demo playing (phase 2) only after that step, so
+// waiting for it left the first played frame drawn with the actors as they stood before the demo (a mount without
+// its riders, in its old place and pose, for one frame). Also on the steps the demo waits for its models (frame 0).
+bool applies_now() {
+    if (!recorded()) return false;
+    const uint32_t phase = ld32(g_arena + Phase);
+    return phase == 2 || (phase == 1 && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1);
+}
 void manager_update(Cpu* c) {
-    if (models_wait(c)) { c->r[3] = g_models_result; return; }
-    // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
-    const uint32_t control = ld32(kDemoControl);
-    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
-        c->r[3] = 1;  // what the game's update returns with a demo file
-    else
-        g_original(c, kManagerUpdate);
-    const uint32_t result = c->r[3];
-    g_models_result = result;
-    carry_near_end(c);
-    if (recorded() && ld32(g_arena + Phase) == 2) {
+    uint32_t result = g_models_result;
+    if (models_wait(c)) c->r[3] = result;
+    else {
+        // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
+        const uint32_t control = ld32(kDemoControl);
+        if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
+            c->r[3] = 1;  // what the game's update returns with a demo file
+        else
+            g_original(c, kManagerUpdate);
+        result = c->r[3];
+        g_models_result = result;
+        carry_near_end(c);
+    }
+    if (applies_now()) {
         const Cpu saved = *c;
+        if (ld32(g_arena + Phase) == 1 && !g_first_applied) {
+            g_first_applied = true;
+            LOG("[demo] first played update (demo frame %u): its actors take it before they are drawn", demo_frame());
+        }
+        start_clips(c);   // a clip listed at this frame: the actor plays it in this step already
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
@@ -870,6 +889,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     g_models_expected = uint32_t(std::count_if(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
     g_models_wait.arm(g_models_expected > 0);
     g_models_result = 1;
+    g_first_applied = false;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
     (void)c;
@@ -957,20 +977,7 @@ Poll poll(Cpu* c) {
         arm(index + 1);
         LOG("[demo] message %u closed", index);
     }
-    if (ours && mode == 1) {
-        const uint32_t frame = demo_frame();
-        for (size_t i = 0; i < g_character_refs.size() && i < g_clip_cursor.size(); ++i) {
-            const auto& clips = g_character_refs[i].clips;
-            while (g_clip_cursor[i] < clips.size() && clips[g_clip_cursor[i]].frame <= frame) {
-                mod_actor::Identity id;
-                const auto& clip = clips[g_clip_cursor[i]++];
-                if (mod_actor::identify(c, character(uint32_t(i)), id)) {
-                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop, true);  // from its start, as listed
-                    LOG("[demo] %s plays its clip %s at demo frame %u%s", g_character_refs[i].character.c_str(), clip.clip.c_str(), frame, ok ? "" : " (refused)");
-                }
-            }
-        }
-    }
+    if (ours && mode == 1) start_clips(c);  // (the demo manager's update starts them first: manager_update)
     if (!ours && mode == 0) {
         // the game's PACKAGE cut removed the demo when its data ended (its event stays running in the
         // compulsory event the scene owns): the step is done
@@ -982,6 +989,24 @@ Poll poll(Cpu* c) {
     out.state = Poll::State::Running;
     return out;
 }
+
+namespace {
+// The mod-placed characters' clips listed up to the demo's frame, each once, from its start
+void start_clips(Cpu* c) {
+    const uint32_t frame = demo_frame();
+    for (size_t i = 0; i < g_character_refs.size() && i < g_clip_cursor.size(); ++i) {
+        const auto& clips = g_character_refs[i].clips;
+        while (g_clip_cursor[i] < clips.size() && clips[g_clip_cursor[i]].frame <= frame) {
+            mod_actor::Identity id;
+            const auto& clip = clips[g_clip_cursor[i]++];
+            if (mod_actor::identify(c, character(uint32_t(i)), id)) {
+                const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop, true);  // from its start, as listed
+                LOG("[demo] %s plays its clip %s at demo frame %u%s", g_character_refs[i].character.c_str(), clip.clip.c_str(), frame, ok ? "" : " (refused)");
+            }
+        }
+    }
+}
+}  // namespace
 
 namespace {
 // A model actor's clip that doesn't loop ends on its last pose. The demo slot (dDemo_actor_c) has its clip id at

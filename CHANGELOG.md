@@ -576,6 +576,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
 - **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
   A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
   0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
