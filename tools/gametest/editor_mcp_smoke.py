@@ -142,12 +142,15 @@ def main():
         ok, r = c.command("warp", params)
         step("warp", ok, "%s -> %s" % (target["id"], r))
         arrived = None
+        # the stage as the game names it: a mod stage's location gives the package's stage id ("stage:<mod>/<id>"),
+        # read_state the game's own name of it ("Z..."); the warp's answer says which ("to": {"stage"})
+        expected = (r.get("to", {}) if ok and isinstance(r, dict) else {}).get("stage") or target["stage"]
         t_end = time.time() + 180
         time.sleep(5)
         while time.time() < t_end:
             ok, s = c.command("read_state")
             link = s.get("link", {}) if ok else {}
-            if ok and link.get("valid") and link.get("stage") == target["stage"] and not s.get("busy") and s.get("fly", {}).get("on"):
+            if ok and link.get("valid") and link.get("stage") == expected and not s.get("busy") and s.get("fly", {}).get("on"):
                 arrived = link
                 break
             time.sleep(3)
