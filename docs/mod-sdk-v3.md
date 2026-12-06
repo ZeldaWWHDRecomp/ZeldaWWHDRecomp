@@ -2107,7 +2107,7 @@ A demo step can follow another demo step directly: it starts as soon as the
 previous demo has been cleared (about a third of a second, longer while a message
 window closes). The step's deadline is its length plus a margin. A demo that the game does not
 start within a few seconds fails the scene instead of keeping control.
-`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
+`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16; `"speaker"`: the demo actor who says it, for the world editor's checks: out of the camera's view, turned away from it, Link not facing them)
 show their text in the game's message window at their frame. The demo then
 waits there until the player closes the message with A, and continues. The
 window is silent, as every mod text box is (a demo's messages, `say` lines,

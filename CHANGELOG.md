@@ -451,6 +451,9 @@ what is on `devel` and not released yet (also in the
   or it turns on a switch of the stage (`sets`).
 ### Improved
 
+- **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
+  when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
+  scene preview, MCP).
 - **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
   materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
