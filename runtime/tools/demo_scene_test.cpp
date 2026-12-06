@@ -342,6 +342,9 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
+    // a shouted line: size marks become the game's size tag when shown; a size the game can't take is refused
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{big}WREN!!"}]})").messages[0].text == "{big}WREN!!");
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{size:400}WREN!!"}]})"), "50..250"));
     // music: cues started or stopped at demo frames
     {
         const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");

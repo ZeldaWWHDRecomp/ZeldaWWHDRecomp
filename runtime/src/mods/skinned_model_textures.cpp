@@ -4,14 +4,14 @@
 #include <algorithm>
 #include <exception>
 namespace skinned_models {
-bool textures(const story_notebook::ManifestModel& model,const std::filesystem::path& package,std::span<const uint8_t> glb,const ModelInfo& info,std::vector<actor_textures_bc::Named>* out,std::string& why){
+bool textures(const story_notebook::ManifestModel& model,const std::filesystem::path& package,std::span<const uint8_t> glb,const static_models::ModelInfo& info,std::vector<actor_textures_bc::Named>* out,std::string& why){
     const auto& limit=static_models::kHigh;auto fail=[&](const std::string& s){why=s;return false;};
     for(const auto& look:model.looks)if(std::count(info.material_names.begin(),info.material_names.end(),look.material)!=1)return fail("the model has no material named "+look.material+" (or several)");
     if(!model.high)return true;
     size_t stored=0;std::vector<actor_textures_bc::Named> result;
     auto add=[&](const std::string& name,const guestmods::hud::Pixels& p,bool alpha){
         stored+=actor_textures_bc::stored_bytes(p.width,p.height,alpha);
-        if(stored>limit.stored_textures)return fail("the compressed textures, with the extra ones, take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 1024 x 1024 texture takes 0.7 MiB, one with clear parts 1.3 MiB)");
+        if(stored>limit.stored_textures)return fail("the compressed textures, with the extra ones, take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 2048 x 2048 texture takes 2.7 MiB, one with clear parts 5.3 MiB)");
         if(out)result.push_back({name,actor_textures_bc::encode(p.rgba,p.width,p.height,alpha)});
         return true;
     };

@@ -349,6 +349,43 @@ class MultiMaterialTests(unittest.TestCase):
             with patch.object(multi_material, 'build_bfres', side_effect=AssertionError('valid cache was rebuilt')):
                 self.assertEqual(model.build(str(game), str(source), 'multi', out), one)
 
+    def test_detailed_static_model(self):
+        """"detail": "high" on a static model: the runtime's compressed pictures go in as they are, by GLB image
+        index; an image larger than 512 a side and the high limits pass, a mismatch is refused"""
+        from test_skinned_multi_material import pictures_file
+        from unittest.mock import patch
+        self.assertEqual((model.HIGH_VERTICES, model.HIGH_TRIANGLES, model.HIGH_SIDE), (24576, 16384, 2048))
+        # two materials whose images are used in the other order than the GLB lists them
+        big = fixture.png(1024, 8, bytes([10, 20, 30, 255] * 1024 * 8))
+        small = fixture.png(64, 8, bytes([200, 20, 30, 0] * 512))
+        source = glb([{'name': 'a', 'alphaMode': 'MASK', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 1}}},
+                      {'name': 'b', 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}}}], [(0, 2), (1, 1)], images=[big, small])
+        with tempfile.TemporaryDirectory() as directory:
+            game = pathlib.Path(directory); archive = game / multi_material.ARCHIVE; archive.parent.mkdir(parents=True)
+            template = rich_template(multi_material.OPAQUE, multi_material.MASK)
+            archive.write_bytes(base.yaz0_stored(base.sarc({multi_material.BFRES: template, multi_material.SHADERS: b'synthetic shader'})))
+            (game / 'source.glb').write_bytes(source)
+            with self.assertRaisesRegex(model.BuildError, 'exceed 512'):  # 1024 a side: too much for a standard model
+                model.build(str(game), str(game / 'source.glb'), 'standard', str(game / 'standard.szs'))
+            pictures = game / 'pictures'
+            pictures.write_bytes(pictures_file([('image0', (1024, 8, 0x431)), ('image1', (64, 8, 0x433))]))
+            out = str(game / 'cache' / 'detailed.szs')
+            one = model.build(str(game), str(game / 'source.glb'), 'detailed', out, textures=str(pictures))
+            files = dict(base.shaderprep.sarc(base.shaderprep.yaz0(pathlib.Path(out).read_bytes())))
+            f = base.Bfres(files['detailed.bfres']); textures = dict(f.dict(f.rel(0x24)))
+            # mm_colour00 is the first image the materials use (GLB image 1, the cut-out's), mm_colour01 GLB image 0
+            got = [(f.u32(textures[n] + 8), f.u32(textures[n] + 12), f.u32(textures[n] + 0x18), f.u32(textures[n] + 0x14))
+                   for n in ('mm_colour00', 'mm_colour01')]
+            self.assertEqual(got, [(64, 8, 0x433, 2), (1024, 8, 0x431, 2)])
+            with patch.object(multi_material, 'build_bfres', side_effect=AssertionError('valid cache was rebuilt')):
+                self.assertEqual(model.build(str(game), str(game / 'source.glb'), 'detailed', out, textures=str(pictures)), one)
+            pictures.write_bytes(pictures_file([('image0', (512, 8, 0x431)), ('image1', (64, 8, 0x433))]))
+            with self.assertRaisesRegex(model.BuildError, 'another size'):
+                model.build(str(game), str(game / 'source.glb'), 'detailed', out, textures=str(pictures))
+            pictures.write_bytes(pictures_file([('image0', (1024, 8, 0x431))]))
+            with self.assertRaisesRegex(model.BuildError, 'another model'):
+                model.build(str(game), str(game / 'source.glb'), 'detailed', out, textures=str(pictures))
+
     def test_output_validator_rejects_corruption(self):
         parts, _ = self.parse(glb(THREE, [(0, 1), (1, 1), (2, 1)]))
         out = bytearray(multi_material.build_bfres(rich_template(), parts, 'checked', **NAMES))

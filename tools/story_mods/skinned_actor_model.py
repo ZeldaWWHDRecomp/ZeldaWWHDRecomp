@@ -26,11 +26,11 @@ ARCHIVE = 'content/Common/Object/Fobj00.szs'
 # colour texture's alpha. Every output material copies it; opaque ones turn the alpha test off.
 PARTS_ARCHIVE = 'content/Common/Object/Fobj01.szs'
 TEMPLATES = {ARCHIVE: 'fobj00', PARTS_ARCHIVE: 'fobj01'}
-MAX_JOINTS = 64  # the matrix table of the template's skinning shaders; runtime/src/mods/mod_actor_clip.h kMaxBones
+MAX_JOINTS = 80  # one skinning matrix a bone; runtime/src/mods/mod_actor_clip.h kMaxBones says why more than the shaders' 64 work
 
 
 def document(path):
-    require(os.path.getsize(path) <= static.MAX_SOURCE, 'GLB exceeds 8 MiB')
+    require(os.path.getsize(path) <= static.MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source: data = source.read(static.MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
     require(struct.unpack_from('<II', data, 4) == (2, len(data)), 'invalid GLB header')
@@ -379,7 +379,7 @@ def drawn_parts(model):
 
 def read_pictures(path):
     """A detailed model's compressed pictures, as the runtime wrote them (actor_textures_bc.h pack): [(name, surface)]."""
-    with open(path, 'rb') as source: data = source.read(16 * 1024 * 1024)
+    with open(path, 'rb') as source: data = source.read(static.MAX_ARCHIVE)
     require(data[:4] == b'WMTX' and len(data) >= 12, 'invalid compressed textures file')
     version, count = struct.unpack_from('<II', data, 4); require(version == 1 and 1 <= count <= 64, 'invalid compressed textures file')
     entry = struct.Struct('<32s5I13I2I'); at = 12; result = []
@@ -646,7 +646,7 @@ def build(game, path, identity, out, textures=None, looks=False):
     code_digest = json.dumps(source_hashes, sort_keys=True, separators=(',', ':')).encode()
     digest=hashlib.sha256()
     parts=[b'skinned',str(VERSION).encode(),str(actor_animation.VERSION).encode(),code_digest,identity.encode(),source_bytes,files[names[0]],files[names[1]]]
-    if detailed: parts.append(read_file(textures, 16 * 1024 * 1024))
+    if detailed: parts.append(read_file(textures, static.MAX_ARCHIVE))
     if looks and not detailed: parts.append(b'looks')
     for data in parts:digest.update(struct.pack('>I',len(data)));digest.update(data)
     key = digest.hexdigest()
@@ -668,7 +668,7 @@ def build(game, path, identity, out, textures=None, looks=False):
 
 def read_file(path, limit=static.MAX_SOURCE):
     with open(path, 'rb') as source: data = source.read(limit + 1)
-    require(len(data) <= limit, 'GLB exceeds 8 MiB' if limit == static.MAX_SOURCE else 'compressed textures too large')
+    require(len(data) <= limit, 'GLB exceeds 64 MiB' if limit == static.MAX_SOURCE else 'compressed textures too large')
     return data
 
 
@@ -676,7 +676,7 @@ def cached_result(out, identity, key):
     """The last conversion's metadata when its inputs were these and its archive is whole, else None."""
     try:
         with open(out + '.json') as source: info = json.loads(source.read(256 * 1024))
-        with open(out, 'rb') as source: packed = source.read(16 * 1024 * 1024 + 1)
+        with open(out, 'rb') as source: packed = source.read(static.MAX_ARCHIVE + 1)
         fine = (isinstance(info, dict) and info.get('identity') == identity and info.get('cache_key') == key and
                 info.get('archive_bytes') == len(packed) and info.get('archive_sha256') == hashlib.sha256(packed).hexdigest())
         return info if fine else None

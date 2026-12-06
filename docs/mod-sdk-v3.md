@@ -1335,8 +1335,9 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ```
 
 `source` is a package-relative `.glb` path with no parent components. Up to 16
-models may be declared per package. Source files are limited to 8 MiB, 4096
-vertices and 8192 triangles per model. A model contains one mesh with up to 32
+models may be declared per package. Source files are limited to 64 MiB, 4096
+vertices and 8192 triangles per model (24,576 and 16,384 with `"detail": "high"`, see
+[Detailed models](#detailed-models)). A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
 embedded RGB/RGBA PNG base colour texture and is opaque or a cut-out
 (`alphaMode` `MASK`); several primitives may share a material. Texture width and
@@ -1422,9 +1423,10 @@ or `"pushable"`. `attention.prompt` chooses `"check"` (the default) or `"talk"`.
 Dialogue uses the existing message and action system; static actors face Link by
 turning their whole body. Skinned models add the bounded features described below. Model counts and geometry caps bound input
 size. The runtime also measures native game heap allocations and enforces
-2 MiB per model (8 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
-32 MiB and have their own 24 MiB within it, not the mod's 16 MiB). The mod's 16 MiB are for everything of it that is loaded at
-the same time, also in the rooms next door: a boss of 8 MiB with its effects and a second big creature of 6 fit. Shared model resources count
+2 MiB per model (32 MiB with `"detail": "high"`), 48 MiB per mod and 64 MiB per room (island buildings count toward the room's
+64 MiB and have their own 24 MiB within it, not the mod's 48 MiB). The mod's 48 MiB are for everything of it that is loaded at
+the same time, also in the rooms next door: the largest detailed model (24.5 MiB) and eight standard models or a boss of 14 MiB
+beside it fit, two of the largest don't. Shared model resources count
 once; actor instances count separately. Cached model resources remain charged
 until the game unloads them. Loading preserves at least 8 MiB in the backing
 archive heap and 1 MiB in the actor heap's parent. A model that cannot fit fails
@@ -1449,7 +1451,7 @@ them are lit alike. The example in
 bark and cut-out leaf materials that walks a route and plays its clips in a demo
 step; see [Several materials](world-objects.md#several-materials).
 Export one identity mesh node with one skin, and a connected, parent-first skeleton
-of at most 64 uniquely named bones (the matrix table of the game's own skinning shaders). Bone names use ASCII letters followed by
+of at most 80 uniquely named bones (Nintendo's largest skeleton, Gohdan's, has 73). Bone names use ASCII letters followed by
 letters, digits or underscores, at most 31 characters. Bones use translation and
 rotation with unit scale; bone matrices, multiple roots, morph targets and glTF
 extensions are unsupported. Include inverse bind matrices. Each vertex has at
@@ -1515,9 +1517,11 @@ actor's height; it does not teleport between stages or rooms.
 
 ### Detailed models
 
-A creature that fills the screen needs more than the limits above: they let a whole model have one 512 × 512 texture,
-stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"` on a
-skinned model raises them:
+A creature or set piece that fills the screen needs more than the limits above: they let a whole model have one 512 × 512
+texture, stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"`
+on a skinned or a static model raises them to the largest of Nintendo's own object models (measured in the game's 242 object
+archives: 23,662 vertices in Forest Haven's room model, 11,856 triangles in a figurine, textures up to 2,048 pixels a side and
+up to 23 MB of them in one archive):
 
 ```json
 "models": [
@@ -1529,26 +1533,33 @@ skinned model raises them:
 
 | | standard | high |
 | --- | --- | --- |
-| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 8192, 12288 |
-| A texture's sides | up to 512 | up to 1024 (width a multiple of 64, height of 8) |
+| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 24,576, 16,384 |
+| A texture's sides | up to 512 | up to 2048 (width a multiple of 64, height of 8) |
 | How textures are stored | RGBA8, one size | the game's own compressed format, with smaller copies |
-| All textures of a model | 1 MiB decoded | 5 MiB stored |
-| The model in the game's archive heap | 2 MiB | 8 MiB |
+| All textures of a model | 1 MiB decoded | 23 MiB stored |
+| The model in the game's archive heap | 2 MiB | 32 MiB |
 
 - The port compresses the textures on the player's machine: BC1 for an opaque one (0.7 MiB for 1024 × 1024 with its smaller
-  copies), BC3 for one that a cut-out material uses (1.3 MiB). A cut-out's smaller copies keep the share that is drawn, so fins
+  copies, 2.7 MiB for 2048 × 2048), BC3 for one that a cut-out or blended material uses (1.3 MiB, 5.3 MiB). The 23 MiB hold
+  eight opaque 2048 × 2048 textures and a cut-out 1024 × 1024 one. A cut-out's smaller copies keep the share that is drawn, so fins
   and leaves don't thin out with distance. Both formats hold few colours per 4 × 4 texels: keep strongly coloured noise and
   text out of the textures.
 - All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
-  (many phones) has them unpacked when they are first used, four to eight times as large: 5 MiB become at most 40 MiB of
-  texture memory.
+  (many phones) has them unpacked when they are first used, four to eight times as large: 23 MiB become up to 180 MiB of
+  texture memory, a lot for a phone; two such models need twice that.
 - **For phones:** what counts there is the size of the pictures, not of the files. Unpacked, a 1024 × 1024 texture takes about
   5.6 MiB with its smaller copies, a 512 × 512 one 1.4 MiB. A texture is unpacked when it is first drawn, so one that a fight
   changes to can cause a short hitch at that moment. Keep the full size for what fills the screen (face, body), give small parts
   small textures, and put a change to a large one where a hitch doesn't show: behind a flash, or drawn once while the creature
-  appears. These are calculated sizes; a creature with the full 5 MiB has not been measured on a phone.
+  appears. These are calculated sizes; a model with the full 23 MiB has not been measured on a phone. On a Mac with the
+  decoding forced (Vulkan, `WWHD_VK_FORCE_BC_DECODE=1`) two such models draw as with the format, and the CPU side of decoding a
+  2048 × 2048 texture took 0.16 to 0.23 ms (the graphics chip's share was not measured).
 - The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
-  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
+  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why. A
+  model at all the limits makes an archive of 24.5 MiB. Measured free before it loads: 48 MB at Outset (one fits, a second is
+  refused), 70 MB at Windfall and 102 MB in a room of Dragon Roost Cavern (two fit); the actors' heap doesn't change.
+- A static model's `"detail": "high"` works like a skinned one's; `textures` and `materials` (looks) stay for skinned models.
+  The editor's model check says when a file needs it.
 - Without `detail`, or with `"standard"`, a model is converted exactly as before.
 
 **Materials from code.** A code mod changes the materials of one actor, by their names in the GLB. Other actors of the same
@@ -1567,7 +1578,7 @@ u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 
 - `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
   brighter still. It works in the shade too, there in 16 steps between 0 and 1. From 1 on the material has no shading left.
   Give everything that glows (a gem, a lamp, an eye) a material of its own.
-- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 5 MiB) instead of the
+- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 23 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
 - `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
   that code scales to 0 ("Bones from code").
@@ -2185,6 +2196,22 @@ use).
 - A demo changes time and weather at up to 8 different frames. Each list is in
   frame order.
 - Thunder and wind can't be set.
+
+#### Shouts and asides
+
+A demo message, a `say` line and a choice's question can change the text's
+size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
+
+```json
+{"frame": 40, "text": "{big}WREN!!"}
+{"type": "say", "text": "Miss!\n{big}Miss Tetra!"}
+```
+
+- `{big}` is 150 %, `{huge}` 200 % and `{small}` 75 %, the sizes the game's
+  messages use. `{size:N}` takes any size from 50 to 250 %.
+- `{/}` goes back to the normal size. The text always ends at the normal size.
+- Other braces stay as they are. A size outside 50..250 is refused.
+- The game has no shaking text; pair a shout with a demo's `shakes`.
 
 #### A game character's skeleton
 

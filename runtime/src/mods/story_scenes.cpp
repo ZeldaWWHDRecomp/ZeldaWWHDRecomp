@@ -1,3 +1,4 @@
+#include "text_size.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_scene_choice.h"
@@ -467,7 +468,7 @@ public:
             auto points=step.walk_points;if(!step.quest_place.empty()){if(!g_places)return false;const auto target=g_places(g_cpu,g_entries[g_current].mod,step.quest_place);if(!target)return false;const auto from=position(actor);WorldPoint destination=*target;destination.y=from.y;const double dx=destination.x-from.x,dz=destination.z-from.z;if(!std::isfinite(dx)||!std::isfinite(dz)||dx*dx+dz*dz>10000.*10000.)return false;points={from,destination};}
             st32(g_scratch+176,actor);st32(g_scratch+180,value.process_id);return mod_actor::scene_path(g_cpu,value,ld32(g_scratch+LeaseID),points,step.speed);
         }else if(step.kind==SceneStep::Kind::Choice){
-            g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text)||step.choices.size()!=2)return false;
+            g_text.clear();std::string why;if(!story_mail::can_say()||!text_size::append(step.text,true,g_text,why)||step.choices.size()!=2)return false;
             for(unsigned n=0;n<2;++n){g_choice_labels[n].clear();if(!story_mail::append_utf16(step.choices[n].text,false,g_choice_labels[n]))return false;}
             story_mail::say(kCarrier,&g_text);g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);return true;
         }else if(step.kind==SceneStep::Kind::Music){
@@ -507,7 +508,7 @@ public:
             std::memcpy(mem::ptr(g_scratch+124),mem::ptr(actor+0x33C),12);
             call(kSetAnm,{actor,kWalkTable,1});
         } else if(step.kind==SceneStep::Kind::Say) {
-            g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text))return false;
+            g_text.clear();std::string why;if(!story_mail::can_say()||!text_size::append(step.text,true,g_text,why))return false;
             text_voice::apply_text(step.voice,g_text);  // its voice (text_voice.h): a tag in front, or the box's opening sound
             story_mail::say(kCarrier,&g_text);story_mail::say_opening(text_voice::opening(step.voice));g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
         } else if(step.kind==SceneStep::Kind::Sound) {
