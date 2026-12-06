@@ -228,6 +228,13 @@ public:
         (void)mod, (void)model;
         return {};
     }
+    // What the mod manager says about a package (check_package on a code-only package): {"kind", "status", "reason",
+    // "enabled", "active", "compatible", "native_confirmed", "dependencies": [{"id", "version", "installed",
+    // "installed_version", "active"}]}. Null: the host has no mod manager (tests, tools).
+    virtual Value package_state(const std::string& mod) {
+        (void)mod;
+        return Value();
+    }
     // Whether the collision of a model of `mod` is being prepared (prepare_model with "collision"): a world object on it
     // is placed and the game checks its place when the collision is ready, as for an island building being made.
     virtual bool collision_preparing(const std::string& mod, const std::string& model) {
@@ -388,6 +395,10 @@ struct LogEntry {
     std::string source;  // "" the editor's own UI or a script; "MCP" a tool client (editor/mcp.h)
 };
 
+// A guest or native mod without world content (actors, models, scenes, quests, letters, charts, items, paths, stages):
+// the editor opens it for check_package only (Session::code_only_refusal)
+bool code_only_manifest(const Value& manifest);
+
 class Session {
 public:
     explicit Session(Host* host = nullptr) : host_(host) {}
@@ -439,7 +450,11 @@ private:
         Value manifest, saved;
         Value started;  // the manifest the game started with (its scenes are the ones the game declared)
         Value layout, layout_saved;  // the editor's own sidecar (editor/quest-layout.json): graph node places
+        // a code-only package (a guest or native mod without world content, e.g. a test bot): openable for check_package
+        // (its manifest, its code module's state, its dependencies); the editor can't edit it (Session::run refuses)
+        bool code_only = false;
     };
+    std::string code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const;
     struct Step {
         std::string mod, label;
         Value before, after;
