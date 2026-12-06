@@ -2155,6 +2155,9 @@ void run_async(const std::string& command, const Value& params, std::function<vo
                     q = std::move(g_queue.front());
                     g_queue.pop_front();
                 }
+                // a command asked before the game is in memory (an MCP client during boot) waits for it: the commands
+                // read the game's memory (Link's place, the stage)
+                while (!mem::game_loaded()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 Value r;
                 {
                     std::lock_guard<std::recursive_mutex> lk(g_mu);

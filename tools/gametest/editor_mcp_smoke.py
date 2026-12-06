@@ -8,7 +8,7 @@ command line. Standard library only.
 
     WWHD_TEST_EDITOR_MCP_TOKEN=... python3 tools/gametest/editor_mcp_smoke.py --port 47615 --out runs/mcp
 
-Steps: initialize, tools/list (every expected tool), wait until Link is in the world and the editor view
+Steps: initialize, tools/list (every expected tool), read_state at once (the game may still be starting), wait until Link is in the world and the editor view
 is up, warp (to the open mod's first placed actor), add_actor at Link, move it, set its dialogue,
 screenshot (saved as OUT/screenshot-tv.png), read_state, check_package, remove_actor without
 "confirm" (must be refused, the actor stays) and command_log (the calls are marked MCP).
@@ -113,6 +113,11 @@ def main():
     names = {t["name"] for t in tools}
     missing = [t for t in EXPECTED_TOOLS if t not in names]
     step("tools/list", not missing, "%d tools%s" % (len(names), ", missing " + ", ".join(missing) if missing else ""))
+
+    # asked at once, possibly while the game is still starting: it must answer (it waits for the game's memory), not
+    # crash the game (the boot crash of read_state before the game image was loaded)
+    ok, early = c.command("read_state")
+    step("read_state during boot", ok, early if not ok else "answered")
 
     # Link in the world, the editor view up, nothing running
     state = None

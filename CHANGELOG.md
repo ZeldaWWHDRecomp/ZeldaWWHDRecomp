@@ -579,6 +579,8 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **World editor: an MCP request during the game's start no longer crashes it.** A tool call (`read_state`) that came
+  before the game was in memory read Link's place and crashed the game; the editor's commands now wait for the game.
 - **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
