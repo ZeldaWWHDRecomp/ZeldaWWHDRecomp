@@ -20,6 +20,7 @@
 #include "runtime.h"
 #include "mods/mod_stages.h"
 #include "mods/story_demo.h"
+#include "mods/guest_mods.h"
 #include "mods/mods.h"
 #include "mods/native_actor_profiles.h"
 
@@ -309,6 +310,7 @@ extern "C" void hook_025DF904(Cpu* c) {
 #if WWHD_DECOMP
     t60::draw::draw_end(drawing);
 #endif
+    if (actor_execute_fn(proc) == kDaPyExecute) guestmods::light_spots_draw(c);  // the mods' light spots (wwhd_light_spot)
     interp::kankyo_draw(proc, false);
     if (keep_exec) interp::fx_actor_draw(proc, keep_exec, false);
     if (g_rx && ld32(kRndSeeds) != rx_s0)  // (WWHD_RND_EXEC: a draw that draws random numbers, marked 2)

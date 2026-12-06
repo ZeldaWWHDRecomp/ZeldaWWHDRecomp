@@ -939,6 +939,69 @@ void joint_pick(const char* id, const std::string& archive, std::string& value, 
     }
     if (!archive.empty()) list_state("joints", archive);
 }
+// the demo's fades (demo_scene_parse.h fades): in from a colour at its start (after `hold` frames), out to a colour at a
+// frame; the game's own lengths and black when left out. Each change is one edit_scene_step.
+void demo_fades(int n, const Value& st, unsigned cursor) {
+    if (!ImGui::CollapsingHeader("Fades")) return;
+    auto color_of = [](const Value& f, float c[3]) {
+        c[0] = c[1] = c[2] = 0;
+        const Value& v = f.get("color");
+        if (v.type == Value::Array && v.array.size() == 3)
+            for (size_t i = 0; i < 3; ++i) c[i] = float(v.array[i].number);
+    };
+    auto color_value = [](const float c[3]) {
+        Value a;
+        a.type = Value::Array;
+        for (int i = 0; i < 3; ++i) a.array.push_back(Value(std::round(double(c[i]) * 1000) / 1000));
+        return a;
+    };
+    for (const char* which : {"fade_in", "fade_out"}) {
+        ImGui::PushID(which);
+        const Value& f = st.get(which);
+        const bool in = std::string(which) == "fade_in";
+        bool on = f.type == Value::Object;
+        if (ImGui::Checkbox(in ? "Fade in at the start" : "Fade out", &on)) {
+            Value v;
+            if (on) {
+                v.type = Value::Object;
+                if (!in) v["frame"] = Value(double(cursor));
+            }
+            edit_field(n, which, v);
+        }
+        if (on) {
+            Value v = f;
+            bool changed = false;
+            int frames = f.get("frames").type == Value::Number ? int(f.get("frames").number) : 0;
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::InputInt("frames (0: the game's)", &frames)) {
+                if (frames <= 0) v.object.erase("frames");
+                else v["frames"] = Value(double(std::min(frames, 300)));
+                changed = true;
+            }
+            int at = int(f.get(in ? "hold" : "frame").number);
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::InputInt(in ? "hold (frames of colour first)" : "at frame", &at)) {
+                v[in ? "hold" : "frame"] = Value(double(std::max(0, at)));
+                changed = true;
+            }
+            if (!in) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("at the cursor")) v["frame"] = Value(double(cursor)), changed = true;
+            }
+            float c[3];
+            color_of(f, c);
+            if (ImGui::ColorEdit3("colour", c, ImGuiColorEditFlags_NoInputs)) {
+                v["color"] = color_value(c);
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("black")) v.object.erase("color"), changed = true;
+            if (changed) edit_field(n, which, v);
+        }
+        ImGui::PopID();
+    }
+    muted("A colour fade stays on the screen through a stage change, and the next demo can fade in from it.");
+}
 void demo_inspector(int n, const Value& m, const Value& st) {
     const Value lanes = editor::demo_lanes(m, st);
     if (lanes.get("problem").type == Value::String) {
@@ -951,6 +1014,7 @@ void demo_inspector(int n, const Value& m, const Value& st) {
     if (C.scrub >= 0) ImGui::TextColored(kHead, "%s", demo_cursor_label().c_str());
     else ImGui::TextColored(kMuted, "no cursor: keys and events go to demo frame 0");
     muted("Its lanes are under the steps on the timeline (30 frames a second): click a key or an event to select it, drag a key to another frame, Delete removes it.");
+    demo_fades(n, st, at);
     // actors
     if (ImGui::CollapsingHeader("Actors", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& a : lanes.get("actors").array) {

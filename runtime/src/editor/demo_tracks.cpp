@@ -175,6 +175,8 @@ Value demo_lanes(const Value& manifest, const Value& step) {
     Value out;
     out["frames"] = step.get("frames").number;
     out["origin"] = step.get("origin");
+    for (const char* f : {"fade_in", "fade_out"})  // the demo's fades (frames, hold or frame, colour) for the timeline
+        if (step.get(f).type == Value::Object) out[f] = step.get(f);
     Value lanes = arr(), events = arr(), actors = arr();
     auto lane = [&](const std::string& name, const std::string& actor, const Value& track, bool number) {
         if (track.type != Value::Object) return;

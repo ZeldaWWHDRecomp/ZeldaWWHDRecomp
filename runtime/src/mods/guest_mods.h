@@ -92,6 +92,7 @@ std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std:
 // it; any thread but the game's. Throws std::runtime_error with the converter's reason.
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_kit_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry);
 void logic_service(Cpu* cpu); // once per game logic pass, never interpolation-only
+void light_spots_draw(Cpu* cpu); // at Link's draw: the mods' light spots of the last step (wwhd_light_spot)
 void frame(uint64_t step); // original full-step clock
 void draw_frame(Cpu* cpu,uint64_t executed_step); // once per actual logic pass
 void state_loaded(); // discard host HUD lists and texture handles after a full state load

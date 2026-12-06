@@ -680,6 +680,18 @@ void demo_steps() {
     CHECK(step_at(s, "flight", n).get("actors").array[1].get("look_at").type == Value::Array);
     CHECK(ok(run("remove_demo_actor", R"("id": "hero")")));
     CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"origin\": \"link\"}}").c_str()))));
+    // the demo's fades: in from white after a hold, out to a warm colour at a frame; demo_lanes reports them for the timeline
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at +
+        ", \"fields\": {\"fade_in\": {\"hold\": 10, \"color\": [1, 1, 1]}, \"fade_out\": {\"frame\": 100, \"frames\": 20, \"color\": [1, 0.9, 0.8]}}}").c_str()))) && valid(s));
+    lanes = run("demo_lanes", "\"mod\": \"scene-test\"").get("result");
+    CHECK(!lanes.object.contains("problem") && lanes.get("fade_in").get("hold").number == 10 && lanes.get("fade_in").get("color").array.size() == 3 &&
+          lanes.get("fade_out").get("frame").number == 100 && near(lanes.get("fade_out").get("color").array[1].number, 0.9));
+    // a colour the game refuses is refused, with the game's reason, and changes nothing
+    {
+        const Value bad = s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"fade_out\": {\"frame\": 100, \"color\": [2, 0, 0]}}}").c_str()));
+        CHECK(!ok(bad) && err(bad).find("fade_out color") != std::string::npos && step_at(s, "flight", n).get("fade_out").get("color").array[0].number == 1);
+    }
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"fade_in\": null, \"fade_out\": null}}").c_str()))));
     // undo and redo of key edits
     CHECK(ok(run("remove_demo_key", R"("lane": "bird.position", "frame": 50)")));
     CHECK(step_at(s, "flight", n).get("actors").array[0].get("position").get("keys").array.size() == 2);
