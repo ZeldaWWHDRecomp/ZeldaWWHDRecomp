@@ -381,11 +381,14 @@ int main(){
         assert(!story_scenes::active()&&message_status==0&&end_calls==prior_ends+1);
         assert(reset_calls==before_abort_resets+cycle+1&&ld8(kPlay+0x5292)==0);
     }
-    // A normal dialogue that receives no further confirm expires at its declared
-    // scene deadline, resets immediately and cannot apply end rewards.
+    // A dialogue the player hasn't confirmed yet waits: neither its step deadline
+    // nor the scene's total runs out while the box is open. Only an exit ends it,
+    // which resets the message core immediately and applies no end rewards.
     const unsigned before_deadline_resets=reset_calls,before_deadline_rewards=finished;
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);
-    for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
+    for(unsigned i=0;i<120;++i)test_tick(&cpu);
+    assert(story_scenes::active()&&message_status==16&&reset_calls==before_deadline_resets&&finished==before_deadline_rewards);
+    story_scenes::abort();test_tick(&cpu);
     assert(!story_scenes::active()&&reset_calls==before_deadline_resets+1&&message_status==0&&finished==before_deadline_rewards);
     // A full-state abort during an owned dialogue follows the same no-input path.
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);

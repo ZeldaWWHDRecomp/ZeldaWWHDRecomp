@@ -281,8 +281,15 @@ inline bool required_version(const mods::json::Value& manifest, unsigned have, u
     const Value& req = manifest.get("requires");
     if (req.type == Value::Null) return true;
     if (req.type != Value::Object) return why = "requires must be an object (\"requires\": {\"game_objects\": 1})", false;
-    for (const auto& [key, value] : req.object)
-        if (key != "game_objects") return why = "unknown requirement \"" + key + "\"", false;
+    // "scene_waits_for_boxes": 1: the package's scenes need a port whose scene steps wait while a message or choice is open
+    // (story_scenes_core.h Waiting); an older port refuses it as an unknown requirement
+    for (const auto& [key, value] : req.object) {
+        if (key == "scene_waits_for_boxes") {
+            if (value.type != Value::Number || value.number != 1) return why = "requires.scene_waits_for_boxes must be 1", false;
+            continue;
+        }
+        if (key != "game_objects") return why = "unknown requirement \"" + key + "\" (this port is older than the package needs: update the port)", false;
+    }
     const Value& g = req.get("game_objects");
     if (g.type == Value::Null) return true;
     if (g.type != Value::Number || !std::isfinite(g.number) || g.number < 1 || g.number > 1000 || std::floor(g.number) != g.number)

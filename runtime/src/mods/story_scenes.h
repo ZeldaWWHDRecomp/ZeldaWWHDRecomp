@@ -37,7 +37,7 @@ struct DemoBackend {
     bool (*configured)() = nullptr;
     void (*install)(const std::function<std::string(uint32_t)>&, const std::function<void(uint32_t, void (*)(Cpu*))>&) = nullptr;
     bool (*start)(Cpu*, const demo_scene::Demo&, bool camera_stopped, std::function<uint32_t(const std::string&)> characters, std::string& why) = nullptr;
-    int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed
+    int (*poll)(Cpu*, std::string& why) = nullptr;  // 0 idle, 1 running, 2 done, 3 failed, 4 running and waiting at a message
     void (*release)(Cpu*, const char* reason) = nullptr;
     void (*tick)(Cpu*) = nullptr;
     // each scene camera frame: after a demo that played to its end, its last framing and lens (the camera body's view,
