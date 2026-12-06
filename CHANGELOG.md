@@ -439,6 +439,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
 - **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
   fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
   him at that distance while it walks its path; the game's own Bokoblins are unchanged.
@@ -563,6 +566,12 @@ what is on `devel` and not released yet (also in the
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
+- **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
+  A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
+  0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
+  the demo went on under the box: the camera moved and cut to the next shots, the actors' tracks ran on, and the
+  port's own timing (held clips, hidden actors, doors, fades) came late after it. Now the whole demo waits for the
+  press, as the game's own cutscenes do.
 - **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
   actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
   so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
