@@ -10,6 +10,7 @@
 // template's, and the game's save file only ever stores the stage's entrance, a place of the game.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -100,7 +101,15 @@ struct Light {
     int room = -1;      // that light's room (-1: the stage light's room, or the room's own row)
     std::map<std::string, std::string> colours;  // actor_ambient, actor_light, ambient, light_colour, fog_colour, water_colour -> "#rrggbb"
     std::optional<double> fog_near, fog_far;     // metres
-    bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far; }
+    // the room's light vector (the room file's LGTV, stage_builder.py light_vector): where its main light comes from (game
+    // units), its power (0..10; Nintendo's 0.8 to 1), two more floats (0..10), a tint and a flicker (0..255)
+    std::optional<std::array<double, 3>> from;
+    std::optional<double> power;
+    std::optional<std::array<double, 2>> hd;
+    std::string tint;
+    std::optional<unsigned> flicker;
+    bool vector() const { return from || power || hd || !tint.empty() || flicker; }
+    bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far && !vector(); }
     bool fields() const { return !colours.empty() || fog_near || fog_far; }
     bool operator==(const Light&) const = default;
 };
@@ -298,8 +307,8 @@ inline bool parse_light(const Value& v, Light& l, std::string& why) {
     const std::string rule = "a light has \"stage\" (a stage of the game), \"room\" (0..63), colours \"#rrggbb\" (actor_ambient, actor_light, ambient, "
                              "light_colour, fog_colour, water_colour) and fog_near (-500..5000 m) below fog_far (1..10000 m)";
     l = Light{};
-    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far"}))
-        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far"}) + ")", false;
+    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far", "light_from", "light_power", "light_hd", "light_tint", "light_flicker"}))
+        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far", "light_from", "light_power", "light_hd", "light_tint", "light_flicker"}) + ")", false;
     if (v.get("stage").type != Value::Null) {
         if (v.get("stage").type != Value::String || !game_stage_name(v.get("stage").text)) return why = rule, false;
         l.stage = v.get("stage").text;
@@ -327,6 +336,33 @@ inline bool parse_light(const Value& v, Light& l, std::string& why) {
         l.fog_far = d;
     }
     if (l.fog_near && l.fog_far && *l.fog_near >= *l.fog_far) return why = "fog_near must be below fog_far", false;
+    if (const Value& f = v.get("light_from"); f.type != Value::Null) {
+        std::array<double, 3> p{};
+        if (!keys(f, {"x", "y", "z"}) || !number(f.get("x"), -1e6, 1e6, p[0]) || !number(f.get("y"), -1e6, 1e6, p[1]) || !number(f.get("z"), -1e6, 1e6, p[2]))
+            return why = "light_from is {\"x\", \"y\", \"z\"}: where the room's light comes from (game units)", false;
+        l.from = p;
+    }
+    if (v.get("light_power").type != Value::Null) {
+        if (!number(v.get("light_power"), 0, 10, d)) return why = "light_power is 0..10 (Nintendo's rooms: 0.8 to 1)", false;
+        l.power = d;
+    }
+    if (const Value& h = v.get("light_hd"); h.type != Value::Null) {
+        std::array<double, 2> p{};
+        if (h.type != Value::Array || h.array.size() != 2 || !number(h.array[0], 0, 10, p[0]) || !number(h.array[1], 0, 10, p[1]))
+            return why = "light_hd is two numbers 0..10", false;
+        l.hd = p;
+    }
+    if (const Value& c = v.get("light_tint"); c.type != Value::Null) {
+        if (c.type != Value::String || c.text.size() != 7 || c.text[0] != '#' ||
+            !std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; }))
+            return why = "light_tint is a colour \"#rrggbb\"", false;
+        l.tint = c.text;
+    }
+    unsigned flicker = 0;
+    if (v.get("light_flicker").type != Value::Null) {
+        if (!integer(v.get("light_flicker"), 0, 255, flicker)) return why = "light_flicker is 0..255", false;
+        l.flicker = flicker;
+    }
     return true;
 }
 inline Value light_value(const Light& l) {
@@ -337,6 +373,18 @@ inline Value light_value(const Light& l) {
     for (const auto& [k, c] : l.colours) v[k] = c;
     if (l.fog_near) v["fog_near"] = Value(*l.fog_near);
     if (l.fog_far) v["fog_far"] = Value(*l.fog_far);
+    if (l.from) {
+        Value& f = v["light_from"];
+        f["x"] = Value((*l.from)[0]), f["y"] = Value((*l.from)[1]), f["z"] = Value((*l.from)[2]);
+    }
+    if (l.power) v["light_power"] = Value(*l.power);
+    if (l.hd) {
+        Value& h = v["light_hd"];
+        h.type = Value::Array;
+        h.array = {Value((*l.hd)[0]), Value((*l.hd)[1])};
+    }
+    if (!l.tint.empty()) v["light_tint"] = l.tint;
+    if (l.flicker) v["light_flicker"] = Value(double(*l.flicker));
     return v;
 }
 // A path in the package: relative, "/"-separated, no "." or ".." parts, ending in `ext` (".glb").
@@ -473,8 +521,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             Light l;
             std::string w;
             if (!parse_light(v.get("light"), l, w)) return why = at + "light: " + w, false;
-            if (l.stage.empty() && (l.room >= 0 || !l.fields()))
-                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)} and/or colour and fog fields", false;
+            if (l.stage.empty() && (l.room >= 0 || !(l.fields() || l.vector())))
+                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)} and/or colour, fog and light_* fields", false;
             s.light_stage = l.stage;
             s.light_room = l.room < 0 ? 0 : unsigned(l.room);
             s.light_fields = l;
@@ -1233,7 +1281,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
     r["format"] = Value(1);
     r["name"] = name;
     r["template"] = s.template_stage;
-    if (!s.light_stage.empty() || s.light_fields.fields()) {
+    if (!s.light_stage.empty() || s.light_fields.fields() || s.light_fields.vector()) {
         r["light"] = light_value(s.light_fields);
         if (!s.light_stage.empty()) {
             r["light"]["stage"] = s.light_stage;

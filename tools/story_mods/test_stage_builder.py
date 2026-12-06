@@ -230,6 +230,20 @@ class ChunkFiles(unittest.TestCase):
         self.assertEqual(got['Virt'][1][sb.VIRT_SIZE * p[0x21]:sb.VIRT_SIZE * (p[0x21] + 1)], b'b' * sb.VIRT_SIZE)
         self.assertEqual(struct.unpack_from('>f', got['Colo'][1], 12 * ci + 8)[0], struct.unpack('>f', struct.pack('>f', 0.7))[0])
 
+    def test_room_light_vector(self):
+        """a light's light_* fields make the room's light vector (LGTV): the kit's entry with them changed, or the default"""
+        kit = struct.pack('>4f2f3BB', 1410.0, 1469.0, -823.0, 1.0, 1.0, 1.0, 255, 255, 255, 0)
+        self.assertEqual(sb.light_vector(kit, {}), kit)
+        got = struct.unpack('>4f2f3BB', sb.light_vector(kit, {'light_from': {'x': -6000, 'y': 300, 'z': 50}, 'light_power': 3, 'light_hd': [2, 0.5],
+                                                               'light_tint': '#ff3000', 'light_flicker': 200}))
+        self.assertEqual(got, (-6000.0, 300.0, 50.0, 3.0, 2.0, 0.5, 255, 0x30, 0, 200))
+        self.assertEqual(struct.unpack('>4f', sb.light_vector(None, {'light_power': 0.5})[:16]), (0.0, 20000.0, 0.0, 0.5))
+        for good in ({'light_from': {'x': 0, 'y': 1, 'z': 2}}, {'light_power': 0.8}, {'light_hd': [1, 1]}, {'light_tint': '#ffffff'}, {'light_flicker': 0}):
+            self.assertTrue(sb.check_light(good), good)
+        for bad in ({'light_from': {'x': 0, 'y': 1}}, {'light_power': 11}, {'light_power': True}, {'light_hd': [1]}, {'light_hd': [1, 20]},
+                    {'light_tint': 'red'}, {'light_flicker': 256}, {'light_flicker': 1.5}, {'fog_near': 10, 'fog_far': 5}):
+            self.assertFalse(sb.check_light(bad), bad)
+
     def test_room_light_checks(self):
         ok = recipe(2, doors=True)
         ok['lights'] = {'cold': {'light_colour': '#4060ff'}}

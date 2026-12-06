@@ -49,6 +49,10 @@ what is on `devel` and not released yet (also in the
   window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
   texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
   4096 x 4096 (was 1024), 16 MiB of them a room.
+- **Mod stages: a light direction for each room.** A room's light (its own, a named one or the stage's) can say where
+  the room's main light comes from (`light_from`), how strong it is (`light_power`), the two numbers the HD game reads
+  beside it (`light_hd`), its colour (`light_tint`) and how much it wavers (`light_flicker`): the room file's light vector,
+  which a mod room took from its kit room until now. 239 of Nintendo's 414 rooms have one.
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

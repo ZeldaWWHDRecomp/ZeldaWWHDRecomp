@@ -279,7 +279,15 @@ MAX_LIGHT_STAGES = 4     # game stages the lights borrow rows from (the stage li
 PALE_COLOURS = {'actor_ambient': (0x00,), 'actor_light': (0x03,), 'ambient': (0x06,), 'light_colour': (0x09,), 'fog_colour': (0x1E,),
                 'water_colour': (0x0C,)}
 PALE_FOG = {'fog_near': 0x24, 'fog_far': 0x28}
-LIGHT_KEYS = {'stage', 'room'} | set(PALE_COLOURS) | set(PALE_FOG)
+# the room's light vector (the room file's LGTV, stage_lightvec_info_class): where the room's main light comes from (dKy
+# SetBaseLight: the actors' and the room's light direction; without it the sun's or the moon's), its strength (the radius:
+# power = radius x 200; Nintendo's rooms use 0.8 to 1), two more floats the game's rooms set to the same (light_hd), a colour
+# (light_tint, 0x18..0x1A; white in all of Nintendo's) and a flicker (0x1B: dKy fluctuation). 239 of the game's 414 rooms
+# have one; a mod room took its kit room's until now.
+LGTV_KEYS = {'light_from', 'light_power', 'light_hd', 'light_tint', 'light_flicker'}
+LIGHT_KEYS = {'stage', 'room'} | set(PALE_COLOURS) | set(PALE_FOG) | LGTV_KEYS
+LIGHT_POWER = (0.0, 10.0)
+LGTV_DEFAULT = struct.pack('>4f2f3BB', 0.0, 20000.0, 0.0, 1.0, 1.0, 1.0, 255, 255, 255, 0)
 COLOUR = re.compile(r'#[0-9a-fA-F]{6}')
 FOG_NEAR = (-500.0, 5000.0)  # metres
 FOG_FAR = (1.0, 10000.0)
@@ -492,7 +500,10 @@ def build_dzr(kit_dzr, room, recipe_room):
     if exits:
         out.append(('SCLS', len(exits), b''.join(scls_entry(x['to']['stage'], x['to']['point'], x['to']['room'], x.get('wipe', 0)) for x in exits)))
     lgtv = chunk(kit, 'LGTV')
-    if lgtv:
+    vector = recipe_room.get('light_vector') or {}  # the room's light spec's light_* fields (set by build from room_light)
+    if vector:
+        out.append(('LGTV', 1, light_vector(lgtv[2][:0x1C] if lgtv else None, vector)))
+    elif lgtv:
         out.append(('LGTV', lgtv[1], lgtv[2][:0x1C * lgtv[1]]))
     if recipe_room.get('cameras'):  # the camera zones' list and arrows (camera_chunks)
         out += camera_chunks(recipe_room['cameras'])
@@ -2120,7 +2131,32 @@ def check_light(v):
     for k, (lo, hi) in (('fog_near', FOG_NEAR), ('fog_far', FOG_FAR)):
         if k in v and not (isinstance(v[k], (int, float)) and not isinstance(v[k], bool) and math.isfinite(v[k]) and lo <= v[k] <= hi):
             return False
-    return not ('fog_near' in v and 'fog_far' in v and v['fog_near'] >= v['fog_far'])
+    if 'fog_near' in v and 'fog_far' in v and v['fog_near'] >= v['fog_far']:
+        return False
+    fin = lambda x, lo, hi: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and lo <= x <= hi
+    if 'light_from' in v and not (isinstance(v['light_from'], dict) and set(v['light_from']) == {'x', 'y', 'z'} and
+                                  all(fin(v['light_from'][k], -1e6, 1e6) for k in 'xyz')):
+        return False
+    if 'light_power' in v and not fin(v['light_power'], *LIGHT_POWER):
+        return False
+    if 'light_hd' in v and not (isinstance(v['light_hd'], list) and len(v['light_hd']) == 2 and all(fin(x, 0, 10) for x in v['light_hd'])):
+        return False
+    if 'light_tint' in v and not (isinstance(v['light_tint'], str) and COLOUR.fullmatch(v['light_tint'])):
+        return False
+    return 'light_flicker' not in v or (isinstance(v['light_flicker'], int) and not isinstance(v['light_flicker'], bool) and 0 <= v['light_flicker'] <= 255)
+
+
+def light_vector(kit_entry, spec):
+    """the room's LGTV entry: the kit room's (or LGTV_DEFAULT) with the light spec's light_* fields"""
+    x, y, z, radius, a, b, r, g, bl, flicker = struct.unpack('>4f2f3BB', kit_entry or LGTV_DEFAULT)
+    if 'light_from' in spec:
+        x, y, z = (float(spec['light_from'][k]) for k in 'xyz')
+    radius = float(spec.get('light_power', radius))
+    a, b = (float(v) for v in spec.get('light_hd', (a, b)))
+    if 'light_tint' in spec:
+        r, g, bl = bytes.fromhex(spec['light_tint'][1:])
+    flicker = spec.get('light_flicker', flicker)
+    return struct.pack('>4f2f3BB', x, y, z, radius, a, b, r, g, bl, flicker)
 
 
 def check_recipe(r):
@@ -2383,6 +2419,10 @@ def build(game, recipe_path, out_dir, progress_path=None, cached_only=False):
         kit_digests[label] = part.digest()
     room_keys = {}
     for r in recipe['rooms']:
+        # the room's light vector fields, from its own, named or the stage light (they are the room file's, so its cache key's)
+        vector = {k: v for k, v in room_light(recipe, r).items() if k in LGTV_KEYS}
+        if vector:
+            r['light_vector'] = vector
         ground = None
         if not r.get('kit_ground'):
             with open(r['ground'], 'rb') as f:

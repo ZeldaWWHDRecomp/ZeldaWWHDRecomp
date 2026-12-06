@@ -363,6 +363,26 @@ int main() {
         assert(parse(parse_json(own), m, why) && m[0].rooms[0].light.colours["fog_colour"] == "#0a1830" && light_value(m[0].rooms[0].light).get("water_colour").string() == "#123c8c" && m[0].rooms[0].light_name.empty());
         lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
         assert(lr.get("rooms").array[0].get("light").get("fog_far").number == 25 && lr.get("lights").type == Value::Null);
+        // a room's light vector (LGTV): where its light comes from, its power, the two HD floats, a tint and a flicker
+        {
+            std::string vec = kValid;
+            vec.replace(vec.find("\"spawns\""), 0, "\"light\": {\"light_from\": {\"x\": -6000, \"y\": 300, \"z\": 0}, \"light_power\": 3, \"light_hd\": [2, 0.5], "
+                                                    "\"light_tint\": \"#ff3000\", \"light_flicker\": 200}, ");
+            assert(parse(parse_json(vec), m, why) && m[0].rooms[0].light.vector() && !m[0].rooms[0].light.fields() && (*m[0].rooms[0].light.from)[0] == -6000);
+            const Value lv = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; }).get("rooms").array[0].get("light");
+            assert(lv.get("light_from").get("y").number == 300 && lv.get("light_power").number == 3 && lv.get("light_hd").array[1].number == .5 &&
+                   lv.get("light_tint").string() == "#ff3000" && lv.get("light_flicker").number == 200);
+            for (const char* wrong : {"\"light_power\": 11", "\"light_power\": -1", "\"light_from\": {\"x\": 1}", "\"light_hd\": [1]", "\"light_hd\": [1, 11]",
+                                      "\"light_tint\": \"red\"", "\"light_flicker\": 256", "\"light_flicker\": 1.5"}) {
+                std::string t = kValid;
+                t.replace(t.find("\"spawns\""), 0, std::string("\"light\": {") + wrong + "}, ");
+                assert(!parse(parse_json(t), m, why) && why.find("light_") != std::string::npos);
+            }
+            std::string sv = kValid;  // a stage light of only light_* fields
+            sv.replace(sv.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"light_power\": 0.5}, ");
+            assert(parse(parse_json(sv), m, why) && recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; })
+                                                            .get("light").get("light_power").number == .5);
+        }
         // the stage light's colour fields, with or without a stage
         std::string st = kValid;
         st.replace(st.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"ambient\": \"#101010\"}, ");
