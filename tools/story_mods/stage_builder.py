@@ -124,11 +124,16 @@ MAX_VISIBLE_TRIANGLES = 40000  # per room, the visible model (Nintendo's most: H
 MAX_VERTICES = 65535
 MAX_GLB = 16 * 1024 * 1024
 MAX_TEXTURES = 8           # texture overrides per room
-MAX_EXTRA_MATERIALS = 8    # extra materials per room (kit materials cloned to sample new pictures)
-MAX_EXTRA_PICTURES = 8     # distinct new pictures the extra materials of a room sample
+MAX_EXTRA_MATERIALS = 64   # extra materials per room (kit materials cloned to sample new pictures; Nintendo's most: 57)
+MAX_EXTRA_PICTURES = 64    # distinct new pictures the extra materials of a room sample
 MAX_EXTRA_TEXTURES = 4     # textures one extra material gives new pictures
-MAX_TEXTURE_SIDE = 1024
-MAX_PNG = 8 * 1024 * 1024
+MAX_BLENDED = 30           # extra materials drawn blended ("blend"; Nintendo's most in a room: Windfall's 30)
+MAX_MOVING = 8             # extra materials moving as another kit material's texture does ("moves_like"; Nintendo's most: 8)
+BLENDS = ('alpha', 'add')
+MAX_TEXTURE_SIDE = 1024    # a picture stored as it is (RGBA8 with its smaller sizes: 5.6 MiB at 1024)
+MAX_PACKED_SIDE = 4096     # a packed picture (BC1/BC3: 10.7 MiB at 4096; the game's own room pictures reach 4096)
+MAX_PACKED_BYTES = 16 << 20  # a room's packed pictures together (Nintendo's most in a room: Windfall's 14.2 MB)
+MAX_PNG = 32 * 1024 * 1024
 # the room archives the game holds at once (the stay room, the rooms of its room table row, the stage archive): above
 # this a room's load can fail (d_s_room.cpp:637 "fileList != (0)"); docs/mod-stages.md "Memory"
 ROOM_ARCHIVE_BUDGET = 96 << 20
@@ -1316,7 +1321,7 @@ class Packed:
         image, mips = v[23:25]
         self.psnr, self.texel, self.block, visible = v[25:]
         self.visible = bool(visible)
-        require(v[0] == b'WMPX' and self.version == PACKER_VERSION and self.format in PACKED_FORMATS and picture_size_ok(self.width, self.height) and
+        require(v[0] == b'WMPX' and self.version == PACKER_VERSION and self.format in PACKED_FORMATS and picture_size_ok(self.width, self.height, True) and
                 1 <= self.levels <= 13 and self.tile_mode == 4 and len(data) == self.HEADER.size + image + mips, 'a packed picture is damaged')
         self.image = data[self.HEADER.size:self.HEADER.size + image]
         self.mips = data[self.HEADER.size + image:]
@@ -1330,7 +1335,7 @@ def read_packed(folder, body, srgb):
     """the packed picture of a PNG's bytes, or None when the port has not made it yet"""
     try:
         with open(os.path.join(folder, packed_name(body, srgb)), 'rb') as f:
-            return Packed(f.read(4 << 20))
+            return Packed(f.read(24 << 20))  # a 4096 x 4096 one with transparent parts: 21.3 MiB
     except (FileNotFoundError, BuildError):
         return None
 
@@ -1369,7 +1374,7 @@ def missing_packed(folder, kits, rooms):
                 paths[f.read(MAX_PNG + 1)] = path
         for body, flags in room_pictures(kits[(r['kit']['stage'], r['kit']['room'])], r).items():
             size = png_size(body)
-            if body not in packed or size is None or not picture_size_ok(*size):
+            if body not in packed or size is None or not picture_size_ok(*size, True):
                 continue  # (a picture of the wrong kind or size: build_room says so)
             for srgb in flags:
                 name = packed_name(body, srgb)
@@ -1504,10 +1509,19 @@ def override_picture(name, fmt, body, packed=frozenset()):
         got = decoded_picture(body)
     require(got is not None, 'the picture for texture "%s" is not an 8-bit RGB or RGBA PNG' % name)
     w, h, rgba = got
-    require(picture_size_ok(w, h),
-            'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)'
-            % (name, w, h, MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
+    side = MAX_PACKED_SIDE if body in packed else MAX_TEXTURE_SIDE
+    require(picture_size_ok(w, h, body in packed),
+            'the picture for texture "%s" is %d x %d: it must be 64..%d wide (a multiple of 64) and 8..%d high (a multiple of 8)%s'
+            % (name, w, h, side, side, '' if body in packed else '; a packed picture may be up to %d' % MAX_PACKED_SIDE))
     return w, h, rgba
+
+
+def packed_budget(pictures):
+    """the room's packed pictures together are at most MAX_PACKED_BYTES"""
+    total = sum(p['bytes'] for p in pictures if 'unpacked_bytes' in p)
+    require(total <= MAX_PACKED_BYTES, 'the room\'s packed pictures take %.1f MiB; a room may have %d MiB of them (a 4096 x 4096 one takes 10.7 MiB, '
+            'a 2048 x 2048 one 2.7)' % (total / 1048576, MAX_PACKED_BYTES >> 20))
+    return pictures
 
 
 def override_textures(out, overrides, packed=frozenset(), folder=None):
@@ -1568,7 +1582,7 @@ def read_overrides(recipe_room):
     for name, path in sorted(recipe_room.get('textures', {}).items()):
         with open(path, 'rb') as f:
             body = f.read(MAX_PNG + 1)
-        require(len(body) <= MAX_PNG, 'the picture for texture "%s" is larger than 8 MiB' % name)
+        require(len(body) <= MAX_PNG, 'the picture for texture "%s" is larger than 32 MiB' % name)
         out[name] = body
     return out
 
@@ -1581,7 +1595,7 @@ def read_extra_pictures(recipe_room):
             if path not in out:
                 with open(path, 'rb') as f:
                     body = f.read(MAX_PNG + 1)
-                require(len(body) <= MAX_PNG, 'extra material "%s": the picture for texture "%s" is larger than 8 MiB' % (xname, name))
+                require(len(body) <= MAX_PNG, 'extra material "%s": the picture for texture "%s" is larger than 32 MiB' % (xname, name))
                 out[path] = body
     return out
 
@@ -1618,8 +1632,32 @@ def extra_materials(src, mats, kit_textures, extras, pictures, packed=frozenset(
         out[xname] = (kit_model, clone)
         sources[xname] = kit_name
         retexture[xname] = renames
+        if 'moves_like' in x:
+            like = x['moves_like']
+            require(like in mats and mats[like][0] == kit_model,
+                    'extra material "%s": moves_like is a material of the kit model its "from" is of (%s)' % (xname, kit_model))
+            require(km.animated(src, kit_model, [like]),
+                    'extra material "%s": the kit material "%s" has no texture animation to move like' % (xname, like))
     require(len({p for _, p in by_picture}) <= MAX_EXTRA_PICTURES, 'the extra materials give more than %d distinct pictures' % MAX_EXTRA_PICTURES)
     return out, sources, retexture, new
+
+
+def blend_materials(out, model, blends):
+    """An extra material's "blend" in the output model `model`: the render state the game's glows and beams have
+    (multi_material.blend_state: translucent, blending on, no depth write, no alpha test) and the translucent draw
+    pass. "alpha" blends the picture by its alpha (choose a "from" whose shader passes the texture's alpha, a cut-out or
+    see-through kit material); "add" adds its light."""
+    import multi_material as mm
+    for material_name, at in out.dict(out.rel(model + 0x18)):
+        kind = blends.get(material_name)
+        if kind is None:
+            continue
+        state = out.rel(at + 0x20)
+        words = list(struct.unpack_from('>12I', out.b, state))
+        mm.blend_state(words, 'add' if kind == 'add' else 'blend')
+        struct.pack_into('>12I', out.b, state, *words)
+        if mm.draw_buffer(out, at) is not None:  # a room material without one is sorted by its render state alone
+            mm.set_draw_buffer(out, at, mm.DRAW_BUFFER_TRANSLUCENT)
 
 
 def texture_header(w, texture):
@@ -1678,7 +1716,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     if recipe_room.get('kit_ground'):
         # the kit room as it is: its models, their shader archives, its own collision (rewritten)
         out = base.Bfres(data)
-        pictures = override_textures(out, overrides, packed, folder)
+        pictures = packed_budget(override_textures(out, overrides, packed, folder))
         out.set_rel(0x14, append_string(out, 'Room%d' % room))
         out.append(b'', 0x1000)
         out.put('I', 0xC, len(out.b))
@@ -1741,8 +1779,10 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         textures[t] = texture_header(w, kit_textures[t]) if t in overrides else gp.copy_texture(w, kit_textures[t])[0]
     out.set_rel(0x24, append_dictionary(out, [(t, textures[t]) for t in names]))
     out.put('H', 0x52, len(names))
-    pictures = override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}),
-                                 packed, folder)
+    pictures = packed_budget(override_textures(out, dict({t: overrides[t] for t in overrides if t in textures}, **{t: new_textures[t][1] for t in new_textures if t in textures}),
+                                               packed, folder))
+    # a copy moves as its kit material does, or as the one its "moves_like" names
+    moving = dict(sources, **{x: e['moves_like'] for x, e in recipe_room.get('extra_materials', {}).items() if 'moves_like' in e})
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
@@ -1751,13 +1791,14 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         name = gp.model_name(i)
         dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures, sources, retexture)
         models.append((name, dst))
+        blend_materials(out, dst, {x: e['blend'] for x, e in recipe_room.get('extra_materials', {}).items() if 'blend' in e})
         archive = kit_model + '.sharcfb'
         require(archive in kit_files, 'the kit room has no shader archive ' + archive)
         members[name + '.sharcfb'] = kit_files[archive]
         # the kit model's material animations (falling water, foam, a glow), their rows for the used materials only
         for group, _ in ANIMATION_GROUPS:
             if src.rel(group) and kit_model in dict(src.dict(src.rel(group))):
-                animation = gp.copy_animation(w, kit_model, used, name, dst, group, sources)
+                animation = gp.copy_animation(w, kit_model, used, name, dst, group, moving)
                 if animation is not None:
                     animations[group].append((name, animation))
     out.set_rel(0x20, append_dictionary(out, models))
@@ -1876,8 +1917,9 @@ def prepared_mips(body, w, h, rgba, srgb):
     return got
 
 
-def picture_size_ok(w, h):
-    return 64 <= w <= MAX_TEXTURE_SIDE and w % 64 == 0 and 8 <= h <= MAX_TEXTURE_SIDE and h % 8 == 0
+def picture_size_ok(w, h, packed=False):
+    side = MAX_PACKED_SIDE if packed else MAX_TEXTURE_SIDE
+    return 64 <= w <= side and w % 64 == 0 and 8 <= h <= side and h % 8 == 0
 
 
 def _prepare_picture(body, srgbs):
@@ -2115,13 +2157,16 @@ def check_recipe(r):
         require(isinstance(extras, dict) and len(extras) <= MAX_EXTRA_MATERIALS, 'room %d: up to %d extra materials' % (x['room'], MAX_EXTRA_MATERIALS))
         require(not (extras and x.get('kit_ground')), 'room %d: a kit room used as it is has no extra materials' % x['room'])
         for xname, e in extras.items():
-            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures'} and
+            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures', 'blend', 'moves_like'} and
+                    e.get('blend', 'alpha') in BLENDS and (e.get('moves_like') is None or (isinstance(e['moves_like'], str) and 0 < len(e['moves_like']) <= 64)) and
                     isinstance(e.get('from'), str) and 0 < len(e['from']) <= 64 and isinstance(e.get('textures'), dict) and
                     0 < len(e['textures']) <= MAX_EXTRA_TEXTURES and
                     all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v for k, v in e['textures'].items()),
                     'room %d: an extra material is {"from": "<kit material>", "textures": {"<kit texture>": "<png>"}} (1 to %d textures)' % (x['room'], MAX_EXTRA_TEXTURES))
         require(len({v for e in extras.values() for v in e['textures'].values()}) <= MAX_EXTRA_PICTURES,
                 'room %d: the extra materials give up to %d distinct pictures' % (x['room'], MAX_EXTRA_PICTURES))
+        require(sum('blend' in e for e in extras.values()) <= MAX_BLENDED, 'room %d: up to %d blended extra materials' % (x['room'], MAX_BLENDED))
+        require(sum('moves_like' in e for e in extras.values()) <= MAX_MOVING, 'room %d: up to %d moving extra materials' % (x['room'], MAX_MOVING))
         water = x.get('water')
         require(water is None or (isinstance(water, dict) and set(water) == {'level'} and isinstance(water['level'], (int, float)) and
                                   abs(water['level']) <= MAX_EXTENT), 'room %d: water is {"level": <height>}' % x['room'])

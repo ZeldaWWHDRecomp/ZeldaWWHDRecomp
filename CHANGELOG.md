@@ -44,6 +44,11 @@ what is on `devel` and not released yet (also in the
 - **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
   table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
   skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
+- **Mod stages: rooms with Nintendo's number of materials.** A room may have 64 extra materials (was 8) with 64 pictures
+  of their own (was 8); the Earth Temple has 57. An extra material can be drawn blended (`"blend": "alpha"`, a veil or a
+  window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
+  texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
+  4096 x 4096 (was 1024), 16 MiB of them a room.
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

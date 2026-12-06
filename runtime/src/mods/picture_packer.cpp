@@ -417,7 +417,7 @@ float exceeded_by_one_in_a_hundred(std::vector<float>& v) {
 
 Packed pack(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, bool srgb, unsigned threads) {
     Packed out;
-    if (width < 64 || width > 1024 || width % 64 || height < 8 || height > 1024 || height % 8 || rgba.size() != size_t(width) * height * 4) return out;
+    if (width < 64 || width > kMaxSide || width % 64 || height < 8 || height > kMaxSide || height % 8 || rgba.size() != size_t(width) * height * 4) return out;
     if (!threads) threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
     out.width = width, out.height = height;
     out.format = (has_alpha(rgba) ? kBc3 : kBc1) | (srgb ? kSrgb : 0);

@@ -512,7 +512,7 @@ int main() {
             t.replace(t.find(from), from.size(), to);
             assert(!parse(parse_json(t), m, why) && why.find("extra") != std::string::npos);
         }
-        // up to 8 extra materials and 8 different pictures a room (each texture here a picture of its own)
+        // up to 64 extra materials and 64 different pictures a room (each texture here a picture of its own)
         auto many = [&](unsigned materials, unsigned each) {
             std::string x = "\"extra_materials\": {";
             for (unsigned k = 0; k < materials; ++k) {
@@ -524,7 +524,27 @@ int main() {
             t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
             return parse(parse_json(t), m, why);
         };
-        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(kMaxExtraPictures / kMaxExtraTextures, kMaxExtraTextures) && !many(kMaxExtraPictures / kMaxExtraTextures + 1, kMaxExtraTextures));
+        static_assert(kMaxExtraMaterials == 64 && kMaxExtraPictures == 64 && kMaxBlended == 30 && kMaxMoving == 8, "Nintendo's most: 57 materials, 30 blended, 8 moving");
+        {   // "blend" ("alpha" or "add") and "moves_like" (a kit material): parsed, in the recipe, counted
+            auto with = [&](const std::string& fields, unsigned copies = 1) {
+                std::string x = "\"extra_materials\": {";
+                for (unsigned k = 0; k < copies; ++k)
+                    x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {\"T\": \"p/a.png\"}" + fields + "}";
+                std::string t = kValid;
+                t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+                return parse(parse_json(t), m, why);
+            };
+            assert(with(", \"blend\": \"add\", \"moves_like\": \"lava_v\"") && m[0].rooms[0].extra_materials.at("m0").blend == "add" &&
+                   m[0].rooms[0].extra_materials.at("m0").moves_like == "lava_v");
+            const Value x0 = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0");
+            assert(x0.get("blend").string() == "add" && x0.get("moves_like").string() == "lava_v");
+            assert(with(", \"blend\": \"alpha\"") && !with(", \"blend\": \"glow\"") && why.find("\"alpha\" or \"add\"") != std::string::npos);
+            assert(!with(", \"moves_like\": \"\"") && !with(", \"moves_like\": 3"));
+            assert(with(", \"blend\": \"add\"", kMaxBlended) && !with(", \"blend\": \"add\"", kMaxBlended + 1) && why.find("30 extra materials") != std::string::npos);
+            assert(with(", \"moves_like\": \"lava_v\"", kMaxMoving) && !with(", \"moves_like\": \"lava_v\"", kMaxMoving + 1) && why.find("move like") != std::string::npos);
+        }
         // check: a missing picture and a size the builder refuses are errors at the extra material's field
         auto png = [](uint32_t w, uint32_t h) {
             std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
@@ -533,7 +553,8 @@ int main() {
             b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
             return b;
         };
-        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""}}) {
+        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""},
+                                                                                                {png(2048, 2048), "a packed picture (packed_textures) may be up to 4096"}}) {
             const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "stage-tex/lower.png" ? lower : p == "stage-tex/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
             unsigned found = 0;
             for (const auto& pr : probs)

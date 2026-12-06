@@ -697,10 +697,20 @@ class Recipe(unittest.TestCase):
                        {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}} for k in range(sb.MAX_EXTRA_MATERIALS + 1)},
                        {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w%d.png' % k}} for k in range(sb.MAX_EXTRA_PICTURES)} |
                        {'y': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w9.png'}}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'blend': 'glow'}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'moves_like': ''}},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'blend': 'add'} for k in range(sb.MAX_BLENDED + 1)},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'moves_like': 'lambert5_v'} for k in range(sb.MAX_MOVING + 1)},
                        ['wall_lower']):
             r = recipe(1)
             r['rooms'][0]['extra_materials'] = extras
             bad.append(r)
+        # Nintendo's most: 57 materials, 30 blended and 8 moving in a room
+        self.assertEqual((sb.MAX_EXTRA_MATERIALS, sb.MAX_EXTRA_PICTURES, sb.MAX_BLENDED, sb.MAX_MOVING), (64, 64, 30, 8))
+        r = recipe(1)
+        r['rooms'][0]['extra_materials'] = {'x%d' % k: dict({'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w%d.png' % k}},
+                                                            **({'blend': 'alpha'} if k < 30 else {}), **({'moves_like': 'lambert5_v'} if k >= 56 else {})) for k in range(64)}
+        sb.check_recipe(r)
         r = recipe(2)
         r['rooms'][1]['kit_ground'] = True
         r['rooms'][1]['extra_materials'] = good
@@ -1528,6 +1538,29 @@ class FromGameFiles(unittest.TestCase):
             expect = sum(w * h * 4 + len(sb.pack_mips(w, h, sb.mip_chain(w, h, bytes(w * h * 4), True))[0]) for w, h in ((128, 64), (64, 64)))
             self.assertEqual(pictures, expect)
             self.assertGreater(m['archive_bytes'], pictures)
+            # "blend": the copy is drawn translucent, blending on, no depth write, no alpha test; the others keep their state
+            import multi_material as mm
+            room['extra_materials']['wall_lower']['blend'] = 'add'
+            room['extra_materials']['pillar']['blend'] = 'alpha'
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            sb.build(game, path, os.path.join(d, 'blend'))
+            blended = base.Bfres(archive(os.path.join(d, 'blend', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            bm = dict(blended.dict(blended.rel(dict(blended.dict(blended.rel(0x20)))['model'] + 0x18)))
+            state = lambda b, mat: struct.unpack_from('>12I', b.b, b.rel(mat + 0x20))
+            for name, value in (('wall_lower', mm.BLEND_ADD), ('pillar', mm.BLEND_ALPHA)):
+                words = state(blended, bm[name])
+                self.assertEqual((words[mm.RS_FLAGS] & 3, words[mm.RS_DEPTH] & mm.DEPTH_WRITE, words[mm.RS_ALPHA], words[mm.RS_BLEND]), (mm.MODE_TRANSLUCENT, 0, 3, value))
+            self.assertEqual(state(blended, bm['floor_border']), state(src, mats['floor_border']))
+            # "moves_like" a kit material without a texture animation is refused
+            room['extra_materials']['pillar']['moves_like'] = 'lambert5_v'
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            with self.assertRaisesRegex(sb.BuildError, 'no texture animation'):
+                sb.build(game, path, os.path.join(d, 'moving'))
+            del room['extra_materials']['pillar']['moves_like'], room['extra_materials']['pillar']['blend'], room['extra_materials']['wall_lower']['blend']
+            with open(path, 'w') as f:
+                json.dump(r, f)
             # a changed extra picture changes the cache key
             self.assertTrue(sb.build(game, path, out)['cached'])
             picture(lower, 128, 64, 8)

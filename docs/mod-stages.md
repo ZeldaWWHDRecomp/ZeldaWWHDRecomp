@@ -1349,8 +1349,16 @@ textures.
 - The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
   change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
   `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
-- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
-  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+- Up to 64 extra materials per room, with up to 64 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
+- `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
+  light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
+  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
+  Up to 30 blended extra materials a room (Windfall has 30 blended materials).
+- `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling
+  water, a scrolling glow) instead of its own kit material's. It must be a material of the same kit model with a texture
+  animation (the builder says when it isn't). Up to 8 a room (Nintendo's most: 8 scrolling materials). A copy the ground model doesn't use is left out (the build's metadata
   lists it under `unused_extra_materials`).
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
@@ -1377,6 +1385,13 @@ also for a picture that several rooms use. Without the field a room is the same 
 | 1024 x 1024 | 5.4 MiB | 0.67 MiB | 1.34 MiB |
 | 512 x 512 | 1.4 MiB | 0.17 MiB | 0.34 MiB |
 | 256 x 256 | 0.36 MiB | 0.04 MiB | 0.09 MiB |
+| 2048 x 2048 | — | 2.7 MiB | 5.3 MiB |
+| 4096 x 4096 | — | 10.7 MiB | 21.3 MiB |
+
+- **Sizes.** A packed picture may be up to 4096 x 4096 (the game's own room pictures reach 4096, at Windfall and in Ganon's
+  Tower), one stored exactly up to 1024. The packed pictures of a room may take 16 MiB together (Windfall's take 14.2 MB):
+  one 4096 x 4096 picture and some smaller ones. A picture's PNG may be up to 32 MiB. Packing a 4096 x 4096 picture takes the
+  port a while once, when the stage is first built.
 
 - **What it costs.** A block has two colours of its own and two between them. Walls, stone, wood, soft shades and single lines
   on one colour come out very close to the picture. A block with three different colours (a two-coloured gold line on
@@ -1390,7 +1405,8 @@ also for a picture that several rooms use. Without the field a room is the same 
   a hint where to look; judge it in the game.
 - `check_stage` counts packed pictures with their packed size.
 - The format is the game's own (BC1, or BC3 for a picture with transparent parts, in its tiling), so it looks the same on every
-  graphics card. A phone without support for it unpacks the pictures as it does the game's.
+  graphics card. A phone without support for it unpacks the pictures as it does the game's: a 4096 x 4096 one becomes 85 MiB
+  of texture memory there.
 - Versions of the port from before this field refuse a package that has it.
 
 ### Memory
