@@ -168,15 +168,17 @@ def drawn_parts(model):
     return out
 
 
-def build_bfres(template, model, identity, opaque=OPAQUE, mask=MASK):
-    """BFRES 3.4.0.1 with one model `identity`: model.parts -> shapes, model.materials -> materials."""
+def build_bfres(template, model, identity, opaque=OPAQUE, mask=MASK, pictures=None):
+    """BFRES 3.4.0.1 with one model `identity`: model.parts -> shapes, model.materials -> materials. pictures: a detailed
+    model's compressed colour textures ({"image<n>": surface}, skinned_actor_model.read_pictures; n: the image's index in
+    the GLB), placed as they are instead of RGBA8 ones."""
     import game_piece_model as gp
     from skinned_actor_model import append_dictionary, append_string
     require(1 <= len(model.parts) and 1 <= len(model.materials) and 1 <= len(model.images), 'empty model')
     out = base.Bfres(template[:0x70])
     out.b[0x18:0x68] = bytes(0x50)  # no string table, no other resource groups
     w = gp.Writer(template, out)
-    texture_at, texture_names, colour = write_textures(w, model, opaque, mask)
+    texture_at, texture_names, colour = write_textures(w, model, opaque, mask, pictures)
     out.set_rel(0x24, append_dictionary(out, [(t, texture_at[t]) for t in texture_names]))
     out.put('H', 0x52, len(texture_names))
     dst_model = write_model(w, model, identity, texture_at, colour, opaque, mask)
@@ -186,11 +188,11 @@ def build_bfres(template, model, identity, opaque=OPAQUE, mask=MASK):
     out.append(b'', 0x1000)
     out.put('I', 0xC, len(out.b))
     result = bytes(out.b)
-    validate_bfres(result, identity, model)
+    validate_bfres(result, identity, model, pictures is not None)
     return result
 
 
-def write_textures(w, model, opaque=OPAQUE, mask=MASK):
+def write_textures(w, model, opaque=OPAQUE, mask=MASK, pictures=None):
     """The model's textures into w.out (w: a game_piece_model.Writer of the template): (texture name -> offset,
     names in order, the colour texture name of each image)."""
     import game_piece_model as gp
@@ -206,10 +208,19 @@ def write_textures(w, model, opaque=OPAQUE, mask=MASK):
                 texture_names.append(t)
     colour_template = all_textures[kinds['opaque'][1][0]]
     colour = []
+    if pictures is not None:
+        from skinned_actor_model import compressed_texture
+        sources = getattr(model, 'sources', list(range(len(model.images))))
+        require(len(pictures) == len(model.images) and sorted(pictures) == sorted('image%d' % k for k in sources), 'compressed textures of another model')
     for i, png in enumerate(model.images):
-        width, height, rgba = base.decode_png(png)
         name = 'mm_colour%02d' % i
-        texture_at[name] = rgba_texture(w, colour_template, name, width, height, rgba)
+        if pictures is not None:
+            s = pictures['image%d' % sources[i]]
+            require((s['width'], s['height']) == struct.unpack_from('>II', png, 16), 'compressed texture %d has another size than its PNG' % i)
+            texture_at[name] = compressed_texture(w, colour_template, name, s)
+        else:
+            width, height, rgba = base.decode_png(png)
+            texture_at[name] = rgba_texture(w, colour_template, name, width, height, rgba)
         texture_names.append(name)
         colour.append(name)
     return texture_at, texture_names, colour
@@ -338,8 +349,8 @@ def write_model(w, model, identity, texture_at, colour, opaque=OPAQUE, mask=MASK
     return dst_model
 
 
-def validate_bfres(data, identity, model):
-    """Read the output back: counts, spans and texture formats match the model."""
+def validate_bfres(data, identity, model, compressed=False):
+    """Read the output back: counts, spans and texture formats match the model (compressed: BC1/BC3 colour textures)."""
     f = base.Bfres(data)
     require(f.u32(0xC) == len(data) and len(data) % 0x1000 == 0, 'invalid output BFRES size')
     models = f.dict(f.rel(0x20))
@@ -363,9 +374,14 @@ def validate_bfres(data, identity, model):
         require(textures.get(f.cstr(f.rel(refs))) == texture, 'output material texture mismatch')
         surface = texture + 4
         width, height = f.u32(surface + 4), f.u32(surface + 8)
-        require(f.u32(surface + 0x14) == base.FMT_RGBA8_SRGB and f.u32(surface + 0x30) == base.TILE_LINEAR_ALIGNED and
-                f.u32(surface + 0x20) == width * height * 4 and 0 < f.rel(texture + 0xB0) <= len(data) - width * height * 4,
-                'output texture span invalid')
+        if compressed:
+            size = f.u32(surface + 0x20)
+            require(f.u32(surface + 0x14) in (0x431, 0x433) and f.u32(surface + 0x30) == base.TILE_LINEAR_ALIGNED and
+                    size and 0 < f.rel(texture + 0xB0) <= len(data) - size, 'output texture span invalid')
+        else:
+            require(f.u32(surface + 0x14) == base.FMT_RGBA8_SRGB and f.u32(surface + 0x30) == base.TILE_LINEAR_ALIGNED and
+                    f.u32(surface + 0x20) == width * height * 4 and 0 < f.rel(texture + 0xB0) <= len(data) - width * height * 4,
+                    'output texture span invalid')
         flags, alpha = f.u32(f.rel(at + 0x20)), f.u32(f.rel(at + 0x20) + 12)
         if m.kind in BLEND_KINDS:
             words = struct.unpack_from('>12I', f.b, f.rel(at + 0x20))

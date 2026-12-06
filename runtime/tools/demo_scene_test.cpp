@@ -375,6 +375,27 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":40}})"), "fade_in hold must be a frame inside the demo"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk"}],"fade_in":true})"), "unknown fade_in field"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"fade_in":{"hold":30},"fade_out":{"frame":20}})"), "fade_out must come after fade_in's hold"));
+    // a shouted line: size marks become the game's size tag when shown; a size the game can't take is refused
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{big}WREN!!"}]})").messages[0].text == "{big}WREN!!");
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"{size:400}WREN!!"}]})"), "50..250"));
+    // a room actor hidden for the demo, or shown by a 0/1 track: left out of the demo's cast when that's all it does
+    {
+        const D::Demo h = parsed(R"({"type":"demo","frames":200,"actors":[{"id":"a","actor":"Dk"},{"id":"hoho","actor":"Ah","hidden":true},{"id":"door","actor":"door10","show":{"keys":[{"frame":0,"value":0},{"frame":120,"value":1}]}}]})");
+        assert(h.actors[1].hidden && !D::shown(h.actors[1], 0) && !D::shown(h.actors[1], 150) && !h.actors[1].spawn);
+        assert(!D::shown(h.actors[2], 0) && !D::shown(h.actors[2], 119) && D::shown(h.actors[2], 120) && D::shown(h.actors[0], 5));
+        assert(D::visibility_only(h.actors[1]) && D::visibility_only(h.actors[2]) && !D::visibility_only(h.actors[0]));
+        D::Compiled hc;
+        std::string hw;
+        assert(D::compile(h, [](const D::Resource&) { return int32_t(0); }, hc, hw) && hc.participants == (std::vector<std::string>{"Dk"}));
+    }
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","hidden":1}]})"), "hidden must be true or false"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","hidden":true,"show":{"keys":[{"frame":0,"value":1}]}}]})"), "not both"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","show":{"keys":[{"frame":0,"value":0.5}]}}]})"), "0 (not drawn) or 1"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Link","hidden":true}]})"), "room's own actors"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","params":2,"hidden":true}]})"), "room's own actors"));
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":false,"hidden":true}]})").actors[0].hidden);  // spawn false: the room's own
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":"always","hidden":true}]})"), "room's own actors"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk","spawn":true,"hidden":true}]})"), "room's own actors"));
     // music: cues started or stopped at demo frames
     {
         const D::Demo m = parsed(R"({"type":"demo","frames":400,"actors":[{"id":"a","actor":"Dk"}],"music":[{"frame":318,"cue":"flight_up_2b","action":"start"},{"frame":390,"cue":"flight.up","action":"stop","fade_frames":30}]})");
@@ -479,6 +500,24 @@ int main() {
         assert(g.step(true, true) == G::Step::GiveUp && !g.armed);  // never cleared: gives up
         g.arm();
         assert(g.step(false, true) == G::Step::GiveUp);  // another demo took over meanwhile
+    }
+    // a demo with model actors stays on its first frame until they are in (and drawn once), bounded
+    {
+        namespace G = demo_start_gate;
+        G::ModelsWait w;
+        w.arm(false);
+        assert(!w.step(true, false));  // no models: never waits
+        w.arm(true);
+        assert(!w.step(false, false) && w.steps == 0);  // not playing yet
+        assert(!w.step(true, false));                    // the first update makes the actors
+        assert(w.step(true, false) && w.step(true, false) && w.step(true, false));  // loading
+        assert(w.step(true, true));                      // in: one step more for the first draw
+        assert(!w.step(true, true) && !w.pending);       // goes on
+        assert(!w.step(true, false));
+        w.arm(true);
+        assert(!w.step(true, false));
+        for (int i = 0; i < 29; ++i) assert(w.step(true, false));
+        assert(!w.step(true, false) && !w.pending);  // never in: goes on after 30 steps
     }
     {
         // issue #285: Link starts a demo at his first position key (world keys: the world; an origin:

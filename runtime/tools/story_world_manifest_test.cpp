@@ -37,7 +37,10 @@ int main() {
         assert(parse(R"("detail":"standard","materials":{"gem":{"glow":1}})")&&!models[0].high);
         for(const char* bad:{R"("detail":"best")",R"("detail":true)",R"("textures":{"hurt":"a.png"})",R"("detail":"high","textures":{})",R"("detail":"high","textures":{"hurt":"a.jpg"})",R"("detail":"high","textures":{"hurt":"../a.png"})",R"("detail":"high","textures":{"hurt":"/a.png"})",
             R"("detail":"high","textures":{"Hurt!":"a.png"})",R"("materials":{"gem":{"glow":5}})",R"("materials":{"gem":{"glow":-1}})",R"("materials":{"gem":{"color":[1,1]}})",R"("materials":{"gem":{"shine":1}})",R"("materials":{"gem":1})",R"("kit":{"stage":"sea","room":1})"})assert(!parse(bad)&&!reason.empty());
-        for(const char* bad:{R"("detail":"high")",R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})"})assert(!parse(bad,"static"));
+        for(const char* bad:{R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})",R"("detail":"best")"})assert(!parse(bad,"static"));
+        assert(parse(R"("detail":"high")","static")&&models[0].high&&models[0].kind=="static");  // a detailed static model
+        assert(parse(R"("detail":"standard")","static")&&!models[0].high);
+        assert(!parse(R"("detail":"high","kit":{"stage":"sea","room":1})","kit")&&reason.find("static and skinned")!=std::string::npos);
     }
     { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
         using story_notebook::world_manifest::own_stage_reference;

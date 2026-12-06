@@ -1,3 +1,4 @@
+#include "text_size.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_scene_choice.h"
@@ -26,6 +27,7 @@ namespace story_scenes {
 namespace {
 DemoBackend& demo_backend(){static DemoBackend backend;return backend;}
 void forget_shot(){if(demo_backend().forget)demo_backend().forget();}  // a camera step or the end: the demo's held last shot goes
+void scene_ended(){if(demo_backend().scene_ended)demo_backend().scene_ended();}  // the end (not a chain): hidden actors back
 using namespace story_notebook;
 const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253FD1C),kEnd=GC(0x0253EFA8);
 const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
@@ -328,7 +330,7 @@ void restore(bool loaded,bool immediate=false) {
         // scene took (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would
         // travel from there through walls). Near the last shot it starts from it and chases Link itself; far from it, or
         // with a wall between, the way back goes through black (g_back, tick()).
-        forget_shot();
+        forget_shot();scene_ended();
         bool through_black=false;
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
             if(const uint32_t link=ld32(play+kPlayer)) {
@@ -430,7 +432,7 @@ public:
         }
         const uint32_t play=call(kPlay),camera=call(kCamera);
         if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
-        forget_shot();  // a new event: no last shot from an earlier one
+        forget_shot();scene_ended();  // a new event: no last shot or hidden actor from an earlier one
         // Native compulsory admission with no event resource/partners: no stage flags, no
         // event-list pointer replacement and no saved game event bits are involved.
         std::array<uint8_t,0xF4> previous;
@@ -467,7 +469,7 @@ public:
             auto points=step.walk_points;if(!step.quest_place.empty()){if(!g_places)return false;const auto target=g_places(g_cpu,g_entries[g_current].mod,step.quest_place);if(!target)return false;const auto from=position(actor);WorldPoint destination=*target;destination.y=from.y;const double dx=destination.x-from.x,dz=destination.z-from.z;if(!std::isfinite(dx)||!std::isfinite(dz)||dx*dx+dz*dz>10000.*10000.)return false;points={from,destination};}
             st32(g_scratch+176,actor);st32(g_scratch+180,value.process_id);return mod_actor::scene_path(g_cpu,value,ld32(g_scratch+LeaseID),points,step.speed);
         }else if(step.kind==SceneStep::Kind::Choice){
-            g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text)||step.choices.size()!=2)return false;
+            g_text.clear();std::string why;if(!story_mail::can_say()||!text_size::append(step.text,true,g_text,why)||step.choices.size()!=2)return false;
             for(unsigned n=0;n<2;++n){g_choice_labels[n].clear();if(!story_mail::append_utf16(step.choices[n].text,false,g_choice_labels[n]))return false;}
             story_mail::say(kCarrier,&g_text);g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);return true;
         }else if(step.kind==SceneStep::Kind::Music){
@@ -507,7 +509,7 @@ public:
             std::memcpy(mem::ptr(g_scratch+124),mem::ptr(actor+0x33C),12);
             call(kSetAnm,{actor,kWalkTable,1});
         } else if(step.kind==SceneStep::Kind::Say) {
-            g_text.clear();if(!story_mail::can_say()||!story_mail::append_utf16(step.text,true,g_text))return false;
+            g_text.clear();std::string why;if(!story_mail::can_say()||!text_size::append(step.text,true,g_text,why))return false;
             text_voice::apply_text(step.voice,g_text);  // its voice (text_voice.h): a tag in front, or the box's opening sound
             story_mail::say(kCarrier,&g_text);story_mail::say_opening(text_voice::opening(step.voice));g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);st32(g_scratch+160,0);
         } else if(step.kind==SceneStep::Kind::Sound) {
@@ -822,7 +824,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_back.phase=0;forget_shot();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_back.phase=0;forget_shot();scene_ended();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}

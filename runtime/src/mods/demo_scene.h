@@ -68,8 +68,26 @@ struct Actor {
     std::vector<Clip> clips;
     std::vector<Mode> modes;
     std::vector<Data> data;
+    // Game: the room's own actor not drawn during the demo (`hidden`), or drawn where `show` (a 0/1 step track) is 1;
+    // its state stays as it is (an actor with nothing else to do in the demo isn't part of it: the event holds it)
+    bool hidden = false;
+    Track show;
     bool operator==(const Actor&) const = default;
 };
+// whether a demo actor is drawn at a demo frame (hidden / its show track's last key at or before the frame)
+inline bool shown(const Actor& a, uint32_t frame) {
+    if (a.hidden) return false;
+    if (a.show.keys.empty()) return true;
+    float v = a.show.keys.front().value.x;
+    for (const auto& k : a.show.keys)
+        if (k.frame <= frame) v = k.value.x;
+    return v != 0;
+}
+// a room actor the demo only hides or shows (no tracks, clips or data): left out of the demo's cast
+inline bool visibility_only(const Actor& a) {
+    return a.kind == Actor::Kind::Game && (a.hidden || !a.show.keys.empty()) && a.position.keys.empty() && a.rotation.keys.empty() && a.scale.keys.empty() &&
+           a.clips.empty() && a.modes.empty() && a.data.empty();
+}
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h

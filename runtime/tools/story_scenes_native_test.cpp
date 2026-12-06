@@ -424,11 +424,11 @@ int main(){
     // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
     // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
     {
-        static int poll=1;static unsigned holds=0,forgets=0;
+        static int poll=1;static unsigned holds=0,forgets=0,scene_ends=0;
         story_scenes::DemoBackend fake;
         fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){poll=1;return true;};
         fake.poll=[](Cpu*,std::string&){return poll;};
-        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};
+        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};fake.scene_ended=[]{++scene_ends;};
         story_scenes::register_demo_backend(fake);
         SceneStep look;look.kind=SceneStep::Kind::Demo;look.frames=400;look.demo=demo_scene::Demo{};look.demo->frames=20;
         auto ask=choice;ask.successors={2,4};
@@ -438,12 +438,14 @@ int main(){
         for(unsigned selected=0;selected<2;++selected){
             message_status=0;choice_answer=selected;reward_flags.clear();
             assert(story_scenes::request("ferry","up"));test_tick(&cpu);assert(story_scenes::active()&&!story_scene_choice::active());
+            const unsigned ends_at_start=scene_ends;  // (the new event told the demo backend: nothing hidden from before)
             test_tick(&cpu);poll=2;test_tick(&cpu);  // the demo plays to its end
             for(unsigned i=0;i<3&&!story_scene_choice::active();++i)test_tick(&cpu);
-            assert(story_scene_choice::active());
+            assert(story_scene_choice::active()&&scene_ends==ends_at_start);  // between the demo and what follows: still the scene's
             Cpu frame{};frame.r[3]=kCamera;trim_hook(&frame);  // a camera frame with the demo's last shot held
             for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
             assert(!story_scenes::active()&&reward_flags.size()==1&&reward_flags[0]==(selected?"ferry-no":"ferry-yes"));
+            assert(scene_ends>ends_at_start);  // the scenes ended: a room actor the demo hid is drawn again
         }
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
@@ -639,6 +641,14 @@ int main(){
         test_tick(&cpu,true);for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
         assert(!story_scenes::active()&&heard.empty());
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
+    // a shouted say line: {big} becomes the game's size tag (150 %), back to 100 % at its end
+    {
+        SceneStep shout=say;shout.text="{big}WREN!!";SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene yell;yell.id="yell";yell.steps={shout,fin};
+        assert(story_scenes::declare("shout",{yell},why));message_status=0;last_said.clear();
+        assert(story_scenes::request("shout","yell"));test_tick(&cpu);test_tick(&cpu);
+        assert(last_said==(std::u16string{0x0E,0,2,2,150}+u"WREN!!"+std::u16string{0x0E,0,2,2,100}));
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
     }
     // A demo's shakes: a jolt at its frame (StartShock), a quake from its frame for its frames (StartQuake, then
     // StopQuake), the game's own flags (-0x21: camera and rumble; without bit 0 with rumble off), up as the direction;
