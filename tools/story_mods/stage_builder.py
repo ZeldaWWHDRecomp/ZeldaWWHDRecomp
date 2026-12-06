@@ -119,7 +119,8 @@ CAMERA_TYPES = CAMERA_ARROW + ('Corridor', 'DungeonPassage', 'SmallRoom', 'Room'
                                'OverLook')
 NO_CAMERA = 0xFF
 MAX_DOORS = 16
-MAX_TRIANGLES = 20000      # per room, collision and visible model each
+MAX_TRIANGLES = 20000      # per room, collision (four times Nintendo's most, Windfall's 5,159)
+MAX_VISIBLE_TRIANGLES = 40000  # per room, the visible model (Nintendo's most: Hyrule Castle's 34,584)
 MAX_VERTICES = 65535
 MAX_GLB = 16 * 1024 * 1024
 MAX_TEXTURES = 8           # texture overrides per room
@@ -599,7 +600,7 @@ def build_dzb(vertices, triangles, room, cameras=None):
     entry of the room's camera list its floor switches to (camera_ids; None: none)"""
     lava_tris = [t for t in triangles if t[3] == LAVA]
     lava_points = sorted({v for t in lava_tris for v in t[:3]})
-    require(0 < len(triangles) + len(lava_tris) <= MAX_TRIANGLES, 'collision exceeds %d triangles (lava counts twice)' % MAX_TRIANGLES)
+    require(0 < len(triangles) + len(lava_tris) <= MAX_TRIANGLES, 'collision exceeds %d triangles (lava counts twice); a ground model with more visible triangles needs a _col mesh of its own' % MAX_TRIANGLES)
     require(len(vertices) + len(lava_points) <= MAX_VERTICES, 'collision exceeds %d vertices (lava counts twice)' % MAX_VERTICES)
     vertices = list(vertices)
     bottom = {}
@@ -1704,7 +1705,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     # game looks a model's shader archive up by the model's name)
     by_model, tris = km.kit_shapes(src, mats, [p for p in prims if not p['collision']],
                                    lambda p: mapping.get(p['material']) or (p['material'] if p['material'] in mats else default))
-    require(0 < tris <= MAX_TRIANGLES, 'the ground model has more than %d visible triangles' % MAX_TRIANGLES)
+    require(0 < tris <= MAX_VISIBLE_TRIANGLES, 'the ground model has more than %d visible triangles' % MAX_VISIBLE_TRIANGLES)
     require(len(by_model) <= 4, 'the ground model uses materials of more than four kit models')
     order = sorted(by_model)
     if recipe_room.get('water'):

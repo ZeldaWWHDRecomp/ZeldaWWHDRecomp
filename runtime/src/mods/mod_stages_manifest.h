@@ -193,6 +193,52 @@ struct Stage {
     bool operator==(const Stage&) const = default;
 };
 
+// The rooms the game loads with `room`: it, and those behind its doors and joins (their actors all run)
+inline std::vector<unsigned> loaded_rooms(const Stage& s, unsigned room) {
+    std::set<unsigned> out{room};
+    for (const auto& d : s.doors) {
+        if (d.a == room) out.insert(d.b);
+        if (d.b == room) out.insert(d.a);
+    }
+    for (const auto& [a, b] : s.joins) {
+        if (a == room) out.insert(b);
+        if (b == room) out.insert(a);
+    }
+    return {out.begin(), out.end()};
+}
+// What one placed actor takes of the game's shared heaps and tables (room_actor_budget.h Cost): its kind's, a decoration's
+// by its variant, the rising stairs' by their steps, fireflies' by their count
+inline room_budget::Cost shared_cost(const RoomActor& a, unsigned& times) {
+    times = 1;
+    if (a.actor == "rising_stairs") return times = a.gate.tall ? 31 : 15, room_budget::kStairStep;
+    if (a.actor == "ambient" && a.variant == "fireflies") times = std::max(1u, a.decor.count);
+    return decor_kind(a.actor) ? room_budget::decoration_cost(a.variant) : room_budget::cost(a.actor);
+}
+// The rooms loaded together with each room, against the game's shared heaps and tables: the first that is over, as a
+// refusal ("" when all fit). SDK v3 actors of the stage's rooms are kept by the runtime's own budget (mod_actor_budget.h).
+inline std::string loaded_actor_problem(const Stage& s) {
+    for (const auto& here : s.rooms) {
+        room_budget::Shared shared;
+        std::string list;
+        for (const unsigned number : loaded_rooms(s, here.room))
+            for (const auto& r : s.rooms)
+                if (r.room == number) {
+                    for (const auto& a : r.actors) {
+                        unsigned times = 1;
+                        const auto c = shared_cost(a, times);
+                        shared.add(c, times);
+                    }
+                    list += (list.empty() ? "" : ", ") + std::to_string(number);
+                }
+        if (const auto over = shared.over(); !over.empty())
+            return "room " + std::to_string(here.room) + ": the game runs the actors of every room loaded with it (rooms " + list +
+                   ") and they would need more than it has: " + over +
+                   ". The game crashes when its actor heap is full and leaves out what its tables can't hold. Give the room fewer doors and "
+                   "joins, or it and its neighbours fewer actors (docs/mod-stages.md \"How many actors a room holds\")";
+    }
+    return {};
+}
+
 namespace detail {
 inline bool keys(const Value& v, std::initializer_list<const char*> allowed) {
     if (v.type != Value::Object) return false;
@@ -587,6 +633,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = rat + "actors must be a list of up to " + std::to_string(room_budget::kRoomPoints) + " actors (the room's points) and " +
                              std::to_string(kMaxRoomDecorations) + " decorations and ambient effects", false;
             room_budget::Room points;  // the room's actors besides its decorations (room_actor_budget.h)
+            points.limit = room_budget::kRoomPoints;
             unsigned n_decor = 0, n_ambient = 0, n_weather = 0;
             for (const auto& av : actors.array) {
                 RoomActor a;
@@ -825,6 +872,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = at + "a join is two different rooms of the stage", false;
             s.joins.push_back({a, b});
         }
+        if (const auto problem = loaded_actor_problem(s); !problem.empty()) return why = at + problem, false;
         const Value& warps = v.get("warps");
         if (warps.type != Value::Null && (warps.type != Value::Array || warps.array.size() > kMaxWarps)) return why = at + "warps must be a list of up to " + std::to_string(kMaxWarps), false;
         for (const auto& wv : warps.array) {

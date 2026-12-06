@@ -34,6 +34,13 @@ what is on `devel` and not released yet (also in the
   smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
   (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
   doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
+- **Mod stages: rooms as full as Nintendo's.** A room's ground model may draw 40,000 triangles (was 20,000; Hyrule Castle
+  has 34,584); collision stays at 20,000, so a room with more visible triangles has a `_col` mesh of its own. A room holds
+  474 points of actors (was 64; Outset places 474 actors). What a room can really hold is now checked against what the
+  game has: the actors of the rooms loaded together must fit its actor heap (8.5 of its 10 MiB) and its tables of bodies,
+  attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
+  is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
+  SDK v3 actors keep their 64 points a room.
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
