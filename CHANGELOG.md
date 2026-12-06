@@ -553,6 +553,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
+  actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
+  so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
+  takes the same actor over. `WWHD_DEMO_DRAW_TRACE=1` logs which demo actors are drawn each step, to check seams.
 - **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
   the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
   in (at most a second), so its clips start at their first pose when they appear.
