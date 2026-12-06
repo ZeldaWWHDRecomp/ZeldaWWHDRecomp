@@ -17,6 +17,8 @@
 #include <set>
 namespace fs=std::filesystem;
 namespace hostui {void post(std::function<void()> fn){fn();}}
+// mods_tab.h reads the play context (the Picto Box notice); the reader needs the running game: no game here.
+namespace mods {playctx::PlayContext play_context(){return {};}}
 namespace {
 mods::packages::View view(const std::string& id) {
     for(const auto& mod:mods::packages::list())if(mod.id==id)return mod;return {};

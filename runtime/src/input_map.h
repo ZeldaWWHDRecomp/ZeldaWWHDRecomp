@@ -36,6 +36,7 @@ enum Action : int {
     kScreenshot,                     // app action, not a GamePad input: save a screenshot (screenshot.h)
     kJump, kMoonJump,                // virtual inputs (input::kVirt*): Jump anywhere, the moon jump
     kSlowWalk,                       // virtual input (issue #626): held, the left stick is scaled (apply_slow_walk)
+    kMenuConfirm, kMenuBack,         // issue #858: the menus' A and B (menu_buttons); unbound: A and B themselves
     kActionCount
 };
 constexpr int kFirstVirtual = kJump;
@@ -47,6 +48,10 @@ inline bool is_jump(int a) { return a == kJump || a == kMoonJump; }
 // is free): a virtual action or a moved item button may share its input (see play_buttons)
 inline bool free_in_play(int a) { return a == kL || a == kDDown; }
 inline bool is_item_action(int a) { return a == kX || a == kY || a == kR; }
+// Menu confirm / Menu back (issue #858): no VPAD bit of their own. Outside play (title, file select, menus,
+// talks, choices) their inputs press the Wii U's A / B and nothing else; unbound, A / B's own inputs do.
+inline bool is_menu(int a) { return a == kMenuConfirm || a == kMenuBack; }
+inline int menu_target(int a) { return a == kMenuConfirm ? kA : a == kMenuBack ? kB : -1; }
 uint32_t action_virtual(int a);   // input::kVirt* bit, 0 for the others
 const char* action_id(int a);     // JSON key, e.g. "ZL", "LeftStickUp"
 const char* action_label(int a);  // for the UI, e.g. "Left stick ↑ (move)"
@@ -458,6 +463,48 @@ bool setup_offer_due(const Mapping& m, const std::string& guid, const std::strin
 // several controllers at once, each through its own bindings: buttons and virtual inputs add up,
 // each stick follows the controller that pushes it furthest
 input::PadState combine(const input::PadState& a, const input::PadState& b);
+// adds the buttons, virtual inputs and menu buttons of `b` (a keyboard, a controller) to `s`
+void merge_buttons(input::PadState& s, const input::PadState& b);
+
+// ---- Menu confirm / Menu back (issue #858) ----
+// keyboard_state and controller_state fill PadState::menu_on / menu_off from the device's bindings: with
+// Menu confirm bound, outside play its input presses A and A's own inputs do not; the input presses no
+// other game button there either (so it never also assigns an item, say). The same for Menu back and B.
+// The buttons the game gets outside play:
+// The inputs that confirm and go back outside play for one set of controller bindings: Menu confirm / Menu
+// back when bound. One of them alone on the other's game button (confirm on B's input, say) swaps the two: the
+// other takes the input it freed (back on A's), so the menus keep both. kPadNone: A's / B's own inputs.
+std::array<int, 2> menu_pads(const std::array<int, kActionCount>& pad);
+// The same for the keyboard: confirm's and back's keys (two slots each); none: A's / B's keys
+std::array<std::array<int, kKeysPerAction>, 2> menu_keys(const Mapping& m);
+// The bindings as the menus read them (outside play): A and B on menu_pads, and a game button whose input a menu
+// input took moves to the A or B input left free (X on the bottom button with Menu confirm there: X goes to B's
+// old input, so the item menu can still assign X). The menu actions themselves are unbound in it. Without menu
+// bindings: the bindings unchanged.
+std::array<int, kActionCount> menu_view(const std::array<int, kActionCount>& pad);
+std::array<std::array<int, kKeysPerAction>, kActionCount> menu_key_view(const Mapping& m);
+inline uint32_t menu_buttons(const input::PadState& s) { return (s.buttons & ~s.menu_off) | s.menu_on; }
+void set_menu_buttons(input::PadState& s, uint32_t menu);  // menu_on / menu_off from the buttons outside play
+// The game's A / B as the menus read them (mods/controller_play.cpp, once per read): outside play
+// menu_buttons, in play the buttons. When the game changes between the two, a button held across the change
+// that only now appears (held for the menu's confirm, it is the sword in play) is held back until let go,
+// so closing a message with it does not also swing the sword. Without menu bindings it never holds back.
+struct MenuGate {
+    int8_t in_play = -1;  // -1: the first read (nothing to hold back yet)
+    uint32_t last = 0, held_back = 0;
+    uint32_t apply(const input::PadState& s, bool in_play);
+};
+// The controller inputs the overlay (Settings, its on-screen keyboard) reads as confirm, back, X and Y for
+// a binding set: Menu confirm / Menu back when bound, else the A / B inputs; X or Y on one of those two moves
+// to the A or B input it freed. Unbound faces: by position.
+std::array<int, 4> menu_faces(const std::array<int, kActionCount>& pad);
+int menu_input(int action);  // menu_faces of the controller in use (as face_input), action kA..kY
+// The game's button pictures (button_glyphs, active_prompt_style) follow the menu bindings outside play: the
+// hosts' game read tells (mods/controller_play.cpp); a change bumps generation() only for a set with menu bindings.
+void set_menu_context(bool menus);
+bool menu_context();
+Mapping menu_prompt_view(const Mapping& m);  // pad = menu_view, keys = menu_key_view
+Mapping prompt_mapping();  // current(), as menu_prompt_view outside play (keyboard prompts)
 // Slow walk (issue #626): with input::kVirtSlowWalk held, the left stick's length times `share` (clamped
 // to kMinSlowWalk..kMaxSlowWalk), direction kept. The hosts call it on the merged pad (keyboard, controllers,
 // touch), after the dead zone and range, before the game reads it.
