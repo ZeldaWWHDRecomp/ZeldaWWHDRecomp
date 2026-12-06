@@ -979,10 +979,10 @@ namespace {
 //  - an actor whose code takes its slot through dDemo_setDemoData (+0x5C: the clip its morf plays) shows the slot's
 //    frame - 1 and plays a step in the clip's mode: its frame is kept inside the clip (demo_scene::HoldState).
 // Run after the demo manager's update wrote this tick's values, before the actors take them.
-const uint32_t kActorQueue = GD(0x101F3328), kDemo00Execute = GC(0x02121390);  // g_fopAcTg_Queue; daDemo00's execute
-constexpr uint32_t kSubMethod = 0xF0, kDemoSlotId = 0x2DC, kDemo00Morf = 0x3F0, kDemo00Wanted = 0x3BC, kDemo00Loaded = 0x3D8, kMorfAttribute = 0xA6;
+// (g_fopAcTg_Queue, daDemo00's execute, its sub_method and slot id: kActorQueueHead, kDemo00Execute, kSubMethod, kDemoSlotId above)
+constexpr uint32_t kDemo00Morf = 0x3F0, kDemo00Wanted = 0x3BC, kDemo00Loaded = 0x3D8, kMorfAttribute = 0xA6;
 uint32_t demo00_of(uint32_t index) {
-    uint32_t n = ld32(kActorQueue);
+    uint32_t n = ld32(kActorQueueHead);
     for (int k = 0; n && k < 2048; k++, n = ld32(n + 8)) {
         if (n < 0x10000000 || n >= 0x50000000) break;
         const uint32_t a = ld32(n + 0xC);
