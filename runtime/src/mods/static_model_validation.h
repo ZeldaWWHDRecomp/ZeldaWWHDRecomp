@@ -204,7 +204,9 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         if(image.get("uri").type!=Value::Null||image.get("mimeType").string()!="image/png")return fail("model needs embedded base colour PNG on UV0");
         size_t off,len,stride;if(!view(image.get("bufferView"),off,len,stride)||stride||len<33)return fail("invalid embedded image");const auto* png=b.data()+base+off;
         if(std::memcmp(png,"\x89PNG\r\n\x1a\n",8)||be32(png+8)!=13||std::memcmp(png+12,"IHDR",4)||png[24]!=8||(png[25]!=2&&png[25]!=6)||png[26]||png[27]||png[28])return fail("texture needs noninterlaced RGB/RGBA8 PNG");
-        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>limit.texture_side||h>limit.texture_side||w%64||h%8)return fail("model texture exceeds "+std::to_string(limit.texture_side)+" pixels");
+        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>limit.texture_side||h>limit.texture_side||w%64||h%8){const std::string name=image.get("name").type==Value::String&&!image.get("name").text.empty()?image.get("name").text:"texture "+std::to_string(found.size()+1);
+            return fail(name+" is "+std::to_string(w)+" x "+std::to_string(h)+": its width must be a multiple of 64 and its height a multiple of 8, each at most "+
+                        std::to_string(limit.texture_side)+(limit.texture_side<kHigh.texture_side?" (or "+std::to_string(kHigh.texture_side)+" with \"detail\": \"high\")":std::string()));}
         const bool cutout=cutout_image[found.size()];stored+=compressed_bytes(w,h,cutout);
         if(limit.stored_textures&&stored>limit.stored_textures)return fail("the compressed textures of one model take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 2048 x 2048 texture takes 2.7 MiB, one a cut-out uses 5.3 MiB)");
         texture_bytes+=size_t(w)*h*4;if(!limit.stored_textures&&texture_bytes>kMaxTextureBytes)return fail("the textures of one model take more than 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)");
