@@ -330,6 +330,17 @@ void stages_area(const Value& m) {
         place("enemy", p);
     }
     ImGui::SameLine();
+    if (ImGui::Button("Searchlight above")) {  // the Forsaken Fortress's searchlight, 25 m up; it sets the Switch when it finds Link
+        Value p;
+        p["actor"] = "searchlight";
+        p["sets"] = std::string(U.sw_name);
+        place("enemy", p);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The Forsaken Fortress's searchlight 25 m above you (move it onto a tower). It turns the Switch above on when it\n"
+                          "finds Link; or give it \"caught\" (a spawn point) in its fields to catch him as the fortress does.\n"
+                          "Its spot sweeps a path (path points in its fields) at night, 16:00 to 4:00.");
+    ImGui::SameLine();
     if (ImGui::Button("Pot ahead")) {
         Value p;
         if (U.pot_drops) p["drops"] = std::string(mod_stages::kDrops[U.pot_drops].name);

@@ -127,6 +127,7 @@ inline std::vector<std::string> describe(const std::array<int, input_map::kActio
         const char* use = action_use(a);
         if (is_jump(a)) out.push_back(std::string("Jump: ") + use);
         else if (a == kSlowWalk) out.push_back("Slow walk (held)");
+        else if (is_menu(a)) out.push_back(a == kMenuConfirm ? "Menu confirm (menus, talks, title)" : "Menu back (menus, talks, title)");
         else out.push_back(std::string("Wii U ") + action_label(a) + (*use ? std::string(": ") + use : std::string()));
     }
     if (out.empty()) out.push_back("nothing in the game");

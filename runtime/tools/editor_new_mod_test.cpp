@@ -360,6 +360,21 @@ void stage_commands(const fs::path& root) {
         CHECK(c.get("errors").number == 0);
     }
     CHECK(ok(s.run("undo")));
+    // the Forsaken Fortress's searchlight: 25 m above Link, catching him as the fortress does ("caught": a spawn of the
+    // stage), its spot sweeping a closed path; Check takes it; undone again
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "caught": {"room": 0, "point": 0}, "path_closed": true,
+        "path_points": [{"x": 0, "y": 0, "z": 0}, {"x": 600, "y": 0, "z": 0}, {"x": 600, "y": 0, "z": 600}]})"));
+    if (!ok(r)) std::fprintf(stderr, "  searchlight: %s\n", error_of(r).c_str());
+    CHECK(ok(r));
+    {
+        const Value& a = r.get("result").get("added");
+        CHECK(a.get("actor").string() == "searchlight" && a.get("caught").get("point").number == 0 && a.get("path_closed").boolean &&
+              a.get("path").array.size() == 3 && a.get("position").get("y").number == 2500);
+        const Value c = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
+        CHECK(c.get("errors").number == 0);
+    }
+    CHECK(ok(s.run("undo")));
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}}})"));
     CHECK(!ok(r) && error_of(r).find("needs \"sets\"") != std::string::npos);  // nothing to show
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "heat_shimmer"})"));
