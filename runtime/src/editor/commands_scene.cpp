@@ -605,6 +605,25 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         if (host_->playing()) return why = "Stop first: a scene preview starts from the editor's view", r;
         const Value* s = by_id(pkg->manifest.get("scenes"), scene);
         if (!s) return why = "no scene \"" + scene + "\"", r;
+        {  // it plays where Link is: a scene whose trigger names its place (its characters are there) needs him there
+            const Value& trig = s->get("trigger");
+            if (trig.get("stage").type == Value::String) {
+                Location want;
+                want.stage = trig.get("stage").text;
+                want.room = trig.get("room").type == Value::Number ? int(trig.get("room").number) : 0;
+                std::string w;
+                const Place here = host_->link();
+                const bool room_given = trig.get("room").type == Value::Number;
+                if (here.valid && resolve_warp_stage(want, host_->mod_stages(), w) &&
+                    (here.stage != want.stage || (room_given && here.room != want.room))) {
+                    std::string place = "{\"stage\": \"" + trig.get("stage").text + "\"";
+                    if (room_given) place += ", \"room\": " + std::to_string(want.room);
+                    place += "}";
+                    return why = "scene " + scene + " plays at its trigger's place (" + trig.get("stage").text + (room_given ? " room " + std::to_string(want.room) : "") +
+                                 "), where its characters are; Link is in " + here.stage + " room " + std::to_string(here.room) + ": warp there first (warp with " + place + ")", r;
+                }
+            }
+        }
         Value play = *s;
         bool declared = false;
         if (p.get("from").type != Value::Null || p.get("to").type != Value::Null) {
