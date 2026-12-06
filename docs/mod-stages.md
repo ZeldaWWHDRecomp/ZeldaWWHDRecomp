@@ -572,7 +572,11 @@ manifest names only the kind, the variant and these fields:
 A Bokoblin with a `path` (2 to 16 points `{x, y, z}` in the room, where it stands on the room's floor) patrols it with
 the game's own patrol, as the guards of the Forsaken Fortress do: it walks from point to point and turns round at the
 ends, or goes round when `path_closed` is true. When it sees Link it comes after him and fights, and when he is gone it
-walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m.
+walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m. The game's own
+patrol ignores that distance while it walks its path: it notices Link at a fixed 10 m, and only a standing Bokoblin
+uses its own. On a mod stage, a patrol that gives `sight_m` notices him at that distance while it patrols, too (the
+port gives it its own distance for its turn; with `WWHD_PATROL_TRACE=1` the log tells the distance each patrol
+noticed Link at). A patrol without `sight_m` and the game's own Bokoblins keep the game's 10 m.
 
 ```json
 {"id": "wall-guard", "actor": "bokoblin", "variant": "machete", "position": {"x": -800, "y": 700, "z": 0}, "sight_m": 5.5,
@@ -1365,6 +1369,18 @@ textures.
   water, a scrolling glow) instead of its own kit material's. It must be a material of the same kit model with a texture
   animation (the builder says when it isn't). Up to 8 a room (Nintendo's most: 8 scrolling materials). A copy the ground model doesn't use is left out (the build's metadata
   lists it under `unused_extra_materials`).
+- `"scroll"` moves the copy's picture on its own: `{"u": 0, "v": 0.4}` is 0.4 repeats of the picture a second along its
+  V (flowing water, drifting fog, a conveyor), -10 to 10 on each axis. `"wobble": {"u": 0.06, "seconds": 3}` adds a sway
+  of up to one repeat on each axis (`u`, `v`, 0 to 1; `v` a quarter turn behind `u`) with that period (0.5 to 20 s): the
+  slow shimmer of water. The port writes the copy a texture animation of its own, as the game's lava and waterfalls have
+  (a translation of its first picture): into the kit model's animation when it has one, so the speed is rounded to a
+  whole number of repeats over its length (Dragon Roost's cavern rooms: 14 s, steps of 0.07 a second), else into one of
+  20 s (steps of 0.05). The kit material's shader must apply the texture matrix, and not all do: Dragon Roost Cavern's
+  floor (`M_NewD2` room 12, `E3mR00jimen1_v`) flows, the Earth Temple's (`M_Dai` room 3, `GDR03yuka_v`) stays still with
+  the same scroll. Try the `from` material in the game; a kit material the game itself scrolls (its lava, its waterfalls)
+  always moves.
+  Up to 8 a room (Nintendo's most). Example:
+  `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the

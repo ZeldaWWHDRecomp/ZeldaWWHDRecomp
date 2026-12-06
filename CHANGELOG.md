@@ -61,6 +61,9 @@ what is on `devel` and not released yet (also in the
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
   becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
+  (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
+  the port writes the material a texture animation of its own. Up to 8 a room.
 - **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
@@ -436,6 +439,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
+  fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
+  him at that distance while it walks its path; the game's own Bokoblins are unchanged.
 - **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
   own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
   still has to fit 1 km each way.
@@ -557,6 +563,10 @@ what is on `devel` and not released yet (also in the
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
+- **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
+  actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
+  so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
+  takes the same actor over. `WWHD_DEMO_DRAW_TRACE=1` logs which demo actors are drawn each step, to check seams.
 - **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
   the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
   in (at most a second), so its clips start at their first pose when they appear.
