@@ -152,6 +152,8 @@ const std::vector<CommandInfo> kCommands = {
       {"max_texture", "integer", "halve textures larger than this (128..2048; default: full size)"}}},
     {"list_stage_templates", "The stages of the player's game files a mod stage can take as its template: their rooms (kit rooms), whether they have a sky (an open-air stage), the kinds of door they have models of (knob, boss, small_key, shutter), and whether their music can be borrowed (music_like). Filter with sky and door.",
      {{"sky", "boolean", "only stages with (true) or without (false) a sky"}, {"door", "string", "only stages with this kind of door: knob, boss, small_key, shutter"}}},
+    {"get_stage", "One of the mod's stages as the manifest declares it, with every element (spawns, actors, exits, cameras, doors, joins, entries, warps) and its path for set_stage_field (rooms/0/actors/2, doors/1), each room's ground bounds (game units) and whether the stage passes its checks now (problem).",
+     {{"stage", "string", "the stage's id", true}, {"mod", "string", ""}}},
     {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, its switches by name, the switches the game sets itself (game_switches: doors and enemies, by number) and how to warp in.",
      {{"mod", "string", ""}}},
     {"add_stage", "Adds a stage with one room whose ground is a .glb in the package (named materials and UVs, see the docs). The spawn is the model's middle on its lowest point unless \"spawn\" is given. Then rebuild_stage and warp in.",
