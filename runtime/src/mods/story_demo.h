@@ -49,6 +49,7 @@ void release(Cpu* c, const char* reason);
 // last framing (target, eye) into the camera's view and returns true; false otherwise (no demo, or it still runs).
 bool hold_last_shot(uint32_t camera);
 void forget_last_shot();  // a camera step, the scene's end: the held last shot goes
+void scene_ended();       // the scenes ended (not a chain): room actors a demo hid at its end are drawn again
 inline constexpr uint32_t kNoFrame = 0xFFFFFFFFu;
 uint32_t playing_frame();  // the demo's frame while the game plays it, else kNoFrame
 bool active();       // a demo record exists in guest memory (not counting one that is being cleared)
