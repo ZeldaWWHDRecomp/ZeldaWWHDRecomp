@@ -423,6 +423,16 @@ void stages_area(const Value& m) {
     gate("Small shutter", "shutter", "wind", "The Wind Temple's small shutter; it closes again when the switch goes off");
     ImGui::SameLine();
     gate("Rising shutter", "shutter", "earth", "The Earth Temple's shutter, which rises 3.5 m; it closes again when the switch goes off");
+    ImGui::SameLine();
+    if (ImGui::Button("Arena shutter")) {  // the Earth Temple's way: no switch, the room's enemies
+        Value p;
+        p["variant"] = "earth";
+        p["opens_when_enemies_dead"] = true;
+        place("shutter", p);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The Earth Temple's rising shutter, 3 m ahead facing you: shut while this room has enemies (sleeping Armos count),\n"
+                          "it rises with its camera shot when the last is defeated. No switch.");
     gate("Big gate", "big_gate", nullptr, "The Tower of the Gods' iron gate (19 m wide), which sinks into the floor");
     ImGui::SameLine();
     gate("Drop ladder", "drop_ladder", nullptr, "A 6 m ladder that drops to the floor below it (\"length_m\" in the manifest)");

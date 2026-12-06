@@ -347,6 +347,19 @@ void stage_commands(const fs::path& root) {
         "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}, "seconds": 2}})"));
     CHECK(ok(r) && r.get("result").get("added").get("camera").get("seconds").number == 2);
     CHECK(ok(s.run("undo")));
+    // the Earth Temple's arena shutter: no switch, it opens when the room's enemies are defeated (the Bokoblin above);
+    // without either it is refused; undone again so the rest of the test sees the room as before
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "variant": "tower"})"));
+    CHECK(!ok(r) && error_of(r).find("opens_when_enemies_dead") != std::string::npos);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "variant": "earth", "opens_when_enemies_dead": true, "switch": "ignored",
+        "at": "position", "room": 0, "position": {"x": 1500, "y": 0, "z": -1500}})"));
+    CHECK(ok(r) && r.get("result").get("added").get("opens_when_enemies_dead").boolean && !r.get("result").get("added").object.contains("switch"));
+    {
+        const Value c = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
+        CHECK(c.get("errors").number == 0);
+    }
+    CHECK(ok(s.run("undo")));
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}}})"));
     CHECK(!ok(r) && error_of(r).find("needs \"sets\"") != std::string::npos);  // nothing to show
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "heat_shimmer"})"));
