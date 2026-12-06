@@ -152,9 +152,14 @@ optional:
 | `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
 | `water_colour` | `"#rrggbb"`: the colour of the room's water layer where it is solid (see [A colour for the water](#a-colour-for-the-water)), and of its splashes. |
 | `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
+| `light_from` | `{"x", "y", "z"}` (game units, in the room): where the room's main light comes from. Link, the actors and the room are lit from there (the game's light vector, `LGTV`; Nintendo's caves put it high above, Abesso's at (-1000, 20000, 0)). Without it a room has its kit room's, or the sun's and moon's when the kit room has none. |
+| `light_power` | How strong that light is, 0 to 10 (Nintendo's rooms: 0.8 to 1). |
+| `light_hd` | `[a, b]`, 0 to 10: two more numbers of the light vector the HD game reads; Nintendo's rooms set both to the power. In the test, 3 instead of 1 gave Link a longer, darker shadow. |
+| `light_tint` | `"#rrggbb"`: the light vector's colour (white in all of Nintendo's rooms); a red one darkens a green tunic. |
+| `light_flicker` | 0 to 255: how much the light wavers (0 in Nintendo's rooms). |
 
 The fields replace those of every palette of the row it starts from (each time of day and weather); the rest of the
-palette stays as the row has it. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
+palette stays as the row has it. The `light_*` fields are the room's own whatever its palettes: a named or stage light gives them to each of its rooms. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
 from 0 to 55 m; its dark room is black with fog from 8 to 30 m; the outside face has 360 m of fog.
 
 How much a room's colours show depends on the kit material: most take the light colour fully, but some glow by
@@ -216,7 +221,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `packed_textures` | Optional: `true` stores all the room's own pictures the way the game stores its own, in about an eighth of the memory; a list (`["stage-tex/wall.png"]`) only those (see [Packed pictures](#packed-pictures)). Without it they are stored exactly. |
 | `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
-| `actors` | The game's actors (see [Actors](#actors)), up to 64 points of them: 64 pots, 32 ChuChus or 16 Darknuts, or a mix ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
+| `actors` | The game's actors (see [Actors](#actors)), up to 474 points of them, as long as the rooms loaded together fit the game's heaps and tables ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `map_image` | Optional: a PNG of the package drawn as the room on the dungeon map in place of the picture made from its floor (see [The dungeon map](#the-dungeon-map)). |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
@@ -353,26 +358,51 @@ run out of something a puzzle needs, put in a fixed one.
 
 ### How many actors a room holds
 
-A room has **64 points** for its actors, and up to 24 decorations and ambient effects on top (those have no points).
+A room has **474 points** for its actors, as many actors as Nintendo's fullest room places (Outset; most of them grass and
+flowers), and up to 24 decorations and ambient effects on top (those have no points). What really limits a room is what the
+game can hold: the rooms it loads together (see below) must fit its actor heap and its tables, or the stage is refused.
 
-| Points | Actors | So a room of nothing else holds |
-|---|---|---|
-| 1 | `pot`, `big_pot`, `tree`, `chest`, `light`, `heat_shimmer`, `crystal_switch`, `floor_switch`, `area_switch`, `and_switch`, `moving_platform`, `elevator`, `rotating_platform`, `spike_wall`, `blade_trap`, `big_gate`, `drop_ladder`, `light_bridge` | 64 |
-| 2 | `chuchu`, `keese`, `peahat`, `armos`, `torch`, `fire`, `lava_flame`, `floor_spikes`, `shutter`, `beamos` | 32 |
-| 4 | `bokoblin`, `darknut`, `wizzrobe`, `rising_stairs`, `lava` | 16 |
+| Points | Actors |
+|---|---|
+| 1 | `pot`, `big_pot`, `tree`, `chest`, `light`, `heat_shimmer`, `crystal_switch`, `floor_switch`, `area_switch`, `and_switch`, `moving_platform`, `elevator`, `rotating_platform`, `spike_wall`, `blade_trap`, `big_gate`, `drop_ladder`, `light_bridge` |
+| 2 | `chuchu`, `keese`, `peahat`, `armos`, `torch`, `fire`, `lava_flame`, `floor_spikes`, `shutter`, `beamos` |
+| 4 | `bokoblin`, `darknut`, `wizzrobe`, `rising_stairs`, `lava` |
 
-For example 20 pots and switches, 6 torches, 4 Keese and 6 Bokoblins are 20 + 12 + 8 + 24 = 64. One point more is
-refused, with what the points went on: `room 3: the room's actors (its decorations aside) take 65 points of the 64 a room
-holds (12 bokoblin x 4, 8 keese x 2, 1 pot x 1)`. `check_stage` gives each room's points (`room_actors`). A stage made for
-the former limit of 16 actors always fits: 16 of the heaviest are 64 points.
+One point more is refused, with what the points went on: `room 3: the room's actors (its decorations aside) take 476 points
+of the 474 a room holds (119 bokoblin x 4)`. `check_stage` gives each room's points (`room_actors`). A stage made for an
+earlier limit (16 actors, then 64 points) keeps fitting.
 
 **Rooms loaded together.** The game loads the rooms behind a room's doors and joins with it, and runs all their actors,
-seen or not. `check_stage` warns when a room and its neighbours have more than **224 points** together. There a decoration
-counts 1 (pennant, knight statue, pillar and tall barricade 2, tapestry 4), fireflies 1 each and rising stairs one a step
-(15, or 31). A hub with nine neighbours has room for about 22 points a room.
+seen or not. They share the game's actor heap (10 MiB: when it is full the game **crashes** while it makes the next actor),
+its object heap and its fixed tables, which leave out what they can't hold without a word. A stage is refused when the
+actors of a room and its neighbours together would need more than:
 
-Your own SDK v3 actors in a stage's room have the same budget of 64 points of their own, all enabled packages together, and
-are not in the 224 ([mod SDK v3](mod-sdk-v3.md)).
+| What | The game has | A stage may use | A pot | A light | A ChuChu | A Bokoblin | A Darknut | A Wizzrobe |
+|---|---|---|---|---|---|---|---|---|
+| actor heap | 10 MiB | 8.5 MiB | 11 KiB | 1 | 61 | 66 | 133 | 180 |
+| bodies (what Link bumps into, cuts, lifts) | 256 | 240 | 1 | | | 1 | 1 | |
+| attack shapes | 256 | 240 | | 1 | | | 1 | 3 |
+| targets (what Link can lock on to, hit) | 768 | 752 | 1 | 1 | | 4 | 13 | 4 |
+| colliders | 1280 | 1264 | 1 | 1 | 1 | 5 | 14 | 4 |
+| collision models (platforms, chests, gates) | 256 | 240 | | | | | | |
+| lights | 200 | 192 | | 1 | | 1 | | 3 |
+
+and half of the object heap (20 MiB). The rest stays for Link, his items, bombs and drops. Every kind's share is in
+`runtime/src/mods/room_actor_budget.h` (a moving platform or chest takes a collision model, a torch an attack shape, a
+light and two targets; a Bokoblin and a Darknut count their weapon and armour; a rising staircase one collision model a
+step); a kind nobody has measured counts as the worst of each. The refusal says what is over: `room 0: the game runs the
+actors of every room loaded with it (rooms 0, 1, 2, 3) and they would need more than it has: bodies 244 of 240`.
+`check_stage` gives what each room's neighbourhood uses (`room_actors[].loaded_use`). So a room alone holds, for example,
+240 pots, 48 Wizzrobes or 57 Darknuts; 200 pots, 190 lights and 84 trees make a room of 474 points that fits.
+
+Measured in such rooms (2026-12-05, a ground of 39,210 visible triangles, M3 Max, uncapped): 200 pots, 190 lights and 84 trees
+take 11 ms more of the game thread than the empty room (17.3 ms a logic step; the lights most of it); 240 pots 4 ms more; 52
+Wizzrobes used 9.2 of the actor heap's 10 MiB (so they count 180 KiB each and 48 is the most), 57 Darknuts 7.4. None of these
+rooms crashed. A full room of real actors is much heavier than Nintendo's 474, which are mostly grass: expect a Steam Deck or
+a phone to slow down in it.
+
+Your own SDK v3 actors in a stage's room have 64 points of their own, all enabled packages together, as in the game's own
+rooms, which already hold Nintendo's actors ([mod SDK v3](mod-sdk-v3.md)).
 
 Where the numbers come from (measured 2026-12-02 in the port, US game, 30 fps, uncapped, Apple M3 Max; the code is
 `runtime/src/mods/room_actor_budget.h`):
@@ -830,7 +860,8 @@ platform's move (`daHmlif_c::lift_normal_move`) brings it onto the point at its 
 the game's move start it again from a standstill. The rest counts 30 Hz frames, so it is the same at every frame rate.
 
 None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
-Beamos count as actors like any other: a room of spikes uses two of its 64 points per 1.5 m tile.
+Beamos count as actors like any other: a room of spikes uses two of its 474 points per 1.5 m tile (and an attack shape,
+a body and two collision models of the rooms loaded together).
 
 - A piece that moves takes room to move: leave the ground model open where a platform travels, an elevator rises or
   a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
@@ -1106,13 +1137,14 @@ want it around the origin, and make the spawns, exits and doors fit it.
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
   (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
   pictures: [New pictures for kit textures](#new-pictures-for-kit-textures), and have materials of its own:
-  [Extra materials](#extra-materials)). Up to 20000 visible triangles per
-  room, with materials from up to four of the kit room's models.
+  [Extra materials](#extra-materials)). Up to 40000 visible triangles per
+  room (Nintendo's fullest room, Hyrule Castle's, has 34,584), with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
   `col_metal`, `col_wall`, `col_objects`, `col_climb`, `col_hookshot`, `col_water` (swimmable), `col_shallow`,
   `col_waterfall`, `col_ice`, `col_void`, `col_lava` (see [Lava](#lava)). Without a `_col` mesh, the visible triangles are the collision, on
-  stone (or on the surface a `col_` material name gives). Up to 20000 collision triangles per room.
+  stone (or on the surface a `col_` material name gives). Up to 20000 collision triangles per room (Nintendo's most is
+  Windfall's 5,159): a room with more visible triangles than that needs a `_col` mesh of its own.
 - Faces are seen from the side their normal points to; for a room seen from inside, the walls and ceiling
   face inwards.
 - **Give each kind of surface its own named material** (`floor`, `wall`, `ceiling`, ...) and map the names to
@@ -1322,8 +1354,16 @@ textures.
 - The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
   change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
   `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
-- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
-  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+- Up to 64 extra materials per room, with up to 64 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
+- `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
+  light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
+  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
+  Up to 30 blended extra materials a room (Windfall has 30 blended materials).
+- `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling
+  water, a scrolling glow) instead of its own kit material's. It must be a material of the same kit model with a texture
+  animation (the builder says when it isn't). Up to 8 a room (Nintendo's most: 8 scrolling materials). A copy the ground model doesn't use is left out (the build's metadata
   lists it under `unused_extra_materials`).
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
@@ -1350,6 +1390,13 @@ also for a picture that several rooms use. Without the field a room is the same 
 | 1024 x 1024 | 5.4 MiB | 0.67 MiB | 1.34 MiB |
 | 512 x 512 | 1.4 MiB | 0.17 MiB | 0.34 MiB |
 | 256 x 256 | 0.36 MiB | 0.04 MiB | 0.09 MiB |
+| 2048 x 2048 | — | 2.7 MiB | 5.3 MiB |
+| 4096 x 4096 | — | 10.7 MiB | 21.3 MiB |
+
+- **Sizes.** A packed picture may be up to 4096 x 4096 (the game's own room pictures reach 4096, at Windfall and in Ganon's
+  Tower), one stored exactly up to 1024. The packed pictures of a room may take 16 MiB together (Windfall's take 14.2 MB):
+  one 4096 x 4096 picture and some smaller ones. A picture's PNG may be up to 32 MiB. Packing a 4096 x 4096 picture takes the
+  port a while once, when the stage is first built.
 
 - **What it costs.** A block has two colours of its own and two between them. Walls, stone, wood, soft shades and single lines
   on one colour come out very close to the picture. A block with three different colours (a two-coloured gold line on
@@ -1363,7 +1410,8 @@ also for a picture that several rooms use. Without the field a room is the same 
   a hint where to look; judge it in the game.
 - `check_stage` counts packed pictures with their packed size.
 - The format is the game's own (BC1, or BC3 for a picture with transparent parts, in its tiling), so it looks the same on every
-  graphics card. A phone without support for it unpacks the pictures as it does the game's.
+  graphics card. A phone without support for it unpacks the pictures as it does the game's: a 4096 x 4096 one becomes 85 MiB
+  of texture memory there.
 - Versions of the port from before this field refuse a package that has it.
 
 ### Memory
@@ -1562,7 +1610,7 @@ prepared yet.
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns, 8 exits and 8 camera zones (32 eyes) per room, 4 entries and 4 warps; a room at
-  most 64 points of actors ([How many actors a room holds](#how-many-actors-a-room-holds)) and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
+  most 474 points of actors, within what the rooms loaded together may take ([How many actors a room holds](#how-many-actors-a-room-holds)) and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
   the stage archive; see [Memory](#memory).

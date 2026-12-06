@@ -37,7 +37,10 @@ int main() {
         assert(parse(R"("detail":"standard","materials":{"gem":{"glow":1}})")&&!models[0].high);
         for(const char* bad:{R"("detail":"best")",R"("detail":true)",R"("textures":{"hurt":"a.png"})",R"("detail":"high","textures":{})",R"("detail":"high","textures":{"hurt":"a.jpg"})",R"("detail":"high","textures":{"hurt":"../a.png"})",R"("detail":"high","textures":{"hurt":"/a.png"})",
             R"("detail":"high","textures":{"Hurt!":"a.png"})",R"("materials":{"gem":{"glow":5}})",R"("materials":{"gem":{"glow":-1}})",R"("materials":{"gem":{"color":[1,1]}})",R"("materials":{"gem":{"shine":1}})",R"("materials":{"gem":1})",R"("kit":{"stage":"sea","room":1})"})assert(!parse(bad)&&!reason.empty());
-        for(const char* bad:{R"("detail":"high")",R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})"})assert(!parse(bad,"static"));
+        for(const char* bad:{R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})",R"("detail":"best")"})assert(!parse(bad,"static"));
+        assert(parse(R"("detail":"high")","static")&&models[0].high&&models[0].kind=="static");  // a detailed static model
+        assert(parse(R"("detail":"standard")","static")&&!models[0].high);
+        assert(!parse(R"("detail":"high","kit":{"stage":"sea","room":1})","kit")&&reason.find("static and skinned")!=std::string::npos);
     }
     { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
         using story_notebook::world_manifest::own_stage_reference;
@@ -293,6 +296,9 @@ int main() {
     v=example();v["actors"].array[1].object.erase("flag");assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["position"]["x"]=350001;assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["scale"]["x"]=-1;assert(!parse_actors(v,actors,why));
+    // up to the game's own largest placement scale (25.5) on each axis, not beyond
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":25.5,"y":12,"z":25.5})");assert(parse_actors(v,actors,why)&&actors[0].scale.x==25.5f&&actors[0].scale.y==12);
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":1,"y":25.6,"z":1})");assert(!parse_actors(v,actors,why)&&why=="invalid actor scale");
     v=example();v["actors"].array[0]["params"]=0;assert(!parse_actors(v,actors,why));
     v=example();auto actor=v["actors"].array[0];for(int i=0;i<15;++i){actor["id"]="extra"+std::to_string(i);v["actors"].array.push_back(actor);}assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["then"].array[0]["id"]="missing";assert(!parse_actors(v,actors,why));

@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "game_archive_copies.h"
 #include "story_actors.h"
 #include "../overlay/startup_notices.h"
 #include "mod_actor_clip.h"
@@ -795,7 +796,7 @@ void room_loaded(Cpu* c,int room) {
         }
         if(a.game&&!a.game_batch&&a.game_planted){const uint32_t now=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
             if(a.game_planted==story_game_objects::planted_mark(now)&&a.game_room==now)continue;a.game_planted=0;}  // gone this visit; a new visit makes it again
-        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kRoomPoints)break;
+        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kSdkRoomPoints)break;
         std::string reserved_flag=a.spec.flag;
         if(a.switch_token){const Actor* source=nullptr;for(const auto& candidate:g_actors)if(candidate.spec.actor=="switch"&&candidate.switch_token==a.switch_source&&candidate.mod==a.mod)source=&candidate;if(!source)continue;reserved_flag=source->spec.switch_flag;}
         if(!reserved_flag.empty()){
@@ -1658,7 +1659,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: the mod actor profile also without a declared model actor, so the first one (or the first
     // island building) placed in the editor appears at once; without --editor nothing changes
     if(g_live_kinds&&!has_mod)mod_actor::editor_enable();
-    if((has_mod||g_live_kinds)&&!mod_actor::install(replaced_by,replace)){if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
+    if((has_mod||g_live_kinds||game_archive_copies::any())&&!mod_actor::install(replaced_by,replace)){  // (a game archive's copy: its table hook)
+    if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
     if(has_mod){mod_actor_shadow_proof::configure(g_original,g_call);mod_actor_shadow_proof::install(replaced_by,replace);}
     const bool props=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.prop_token!=0;});
     const bool switches=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.switch_token!=0;});

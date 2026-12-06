@@ -29,7 +29,7 @@ def native_size(vertices, triangles):
 
 
 def _document(path, api):
-    api.require(os.path.getsize(path) <= api.MAX_SOURCE, 'GLB exceeds 8 MiB')
+    api.require(os.path.getsize(path) <= api.MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source:
         data = source.read(api.MAX_SOURCE + 1)
     api.require(len(data) >= 28 and data[:4] == b'glTF' and
@@ -106,7 +106,8 @@ def encode(vertices, triangles, api):
                   'collision_sha256': hashlib.sha256(body).hexdigest()}
 
 
-def read_static(path, collision=False):
+def read_static(path, collision=False, high=False):
+    # high: a detailed model ("detail": "high"): always the several-materials reader with the HIGH_* limits
     # Late import keeps actor_model.read_glb usable by the skinned converter.
     import actor_model as api
     require = api.require
@@ -151,8 +152,8 @@ def read_static(path, collision=False):
         clean['meshes'] = [render_mesh]
         clean['materials'] = [doc['materials'][m] for m in used]
         # One plain opaque material keeps the original single-material conversion byte for byte.
-        legacy = len(primitives) == 1 and api.plain_material(doc['materials'][material])
-        reader = api.read_glb if legacy else api.read_parts
+        legacy = not high and len(primitives) == 1 and api.plain_material(doc['materials'][material])
+        reader = api.read_glb if legacy else (lambda p: api.read_parts(p, True)) if high else api.read_parts
         if not sources:
             geometry, info = reader(path)
         else:

@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notebook_model as base  # noqa: E402
 
 BuildError = base.BuildError
-MAX_SOURCE = 8 * 1024 * 1024
+MAX_SOURCE = 64 * 1024 * 1024  # static_model_validation.h kMaxSourceBytes
+MAX_ARCHIVE = 32 * 1024 * 1024  # kMaxArchiveBytes: a detailed model's 23 MiB of pictures, its vertices and the shaders
 MAX_VERTICES = 4096
 MAX_TRIANGLES = 8192
 VERSION = 2
@@ -112,7 +113,7 @@ def node_matrix(node):
 
 
 def read_glb(path):
-    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source: data = source.read(MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
     version, length = struct.unpack_from('<II', data, 4)
@@ -210,8 +211,8 @@ MAX_MATERIALS = 16
 MAX_PRIMITIVES = 32
 MAX_TEXTURE_BYTES = 1024 * 1024  # all colour textures of one model, decoded RGBA8 (one 512 x 512 texture)
 KINDS = ('opaque', 'mask', 'blend', 'add')
-# a skinned model with "detail": "high" (static_model_validation.h kHigh)
-HIGH_VERTICES, HIGH_TRIANGLES, HIGH_SIDE = 8192, 12288, 1024
+# a model with "detail": "high" (static_model_validation.h kHigh: Nintendo's own largest object models)
+HIGH_VERTICES, HIGH_TRIANGLES, HIGH_SIDE = 24576, 16384, 2048
 
 
 class Part:
@@ -244,10 +245,10 @@ def read_parts(path, high=False):
     (alphaMode OPAQUE), cut-out (alphaMode MASK, alphaCutoff) and blended (alphaMode BLEND; extras "blend": "add"
     for light, multi_material.py BLEND_KINDS); a doubleSided material's faces are drawn
     from both sides (the writer adds a mirrored back copy, lit from its own side).
-    high: a skinned model with "detail": "high" (HIGH_* limits). The runtime has decoded, checked and compressed its
+    high: a model with "detail": "high" (HIGH_* limits). The runtime has decoded, checked and compressed its
     pictures already, so only their sizes are read here."""
     max_vertices, max_triangles = (HIGH_VERTICES, HIGH_TRIANGLES) if high else (MAX_VERTICES, MAX_TRIANGLES)
-    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source: data = source.read(MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
     version, length = struct.unpack_from('<II', data, 4)
@@ -388,7 +389,9 @@ def read_parts(path, high=False):
     info = {'vertices': sum(len(p.pos) for p in parts), 'triangles': authored, 'drawn_triangles': triangles, 'texture_width': w, 'texture_height': h,
             'materials': len(out_materials), 'textures': len(image_data), 'texture_bytes': texture_bytes,
             'cutout_materials': sum(m.kind == 'mask' for m in out_materials)}
-    return Parts(parts, out_materials, image_data), info
+    result = Parts(parts, out_materials, image_data)
+    result.sources = list(used_images)  # each image's index in the GLB (the runtime's compressed "image<n>")
+    return result, info
 
 
 def inspect(path):
@@ -454,18 +457,25 @@ def validate_bfres(data, identity, vertex_count, index_count):
     require(f.u32(surface + 0x20) == width * height * 4 and 0 <= f.rel(texture + 0xB0) <= len(data) - width * height * 4, 'output texture span invalid')
 
 
-def build(game, glb_path, identity, out, collision_out=None):
+def build(game, glb_path, identity, out, collision_out=None, textures=None):
+    """textures: a detailed model's compressed pictures (the runtime's file, actor_textures_bc.h pack): its colour
+    textures go in as they are (BC1/BC3 with smaller copies) and the HIGH_* limits apply."""
     require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}', identity) is not None, 'invalid archive identity')
     try:
         import collision_mesh
         with open(glb_path, 'rb') as source: source_bytes = source.read(MAX_SOURCE + 1)
-        require(len(source_bytes) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+        require(len(source_bytes) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
         # Parse exactly the bytes hashed below, even if the author saves the
         # source again while the converter is running.
         with tempfile.TemporaryDirectory() as directory:
             snapshot = os.path.join(directory, 'source.glb')
             with open(snapshot, 'wb') as target: target.write(source_bytes)
-            glb,info,collision=collision_mesh.read_static(snapshot, collision=collision_out is not None)
+            glb,info,collision=collision_mesh.read_static(snapshot, collision=collision_out is not None, high=textures is not None)
+        pictures = None
+        if textures is not None:
+            import skinned_actor_model
+            pictures = dict(skinned_actor_model.read_pictures(textures))
+            with open(textures, 'rb') as source: pictures_bytes = source.read(MAX_ARCHIVE + 1)
     except (KeyError, IndexError, TypeError, ValueError, OverflowError, struct.error, RecursionError) as exc: raise BuildError('malformed GLB: '+str(exc)) from exc
     multi = not isinstance(glb, tuple)  # Parts (the module may run as __main__: no isinstance on its classes)
     # materials that ask for the island's own ground texture (island_texture.py): read from the player's room archive
@@ -491,6 +501,10 @@ def build(game, glb_path, identity, out, collision_out=None):
     with open(__file__, 'rb') as source: converter_source = source.read()
     with open(collision_mesh.__file__, 'rb') as source: collision_source = source.read()
     sources = [str(VERSION).encode(),converter_source,collision_source]
+    if pictures is not None:
+        import skinned_actor_model
+        with open(skinned_actor_model.__file__, 'rb') as source: sources.append(source.read())
+        sources.append(pictures_bytes)
     if multi:
         # Several materials: the opaque + cut-out template, the writer and the material copier it shares
         # with the building converter.
@@ -518,10 +532,10 @@ def build(game, glb_path, identity, out, collision_out=None):
     # Reuse only a complete, byte-verified cache for these exact inputs. Never
     # trust a metadata key alone: interrupted writes and damaged archives rebuild.
     try:
-        require(os.path.getsize(out) <= 16 * 1024 * 1024, 'cached archive oversized')
+        require(os.path.getsize(out) <= MAX_ARCHIVE, 'cached archive oversized')
         require(os.path.getsize(out+'.json') <= 4096, 'cached metadata oversized')
         with open(out+'.json') as source: cached = json.load(source)
-        with open(out,'rb') as source: packed = source.read(16 * 1024 * 1024 + 1)
+        with open(out,'rb') as source: packed = source.read(MAX_ARCHIVE + 1)
         expected = all(cached.get(key) == value for key,value in info.items())
         if collision_out:
             require(os.path.getsize(collision_out) == len(collision), 'cached collision size mismatch')
@@ -534,10 +548,11 @@ def build(game, glb_path, identity, out, collision_out=None):
         pass
     if multi:
         import multi_material
-        bfres=multi_material.build_bfres(template,glb,identity)
+        bfres=multi_material.build_bfres(template,glb,identity,pictures=pictures)
     else:
         bfres=build_bfres(template,glb,identity)
     packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':shaders}))
+    require(len(packed) <= MAX_ARCHIVE, 'the converted model is larger than %d MiB' % (MAX_ARCHIVE >> 20))
     info.update(archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
     def publish(path, data):
         directory = os.path.dirname(os.path.abspath(path))
@@ -563,17 +578,17 @@ def build(game, glb_path, identity, out, collision_out=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--glb',required=True); parser.add_argument('--inspect',action='store_true'); parser.add_argument('--game'); parser.add_argument('--identity'); parser.add_argument('--out'); parser.add_argument('--collision-out'); parser.add_argument('--shoreline',action='store_true'); parser.add_argument('--shoreline-material',choices=('foam','water','pond','river','waterfall','lava'),default='foam')
+    parser.add_argument('--glb',required=True); parser.add_argument('--inspect',action='store_true'); parser.add_argument('--game'); parser.add_argument('--identity'); parser.add_argument('--out'); parser.add_argument('--collision-out'); parser.add_argument('--shoreline',action='store_true'); parser.add_argument('--textures'); parser.add_argument('--shoreline-material',choices=('foam','water','pond','river','waterfall','lava'),default='foam')
     args=parser.parse_args()
     try:
         if args.inspect: result=inspect(args.glb)
         else:
             require(all((args.game,args.identity,args.out)),'--game, --identity and --out required')
             if args.shoreline:
-                require(not args.collision_out,'shoreline is collision-free')
+                require(not args.collision_out and not args.textures,'shoreline is collision-free and standard')
                 import shoreline_model
                 result=shoreline_model.build(args.game,args.glb,args.identity,args.out,args.shoreline_material)
-            else: result=build(args.game,args.glb,args.identity,args.out,args.collision_out)
+            else: result=build(args.game,args.glb,args.identity,args.out,args.collision_out,args.textures)
     except (BuildError,OSError) as exc: parser.exit(1,'actor_model: '+str(exc)+'\n')
     print(json.dumps(result,sort_keys=True))
 

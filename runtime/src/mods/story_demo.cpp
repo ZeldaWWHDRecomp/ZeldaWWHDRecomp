@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#include "game_archive_copies.h"
 #include "story_demo.h"
 
 #include "demo_event_image.h"
@@ -115,6 +116,8 @@ uint32_t crc32(const std::string& s) {
 }
 // The game's id of a file in an archive: its position in the archive's row of the id table.
 int32_t resource_id(const demo_scene::Resource& r) {
+    // a game archive's renamed copy (game_archive_copies.h: AhM): its own numbering, the game's id table doesn't know it
+    if (const int32_t copy = game_archive_copies::resource_index(r.archive, r.file); copy >= 0 || game_archive_copies::find(r.archive)) return copy;
     const uint32_t hash = crc32(r.archive), rows = ld32(kIdTableCount);
     if (rows > 4096) return -1;
     for (uint32_t i = 0; i < rows; ++i) {
@@ -229,6 +232,7 @@ void search_name(Cpu* c) {
 }
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
+void hold_clips(Cpu* c);
 // The demo message window's idle execute: the window is noted for a release with a message open.
 void demo_window_wait(Cpu* c) {
     if (recorded()) st32(g_arena + WindowAt, c->r[3]);
@@ -280,6 +284,7 @@ void manager_update(Cpu* c) {
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
+        hold_clips(c);
         *c = saved;
     }
     c->r[3] = result;
@@ -340,6 +345,9 @@ bool g_camera_stopped = false;
 CharacterResolver g_characters;                        // mod-placed actors by id (the scene's characters)
 std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host side; the record keeps the actors)
 std::vector<size_t> g_clip_cursor;
+std::vector<demo_scene::ClipSpan> g_clip_spans;         // model actors' clips, for hold_clips
+demo_scene::HoldState g_clip_holds[33];                  // per demo slot
+struct Preroll { uint32_t id = 0, rate = 0; } g_prerolls[33];  // per demo slot: a first clip waiting for its frame
 uint32_t g_lease_serial = 0;
 // ids resolved against the game: "@Link" means Link's demo animation archive that is loaded now
 std::function<int32_t(const demo_scene::Resource&)> resolver(Cpu* c) {
@@ -706,6 +714,12 @@ bool begin(Cpu* c, std::string& why) {
     }
     st32(g_arena + CharacterCount, uint32_t(compiled.characters.size()));
     g_character_refs = compiled.characters;
+    g_clip_spans = compiled.clip_spans;
+    for (auto& h : g_clip_holds) h.clear();
+    for (auto& p : g_prerolls) p = {};
+    for (const auto& a : g_demo.actors)
+        if (a.kind == demo_scene::Actor::Kind::Model && a.clips.empty())
+            LOG("[demo] model actor %s has no clip: it shows its model's bind pose", a.id.c_str());
     g_clip_cursor.assign(compiled.characters.size(), 0);
     // every participant must exist: the game refuses a whole demo when one named actor is missing
     for (const auto& name : compiled.participants) {
@@ -937,7 +951,7 @@ Poll poll(Cpu* c) {
                 mod_actor::Identity id;
                 const auto& clip = clips[g_clip_cursor[i]++];
                 if (mod_actor::identify(c, character(uint32_t(i)), id)) {
-                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, 6, clip.loop);
+                    const bool ok = mod_actor::scene_animation(c, id, ld32(g_arena + Lease), clip.clip, float(clip.blend >= 0 ? clip.blend : demo_scene::kDefaultBlend), clip.loop, true);  // from its start, as listed
                     LOG("[demo] %s plays its clip %s at demo frame %u%s", g_character_refs[i].character.c_str(), clip.clip.c_str(), frame, ok ? "" : " (refused)");
                 }
             }
@@ -956,6 +970,74 @@ Poll poll(Cpu* c) {
 }
 
 namespace {
+// A model actor's clip that doesn't loop ends on its last pose. The demo slot (dDemo_actor_c) has its clip id at
+// +0x2C, the demo's frame of it at +0x30 and the clip's frame count at +0x38. Two players take it:
+//  - the game's demo model actor daDemo00 loads the slot's clip into its own morf (+0x3F0; the id it wants at
+//    +0x3BC, the one loaded at +0x3D8) in the clip's own play mode, a loop for the game's clips, and plays it on by
+//    itself: a held clip gets the once mode (the morf's J3DFrameCtrl attribute +0xA6: 0), so it stops on its last
+//    frame;
+//  - an actor whose code takes its slot through dDemo_setDemoData (+0x5C: the clip its morf plays) shows the slot's
+//    frame - 1 and plays a step in the clip's mode: its frame is kept inside the clip (demo_scene::HoldState).
+// Run after the demo manager's update wrote this tick's values, before the actors take them.
+const uint32_t kActorQueue = GD(0x101F3328), kDemo00Execute = GC(0x02121390);  // g_fopAcTg_Queue; daDemo00's execute
+constexpr uint32_t kSubMethod = 0xF0, kDemoSlotId = 0x2DC, kDemo00Morf = 0x3F0, kDemo00Wanted = 0x3BC, kDemo00Loaded = 0x3D8, kMorfAttribute = 0xA6;
+uint32_t demo00_of(uint32_t index) {
+    uint32_t n = ld32(kActorQueue);
+    for (int k = 0; n && k < 2048; k++, n = ld32(n + 8)) {
+        if (n < 0x10000000 || n >= 0x50000000) break;
+        const uint32_t a = ld32(n + 0xC);
+        if (a < 0x10000000 || a >= 0x50000000 || ld8(a + kDemoSlotId) != index) continue;
+        const uint32_t sub = ld32(a + kSubMethod);
+        if (sub >= 0x10000000 && sub < 0x50000000 && ld32(sub + 8) == kDemo00Execute) return a;
+        static const bool trace = std::getenv("WWHD_DEMO_HOLD_TRACE") != nullptr;
+        if (trace) LOG("[demo-hold] slot %u: actor %08X profile %X execute %08X is not daDemo00's", index, a, ld16(a + 8), sub >= 0x10000000 && sub < 0x50000000 ? ld32(sub + 8) : 0);
+    }
+    return 0;
+}
+void hold_clips(Cpu* c) {
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool || g_clip_spans.empty()) return;
+    const uint32_t frame = ld32(kDemoFrame);
+    static const bool trace = std::getenv("WWHD_DEMO_HOLD_TRACE") != nullptr;
+    // dDemo_object_c: its actor count in its first byte, the actors at words 1..count (dDemo_object_c::getActor)
+    for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
+        const uint32_t slot = call(c, kDemoActor, {pool, index});
+        if (slot < 0x10000000u || slot >= 0x50000000u) continue;
+        const uint32_t id = ld32(slot + 0x2C);
+        // a model's first clip before its frame: standing in its first pose (the clip player still, at frame 0);
+        // at its frame it plays from its start
+        auto& pre = g_prerolls[index];
+        if (id & 0x10000u) {
+            const bool now = demo_scene::prerolled(g_clip_spans, frame, id);
+            if (now || pre.id == id) {
+                const uint32_t actor = demo00_of(index), morf = actor ? ld32(actor + kDemo00Morf) : 0;
+                if (morf >= 0x10000000u && morf < 0x50000000u && ld32(actor + kDemo00Loaded) == id) {
+                    if (now) {
+                        if (pre.id != id) pre = {id, ld32(morf + 0x98)};
+                        st32(morf + 0x98, f32_as_u32(0.f));
+                        st32(morf + 0x9C, f32_as_u32(0.f));
+                    } else {
+                        st32(morf + 0x98, pre.rate);
+                        st32(morf + 0x9C, f32_as_u32(0.f));
+                        if (trace) LOG("[demo-hold] f%u slot %u: clip %X starts at its frame", frame, index, id);
+                        pre = {};
+                    }
+                }
+                if (now) continue;
+            }
+        }
+        if (!(id & 0x10000u) || !demo_scene::held(g_clip_spans, frame, id)) { g_clip_holds[index].clear(); continue; }
+        if (id == ld32(slot + 0x5C)) {
+            const float shown = u32_as_f32(ld32(slot + 0x30)), held = g_clip_holds[index].step(id, shown, u32_as_f32(ld32(slot + 0x38)));
+            if (held != shown) st32(slot + 0x30, f32_as_u32(held));
+            continue;
+        }
+        const uint32_t actor = demo00_of(index), morf = actor ? ld32(actor + kDemo00Morf) : 0;
+        if (morf < 0x10000000u || morf >= 0x50000000u || ld32(actor + kDemo00Loaded) != id || ld32(actor + kDemo00Wanted) != id) continue;
+        if (trace && ld8(morf + kMorfAttribute)) LOG("[demo-hold] f%u slot %u: daDemo00 %08X clip %X once (was mode %u, frame %.1f of %d)", frame, index, actor, id, ld8(morf + kMorfAttribute), u32_as_f32(ld32(morf + 0x9C)), int(int16_t(ld16(morf + 0xA2))));
+        st8(morf + kMorfAttribute, 0);
+    }
+}
 // A demo slot's values (dDemo_actor_c: flags +4, translation +8, scale +0x14, rotation s16 +0x20) go to an
 // actor whose code doesn't read its slot: mod actors through their scene lease, resident villagers with
 // their own matrix update, any other actor (enemies, objects) by its position, angles and scale.
@@ -1277,6 +1359,7 @@ void release(Cpu* c, const char* reason) {
     }
     st32(g_arena + CharacterCount, 0);
     g_character_refs.clear();
+    g_clip_spans.clear();
     if (ld32(g_arena + DemoFlagSet) && ld8(kDemoMessageFlag)) { call(c, kDemoMessageOff, {}); LOG("[demo] demo message flag off (was on at release; now %u)", ld8(kDemoMessageFlag)); }
     st32(g_arena + DemoFlagSet, 0);
     LOG("[demo] released (%s)%s", reason, ours ? (ld32(g_arena + WindowClosing) ? ": demo data removed after the message window" : ": demo data removed") : "");

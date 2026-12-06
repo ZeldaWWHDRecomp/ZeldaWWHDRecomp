@@ -647,18 +647,6 @@ inline constexpr uint64_t kKitGroundAllowance = 10ull << 20; // a room drawn wit
 inline constexpr uint64_t kStageAllowance = 6ull << 20;      // the stage archive (the template's)
 inline constexpr uint64_t kBytesPerVertex = 96;              // the ground model: vertex records, indices, shapes
 // the rooms the game holds while Link is in `room`: it, the rooms behind its doors and the rooms joined to it
-inline std::vector<unsigned> loaded_rooms(const Stage& s, unsigned room) {
-    std::set<unsigned> out{room};
-    for (const auto& d : s.doors) {
-        if (d.a == room) out.insert(d.b);
-        if (d.b == room) out.insert(d.a);
-    }
-    for (const auto& [a, b] : s.joins) {
-        if (a == room) out.insert(b);
-        if (b == room) out.insert(a);
-    }
-    return {out.begin(), out.end()};
-}
 inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& estimate, std::vector<Problem>& out) {
     for (size_t i = 0; i < s.rooms.size(); ++i) {
         const auto rooms = loaded_rooms(s, s.rooms[i].room);
@@ -680,9 +668,9 @@ inline void memory_problems(const Stage& s, const std::map<unsigned, uint64_t>& 
     }
 }
 
-// The actors of the rooms loaded together all run and share the game's actor heap and its tables (room_actor_budget.h
-// kLoadedPoints): what a room puts on them. As its points, with the decorations, and the pieces that make more than one
-// actor by their number (the rising stairs' steps, the fireflies).
+// A room's actors as points, with the decorations (as their points) and the pieces that make more than one actor by their
+// number (the rising stairs' steps, the fireflies): what the editor shows for the rooms loaded together. The refusal comes
+// from their measured costs (mod_stages_manifest.h loaded_actor_problem, room_actor_budget.h Shared).
 inline unsigned shared_points(const RoomActor& a) {
     if (a.actor == "rising_stairs") return a.gate.tall ? 31 : 15;
     if (a.actor == "ambient" && a.variant == "fireflies") return std::max(1u, a.decor.count);
@@ -692,25 +680,6 @@ inline unsigned shared_points(const Room& r) {
     unsigned n = 0;
     for (const auto& a : r.actors) n += shared_points(a);
     return n;
-}
-inline void loaded_actor_problems(const Stage& s, std::vector<Problem>& out) {
-    for (size_t i = 0; i < s.rooms.size(); ++i) {
-        unsigned total = 0;
-        std::string list;
-        for (const unsigned number : loaded_rooms(s, s.rooms[i].room))
-            for (const auto& r : s.rooms)
-                if (r.room == number) {
-                    const unsigned n = shared_points(r);
-                    total += n;
-                    list += (list.empty() ? "" : ", ") + std::to_string(number) + " (" + std::to_string(n) + ")";
-                }
-        if (total <= room_budget::kLoadedPoints) continue;
-        out.push_back({"warning", s.id, "rooms/" + std::to_string(i),
-                       "room " + std::to_string(s.rooms[i].room) + ": the game runs the actors of every room loaded with it: rooms " + list + " have " +
-                           std::to_string(total) + " points of actors and decorations together, more than the " + std::to_string(room_budget::kLoadedPoints) +
-                           " they can share: the game can slow down, leave actors or their collision out, or stop when its actor memory is full. Give the room "
-                           "fewer doors and joins, or its neighbours fewer actors"});
-    }
 }
 
 // ---- push blocks (docs/mod-stages.md "Push blocks of any size") ----
@@ -897,9 +866,10 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                 const uint32_t w = be32(16), h = be32(20);
                 if (pic[24] != 8 || (pic[25] != 2 && pic[25] != 6) || pic[28])
                     out.push_back({"error", s.id, field, at + png + " must be an 8-bit RGB or RGBA PNG without interlacing"});
-                else if (w < 64 || w > 1024 || w % 64 || h < 8 || h > 1024 || h % 8)
-                    out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) +
-                                                         ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)"});
+                else if (const uint32_t side = r.packs(png) ? picture_packer::kMaxSide : 1024; w < 64 || w > side || w % 64 || h < 8 || h > side || h % 8)
+                    out.push_back({"error", s.id, field, at + png + " is " + std::to_string(w) + " x " + std::to_string(h) + ": it must be 64.." + std::to_string(side) +
+                                                         " wide (a multiple of 64) and 8.." + std::to_string(side) + " high (a multiple of 8)" +
+                                                         (r.packs(png) ? "" : "; a packed picture (packed_textures) may be up to 4096")});
                 else
                     // a packed RGBA picture without transparent parts takes half of one with: told apart when the caller can decode it
                     archive += r.packs(png) ? packed_bytes(w, h, pic[25] == 6 && (!has_alpha || has_alpha(pic))) : override_bytes(w, h);
@@ -996,7 +966,6 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
             }
         }
         memory_problems(s, estimate, out);
-        loaded_actor_problems(s, out);
     }
     return out;
 }
