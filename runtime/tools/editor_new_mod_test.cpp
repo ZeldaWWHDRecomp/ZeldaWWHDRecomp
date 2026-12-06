@@ -3,6 +3,7 @@
 // writes it with write_package_folder, refuses an existing id), is registered with the session and opened;
 // ids are checked, duplicates refused, it saves and exports like any package, and nothing outside its
 // folder changes.
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -437,6 +438,58 @@ void stage_commands(const fs::path& root) {
     CHECK(s.manifest("dun")->get("stages").array.back().get("rooms").array[0].get("kit").number == 3);
     CHECK(!ok(s.run("add_stage", json(R"({"id": "ice3", "ground": "assets/room.glb", "kit": "MiniHyo"})"))));
 }
+// editor MCP gap 5: at = position is exact, "angle" sets the facing, and an actor in an own mod stage is stored as
+// "stage:<id>" (its game name is a hash another mod's stage can push aside)
+void placement(const fs::path& root) {
+    const fs::path mods = root / "Mods";
+    fs::create_directories(mods);
+    StagesHost host;
+    host.mods_dir = mods.string();
+    host.where.valid = true;
+    host.where.stage = "sea", host.where.room = 34, host.where.position = {0, 0, 0}, host.where.angle = 16384;  // facing +x
+    editor::Session s(&host);
+    CHECK(ok(s.run("new_mod", json(R"({"id": "pl", "name": "Placement", "stages": true, "confirm": true})"))));
+    write_glb(mods / "pl" / "assets" / "room.glb");
+    CHECK(ok(s.run("add_stage", json(R"({"id": "keep", "ground": "assets/room.glb"})"))));
+    CHECK(ok(s.run("add_room", json(R"({"stage": "keep", "ground": "assets/room.glb"})"))));
+    // exact: the enemy, the chest and the shutter stand where they are given
+    Value r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "bokoblin", "at": "position", "room": 0, "position": {"x": 100, "y": 0, "z": -400}, "id": "guard", "angle": 90})"));
+    CHECK(ok(r) && r.get("result").get("added").get("position").get("z").number == -400 && r.get("result").get("added").get("position").get("x").number == 100);
+    CHECK(r.get("result").get("added").get("angle").number == 90);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "chest", "at": "position", "room": 0, "position": {"x": -300, "y": 0, "z": 200}, "item": "small_key", "id": "kc"})"));
+    CHECK(ok(r) && r.get("result").get("added").get("position").get("x").number == -300 && r.get("result").get("added").get("position").get("z").number == 200);
+    CHECK(ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "id": "cs", "sets": "open"})"))));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": -200}, "id": "gate", "switch": "open", "angle": 180})"));
+    CHECK(ok(r) && r.get("result").get("added").get("position").get("z").number == -200 && r.get("result").get("added").get("angle").number == 180);
+    // a door: its own angle; without one at a position it faces as Link does, and the answer says so
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "door", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 450}, "to_room": 1, "angle": 180})"));
+    CHECK(ok(r) && r.get("result").get("added").get("angle").number == 180 && r.get("result").get("angle_note").type == Value::Null);
+    CHECK(ok(s.run("undo")));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "door", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 450}, "to_room": 1})"));
+    CHECK(ok(r) && r.get("result").get("added").get("angle").number == 90 && !r.get("result").get("angle_note").string().empty());
+    // an own stage, built as "Zabc123": add_actor takes "stage:pl/keep", "stage:keep", "keep" or its game name, and stores "stage:keep"
+    host.built = {{"pl", "keep", "Zabc123", {0, 1}}};
+    for (const char* form : {"stage:pl/keep", "stage:keep", "keep", "Zabc123"}) {
+        const std::string id = std::string("sign-") + std::to_string(std::strlen(form));
+        r = s.run("add_actor", json(("{\"type\": \"sign\", \"id\": \"" + id + "\", \"at\": \"position\", \"stage\": \"" + form + "\", \"room\": 0, \"position\": {\"x\": 10, \"y\": 0, \"z\": 10}}").c_str()));
+        CHECK(ok(r));
+        const Value* a = nullptr;
+        for (const auto& v : s.manifest("pl")->get("actors").array) if (v.get("id").string() == id) a = &v;
+        CHECK(a && a->get("stage").string() == "stage:keep");
+    }
+    // Link standing in it: the same
+    host.where.stage = "Zabc123", host.where.room = 0;
+    CHECK(ok(s.run("add_actor", json(R"({"type": "sign", "id": "sign-at-link"})"))));
+    bool stored = false, listed = false;
+    for (const auto& v : s.manifest("pl")->get("actors").array) stored |= v.get("id").string() == "sign-at-link" && v.get("stage").string() == "stage:keep";
+    const Value list = s.run("list_actors");
+    for (const auto& v : list.get("result").array) listed |= v.get("id").string() == "sign-at-link" && v.get("game_stage").string() == "Zabc123";
+    CHECK(stored && listed);
+    // a game stage stays as it is
+    host.where.stage = "sea", host.where.room = 34;
+    CHECK(ok(s.run("add_actor", json(R"({"type": "sign", "id": "sign-sea"})"))));
+    for (const auto& v : s.manifest("pl")->get("actors").array) if (v.get("id").string() == "sign-sea") CHECK(v.get("stage").string() == "sea");
+}
 }  // namespace
 
 int main() {
@@ -446,6 +499,7 @@ int main() {
     folders(root / "folders");
     command_layer(root / "manager");
     stage_commands(root / "stages");
+    placement(root / "placement");
     std::error_code ec;
     fs::remove_all(root, ec);  // this test's own temporary folder
     if (g_failures) {

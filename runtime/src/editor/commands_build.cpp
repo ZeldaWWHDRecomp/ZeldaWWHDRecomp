@@ -930,6 +930,11 @@ bool Session::where(const Value& p, Place& place, std::string& why) {
         if (!read_point(p.get("position"), place.position)) return why = "at = position needs \"position\": {x, y, z}", false;
         const Place link = host_ ? host_->link() : Place();
         place.stage = p.get("stage").type == Value::String ? p.get("stage").text : link.stage;
+        {  // one of the mod's own stages: "stage:<mod>/<id>", "stage:<id>" or its id (editor MCP gap 5) -> its game name
+            const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+            const std::string game = own_stage_game_name(mod, place.stage);
+            if (!game.empty()) place.stage = game;
+        }
         place.room = p.get("room").type == Value::Number ? int(p.get("room").number) : link.room;
         if (place.stage == "sea" && p.get("room").type != Value::Number) place.room = sea_room(place.position.x, place.position.z);
         place.angle = link.angle;

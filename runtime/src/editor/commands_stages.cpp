@@ -125,7 +125,12 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (what != "entry" && here_stage != id)
             return why = "go into stage " + id + " first (warp with \"stage\": \"stage:" + pkg->mod + "/" + id + "\"), or give at = position with \"room\"", r;
         if (what == "entry" && !here_stage.empty()) return why = "an entry is in a room of the game (the way in): stand there first", r;
-        const double yaw = place.angle * 360.0 / 65536.0;
+        // editor MCP gap 5: at = position puts a thing exactly there (no "1.5 m / 3 m ahead"); "angle" (degrees) is the
+        // way it faces (a door, a spawn, a chest's front, an enemy...), else as before from Link's or the camera's facing
+        const bool exact = p.get("at").string() == "position";
+        const bool given_angle = p.get("angle").type == Value::Number;
+        const double yaw = given_angle ? p.get("angle").number : place.angle * 360.0 / 65536.0;
+        auto face = [&](double turn) { return given_angle ? std::round(std::fmod(std::fmod(p.get("angle").number, 360) + 360, 360)) : std::round(std::fmod(yaw + turn, 360)); };
         auto box = [&](double sx, double sy, double sz) {
             Value b;
             const double w = p.get("size").get("x").type == Value::Number ? p.get("size").get("x").number : sx;
@@ -190,6 +195,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 }
                 list(s, "doors").array.push_back(d);
                 r["added"] = d;
+                if (exact && !given_angle) r["angle_note"] = "no \"angle\" given: it faces the way Link (or the camera) faces; give \"angle\" (degrees) for the door's own";
                 r["note"] = "the door stands where Link stands, facing the way he faces: leave a 3 m wide, 3 m high opening in both rooms there";
             } else if (what == "warp") {
                 Value wv;
@@ -238,9 +244,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if ((what == "pot" || what == "big_pot") && p.get("drops").type != Value::Null) a["drops"] = p.get("drops");
                 // a chest or pot 1.5 m in front of Link, facing him (he opens a chest from its front); an enemy 3 m
                 const double ahead = what == "enemy" ? 300 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                a["angle"] = face(180);
                 if (a.get("actor").string() == "searchlight") {  // the lamp 25 m above where Link stands; its spot sweeps the path
                     a["position"] = point_value(place.position.x, place.position.y + 2500, place.position.z);
                     r["note"] = "the lamp is 25 m above Link: move it onto a tower; its spot sweeps path_points at night (16:00 to 4:00)";
@@ -283,9 +289,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["variant"] = variant;
                 const bool here = what == "ambient";
                 const double ahead = here ? 0 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                if (!here) a["angle"] = face(180);
                 for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count", "drops"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
@@ -303,10 +309,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["actor"] = what;
                 const double rad = yaw * 3.14159265358979 / 180, sx = std::sin(rad), cz = std::cos(rad);
                 const bool ahead = what == "blade_trap" || what == "beamos";
-                const double d = ahead ? 300 : 0;
+                const double d = ahead && !exact ? 300 : 0;
                 const double x = place.position.x + sx * d, y = place.position.y, z = place.position.z + cz * d;
                 a["position"] = point_value(x, y, z);
-                if (what != "moving_platform") a["angle"] = std::round(std::fmod(yaw + (ahead ? 180 : 0), 360));
+                if (what != "moving_platform") a["angle"] = face(ahead ? 180 : 0);
                 if (what == "moving_platform") {
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");
                     else {
@@ -337,9 +343,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["actor"] = what;
                 const bool here = what == "and_switch" || what == "area_switch" || what == "light";
                 const double ahead = here ? 0 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                if (!here) a["angle"] = face(180);
                 for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
@@ -355,9 +361,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
                 a["actor"] = what;
                 const double ahead = 300;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                a["angle"] = face(180);
                 for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);

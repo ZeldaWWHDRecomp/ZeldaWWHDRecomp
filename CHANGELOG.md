@@ -591,7 +591,13 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
-- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+-- **Editor: placing at a position is exact; doors and the rest take an angle; actors in a mod stage are stored by
+  the stage's id.** `place_in_stage` with `"at": "position"` put enemies, chests, gates and traps 1.5 or 3 m "ahead" of
+  the given place; it now puts them there. Its new `"angle"` (degrees) sets the way a door, spawn, chest or enemy faces
+  (before, always Link's facing, even from another stage). `add_actor` takes an own stage as `"stage:<mod>/<id>"`,
+  `"stage:<id>"` or its id, and an actor placed in one of the mod's stages is stored as `"stage:<id>"`, not by the
+  stage's game name (a hash another installed mod's stage can push aside, so not the same on every computer).
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.

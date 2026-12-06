@@ -470,6 +470,10 @@ private:
     Package* package(const Value& params, std::string& why);
     const Package* find(const std::string& mod) const;
     Value dispatch(const std::string& command, const Value& params, std::string& why, bool& ok);
+    // editor MCP gap 5: an own mod stage in a parameter ("stage:<mod>/<id>", "stage:<id>" or the stage's id) -> its game
+    // name now (empty when it isn't one); and the manifest's form of a game name of one of `mod`'s built stages
+    std::string own_stage_game_name(const std::string& mod, const std::string& stage) const;
+    std::string own_stage_reference_of(const std::string& mod, const std::string& game_name) const;
     // Applies `edit` to a copy of the mod's manifest; kept only when the copy validates.
     bool change(Package& p, const std::string& label, const std::function<bool(Value&, std::string&)>& edit, Value& result,
                 std::string& why);

@@ -118,7 +118,7 @@ const std::vector<CommandInfo> kCommands = {
     {"import_texture", "Copies a picture (an 8-bit RGB or RGBA .png, 64..1024 texels wide in steps of 64, 8..1024 high in steps of 8) into the package (assets/<name>.png, or \"as\") for a room's \"textures\" (set_stage_field rooms/<n>/textures {\"<kit texture>\": \"assets/<name>.png\"}): it replaces that kit texture's picture in this stage's room only; or for a room's \"extra_materials\" (a copy of a kit material that samples the picture, for a surface of its own).",
      {{"file", "string", "the .png", true}, {"as", "string", "its path in the package"}, {"confirm", "boolean", "replace a different file of that name"}, {"mod", "string", ""}}},
     {"place_in_stage", "Places something of a stage where Link (or the fly camera, or a position) is: a spawn (\"point\" moves one), an exit box on the floor (\"to\": where it leads), a door facing his way (\"to_room\", \"lock\"), a return warp, a chest 1.5 m ahead facing him (\"item\"), an enemy (\"actor\", \"variant\"), a pot (\"drops\": what is in it), the game's lava floor at his feet (\"size\" {x, z}, default 10 m square) or the heat haze over it, a piece of the puzzle kit or decoration (crystal_switch, floor_switch, torch, fire, lava_flame 1.5 m ahead; and_switch, area_switch, light at his feet; their fields as in the manifest: sets, inputs, seconds, brightness, ...); one of the game's decorative props (\"what\": \"decoration\", \"variant\": knight_statue, tapestry, crate, water_jar, ice_block, ..., \"scale\") 1.5 m ahead or an ambient effect (\"what\": \"ambient\", \"variant\": snow, dust or fireflies; \"radius_m\", \"height_m\", \"count\") at his feet; a moving platform or trap (moving_platform, elevator, rotating_platform, floor_spikes, spike_wall at his feet; blade_trap, beamos 3 m ahead; their fields as in the manifest: switch, path_points, speed, ...); a gate that opens on a \"switch\" with the game's camera shot (shutter, big_gate, drop_ladder, rising_stairs, light_bridge) 3 m ahead, its front towards him (\"variant\", \"camera\", \"cutscene\", \"length_m\", \"tall\"); or, standing in a game room, an entry (the way in, \"to_room\", \"to_point\").",
-     {{"stage", "string", "", true}, {"what", "string", "spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", true}, {"at", "string", "link (default), camera or position"},
+     {{"stage", "string", "", true}, {"what", "string", "spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", true}, {"at", "string", "link (default), camera or position: with position the thing stands exactly there (not ahead)"}, {"angle", "number", "the way it faces, in degrees (default: as Link or the camera faces)"},
       {"position", "point", "with at = position"}, {"room", "integer", "with at = position"}, {"id", "string", "its id"}, {"point", "integer", "a spawn's point"},
       {"to", "object", "an exit's or warp's place; a blade_trap's far end {x, y, z}"}, {"to_room", "integer", "a door's other room, an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
       {"lock", "string", "none, small_key, boss, shutter, enemies or sealed (to_room: this room)"}, {"switch", "any", "a shutter's switch, or the switch that drives an elevator, rotating_platform, floor_spikes or spike_wall (a name or 0..63); a gate's (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)"},
@@ -944,6 +944,9 @@ std::vector<Location> build_locations(const std::vector<std::pair<std::string, s
                 l.label = a.id + "  (" + a.stage + " room " + std::to_string(a.room) + ")";
                 l.group = "Quest";
                 l.stage = a.stage;
+                if (a.stage.rfind("stage:", 0) == 0)  // an own mod stage ("stage:<id>"): its game name
+                    for (const auto& ms : mod_stages)
+                        if (ms.mod == mod && a.stage == "stage:" + ms.id) l.stage = ms.name;
                 l.room = int(a.room);
                 l.point = kAtPosition;
                 // two metres in front of it, facing it
@@ -1279,6 +1282,12 @@ bool Session::change(Package& p, const std::string& label, const std::function<b
         result["changed"] = false;
         return true;
     }
+    // an actor in one of the mod's own built stages is stored as "stage:<id>": its game name ("Z8xsp0m") comes from a
+    // hash that another installed mod's stage can push aside, so it isn't the same on every computer
+    for (auto& a : next["actors"].array) {
+        const std::string ref = own_stage_reference_of(p.mod, a.get("stage").string());
+        if (!ref.empty()) a["stage"] = ref;
+    }
     auto all = all_manifests();
     std::vector<std::string> held;
     if (!validate_package(p.mod, next, all, why) || !model_files(p.dir, next, why) || !world_placements(host_, p.mod, p.manifest, next, false, why, &held)) return false;
@@ -1376,6 +1385,21 @@ bool Session::warp_to(const Location& place, std::string& why) {
     return true;
 }
 
+std::string Session::own_stage_game_name(const std::string& mod, const std::string& stage) const {
+    if (!host_ || stage.empty()) return {};
+    for (const auto& b : host_->mod_stages()) {
+        if (stage == "stage:" + b.mod + "/" + b.id) return b.name;
+        if (b.mod == mod && (stage == "stage:" + b.id || stage == b.id)) return b.name;
+    }
+    return {};
+}
+std::string Session::own_stage_reference_of(const std::string& mod, const std::string& game_name) const {
+    if (!host_ || game_name.empty()) return {};
+    for (const auto& b : host_->mod_stages())
+        if (b.mod == mod && b.name == game_name) return "stage:" + b.id;
+    return {};
+}
+
 Value Session::dispatch(const std::string& command, const Value& p, std::string& why, bool& ok) {
     Value r;
     ok = false;
@@ -1470,6 +1494,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
                 v["actor"] = a.get("kind").string() == "mod" ? Value(std::string("mod")) : a.get("actor");
                 if (a.get("model").type == Value::String) v["model"] = a.get("model");
                 v["stage"] = a.get("stage");
+                {  // an own mod stage ("stage:<id>"): its game name now (warp takes either)
+                    const std::string game = own_stage_game_name(pkg->mod, a.get("stage").string());
+                    if (!game.empty()) v["game_stage"] = game;
+                }
                 v["room"] = a.get("room");
                 v["position"] = a.get("position");
                 r.array.push_back(v);
