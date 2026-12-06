@@ -703,6 +703,7 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     for(const auto& scene:scenes)for(const auto& step:scene.steps)for(const auto& action:step.then)
         if(action.kind==story_notebook::StoryAction::Kind::Flag)flags.push_back(action.id);
     story_actors::set_stage_names(mod_stages::resolve);  // "stage:<id>" actors: the package's stages are declared above
+    story_actors::set_stage_rooms([](const std::string& name,std::vector<unsigned>& rooms){mod_stages::Info i;if(!mod_stages::find(name,i))return false;rooms=i.rooms;return true;});
     // a scene's room or area trigger in one of the package's own stages ("stage": "stage:<id>"), by the stage's game name
     for(auto& scene:scenes)if(story_notebook::world_manifest::own_stage_reference(scene.stage)){
         const std::string name=mod_stages::resolve("stage:"+mod+"/"+scene.stage.substr(6));
