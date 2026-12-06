@@ -688,6 +688,15 @@ int main() {
         const auto one = glb(R"({"meshes":[{"name":"room","primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"nodes":[{"mesh":0}],"materials":[{"name":"Graybox"}]})");
         const auto one_probs = check(parse_json(fixed), [&](const std::string&) { return one; });
         assert(one_probs.size() == 2 && one_probs[0].message.find("one material (Graybox)") != std::string::npos);
+        // the package's actors in this stage: one in a room the stage doesn't have (renumbered) is a warning naming
+        // the actor, the room and the stage; one in a room it has and one in a game stage are fine
+        Value placed = parse_json(fixed);
+        placed["actors"] = parse_json(R"([{"id": "eel", "stage": "stage:k", "room": 2}, {"id": "crab", "stage": "stage:k", "room": 1},
+                                          {"id": "gull", "stage": "sea", "room": 2}, {"id": "moth", "stage": "stage:other", "room": 2}])");
+        const auto room_probs = check(placed, [&](const std::string&) { return good; });
+        assert(room_probs.size() == 1 && room_probs[0].severity == "warning" && room_probs[0].stage == "k" && room_probs[0].field == "actors/0");
+        assert(room_probs[0].message == "actor eel is in room 2 of stage k, which has no room 2 (its rooms: 0, 1): the actor never appears");
+        assert(check(placed, [&](const std::string&) { return good; }, "other").empty());  // only the stage asked for
     }
 
     // phase 5: a sky stage's updraft entry, its boss room (the heart container chest, a warp that waits for it)
