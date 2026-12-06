@@ -169,6 +169,37 @@ from below): a room on a lava kit stays lit orange from below even with Dragon R
 Link and the actors go dark. The game's palette has more fields than
 these (the lit side of the water, the room's third and fourth model, and the sky colours): they stay the row's.
 
+### Point lights
+
+A lantern by a door, a fire in a hearth, a glowing crystal: `"point_lights"` in a room places coloured lights that light
+the room's model and the actors near them, as the game's lanterns and torches do (the game's own point lights; it holds 200
+in all).
+
+```json
+{"room": 0, "point_lights": [
+  {"id": "ledge-lantern", "position": {"x": 1200, "y": 180, "z": -400}, "colour": "#ffa040", "intensity": 1.5,
+   "radius_m": 8, "flicker": 0.6, "night_only": true}
+]}
+```
+
+| Field | |
+|---|---|
+| `id` | A name of your own (letters, digits, `_`, `-`). |
+| `position` | Where the light is, in the room (game units). |
+| `colour` | `"#rrggbb"`, default `#ffc878` (a warm lamp). |
+| `intensity` | 0.1 to 4, default 1: how bright the colour shines (at 1 a full red is as bright as the red of the game's lanterns). |
+| `radius_m` | 1 to 50 metres, default 6: how far it reaches. |
+| `flicker` | 0 to 1, default 0: how much it wavers (a lantern's flame is 1). |
+| `night_only` | `true`: lit from 18:00 to 6:00 only, as the game's town lamps. |
+
+- A light shines while Link is in its room or a room loaded with it, as an actor there would.
+- The HD game draws every point light in a pass of its own over the whole picture (the game's lanterns too), with a soft
+  falloff of its own: there is no limit of lights per wall or floor piece, and no need to split the ground round them.
+  Measured: 16 lights in one room at intensity 0.45 to 0.65 all draw as soft glows, on the floor and on a wall beside
+  them. How far a glow shows is mostly its intensity's doing; `radius_m` 3 and 12 gave glows of about the same size.
+- Up to 16 a room. The lights are the port's: no actor and no model. Put a lantern, a torch or a lamp (a decoration) at
+  the same place for something to see; a `light` actor's own glow stays its own colour.
+
 ### Light per room
 
 Nintendo's dungeons light every room: each room of Dragon Roost Cavern, the Forbidden Woods and the Tower of the Gods
