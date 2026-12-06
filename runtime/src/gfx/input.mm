@@ -1627,8 +1627,8 @@ PadState read() {
     apply_scenario(s);
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
     input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
-    s.buttons |= k.buttons;
-    s.virt |= k.virt;  // Jump anywhere, the moon jump, the slow walk (keys of their own)
+    // buttons, the jumps' and the slow walk's own keys, and the menu buttons (issue #858)
+    input_map::merge_buttons(s, k);
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Controls that depend on whether Link plays (P6 of the controls plan; idea from the GreenNaugahyde
 // Android fork, reimplemented):
-//   - pad_play_rules: L and d-pad down by the game's state (input_map::play_buttons): in play an
+//   - pad_play_rules: Menu confirm / Menu back outside play (issue #858, input_map::MenuGate);
+//     L and d-pad down by the game's state (input_map::play_buttons): in play an
 //     input that jumps (Jump anywhere or the moon jump on) presses no L unless "L turns the GamePad
 //     page" is on, and an input shared by a game button and L or d-pad down presses only one of them;
 //   - Zoom while holding (issue #688, camera_zoom_hold.h): with Look up and down, whether the zoom button is held
@@ -48,6 +49,15 @@ void pad_play_rules(input::PadState& p) {
     if (const uint32_t g = input_map::generation(); g != gen) {
         m = input_map::current();
         gen = g;
+    }
+    // Menu confirm / Menu back (issue #858): outside play the menus' A and B come from their own inputs
+    // (input_map::menu_buttons); a button held across the change between the two is held back until let go
+    {
+        static input_map::MenuGate gate;
+        const uint32_t was = p.buttons;
+        p.buttons = gate.apply(p, in_play);
+        if (trace_on() && p.buttons != was) trace("menu buttons: %04X -> %04X (%s)", was, p.buttons, in_play ? "in play" : "menus");
+        p.menu_on = p.menu_off = 0;
     }
     const uint32_t before = p.buttons;
     // the virtual inputs that act: Jump while Jump anywhere is on, the moon jump while its cheat is on, the

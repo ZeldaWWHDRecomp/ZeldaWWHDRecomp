@@ -229,6 +229,38 @@ marks that as a conflict); on an input it shares with L (L1 / Q) it keeps L back
 a jump does. Saved as `SlowWalk` in `keyboard` and `controller`, and `slow_walk_share` in `options`
 (only when not 30 %); older files load with it unbound at 30 %.
 
+## Menu confirm and Menu back
+
+**Menu confirm** and **Menu back** (#858) are two inputs of their own on the Bindings page, on their own
+lines under Slow walk: a controller input and a key each. They are the A and B that the menus read,
+separate from the A and B that Link uses while you play. So the sword can sit on Y while the menus
+still confirm with the bottom button and go back with the right one, as on an Xbox or a Switch.
+
+They apply whenever Link is not under your control: the title screen and file select, the pause and
+item menus, talks and message choices, shops, cutscenes, and the Settings overlay with its on-screen
+keyboard. While you play, A and B stay as bound. Outside play, a bound Menu confirm input presses only
+A there (it never also uses or assigns the item it carries in play), and A's own inputs press nothing
+of their own. The same goes for Menu back and B. A button held when the game switches between play
+and a menu stays idle until you let go. Closing a message with the button that is your sword in play
+does not also swing the sword.
+
+Unbound (the default, shown as **as A** / **as B**), the menus read A's and B's own inputs as before,
+so nothing changes until you bind one. If only one is bound and it sits on the other's button (Menu
+confirm on the button that is B), the two swap: Menu back takes the button A had. The row shows that
+as **(swap)**. Right-click or X clears a binding. The keyboard and the controller are set separately,
+and a controller with its own bindings (Bindings for) has its own two. The GameCube preset leaves them
+unbound.
+
+Example with an Xbox controller and the default layout (by position: bottom = Wii U B, right = A,
+top = X): bind Wii U **B** (the sword) to Y (top), Wii U **X** to A (bottom), **Menu confirm** to A
+(bottom) and **Menu back** to B (right). In play the top button swings the sword and the bottom
+button uses the X item. In menus the bottom button confirms and the right one goes back.
+
+The button pictures in the game (Controls › Button prompts) follow the play bindings: in a menu, the
+picture for A shows A's play button, not Menu confirm's. Saved as `MenuConfirm` and `MenuBack` in
+`keyboard` and `controller` (and in each controller's own bindings). Older files load with both
+unbound.
+
 ## The item ring
 
 Hold **X**, **Y** or **R** while you play and a ring of your items opens. Tilt the left stick towards an

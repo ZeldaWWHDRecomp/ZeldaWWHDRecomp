@@ -1628,14 +1628,13 @@ PadState read() {
     apply_scenario(s);
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
     input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
-    s.buttons |= k.buttons;
+    input_map::merge_buttons(s, k);  // buttons, virtual inputs, the menu buttons (issue #858)
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
     s.virt |= g_touch_virt.load(std::memory_order_relaxed);  // the on-screen Jump / Moon jump buttons
-    s.virt |= k.virt;
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits
     static const bool log_buttons = getenv("WWHD_LOG_BUTTONS") != nullptr;
