@@ -176,7 +176,8 @@ int main() {
         // for the first; a clip set again takes its later key's blend
         assert(D::switch_blend(bc.clip_spans, 0, 0x10000) == 3 && D::switch_blend(bc.clip_spans, 40, 0x10001) == 12);
         assert(D::switch_blend(bc.clip_spans, 95, 0x10000) == 0 && D::switch_blend(bc.clip_spans, 100, 0x10001) == -1);
-        assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == -1);  // not its frames yet
+        assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == 12 && D::switch_blend(bc.clip_spans, 41, 0x10001) == 12);  // a step off
+        assert(D::switch_blend(bc.clip_spans, 50, 0x10009) == -1);  // no such clip
         // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
         D::HoldState h;
         assert(h.step(0x10001, 10.f, 33.f) == 10.f && h.step(0x10001, 32.7f, 33.f) == 32.5f);

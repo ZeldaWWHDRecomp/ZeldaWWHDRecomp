@@ -185,12 +185,16 @@ struct CharacterRef { std::string name, character; std::vector<NamedClip> clips;
 // game's demo model gets its clip player only when its first update has a clip: one set later never played)
 // blend: the morph into it (frames; -1: none asked, the game's own); the port hands it to the model at the switch
 struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; int32_t blend = -1; bool operator==(const ClipSpan&) const = default; };
-// the morph a model's switch to clip `id` at `frame` takes: the blend of the clip span that starts it, -1 for none
+// the morph a model's switch to clip `id` at `frame` takes: the blend of that clip's span whose start is nearest the
+// frame (the port's count of a demo's frames can be a step off the game's around a message point), -1 for none
 inline int32_t switch_blend(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
     int32_t blend = -1;
-    uint32_t from = 0;
-    for (const auto& s : spans)
-        if (!s.preroll && s.id == id && s.from <= frame && frame < s.to && s.from >= from) blend = s.blend, from = s.from;
+    uint64_t best = ~uint64_t(0);
+    for (const auto& s : spans) {
+        if (s.preroll || s.id != id) continue;
+        const uint64_t d = s.from > frame ? s.from - frame : frame - s.from;
+        if (d <= best) best = d, blend = s.blend;
+    }
     return blend;
 }
 // true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
