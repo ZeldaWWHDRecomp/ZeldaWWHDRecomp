@@ -183,7 +183,16 @@ struct CharacterRef { std::string name, character; std::vector<NamedClip> clips;
 // that doesn't loop is held: its demo frame stays inside the clip (hold_frame), so it ends on its last pose.
 // preroll: the frames before a model actor's first clip, which has it from frame 0 standing in its first pose (the
 // game's demo model gets its clip player only when its first update has a clip: one set later never played)
-struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; bool operator==(const ClipSpan&) const = default; };
+// blend: the morph into it (frames; -1: none asked, the game's own); the port hands it to the model at the switch
+struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; int32_t blend = -1; bool operator==(const ClipSpan&) const = default; };
+// the morph a model's switch to clip `id` at `frame` takes: the blend of the clip span that starts it, -1 for none
+inline int32_t switch_blend(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    int32_t blend = -1;
+    uint32_t from = 0;
+    for (const auto& s : spans)
+        if (!s.preroll && s.id == id && s.from <= frame && frame < s.to && s.from >= from) blend = s.blend, from = s.from;
+    return blend;
+}
 // true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
 // clip at that frame, on another actor, leaves it alone: the slot doesn't say whose it is)
 inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {

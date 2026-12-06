@@ -134,7 +134,7 @@ int main() {
         // the first clip keeps the game's morph (no pose before it), the next takes the default; each with its span
         assert(has(gt, "  f0 ANIMATION = u32 65536\n  f0 ANIM_MODE = int 3\n") && !has(gt, "f0 ANIM_TRANSITION"));
         assert(has(gt, "  f30 ANIM_TRANSITION = 6\n  f30 ANIMATION = u32 65537\n  f30 ANIM_MODE = int 1\n"));
-        assert(gc.clip_spans == (std::vector<D::ClipSpan>{{0, 30, 0x10000, false}, {30, 121, 0x10001, true}}));
+        assert(gc.clip_spans == (std::vector<D::ClipSpan>{{0, 30, 0x10000, false, false, -1}, {30, 121, 0x10001, true, false, 6}}));
         // Link: {bck} with hands and a 4-frame blend (the game's 3-byte form); {bck, btp, btk} as data id 1 (the retail layout)
         assert(has(gt, "  f0 ANIMATION = u32 512\n  f0 ANIM_MODE = int 3\n  f0 ANIM_FRAME = rate 30\n  f0 reserved 129 00000004000000003200773903000004\n"));
         assert(has(gt, "  f30 reserved 129 00000004000000013a03008a0067006a39020000"));
@@ -172,6 +172,11 @@ int main() {
         // held inside the clip: a step below its end, so the game's player doesn't wrap to the first pose
         assert(D::hold_frame(10.f, 33.f) == 10.f && D::hold_frame(32.4f, 33.f) == 32.4f && D::hold_frame(32.6f, 33.f) == 32.5f && D::hold_frame(400.f, 33.f) == 32.5f);
         assert(D::hold_frame(5.f, 0.f) == 5.f);  // no clip length known yet
+        // the morph each switch takes, by the clip's own span: the explicit blend, the default after the first, none
+        // for the first; a clip set again takes its later key's blend
+        assert(D::switch_blend(bc.clip_spans, 0, 0x10000) == 3 && D::switch_blend(bc.clip_spans, 40, 0x10001) == 12);
+        assert(D::switch_blend(bc.clip_spans, 95, 0x10000) == 0 && D::switch_blend(bc.clip_spans, 100, 0x10001) == -1);
+        assert(D::switch_blend(bc.clip_spans, 39, 0x10001) == -1);  // not its frames yet
         // over the ticks: JStudio's frame runs on and wraps; once at the end the clip stays there until another one
         D::HoldState h;
         assert(h.step(0x10001, 10.f, 33.f) == 10.f && h.step(0x10001, 32.7f, 33.f) == 32.5f);

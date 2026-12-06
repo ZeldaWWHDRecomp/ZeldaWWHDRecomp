@@ -516,6 +516,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod cutscenes: a clip's "blend" morphs on every switch, and the port keeps time with the demo at messages.**
+  A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
+  0); the blend is now handed to the model at each switch. And the port's own demo timing (held clips, characters'
+  clips, hidden actors, doors, fades) counted on while a demo message waited for the player, so after a message
+  those came late; they now follow the demo's own frames.
 - **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
   restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
   changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
