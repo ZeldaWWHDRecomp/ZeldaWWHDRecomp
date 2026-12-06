@@ -21,6 +21,7 @@
 #include "mod_json.h"
 #include "text_voice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -143,8 +144,15 @@ struct WeatherKey { uint32_t frame = 0; float rain = 0; bool operator==(const We
 // own stage change: 30 frames out, 28 in; the black is the curtain's (the load, then the new stage's light settling),
 // so a fade_in opens as soon as that is over (hold 0) unless its hold asks for more black.
 inline constexpr uint32_t kFadeOutFrames = 30, kFadeHoldFrames = 0, kFadeInFrames = 28, kMaxFadeFrames = 300;
-struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames; bool operator==(const FadeOut&) const = default; };
-struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; bool operator==(const FadeIn&) const = default; };
+// `color`: the fade's colour (red, green, blue 0..1; black without it), packed for the game's fade colour (0xRRGGBB00,
+// its alpha byte the game's): a fade_out's colour stays on the curtain through a stage change, and the next demo's
+// fade_in opens from it (or from its own colour, when it starts the curtain itself)
+struct FadeOut { uint32_t frame = 0, frames = kFadeOutFrames, color = 0; bool operator==(const FadeOut&) const = default; };
+struct FadeIn { uint32_t frames = kFadeInFrames, hold = kFadeHoldFrames; std::optional<uint32_t> color; bool operator==(const FadeIn&) const = default; };
+inline uint32_t fade_color(float r, float g, float b) {
+    auto byte = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
+    return byte(r) << 24 | byte(g) << 16 | byte(b) << 8;
+}
 // The package's music inside a demo (`music`): a cue started or stopped at a demo frame through the package's music
 // hook, as a scene's music step does; its cues are restored at the scene's end as that step's are.
 inline constexpr uint32_t kMaxDemoMusic = 16, kMaxMusicFade = 600;
@@ -208,6 +216,22 @@ inline constexpr const char* kLinkClipArchives[] = {"LkD00", "LkD01"};  // Link'
 inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
+}
+inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
+    const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
+    return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
+}
+// Link without a position track stays where he is, also through his clips and modes: one of his demo animations
+// places him at the demo's translation for him, which without a key is the world's origin (the sky island's roc demo
+// took him to 0, 0, 0 and the game unloaded the sea room he stood in). His place when the demo starts (`here`, in the
+// world) becomes his one position key (in the demo's frame: origin and angle as the demo started). True when it did.
+inline bool pin_link(Demo& d, const Vec& here, const Vec& origin, float angle) {
+    for (auto& a : d.actors) {
+        if (a.kind != Actor::Kind::Link || !a.position.keys.empty() || a.modes.empty()) continue;
+        a.position.keys.push_back({0, to_local(origin, angle, here)});
+        return true;
+    }
+    return false;
 }
 // Where Link stands when a demo with his position track starts: its first key, in the world, and his
 // heading (degrees) from the first rotation key (origin and angle as the demo started; none: the

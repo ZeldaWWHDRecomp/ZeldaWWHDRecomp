@@ -20,6 +20,13 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
+  flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
+  the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
+- **Mods: scale from code.** `wwhd_actor_set_scale(handle, x, y, z)` stretches a mod model each step, up to 25.5 on
+  each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
+  follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
+  (`docs/mod-sdk-v3.md`, "Scale from code".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
   back when the scene ends. (`docs/mod-sdk-v3.md`,
@@ -441,6 +448,8 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
+  materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
   stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
   editor's `check_stage` now warn, naming the actor, the room and the stage.
@@ -1050,6 +1059,16 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
+  its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
+  vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
+  layer; afterwards it goes back to its room, or, when the room is gone, comes again when the room loads.
+- **Mods: a model texture of the wrong size says what is wrong.** A static model whose texture is, for example,
+  16 x 64 pixels was refused with "model texture exceeds 512 pixels". The message now names the texture, its size and
+  the rule: the width a multiple of 64 and the height of 8, each at most 512, or 2048 with `"detail": "high"`.
+- **Mod demos: Link without a position track stays where he stands.** A demo that played one of Link's clips or
+  modes without a position track for him put him at the world's origin; on the sea that unloaded the room he stood in.
+  He now stays where he was when the demo started, as the docs promised.
 - **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
   mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
   kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name

@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 #include "game_archive_copies.h"
+#include "mod_actor_scene_room.h"
 #include "mod_actor.h"
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
@@ -755,7 +756,25 @@ bool carry_step(Cpu*c,uint32_t a,uint32_t play,uint32_t player){
     if(ground||wall){carry::impact(state,d->spec.carry_break_on_impact);write_carry(a,state);if(d->spec.carry_break_on_impact){bool committed=false;try{if(d->carry_break)committed=d->carry_break();}catch(...){}if(!valid_actor(a))return true;if(!committed){carry_quarantine(a);return true;}if(call(c,GC(0x025D57E0),{a}))state.frames=1;write_carry(a,state);}else write_motion(a+Motion,read_motion(a+CarryMotion));}
     else write_carry(a,state);return true;
 }
-void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
+mod_actor_scene_room::Rooms scene_rooms;
+// the scene's actors in the stage's layer meanwhile (mod_actor_scene_room.h): fopAcM_setStageLayer / fopAcM_setRoomLayer
+// (fpcM_ChangeLayerID, done by the process manager's next priority pass), the rooms' scene ids (getStatusProcID)
+bool (*room_scene_check)(Cpu*,int)=nullptr;  // tests: a stand-in (set_room_scene_check)
+bool room_scene_alive(Cpu*c,int room){
+    if(room_scene_check)return room_scene_check(c,room);
+    if(room<0||room>63)return false;const uint32_t id=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
+    return id&&id!=0xFFFFFFFFu&&call(c,GC(0x025DC80C),{id})!=0;  // fopScnM_SearchByID
+}
+void scene_layer_begin(Cpu*c,uint32_t a){
+    if(scene_rooms.holds(ld32(a+4)))return;const int room=int8_t(ld8(a+0x2EC+0x12));  // home.roomNo
+    if(!room_scene_alive(c,room))return;call(c,GC(0x025D537C),{a});scene_rooms.moved(ld32(a+4),room);
+}
+void scene_layer_end(Cpu*c,uint32_t a){  // its execute while no scene holds it
+    int room=-1;const auto back=scene_rooms.release(ld32(a+4),[&](int n){return room_scene_alive(c,n);},room);
+    if(back==mod_actor_scene_room::Back::Room)call(c,GC(0x025D5418),{a,uint32_t(room)});
+    else if(back==mod_actor_scene_room::Back::Delete){const auto*d=declaration(a);LOG("[mod-actor] %s:%s: its room %d was unloaded while a scene held it; it goes (made again when the room loads)",d?d->mod.c_str():"",d?d->spec.id.c_str():"",room);call(c,GC(0x025D57E0),{a});}
+}
+void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
     bool unchanged=true;auto expected=d->spec.position;auto rotation=d->spec.rotation;
     if(d->spec.water_object()){const auto state=water_state(a);unchanged=state.initialized;expected={state.position.x,state.position.y,state.position.z};rotation={state.rotation.x,state.rotation.y,state.rotation.z};}
     const float position[]={expected.x,expected.y,expected.z},angles[]={rotation.x,rotation.y,rotation.z},scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};
@@ -1224,6 +1243,11 @@ bool camera_frame(Cpu*c,const Identity&id,const std::string& type_name,story_not
     return camera::request(camera_frame_state,a,ld32(a+4),{local.x,local.y,local.z},type,lock);
 }
 bool set_rotation(Cpu*c,const Identity&id,story_notebook::WorldPoint r){const uint32_t a=resolve(c,id);return a&&!declaration(a)->spec.world_object()&&!carry_busy(a)&&!ld32(a+SceneLease)&&rotation_impl(a,r);}
+bool set_scale(Cpu*c,const Identity&id,story_notebook::WorldPoint s){
+    const uint32_t a=resolve(c,id);if(!a||carry_busy(a)||ld32(a+SceneLease))return false;const auto*d=declaration(a);if(!d)return false;
+    if(const char*why=scale_refusal(d->spec,s)){static std::set<std::pair<std::string,std::string>> told;if(told.insert({d->mod,d->spec.id}).second)LOG("[mod-actor] %s:%s: wwhd_actor_set_scale refused: %s",d->mod.c_str(),d->spec.id.c_str(),why);return false;}
+    st32(a+0x330,f32_as_u32(s.x));st32(a+0x334,f32_as_u32(s.y));st32(a+0x338,f32_as_u32(s.z));transform(a);return true;  // the model and its view bounds (transform)
+}
 bool set_collision(Cpu*c,const Identity&id,float radius,float height,bool enabled,bool pushable){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||carry_busy(a)||ld32(a+SceneLease)||!std::isfinite(radius)||radius<=0||radius>1000||!std::isfinite(height)||height<=0||height>2000)return false;if(declaration(a)->spec.carry_enabled&&(pushable||!enabled||radius>100||height>200))return false;if(declaration(a)->spec.combat_enabled||declaration(a)->spec.carry_enabled){if(pushable||radius>200||height>400)return false;if(ld32(a+AcchReady)&&!mod_actor_knockback::update_dimensions(knockback_context(a),radius,height))return false;}number(a+Radius,radius);number(a+Height,height);st32(a+CollisionFlags,(enabled?1:0)|(pushable?2:0));st8(a+Stts+0x14,pushable?100:255);return true;}
 bool has_animation(Cpu*c,const Identity&id,const std::string&clip){const uint32_t a=resolve(c,id);if(!a)return false;const auto*d=declaration(a);return std::find(d->clips.begin(),d->clips.end(),clip)!=d->clips.end();}
 // may code choose the clip now? Not while frozen, carried, in a scene or in a combat reaction (the runtime plays those)
@@ -1312,14 +1336,15 @@ bool reload_path(uint32_t a,uint32_t token){
     write_motion(a+Motion,m);return true;
 }
 bool stop_path(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);if(!a||carry_busy(a)||ld32(a+SceneLease))return false;auto state=read_motion(a+Motion);state.enabled=false;write_motion(a+Motion,state);if(!declaration(a)->spec.combat_enabled||read_combat(a).phase==uint32_t(combat::Phase::Alive))animate(c,a,"idle",6,true);return true;}
-bool begin_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||!lease||carry_busy(a)||ld32(a+SceneLease))return false;write_motion(a+SavedMotion,read_motion(a+Motion));st32(a+SavedClip,ld32(a+ClipIndex));st32(a+SavedLoop,ld32(a+ClipLoop));number(a+SavedFrame,ld32(a+Morf)?number(ld32(a+Morf)+0x9C):0);if(rig_block(a))number(rig_block(a)+SceneSpeed,asked_speed(a));st32(a+SceneLease,lease);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);combat::cancel_attack(state);write_combat(a,state);st32(a+0x39C,0);}auto stopped=read_motion(a+Motion);stopped.enabled=false;write_motion(a+Motion,stopped);return true;}
+void set_room_scene_check(bool(*check)(Cpu*,int)){room_scene_check=check;}
+bool begin_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||!lease||carry_busy(a)||ld32(a+SceneLease))return false;write_motion(a+SavedMotion,read_motion(a+Motion));st32(a+SavedClip,ld32(a+ClipIndex));st32(a+SavedLoop,ld32(a+ClipLoop));number(a+SavedFrame,ld32(a+Morf)?number(ld32(a+Morf)+0x9C):0);if(rig_block(a))number(rig_block(a)+SceneSpeed,asked_speed(a));st32(a+SceneLease,lease);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);combat::cancel_attack(state);write_combat(a,state);st32(a+0x39C,0);}auto stopped=read_motion(a+Motion);stopped.enabled=false;write_motion(a+Motion,stopped);scene_layer_begin(c,a);return true;}
 bool end_scene(Cpu*c,const Identity&id,uint32_t lease){const uint32_t a=resolve(c,id);if(!a||!lease||carry_busy(a)||ld32(a+SceneLease)!=lease)return false;write_motion(a+Motion,read_motion(a+SavedMotion));const auto*d=declaration(a);const uint32_t clip=ld32(a+SavedClip);if(clip<d->clips.size()){const float frame=number(a+SavedFrame);if(!std::isfinite(frame)||frame<0||frame>900)return false;st32(a+ClipIndex,0xFFFFFFFFu);if(!animate(c,a,d->clips[clip],0,ld32(a+SavedLoop)!=0,{rig_block(a)?number(rig_block(a)+SceneSpeed):1.f}))return false;if(ld32(a+Morf)){number(ld32(a+Morf)+0x9C,frame);clip_started(a,frame);}}st32(a+SceneLease,0);return true;}
 bool scene_path(Cpu*c,const Identity&id,uint32_t lease,const std::vector<story_notebook::WorldPoint>&points,float speed){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&path_impl(a,points,speed,false);}
 bool scene_rotation(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);return a&&lease&&ld32(a+SceneLease)==lease&&rotation_impl(a,degrees);}
 bool scene_pose(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);if(!a||!lease||ld32(a+SceneLease)!=lease||!motion::valid(motion_point(position)))return false;point(a+0x314,position);point(a+0x300,position);return rotation_impl(a,degrees);}
 uint32_t model_address(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?ld32(a+Model):0;}
 bool scene_animation(Cpu*c,const Identity&id,uint32_t lease,const std::string&clip,float blend,bool loop,bool restart){const uint32_t a=resolve(c,id);Playback how;how.restart=restart;return a&&lease&&ld32(a+SceneLease)==lease&&animate(c,a,clip,blend,loop,how);}
-void state_loaded(){story_world_grapple::state_loaded();restored.clear();looked.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
+void state_loaded(){scene_rooms.clear();story_world_grapple::state_loaded();restored.clear();looked.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
 bool talking(uint32_t actor){return actor&&talk_actor==actor;}
 bool failed(uint32_t token){return scratch&&token&&token<=128&&ld8(scratch+256+token-1)!=0;}
 void retry(uint32_t token){if(scratch&&token&&token<=128)st8(scratch+256+token-1,0);}

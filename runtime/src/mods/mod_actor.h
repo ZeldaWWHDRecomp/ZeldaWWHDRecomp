@@ -84,6 +84,20 @@ bool snapshot(Cpu*,const Identity&,State&);
 bool set_position(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_rotation(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_collision(Cpu*,const Identity&,float radius,float height,bool enabled,bool pushable);
+// The model's scale from code, each axis 0.01..25.5 (world_manifest::kMaxActorScale), until it is set again (wwhd_actor_set_scale).
+// Refused (and logged once per actor) for an actor whose bodies follow its declared size: a world object (its collision
+// mesh is built at that scale), a fighter or a carried prop (their hit and carry bodies), one with grapple points; and
+// while a scene or a carry has it. The collision cylinder (radius, height) stays as set: wwhd_actor_set_collision.
+// scale_refusal: why `scale` can't be given to an actor declared as `spec` (nullptr: it can).
+inline const char* scale_refusal(const story_notebook::ManifestActor& spec,story_notebook::WorldPoint scale){
+    for(const float v:{scale.x,scale.y,scale.z})if(!(v>=0.01f&&v<=story_notebook::world_manifest::kMaxActorScale))return "each axis is 0.01 to 25.5";
+    if(spec.world_object())return "a world object's collision mesh is built at its declared scale";
+    if(spec.combat_enabled)return "a fighter's hit bodies follow its declared size";
+    if(spec.carry_enabled)return "a carried prop's body follows its declared size";
+    if(!spec.grapple_points.empty())return "its grapple points are placed at its declared scale";
+    return nullptr;
+}
+bool set_scale(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool has_animation(Cpu*,const Identity&,const std::string& clip);
 bool set_animation(Cpu*,const Identity&,const std::string& clip,float blend_frames=6,bool loop=true);
 // Clips from code (mod_actor_clip.h): blend, speed (frames a logic step, negative plays backwards), start frame; the same
@@ -193,6 +207,8 @@ void editor_enable();
 void heap_sample(Cpu*); // WWHD_MOD_ACTOR_HEAPS=1 only: logs the game heaps' free bytes per stage and room
 bool install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 void state_loaded();
+// tests: whether room `room`'s scene is there (the game's room status table and scene search otherwise); nullptr: the game's
+void set_room_scene_check(bool(*check)(Cpu*,int));
 bool talking(uint32_t actor);
 bool failed(uint32_t declaration_token);
 void retry(uint32_t declaration_token);
