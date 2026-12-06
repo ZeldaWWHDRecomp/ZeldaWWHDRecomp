@@ -151,7 +151,9 @@ bool begin_scene(Cpu*,const Identity&,uint32_t lease);
 bool end_scene(Cpu*,const Identity&,uint32_t lease);
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>&,float speed);
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint degrees);
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true);
+// restart: from the clip's start even when it plays now (a demo's clip at its frame); otherwise a clip already playing
+// in the same mode goes on
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true,bool restart=false);
 // a demo track's pose for this frame (position, rotation in degrees) under the scene lease
 bool scene_pose(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees);
 // the actor's J3D model (its joints carry other demo actors), or 0

@@ -319,8 +319,12 @@ void stage_commands(const fs::path& root) {
     CHECK(check.get("errors").number == 0);
     {  // each room's actor points (room_actor_budget.h): the chest 1 and the Bokoblin 4; the rooms loaded with it
         const auto& use = check.get("room_actors").array;
-        CHECK(use.size() == 2 && use[0].get("points").number == 5 && use[0].get("points_max").number == 64 && use[0].get("loaded_points").number == 5 &&
-              use[0].get("loaded_points_max").number == 224 && use[0].get("decorations").number == 0);
+        CHECK(use.size() == 2 && use[0].get("points").number == 5 && use[0].get("points_max").number == 474 && use[0].get("loaded_points").number == 5 &&
+              use[0].get("decorations").number == 0);
+        // what the rooms loaded with it take of the game's heaps and tables: a chest (31 KiB, a collision model) and a Bokoblin
+        const auto& l = use[0].get("loaded_use");
+        CHECK(l.get("actor_heap_kib").number == 97 && l.get("actor_heap_max_kib").number == 8704 && l.get("collision_models").number == 1 &&
+              l.get("targets").number == 4 && l.get("bodies_max").number == 240);
     }
     // the game's lava floor at Link's feet, turned his way, with its size (default 10 m square), and the heat haze;
     // its size changes with set_stage_field (the picture's corner handle and the Stages panel use it); one undo step each

@@ -47,6 +47,8 @@ struct DemoBackend {
     bool (*hold)(uint32_t camera) = nullptr;
     // a camera step or the end of the scenes (not a chain): the held last shot goes
     void (*forget)() = nullptr;
+    // the end of the scenes (not a chain), a new event or a loaded state: room actors the last demo hid are drawn again
+    void (*scene_ended)() = nullptr;
     // the frame of the demo while the game plays it (its fade_out and fade_in are timed on it), else kNoFrame
     uint32_t (*frame)() = nullptr;
 };

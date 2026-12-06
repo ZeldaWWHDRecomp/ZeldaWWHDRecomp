@@ -474,6 +474,7 @@ inline void start_download(const Host& h) {
                                                   observed);
             mods::catalogue::require(mods::packages::install(package.path().string(), error, &id), error);
             mods::packages::mark_experimental(id, entry.experimental);
+            mods::packages::mark_from_catalogue(id);
             fprintf(stderr, "[catalogue] installed %s\n", id.c_str());
         } catch (const std::exception& e) {
             error = e.what();
@@ -1122,6 +1123,7 @@ inline void community_list(Host& h) {
                 r.switch_reason = "Part of the story system: turn off the story system (Built-in) to turn it off.";
                 note = "Part of the story system";
             }
+            if (v.trust_rebuilds) note = "Trust rebuilds is on";
             if (v.kind == "player-model") player_model_row(v, r, note);  // (chosen per save file on its page)
             const Host* host = &h;
             row_line(v.id, v.name, r, note, v.experimental, false, [view, host](bool on) { switch_package(view, on, host); });
@@ -1455,6 +1457,14 @@ inline void package_page(Host& h, const mods::packages::View& v) {
         if (v.kind == "native" || v.kind == "guest" || !v.setup_tools.empty())
             muted(v.native_confirmed ? "Contains code that runs on your computer. You allowed this version."
                                      : "Contains code that runs on your computer. Switching it on asks you first.");
+        if (v.trust_rebuilds || v.can_trust_rebuilds) {  // developer mode for this mod (mods/packages.h)
+            bool trust = v.trust_rebuilds;
+            std::string error;  // (only offered when allowed)
+            if (ImGui::Checkbox("Trust rebuilds (developer mode)##trust_rebuilds", &trust) &&
+                !mods::packages::trust_rebuilds(v.id, trust, error))
+                fprintf(stderr, "[mods] %s\n", error.c_str());
+            muted("When you rebuild this mod, it loads without asking you again. Turn this off when you are not working on it.");
+        }
         if (entry) for (const auto& l : entry->licences) muted("Licence: " + l);
         for (const auto& d : v.dependencies) muted("Needs " + d);
         for (const auto& c : v.conflicts) muted("Can't be used with " + c);

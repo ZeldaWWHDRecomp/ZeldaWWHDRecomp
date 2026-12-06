@@ -41,6 +41,8 @@ struct View {
     bool native_confirmed=true; // false: code the player has not confirmed (native library or guest ELF)
     bool isolated_save_profile=false; // valid guest claim: Android warns before enabling
     bool experimental=false;    // untested: enabling asks first and backs up the saves
+    bool trust_rebuilds=false;     // developer mode: rebuilds of this confirmed guest mod load without asking
+    bool can_trust_rebuilds=false; // a guest mod installed locally, without setup tools, its current files confirmed
     std::vector<Conflict> graphics_conflicts; // currently enabled packs, before enabling
     std::vector<Option> options;
     std::vector<std::string> dependencies,conflicts;
@@ -93,6 +95,12 @@ std::vector<std::pair<std::string,std::string>> unacknowledged_experimental(cons
 bool acknowledge_experimental(const std::string& id,std::string& error);
 // Catalogue installs record the catalogue's flag (a package built before its manifest had it).
 void mark_experimental(const std::string& id,bool on);
+// Catalogue installs record where the package came from: those never qualify for trust_rebuilds(). Also called for
+// a package the catalogue lists with the same ID and version (installed from it before this record existed).
+void mark_from_catalogue(const std::string& id);
+// Developer mode, per mod: rebuilds of a guest mod installed locally (no setup tools) whose current files
+// the player confirmed load without asking again. A new or changed dependency, setup tools or another kind still ask.
+bool trust_rebuilds(const std::string& id,bool on,std::string& error);
 bool configure(const std::string& id,const std::string& option,const json::Value& value,std::string& error);
 bool configure_option(const std::string& id,const std::string& option,const json::Value& value,std::string& error,bool& live);
 // After a successful configure: the mod, the option, its new value and whether the manifest marks it "live"
