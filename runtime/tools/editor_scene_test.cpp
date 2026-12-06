@@ -705,9 +705,14 @@ void demo_actor_out_of_view() {
     auto warnings = [&]() { return run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings").array; };
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "link", "actor": "Link"})")));
     CHECK(ok(run("add_demo_event", R"("list": "modes", "actor": "link", "event": {"frame": 5, "mode": "walk"})")));
-    // no position key: he stays where he stands
+    // no position key: he stays where he stands, which only the game knows: not judged here; the preview (the game's
+    // place) judges him there: standing where the fly camera looks, in the picture
     auto w = warnings();
-    CHECK(w.size() == 1 && w[0].string().find("no position key") != std::string::npos);
+    CHECK(w.empty());
+    {
+        const Value pr = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(ok(pr) && pr.get("result").get("note").string().find("not in the picture") == std::string::npos);
+    }
     // the editor's first key (Add key): at Link, although the editor also gives (0,0,0)
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "from": "link", "value": {"x": 0, "y": 0, "z": 0})")));
     const Value& key = step_at(s, "intro", n).get("actors").array[0].get("position").get("keys").array[0].get("value");
@@ -726,6 +731,19 @@ void demo_actor_out_of_view() {
     CHECK(warnings().size() == 1);
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 100, "y": 1000, "z": -201700})")));
     CHECK(warnings().empty());
+    // his keys from where he stands (position_relative): offsets, not world places; not judged offline, and the preview
+    // places them at Link: a few steps from where he stands, in the picture
+    {
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "value": {"x": 0, "y": 0, "z": 0})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 0, "y": 0, "z": 300})")));
+        CHECK(ok(run("edit_demo_actor", R"("id": "link", "fields": {"position_relative": true})")));
+        CHECK(warnings().empty());
+        const Value pr = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(ok(pr) && pr.get("result").get("note").string().find("not in the picture") == std::string::npos);
+        CHECK(ok(run("edit_demo_actor", R"("id": "link", "fields": {"position_relative": null})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 100, "y": 1000, "z": -201700})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "value": {"x": 6200, "y": 1040, "z": -201400})")));
+    }
     // a game actor and a mod character the same way
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "pig", "actor": "Kb"})")));
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "guide", "character": "guide"})")));

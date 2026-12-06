@@ -242,23 +242,21 @@ Value demo_lanes(const Value& manifest, const Value& step) {
     return out;
 }
 
-std::vector<std::string> demo_warnings(const Value& step) {
+std::vector<std::string> demo_warnings(const Value& step, const WorldPoint* standing) {
     std::vector<std::string> out;
     if (step.get("type").string() != "demo") return out;
     const double frames = std::max(0.0, step.get("frames").number);
-    const bool at_link = step.get("origin").type == Value::String;
-    // the demo's own geometry: an origin "link" demo is placed at Link, which doesn't change what the
-    // camera sees of it
-    const WorldPoint origin{};
+    // the demo's own geometry: an origin "link" demo is placed at Link, which doesn't change what the camera sees of
+    // it; Link's own place (where he stands when it starts: the game's, when the editor has one) places him where the
+    // game does: pinned there without position keys, his keys offsets from there with "position_relative"
+    const WorldPoint origin = standing ? *standing : WorldPoint{};
     for (const auto& a : step.get("actors").array) {
         const std::string id = a.get("id").string();
         const bool link = a.get("actor").string() == "Link";
-        if (a.get("position").get("keys").array.empty()) {
-            if (link && !at_link)
-                out.push_back(id + " has no position key: he stays where he stands when the demo starts, which may be out of the camera's view "
-                                   "(Add key on " + id + ".position puts one at Link)");
-            continue;
-        }
+        const bool pinned = link && a.get("position").get("keys").array.empty();
+        // Link where only the game knows his place: not judged (no warning that would be wrong)
+        if (link && !standing && (pinned || a.get("position_relative").boolean)) continue;
+        if (!pinned && a.get("position").get("keys").array.empty()) continue;
         if (step.get("camera").get("eye").get("keys").array.empty() || step.get("camera").get("target").get("keys").array.empty()) continue;
         // seen at some frame: inside the camera's picture (16:9, its fovy, a margin for the actor's size)
         // and nearer than the game draws actors
@@ -271,7 +269,8 @@ std::vector<std::string> demo_warnings(const Value& step) {
             WorldPoint e, t, p;
             const Value* me = nullptr;
             for (const auto& x : pose.get("actors").array) if (x.get("id").string() == id) me = &x;
-            if (!me || !point_of(pose.get("camera").get("eye"), e) || !point_of(pose.get("camera").get("target"), t) || !point_of(me->get("position"), p)) continue;
+            if (pinned) p = *standing;  // he stays where he stands
+            if (!me || !point_of(pose.get("camera").get("eye"), e) || !point_of(pose.get("camera").get("target"), t) || (!pinned && !point_of(me->get("position"), p))) continue;
             const double fx = t.x - e.x, fy = t.y - e.y, fz = t.z - e.z, fl = std::sqrt(fx * fx + fy * fy + fz * fz);
             const double dx = p.x - e.x, dy = p.y - e.y, dz = p.z - e.z, dl = std::sqrt(dx * dx + dy * dy + dz * dz);
             const double to_target = std::sqrt((p.x - t.x) * (p.x - t.x) + (p.y - t.y) * (p.y - t.y) + (p.z - t.z) * (p.z - t.z));

@@ -1131,6 +1131,7 @@ void demo_tools() {
     CHECK(!is_error(v) && text_of(v).find("\"look_at\":\"bird\"") != std::string::npos);
     v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
     CHECK(!is_error(v) && text_of(v).find("looks at bird") != std::string::npos && text_of(v).find("\"position_relative\":true") != std::string::npos);
+    CHECK(text_of(v).find("hero is never in the demo camera") == std::string::npos);  // his offsets aren't world places (gap 3)
     CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero"})"))));
     // one key edit, one undo step
     CHECK(!is_error(call(h, "remove_demo_key", json(R"({"scene":"flight","step":1,"lane":"bird.position","frame":45})"))));
