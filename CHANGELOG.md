@@ -439,6 +439,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
 - **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
   fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
   him at that distance while it walks its path; the game's own Bokoblins are unchanged.
