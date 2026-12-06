@@ -235,9 +235,39 @@ uint32_t image_at() { const uint32_t at = ld32(g_arena + ImageAt); return at ? a
 story_demo_parts::Context parts(uint32_t record) { return {g_arena + record, g_arena + PartsScratch, call, g_call}; }
 // dDemo_manager_c::update, then the demo's values go to actors whose own code doesn't read a demo slot
 void manager_create(Cpu* c);
+// A demo's model actors (the game's daDemo00) are made by the demo manager's first update of the demo and take a
+// few steps to load their model: a demo that opened on one showed the place empty for its first 3 or 4 frames. The
+// demo waits on its first frame until every slot with a model (its shape id, +0x28, a demo file 0x10000|n) has the
+// model in it (+0x48), then one step more for its first draw, at most 30 steps (demo_start_gate::ModelsWait). (The
+// game's camera takes the demo's first shot in that first update, at the switch into the demo: a cut to a new shot
+// still comes a step or two before the models; keeping the last shot there would need a hook on the camera.)
+demo_start_gate::ModelsWait g_models_wait;
+uint32_t g_models_result = 1;
+uint32_t g_models_expected = 0;  // the demo's model actors
+bool models_ready(Cpu* c) {  // every model actor has its slot, and the slot its model
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool) return false;
+    uint32_t in = 0;
+    for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
+        const uint32_t slot = call(c, kDemoActor, {pool, index});
+        if (slot < 0x10000000u || slot >= 0x50000000u || !(ld32(slot + 0x28) & 0x10000u)) continue;
+        if (!ld32(slot + 0x48)) return false;
+        ++in;
+    }
+    return in >= g_models_expected;
+}
+bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
+    if (!g_models_wait.pending) return false;
+    const bool playing = recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1;
+    const bool wait = g_models_wait.step(playing, playing && g_models_wait.steps && models_ready(c));
+    if (playing && !g_models_wait.pending) LOG("[demo] its models are in after %u steps: the demo goes on", g_models_wait.steps - 1);
+    return wait;
+}
 void manager_update(Cpu* c) {
+    if (models_wait(c)) { c->r[3] = g_models_result; return; }
     g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
+    g_models_result = result;
     if (recorded() && ld32(g_arena + Phase) == 2) {
         const Cpu saved = *c;
         parts_update(c);  // carried actors' slots first: mod-placed ones take them in apply_characters
@@ -632,6 +662,9 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
+    g_models_expected = uint32_t(std::count_if(demo.actors.begin(), demo.actors.end(), [](const demo_scene::Actor& a) { return a.kind == demo_scene::Actor::Kind::Model; }));
+    g_models_wait.arm(g_models_expected > 0);
+    g_models_result = 1;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
     (void)c;
@@ -1067,6 +1100,7 @@ void release(Cpu* c, const char* reason) {
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     g_shot.valid = false;  // held again below only after a demo that played to its end
+    g_models_wait.pending = false;
     g_hidden_after = std::move(g_hidden_now);  // hidden until the scene's next demo or its end (keep_hidden)
     g_hidden_now.clear();
     const bool ours = ld32(kDemoFile) == g_arena + Stb && ld32(g_arena + StbBytes);
@@ -1165,8 +1199,38 @@ void scene_ended() {
     g_hidden_after.clear();
     g_hidden_now.clear();
 }
+// WWHD_DEMO_DRAW_TRACE=1: one line a step while a demo record is there (playing, or being cleared after it), the
+// demo's frame ("-" when it isn't playing) and the ids of its actors that are drawn: a game actor that is there and
+// not hidden (fopAcStts_NODRAW_e), a mod-placed character the same, a model actor whose demo slot has its model
+// (the n-th slot with a model for the n-th model actor). A stand-in that vanishes at a seam shows as an id missing.
+void draw_trace(Cpu* c) {
+    static const bool on = std::getenv("WWHD_DEMO_DRAW_TRACE") != nullptr;
+    if (!on || !recorded()) return;
+    const uint32_t frame = playing_frame(), pool = ld32(kDemoPool);
+    std::vector<uint32_t> model_slots;
+    if (pool)
+        for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
+            const uint32_t slot = call(c, kDemoActor, {pool, index});
+            if (slot >= 0x10000000u && slot < 0x50000000u && (ld32(slot + 0x28) & 0x10000u)) model_slots.push_back(slot);
+        }
+    auto shown = [](uint32_t actor) { return actor && actor != ~0u && !(ld32(actor + kActorStatus) & kNoDraw); };
+    std::string ids;
+    size_t models = 0;
+    uint32_t characters = 0;
+    for (const auto& a : g_demo.actors) {
+        bool drawn = false;
+        if (a.kind == demo_scene::Actor::Kind::Model) { drawn = models < model_slots.size() && ld32(model_slots[models] + 0x48); ++models; }
+        else if (a.kind == demo_scene::Actor::Kind::Character) drawn = shown(character(characters++));
+        else if (a.kind == demo_scene::Actor::Kind::Game) drawn = shown(find_actor(c, a.actor));
+        else continue;  // Link
+        if (drawn) ids += " " + a.id;
+    }
+    if (frame == kNoFrame) LOG("[demo] drawn f-:%s", ids.c_str());
+    else LOG("[demo] drawn f%u:%s", frame, ids.c_str());
+}
 void tick(Cpu* c) {
     if (recorded() && ld32(g_arena + Phase) != kDraining) hide_actors(c);
+    draw_trace(c);
     if (!g_hidden_after.empty()) keep_hidden();
     if (recorded() && ld32(g_arena + Phase) != kDraining && !g_model_data.empty()) quiet_models();  // an NPC created meanwhile sets them again
     if (!recorded() || ld32(g_arena + Phase) != kDraining) return;

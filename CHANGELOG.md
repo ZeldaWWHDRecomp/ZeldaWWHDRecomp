@@ -553,6 +553,9 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
+  the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
+  in (at most a second), so its clips start at their first pose when they appear.
 - **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
   restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
   changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
