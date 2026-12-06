@@ -1241,6 +1241,11 @@ bool camera_frame(Cpu*c,const Identity&id,const std::string& type_name,story_not
     return camera::request(camera_frame_state,a,ld32(a+4),{local.x,local.y,local.z},type,lock);
 }
 bool set_rotation(Cpu*c,const Identity&id,story_notebook::WorldPoint r){const uint32_t a=resolve(c,id);return a&&!declaration(a)->spec.world_object()&&!carry_busy(a)&&!ld32(a+SceneLease)&&rotation_impl(a,r);}
+bool set_scale(Cpu*c,const Identity&id,story_notebook::WorldPoint s){
+    const uint32_t a=resolve(c,id);if(!a||carry_busy(a)||ld32(a+SceneLease))return false;const auto*d=declaration(a);if(!d)return false;
+    if(const char*why=scale_refusal(d->spec,s)){static std::set<std::pair<std::string,std::string>> told;if(told.insert({d->mod,d->spec.id}).second)LOG("[mod-actor] %s:%s: wwhd_actor_set_scale refused: %s",d->mod.c_str(),d->spec.id.c_str(),why);return false;}
+    st32(a+0x330,f32_as_u32(s.x));st32(a+0x334,f32_as_u32(s.y));st32(a+0x338,f32_as_u32(s.z));transform(a);return true;  // the model and its view bounds (transform)
+}
 bool set_collision(Cpu*c,const Identity&id,float radius,float height,bool enabled,bool pushable){const uint32_t a=resolve(c,id);if(!a||declaration(a)->spec.world_object()||carry_busy(a)||ld32(a+SceneLease)||!std::isfinite(radius)||radius<=0||radius>1000||!std::isfinite(height)||height<=0||height>2000)return false;if(declaration(a)->spec.carry_enabled&&(pushable||!enabled||radius>100||height>200))return false;if(declaration(a)->spec.combat_enabled||declaration(a)->spec.carry_enabled){if(pushable||radius>200||height>400)return false;if(ld32(a+AcchReady)&&!mod_actor_knockback::update_dimensions(knockback_context(a),radius,height))return false;}number(a+Radius,radius);number(a+Height,height);st32(a+CollisionFlags,(enabled?1:0)|(pushable?2:0));st8(a+Stts+0x14,pushable?100:255);return true;}
 bool has_animation(Cpu*c,const Identity&id,const std::string&clip){const uint32_t a=resolve(c,id);if(!a)return false;const auto*d=declaration(a);return std::find(d->clips.begin(),d->clips.end(),clip)!=d->clips.end();}
 // may code choose the clip now? Not while frozen, carried, in a scene or in a combat reaction (the runtime plays those)

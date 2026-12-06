@@ -429,6 +429,8 @@ bool attack_cancel(Cpu*,const Identity&i){if(!live(i)||!combat_available)return 
 void quarantine_combat(Cpu*,const Identity&i){assert(live(i));++combat_quarantines;quarantined_token=i.token;(i.token==other.token?other_attack_live:attack_live)=false;}
 bool set_position(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.position=p;return true;}
 bool set_rotation(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.rotation=p;return true;}
+story_notebook::WorldPoint scale_set{1,1,1};
+bool set_scale(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;scale_set=p;return true;}
 story_notebook::WorldPoint camera_focus{};int camera_on=-1;std::string camera_type;
 bool camera_frame(Cpu*,const Identity&i,const std::string&type,story_notebook::WorldPoint p,bool lock){if(!live(i)||current.scene_owned||(!type.empty()&&type!="WindBoss"))return false;camera_type=type;camera_focus=p;camera_on=lock;return true;}
 bool set_collision(Cpu*,const Identity&i,float r,float h,bool e,bool p){if(!live(i)||current.scene_owned)return false;current.collision_radius=r;current.collision_height=h;current.collision_enabled=e;current.pushable=p;return true;}
@@ -1311,6 +1313,16 @@ int main() {
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_attack_begin(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     c.r[3]=first_handle;c.f[1].ps0=1;c.f[2].ps0=2;c.f[3].ps0=3;guestmods::svc_actor_set_position(&c);assert(c.r[3]==1&&mod_actor::current.position.x==1);
     c.r[3]=first_handle;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;guestmods::svc_actor_set_rotation(&c);assert(c.r[3]==1&&mod_actor::current.rotation.x==10&&mod_actor::current.rotation.z==30);
+    // wwhd_actor_set_scale: the three floats reach the actor; refused while a scene has it, and for kinds whose bodies follow
+    // the declared size (mod_actor::scale_refusal)
+    c.r[3]=first_handle;c.f[1].ps0=0.4;c.f[2].ps0=0.4;c.f[3].ps0=12.5;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==1&&mod_actor::scale_set.z==12.5f&&mod_actor::scale_set.x==0.4f);
+    mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
+    {story_notebook::ManifestActor beam;beam.kind="mod";beam.model="cone";
+     assert(!mod_actor::scale_refusal(beam,{0.4f,0.4f,12.5f})&&!mod_actor::scale_refusal(beam,{25.5f,0.01f,1}));
+     assert(mod_actor::scale_refusal(beam,{0,1,1})&&mod_actor::scale_refusal(beam,{1,26,1})&&mod_actor::scale_refusal(beam,{1,1,NAN}));
+     auto fighter=beam;fighter.combat_enabled=true;auto prop=beam;prop.carry_enabled=true;auto object=beam;object.behaviour="raft";
+     auto grapple=beam;grapple.grapple_points.push_back({});
+     for(const auto*a:{&fighter,&prop,&object,&grapple})assert(mod_actor::scale_refusal(*a,{2,2,2}));}
     // the boss camera: a camera type by name (or none) and/or the lock flag, a point in the actor's space
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"WindBoss");
     c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=5;c.f[2].ps0=400;c.f[3].ps0=70;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type=="WindBoss"&&mod_actor::camera_on==0&&mod_actor::camera_focus.y==400&&mod_actor::camera_focus.z==70);
