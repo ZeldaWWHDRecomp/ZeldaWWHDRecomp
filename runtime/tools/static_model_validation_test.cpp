@@ -15,6 +15,11 @@ int main(){static_models::ModelInfo info;std::string why;auto doc=document();aut
     for(size_t n=0;n<good.size();++n){auto truncated=std::span<const uint8_t>(good).first(n);assert(!static_models::validate_glb(truncated,info,why));}
     doc=document();doc["accessors"].array[0]["count"]=4097;bad(doc,bin);
     doc=document();doc["accessors"].array[3]["count"]=8192*3+3;bad(doc,bin);
+    // "detail": "high": Nintendo's largest object models (24,576 vertices, 16,384 triangles, 2,048 a side, 23 MiB compressed)
+    static_assert(static_models::kHigh.vertices==24576&&static_models::kHigh.triangles==16384&&static_models::kHigh.texture_side==2048&&static_models::kHigh.stored_textures==23u*1024*1024);
+    static_assert(static_models::kMaxSourceBytes==64u*1024*1024&&static_models::kMaxArchiveBytes==32u*1024*1024);
+    assert(static_models::validate_glb(good,info,why,false,static_models::kHigh)&&info.texture_bytes==static_models::compressed_bytes(64,8,false));
+    for(const unsigned count:{24577u,16384u*3+3}){doc=document();doc["accessors"].array[count==24577u?0:3]["count"]=double(count);info.vertex_count=99;assert(!static_models::validate_glb(glb(doc,bin),info,why,false,static_models::kHigh)&&info.vertex_count==0);}
     doc=document();doc["accessors"].array[0]["byteOffset"]=35;bad(doc,bin);
     doc=document();doc["accessors"].array[0]["sparse"]=Value(true);bad(doc,bin);
     doc=document();doc["buffers"].array[0]["uri"]="outside.bin";bad(doc,bin);
