@@ -20,6 +20,47 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
+  it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
+  back when the scene ends. (`docs/mod-sdk-v3.md`,
+  "Hiding a room actor".)
+- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
+  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
+  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
+  switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
+  at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
+  profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
+  the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
+- **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
+  12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
+  set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
+  smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
+  (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
+  doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
+- **Mod stages: rooms as full as Nintendo's.** A room's ground model may draw 40,000 triangles (was 20,000; Hyrule Castle
+  has 34,584); collision stays at 20,000, so a room with more visible triangles has a `_col` mesh of its own. A room holds
+  474 points of actors (was 64; Outset places 474 actors). What a room can really hold is now checked against what the
+  game has: the actors of the rooms loaded together must fit its actor heap (8.5 of its 10 MiB) and its tables of bodies,
+  attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
+  is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
+  SDK v3 actors keep their 64 points a room.
+- **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
+  table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
+  skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
+- **Mod stages: rooms with Nintendo's number of materials.** A room may have 64 extra materials (was 8) with 64 pictures
+  of their own (was 8); the Earth Temple has 57. An extra material can be drawn blended (`"blend": "alpha"`, a veil or a
+  window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
+  texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
+  4096 x 4096 (was 1024), 16 MiB of them a room.
+- **Mod stages: a light direction for each room.** A room's light (its own, a named one or the stage's) can say where
+  the room's main light comes from (`light_from`), how strong it is (`light_power`), the two numbers the HD game reads
+  beside it (`light_hd`), its colour (`light_tint`) and how much it wavers (`light_flicker`): the room file's light vector,
+  which a mod room took from its kit room until now. 239 of Nintendo's 414 rooms have one.
+- **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
+  `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
+  port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
+  becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
 - **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
   (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
   the port writes the material a texture animation of its own. Up to 8 a room.
@@ -398,6 +439,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
 - **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
   bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
@@ -512,10 +556,24 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
+  the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
+  in (at most a second), so its clips start at their first pose when they appear.
+- **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
+  restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
+  changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
+  `"blend"` (0 to 60 frames) sets it per clip, on game models and on mod characters. A mod character's demo clip
+  starts from its beginning at its frame even when the character plays that clip already.
+- **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
+  from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
+  sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.
-
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the

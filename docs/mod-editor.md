@@ -265,11 +265,15 @@ it breaks:
 
 | | static model | skinned model |
 | --- | --- | --- |
-| file | glTF 2.0 binary (`.glb`), up to 8 MB | the same |
+| file | glTF 2.0 binary (`.glb`), up to 64 MB | the same |
 | mesh | one mesh, plain triangles in up to 32 primitives, up to 8192 triangles and 4096 vertices | the same, every primitive skinned by one skin |
 | material | up to 16 materials, each with an embedded PNG base colour on UV0 (opaque or `MASK` cut-out), up to 512 × 512 pixels each and 1 MiB for all textures | the same |
 | bones | none | 1 to 32, unit scale, one connected hierarchy |
 | clips | none | up to 8, each up to 900 frames, distinct lower-case names |
+
+A file over the vertex, triangle or texture limits but within those of a detailed model (24,576 vertices, 16,384
+triangles, textures up to 2048 × 2048 and 23 MiB compressed) is accepted as one: the model gets `"detail": "high"`
+([Detailed models](mod-sdk-v3.md#detailed-models)).
 
 **Import into the package** copies the file into the mod's `models` folder and adds the model. The editor
 prepares it for the game while you work; when the status bar says it is ready, actors can use it without
@@ -298,7 +302,8 @@ check lists what the import will change, and the import changes it in the copy i
 - **Textures**: a JPEG, a 16-bit or palette PNG is converted to a plain PNG; a texture over 512 pixels, or
   of a size the game can't take (width a multiple of 64, height of 8), is scaled to the nearest size it
   takes; when all textures of the model together are over 1 MiB, the largest are halved until they fit.
-  A file of up to 64 MB can be imported this way; the model in the package is at most 8 MB.
+  A file of up to 64 MB can be imported this way. The import makes a standard model; to keep larger textures, copy a
+  file that fits a detailed model into the package as it is.
 - Normal, occlusion, emissive and metal/roughness textures and optional glTF extensions (specular, IOR)
   are left out.
 

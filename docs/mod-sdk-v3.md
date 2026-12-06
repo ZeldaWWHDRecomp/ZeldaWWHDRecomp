@@ -19,7 +19,7 @@ read at startup; enabling or changing a package requires a restart.
 `actors` is an array. Each native actor has an `id`, `actor`, `stage`, `room`, and
 `position` with numeric `x`, `y`, `z`. Optional `rotation` uses **degrees** on each
 axis, limited to ±360. Optional `scale` has three positive components, each at
-most 10; the default is one on each axis. Positions must be finite and within
+most 25.5 (the game's own largest placement scale); the default is one on each axis. Positions must be finite and within
 ±350000 game units. Room numbers are 0–63 and stage names are at most eight
 ASCII letters, digits or underscores. An actor or room path in one of the package's
 own [mod stages](mod-stages.md#your-own-models-in-your-stage) names it as
@@ -1335,8 +1335,9 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ```
 
 `source` is a package-relative `.glb` path with no parent components. Up to 16
-models may be declared per package. Source files are limited to 8 MiB, 4096
-vertices and 8192 triangles per model. A model contains one mesh with up to 32
+models may be declared per package. Source files are limited to 64 MiB, 4096
+vertices and 8192 triangles per model (24,576 and 16,384 with `"detail": "high"`, see
+[Detailed models](#detailed-models)). A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
 embedded RGB/RGBA PNG base colour texture and is opaque or a cut-out
 (`alphaMode` `MASK`); several primitives may share a material. Texture width and
@@ -1422,9 +1423,10 @@ or `"pushable"`. `attention.prompt` chooses `"check"` (the default) or `"talk"`.
 Dialogue uses the existing message and action system; static actors face Link by
 turning their whole body. Skinned models add the bounded features described below. Model counts and geometry caps bound input
 size. The runtime also measures native game heap allocations and enforces
-2 MiB per model (8 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
-32 MiB and have their own 24 MiB within it, not the mod's 16 MiB). The mod's 16 MiB are for everything of it that is loaded at
-the same time, also in the rooms next door: a boss of 8 MiB with its effects and a second big creature of 6 fit. Shared model resources count
+2 MiB per model (32 MiB with `"detail": "high"`), 48 MiB per mod and 64 MiB per room (island buildings count toward the room's
+64 MiB and have their own 24 MiB within it, not the mod's 48 MiB). The mod's 48 MiB are for everything of it that is loaded at
+the same time, also in the rooms next door: the largest detailed model (24.5 MiB) and eight standard models or a boss of 14 MiB
+beside it fit, two of the largest don't. Shared model resources count
 once; actor instances count separately. Cached model resources remain charged
 until the game unloads them. Loading preserves at least 8 MiB in the backing
 archive heap and 1 MiB in the actor heap's parent. A model that cannot fit fails
@@ -1449,7 +1451,7 @@ them are lit alike. The example in
 bark and cut-out leaf materials that walks a route and plays its clips in a demo
 step; see [Several materials](world-objects.md#several-materials).
 Export one identity mesh node with one skin, and a connected, parent-first skeleton
-of at most 64 uniquely named bones (the matrix table of the game's own skinning shaders). Bone names use ASCII letters followed by
+of at most 80 uniquely named bones (Nintendo's largest skeleton, Gohdan's, has 73). Bone names use ASCII letters followed by
 letters, digits or underscores, at most 31 characters. Bones use translation and
 rotation with unit scale; bone matrices, multiple roots, morph targets and glTF
 extensions are unsupported. Include inverse bind matrices. Each vertex has at
@@ -1515,9 +1517,11 @@ actor's height; it does not teleport between stages or rooms.
 
 ### Detailed models
 
-A creature that fills the screen needs more than the limits above: they let a whole model have one 512 × 512 texture,
-stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"` on a
-skinned model raises them:
+A creature or set piece that fills the screen needs more than the limits above: they let a whole model have one 512 × 512
+texture, stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"`
+on a skinned or a static model raises them to the largest of Nintendo's own object models (measured in the game's 242 object
+archives: 23,662 vertices in Forest Haven's room model, 11,856 triangles in a figurine, textures up to 2,048 pixels a side and
+up to 23 MB of them in one archive):
 
 ```json
 "models": [
@@ -1529,26 +1533,33 @@ skinned model raises them:
 
 | | standard | high |
 | --- | --- | --- |
-| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 8192, 12288 |
-| A texture's sides | up to 512 | up to 1024 (width a multiple of 64, height of 8) |
+| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 24,576, 16,384 |
+| A texture's sides | up to 512 | up to 2048 (width a multiple of 64, height of 8) |
 | How textures are stored | RGBA8, one size | the game's own compressed format, with smaller copies |
-| All textures of a model | 1 MiB decoded | 5 MiB stored |
-| The model in the game's archive heap | 2 MiB | 8 MiB |
+| All textures of a model | 1 MiB decoded | 23 MiB stored |
+| The model in the game's archive heap | 2 MiB | 32 MiB |
 
 - The port compresses the textures on the player's machine: BC1 for an opaque one (0.7 MiB for 1024 × 1024 with its smaller
-  copies), BC3 for one that a cut-out material uses (1.3 MiB). A cut-out's smaller copies keep the share that is drawn, so fins
+  copies, 2.7 MiB for 2048 × 2048), BC3 for one that a cut-out or blended material uses (1.3 MiB, 5.3 MiB). The 23 MiB hold
+  eight opaque 2048 × 2048 textures and a cut-out 1024 × 1024 one. A cut-out's smaller copies keep the share that is drawn, so fins
   and leaves don't thin out with distance. Both formats hold few colours per 4 × 4 texels: keep strongly coloured noise and
   text out of the textures.
 - All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
-  (many phones) has them unpacked when they are first used, four to eight times as large: 5 MiB become at most 40 MiB of
-  texture memory.
+  (many phones) has them unpacked when they are first used, four to eight times as large: 23 MiB become up to 180 MiB of
+  texture memory, a lot for a phone; two such models need twice that.
 - **For phones:** what counts there is the size of the pictures, not of the files. Unpacked, a 1024 × 1024 texture takes about
   5.6 MiB with its smaller copies, a 512 × 512 one 1.4 MiB. A texture is unpacked when it is first drawn, so one that a fight
   changes to can cause a short hitch at that moment. Keep the full size for what fills the screen (face, body), give small parts
   small textures, and put a change to a large one where a hitch doesn't show: behind a flash, or drawn once while the creature
-  appears. These are calculated sizes; a creature with the full 5 MiB has not been measured on a phone.
+  appears. These are calculated sizes; a model with the full 23 MiB has not been measured on a phone. On a Mac with the
+  decoding forced (Vulkan, `WWHD_VK_FORCE_BC_DECODE=1`) two such models draw as with the format, and the CPU side of decoding a
+  2048 × 2048 texture took 0.16 to 0.23 ms (the graphics chip's share was not measured).
 - The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
-  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
+  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why. A
+  model at all the limits makes an archive of 24.5 MiB. Measured free before it loads: 48 MB at Outset (one fits, a second is
+  refused), 70 MB at Windfall and 102 MB in a room of Dragon Roost Cavern (two fit); the actors' heap doesn't change.
+- A static model's `"detail": "high"` works like a skinned one's; `textures` and `materials` (looks) stay for skinned models.
+  The editor's model check says when a file needs it.
 - Without `detail`, or with `"standard"`, a model is converted exactly as before.
 
 **Materials from code.** A code mod changes the materials of one actor, by their names in the GLB. Other actors of the same
@@ -1567,7 +1578,7 @@ u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 
 - `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
   brighter still. It works in the shade too, there in 16 steps between 0 and 1. From 1 on the material has no shading left.
   Give everything that glows (a gem, a lamp, an eye) a material of its own.
-- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 5 MiB) instead of the
+- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 23 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
 - `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
   that code scales to 0 ("Bones from code").
@@ -2046,10 +2057,18 @@ the demo and ends it.
   - a game actor by its stage name, with `"actor": "Dk"`, for example. When the room has none, the port creates one for the demo at the first key of its position track (or beside Link), moves it along its tracks also where its own code doesn't know cutscenes (a pig, an enemy), and removes it afterwards; `"params"` (a number or `"0x..."`) are its creation parameters. `"spawn": false` requires the room's own actor instead; without it the step fails with a reason in the log and the scene ends cleanly.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
-  - a model from the player's game, with `"model": {"archive", "file"}`.
+  - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
   - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
-- **Clips.** `clips` play a `.bck` from any archive at `speed` (default 1) on game actors whose code supports cutscenes (story characters, the Helmaroc King and other cutscene actors). A clip repeats until the next clip; `"loop": false` plays it once and holds its last pose, the way the game's own cutscenes play a grab, a landing or a turn before the next loop: `[{"frame": 50, "archive": "Demo04", "file": "04_dk_cut08_hokaku.bck", "loop": false}, {"frame": 81, "archive": "Demo04", "file": "04_dk_cut08_esc.bck"}]`.
+- **Hiding a room actor.** A room's own actor can be left out of the picture for the demo with `"hidden": true`, or
+  shown and hidden at frames with a `show` track of 0 and 1 keys (`{"curve": "step", "keys": [{"frame": 0, "value": 0},
+  {"frame": 120, "value": 1}]}`): `{"id": "hoho", "actor": "Ah", "hidden": true}`. It isn't drawn, and nothing else
+  of it changes. It is always the room's own actor (no `params`; `"spawn": false` may be given). An actor with nothing else to do in the demo isn't part of it: the scene's event holds it where it
+  is, and it is drawn again when the demo shows it, or when the scene ends (also on skip or a loaded state). An actor
+  hidden at a demo's end stays hidden for the scene's steps after it, until its next demo plays (which shows or hides it
+  again) or the scenes end, so it doesn't flash up between two demos that both hide it. So a model actor can stand in
+  for a character that ignores the demo's tracks.
+- **Clips.** `clips` play a `.bck` from any archive at `speed` (default 1) on game actors whose code supports cutscenes (story characters, the Helmaroc King and other cutscene actors). A clip repeats until the next clip; `"loop": false` plays it once and holds its last pose, the way the game's own cutscenes play a grab, a landing or a turn before the next loop: `[{"frame": 50, "archive": "Demo04", "file": "04_dk_cut08_hokaku.bck", "loop": false}, {"frame": 81, "archive": "Demo04", "file": "04_dk_cut08_esc.bck"}]`. `"blend"` (0 to 60 frames) morphs from the pose shown before into the clip instead of jumping to it: every clip after an actor's first takes 6 frames unless it says otherwise (`"blend": 0` cuts), and the first keeps the game's own start. A mod character's clips (`{"frame": 0, "clip": "hug", "loop": false, "blend": 10}`) take the same field and the same default, and each starts from its beginning at its frame, also a clip the character plays already. A large change of pose (the head from one side to the other, wings from a beat to a glide) looks smoother with a longer blend, 12 to 20 frames.
 - **Link.** With a `position` track, Link stands at its first key when the demo starts (facing its first `rotation` key, if any); without one he stays where he is. He takes demo `modes` instead of clips:
   - `{"frame": 0, "mode": "walk"}` makes him walk along his position track. The names are `wait`, `walk`, `dash`, `turn`, `talk`, `holdup`, `keep`, `look_around`, `salute`, `surprised`, `lookup`, `nod`, `present` and `smile`; the game's own mode numbers work too.
   - `{"frame": 60, "clip": "udeage_onetime.bck"}` plays one of his own cutscene animations (from the game's Link demo animation archive that is loaded at the time: LkD00 in the early game, which has his Outset and Forsaken Fortress cutscenes). A clip repeats; `"loop": false` plays it once and holds its last pose.
@@ -2186,6 +2205,22 @@ use).
   frame order.
 - Thunder and wind can't be set.
 
+#### Shouts and asides
+
+A demo message, a `say` line and a choice's question can change the text's
+size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
+
+```json
+{"frame": 40, "text": "{big}WREN!!"}
+{"type": "say", "text": "Miss!\n{big}Miss Tetra!"}
+```
+
+- `{big}` is 150 %, `{huge}` 200 % and `{small}` 75 %, the sizes the game's
+  messages use. `{size:N}` takes any size from 50 to 250 %.
+- `{/}` goes back to the normal size. The text always ends at the normal size.
+- Other braces stay as they are. A size outside 50..250 is refused.
+- The game has no shaking text; pair a shout with a demo's `shakes`.
+
 #### A game character's skeleton
 
 To author your own clips for a character from the game, export its skeleton
@@ -2203,6 +2238,37 @@ python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wai
   on your computer: a package ships only the clips you author against it.
 - `--model` names the model when an archive has several. An unknown model or
   clip is refused with the names the archive has.
+
+#### Own clips on a game character
+
+A package can give a game character clips of its own (Ho Ho raising his arms,
+pointing, laughing) and play them in a demo on the game's own model:
+
+```json
+"models": [{"id": "hoho_moves", "kind": "game_clips", "source": "assets/hoho_anims.glb",
+            "archive": "Ah", "game_model": "ah"}]
+```
+
+```json
+{"id": "hoho", "model": {"archive": "AhM", "file": "ah.bdl"},
+ "clips": [{"frame": 0, "archive": "AhM", "file": "startle.bck", "loop": false},
+           {"frame": 70, "archive": "AhM", "file": "arms_out.bck", "loop": false}]}
+```
+
+- `source` is a `.glb` of animations only, on joints named as the character's
+  (export its skeleton with `game_skeleton.py`, see above). Each glTF animation is
+  a clip by its name; a joint the clips don't move keeps the model's bind pose.
+- When the package starts, the port makes a renamed copy of the game's archive
+  from your own game files, `<archive>M` (`AhM`): the same model, materials and
+  textures, with your clips after the game's own (`ah_wait01.bck` stays there).
+  A demo's model actor plays them from that archive. The copy is in your mod data
+  on this computer, never in the package, and the game's own `Ah` isn't touched:
+  the resident Ho Ho stays as he is.
+- Refused, with the reason in the log: a clip on a joint the model doesn't have
+  (the message names the model's joints), a clip with the name of one of the
+  game's own clips, a game archive named like the copy, an archive name over 10
+  letters, and a second package making the same copy.
+- The copy is for demos; a placed mod actor can't use a `game_clips` model.
 
 #### Fades and stage changes
 

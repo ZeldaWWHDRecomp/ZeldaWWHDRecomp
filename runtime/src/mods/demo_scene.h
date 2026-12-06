@@ -8,7 +8,7 @@
 //  "camera":{"eye":TRACK,"target":TRACK,"fovy":TRACK,"roll":TRACK},
 //  "actors":[{"id":"bird","actor":"Dk"|"Link"|"model":{"archive":"Kamome","file":"ka.bdl"},
 //             "position":TRACK,"rotation":TRACK,"scale":TRACK,
-//             "clips":[{"frame":0,"archive":"Dk","file":"fly1.bck","speed":1,"loop":true}],
+//             "clips":[{"frame":0,"archive":"Dk","file":"fly1.bck","speed":1,"loop":true,"blend":6}],
 //             "modes":[{"frame":0,"mode":2,"data":"hex"},          (Link: demo modes)
 //                      {"frame":9,"clip":"x.bck","btp":"x.btp","btk":"x.btk","loop":false,"blend":5}],
 //             "data":[{"frame":0,"id":1,"bytes":"hex"}]}],           (raw actor data paragraphs)
@@ -36,8 +36,12 @@ enum class Curve { Linear, Smooth, BSpline, Step };
 struct Key { uint32_t frame = 0; Vec value; bool operator==(const Key&) const = default; };
 struct Track { Curve curve = Curve::Linear; std::vector<Key> keys; bool operator==(const Track&) const = default; };  // scalars use value.x
 struct Resource { std::string archive, file; bool operator==(const Resource&) const = default; };
-// loop: the clip repeats (the demo's animation mode 1); false plays it once and holds its last frame (mode 3)
-struct Clip { uint32_t frame = 0; Resource resource; float speed = 1; bool loop = true; bool operator==(const Clip&) const = default; };
+// loop: the clip repeats (the demo's animation mode 1); false plays it once and holds its last frame (mode 3; the
+// port also keeps the game's player of the clip from wrapping, story_demo.cpp hold_clips).
+// blend: frames from the pose shown before into the clip (the game's morph, 0..60); -1: kDefaultBlend, none for an
+// actor's first clip (there is no pose before it)
+inline constexpr int32_t kDefaultBlend = 6;
+struct Clip { uint32_t frame = 0; Resource resource; float speed = 1; bool loop = true; int32_t blend = -1; bool operator==(const Clip&) const = default; };
 // clip: Link's own demo animation (.bck), with loop as for Clip, his face animations (btp, btk: both or
 // neither, from the same archive) and blend (frames from his previous pose, 0..60; -1: the game's default)
 struct Mode {
@@ -48,7 +52,8 @@ struct Mode {
     int32_t blend = -1;
     bool operator==(const Mode&) const = default;
 };
-struct NamedClip { uint32_t frame = 0; std::string clip; bool loop = true; bool operator==(const NamedClip&) const = default; };  // a mod character's own clip
+// a mod character's own clip; blend as for Clip (the character's own morph from its pose, kDefaultBlend when left out)
+struct NamedClip { uint32_t frame = 0; std::string clip; bool loop = true; int32_t blend = -1; bool operator==(const NamedClip&) const = default; };
 struct Data { uint32_t frame = 0, id = 0; std::vector<uint8_t> bytes; bool operator==(const Data&) const = default; };
 struct Actor {
     enum class Kind { Game, Link, Model, Character } kind = Kind::Game;
@@ -63,8 +68,26 @@ struct Actor {
     std::vector<Clip> clips;
     std::vector<Mode> modes;
     std::vector<Data> data;
+    // Game: the room's own actor not drawn during the demo (`hidden`), or drawn where `show` (a 0/1 step track) is 1;
+    // its state stays as it is (an actor with nothing else to do in the demo isn't part of it: the event holds it)
+    bool hidden = false;
+    Track show;
     bool operator==(const Actor&) const = default;
 };
+// whether a demo actor is drawn at a demo frame (hidden / its show track's last key at or before the frame)
+inline bool shown(const Actor& a, uint32_t frame) {
+    if (a.hidden) return false;
+    if (a.show.keys.empty()) return true;
+    float v = a.show.keys.front().value.x;
+    for (const auto& k : a.show.keys)
+        if (k.frame <= frame) v = k.value.x;
+    return v != 0;
+}
+// a room actor the demo only hides or shows (no tracks, clips or data): left out of the demo's cast
+inline bool visibility_only(const Actor& a) {
+    return a.kind == Actor::Kind::Game && (a.hidden || !a.show.keys.empty()) && a.position.keys.empty() && a.rotation.keys.empty() && a.scale.keys.empty() &&
+           a.clips.empty() && a.modes.empty() && a.data.empty();
+}
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
@@ -172,8 +195,51 @@ inline std::optional<LinkStart> link_start(const Demo& d, const Vec& origin, flo
 }
 struct Cast { std::string name; bool spawn = true; uint32_t params = 0; bool placed = false; Vec position; bool own = false; };  // a game actor the demo names
 struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; };                       // "MA00".. -> a mod-placed actor
+// A model actor's clip over its frames [from, to) (to: the actor's next clip or the demo's end) under its STB id.
+// The game's player of a demo clip (dDemo_setDemoData: setFrame(frame - 1), then play) plays it in the clip's own
+// mode, a loop for the game's clips; past its end it wraps to the first pose whatever the demo's frame does. A clip
+// that doesn't loop is held: its demo frame stays inside the clip (hold_frame), so it ends on its last pose.
+// preroll: the frames before a model actor's first clip, which has it from frame 0 standing in its first pose (the
+// game's demo model gets its clip player only when its first update has a clip: one set later never played)
+struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; bool operator==(const ClipSpan&) const = default; };
+// true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
+// clip at that frame, on another actor, leaves it alone: the slot doesn't say whose it is)
+inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    bool hold = false;
+    for (const auto& s : spans)
+        if (!s.preroll && s.id == id && frame >= s.from && frame < s.to) {
+            if (s.loop) return false;
+            hold = true;
+        }
+    return hold;
+}
+// true while a model actor stands in its first clip's first pose before that clip's frame
+inline bool prerolled(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    for (const auto& s : spans)
+        if (s.preroll && s.id == id && frame >= s.from && frame < s.to) return true;
+    return false;
+}
+// the demo frame a held clip is shown at: the game sets frame - 1 (whole frames) and plays one step on, which must
+// stay below the clip's end (`end`, its frame count) not to wrap; so it ends one frame before its end frame, the
+// last pose a looping player shows
+inline float hold_frame(float frame, float end) { return end >= 1.f && frame > end - 0.5f ? end - 0.5f : frame; }
+// One demo slot's held clip over the ticks. JStudio's own frame of the slot repeats past the clip's end (its hold
+// mode doesn't reach the actor adaptor), so once the clip reached its end, or its frame went back between two
+// ticks (a wrap at a high speed), it stays at the end until the slot shows another clip.
+struct HoldState {
+    uint32_t ended = 0, seen = 0;
+    float last = 0;
+    float step(uint32_t id, float shown, float end) {
+        const bool wrapped = seen == id && shown < last;
+        if (ended != id && end >= 1.f && (shown > end - 0.5f || wrapped)) ended = id;
+        seen = id, last = shown;
+        return ended == id ? end - 0.5f : hold_frame(shown, end);
+    }
+    void clear() { *this = {}; }
+};
 struct Compiled {
     std::vector<uint8_t> stb;
+    std::vector<ClipSpan> clip_spans;                         // model actors' clips (hold_clips)
     std::vector<std::pair<Resource, uint32_t>> virtual_ids;  // virtual id n (0x10000|n in the STB) -> archive file and its id
     std::vector<std::string> participants;                   // stage actor names that must exist when the demo starts
     std::vector<Cast> cast;                                  // the same, with how to spawn them

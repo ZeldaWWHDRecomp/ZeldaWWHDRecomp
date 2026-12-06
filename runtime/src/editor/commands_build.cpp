@@ -92,21 +92,21 @@ std::string field_of(const std::string& why) {
 // a validator message in words for people
 std::string model_message(const std::string& why) {
     static const std::pair<const char*, const char*> kinds[] = {
-        {"oversized", "Size: the file is larger than a model may be (8 MB) or is not a GLB 2.0 file."},
-        {"texture exceeds", "Texture: the texture is larger than 512 x 512 pixels."},
+        {"oversized", "Size: the file is larger than a model may be (64 MB) or is not a GLB 2.0 file."},
+        {"texture exceeds", "Texture: the texture is larger than 512 x 512 pixels (2048 x 2048 with \"detail\": \"high\")."},
         {"PNG", "Texture: the texture must be an embedded PNG (RGB or RGBA, not interlaced)."},
-        {"1 MiB", "Texture: all textures of one model together take at most 1 MiB (one 512 x 512, four 256 x 256 or sixteen 128 x 128)."},
+        {"1 MiB", "Texture: all textures of one model together take at most 1 MiB (one 512 x 512, four 256 x 256 or sixteen 128 x 128); \"detail\": \"high\" takes 23 MiB compressed."},
         {"extras blend", "Material: extras blend is \"alpha\" or \"add\", on a material with alphaMode BLEND."},
         {"alphaMode BLEND", "Material: blended transparency (alphaMode BLEND) is for rigid models; a skinned model takes MASK or OPAQUE."},
         {"base colour", "Material: every material needs an embedded base colour PNG on UV0."},
         {"material", "Material: up to 16 simple materials, each with one base colour texture (opaque, MASK cut-out or BLEND), no extensions."},
         {"primitives", "Mesh: the visible mesh has 1 to 32 triangle primitives."},
-        {"skin joints", "Bones: a skinned model has 1 to 64 bones."},
+        {"skin joints", "Bones: a skinned model has 1 to 80 bones."},
         {"bone", "Bones: bone names are letters, digits and _ (up to 31), each once."},
         {"joint", "Bones: the skeleton must be one connected hierarchy with unit-scale joints."},
         {"clips allowed", "Clips: a model has at most 64 animation clips."},
         {"clip", "Clips: clips need distinct lower-case names and at most 900 frames each."},
-        {"indices", "Triangles: up to 8192 triangles and 4096 vertices, as plain triangles."},
+        {"indices", "Triangles: up to 8192 triangles and 4096 vertices (16384 and 24576 with \"detail\": \"high\"), as plain triangles."},
         {"triangles", "Triangles: plain triangles only (no morph targets or extensions)."},
         {"mesh", "Mesh: one mesh, used once in the default scene."},
         {"extensions", "Extensions: glTF extensions are not supported."}};
@@ -315,7 +315,7 @@ bool check_model_file(const std::string& path, Value& info, std::string& why) {
     if (ec || size > static_models::kMaxSourceBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(size) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 8 MB.", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 64 MB.", false;
     }
     std::ifstream f(file, std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -326,13 +326,19 @@ bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::stri
     if (bytes.size() > static_models::kMaxSourceBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(bytes.size()) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 8 MB.", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 64 MB.", false;
     }
     info = Value();
     info["size"] = double(bytes.size());
     static_models::ModelInfo s;
     std::string problem;
-    if (static_models::validate_glb(bytes, s, problem)) {
+    bool static_ok = static_models::validate_glb(bytes, s, problem);
+    if (!static_ok && problem.find("skins, animations") == std::string::npos) {
+        // too much for a standard model, but fine as a detailed one ("detail": "high", docs/mod-sdk-v3.md "Detailed models")
+        std::string detailed;
+        if (static_models::validate_glb(bytes, s, detailed, false, static_models::kHigh)) static_ok = true, info["detail"] = "high";
+    }
+    if (static_ok) {
         info["kind"] = "static";
         info["vertices"] = double(s.vertex_count);
         info["triangles"] = double(s.triangle_count);
@@ -411,7 +417,7 @@ bool import_model_file(const std::string& path, std::vector<uint8_t>& bytes, Val
     if (ec || size > kMaxImportBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(size) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model to import can be up to 64 MB (the model in the package up to 8 MB).", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model to import can be up to 64 MB (the model in the package up to 64 MB).", false;
     }
     std::ifstream f(file, std::ios::binary);
     std::vector<uint8_t> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

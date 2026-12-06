@@ -409,16 +409,17 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!pkg) return r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         const fs::path from = fs::u8path(text(p, "file"));
-        const auto bytes = read_bytes(from, 8u << 20);
+        const auto bytes = read_bytes(from, guestmods::hud::kMaxRoomPictureFile);
         static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
         if (bytes.size() < 33 || std::memcmp(bytes.data(), sig, 8) != 0 || std::memcmp(bytes.data() + 12, "IHDR", 4) != 0)
-            return why = "\"file\" is a .png file of up to 8 MiB", r;
+            return why = "\"file\" is a .png file of up to 32 MiB", r;
         auto be32 = [&](size_t o) { return (uint32_t(bytes[o]) << 24) | (uint32_t(bytes[o + 1]) << 16) | (uint32_t(bytes[o + 2]) << 8) | bytes[o + 3]; };
         const uint32_t width = be32(16), height = be32(20);
         const uint8_t depth = bytes[24], colour = bytes[25], interlace = bytes[28];
         if (depth != 8 || (colour != 2 && colour != 6) || interlace) return why = "the picture must be an 8-bit RGB or RGBA PNG without interlacing", r;
-        if (width < 64 || width > 1024 || width % 64 || height < 8 || height > 1024 || height % 8)
-            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)", r;
+        // up to 1024 a side as it is, 4096 packed (packed_textures): the room's check says which
+        if (width < 64 || width > picture_packer::kMaxSide || width % 64 || height < 8 || height > picture_packer::kMaxSide || height % 8)
+            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..4096 wide (a multiple of 64) and 8..4096 high (a multiple of 8; above 1024 only packed)", r;
         std::string as = text(p, "as");
         if (as.empty()) {
             std::string stem;
@@ -429,7 +430,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         const fs::path to = fs::u8path(pkg->dir) / fs::u8path(as);
         std::error_code ec;
         if (fs::exists(to, ec)) {
-            const auto old = read_bytes(to, 8u << 20);
+            const auto old = read_bytes(to, guestmods::hud::kMaxRoomPictureFile);
             if (old != bytes && !p.get("confirm").boolean) return why = "the package has a different " + as + ": \"confirm\": true replaces it", r;
         }
         fs::create_directories(to.parent_path(), ec);
@@ -797,10 +798,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         Package* pkg = package(p, why);
         if (!pkg) return r;
         const std::string only = text(p, "stage");
-        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 16u << 20); }, only,
+        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 32u << 20); }, only,
                                                 [](const std::vector<uint8_t>& png) {
                                                     try {
-                                                        return picture_packer::has_alpha(guestmods::hud::decode_png(png).rgba);
+                                                        return picture_packer::has_alpha(guestmods::hud::decode_room_png(png).rgba);
                                                     } catch (const std::exception&) {
                                                         return true;  // unreadable: the build says so
                                                     }
@@ -827,11 +828,20 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (!only.empty() && s.id != only) continue;
                 for (const auto& room : s.rooms) {
                     room_budget::Room use;
+                    use.limit = room_budget::kRoomPoints;
                     unsigned decorations = 0, loaded = 0;
+                    room_budget::Shared shared;  // what the rooms loaded with it take of the game's heaps and tables
                     for (const auto& a : room.actors) mod_stages::decor_kind(a.actor) ? void(++decorations) : use.add(a.actor);
                     for (const unsigned n : mod_stages::loaded_rooms(s, room.room))
                         for (const auto& o : s.rooms)
-                            if (o.room == n) loaded += mod_stages::shared_points(o);
+                            if (o.room == n) {
+                                loaded += mod_stages::shared_points(o);
+                                for (const auto& a : o.actors) {
+                                    unsigned times = 1;
+                                    const auto c = mod_stages::shared_cost(a, times);
+                                    shared.add(c, times);
+                                }
+                            }
                     Value v;
                     v["stage"] = s.id;
                     v["room"] = double(room.room);
@@ -840,7 +850,16 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     v["decorations"] = double(decorations);
                     v["decorations_max"] = double(mod_stages::kMaxRoomDecorations);
                     v["loaded_points"] = double(loaded);
-                    v["loaded_points_max"] = double(room_budget::kLoadedPoints);
+                    // the rooms loaded together, against the limits the stage is refused above (room_actor_budget.h Shared)
+                    Value& l = v["loaded_use"];
+                    l["actor_heap_kib"] = std::round(shared.use.heap), l["actor_heap_max_kib"] = room_budget::kHeapKiB;
+                    l["object_heap_kib"] = std::round(shared.use.object), l["object_heap_max_kib"] = room_budget::kObjectKiB;
+                    l["attack_shapes"] = double(shared.use.attack), l["attack_shapes_max"] = double(room_budget::kAttack);
+                    l["targets"] = double(shared.use.target), l["targets_max"] = double(room_budget::kTarget);
+                    l["bodies"] = double(shared.use.body), l["bodies_max"] = double(room_budget::kBody);
+                    l["colliders"] = double(shared.use.colliders), l["colliders_max"] = double(room_budget::kColliders);
+                    l["collision_models"] = double(shared.use.collision), l["collision_models_max"] = double(room_budget::kCollision);
+                    l["lights"] = double(shared.use.lights), l["lights_max"] = double(room_budget::kLights);
                     rooms.array.push_back(v);
                 }
             }

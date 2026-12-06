@@ -74,6 +74,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
     std::map<std::string, std::pair<size_t, const Actor*>> objects;  // demo id -> builder object
     unsigned models = 0, characters = 0;
     for (const auto& a : d.actors) {
+        if (visibility_only(a)) continue;  // only hidden or shown (story_demo): the event holds it as it is
         std::string name = a.actor;
         if (a.kind == Actor::Kind::Model) name = "d_act" + std::to_string(models++);
         else if (a.kind == Actor::Kind::Character) {
@@ -99,12 +100,28 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         emit(b, o, a.position, S::actor::TXYZ, 0, false);
         emit(b, o, a.rotation, S::actor::RXYZ, 0, false);
         emit(b, o, a.scale, S::actor::SXYZ, 0, false);
-        for (const auto& c : a.clips) {
+        // a model actor's first clip after frame 0: the model has it from frame 0, standing in its first pose until
+        // its frame (story_demo hold_clips), so the game's demo model makes its clip player (prerolled)
+        if (a.kind == Actor::Kind::Model && !a.clips.empty() && a.clips.front().frame > 0) {
+            uint32_t id;
+            if (!virtual_id(a.clips.front().resource, id)) return false;
+            b.value(o, 0, S::actor::Animation, id);
+            b.immediate_word(o, 0, S::actor::AnimationMode, 3);
+            b.time(o, 0, S::actor::AnimationFrame, 0.f);
+            out.clip_spans.push_back({0, a.clips.front().frame, id, false, true});
+        }
+        for (size_t k = 0; k < a.clips.size(); ++k) {
+            const auto& c = a.clips[k];
             uint32_t id;
             if (!virtual_id(c.resource, id)) return false;
+            // the morph from the pose shown before (dDemo_actor_c's transition, the game's setAnm morph): the
+            // default for every clip after the first; the first has no pose before it and keeps the game's own
+            const int32_t blend = c.blend >= 0 ? c.blend : k ? kDefaultBlend : -1;
+            if (blend >= 0) b.immediate(o, c.frame, S::actor::AnimationTransition, {float(blend)});
             b.value(o, c.frame, S::actor::Animation, id);
             b.immediate_word(o, c.frame, S::actor::AnimationMode, c.loop ? 1 : 3);  // JStudio: 1 repeat, 3 hold the end
             b.time(o, c.frame, S::actor::AnimationFrame, 30.f * c.speed);
+            out.clip_spans.push_back({c.frame, k + 1 < a.clips.size() ? a.clips[k + 1].frame : d.frames + 1, id, c.loop});
         }
         for (const auto& m : a.modes) {
             b.value(o, m.frame, S::actor::Animation, m.mode);
