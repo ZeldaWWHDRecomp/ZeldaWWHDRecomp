@@ -264,6 +264,9 @@ u32 wwhd_actor_set_collision(wwhd_actor_handle,f32 radius,f32 height,u32 flags);
  * spot shows until the mod's next step. Up to 8 a step. 0 when refused (the log says why once).
  * docs/mod-sdk-v3.md "Light spots". */
 u32 wwhd_light_spot(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,u32 rgb);
+/* The same with a strength (0.1..4, 1 as wwhd_light_spot): how bright the pool is; the game's light takes its colour in
+ * floats, so 2 lights twice as much. One call a lamp instead of two for a brighter pool. */
+u32 wwhd_light_spot_strength(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,f32 strength,u32 rgb);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
 /* Clips from code (docs/mod-sdk-v3.md "Clips from code"). Frames count from 0, 30 to a second at speed 1, as authored.
  * wwhd_actor_play starts a clip at start_frame, blending from the pose shown now over blend_seconds (0..2); speed 0 holds,

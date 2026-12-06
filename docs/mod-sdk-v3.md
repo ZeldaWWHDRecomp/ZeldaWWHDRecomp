@@ -1637,6 +1637,9 @@ wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8
   calling for goes out.
 - `radius`: 20 to 5000 units (0.2 to 50 m) at the spot. The light is a narrow cone from far behind the lens along the
   beam, as the game's searchlights are, so the disc keeps nearly the same size a little before and past the spot.
+- `wwhd_light_spot_strength(lens..., spot..., radius, strength, rgb)` is the same with a strength from 0.1 to 4 (1 is
+  `wwhd_light_spot`'s): how bright the pool is. The game's light takes its colour in floats, so 2 lights about twice
+  as much, in one call.
 - Up to 8 spots a step for each mod; the lens and the spot must be 1 to 30000 units apart. Refused calls return 0 and
   the log says why once.
 - It is light, not a model: your lamp and its beam are your own models.

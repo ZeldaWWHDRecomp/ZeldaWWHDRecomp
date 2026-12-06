@@ -19,6 +19,9 @@ inline constexpr float kAttenuation = 0.3f;   // Search's last argument (l_value
 inline constexpr float kMinRadius = 20.f, kMaxRadius = 5000.f;  // the lit disc's radius (game units)
 inline constexpr float kMaxLength = 30000.f;  // lens to spot
 inline constexpr unsigned kMaxSpots = 8;      // a mod's spots in one step
+// How bright: the light's colour is in floats and lights more above 1 (measured: the directed light's own "intensity"
+// above 0 puts the spot out and attenuation 1 nearly so; the colour times 2 or 4 makes the same pool brighter)
+inline constexpr float kMinStrength = 0.1f, kMaxStrength = 4.f;
 
 struct Spot {
     std::array<float, 3> apex{}, direction{};  // the light's place and its unit direction
@@ -27,13 +30,14 @@ struct Spot {
 };
 
 // false (with nothing set) for a spot it can't draw: the lens on the spot, too far, or the radius out of range
-inline bool make(const std::array<float, 3>& lens, const std::array<float, 3>& spot, float radius, uint32_t rgb, Spot& out) {
+inline bool make(const std::array<float, 3>& lens, const std::array<float, 3>& spot, float radius, uint32_t rgb, Spot& out, float strength = 1.f) {
+    if (!std::isfinite(strength) || strength < kMinStrength || strength > kMaxStrength) return false;
     const float dx = spot[0] - lens[0], dy = spot[1] - lens[1], dz = spot[2] - lens[2];
     const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (!std::isfinite(length) || length < 1.f || length > kMaxLength || !std::isfinite(radius) || radius < kMinRadius || radius > kMaxRadius) return false;
     out.direction = {dx / length, dy / length, dz / length};
     out.apex = {lens[0] - out.direction[0] * kBehind, lens[1] - out.direction[1] * kBehind, lens[2] - out.direction[2] * kBehind};
-    out.color = {float((rgb >> 16) & 0xFF) / 255.f, float((rgb >> 8) & 0xFF) / 255.f, float(rgb & 0xFF) / 255.f, 1.f};
+    out.color = {strength * float((rgb >> 16) & 0xFF) / 255.f, strength * float((rgb >> 8) & 0xFF) / 255.f, strength * float(rgb & 0xFF) / 255.f, 1.f};
     out.inner = std::atan(radius / (kBehind + length));  // the half angle that gives the radius at the spot
     out.outer = length + kBehind + kBeyond;
     return true;

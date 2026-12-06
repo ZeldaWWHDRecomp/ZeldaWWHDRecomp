@@ -859,14 +859,14 @@ void svc_input(Cpu* c) {
 // step, through HD's directed lights as the Forsaken Fortress's searchlights draw theirs (d_a_obj_search _draw)
 std::vector<light_spot::Spot> g_spots_next,g_spots_shown;  // (game thread)
 std::map<std::string,unsigned> g_spots_counted;
-void svc_light_spot(Cpu* c) {
+void light_spot_call(Cpu* c,float strength) {
     const uint32_t rgb=c->r[3];
     c->r[3]=0;
     auto& mod=owner(c);
     light_spot::Spot s;
-    if(!light_spot::make({float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)},{float(c->f[4].ps0),float(c->f[5].ps0),float(c->f[6].ps0)},float(c->f[7].ps0),rgb,s)){
+    if(!light_spot::make({float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)},{float(c->f[4].ps0),float(c->f[5].ps0),float(c->f[6].ps0)},float(c->f[7].ps0),rgb,s,strength)){
         static std::set<std::string> told;
-        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot refused: the lens on the spot or more than 300 m from it, or a radius outside 20..5000",mod.id.c_str());
+        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot refused: the lens on the spot or more than 300 m from it, a radius outside 20..5000 or a strength outside 0.1..4",mod.id.c_str());
         return;
     }
     unsigned& n=g_spots_counted[mod.id];
@@ -879,6 +879,8 @@ void svc_light_spot(Cpu* c) {
     g_spots_next.push_back(s);
     c->r[3]=1;
 }
+void svc_light_spot(Cpu* c) {light_spot_call(c,1.f);}
+void svc_light_spot_strength(Cpu* c) {light_spot_call(c,float(c->f[8].ps0));}  // the strength in f8, after the radius
 void svc_logic_dt(Cpu* c) {c->f[1].ps0=1.0/30.0;}  // one 30 Hz logic step (every mode)
 void svc_logic_step(Cpu* c) {uint64_t step=g_logic_step.load(std::memory_order_relaxed);c->r[3]=uint32_t(step>>32);c->r[4]=uint32_t(step);}
 bool setting_buffer(const Loaded& mod,uint32_t address,uint32_t bytes) {
@@ -1345,7 +1347,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_native_actor_profile_register",svc_native_actor_profile_register},
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
-    {"wwhd_light_spot",svc_light_spot},
+    {"wwhd_light_spot",svc_light_spot},{"wwhd_light_spot_strength",svc_light_spot_strength},
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},{"wwhd_actor_set_scale",svc_actor_set_scale},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
     {"wwhd_actor_play",svc_actor_play},{"wwhd_actor_play_speed",svc_actor_play_speed},{"wwhd_actor_clip_get",svc_actor_clip_get},{"wwhd_actor_clip_passed",svc_actor_clip_passed},

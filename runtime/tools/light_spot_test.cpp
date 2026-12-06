@@ -21,8 +21,15 @@ int main() {
     // the fortress's own spot (its width 0.0198 at about 50 m) is about 4 m across in radius: the same kind of number
     assert(std::fabs(std::tan(0.0198f) * (kBehind + 5000) - 404) < 5);
     // refused: the lens on the spot, too far, a radius out of range, not numbers
-    assert(!make({0, 0, 0}, {0, 0.5f, 0}, 400, 0, s) && !make({0, 0, 0}, {0, 0, 31000}, 400, 0, s));
-    assert(!make({0, 3000, 0}, {0, 0, 4000}, 10, 0, s) && !make({0, 3000, 0}, {0, 0, 4000}, 6000, 0, s) && !make({0, NAN, 0}, {0, 0, 4000}, 400, 0, s));
+    Spot no;
+    assert(!make({0, 0, 0}, {0, 0.5f, 0}, 400, 0, no) && !make({0, 0, 0}, {0, 0, 31000}, 400, 0, no));
+    assert(!make({0, 3000, 0}, {0, 0, 4000}, 10, 0, no) && !make({0, 3000, 0}, {0, 0, 4000}, 6000, 0, no) && !make({0, NAN, 0}, {0, 0, 4000}, 400, 0, no));
+    // the strength scales the light's colour (the game's light colour is in floats: above 1 lights more); 0.1..4
+    Spot bright;
+    assert(make({0, 3000, 0}, {0, 0, 4000}, 400, 0xFFF0C8, bright, 2.f) && std::fabs(bright.color[0] - 2) < 1e-6f &&
+           std::fabs(bright.color[1] - 2 * 240 / 255.f) < 1e-5f && bright.color[3] == 1 && bright.inner == s.inner);
+    assert(!make({0, 3000, 0}, {0, 0, 4000}, 400, 0, bright, 5.f) && !make({0, 3000, 0}, {0, 0, 4000}, 400, 0, bright, 0.05f) &&
+           !make({0, 3000, 0}, {0, 0, 4000}, 400, 0, bright, NAN));
     std::puts("light_spot_test: ok");
     return 0;
 }

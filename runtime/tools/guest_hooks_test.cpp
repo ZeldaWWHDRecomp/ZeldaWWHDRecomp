@@ -1324,6 +1324,9 @@ int main() {
     for(int k=0;k<9;++k){c.f[1].ps0=0;c.f[2].ps0=3000;c.f[3].ps0=0;c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[7].ps0=400;c.r[3]=0xFFF0C8;
         guestmods::svc_light_spot(&c);assert(c.r[3]==(k<8?1u:0u));}
     c.f[4].ps0=0;c.f[5].ps0=3000;c.f[6].ps0=0;c.r[3]=0xFFFFFF;guestmods::svc_light_spot(&c);assert(c.r[3]==0);
+    // wwhd_light_spot_strength: the strength in f8 (0.1..4); its spots count with the others of the step (8 already)
+    c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[8].ps0=2;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
+    c.f[8].ps0=9;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
     {story_notebook::ManifestActor beam;beam.kind="mod";beam.model="cone";
      assert(!mod_actor::scale_refusal(beam,{0.4f,0.4f,12.5f})&&!mod_actor::scale_refusal(beam,{25.5f,0.01f,1}));
      assert(mod_actor::scale_refusal(beam,{0,1,1})&&mod_actor::scale_refusal(beam,{1,26,1})&&mod_actor::scale_refusal(beam,{1,1,NAN}));
