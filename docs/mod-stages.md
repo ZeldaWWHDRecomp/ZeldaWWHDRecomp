@@ -572,7 +572,11 @@ manifest names only the kind, the variant and these fields:
 A Bokoblin with a `path` (2 to 16 points `{x, y, z}` in the room, where it stands on the room's floor) patrols it with
 the game's own patrol, as the guards of the Forsaken Fortress do: it walks from point to point and turns round at the
 ends, or goes round when `path_closed` is true. When it sees Link it comes after him and fights, and when he is gone it
-walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m.
+walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m. The game's own
+patrol ignores that distance while it walks its path: it notices Link at a fixed 10 m, and only a standing Bokoblin
+uses its own. On a mod stage, a patrol that gives `sight_m` notices him at that distance while it patrols, too (the
+port gives it its own distance for its turn; with `WWHD_PATROL_TRACE=1` the log tells the distance each patrol
+noticed Link at). A patrol without `sight_m` and the game's own Bokoblins keep the game's 10 m.
 
 ```json
 {"id": "wall-guard", "actor": "bokoblin", "variant": "machete", "position": {"x": -800, "y": 700, "z": 0}, "sight_m": 5.5,
