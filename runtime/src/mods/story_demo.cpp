@@ -694,6 +694,12 @@ bool begin(Cpu* c, std::string& why) {
     const uint32_t window = ld32(g_arena + Kept), window_code = window ? ld32(window + 0x154) : 0;
     const uint32_t first_code = demo_scene::first_message_code(window_code);
     st32(g_arena + MessageCodeFirst, first_code);
+    {   // Link without a position track stays where he is through his modes and clips (demo_scene::pin_link)
+        const demo_scene::Vec here{u32_as_f32(ld32(link + 0x314)), u32_as_f32(ld32(link + 0x318)), u32_as_f32(ld32(link + 0x31C))};
+        const demo_scene::Vec origin = g_demo.origin_link ? here : g_demo.origin ? demo_scene::Vec{g_demo.origin->x, g_demo.origin->y, g_demo.origin->z} : demo_scene::Vec{};
+        if (demo_scene::pin_link(g_demo, here, origin, g_demo.origin_link || g_demo.origin ? g_demo.angle : 0.f))
+            LOG("[demo] Link has no position track: he stays where he stands (%.0f %.0f %.0f) through his modes", here.x, here.y, here.z);
+    }
     demo_scene::Compiled compiled;
     if (!demo_scene::compile(g_demo, resolver(c), compiled, why, first_code)) return false;
     // the mod-placed actors behind MA00..: present now, mod actors leased from their own motion

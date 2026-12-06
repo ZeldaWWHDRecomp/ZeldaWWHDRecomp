@@ -217,6 +217,22 @@ inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
 }
+inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
+    const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
+    return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
+}
+// Link without a position track stays where he is, also through his clips and modes: one of his demo animations
+// places him at the demo's translation for him, which without a key is the world's origin (the sky island's roc demo
+// took him to 0, 0, 0 and the game unloaded the sea room he stood in). His place when the demo starts (`here`, in the
+// world) becomes his one position key (in the demo's frame: origin and angle as the demo started). True when it did.
+inline bool pin_link(Demo& d, const Vec& here, const Vec& origin, float angle) {
+    for (auto& a : d.actors) {
+        if (a.kind != Actor::Kind::Link || !a.position.keys.empty() || a.modes.empty()) continue;
+        a.position.keys.push_back({0, to_local(origin, angle, here)});
+        return true;
+    }
+    return false;
+}
 // Where Link stands when a demo with his position track starts: its first key, in the world, and his
 // heading (degrees) from the first rotation key (origin and angle as the demo started; none: the
 // world). The game moves Link onto his track only in a few of his demo modes (its own cutscenes start
