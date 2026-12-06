@@ -231,6 +231,7 @@ extern "C" void hook_025DF940(Cpu* c) {
     uint32_t wv = watch_val();
     const uint32_t fn = actor_execute_fn(proc);
     const mod_stages::PatrolSight patrol_sight{proc, fn};  // a mod stage's patrol with "sight_m": its own notice distance
+    const mod_stages::SearchCatch search_catch{proc, fn};  // a mod stage's searchlight with "caught": its catch's place
 #if WWHD_DECOMP
     // true 60: on the steps before the tick30 step only converted processes execute (the rate gate tells which:
     // wwhd_t60_ran); the step clock counts tick30 steps, the traces and dumps record every execute with its full / dt
