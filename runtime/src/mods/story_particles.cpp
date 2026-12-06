@@ -76,6 +76,29 @@ bool burst(Cpu*c,const Burst&b){
   return accepted;
  }catch(...){return false;}
 }
+uint32_t set_kept(Cpu*c,uint16_t effect,uint8_t group,uint32_t position,uint32_t scale,uint8_t alpha,uint32_t callback,int32_t room){
+ // a continuous emitter of a resident effect with the caller's own callback (particle_emitter.h): the callback's setup
+ // keeps it (its mpEmitter) and its execute moves it; the position and scale stay in the caller's guest memory
+ if(!c||!invoke||running||(effect&0x8000)||group>3||!mem2(position,12)||!mem2(scale,12)||!mem2(callback,0x14)||room<-1||room>63)return 0;
+ if((c->r[1]&15)||c->r[1]<0x40||!guest_stack(c->r[1]-0x40,0x40))return 0;
+ const uint32_t frame=c->r[1]-0x40;
+ KeepCpu cpu(c);Busy busy;
+ std::array<uint8_t,0x40> old_frame{};std::memcpy(old_frame.data(),mem::ptr(frame),old_frame.size());
+ struct RestoreFrame{uint32_t at;std::array<uint8_t,0x40>&bytes;~RestoreFrame(){std::memcpy(mem::ptr(at),bytes.data(),bytes.size());}} restore_frame{frame,old_frame};
+ try{
+  const uint32_t play=invoke(c,GetPlay,{});if(!mem2(play,0x5AB4))return 0;
+  const uint32_t control=ld32(play+GI(0x5AB0)),manager=ld32(ManagerGlobal);
+  if(!mem2(control,0x41A4)||!resource_available(manager,effect))return 0;
+  *c=cpu.saved;
+  st32(frame+8,uint32_t(room));st32(frame+12,0);st32(frame+16,0);st32(frame+20,0);
+  const uint32_t emitter=invoke(c,SetParticle,{control,group,effect,position,0,scale,alpha,callback});
+  const bool span=mem2(emitter,0x264);
+  const bool accepted=span&&ld16(emitter+0x260)==effect&&ld32(emitter+0x1E4)==callback;
+  if(std::getenv("WWHD_PARTICLE_TRACE"))
+   log_msg("[particles] kept emitter=%08X id=%04X group=%u callback=%08X reason=%s\n",emitter,effect,group,callback,!span?(emitter?"invalid-span":"null"):accepted?"accepted":"metadata");
+  return accepted?emitter:0;
+ }catch(...){return 0;}
+}
 bool burst_named(Cpu*c,std::string_view effect,const Placement&placement,Options options){
  Effect parsed=Effect::Dust;
  if(!from_name(effect,parsed)||!admitted(parsed))return false;

@@ -576,6 +576,14 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a mod model's continuous game effect (set_actor emitter): set, an unknown effect refused with the names, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter",
+        "value": {"effect": "smoke", "offset": {"x": 0, "y": 300, "z": 0}, "rate": 0.5, "scale": 2, "direction": {"x": 1, "y": 3, "z": 0}}})"))) && valid(s));
+    {
+        const Value bad = s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": {"effect": "steam"}})"));
+        CHECK(!ok(bad) && err(bad).find("smoke, torch-flame, fire, sparks") != std::string::npos);
+    }
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": null})"))) && valid(s));
     CHECK(ok(s.run("add_scene", params(R"({"id": "flight"})"))));
     // a new demo step: the fly camera's view as its first camera key, 120 frames (240 on the timeline)
     Value r = s.run("add_scene_step", params(R"({"scene": "flight", "type": "demo"})"));

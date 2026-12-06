@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
+  the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
+  rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
+  that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
 
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
