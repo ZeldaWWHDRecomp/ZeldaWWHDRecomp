@@ -94,7 +94,7 @@ static int quit_shortcut_test() {
   ImGui::Checkbox("Unchanged setting",&setting); // Settings draws its current page before the quit row
   quit_row(open);ImGui::End();
   if(!open)set_open(false);
-  if(navigation_pressed(face_input(kB))&&!g_pad_b_used&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId))set_open(false);
+  if(navigation_pressed(menu_input(kB))&&!g_pad_b_used&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId))set_open(false);
   g_pad_b_used=false;
   g_dialog_open=is_open()&&ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
   ImGui::Render();
@@ -139,6 +139,21 @@ static int quit_shortcut_test() {
  external_binding_capture(false);settle();assert(!is_open());release();
  // A request abandoned before its first rendered frame must not reopen on the next Settings visit.
  activate_shortcut(action);set_open(false);set_open(true);settle();assert(!popup_up());set_open(false);release();
+ // Issue #858: Menu confirm on south (Xbox A) and Menu back on east (Xbox B) swap the default (by position)
+ // confirm / back in Settings: south toggles the focused setting, east closes; the old inputs no longer do
+ {
+  auto menus=m;menus.pad[kMenuConfirm]=kPadA;menus.pad[kMenuBack]=kPadB;set_current(menus,false);
+  assert(face_input(kA)==kPadB&&menu_input(kA)==kPadA&&menu_input(kB)==kPadB);
+  set_open(true);settle();auto* settings=ImGui::FindWindowByName("Quit shortcut regression");
+  ImGui::SetFocusID(settings->GetID("Unchanged setting"),settings);settle();
+  const bool before=setting;
+  press(kPadA);assert(is_open()&&setting!=before);   // south: confirm (toggles), Settings stays open
+  press(kPadB);assert(!is_open()&&setting!=before);  // east: back (closes), no toggle
+  set_open(true);settle();ImGui::SetFocusID(settings->GetID("Unchanged setting"),settings);settle();
+  const bool again=setting;
+  press(kPadA);assert(setting!=again);press(kPadA);assert(setting==again&&is_open());
+  set_open(false);set_current(m,false);release();
+ }
  chord();release();press(kPadDRight);press(face_input(kA));assert(quits==1);
  ImGui::DestroyContext();SDL_DestroyWindow(window);SDL_Quit();
  puts("quit shortcut: controller routing, Cancel focus, A/B/Esc cancellation, capture gate and confirmed exit passed");

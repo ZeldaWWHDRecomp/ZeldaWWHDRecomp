@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
+  buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
+  and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
 - **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
   flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
   the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)

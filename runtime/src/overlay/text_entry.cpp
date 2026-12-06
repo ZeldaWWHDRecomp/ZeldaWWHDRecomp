@@ -398,7 +398,7 @@ void controller(const float* pad) {
     if (dir(kPadDRight, kPadLSRight)) move(1, 0);
     // the face buttons follow the player's preset (Controls > Face buttons): the button that is the
     // Wii U's A in the game types here too (by position, the default: the right one, not the bottom)
-    const int typeKey = face_input(kA), deleteKey = face_input(kB), spaceKey = face_input(kX), shiftKey = face_input(kY);
+    const int typeKey = menu_input(kA), deleteKey = menu_input(kB), spaceKey = menu_input(kX), shiftKey = menu_input(kY);
     if (pressed(pad, typeKey, false)) {
         int i = cell_at(U.row, U.col);
         if (i >= 0) press(U.grid[U.row][i]);
