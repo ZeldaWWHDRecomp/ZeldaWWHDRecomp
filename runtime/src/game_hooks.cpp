@@ -19,6 +19,7 @@
 #include "guest_addr.h"
 #include "runtime.h"
 #include "mods/mod_stages.h"
+#include "mods/story_demo.h"
 #include "mods/mods.h"
 #include "mods/native_actor_profiles.h"
 
@@ -399,7 +400,13 @@ SITE(023FCEB0) SITE(023FD338) SITE(023FD35C)                 // posMoveFromFootP
 SITE(0240D6D8) SITE(0240D6F8) SITE(0240D6FC)                 // daPy_lk_c::execute: procedure call
 PASS(023FB230)  // daPy_lk_c::checkItemAction
 PASS(023FBCEC)  // daPy_lk_c::playTextureAnime
-PASS(023F22FC)  // daPy_lk_c::setDemoData
+// daPy_lk_c::setDemoData; then a mod demo's look_at: whom Link's head follows (story_demo::link_demo_data)
+extern "C" void f_023F22FC_orig(Cpu*);
+extern "C" void hook_023F22FC(Cpu* c) {
+    const uint32_t link = c->r[3];
+    f_023F22FC_orig(c);
+    story_demo::link_demo_data(c, link);
+}
 PASS(023F695C) PASS(023F7820) PASS(023F81A4) PASS(023F8F80) PASS(023FA578) PASS(023FB020)  // daPy_lk_c::change*Proc
 PASS(023DBDD0)  // daPy_lk_c::setGetDemo
 PASS(023FD4E4)  // daPy_lk_c::startRestartRoom

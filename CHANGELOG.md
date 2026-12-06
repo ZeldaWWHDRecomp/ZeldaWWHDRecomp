@@ -445,6 +445,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
 
 ### Improved
 

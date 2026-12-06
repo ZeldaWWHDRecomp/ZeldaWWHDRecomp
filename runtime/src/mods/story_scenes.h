@@ -51,6 +51,8 @@ struct DemoBackend {
     void (*scene_ended)() = nullptr;
     // the frame of the demo while the game plays it (its fade_out and fade_in are timed on it), else kNoFrame
     uint32_t (*frame)() = nullptr;
+    // the event's Pt1 a playing demo's Link look_at has set (0xFFFFFFFF none): still the scene's own event
+    uint32_t (*look_pt1)() = nullptr;
 };
 void register_demo_backend(const DemoBackend& backend);
 uint32_t demo_arena_bytes();  // 0 without a backend
