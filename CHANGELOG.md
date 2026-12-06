@@ -436,6 +436,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
+  fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
+  him at that distance while it walks its path; the game's own Bokoblins are unchanged.
 - **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
   own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
   still has to fit 1 km each way.
