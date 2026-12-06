@@ -1489,6 +1489,33 @@ PatrolSight::~PatrolSight() {
             ldf32(kBkNoticeDistance));
     if (active_) st32(kBkNoticeDistance, saved_);
 }
+// d_a_obj_search: its execute (the method table's entry), and the stage its catch sends Link to (modeFind, when the
+// catch event ends: dComIfGp_setNextStage("majroom", 0, 0, -1, ...), the fortress's jail)
+const uint32_t kSearchExecute = GC(0x0238DB44);
+constexpr const char* kSearchJail = "majroom";
+SearchCatch::SearchCatch(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kSearchExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "searchlight" || !a->puzzle.caught) return;
+    if (a->caught.own) {  // one of the package's stages: its name in the game
+        const std::string want = a->caught.stage.empty() ? b->info.id : a->caught.stage;
+        const Built* to = nullptr;
+        for (const auto& o : g_stages)
+            if (o.info.mod == b->info.mod && o.info.id == want) to = &o;
+        if (!to) return;
+        stage_ = to->info.name;
+    } else
+        stage_ = a->caught.stage;
+    room_ = a->caught.room, point_ = a->caught.point, id_ = a->id;
+    // only a request this execute makes (one already there is someone else's)
+    active_ = !(ld8(next_stage() + 12) && guest_text(next_stage(), 8) == kSearchJail);
+}
+SearchCatch::~SearchCatch() {
+    if (!active_ || !ld8(next_stage() + 12) || guest_text(next_stage(), 8) != kSearchJail) return;
+    write_next_stage(stage_, room_, point_);  // the layer, the wipe and the request stay the game's
+    LOG("[mod-stages] searchlight %s caught Link: he goes to %s room %u point %u (not the fortress's jail)", id_.c_str(), stage_.c_str(), room_, point_);
+}
 // The stage's chests with a "then" (opened) and its darknuts with one (their defeat switch set): a change of the
 // working record while Link is in the stage runs the actions. The record the game takes on entering (or from
 // a save state) is where watching starts, never a change.
