@@ -61,6 +61,8 @@ what is on `devel` and not released yet (also in the
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
   becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: coloured lights.** A room's `"point_lights"` light the room and the actors near them in a colour of
+  their own, with a reach, a flicker and, if wanted, only at night, as the game's lanterns do. Up to 16 a room.
 - **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
   (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
   the port writes the material a texture animation of its own. Up to 8 a room.
@@ -439,6 +441,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
+  stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
+  editor's `check_stage` now warn, naming the actor, the room and the stage.
 - **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
   what the controller delivers in each direction and the length the game gets after the dead zone and range
   (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
@@ -583,6 +588,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
   from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
   sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames

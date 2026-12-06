@@ -11,6 +11,7 @@
 #include <string>
 
 #include "mods/mod_stages_check.h"
+#include "mods/mod_stages_lights.h"
 #include "mods/mod_stages_manifest.h"
 
 using mods::json::Value;
@@ -357,6 +358,44 @@ int main() {
         assert(lr.get("lights").get("warm").get("light_colour").string() == "#ffc080" && lr.get("lights").get("warm").get("fog_far").number == 40);
         assert(lr.get("lights").get("dark").get("stage").string() == "M_NewD2" && lr.get("lights").get("dark").get("room").number == 4);
         assert(lr.get("rooms").array[0].get("light").string() == "warm");
+        {   // "point_lights": coloured lights of the room, parsed with their defaults; refusals
+            std::string pl = kValid;
+            pl.replace(pl.find("\"spawns\""), 0, "\"point_lights\": [{\"id\": \"lantern\", \"position\": {\"x\": 100, \"y\": 200, \"z\": -50}, \"colour\": \"#ff8020\", "
+                                                  "\"intensity\": 1.5, \"radius_m\": 8, \"flicker\": 0.6, \"night_only\": true}, {\"id\": \"plain\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}], ");
+            assert(parse(parse_json(pl), m, why));
+            const auto& ls = m[0].rooms[0].point_lights;
+            assert(ls.size() == 2 && ls[0].colour == (std::array<uint8_t, 3>{255, 0x80, 0x20}) && ls[0].intensity == 1.5 && ls[0].radius_m == 8 && ls[0].flicker == .6 &&
+                   ls[0].night_only && ls[0].position.y == 200 && ls[1].radius_m == 6 && !ls[1].night_only && ls[1].colour[0] == 255);
+            const Room::PointLight lantern = ls[0];  // (later parses replace the stage)
+            for (const char* wrong : {"[{\"id\": \"a\"}]", "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"colour\": \"red\"}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"radius_m\": 60}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"intensity\": 0}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"night_only\": 1}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"glow\": 1}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}, {\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}]"}) {
+                std::string t = kValid;
+                t.replace(t.find("\"spawns\""), 0, std::string("\"point_lights\": ") + wrong + ", ");
+                assert(!parse(parse_json(t), m, why) && why.find("point") != std::string::npos);
+            }
+            // the light's record: the HD game's 0x30 bytes, 1.0 at +0x20 (its dKy_setLight reads it; every game light has it),
+            // the game's table index at +0x1C left alone; off: no colour, no power
+            static_assert(lights::kBytes == 0x30 && lights::kHdField == 0x20);
+            std::array<uint8_t, lights::kBytes> rec;
+            rec.fill(0xAB);
+            lights::write(rec.data(), lantern, true);
+            auto be32 = [&](size_t at) { return uint32_t(rec[at]) << 24 | uint32_t(rec[at + 1]) << 16 | uint32_t(rec[at + 2]) << 8 | rec[at + 3]; };
+            auto bef = [&](size_t at) { const uint32_t v = be32(at); float f; std::memcpy(&f, &v, 4); return f; };
+            assert(bef(0x00) == 100 && bef(0x04) == 200 && bef(0x08) == -50);
+            assert((rec[0x0C] << 8 | rec[0x0D]) == 900 && (rec[0x0E] << 8 | rec[0x0F]) == 452 && (rec[0x10] << 8 | rec[0x11]) == 113);  // #ff8020 x 1.5 x 600/255
+            assert(bef(0x14) == 800 && std::fabs(bef(0x18) - 150) < 1e-3 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
+            lights::write(rec.data(), lantern, false);
+            assert(rec[0x0C] == 0 && rec[0x0D] == 0 && bef(0x14) == 0 && bef(0x18) == 0 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
+            std::string many = "[";
+            for (unsigned i = 0; i <= kMaxPointLights; ++i) many += std::string(i ? ", " : "") + "{\"id\": \"l" + std::to_string(i) + "\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}";
+            std::string t = kValid;
+            t.replace(t.find("\"spawns\""), 0, "\"point_lights\": " + many + "], ");
+            assert(!parse(parse_json(t), m, why) && why.find("up to 16") != std::string::npos);
+        }
         // a room's own light, inline
         std::string own = kValid;
         own.replace(own.find("\"spawns\""), 0, "\"light\": {\"fog_colour\": \"#0a1830\", \"water_colour\": \"#123c8c\", \"fog_far\": 25}, ");
@@ -660,6 +699,15 @@ int main() {
         const auto one = glb(R"({"meshes":[{"name":"room","primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"nodes":[{"mesh":0}],"materials":[{"name":"Graybox"}]})");
         const auto one_probs = check(parse_json(fixed), [&](const std::string&) { return one; });
         assert(one_probs.size() == 2 && one_probs[0].message.find("one material (Graybox)") != std::string::npos);
+        // the package's actors in this stage: one in a room the stage doesn't have (renumbered) is a warning naming
+        // the actor, the room and the stage; one in a room it has and one in a game stage are fine
+        Value placed = parse_json(fixed);
+        placed["actors"] = parse_json(R"([{"id": "eel", "stage": "stage:k", "room": 2}, {"id": "crab", "stage": "stage:k", "room": 1},
+                                          {"id": "gull", "stage": "sea", "room": 2}, {"id": "moth", "stage": "stage:other", "room": 2}])");
+        const auto room_probs = check(placed, [&](const std::string&) { return good; });
+        assert(room_probs.size() == 1 && room_probs[0].severity == "warning" && room_probs[0].stage == "k" && room_probs[0].field == "actors/0");
+        assert(room_probs[0].message == "actor eel is in room 2 of stage k, which has no room 2 (its rooms: 0, 1): the actor never appears");
+        assert(check(placed, [&](const std::string&) { return good; }, "other").empty());  // only the stage asked for
     }
 
     // phase 5: a sky stage's updraft entry, its boss room (the heart container chest, a warp that waits for it)

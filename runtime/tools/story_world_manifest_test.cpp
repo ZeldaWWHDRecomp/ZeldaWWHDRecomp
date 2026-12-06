@@ -50,6 +50,11 @@ int main() {
         assert(parse_actors(m,actors,why)&&actors.size()==1&&actors[0].stage=="stage:lab"&&actors[0].room==0);
         auto bad=mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[{"id":"eel","kind":"mod","model":"creature","stage":"stage:Lab!","room":0,"position":{"x":0,"y":0,"z":0}}]})");
         assert(!parse_actors(bad,actors,why));actors.clear();
+        // an actor in a room its stage doesn't have: the warning names the actor, the room and the stage
+        using story_notebook::world_manifest::missing_room;
+        assert(missing_room("eel",1,"lab",{0,1}).empty());
+        assert(missing_room("eel",3,"lab",{0,1})=="actor eel is in room 3 of stage lab, which has no room 3 (its rooms: 0, 1): the actor never appears");
+        assert(missing_room("eel",0,"lab",{}).find("(its rooms: none)")!=std::string::npos);
     }
     { // Completion actions share the same strict parser in actor and scene lists.
         auto m=mods::json::parse(R"({"quests":[{"id":"delivery"}]})");
