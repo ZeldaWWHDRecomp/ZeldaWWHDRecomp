@@ -28,6 +28,12 @@ what is on `devel` and not released yet (also in the
 - **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
   smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
   normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
+  12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
+  set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
+  smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
+  (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
+  doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`

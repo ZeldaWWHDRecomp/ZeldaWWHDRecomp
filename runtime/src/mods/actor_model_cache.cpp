@@ -95,7 +95,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     std::vector<story_notebook::ManifestModel> validated;std::string why;check(story_notebook::parse_models(manifest,validated,why),"Invalid model source path");
     check(!package_dir.empty()&&!data_dir.empty()&&!game_dir.empty()&&!python.empty()&&!tool.empty(),"Static model conversion tools are unavailable");
     auto input=fs::path(package_dir);for(const auto& part:fs::path(model.source)){input/=part;check(!fs::is_symlink(input),"Model source paths may not use symlinks");}
-    check(fs::is_regular_file(input)&&fs::file_size(input)<=8*1024*1024,"Missing or oversized static model source");
+    check(fs::is_regular_file(input)&&fs::file_size(input)<=static_models::kMaxSourceBytes,"Missing or oversized static model source");
     const auto identity="mod"+mods::hash::sha256_text(mod+std::string(1,'\0')+model.id+(generation?std::string(1,'\0')+std::to_string(generation):std::string())).substr(0,28);
     const auto destination=fs::path(data_dir)/"models"/(identity+".szs");
     {
@@ -109,7 +109,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     // "completed" without the archive, its model was missing, and large models (a longer conversion) lost that race
     // (#281). A failed rebuild still never exposes stale output: the mapping goes when the rebuild fails.
     struct Unpublish {const std::string& identity;bool committed=false;~Unpublish(){if(committed)return;std::lock_guard guard(mutex);entries.erase(identity);}} unpublish{identity};
-    std::ifstream source_file(input,std::ios::binary);std::vector<uint8_t> bytes(8*1024*1024+1);source_file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));bytes.resize(size_t(source_file.gcount()));check(bytes.size()<=8*1024*1024&&!source_file.bad(),"Oversized or unreadable static model source");
+    std::ifstream source_file(input,std::ios::binary);std::vector<uint8_t> bytes(static_models::kMaxSourceBytes+1);source_file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));bytes.resize(size_t(source_file.gcount()));check(bytes.size()<=static_models::kMaxSourceBytes&&!source_file.bad(),"Oversized or unreadable static model source");
     static_models::ModelInfo info;std::vector<std::string> clips;std::vector<actor_textures_bc::Named> pictures;mod_actor::ModelRig rig;
     if(model.kind=="skinned"){
         skinned_models::ModelInfo skin;if(!skinned_models::validate_glb(bytes,skin,why,static_models::limits(model.high)))exception_report::raise("Invalid skinned model source ("+why+")");
@@ -120,7 +120,12 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
             if(model.high){for(unsigned p=0;p<skin.primitive_materials.size();++p)if(skin.primitive_materials[p]==i)m.slots.push_back(p);}else m.slots.push_back(i);
             for(const auto& look:model.looks)if(look.material==m.name){m.look.glow=look.glow;m.look.colour={look.red,look.green,look.blue};}
             rig.materials.push_back(std::move(m));}for(const auto& clip:skin.clips)clips.push_back(clip.name);
-    }else check(static_models::validate_glb(bytes,info,why,collision),"Invalid static model source");
+    }else{
+        if(!static_models::validate_glb(bytes,info,why,collision,static_models::limits(model.high)))exception_report::raise("Invalid static model source ("+why+")");
+        // a detailed static model: its pictures compressed here, placed by the converter (actor_model.py --textures)
+        if(model.high&&!skinned_models::textures(model,package_dir,bytes,info,&pictures,why))exception_report::raise("Invalid static model ("+why+")");
+        rig.high=model.high;
+    }
     const story_notebook::WorldPoint minimum{info.minimum[0],info.minimum[1],info.minimum[2]},maximum{info.maximum[0],info.maximum[1],info.maximum[2]};
     check(!fs::is_symlink(fs::path(data_dir)/"models"),"Static model cache cannot use a symlink directory");
     fs::create_directories(destination.parent_path());
@@ -135,7 +140,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     const std::string material=material_in=="foam"?std::string():material_in;
     check(material.empty()||story_notebook::water_surface_material(material),"Unknown shoreline material");
     check(shoreline||material.empty(),"A water surface is a shoreline model");
-    if(shoreline){check(!collision&&model.kind=="static","Shoreline requires a collision-free static model");command.push_back("--shoreline");if(!material.empty())command.insert(command.end(),{"--shoreline-material",material});}
+    if(shoreline){check(!collision&&model.kind=="static"&&!model.high,"Shoreline requires a collision-free standard static model");command.push_back("--shoreline");if(!material.empty())command.insert(command.end(),{"--shoreline-material",material});}
     // a detailed model's compressed pictures, for the converter to place; it is done with the file afterwards
     // its name is this process's own: two games preparing the same model into one cache never remove each other's
     const auto textures_path=destination.string()+".textures."+unique_suffix();struct Remove {std::string path;~Remove(){std::error_code e;if(!path.empty())fs::remove(path,e);}} remove_textures{model.high?textures_path:std::string()};
@@ -155,7 +160,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     check(result.get("shoreline").boolean==shoreline&&(!shoreline||result.get("shoreline_material").string()==(material.empty()?"foam":material)),"Wrong shoreline conversion mode");
     check(result.get("identity").string()==identity,"Static model converter returned another archive identity");
     check(static_models::integer(result.get("triangles"),1,static_models::limits(model.high).triangles)&&unsigned(result.get("triangles").number)==info.triangle_count,"Static model converter returned inconsistent render triangle metadata");
-    check(fs::is_regular_file(destination)&&!fs::is_symlink(destination)&&fs::file_size(destination)>=16&&fs::file_size(destination)<=16*1024*1024,"Static model converter produced a missing or oversized archive");
+    check(fs::is_regular_file(destination)&&!fs::is_symlink(destination)&&fs::file_size(destination)>=16&&fs::file_size(destination)<=static_models::kMaxArchiveBytes,"Static model converter produced a missing or oversized archive");
     std::ifstream archive(destination,std::ios::binary);char magic[4]{};archive.read(magic,4);check(archive&&std::string(magic,4)=="Yaz0","Static model converter produced an invalid archive");
     for(const auto&[id,file]:model.textures){const auto& offset=result.get("texture_offsets").get(id);check(offset.type==mods::json::Value::Number&&std::fabs(offset.number)<64.*1024*1024,"The model converter returned no place for an extra texture");rig.textures.push_back({id,int32_t(offset.number)});}
     if(looks){const auto& ramps=result.get("ramp_offsets");check(ramps.type==mods::json::Value::Array&&ramps.array.size()==mod_actor::look::kRamps,"The model converter returned no light ramps");

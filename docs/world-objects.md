@@ -141,9 +141,13 @@ in the player's own game; a mod contains only its own model and textures.
 | One texture | at most 512 × 512 pixels; width a multiple of 64, height a multiple of 8 |
 | All textures of one model | 1 MiB as decoded RGBA: one 512 × 512, four 256 × 256 or sixteen 128 × 128 textures |
 
+With `"detail": "high"` on the model (static or skinned) the limits are those of Nintendo's own largest object models:
+24,576 vertices, 16,384 triangles, textures up to 2,048 × 2,048, compressed (BC1/BC3 with smaller copies) and up to
+23 MiB together ([Detailed models](mod-sdk-v3.md#detailed-models)).
+
 Several materials sharing one image use one texture. The game's memory budgets
-for mod models still apply to the converted model: 2 MiB per model, 8 MiB per
-mod and 32 MiB per room. Each material adds one draw, so merge materials that
+for mod models still apply to the converted model: 2 MiB per model (32 MiB with
+`"detail": "high"`), 48 MiB per mod and 64 MiB per room. Each material adds one draw, so merge materials that
 share a texture and keep small repeating textures where they suffice.
 
 A model with one opaque, single-sided material converts exactly as before.

@@ -429,7 +429,7 @@ class Detailed(unittest.TestCase):
     def test_limits(self):
         good = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
         self.build(good)
-        for entries, words in ((good[:2], 'another model'), ([('image0', (2048, 64, 0x431))] + good[1:], 'invalid compressed texture'),
+        for entries, words in ((good[:2], 'another model'), ([('image0', (4096, 64, 0x431))] + good[1:], 'invalid compressed texture'),
                                ([('image0', (64, 64, 0x1A))] + good[1:], 'invalid compressed texture'), (pictures_file(good)[:-100], 'truncated'), (b'nope' * 8, 'invalid compressed')):
             with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
 
