@@ -1170,6 +1170,22 @@ void apply_slow_walk(input::PadState& s, float share) {
     s.ly *= share;
 }
 
+std::string stick_readout(const float values[kPadCount], bool right, float x, float y) {
+    const int first = right ? kPadRSUp : kPadLSUp;  // up, down, left, right
+    static const char* const arrows[4] = {"\u2191", "\u2193", "\u2190", "\u2192"};
+    std::string out;
+    char b[32];
+    for (int q = 0; q < 4; q++) {
+        const float v = std::clamp(values[first + q], 0.0f, 1.0f);
+        if (v <= 0.02f) continue;
+        std::snprintf(b, sizeof b, "%s%s%.2f", out.empty() ? "" : " ", arrows[q], v);
+        out += b;
+    }
+    if (out.empty()) return out;
+    std::snprintf(b, sizeof b, " \u00B7 %.2f", std::min(1.0f, std::sqrt(x * x + y * y)));
+    return out + b;
+}
+
 // ---- virtual actions on game buttons
 
 std::vector<int> displaced_by(const Mapping& m, int pad) {

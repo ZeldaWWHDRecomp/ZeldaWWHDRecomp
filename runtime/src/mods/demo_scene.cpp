@@ -121,7 +121,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             b.value(o, c.frame, S::actor::Animation, id);
             b.immediate_word(o, c.frame, S::actor::AnimationMode, c.loop ? 1 : 3);  // JStudio: 1 repeat, 3 hold the end
             b.time(o, c.frame, S::actor::AnimationFrame, 30.f * c.speed);
-            out.clip_spans.push_back({c.frame, k + 1 < a.clips.size() ? a.clips[k + 1].frame : d.frames + 1, id, c.loop});
+            out.clip_spans.push_back({c.frame, k + 1 < a.clips.size() ? a.clips[k + 1].frame : d.frames + 1, id, c.loop, false, blend});
         }
         for (const auto& m : a.modes) {
             b.value(o, m.frame, S::actor::Animation, m.mode);

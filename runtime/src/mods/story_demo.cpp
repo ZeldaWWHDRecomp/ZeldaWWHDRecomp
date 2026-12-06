@@ -38,6 +38,9 @@ constexpr uint32_t kProcessLayer = 0x2C;  // base_process_class: the layer the p
 const uint32_t kResidentAnm = GC(0x022BED70), kResidentPlayAnm = GC(0x022C2D6C), kResidentPlayTex = GC(0x022C2CC0);
 const uint32_t kResidentWalk = GD(0x101C31BA), kResidentWait = GD(0x101C31B4);  // daNpcPeople_c walk/wait animation tables (as the routes use)
 const uint32_t kDemoActor = GC(0x02526E70), kDemoPool = GD(0x101D5FFC), kResidentMtx = GC(0x022BF3A0), kDemoFrame = GD(0x101D6008);
+// The demo's frame in its own time (the STB's, which the scene's key frames are in): the game's frame counter, held
+// with the rest of the demo's update while it stands at a message point (manager_update, demo_scene::demo_update_held)
+uint32_t demo_frame() { return ld32(kDemoFrame); }
 const uint32_t kFindDemoMessage = GC(0x025F60EC);  // message resources: demo message code -> message label (the demo window's lookup)
 const uint32_t kDemoMessageOn = GC(0x025DB58C), kDemoMessageOff = GC(0x025DB59C);  // fopMsgM_demoMsgFlagOn / Off
 // the demo message window (HD parts object): its idle state's execute (it polls the demo's message code),
@@ -275,7 +278,12 @@ bool models_wait(Cpu* c) {  // true: this step the demo stays on its first frame
 }
 void manager_update(Cpu* c) {
     if (models_wait(c)) { c->r[3] = g_models_result; return; }
-    g_original(c, kManagerUpdate);
+    // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
+    const uint32_t control = ld32(kDemoControl);
+    if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
+        c->r[3] = 1;  // what the game's update returns with a demo file
+    else
+        g_original(c, kManagerUpdate);
     const uint32_t result = c->r[3];
     g_models_result = result;
     carry_near_end(c);
@@ -944,7 +952,7 @@ Poll poll(Cpu* c) {
         LOG("[demo] message %u closed", index);
     }
     if (ours && mode == 1) {
-        const uint32_t frame = ld32(kDemoFrame);
+        const uint32_t frame = demo_frame();
         for (size_t i = 0; i < g_character_refs.size() && i < g_clip_cursor.size(); ++i) {
             const auto& clips = g_character_refs[i].clips;
             while (g_clip_cursor[i] < clips.size() && clips[g_clip_cursor[i]].frame <= frame) {
@@ -997,13 +1005,26 @@ uint32_t demo00_of(uint32_t index) {
 void hold_clips(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);
     if (!pool || g_clip_spans.empty()) return;
-    const uint32_t frame = ld32(kDemoFrame);
+    const uint32_t frame = demo_frame();
     static const bool trace = std::getenv("WWHD_DEMO_HOLD_TRACE") != nullptr;
     // dDemo_object_c: its actor count in its first byte, the actors at words 1..count (dDemo_object_c::getActor)
     for (uint32_t index = 1, count = std::min<uint32_t>(ld8(pool), 32); index <= count; ++index) {
         const uint32_t slot = call(c, kDemoActor, {pool, index});
         if (slot < 0x10000000u || slot >= 0x50000000u) continue;
         const uint32_t id = ld32(slot + 0x2C);
+        // a clip switch: its blend goes into the slot's transition (+0x34, flag 0x80) right before the actor takes the
+        // new clip (daDemo00's setAnm, dDemo_setDemoData's getPrm_Morf read it there). The transition the STB carries
+        // (code 60) reached the slot as 0, so every switch cut without a morph
+        if (id & 0x10000u) {
+            const uint32_t taking = demo00_of(index);
+            const uint32_t has = taking ? ld32(taking + kDemo00Loaded) : ld32(slot + 0x5C);
+            if (has != id)
+                if (const int32_t blend = demo_scene::switch_blend(g_clip_spans, frame, id); blend >= 0) {
+                    st32(slot + 0x34, f32_as_u32(float(blend)));
+                    st16(slot + 4, uint16_t(ld16(slot + 4) | 0x80));
+                    if (trace) LOG("[demo-hold] f%u slot %u: clip %X takes a %d-frame blend", frame, index, id, blend);
+                }
+        }
         // a model's first clip before its frame: standing in its first pose (the clip player still, at frame 0);
         // at its frame it plays from its start
         auto& pre = g_prerolls[index];
@@ -1149,7 +1170,7 @@ void manager_create(Cpu* c) {
 // Phases 3 and 5: carried actors and the demo's time/weather changes, each demo frame
 void parts_update(Cpu* c) {
     if (g_demo.attach.empty() && g_demo.time.empty() && g_demo.weather.empty()) return;
-    const uint32_t frame = ld32(kDemoFrame);
+    const uint32_t frame = demo_frame();
     story_demo_parts::light::update(c, parts(LightRecord), g_demo, frame, ld32(g_arena + ManagerAt));
     if (g_demo.attach.empty()) return;
     const uint32_t play = call(c, kPlay, {});
@@ -1489,7 +1510,7 @@ void tick(Cpu* c) {
     st32(g_arena + Phase, 0);
 }
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
-uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? ld32(kDemoFrame) : kNoFrame; }
+uint32_t playing_frame() { return active() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 ? demo_frame() : kNoFrame; }
 }  // namespace story_demo
 
 namespace {

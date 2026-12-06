@@ -573,6 +573,10 @@ void draw_controls(ControlsView& v, float w, float h) {
             dl->AddCircleFilled(cc, std::max(2.5f, p.capR * 0.16f), len > 0.02f ? P.accent : alpha(P.outline, 0.8f));
             text_centered(dl, p.text, ImVec2(cc.x, cc.y - p.capR * 0.42f), std::max(10.0f, p.capR * 0.34f),
                           lit(p.action) ? P.white : P.buttonText);
+            // issue #854: the numbers (raw tilt per direction, the length the game gets) below the stick while pushed
+            if (v.pad)
+                if (const std::string nums = input_map::stick_readout(v.pad, p.stick == 1, v.stick[p.stick][0], v.stick[p.stick][1]); !nums.empty())
+                    text_centered(dl, nums.c_str(), ImVec2(p.c.x, p.c.y + p.R + std::max(8.0f, p.R * 0.3f)), std::max(10.0f, p.R * 0.3f), P.accent);
         }
     }
     // d-pad cross

@@ -116,6 +116,12 @@ inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && g
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
+// A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
+// (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
+// would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,
+// shakes, sounds, and its frame counter. The port holds the whole update while that count is up, as the game's own
+// cutscenes stand at a box: nothing of the demo moves on until the press, and the frame counter is the demo's time.
+inline bool demo_update_held(int32_t message_suspend) { return message_suspend > 0; }
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;
@@ -226,7 +232,20 @@ struct CharacterRef { std::string name, character; std::vector<NamedClip> clips;
 // that doesn't loop is held: its demo frame stays inside the clip (hold_frame), so it ends on its last pose.
 // preroll: the frames before a model actor's first clip, which has it from frame 0 standing in its first pose (the
 // game's demo model gets its clip player only when its first update has a clip: one set later never played)
-struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; bool operator==(const ClipSpan&) const = default; };
+// blend: the morph into it (frames; -1: none asked, the game's own); the port hands it to the model at the switch
+struct ClipSpan { uint32_t from = 0, to = 0, id = 0; bool loop = true, preroll = false; int32_t blend = -1; bool operator==(const ClipSpan&) const = default; };
+// the morph a model's switch to clip `id` at `frame` takes: the blend of that clip's span whose start is nearest the
+// frame (the port's count of a demo's frames can be a step off the game's around a message point), -1 for none
+inline int32_t switch_blend(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
+    int32_t blend = -1;
+    uint64_t best = ~uint64_t(0);
+    for (const auto& s : spans) {
+        if (s.preroll || s.id != id) continue;
+        const uint64_t d = s.from > frame ? s.from - frame : frame - s.from;
+        if (d <= best) best = d, blend = s.blend;
+    }
+    return blend;
+}
 // true when the demo actor showing clip `id` at `frame` plays a clip that doesn't loop (one that does with the same
 // clip at that frame, on another actor, leaves it alone: the slot doesn't say whose it is)
 inline bool held(const std::vector<ClipSpan>& spans, uint32_t frame, uint32_t id) {
