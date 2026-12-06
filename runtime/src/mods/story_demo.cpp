@@ -1179,6 +1179,9 @@ constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
 void hide_actors(Cpu* c) {
     const uint32_t frame = playing_frame();
     if (frame == kNoFrame) return;
+    // not before the demo's models are in: the resident a model stands in for stays until it is drawn (an earlier
+    // demo's hidden ones stay hidden meanwhile: keep_hidden)
+    if (!g_models_wait.hides(!g_models_wait.pending || models_ready(c))) return;
     g_hidden_after.clear();  // a demo plays: it decides
     g_hidden_now.clear();
     for (const auto& a : g_demo.actors) {
