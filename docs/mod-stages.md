@@ -604,8 +604,10 @@ When the package loads, the port changes `stage:<id>` to the stage's game name, 
 one on a game stage: it is made when Link enters its room, walks its path against the room's collision (your
 ground model's, as the stage was built: it stops at your walls), and a code mod finds it with `wwhd_actor_find`.
 Only the declaring package's own stages can be named; a stage that is not built (the player's game files can't make
-it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. The
-editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
+it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. An
+actor's `room` must be one of the stage's rooms: in a room the stage doesn't have (renumbered or removed) the actor
+never appears, and the log and Check (`check_stage`) warn with "actor X is in room N of stage Y, which has no room
+N". The editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
 
 ### Chest items
 

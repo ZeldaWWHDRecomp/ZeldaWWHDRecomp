@@ -861,6 +861,18 @@ inline void push_block_problems(const Stage& s, const Room& r, unsigned ri, cons
 }
 
 // Every problem of the package's stages. `ground`: a room's ground file's bytes (empty: missing).
+// the package's actors placed in this stage ("stage": "stage:<id>") in a room it doesn't have: never shown
+inline void actor_room_problems(const Value& manifest, const Stage& s, std::vector<Problem>& out) {
+    std::vector<unsigned> rooms;
+    for (const auto& r : s.rooms) rooms.push_back(r.room);
+    const auto& actors = manifest.get("actors").array;
+    for (size_t i = 0; i < actors.size(); ++i) {
+        const Value& a = actors[i];
+        if (a.get("stage").type != Value::String || a.get("stage").text != "stage:" + s.id || a.get("room").type != Value::Number) continue;
+        const std::string text = story_notebook::world_manifest::missing_room(a.get("id").string(), unsigned(a.get("room").number), s.id, rooms);
+        if (!text.empty()) out.push_back({"warning", s.id, "actors/" + std::to_string(i), text});
+    }
+}
 inline std::vector<Problem> check(const Value& manifest, const std::function<std::vector<uint8_t>(const std::string& path)>& ground,
                                   const std::string& only = {}, const std::function<bool(const std::vector<uint8_t>& png)>& has_alpha = {}) {
     std::vector<Problem> out;
@@ -997,6 +1009,7 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
         }
         memory_problems(s, estimate, out);
         loaded_actor_problems(s, out);
+        actor_room_problems(manifest, s, out);
     }
     return out;
 }

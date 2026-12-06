@@ -332,6 +332,15 @@ inline bool own_stage_reference(const std::string& stage) {
     for(char c:sid)good=good&&((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.');
     return good;
 }
+// An actor placed in one of the package's own stages in a room the stage doesn't have (renumbered or removed):
+// the stage never loads that room, so the actor never appears. The warning for the log and check_stage, naming
+// the actor, the room and the stage; "" when `room` is one of the stage's `rooms`.
+inline std::string missing_room(const std::string& actor,unsigned room,const std::string& stage,const std::vector<unsigned>& rooms) {
+    if(std::find(rooms.begin(),rooms.end(),room)!=rooms.end())return {};
+    std::string list;for(unsigned r:rooms)list+=(list.empty()?"":", ")+std::to_string(r);
+    return "actor "+actor+" is in room "+std::to_string(room)+" of stage "+stage+", which has no room "+std::to_string(room)+
+        " (its rooms: "+(list.empty()?std::string("none"):list)+"): the actor never appears";
+}
 inline bool place(const Value& v,std::string& stage,unsigned& room) {
     if(v.get("stage").type==Value::String&&own_stage_reference(v.get("stage").text)&&integer(v.get("room"),0,63)){
         stage=v.get("stage").text;room=unsigned(v.get("room").number);return true;

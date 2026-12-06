@@ -457,7 +457,11 @@ int main(int argc,char** argv){
         story_actors::set_stage_names([&](const std::string& ref){asked=ref;return ref=="stage:test/keep"?std::string("sea"):std::string();});
         auto other=sign;other.stage="stage:cave";
         assert(!story_actors::load("test",{other},why)&&asked=="stage:test/cave"&&!story_actors::declared());
-        assert(story_actors::load("test",{sign},why)&&asked=="stage:test/keep");
+        // a room the built stage doesn't have is logged (named) and the actor still loads; the rooms are asked by game name
+        std::string rooms_of;
+        story_actors::set_stage_rooms([&](const std::string& name,std::vector<unsigned>& rooms){rooms_of=name;rooms={0,1};return true;});
+        assert(story_actors::load("test",{sign},why)&&asked=="stage:test/keep"&&rooms_of=="sea");
+        story_actors::set_stage_rooms(nullptr);
         story_actors::install([](uint32_t){return std::string{};},[](uint32_t a,void(*h)(Cpu*)){hooks[a]=h;});
         Cpu c{};st8(kArena+0x7000+0x326,2);story_actors::native_room_loaded(&c,2);assert(created==1);  // made in "sea" room 2
         story_actors::set_stage_names(nullptr);

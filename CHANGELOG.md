@@ -404,6 +404,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
+  stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
+  editor's `check_stage` now warn, naming the actor, the room and the stage.
 - **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
   own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
   still has to fit 1 km each way.
