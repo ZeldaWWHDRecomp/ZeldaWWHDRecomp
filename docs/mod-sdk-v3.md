@@ -1622,6 +1622,20 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### Scale from code
+
+`wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
+limit as the manifest's `scale`), which stays until it is set again. Set it in `execute` every step it changes:
+a searchlight's beam, for example, is a unit cone along +z from its tip that the code places at the lamp's lens,
+turns to the spot on the ground and stretches to the spot's distance each step (`z` the distance, `x` and `y` the
+cone's width there). The model's view bounds follow the scale, so a stretched beam is not culled early.
+
+The scale is refused (0, with one line in the log naming the actor and why) for an actor whose bodies follow its
+declared size: a world object (its collision mesh is built at the declared scale), an original mod enemy, a
+carried prop, and an actor with grapple points; and while a scene or a carry has the actor, like the other
+services. The actor's collision cylinder is not scaled: it stays as declared or as `wwhd_actor_set_collision` set
+it, so give a stretched model no collision or set the cylinder too.
+
 ### Clips from code
 
 `wwhd_actor_set_animation` starts a clip with a blend, and the actor's path and conversations do the same. A

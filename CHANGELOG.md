@@ -20,6 +20,10 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mods: scale from code.** `wwhd_actor_set_scale(handle, x, y, z)` stretches a mod model each step, up to 25.5 on
+  each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
+  follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
+  (`docs/mod-sdk-v3.md`, "Scale from code".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
   back when the scene ends. (`docs/mod-sdk-v3.md`,
