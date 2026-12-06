@@ -44,6 +44,7 @@ inline constexpr unsigned kMaxExtraPictures = 64;   // distinct pictures of a ro
 inline constexpr unsigned kMaxBlended = 30;         // extra materials drawn blended (MAX_BLENDED; Windfall's 30)
 inline constexpr unsigned kMaxMoving = 8;           // extra materials moving like another kit material (MAX_MOVING; Nintendo's most: 8)
 inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
+inline constexpr unsigned kMaxScrolling = 8;       // extra materials with a scroll of their own (MAX_SCROLLING; Nintendo's most: 8)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
@@ -129,6 +130,10 @@ struct Room {
     struct ExtraMaterial {
         std::string from;
         std::map<std::string, std::string> textures;  // kit texture the copy samples -> the package's PNG
+        // "scroll": its picture moves on its own (stage_builder.py check_scroll): u, v repeats a second (-10..10), and a
+        // wobble of up to one repeat on each axis with a period in seconds (0.5..20); scrolls() when it is given
+        double scroll_u = 0, scroll_v = 0, wobble_u = 0, wobble_v = 0, wobble_seconds = 0;
+        bool scroll = false;
         std::string blend;       // "alpha" or "add": drawn blended over what is behind ("" as its kit material)
         std::string moves_like;  // a kit material whose texture animation the copy plays ("" its own kit material's)
         bool operator==(const ExtraMaterial&) const = default;
@@ -620,7 +625,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 std::set<std::string> pictures;
                 for (const auto& [name, xv] : xs.object) {
                     Room::ExtraMaterial x;
-                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like"}) || xv.get("from").type != Value::String ||
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like", "scroll"}) || xv.get("from").type != Value::String ||
                         xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
                         xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
                         return why = rat + shape, false;
@@ -633,6 +638,22 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (m.type != Value::String || m.text.empty() || m.text.size() > 64) return why = rat + "extra material " + name + ": moves_like names a kit material", false;
                         x.moves_like = m.text;
                     }
+                    if (const Value& sv = xv.get("scroll"); sv.type != Value::Null) {
+                        const std::string rule = "extra material " + name + ": scroll is {\"u\", \"v\"} (repeats of its picture a second, -10..10) and "
+                                                 "optionally \"wobble\": {\"u\", \"v\" (0..1 repeats), \"seconds\" (0.5..20)}; something has to move";
+                        if (!keys(sv, {"u", "v", "wobble"})) return why = rat + rule, false;
+                        if ((sv.get("u").type != Value::Null && !number(sv.get("u"), -10, 10, x.scroll_u)) ||
+                            (sv.get("v").type != Value::Null && !number(sv.get("v"), -10, 10, x.scroll_v)))
+                            return why = rat + rule, false;
+                        if (const Value& wv = sv.get("wobble"); wv.type != Value::Null) {
+                            if (!keys(wv, {"u", "v", "seconds"}) || !number(wv.get("seconds"), 0.5, 20, x.wobble_seconds) ||
+                                (wv.get("u").type != Value::Null && !number(wv.get("u"), 0, 1, x.wobble_u)) ||
+                                (wv.get("v").type != Value::Null && !number(wv.get("v"), 0, 1, x.wobble_v)) || (!x.wobble_u && !x.wobble_v))
+                                return why = rat + rule, false;
+                        }
+                        if (!x.scroll_u && !x.scroll_v && !x.wobble_seconds) return why = rat + rule, false;
+                        x.scroll = true;
+                    }
                     for (const auto& [k, tv] : xv.get("textures").object) {
                         if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
                             return why = rat + "extra material " + name + ": textures maps a texture of its kit material (as list_kit_materials shows it) to a .png file of the package", false;
@@ -643,6 +664,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (pictures.size() > kMaxExtraPictures)
                     return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
+                if (std::count_if(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.scroll; }) > long(kMaxScrolling))
+                    return why = rat + "up to " + std::to_string(kMaxScrolling) + " extra materials of a room scroll", false;
                 unsigned blended = 0, moving = 0;
                 for (const auto& [k, x] : r.extra_materials) blended += !x.blend.empty(), moving += !x.moves_like.empty();
                 if (blended > kMaxBlended) return why = rat + "up to " + std::to_string(kMaxBlended) + " extra materials of a room are blended", false;
@@ -1360,6 +1383,18 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 Value& tex = e["textures"];
                 tex.type = Value::Object;
                 for (const auto& [k, png] : x.textures) tex[k] = ground(png);
+                if (x.scroll) {
+                    Value& sc = e["scroll"];
+                    sc.type = Value::Object;
+                    if (x.scroll_u) sc["u"] = Value(x.scroll_u);
+                    if (x.scroll_v) sc["v"] = Value(x.scroll_v);
+                    if (x.wobble_seconds) {
+                        Value& wb = sc["wobble"];
+                        wb["seconds"] = Value(x.wobble_seconds);
+                        if (x.wobble_u) wb["u"] = Value(x.wobble_u);
+                        if (x.wobble_v) wb["v"] = Value(x.wobble_v);
+                    }
+                }
                 if (!x.blend.empty()) e["blend"] = x.blend;
                 if (!x.moves_like.empty()) e["moves_like"] = x.moves_like;
                 xs[name] = e;

@@ -61,6 +61,9 @@ what is on `devel` and not released yet (also in the
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
   becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
+  (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
+  the port writes the material a texture animation of its own. Up to 8 a room.
 - **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
   model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
   author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a

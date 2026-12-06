@@ -4,6 +4,7 @@
 levels and exits, the ground model reader and the recipe checks, on generated data. With WWHD_TEST_GAME=<game
 folder> it also builds a one-room and a two-room stage from the player's files and reads the archives back."""
 import json
+import math
 import os
 import struct
 import sys
@@ -230,6 +231,27 @@ class ChunkFiles(unittest.TestCase):
         self.assertEqual(got['Virt'][1][sb.VIRT_SIZE * p[0x21]:sb.VIRT_SIZE * (p[0x21] + 1)], b'b' * sb.VIRT_SIZE)
         self.assertEqual(struct.unpack_from('>f', got['Colo'][1], 12 * ci + 8)[0], struct.unpack('>f', struct.pack('>f', 0.7))[0])
 
+    def test_scroll_curves(self):
+        """an extra material's own scroll: whole repeats over the loop, Hermite segments through the keys, a wobble on top"""
+        self.assertEqual([gp.scroll_shift(v, 600) for v in (0, 0.5, -0.25, 0.01, -0.01)], [0, 10, -5, 1, -1])
+        curves = gp.scroll_curves({'u': 0.5}, 600)
+        self.assertEqual(list(curves), [0x10])
+        frames, coeffs = curves[0x10]
+        self.assertEqual(frames, [0.0, 599.0])
+        self.assertAlmostEqual(sum(coeffs[0]), 10.0, places=5)  # the end of the segment: ten repeats on
+        curves = gp.scroll_curves({'v': -1, 'wobble': {'u': 0.1, 'seconds': 2}}, 600)
+        frames, coeffs = curves[0x10]
+        self.assertEqual(len(frames), 8 * 10 + 1)  # ten wobbles of 2 s, eight keys each
+        for (f0, c), f1 in zip(zip(frames, coeffs), frames[1:]):
+            here = lambda f: 0.1 * math.sin(2 * math.pi * 10 * f / 599)
+            self.assertAlmostEqual(c[0], here(f0), places=5)
+            self.assertAlmostEqual(sum(c), here(f1), places=5)  # each segment ends where the next begins
+        self.assertAlmostEqual(sum(curves[0x14][1][0]), -20.0, places=4)  # 1 repeat a second for 20 s
+        for good in ({'u': 1}, {'v': -0.2, 'wobble': {'u': 0.05, 'seconds': 3}}, {'wobble': {'v': 1, 'seconds': 0.5}}):
+            self.assertTrue(sb.check_scroll(good), good)
+        for bad in ({}, {'u': 0}, {'u': 11}, {'w': 1}, {'u': True}, {'u': 1, 'wobble': {'u': 0.1}}, {'wobble': {'seconds': 2}},
+                    {'u': 1, 'wobble': {'u': 2, 'seconds': 2}}, {'u': 1, 'wobble': {'u': 0.1, 'seconds': 30}}):
+            self.assertFalse(sb.check_scroll(bad), bad)
     def test_room_light_vector(self):
         """a light's light_* fields make the room's light vector (LGTV): the kit's entry with them changed, or the default"""
         kit = struct.pack('>4f2f3BB', 1410.0, 1469.0, -823.0, 1.0, 1.0, 1.0, 255, 255, 255, 0)
@@ -1578,6 +1600,25 @@ class FromGameFiles(unittest.TestCase):
             with self.assertRaisesRegex(sb.BuildError, 'no texture animation'):
                 sb.build(game, path, os.path.join(d, 'moving'))
             del room['extra_materials']['pillar']['moves_like'], room['extra_materials']['pillar']['blend'], room['extra_materials']['wall_lower']['blend']
+            # "scroll": the copy gets a texture SRT row of its own (texmtx0, its translation curves), the kit's rows stay
+            room['extra_materials']['pillar']['scroll'] = {'u': 0.5, 'wobble': {'v': 0.05, 'seconds': 2}}
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            sb.build(game, path, os.path.join(d, 'scroll'))
+            moving = base.Bfres(archive(os.path.join(d, 'scroll', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            anims = dict(moving.dict(moving.rel(0x34)))
+            self.assertIn('model', anims)
+            an = anims['model']
+            rows = {moving.cstr(moving.rel(moving.rel(an + 0x2C) + 32 * i + 0x10)): moving.rel(an + 0x2C) + 32 * i for i in range(moving.u16(an + 0x14))}
+            row = rows['pillar']
+            self.assertEqual(struct.unpack_from('>HHH', moving.b, row), (1, 2, 4))
+            self.assertEqual(moving.cstr(moving.rel(moving.rel(row + 0x14) + 12)), 'texmtx0')
+            frames = moving.u32(an + 0x10)
+            curve = moving.rel(row + 0x18)
+            self.assertEqual(struct.unpack_from('>I', moving.b, curve + 4)[0], 0x10)
+            self.assertEqual(struct.unpack_from('>f', moving.b, curve + 12)[0], frames - 1)
+            self.assertEqual(moving.u32(an + 0x1C), sum(moving.u16(r + 2) for r in rows.values()))
+            del room['extra_materials']['pillar']['scroll']
             with open(path, 'w') as f:
                 json.dump(r, f)
             # a changed extra picture changes the cache key
