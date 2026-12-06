@@ -715,7 +715,8 @@ Besides `small_key`, `map`, `compass`, `boss_key` and `heart_container`, a chest
 (the chest fits the item: rupees and small things in the small chest, equipment in the big one):
 
 - rupees: `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee`, `purple_rupee`, `orange_rupee`, `silver_rupee`;
-  `piece_of_heart`, `three_hearts`, `fairy`, `small_magic`, `large_magic`;
+  `heart_piece` (`piece_of_heart` is read too), `three_hearts`, `fairy`, `small_magic`, `large_magic` (the rupees'
+  `rupee_green`-style spelling of world chests is read as well);
 - ammunition: `bombs_5`, `bombs_10`, `bombs_20`, `bombs_30`, `arrows_10`, `arrows_20`, `arrows_30`;
 - spoils and bait: `joy_pendant`, `skull_necklace`, `boko_baba_seed`, `golden_feather`, `knights_crest`,
   `red_chu_jelly`, `green_chu_jelly`, `blue_chu_jelly`, `all_purpose_bait`, `hyoi_pear`;

@@ -490,6 +490,23 @@ void safety() {
     v = call(h, "export_package", e);
     if (is_error(v)) std::fprintf(stderr, "export_package: %s\n", text_of(v).c_str());
     CHECK(be.asked == 1 && !is_error(v) && fs::exists(root / "exports" / "editor-test" / "manifest.json"));
+    // editor MCP gap 7: no path: a new folder <mod>-<date> in the export folder; a relative path: inside it
+    {
+        Value d;
+        d["confirm"] = true;
+        v = call(h, "export_package", d);
+        if (is_error(v)) std::fprintf(stderr, "export_package (default): %s\n", text_of(v).c_str());
+        bool made = false;
+        for (const auto& entry : fs::directory_iterator(root / "exports"))
+            made |= entry.path().filename().string() != "editor-test" && fs::exists(entry.path() / "manifest.json");
+        CHECK(!is_error(v) && made);
+        d["path"] = "named-copy";
+        v = call(h, "export_package", d);
+        CHECK(!is_error(v) && fs::exists(root / "exports" / "named-copy" / "manifest.json"));
+        d["path"] = "../outside";
+        v = call(h, "export_package", d);
+        CHECK(is_error(v) && !fs::exists(root / "outside"));
+    }
     // refusals are in the log, marked MCP
     int refused = 0;
     for (const auto& l : be.session.log())
@@ -1015,7 +1032,7 @@ void chest_tools() {
     std::string set_actor;
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "set_actor") set_actor = mods::json::dump(t);
-    for (const char* form : {"rupee_red (20)", "heart_piece", "item:<id>"}) CHECK(set_actor.find(form) != std::string::npos);
+    for (const char* form : {"red_rupee (20)", "heart_piece", "item:<id>"}) CHECK(set_actor.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"rupee_red"}})"))));
     CHECK(!is_error(call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"item:crystal"}})"))));
     Value v = call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"master_sword"}})"));

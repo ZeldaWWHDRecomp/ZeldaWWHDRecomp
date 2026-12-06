@@ -668,6 +668,12 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             s["kind"] = p.get("kind").type == Value::String ? p.get("kind").text : std::string("dungeon");
             if (p.get("music_like").type == Value::String) s["music_like"] = p.get("music_like").text;
             if (p.get("title").type == Value::String) s["map"]["title"] = p.get("title").text;
+            // editor MCP gap 7 (a sky island's black sky at night): the light of a place of the game, through the day
+            if (p.get("light").type == Value::Object) s["light"] = p.get("light");
+            else
+                r["light_note"] = "the stage is lit as its template is (" + s.get("template").string() +
+                                  ": its own colour sets and sky colours, often dark at night or inside); for a place in the open lit as the "
+                                  "sea is through the day, give \"light\": {\"stage\": \"sea\", \"room\": 44} (or set_stage_field light)";
             if (p.get("entrance").type == Value::Object) s["entrance"] = p.get("entrance");
             else {
                 s["entrance"]["stage"] = "sea";

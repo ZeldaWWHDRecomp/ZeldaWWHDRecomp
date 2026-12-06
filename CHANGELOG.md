@@ -591,7 +591,17 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
-- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+-- **Editor: small things an MCP client tripped over.**
+  - Chests read one set of item names: `green_rupee` ... `silver_rupee` and `heart_piece`, in stage chests, world
+    chests and charts alike; the older `rupee_green` ... and `piece_of_heart` are read as the same items.
+  - The scene commands take the scene as `scene` (as the step commands do) or `id`, and `set_scene_choice` takes `text`
+    for `label`.
+  - `export_package` over MCP without a path writes a new `<mod>-<date>` folder in the editor's export folder; a relative
+    path is inside it.
+  - `focus` in Play stops Play and brings the editor's view back looking there, instead of "not while playing".
+  - `add_stage` takes `light` (a place of the game's light through the day) and otherwise says the stage follows its
+    template's light, which is why an open-air stage on some templates is dark at night.
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.

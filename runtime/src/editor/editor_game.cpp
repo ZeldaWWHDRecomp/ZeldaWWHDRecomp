@@ -1411,7 +1411,8 @@ public:
         return p;
     }
     bool focus(const WorldPoint& target, std::string& why) override {
-        (void)why;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        if (g_playing && !stop(why)) return false;  // in Play: Play stops and the editor's view comes back there
         {
             std::lock_guard<std::mutex> lk(g_focus_mu);
             g_focus_set = true;
@@ -1620,7 +1621,9 @@ public:
         return true;
     }
     bool look(const WorldPoint& eye, const WorldPoint& target, std::string& why) override {
-        if (g_playing || g_previewing) return why = "not while playing", false;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        // in Play (editor MCP gap 7): Play stops (as stop does) and the editor's view comes back looking there
+        if (g_playing && !stop(why)) return false;
         const double d[3] = {double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z};
         if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e-3) return why = "the eye and the target are one point", false;
         post([eye, d](Cpu*) {

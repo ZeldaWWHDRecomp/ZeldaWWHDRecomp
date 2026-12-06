@@ -1,4 +1,5 @@
 // The world editor's panels (editor_panel.h). They only read the session's snapshot and run commands.
+#include "../mods/game_item_names.h"
 #include "editor_panel.h"
 
 #include <algorithm>
@@ -385,13 +386,13 @@ void then_form(const Value& m, const Value& a, const Value& p) {
 // what a placed chest holds (parameters.item: story_world_manifest.h chest_game_item, or item:<id>)
 void chest_form(const Value& m, const Value& a, const Value& p) {
     static const std::pair<const char*, const char*> kGame[] = {
-        {"rupee_green", "Green rupee (1)"},   {"rupee_blue", "Blue rupee (5)"},       {"rupee_yellow", "Yellow rupee (10)"},
-        {"rupee_red", "Red rupee (20)"},      {"rupee_purple", "Purple rupee (50)"},  {"rupee_orange", "Orange rupee (100)"},
-        {"rupee_silver", "Silver rupee (200)"}, {"heart_piece", "Piece of heart"},    {"heart_container", "Heart container"}};
+        {"green_rupee", "Green rupee (1)"},   {"blue_rupee", "Blue rupee (5)"},       {"yellow_rupee", "Yellow rupee (10)"},
+        {"red_rupee", "Red rupee (20)"},      {"purple_rupee", "Purple rupee (50)"},  {"orange_rupee", "Orange rupee (100)"},
+        {"silver_rupee", "Silver rupee (200)"}, {"heart_piece", "Piece of heart"},    {"heart_container", "Heart container"}};
     std::vector<std::pair<std::string, std::string>> choices;
     for (const auto& [v, label] : kGame) choices.push_back({v, label});
     for (const auto& i : m.get("items").array) choices.push_back({"item:" + i.get("id").string(), i.get("name").string(i.get("id").string()) + " (your item)"});
-    const std::string now = a.get("parameters").get("item").string();
+    const std::string now = game_item_names::canonical(a.get("parameters").get("item").string());  // an older spelling too
     std::string shown = "Orange rupee (100), the default";
     for (const auto& [v, label] : choices)
         if (v == now) shown = label;

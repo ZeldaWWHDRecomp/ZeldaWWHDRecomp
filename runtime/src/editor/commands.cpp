@@ -44,7 +44,7 @@ const std::vector<CommandInfo> kCommands = {
      false, true},
     {"list_actors", "The open mod's placed actors (game actors and mod models).", {{"mod", "string", "another mod than the open one"}}},
     {"get_actor", "One placed actor as the manifest declares it.", {{"id", "string", "the actor's id", true}, {"mod", "string", ""}}},
-    {"set_actor", "Sets one property of a placed actor (null removes it): position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: rupee_green (1), rupee_blue (5), rupee_yellow (10), rupee_red (20), rupee_purple (50), rupee_orange (100, the default), rupee_silver (200), heart_piece, heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
+    {"set_actor", "Sets one property of a placed actor (null removes it): position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: green_rupee (1), blue_rupee (5), yellow_rupee (10), red_rupee (20), purple_rupee (50), orange_rupee (100, the default), silver_rupee (200), heart_piece (rupee_green ... and piece_of_heart are read too), heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
      {{"id", "string", "the actor's id", true}, {"property", "string", "the manifest field", true}, {"value", "any", "the new value; null removes the field", true}, {"mod", "string", ""}},
      true},
     {"move_actor", "Moves a placed actor.", {{"id", "string", "", true}, {"position", "point", "{x, y, z} in world units", true}, {"mod", "string", ""}}, true},
@@ -53,8 +53,8 @@ const std::vector<CommandInfo> kCommands = {
     {"set_dialogue", "Sets what a placed actor says (up to three lines).", {{"id", "string", "", true}, {"lines", "any", "a string or a list of up to three strings", true}, {"mod", "string", ""}}, true},
     {"list_models", "The open mod's models and the actors that use them.", {{"mod", "string", ""}}},
     {"list_scenes", "The open mod's scenes.", {{"mod", "string", ""}}},
-    {"get_scene", "One scene as the manifest declares it.", {{"id", "string", "the scene's id", true}, {"mod", "string", ""}}},
-    {"set_scene", "Sets one property of a scene (trigger, steps or native; null removes trigger or native).", {{"id", "string", "", true}, {"property", "string", "trigger, steps or native", true}, {"value", "any", "", true}, {"mod", "string", ""}}, true},
+    {"get_scene", "One scene as the manifest declares it.", {{"id", "string", "the scene's id (or give it as scene)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}},
+    {"set_scene", "Sets one property of a scene (trigger, steps or native; null removes trigger or native).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"property", "string", "trigger, steps or native", true}, {"value", "any", "", true}, {"mod", "string", ""}}, true},
     {"list_quests", "The open mod's quests and their steps.", {{"mod", "string", ""}}},
     {"set_quest_step", "Sets one property of a quest step (text, where, place, npc, available, sail_line, find...). place: {x, z} at sea, or inside {stage, room, sea: {x, z}, point} (or x, y, z instead of point). available may use flag / not_flag (a flag id or a list) and needs a text.",
      {{"quest", "string", "the quest's id", true}, {"step", "integer", "the step's n", true}, {"property", "string", "", true}, {"value", "any", "null removes the field", true}, {"mod", "string", ""}},
@@ -160,7 +160,7 @@ const std::vector<CommandInfo> kCommands = {
       {"kind", "string", "cave or dungeon (default dungeon)"}, {"kit", "integer|object", "the template's room whose materials the ground uses (default 0), or {stage, room} of any stage"},
       {"materials", "object", "the model's material names -> kit materials"}, {"material", "string", "the kit material for the rest"},
       {"spawn", "point", "where Link stands in the room"}, {"angle", "number", "the way he faces (degrees)"}, {"title", "string", "the dungeon map's title (gives the stage a map)"},
-      {"music_like", "string", "a game stage whose music it plays"}, {"entrance", "object", "{stage, room, point}: where a save made in it continues without the package (default sea 34 point 1)"},
+      {"music_like", "string", "a game stage whose music it plays"}, {"light", "object", "{stage, room}: lit as that place of the game is, through the day (the sea's: {stage: sea, room: 44}); default the template's light"}, {"entrance", "object", "{stage, room, point}: where a save made in it continues without the package (default sea 34 point 1)"},
       {"entry", "object", "a way in: {stage, room, position} of a box in a game room (size 200, into room 0 point 0)"}, {"mod", "string", ""}},
      true},
     {"add_room", "Adds a room to a stage: ground a .glb in the package (or \"kit\" with \"kit\": a game room as it is); join it with a door or a join.",
@@ -298,7 +298,7 @@ const std::vector<CommandInfo> kCommands = {
     {"model_clips", "A model's animation clips (for a route's walk and idle clips).", {{"model", "string", "the model's id", true}, {"mod", "string", ""}}},
     {"check_package", "Every problem of the open mod's package, each with the actor, model, scene or quest it is about.", {{"mod", "string", ""}}},
     {"export_package", "Checks the open mod and writes its package (manifest and its own files) into a new or empty folder.",
-     {{"path", "string", "the folder", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},
+     {{"path", "string", "the folder (over MCP: default a new folder <mod>-<date> in the editor's export folder; a relative path is inside it)"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},
     {"focus", "Points the fly camera at a placed actor (a world object: its whole extent), or at a place.",
      {{"id", "string", "the actor (or give position instead)"}, {"position", "point", "a place to look at instead of an actor"}, {"distance", "number", "how far back the camera goes (default: the object's size, at least 700)"},
       {"yaw", "number", "the direction it looks, degrees (0: towards +z; default: its own)"},
@@ -371,9 +371,9 @@ const std::vector<CommandInfo> kCommands = {
     {"move_actors", "Moves several actors by an offset (one undo step).", {{"ids", "array", "", true}, {"offset", "point", "", true}, {"mod", "string", ""}}, true},
     {"remove_actors", "Removes several actors (one undo step).", {{"ids", "array", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
     // ---- scenes: steps, camera keys, timeline, preview (commands_scene.cpp)
-    {"add_scene", "Adds a scene to the open mod (with its end step).", {{"id", "string", "the scene's id (default: scene, scene-2...)"}, {"mod", "string", ""}}, true},
-    {"remove_scene", "Removes a scene (refused while an actor or another scene starts it).", {{"id", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
-    {"duplicate_scene", "Copies a scene under a new id (without its trigger).", {{"id", "string", "", true}, {"new_id", "string", "default: from the id"}, {"mod", "string", ""}}, true},
+    {"add_scene", "Adds a scene to the open mod (with its end step).", {{"id", "string", "the scene's id (default: scene, scene-2...)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}, true},
+    {"remove_scene", "Removes a scene (refused while an actor or another scene starts it).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
+    {"duplicate_scene", "Copies a scene under a new id (without its trigger).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"new_id", "string", "default: from the id"}, {"mod", "string", ""}}, true},
     {"set_scene_trigger", "Sets what starts a scene: none, talk (an actor), quest_step, room or area (where Link or the camera is, or a given place) or salvage (a chart).",
      {{"scene", "string", "", true}, {"type", "string", "none, talk, quest_step, room, area or salvage", true}, {"actor", "string", "talk: the actor"},
       {"quest", "string", "quest_step: the quest"}, {"step", "integer", "quest_step: the step"}, {"chart", "string", "salvage: the chart"},
@@ -433,7 +433,7 @@ const std::vector<CommandInfo> kCommands = {
     {"scrub_scene", "The scene's camera at a time (frames on the default path); the fly camera shows it unless move is false.",
      {{"scene", "string", "", true}, {"time", "number", "frames from the start", true}, {"move", "boolean", "move the fly camera there (default true)"}, {"mod", "string", ""}}},
     {"set_scene_choice", "Changes a choice step: an option's label and the step it leads to, or the default answer.",
-     {{"scene", "string", "", true}, {"step", "any", "the choice step (number or id)", true}, {"option", "integer", "1 or 2"}, {"label", "string", "the option's text (up to 32 characters)"},
+     {{"scene", "string", "", true}, {"step", "any", "the choice step (number or id)", true}, {"option", "integer", "1 or 2"}, {"label", "string", "the option's text (up to 32 characters)"}, {"text", "string", "the same as label"},
       {"next", "any", "the step the option leads to (a later step's number or id)"}, {"default", "integer", "the answer the cursor starts on: 1 or 2"}, {"mod", "string", ""}},
      true},
     {"add_walk_point", "Adds a point to a walk step's path: where the fly camera looks (on the ground), at Link, or at a position.",
@@ -1053,10 +1053,36 @@ std::vector<std::pair<std::string, Value>> Session::all_manifests() const {
     return out;
 }
 
-Value Session::run(const std::string& command, const Value& params, bool log, const std::string& source) {
+// Other names a parameter is given by (editor MCP gap 7): the scene commands that name their scene "id" also take
+// "scene", as the step and trigger commands call it; a choice's "label" is the step's "text". The command's own name
+// wins when both are given.
+const std::vector<std::pair<std::string, std::string>>* param_aliases(const std::string& command) {
+    static const std::map<std::string, std::vector<std::pair<std::string, std::string>>> kAliases = {
+        {"get_scene", {{"scene", "id"}}},    {"set_scene", {{"scene", "id"}}},       {"remove_scene", {{"scene", "id"}}},
+        {"duplicate_scene", {{"scene", "id"}}}, {"add_scene", {{"scene", "id"}}}, {"set_scene_choice", {{"text", "label"}}},
+    };
+    const auto it = kAliases.find(command);
+    return it == kAliases.end() ? nullptr : &it->second;
+}
+
+Value Session::run(const std::string& command, const Value& given, bool log, const std::string& source) {
     Value out;
     std::string why;
     bool ok = false;
+    Value params = given;
+    if (const auto* aliases = param_aliases(command); aliases && params.type == Value::Object)
+        for (const auto& [alias, name] : *aliases)
+            if (params.object.contains(alias) && !params.object.contains(name)) {
+                params[name] = params.get(alias);
+                params.object.erase(alias);
+            }
+    if ((command == "get_scene" || command == "set_scene" || command == "remove_scene" || command == "duplicate_scene") &&
+        (params.type != Value::Object || !params.object.contains("id"))) {
+        out["ok"] = false;
+        out["error"] = "missing parameter \"scene\" (or \"id\"): the scene";
+        if (log) note(command, params, out, source);
+        return out;
+    }
     try {
         const CommandInfo* info = find_command(command);
         if (!info) why = "unknown command \"" + command + "\"";

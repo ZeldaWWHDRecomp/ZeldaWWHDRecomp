@@ -437,6 +437,30 @@ void stage_commands(const fs::path& root) {
     CHECK(s.manifest("dun")->get("stages").array.back().get("rooms").array[0].get("kit").number == 3);
     CHECK(!ok(s.run("add_stage", json(R"({"id": "ice3", "ground": "assets/room.glb", "kit": "MiniHyo"})"))));
 }
+// editor MCP gap 7: the scene commands take "scene" as the step commands do ("id" still works); a choice's "text"
+void param_aliases(const fs::path& root) {
+    const fs::path mods = root / "Mods";
+    fs::create_directories(mods);
+    FakeHost host;
+    host.mods_dir = mods.string();
+    editor::Session s(&host);
+    CHECK(ok(s.run("new_mod", json(R"({"id": "al", "name": "Aliases", "confirm": true})"))));
+    CHECK(ok(s.run("add_scene", json(R"({"scene": "intro"})"))));
+    CHECK(ok(s.run("get_scene", json(R"({"scene": "intro"})"))) && ok(s.run("get_scene", json(R"({"id": "intro"})"))));
+    Value r = s.run("get_scene", json(R"({})"));
+    CHECK(!ok(r) && error_of(r).find("\"scene\"") != std::string::npos);
+    CHECK(ok(s.run("add_scene_step", json(R"({"scene": "intro", "type": "choice"})"))));
+    CHECK(ok(s.run("set_scene_choice", json(R"({"scene": "intro", "step": "choice", "option": 1, "text": "Yes please"})"))));
+    r = s.run("get_scene", json(R"({"scene": "intro"})"));
+    bool labelled = false;
+    for (const auto& st : r.get("result").get("steps").array)
+        if (st.get("id").string() == "choice") labelled = st.get("options").array[0].get("text").string() == "Yes please";
+    CHECK(labelled);
+    CHECK(ok(s.run("duplicate_scene", json(R"({"scene": "intro", "new_id": "intro-2"})"))));
+    CHECK(ok(s.run("set_scene", json(R"({"scene": "intro-2", "property": "trigger", "value": null})"))));
+    // the command's own name wins when both are given
+    CHECK(ok(s.run("get_scene", json(R"({"id": "intro", "scene": "nothing"})"))));
+}
 }  // namespace
 
 int main() {
@@ -446,6 +470,7 @@ int main() {
     folders(root / "folders");
     command_layer(root / "manager");
     stage_commands(root / "stages");
+    param_aliases(root / "aliases");
     std::error_code ec;
     fs::remove_all(root, ec);  // this test's own temporary folder
     if (g_failures) {
