@@ -686,6 +686,77 @@ int main(int argc, char** argv) {
 
     namespace fs=std::filesystem;
     using namespace mods::packages;
+    if(argc==2&&std::string(argv[1])=="--trust-rebuilds") {
+        // developer mode, per mod: rebuilds of a confirmed local guest mod load without asking; nothing else does
+        const auto root=unique_temp("wwhd-trust-rebuilds-");fs::create_directories(root/"source");
+        env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
+        env("WWHD_TEST_TRUST_NATIVE_MODS",nullptr);set_code_mod_support(true);
+        auto build=[&](const char* elf,const char* extra){
+            std::ofstream(root/"source/manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"})"<<extra<<"}";
+            {std::ofstream out(root/"source/mod.elf",std::ios::binary);out<<"\x7f" "ELF\x01\x02"<<elf;}
+            std::string error;assert(install((root/"source").string(),error));
+        };
+        initialize();std::string error;
+        build("1","");
+        assert(!view("dev").native_confirmed&&!view("dev").can_trust_rebuilds);
+        assert(!trust_rebuilds("dev",true,error)&&error.find("you confirmed")!=std::string::npos); // never confirmed: asks
+        assert(confirm_native("dev",error)&&view("dev").can_trust_rebuilds);
+        build("2","");assert(!view("dev").native_confirmed); // off by default: a rebuild asks again
+        assert(!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error)); // files not confirmed: no switch
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error)&&view("dev").trust_rebuilds);
+        build("3","");assert(view("dev").native_confirmed);
+        { // the author's usual way: new files copied into Mods/dev, then a refresh
+            std::ofstream out(fs::path(directory())/"dev"/"mod.elf",std::ios::binary);out<<"" "ELF" "copied";
+        }
+        assert(refresh(error)&&view("dev").native_confirmed);
+        build("4",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // a new dependency asks
+        assert(confirm_native("dev",error));build("5",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(view("dev").native_confirmed);
+        { // more than a dependency widens what the mod may do: a permission (the microphone) asks again
+            const char* mic=R"(,"dependencies":[{"id":"builtin:jump-anywhere"}],"options":[{"id":"talk","name":"Talk","type":"bool","default":false,"permission":"microphone"}])";
+            build("5a",mic);assert(!view("dev").native_confirmed);
+            assert(confirm_native("dev",error));build("5b",mic);assert(view("dev").native_confirmed);
+            build("5c",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // and so does dropping it
+            assert(confirm_native("dev",error));
+        }
+        assert(trust_rebuilds("dev",false,error)&&!view("dev").trust_rebuilds);
+        build("6",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // off: asks again
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error));
+        mark_from_catalogue("dev"); // a catalogue install never qualifies, and drops the switch
+        assert(!view("dev").trust_rebuilds&&!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error));
+        build("7","");assert(!view("dev").native_confirmed);
+        { // a package folder deleted by hand: its trust goes with it, a package dropped in under its ID asks again
+            auto saved=[&]{std::ifstream f(root/"manager/profiles.json");return mods::json::parse(std::string{std::istreambuf_iterator<char>(f),{}});};
+            fs::remove_all(root/"lone");fs::create_directories(root/"lone");
+            std::ofstream(root/"lone/manifest.json")<<R"({"format_version":1,"id":"lone","name":"Lone","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
+            {std::ofstream out(root/"lone/mod.elf",std::ios::binary);out<<"\x7f" "ELF\x01\x02" "a";}
+            assert(install((root/"lone").string(),error)&&confirm_native("lone",error)&&trust_rebuilds("lone",true,error));
+            fs::remove_all(fs::path(directory())/"lone");
+            assert(refresh(error)&&saved().get("native_trust").get("lone").type==mods::json::Value::Null&&
+                   saved().get("trust_rebuilds").get("lone").type==mods::json::Value::Null);
+            fs::copy(root/"lone",fs::path(directory())/"lone",fs::copy_options::recursive);
+            assert(refresh(error)&&!view("lone").native_confirmed&&!view("lone").trust_rebuilds);
+        }
+        fs::remove_all(root);std::cout<<"Trust rebuilds checks passed\n";return 0;
+    }
+    if(argc==2&&std::string(argv[1])=="--trust-rebuilds-startup") {
+        // the load path: a rebuilt package with Trust rebuilds on loads, and its trust record takes the new fingerprint
+        auto root=unique_temp("wwhd-trust-startup-");auto storage=root/"manager",source=storage/"Mods"/"dev";
+        env("WWHD_NO_HOST_INPUT","1");env("WWHD_MOD_MANAGER_DIR",storage.string().c_str());env("WWHD_TEST_TRUST_NATIVE_MODS",nullptr);
+        fs::create_directories(source);
+        std::ofstream(source/"manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
+        {std::ofstream elf(source/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02" "rebuilt",13);}
+        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"capabilities":"deps=;api=1;heap=262144;save=;permissions="}}})";
+        set_code_mod_support(true);
+        initialize();
+        assert(view("dev").native_confirmed&&view("dev").trust_rebuilds);
+        int loaded=0;
+        start_guests([](const GuestPackage&){return uint32_t(65536);},[&](const GuestPackage&,uint32_t){++loaded;});
+        assert(loaded==1&&view("dev").active);
+        auto saved=[&]{std::ifstream f(storage/"profiles.json");return mods::json::parse(std::string{std::istreambuf_iterator<char>(f),{}});}();
+        const auto fingerprint=saved.get("native_trust").get("dev").string();
+        assert(!fingerprint.empty()&&fingerprint!="the fingerprint of an older build");
+        fs::remove_all(root);std::cout<<"Trust rebuilds startup checks passed\n";return 0;
+    }
     if(argc==3&&std::string(argv[1])=="--profile-read-failure") {
         const auto root=unique_temp("wwhd-profile-read-");fs::create_directories(root);
         env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",root.string().c_str());

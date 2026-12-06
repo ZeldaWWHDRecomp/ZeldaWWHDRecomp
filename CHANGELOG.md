@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
+  switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
+  at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
+  profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
+  the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
 - **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
   `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
   port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
