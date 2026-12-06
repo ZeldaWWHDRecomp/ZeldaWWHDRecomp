@@ -521,6 +521,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
+  restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
+  changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
+  `"blend"` (0 to 60 frames) sets it per clip, on game models and on mod characters. A mod character's demo clip
+  starts from its beginning at its frame even when the character plays that clip already.
 - **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
   the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
   ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
@@ -528,7 +533,6 @@ what is on `devel` and not released yet (also in the
 - **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
   actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
   trigger, up to twice a room visit; a skipped scene is never armed again.
-
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
