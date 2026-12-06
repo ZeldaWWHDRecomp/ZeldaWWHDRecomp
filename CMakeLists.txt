@@ -2394,6 +2394,10 @@ target_include_directories(story_demo_release_test PRIVATE runtime/include runti
 target_compile_options(story_demo_release_test PRIVATE -UNDEBUG)
 add_test(NAME story_demo_release COMMAND story_demo_release_test)
 add_test(NAME story_demo_first_frame COMMAND story_demo_release_test --first-frame)
+add_executable(light_spot_test runtime/tools/light_spot_test.cpp)
+target_include_directories(light_spot_test PRIVATE runtime/include runtime/src runtime/src/mods)
+target_compile_options(light_spot_test PRIVATE -UNDEBUG)
+add_test(NAME light_spot COMMAND light_spot_test)
 add_test(NAME mod_world_content_startup COMMAND mod_package_test --world-content-startup
   "${CMAKE_SOURCE_DIR}/examples/guest-mods/sdk-v3-windfall")
 
