@@ -1875,6 +1875,13 @@ A talk's `lines` remains linear. Scene `choice` steps provide two explicit forwa
 advances two units per service. Validation caps the longest possible path at 18000 units (five
 minutes). Fast-forward intentionally follows the game clock.
 
+A step's duration is its deadline, but the time a box waits for the player isn't counted: while a `say`
+message is shown, a `choice` is up or a `demo` stands at one of its messages, neither the step's
+clock nor the scene's five minutes run, so a player can read as long as they like (the log says
+"step N waits for the player's box" once per step). A package that depends on this can say so with
+`"requires": {"scene_waits_for_boxes": 1}`; an older port, whose scenes end after a box stays open
+too long, refuses the package as an unknown requirement.
+
 | Step | Fields |
 | --- | --- |
 | `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |

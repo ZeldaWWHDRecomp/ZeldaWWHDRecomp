@@ -312,6 +312,35 @@ def gate_event(lst, spec, flags):
     return lst.add(spec['name'], staff, end, int(spec.get('priority', 0)), int(spec.get('jingle', 0)), flags)
 
 
+# ---- the searchlight's catch ---------------------------------------------------------------------------------
+# The Forsaken Fortress's searchlight (Search, d_a_obj_search) orders one of three events by name when it has found
+# Link (modeFind: "Search_Light_Find", with Link in a barrel "Search_Light_Find_With_Barrel", with his back to a wall
+# "Search_Light_Find_Wall") and changes the stage when it ends. Only the fortress's stage (MajyuE) has them. These are
+# Nintendo's, as MajyuE's event_list.dat has them: Link's cuts one after the other, the camera above and behind him
+# (UNITRANS relative to @PLAYER, centre 0,20,0, eye 10,600,700, fovy 60, 90 frames), a TIMEKEEPER whose count ends the
+# event, and the light's own staff (Search: Find, which the light ends itself each step).
+SEARCH_EVENTS = {
+    'find': ('Search_Light_Find', ['001n_wait', '015laround', '013holdup'], [90]),
+    'barrel': ('Search_Light_Find_With_Barrel', ['001n_wait'], [90]),
+    'wall': ('Search_Light_Find_Wall', ['013holdup'], [30, 60]),
+}
+
+
+def search_event(lst, spec, flags):
+    """adds one of the searchlight's catch events to `lst`: {"name": ..., "search": "find" | "barrel" | "wall"}"""
+    name, link_cuts, counts = SEARCH_EVENTS[spec['search']]
+    if spec['name'] != name:
+        raise EventError('the searchlight\'s %s event is named %s' % (spec['search'], name))
+    cam = [('RelActor', '@PLAYER'), ('RelUseMask', '--on'), ('Center', [(0.0, 20.0, 0.0)]), ('Eye', [(10.0, 600.0, 700.0)]),
+           ('Fovy', [60.0]), ('Timer', [90]), ('BGCheck', [2])]
+    timer = [{'name': 'COUNTDOWN', 'set': next(flags), 'props': [('Timer', [n])]} for n in counts]
+    staff = [{'name': 'Link', 'type': 0, 'cuts': [{'name': c, 'set': next(flags)} for c in link_cuts]},
+             {'name': 'CAMERA', 'type': 2, 'cuts': [{'name': 'UNITRANS', 'set': next(flags), 'props': cam}]},
+             {'name': 'TIMEKEEPER', 'type': 4, 'cuts': timer},
+             {'name': 'Search', 'type': 0, 'cuts': [{'name': 'Find', 'set': next(flags)}]}]
+    return lst.add(name, staff, [timer[-1]['set']], 0, 0, flags)
+
+
 def merge_events(event_list_dat, specs):
     """the template's event_list.dat with the recipe's gate events added (a template event of the same name dropped
     first, so the game finds the new one). Returns (bytes, {name: index})."""
@@ -323,7 +352,7 @@ def merge_events(event_list_dat, specs):
     for s in specs:
         if s['name'] in idx:
             raise EventError('two gate events named %s' % s['name'])
-        idx[s['name']] = gate_event(lst, s, flags)
+        idx[s['name']] = search_event(lst, s, flags) if 'search' in s else gate_event(lst, s, flags)
     return lst.serialize(), idx
 
 
