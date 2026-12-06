@@ -551,6 +551,11 @@ int main() {
         assert(!w.step(true, false));
         for (int i = 0; i < 29; ++i) assert(w.step(true, false));
         assert(!w.step(true, false) && !w.pending);  // never in: goes on after 30 steps
+        // the room's actors it hides wait for the models: the resident a model stands in for stays drawn till then
+        w.arm(true);
+        assert(!w.hides(false) && w.hides(true));
+        w.arm(false);
+        assert(w.hides(false));  // no models, or the wait is over: at once
     }
     {
         // issue #285: Link starts a demo at his first position key (world keys: the world; an origin:
