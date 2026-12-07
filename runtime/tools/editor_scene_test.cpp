@@ -576,6 +576,11 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a lamp's lit spot from data (set_actor light_spot on a mod actor): set, its ranges refused by the manifest's check
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot",
+        "value": {"spot": {"x": 0, "y": -2000, "z": 1200}, "radius": 460, "strength": 2, "color": "#fff2d0"}})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": {"spot": {"x": 0, "y": -2000, "z": 0}, "radius": 9000}})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": null})"))) && valid(s));
     // a mod model's draw distance (set_actor cull_far): set, out of range refused, removed
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 10})"))) && valid(s));
     CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 100})"))));

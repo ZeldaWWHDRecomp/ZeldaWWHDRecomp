@@ -458,7 +458,8 @@ what is on `devel` and not released yet (also in the
   `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
   game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
-  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
   (`docs/mod-sdk-v3.md`, "Light spots".)
 
 - **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
