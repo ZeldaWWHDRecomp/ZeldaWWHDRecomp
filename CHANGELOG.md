@@ -478,6 +478,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
+  checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
+  the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
+  says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
+  (`docs/mod-editor.md`.)
 - **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
   every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
   `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
