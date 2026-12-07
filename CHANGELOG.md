@@ -614,6 +614,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
 -- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
   active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every

@@ -230,6 +230,8 @@ inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
 }
+// a demo slot's yaw (s16) turned by the demo's angle (degrees), as the update places it
+inline int16_t yaw_to_world(int16_t yaw, float angle) { return int16_t(int32_t(yaw) + int32_t(std::lround(angle * 32768.f / 180.f))); }
 inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
     return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
