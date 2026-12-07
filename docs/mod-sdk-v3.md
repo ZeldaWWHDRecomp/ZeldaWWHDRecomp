@@ -2261,7 +2261,10 @@ the demo and ends it.
     its own animation player), also where its own code has no cutscene mode, as Ho Ho's hasn't. There is no second
     model and nothing is hidden. Its clips come from any archive: its own (`{"archive": "Ah", "file":
     "ah_wait01.bck"}`) or a `game_clips` copy (`{"archive": "AhM", "file": "arms_out.bck"}`, see "Own clips on a game
-    character"). Its own code keeps running (its head, its collision). When the demo ends, it goes back to its routine
+    character"). While the demo drives it, its own code is held (its turn and head toward Link, its moves,
+    its idle clips, its collision); its blink goes on (Ho Ho's), as the game's characters blink in their demo modes, as a game character's own demo mode applies only the demo's data: no
+    fight between its turn and the demo's track. `WWHD_DEMO_RESIDENT_TRACE=1` logs each step what the demo writes
+    (angle, place, clip frame) and whether its own code changed it since (`[demo-resident]`). When the demo ends, it goes back to its routine
     from the demo's last pose: its own animation again, blended in over 8 frames, where the demo left it. A room
     without that character logs it and the demo goes on. `spawn`, `params`, `hidden` and `show` aren't for a resident.
     ```json

@@ -105,8 +105,9 @@ enum : uint32_t {
     CarryArchives = Carry + 0x20,                                   // 8 x the Archives entry of an archive a carried model draws from
     MessageCodeFirst = 0x5D8,  // the demo's message code alternation starts at kDemoMessageCodes[this]
     FloorCheck = Carry + 0x100,                                     // 0xA0: +0 'GND1' once built, +0x20 a dBgS_ObjGndChk (floor_under)
+    ResidentMethods = FloorCheck + 0xA0,                            // 4 x 0x20: residents' process methods with a do-nothing execute
 };
-static_assert(FloorCheck + 0xA0 == kArenaBytes, "story_demo.h kArenaBytes");
+static_assert(ResidentMethods + 0x80 == kArenaBytes, "story_demo.h kArenaBytes");
 uint32_t g_arena = 0;
 Call g_call = nullptr;
 void (*g_original)(Cpu*, uint32_t) = nullptr;
@@ -1481,7 +1482,9 @@ void apply_spawned(Cpu* c) {
 const uint32_t kSetDemoData = GC(0x02527028), kMorfSetAnm = GC(0x025E4A98), kMorfVtable = GD(0x10058CC0);
 constexpr uint32_t kMorfAnm = 0x94, kMorfRate = 0x98, kMorfMode = 0xA6;  // mpAnm; mFrameCtrl rate, attribute
 constexpr float kResidentBlendBack = 8.f;  // frames from the demo's last pose into its own animation again
-struct Resident { std::string id, name; uint32_t actor = 0, process = 0, morf = 0, anm = 0, mode = 0; float rate = 1; bool applied = false; };
+struct Resident { std::string id, name; uint32_t actor = 0, process = 0, morf = 0, anm = 0, mode = 0; float rate = 1; bool applied = false; uint32_t methods = 0;
+    bool written = false; int last_angle = 0; float last[3] = {0, 0, 0};  // the trace: what the demo wrote last step
+};
 std::vector<Resident> g_residents;
 // the character's own animation player: the first mDoExt_McaMorf its actor points at
 uint32_t morf_of(uint32_t actor) {
@@ -1490,6 +1493,34 @@ uint32_t morf_of(uint32_t actor) {
         if (p >= 0x10000000u && p < 0x50000000u && !(p & 3) && ld32(p) == kMorfVtable) return p;
     }
     return 0;
+}
+// a held resident's model where the demo put him: his model's base matrix (J3DModel +0xC8, what his setMtx sets) from
+// his place and turn (Z, X, Y order as the game's actors), scaled by his scale
+// a resident's own blink step (its playTexPatternAnm) by its profile: Ho Ho's daNpcAh_c (0 none known: no blink while held)
+uint32_t resident_blink(uint32_t profile) {
+    switch (profile) {
+    case 0x017D: return GC(0x021E6510);  // daNpcAh_c::playTexPatternAnm
+    default: return 0;
+    }
+}
+void resident_matrix(const Resident& r) {
+    const uint32_t model = ld32(r.morf + 0x90);
+    if (model < 0x10000000u || model >= 0x50000000u) return;
+    const float px = u32_as_f32(ld32(r.actor + 0x314)), py = u32_as_f32(ld32(r.actor + 0x318)), pz = u32_as_f32(ld32(r.actor + 0x31C));
+    const float k = 3.14159265f / 32768.f;
+    const float ax = int16_t(ld16(r.actor + 0x328)) * k, ay = int16_t(ld16(r.actor + 0x32A)) * k, az = int16_t(ld16(r.actor + 0x32C)) * k;
+    const float cx = std::cos(ax), sx = std::sin(ax), cy = std::cos(ay), sy = std::sin(ay), cz = std::cos(az), sz = std::sin(az);
+    // R = Ry * Rx * Rz (mDoMtx ZXYrotM)
+    const float m[3][3] = {{cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx},
+                           {cx * sz, cx * cz, -sx},
+                           {-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx}};
+    const float s[3] = {u32_as_f32(ld32(r.actor + 0x330)), u32_as_f32(ld32(r.actor + 0x334)), u32_as_f32(ld32(r.actor + 0x338))};
+    const float t[3] = {px, py, pz};
+    for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned j = 0; j < 3; ++j) st32(model + 0xC8 + (i * 4 + j) * 4, f32_as_u32(m[i][j]));
+        st32(model + 0xC8 + (i * 4 + 3) * 4, f32_as_u32(t[i]));
+    }
+    for (unsigned i = 0; i < 3; ++i) st32(model + 0x18 + i * 4, f32_as_u32(std::isfinite(s[i]) && s[i] > 0 ? s[i] : 1.f));  // its base scale
 }
 void apply_residents(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);
@@ -1505,6 +1536,20 @@ void apply_residents(Cpu* c) {
             if (!r.actor) LOG("[demo] resident %s (%s): the room has no such character", d.id.c_str(), d.actor.c_str());
             else if (!r.morf) LOG("[demo] resident %s (%s): no animation player (mDoExt_McaMorf) found: its tracks move it, its clips don't play", d.id.c_str(), d.actor.c_str());
             else LOG("[demo] resident %s: the room's %s (profile %04X) taken over, its own animation player %08X (clip %08X)", d.id.c_str(), d.actor.c_str(), ld16(r.actor + 8), r.morf, r.anm);
+            // under the demo only the demo drives him, as a game character's own demo mode does: his own execute (his
+            // turn and head toward Link, his move and ground check, his idle clips) is held, through his process
+            // methods with a do-nothing execute, until the release gives them back. Without that his turn code moved
+            // him up to 11 degrees a step and the demo set him back the next: he juddered between the two.
+            const size_t slot = g_residents.size();
+            static const bool free_run = std::getenv("WWHD_DEMO_RESIDENT_OWN") != nullptr;  // (to compare: his own execute runs)
+            if (r.actor && r.morf && slot < 4 && !free_run) {
+                const uint32_t methods = ld32(r.actor + kSubMethod), held = g_arena + ResidentMethods + uint32_t(slot) * 0x20;
+                for (uint32_t k = 0; k < 0x20; k += 4) st32(held + k, ld32(methods + k));
+                st32(held + 8, kDemo00IsDelete);
+                st32(r.actor + kSubMethod, held);
+                r.methods = methods;
+                LOG("[demo] resident %s: his own execute held while the demo drives him%s", d.id.c_str(), resident_blink(ld16(r.actor + 8)) ? " (his blink goes on)" : " (no blink known for it: its eyes stay)");
+            }
             g_residents.push_back(r);
             it = g_residents.end() - 1;
         }
@@ -1521,7 +1566,29 @@ void apply_residents(Cpu* c) {
         // only what the demo gives it: the slot's translation and rotation flags are on even without a track (its
         // translation then 0,0,0), so its place and angles are taken only from a position or rotation track
         const uint32_t mask = 0x60u | (d.position.keys.empty() ? 0u : 0x2u) | (d.rotation.keys.empty() ? 0u : 0x8u);
+        // what stands there before the demo writes this step: the demo's last values, unless his own code changed them since
+        const int before_angle = int16_t(ld16(it->actor + 0x32A));
+        const float before[3] = {u32_as_f32(ld32(it->actor + 0x314)), u32_as_f32(ld32(it->actor + 0x318)), u32_as_f32(ld32(it->actor + 0x31C))};
         call(c, kSetDemoData, {it->actor, mask, it->morf, kDemoArcName, 0, 0, 0, 0});
+        if (it->methods) {
+            resident_matrix(*it);  // his own setMtx doesn't run while his execute is held
+            // his blink goes on, as the game's characters blink in their demo modes (their texture pattern step runs
+            // beside the demo's data; only their turn, look and move give way to it)
+            if (const uint32_t blink = resident_blink(ld16(it->actor + 8))) call(c, blink, {it->actor});
+        }
+        // the per-frame trace (WWHD_DEMO_RESIDENT_TRACE=1): each step what the demo writes (angle y, place) and what his own
+        // code had written over the demo's last values ("own": none while his execute is held)
+        static const bool trace_each = std::getenv("WWHD_DEMO_RESIDENT_TRACE") != nullptr;
+        if (trace_each) {
+            const int angle = int16_t(ld16(it->actor + 0x32A));
+            const float now[3] = {u32_as_f32(ld32(it->actor + 0x314)), u32_as_f32(ld32(it->actor + 0x318)), u32_as_f32(ld32(it->actor + 0x31C))};
+            const bool own = it->written && (before_angle != it->last_angle || std::fabs(before[0] - it->last[0]) > 0.01f || std::fabs(before[1] - it->last[1]) > 0.01f || std::fabs(before[2] - it->last[2]) > 0.01f);
+            LOG("[demo-resident] %s f%u demo angle %d at %.1f,%.1f,%.1f clip frame %.1f | own %s angle %d at %.1f,%.1f,%.1f%s", it->id.c_str(), demo_frame(), angle, now[0], now[1], now[2],
+                it->morf ? u32_as_f32(ld32(it->morf + 0x9C)) : 0.f, own ? "CHANGED" : "none", before_angle, before[0], before[1], before[2],
+                ld16(it->actor + 8) == 0x017D ? (" | blink " + std::to_string(ld8(it->actor + 0x8B9))).c_str() : "");  // daNpcAh_c::mBtpFrame
+            it->written = true, it->last_angle = angle;
+            for (unsigned k = 0; k < 3; ++k) it->last[k] = now[k];
+        }
         // a clip played once stops on its last frame under his own player too (its once mode, as hold_clips gives the
         // demo's model actors): his execute plays a step more, which wrapped it back to its start
         if (it->morf) {
@@ -1537,6 +1604,8 @@ void apply_residents(Cpu* c) {
 void release_residents(Cpu* c) {
     for (const auto& r : g_residents) {
         if (!alive(r.actor, r.process) || !r.morf) continue;
+        if (r.methods && ld32(r.actor + kSubMethod) >= g_arena + ResidentMethods && ld32(r.actor + kSubMethod) < g_arena + ResidentMethods + 0x80)
+            st32(r.actor + kSubMethod, r.methods);  // his own execute again
         const uint32_t last = ld32(r.morf + kMorfAnm);
         if (last != r.anm && r.anm) {
             Cpu k = *c;
