@@ -210,6 +210,7 @@ struct Warp {
 };
 struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
+    bool search_events = false;  // "search_events": the fortress's searchlight catch events in its list (wwhd_search_find)
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
     Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
@@ -493,7 +494,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+        if (!keys(v, {"id", "template", "kind", "music_like", "search_events", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
@@ -561,6 +562,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (!id(Value(k))) return why = at + "lights: \"" + k + "\" is not a name (lowercase letters, digits, - _ . (1 to 32))", false;
                 if (!parse_light(l, s.lights[k], w)) return why = at + "light \"" + k + "\": " + w, false;
             }
+        }
+        if (v.get("search_events").type != Value::Null) {
+            if (v.get("search_events").type != Value::Bool) return why = at + "search_events is true or false", false;
+            s.search_events = v.get("search_events").boolean;
         }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
@@ -1432,7 +1437,8 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         r["events"].array.push_back(shot_event_value(water_event_name(room.room), w.camera_target, 0, w.camera_position, w.camera_target, w.seconds));
     }
     // a searchlight that catches Link orders the fortress's catch events by name (stage_events.search_event)
-    if (std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
+    // (or the stage asks for them: a mod's own lamp plays the catch through wwhd_search_find)
+    if (s.search_events || std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
             return std::any_of(room.actors.begin(), room.actors.end(), [](const RoomActor& a) { return a.actor == "searchlight" && a.puzzle.caught; });
         })) {
         if (r.get("events").type != Value::Array) r["events"].type = Value::Array;

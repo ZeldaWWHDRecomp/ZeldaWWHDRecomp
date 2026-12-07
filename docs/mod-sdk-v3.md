@@ -1644,6 +1644,23 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### A lamp's catch (`wwhd_search_find`)
+
+A mod lamp can catch Link as the Forsaken Fortress's searchlight does (d_a_obj_search `modeFind`):
+
+```c
+u32 wwhd_search_find(wwhd_actor_handle lamp, f32 lens_x, f32 lens_y, f32 lens_z,
+                     const char* stage, u32 room, u32 point);
+```
+
+The lamp (one of the mod's actors) orders the fortress's catch event: `Search_Light_Find`, or `_With_Barrel`
+with Link in a barrel, or `_Wall` with his back to a wall, with its camera. Link turns to face the lens. When the
+event ends, the alarm (SE 0x834, which the mod starts when its light finds him) stops and Link goes to `stage`
+(`"stage:<id>"` of the mod's own stages, or a game stage name) at `room` and `point`. The stage needs the catch
+events in its list: `"search_events": true` on a mod stage (a stage with a searchlight that has `caught` gets them
+too). It returns 0 and logs why when a catch or another event runs, Link isn't in the world, the lamp isn't the
+mod's, or the stage has no catch events.
+
 ### Light spots
 
 A lamp of your own can light the ground the way the Forsaken Fortress's searchlights do: a lit disc where its beam

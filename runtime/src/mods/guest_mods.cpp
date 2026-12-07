@@ -130,6 +130,7 @@
 #include "../platform/host.h"
 #include "wwhd_guest_abi.h"
 #include "light_spot.h"
+#include "search_find.h"
 
 namespace {std::recursive_mutex&native_hook_mutex(){static std::recursive_mutex mutex;return mutex;}
 std::atomic<bool> native_hooks_sealed{false},native_hooks_fault{false},guest_init_started{false};
@@ -209,7 +210,8 @@ bool g_world_scenes=false;
 bool g_native_scenes=false;  // native scene playback can run (set once in init): the game-thread binding
 bool g_actor_profile_import=false;
 thread_local bool g_actor_profile_entry=false;
-bool g_particle_import=false;  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
+bool g_particle_import=false;bool g_search_import=false;  // a loaded code mod imports wwhd_search_find
+  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
 std::mutex g_hud_mutex;
 thread_local bool g_map_hud_draw=false;
 uint32_t map_hud_owner(const Loaded& mod){return uint32_t(&mod-g_loaded.data())+1;}
@@ -1393,6 +1395,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_native_actor_profile_register",svc_native_actor_profile_register},
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
+    {"wwhd_search_find",svc_search_find},
     {"wwhd_light_spot",svc_light_spot},{"wwhd_light_spot_strength",svc_light_spot_strength},
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},{"wwhd_actor_set_scale",svc_actor_set_scale},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
@@ -1439,6 +1442,7 @@ PpcFunc service(const char* name) {
     }
     if (!strcmp(name,"wwhd_native_actor_profile_register")) g_actor_profile_import=true;
     if (!strcmp(name, "wwhd_actor_particle") || !strcmp(name, "wwhd_particle_at")) g_particle_import = true;  // particle scratch
+    if (!strcmp(name, "wwhd_search_find")) g_search_import = true;  // its scratch (search_find::configure)
     if (!strncmp(name, "wwhd_mail_", 10)) story_mail::note_import();  // the postbox hooks are needed
     if (!strncmp(name, "wwhd_chart_", 11)) {  // the sea chart hooks are needed, and the chart list's captions
         story_chart::note_import();
@@ -2072,6 +2076,7 @@ void init() {
         if(!story_particles::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},particle_scratch,story_particles::kScratchBytes,particle_mask))
             exception_report::raise("Curated particle scratch unavailable");
     }
+    if(g_search_import)search_find::configure(mem::runtime_alloc(0x40,16));
     story_scenes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(g_world_scenes)story_scenes::set_scratch_memory(mem::runtime_alloc(story_scenes::kScratchBytes,16));
     // Mod demos (story_demo.h): their guest record and data, only when a declared scene has a demo step.
@@ -2523,6 +2528,7 @@ void logic_service(Cpu* c) {
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.
     if(g_native_scenes)story_native_event_game_thread::observe_logic(c);
+    search_find::tick(c);  // a lamp's catch (wwhd_search_find): after the actors' execute, as the searchlight's own
     const bool beacon=std::getenv("WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK")!=nullptr;
     const bool sparkle=!beacon&&std::getenv("WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK")!=nullptr;
     const char* probe=beacon?"WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK":sparkle?"WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK":"WWHD_TEST_PARTICLE_DOOR_DEBRIS_TICK";

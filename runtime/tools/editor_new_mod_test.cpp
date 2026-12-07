@@ -492,6 +492,11 @@ void stage_commands(const fs::path& root) {
     CHECK(ok(s.run("add_stage", json(R"({"id": "ice2", "ground": "assets/room.glb", "kit": 3})"))));
     CHECK(s.manifest("dun")->get("stages").array.back().get("rooms").array[0].get("kit").number == 3);
     CHECK(!ok(s.run("add_stage", json(R"({"id": "ice3", "ground": "assets/room.glb", "kit": "MiniHyo"})"))));
+    // the fortress's searchlight catch events in the stage's list (wwhd_search_find): set_stage_field search_events
+    CHECK(ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "search_events", "value": true})"))) &&
+          s.manifest("dun")->get("stages").array[0].get("search_events").boolean);
+    CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "search_events", "value": "yes"})"))));
+    CHECK(ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "search_events", "value": null})"))));
 }
 
 // editor gap 3: a ground's bounds with its node's transform and positions read from the BIN chunk (no min / max)

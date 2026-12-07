@@ -877,6 +877,22 @@ int main() {
         bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"",
                          "\"id\": \"guard\", \"actor\": \"bokoblin\", \"sets\": 7, \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"", "not both");
         assert(!bad);
+        // "search_events": the fortress's three searchlight catch events in the stage's list (wwhd_search_find), as a
+        // caught searchlight gets them; refused when not a boolean
+        {
+            std::string with = sky;
+            with.replace(with.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": true");
+            std::vector<Stage> o;
+            std::string w;
+            assert(parse(parse_json(with), o, w) && o[0].search_events);
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            unsigned searches = 0;
+            for (const auto& e : rr.get("events").array) searches += e.get("search").type == Value::String;
+            assert(searches == 3);
+            std::string bad = sky;
+            bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
+            assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
+        }
     }
 
 
