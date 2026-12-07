@@ -1137,11 +1137,19 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!host_->set_stage_switch(pkg->mod, unsigned(no), on, why)) return r;
         r["switch"] = double(no);
         r["on"] = on;
+        std::string note;
         if (!why.empty()) {  // queued: the game thread was busy, it sets it at its next step
-            r["note"] = why;
+            note = why;
             r["queued"] = true;
             why.clear();
         }
+        // the editor's view holds the game still: its actors (a door's bars, a gate, a chest that appears) answer the
+        // switch when Play resumes, as the game's own do at their next step (a room reload or a stop with Restore at
+        // Stop makes them from the saved switches instead)
+        const bool playing = host_->playing();
+        r["playing"] = playing;
+        if (!playing) note += std::string(note.empty() ? "" : " ") + "The game is held in the editor's view: its doors, gates and chests answer the switch when Play resumes (play).";
+        if (!note.empty()) r["note"] = note;
         ok = true;
         return r;
     }
