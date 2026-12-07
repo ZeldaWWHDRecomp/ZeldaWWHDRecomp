@@ -241,12 +241,12 @@ int main() {
         // room 1 is the door's second room (its back): he faces away from the door's way (270 + 180), his dash goes into room 1
         assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
         const Spawn& d1 = o[0].rooms[1].spawns[0];
-        assert(d1.start == "door" && d1.door == 0 && d1.position.x == -1000 && d1.position.z == 0 && std::fabs(d1.angle - 90) < 1e-9);
+        assert(d1.start == "door" && d1.door == 0 && std::fabs(d1.position.x - -992) < 1e-3 && std::fabs(d1.position.z) < 1e-3 && std::fabs(d1.angle - 90) < 1e-9);  // 8 units into room 1
         // room 0 is its first room (its front): he faces the door's way (270, written -90)
         assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
-        assert(std::fabs(o[0].rooms[0].spawns[0].angle - -90) < 1e-9 && o[0].rooms[0].spawns[0].position.x == -1000);
+        assert(std::fabs(o[0].rooms[0].spawns[0].angle - -90) < 1e-9 && std::fabs(o[0].rooms[0].spawns[0].position.x - -1008) < 1e-3);
         const Value rr = recipe(o[0], "Zaaaaaa", names, [](const std::string& p) { return "/pkg/" + p; });
-        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number == -1000);
+        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && std::fabs(rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number - -1008) < 1e-3);
         // a locked door stays shut: refused
         std::string locked = with("\"angle\": 270, \"rooms\": [0, 1]}", "\"angle\": 270, \"rooms\": [0, 1], \"lock\": \"small_key\"}");
         const size_t at = locked.find("\"start\": \"fall\"");

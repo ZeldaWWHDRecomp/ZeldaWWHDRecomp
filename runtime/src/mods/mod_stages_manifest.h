@@ -66,6 +66,7 @@ struct Place {
     unsigned room = 0, point = 0;
     bool operator==(const Place&) const = default;
 };
+inline constexpr double kDoorSpawnInside = 8;  // a door spawn's step into its room from the door (the game: within 10)
 struct Spawn {
     unsigned point = 0;
     Point position;
@@ -994,9 +995,15 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 // its front (the side `angle` faces) is room a's: coming into room a he faces the door's way
                 const double rad = d.angle * 3.14159265358979323846 / 180;
                 const bool front = d.a == d.b ? (sp.position.x - d.position.x) * std::sin(rad) + (sp.position.z - d.position.z) * std::cos(rad) >= 0 : d.a == r.room;
-                sp.position = d.position;
                 sp.angle = std::fmod(d.angle + (front ? 0.0 : 180.0) + 360.0, 360.0);
                 if (sp.angle > 180) sp.angle -= 360;
+                // kDoorSpawnInside units into the room from the door's plane: on the room's own floor (the doorway's
+                // threshold is where the two rooms' floors meet: standing on the seam he slipped through and fell),
+                // still within the game's 10 units of the door
+                const double face = sp.angle * 3.14159265358979323846 / 180;
+                sp.position = d.position;
+                sp.position.x += std::sin(face) * kDoorSpawnInside;
+                sp.position.z += std::cos(face) * kDoorSpawnInside;
             }
         const Value& entries = v.get("entries");
         if (entries.type != Value::Null && (entries.type != Value::Array || entries.array.size() > kMaxEntries)) return why = at + "entries must be a list of up to " + std::to_string(kMaxEntries), false;
