@@ -70,7 +70,12 @@ struct Spawn {
     unsigned point = 0;
     Point position;
     double angle = 0;          // degrees about the vertical axis (0: towards +z, 90: towards +x)
-    std::string start = "stand";  // or "fall"
+    // "stand", "fall" (he drops in from above) or "door": he comes through door `door` of the stage (its index) out
+    // of this room into the room on its other side, as the game's dungeon rooms are entered (spawn mode 6, the stage
+    // event SHUTTER_START: the door opens, he dashes a step through, it closes behind him). The game finds the door
+    // within 10 units of the spawn, so parse puts a door spawn in the doorway, facing the other room.
+    std::string start = "stand";
+    int door = -1;
     bool operator==(const Spawn&) const = default;
 };
 struct Exit {
@@ -734,13 +739,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (spawns.type != Value::Array || spawns.array.empty() || spawns.array.size() > kMaxSpawns) return why = rat + "spawns must be a list of 1 to " + std::to_string(kMaxSpawns), false;
             for (const auto& sv : spawns.array) {
                 Spawn sp;
-                if (!keys(sv, {"point", "position", "angle", "start"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
+                if (!keys(sv, {"point", "position", "angle", "start", "door"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
                     return why = rat + "a spawn has a point (0..99) and a position", false;
                 if (sv.get("angle").type != Value::Null && !number(sv.get("angle"), -360, 360, sp.angle)) return why = rat + "invalid spawn angle", false;
                 if (sv.get("start").type != Value::Null) {
                     sp.start = sv.get("start").string();
-                    if (sp.start != "stand" && sp.start != "fall") return why = rat + "a spawn's start is stand or fall", false;
+                    if (sp.start != "stand" && sp.start != "fall" && sp.start != "door") return why = rat + "a spawn's start is stand, fall or door", false;
                 }
+                unsigned door_index = 0;
+                if ((sp.start == "door") != (sv.get("door").type != Value::Null) || (sp.start == "door" && !integer(sv.get("door"), 0, 63, door_index)))
+                    return why = rat + "a door spawn (\"start\": \"door\") names the stage's door it comes in through: \"door\" its index in doors (0 = the first)", false;
+                if (sp.start == "door") sp.door = int(door_index);
                 if (!points.insert(sp.point).second) return why = rat + "spawn point " + std::to_string(sp.point) + " is used twice in the stage", false;
                 r.spawns.push_back(sp);
             }
@@ -974,6 +983,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             }
             s.doors.push_back(d);
         }
+        // door spawns: Link starts in the doorway of a plain door of the spawn's room and comes through it into the
+        // room on its other side. Measured in the game: the door's event takes him to the room on the door's other side
+        // from the spawn's room (facing the other way he dashed into the spawn's own room, which then was no longer his,
+        // and fell through it); in the doorway itself, as Nintendo's spawns stand (on the seam 8 units off he slipped).
+        for (auto& r : s.rooms)
+            for (auto& sp : r.spawns) {
+                if (sp.start != "door") continue;
+                const std::string sat = at + "spawn " + std::to_string(sp.point) + ": ";
+                if (sp.door < 0 || size_t(sp.door) >= s.doors.size()) return why = sat + "the stage has no door " + std::to_string(sp.door) + " (doors 0.." + std::to_string(int(s.doors.size()) - 1) + ")", false;
+                const Door& d = s.doors[size_t(sp.door)];
+                if ((d.a != r.room && d.b != r.room) || d.a == d.b)
+                    return why = sat + "door " + std::to_string(sp.door) + " is not a door between room " + std::to_string(r.room) + " and another room", false;
+                if (d.lock != "none" || d.back.given())
+                    return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
+                // he faces the other room: from room a (the door's front, the side `angle` faces) he faces its back
+                sp.angle = std::fmod(d.angle + (d.a == r.room ? 180.0 : 0.0) + 360.0, 360.0);
+                if (sp.angle > 180) sp.angle -= 360;
+                sp.position = d.position;
+            }
         const Value& entries = v.get("entries");
         if (entries.type != Value::Null && (entries.type != Value::Array || entries.array.size() > kMaxEntries)) return why = at + "entries must be a list of up to " + std::to_string(kMaxEntries), false;
         for (const auto& nv : entries.array) {

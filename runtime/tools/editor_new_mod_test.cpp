@@ -350,6 +350,25 @@ void stage_commands(const fs::path& root) {
         CHECK(l.get("actor_heap_kib").number == 97 && l.get("actor_heap_max_kib").number == 8704 && l.get("collision_models").number == 1 &&
               l.get("targets").number == 4 && l.get("bodies_max").number == 240);
     }
+    // a door spawn (the game's arrival through a door): the room's nearest door, or "door" its index; a locked door
+    // stays shut, so only a plain one takes it; the parse puts the spawn in its doorway, facing the room he comes into (the spawn is the other room's)
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "start": "door"})"));
+    CHECK(!ok(r) && error_of(r).find("plain door") != std::string::npos);  // the key door is the room's only one
+    host.where.position = {100, 0, -600};
+    CHECK(ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "door", "to_room": 1})"))));
+    host.where.position = {100, 0, -400};
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "start": "door", "door": 1})"));
+    CHECK(ok(r) && r.get("result").get("added").get("start").string() == "door" && r.get("result").get("added").get("door").number == 1 &&
+          r.get("result").get("note").string().find("doorway") != std::string::npos);
+    {   // the spawn is room 1's (he comes from there through door 1 into room 0)
+        const auto& rooms = s.manifest("dun")->get("stages").array[0].get("rooms").array;
+        CHECK(rooms[1].get("spawns").array.back().get("start").string() == "door" && rooms[0].get("spawns").array.back().get("start").string() != "door");
+    }
+    CHECK(!ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "start": "door", "door": 7})"))));  // no such door
+    CHECK(!ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "start": "walk"})"))));
+    CHECK(!ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "door": 1})"))));  // door without start door
+    CHECK(ok(s.run("undo")) && ok(s.run("undo")));  // the spawn and the plain door
+    host.where.position = {100, 0, 200};
     // the game's lava floor at Link's feet, turned his way, with its size (default 10 m square), and the heat haze;
     // its size changes with set_stage_field (the picture's corner handle and the Stages panel use it); one undo step each
     host.where.angle = 0x4000;  // facing +x
