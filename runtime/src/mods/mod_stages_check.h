@@ -571,7 +571,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
             for (const auto& r : s.rooms) {
                 if (r.water.given && r.water.has_camera && r.water.sw.value == sw) other = "room " + std::to_string(r.room) + "'s water";
                 for (const auto& a : r.actors)
-                    if ((gate_kind(a.actor) && a.gate.cutscene && a.gate.sw.value == sw) || (a.actor == "chest" && a.puzzle.appears_on.given() && a.puzzle.appears_on.value == sw))
+                    if ((gate_kind(a.actor) && a.gate.cutscene && a.gate.sw.given() && a.gate.sw.value == sw) || (a.actor == "chest" && a.puzzle.appears_on.given() && a.puzzle.appears_on.value == sw))
                         other = a.actor + " " + a.id;
             }
             if (!other.empty())

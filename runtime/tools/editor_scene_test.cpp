@@ -576,6 +576,10 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a mod model's draw distance (set_actor cull_far): set, out of range refused, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 10})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 100})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": null})"))) && valid(s));
     CHECK(ok(s.run("add_scene", params(R"({"id": "flight"})"))));
     // a new demo step: the fly camera's view as its first camera key, 120 frames (240 on the timeline)
     Value r = s.run("add_scene_step", params(R"({"scene": "flight", "type": "demo"})"));
