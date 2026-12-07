@@ -656,8 +656,6 @@ what is on `devel` and not released yet (also in the
   `"stage:<mod>/<id>"`, `"stage:<id>"` or its id, and an actor, a room path or a scene's room / area trigger placed in
   one of the mod's stages is stored as `"stage:<id>"`, not by the stage's game name (a hash another installed mod's
   stage can push aside, so not the same on every computer).
--- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
-- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
 - **Editor: small things an MCP client tripped over.**
   - Chests read one set of item names: `green_rupee` ... `silver_rupee` and `heart_piece`, in stage chests, world
     chests and charts alike; the older `rupee_green` ... and `piece_of_heart` are read as the same items.
