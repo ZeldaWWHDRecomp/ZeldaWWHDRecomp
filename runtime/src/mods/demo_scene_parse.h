@@ -279,7 +279,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "ground"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -380,6 +380,10 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                         return fail(why, "demo actor data needs frame, id and hex bytes");
                     x.data.push_back(item);
                 }
+            }
+            if (a.object.contains("ground")) {
+                if (x.kind != Actor::Kind::Character || a.get("ground").type != Value::Bool) return fail(why, "demo actor " + x.id + ": ground (true or false) is for a character (one of the mod's placed actors)");
+                x.ground = a.get("ground").boolean;
             }
             if (a.object.contains("hidden") || a.object.contains("show")) {
                 if (x.kind != Actor::Kind::Game || x.spawn != !a.object.contains("spawn") || x.own || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors (no params; \"spawn\" may only be false)");

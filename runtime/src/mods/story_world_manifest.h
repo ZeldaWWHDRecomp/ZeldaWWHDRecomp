@@ -894,7 +894,8 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
 // the track moves it and its wait when it stands (story_demo.cpp: a demo's character of the people class). The
 // villagers with a walk of their own walk (uo1-uo3, um1-um2; story_resident_types.h kWalkers); speed (units a
 // second) 0.5 to 2 times the villager's own pace (default: its pace). The first point is where it starts (it
-// is put there), the last where it stands after. `demo`: the walk as a demo step ("type": "demo").
+// is put there), the last where it stands after; between them it keeps to the floor (a slope, stairs: the demo's
+// "ground"). `demo`: the walk as a demo step ("type": "demo").
 namespace world_manifest {
 inline constexpr unsigned kResidentTurnFrames=4;  // demo frames (30 a second) a corner's turn takes on each side of it
 inline const char* resident_code(const Value& m,const std::string& name){
@@ -939,7 +940,7 @@ inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::s
         if(before>last)rotation["keys"].array.push_back(key(before,vec(0,yaw[i-1],0)));
         if(after>unsigned(rotation["keys"].array.back().get("frame").number))rotation["keys"].array.push_back(key(after,vec(0,yaw[i],0)));
     }
-    Value actor;actor["id"]="walker";actor["character"]=who;actor["position"]=std::move(position);actor["rotation"]=std::move(rotation);
+    Value actor;actor["id"]="walker";actor["character"]=who;actor["position"]=std::move(position);actor["rotation"]=std::move(rotation);actor["ground"]=true;  // on the floor between its points (a slope, stairs)
     demo=Value();demo["type"]="demo";demo["frames"]=double(frames);demo["actors"].type=Value::Array;demo["actors"].array.push_back(std::move(actor));
     // the camera: a demo without one would take the game's own view behind Link
     WorldPoint e{},t{};
