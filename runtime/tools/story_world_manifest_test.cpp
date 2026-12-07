@@ -554,6 +554,43 @@ int main() {
         assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
         spec.night_only=false;assert(mod_searchlight::shines(spec,12));
     }
+    { // a searchlight's head (try-4's beacon): a bone of a skinned lamp turns instead of the whole lamp; its turn in the lamp's
+      // own space: yaw about +y, then pitch about +x (down positive), from a rest pose along +z
+        auto m=mods::json::parse(R"({"models":[{"id":"beacon","source":"assets/beacon.glb","kind":"skinned"},{"id":"stack","source":"assets/stack.glb"}],
+          "actors":[{"id":"lamp","kind":"mod","model":"beacon","stage":"stage:isle","room":0,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"},
+          "searchlight":{"path":[{"x":0,"y":0,"z":0},{"x":100,"y":0,"z":0}],"head":"head"}}]})");
+        if(!parse_actors(m,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(m,actors,why)&&actors[0].searchlight.head=="head");
+        auto bad=m;bad["actors"].array[0]["searchlight"]["turn"]=false;assert(!parse_actors(bad,actors,why));
+        bad=m;bad["actors"].array[0]["model"]="stack";assert(!parse_actors(bad,actors,why)&&why.find("skinned")!=std::string::npos);
+        auto turn=[](const std::array<float,4>& q,std::array<float,3> v){  // v' = q v q*
+            const float x=q[0],y=q[1],z=q[2],w=q[3];
+            const float cx=y*v[2]-z*v[1],cy=z*v[0]-x*v[2],cz=x*v[1]-y*v[0];
+            return std::array<float,3>{v[0]+2*(w*cx+y*cz-z*cy),v[1]+2*(w*cy+z*cx-x*cz),v[2]+2*(w*cz+x*cy-y*cx)};
+        };
+        const auto east=turn(mod_searchlight::head_turn(90,0),{0,0,1});assert(std::fabs(east[0]-1)<1e-4f&&std::fabs(east[2])<1e-4f);
+        const auto down=turn(mod_searchlight::head_turn(0,90),{0,0,1});assert(std::fabs(down[1]+1)<1e-4f);
+        const auto both=turn(mod_searchlight::head_turn(90,45),{0,0,1});assert(std::fabs(both[0]-0.7071f)<1e-3f&&std::fabs(both[1]+0.7071f)<1e-3f);
+    }
+    { // a mod model that moves on a stage switch ("switch_move", mod_switch_move.h): the field, its refusals, the steady pace
+        auto bars=valid_mod;auto& a=bars["actors"].array[0];a["stage"]="stage:isle";
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","off_switch":"court-clear","move":{"x":0,"y":720,"z":0},"seconds":1.5,"sound":10345})");
+        if(!parse_actors(bars,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(bars,actors,why)&&actors[0].switch_move.enabled&&actors[0].switch_move.on=="dial"&&actors[0].switch_move.off=="court-clear"&&
+               actors[0].switch_move.move[1]==720&&actors[0].switch_move.seconds==1.5f&&actors[0].switch_move.sound==10345);
+        for(const char* bad:{R"({"switch":"dial"})",R"({"switch":"Dial","move":{"x":0,"y":1,"z":0}})",R"({"switch":"dial","move":{"x":0,"y":0,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":60})",R"({"switch":"dial","off_switch":"dial","move":{"x":0,"y":100,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"speed":3})"}){
+            a["switch_move"]=mods::json::parse(bad);assert(!parse_actors(bars,actors,why));}
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0}})");a["stage"]="sea";assert(!parse_actors(bars,actors,why));  // a mod stage's
+        // the pace: 1 s is 30 steps out; it starts moving once (its sound), arrives, and goes back as steadily
+        mod_switch_move::Spec sm;std::string w;assert(mod_switch_move::parse(mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":1})"),sm,w));
+        float at=0;bool moving=false;unsigned starts=0;
+        for(int k=0;k<29;++k)starts+=mod_switch_move::step(at,true,sm,moving);
+        assert(starts==1&&moving&&at<1&&at>0.9f);
+        mod_switch_move::step(at,true,sm,moving);mod_switch_move::step(at,true,sm,moving);assert(at==1&&!moving);
+        assert(mod_switch_move::step(at,false,sm,moving)&&at<1);
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());
@@ -786,6 +823,11 @@ int main() {
     ]}])");
     assert(parse_scenes(extended,scenes,why)&&scenes[0].steps[0].frames==90&&scenes[0].steps[0].camera_keys.size()==3&&scenes[0].steps[4].successors==std::vector<size_t>({5,7})&&scenes[0].steps[4].choices[1].next_step==7&&scenes[0].steps[4].default_choice==1&&scenes[0].steps[5].successors==std::vector<size_t>({6}));
     auto bad_scene=[&](Value data){assert(!parse_scenes(data,scenes,why)&&scenes.empty()&&!why.empty());};
+    // a music step with the game's own track (bgm, mod_game_bgm.h): by name, not with a cue, and only a name the game has
+    v=extended;v["scenes"].array[0]["steps"].array[5]=mods::json::parse(R"({"id":"left","type":"music","bgm":"MBOSS","action":"start","next":"left-end"})");
+    assert(parse_scenes(v,scenes,why)&&scenes[0].steps[5].bgm==0x80000019u&&scenes[0].steps[5].cue.empty()&&mod_game_bgm::find("TETRA_MEET")==0x80000012u);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="BOSS_THEME";bad_scene(v);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="MBOSS";v["scenes"].array[0]["steps"].array[5]["cue"]="calm";bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.back()["frames"]=1;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array[0]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.resize(1);bad_scene(v);

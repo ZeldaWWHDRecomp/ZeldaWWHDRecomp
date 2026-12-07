@@ -392,6 +392,14 @@ void stage_commands(const fs::path& root) {
     CHECK(!ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "door": 1})"))));  // door without start door
     CHECK(ok(s.run("undo")) && ok(s.run("undo")));  // the spawn and the plain door
     host.where.position = {100, 0, 200};
+    {   // a checkpoint at Link's feet, facing his way: where a fall brings him back
+        host.where.angle = 0x4000;  // facing +x
+        r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "checkpoint", "id": "landing"})"));
+        CHECK(ok(r) && r.get("result").get("added").get("angle").number == 90 && r.get("result").get("added").get("size").get("x").number == 400 &&
+              s.manifest("dun")->get("stages").array[0].get("checkpoints").array.size() == 1);
+        CHECK(ok(s.run("undo")));
+        host.where.angle = 0;
+    }
     {   // the acceptance test's small gaps: a door of one room (a keep's way in with its grille) from place_in_stage; a
         // searchlight at an exact position stays there; set_stage_field starts a list the stage hasn't got; check_package
         // fails while check_stage has an error

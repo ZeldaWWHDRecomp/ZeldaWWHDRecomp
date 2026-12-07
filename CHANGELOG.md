@@ -19,6 +19,18 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Scenes: the game's own music.** A scene's music step can start a game track by name (`"bgm": "MBOSS"`) and fade
+  the game's music out, as the game's events do, without code. `list_game_music` lists the tracks.
+  (`docs/mod-sdk-v3.md`, scene music.)
+- **Mods: models that move on a switch.** A mod model in a mod stage can move while a switch of the stage is on and
+  back when it is off (`"switch_move"`: the court's bars that rise for a fight, a grate, a bridge), with its collision
+  and a game sound, as the game's gates move. In the world editor and MCP (`set_actor` `switch_move`).
+  (`docs/mod-sdk-v3.md`, "Models that move on a switch".)
+- **Mod stages: checkpoints.** Once Link has stood in a stage's checkpoint, a fall brings him back there, as the
+  game's doors move his restart point (`"checkpoints"`, `place_in_stage` `checkpoint`). (`docs/mod-stages.md`,
+  "Checkpoints".)
+- **Mods: a searchlight's head turns, its body stays.** A data searchlight can turn only a bone of its model (`"head"`),
+  as the fortress's lamp turns its head. (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
 - **Demos: actors that move through a message.** A demo actor with `"moves_through_hold": true` keeps moving along
   its tracks while a demo message waits for the press (the camera and the others wait). In the editor and MCP
   (`edit_demo_actor`). (`docs/mod-sdk-v3.md`, demo messages.)

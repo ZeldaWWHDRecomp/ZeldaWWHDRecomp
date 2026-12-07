@@ -1019,6 +1019,25 @@ void logic(Cpu* c) {
                 e.style == "hole" ? "falls into" : "goes into", b.info.id.c_str(), b.info.name.c_str(), e.to_room, e.to_point);
             return;
         }
+    // the checkpoints of the stage Link is in: standing in one makes its place where he comes back after a fall, as the
+    // game's doors and his own arrival set it (dSv_restart_c::setRoom: the room, the place and the heading)
+    for (const auto& b : g_stages) {
+        if (b.info.name != p.stage) continue;
+        for (const auto& cp : b.stage.checkpoints) {
+            if (int(cp.room) != p.room || !inside(cp, p.pos[0], p.pos[1], p.pos[2])) continue;
+            const uint32_t save = ld32(kSavePtr);
+            if (!save) break;
+            const uint32_t restart = save + 0x20 + 0x1128;  // dSv_info_c::mRestart
+            const int16_t angle = int16_t(std::lround(cp.angle * 32768.0 / 180.0));
+            const bool same = int8_t(ld8(restart)) == int8_t(cp.room) && std::fabs(ldf32(restart + 0x18) - float(cp.position.x)) < 1 &&
+                              std::fabs(ldf32(restart + 0x20) - float(cp.position.z)) < 1 && int16_t(ld16(restart + 0x16)) == angle;
+            if (same) continue;
+            st8(restart, uint8_t(int8_t(cp.room)));  // mRestartRoom
+            stf32(restart + 0x18, float(cp.position.x)), stf32(restart + 0x1C, float(cp.position.y)), stf32(restart + 0x20, float(cp.position.z));  // mRestartPos
+            st16(restart + 0x16, uint16_t(angle));  // mRestartAngle
+            LOG("[mod-stages] checkpoint %s/%s: a fall now brings Link back here (room %u)", b.info.id.c_str(), cp.id.c_str(), cp.room);
+        }
+    }
     // the return warps of the stage Link is in
     for (const auto& b : g_stages) {
         if (b.info.name != p.stage) continue;

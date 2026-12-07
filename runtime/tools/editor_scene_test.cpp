@@ -1085,6 +1085,19 @@ void demo_pickers() {
     CHECK(editor::bfres_bones(std::vector<uint8_t>(16, 0)).empty());
 }
 
+// the game's music: list_game_music lists its tracks; add_scene_step music with a bgm plays it, without the default cue
+void game_music() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    Value r = s.run("list_game_music", params(R"({"has": "MBOSS"})"));
+    CHECK(ok(r) && r.get("result").get("tracks").array.size() == 2 && r.get("result").get("tracks").array[0].get("name").string() == "MBOSS");
+    CHECK(ok(s.run("add_scene", params(R"({"id": "court"})"))));
+    r = s.run("add_scene_step", params(R"({"scene": "court", "type": "music", "fields": {"bgm": "MBOSS"}})"));
+    CHECK(ok(r) && step_at(s, "court", 1).get("bgm").string() == "MBOSS" && step_at(s, "court", 1).get("cue").type == Value::Null);
+    CHECK(!ok(s.run("add_scene_step", params(R"({"scene": "court", "type": "music", "fields": {"bgm": "NO_SUCH"}})"))));
+}
+
 void docs_table(const char* path) {
     std::ifstream f(path);
     std::stringstream text;
@@ -1277,6 +1290,7 @@ int main(int argc, char** argv) {
     play_testing();
     strike_reach_heights();
     answer_scenes();
+    game_music();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

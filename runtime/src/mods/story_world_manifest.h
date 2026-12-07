@@ -4,6 +4,8 @@
 #include "game_item_names.h"
 #include "light_spot.h"
 #include "mod_searchlight.h"
+#include "mod_switch_move.h"
+#include "mod_game_bgm.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -119,7 +121,8 @@ struct ManifestActor {
     ManifestLookAt look_at;ManifestPath path;
     particle_emitter::Spec emitter;  // "emitter": a continuous game particle effect (particle_emitter.h)
     ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
-    mod_searchlight::Spec searchlight;  // "searchlight": a lamp that sweeps, lights and catches as the fortress's (mod_searchlight.h)
+    mod_searchlight::Spec searchlight;
+    mod_switch_move::Spec switch_move;  // "switch_move": it moves while a stage switch is on (mod_switch_move.h)  // "searchlight": a lamp that sweeps, lights and catches as the fortress's (mod_searchlight.h)
     // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
     // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
     float cull_far=0;
@@ -173,7 +176,7 @@ struct SceneStep {
     std::string id,next,clip,quest_place,cue,music_action,particle,easing="linear";
     std::vector<size_t> successors;std::vector<SceneCameraKey> camera_keys;
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
-    std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
+    std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;uint32_t bgm=0;std::string bgm_name;  // bgm: a music step's game track (mod_game_bgm.h), 0 for a mod cue
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
     float fovy=0;  // Camera, CameraPath, CameraFollow: the field of view in degrees (dCamera_c::Set with fovY; 0: the game's)
     float target_ease=0;  // Camera with target_actor: the fraction of the way to the actor the target moves each game step (cLib_addCalc's scale; 0: it is on the actor)
@@ -645,7 +648,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","cull_far","emitter"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","switch_move","cull_far","emitter"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
@@ -736,10 +739,15 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
             }
             if(const auto& ls=v.get("light_spot");ls.type!=Value::Null&&!light_spot_field(ls,a.light_spot,why))return false;  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+            if(const auto& sm=v.get("switch_move");sm.type!=Value::Null){  // it moves on a stage switch (docs/mod-sdk-v3.md "Models that move on a switch")
+                if(v.get("stage").string().rfind("stage:",0)!=0)return why="actor "+a.id+": switch_move reads a switch of a mod stage: the actor stands in one (\"stage\": \"stage:<id>\")",false;
+                if(!mod_switch_move::parse(sm,a.switch_move,why))return why="actor "+a.id+": "+why,false;
+            }
             if(const auto& sl=v.get("searchlight");sl.type!=Value::Null){  // a lamp that sweeps and catches (docs/mod-sdk-v3.md "Searchlights of your own")
                 if(a.light_spot.enabled)return why="actor "+a.id+": a searchlight lights its own spot: not with light_spot",false;
                 if(!mod_searchlight::parse(sl,a.searchlight,why))return why="actor "+a.id+": "+why,false;
                 if(a.searchlight.beam==a.id)return why="actor "+a.id+": its searchlight beam is another mod actor (the beam's model)",false;
+                if(!a.searchlight.head.empty()&&!skinned_model)return why="actor "+a.id+": its searchlight head is a bone: the lamp's model must be skinned",false;
             }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}
@@ -1106,7 +1114,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
             else if(type=="branch")step_keys=keys(fields,{"type","switch","flag","on","off"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
-            else if(type=="music")step_keys=keys(fields,{"type","cue","action","fade_frames"});
+            else if(type=="music")step_keys=keys(fields,{"type","cue","bgm","action","fade_frames"});
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
@@ -1171,7 +1179,11 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 if(st.object.contains("default")){if(!integer(st.get("default"),0,1))return why="choice default must be 0 or 1",false;p.default_choice=unsigned(st.get("default").number);}
             }
             else if(type=="music"){
-                p.kind=SceneStep::Kind::Music;if(!id(st.get("cue")))return why="music cue must be a textual id",false;p.cue=st.get("cue").text;p.music_action=st.get("action").string();if(p.music_action!="start"&&p.music_action!="stop")return why="music action must be start or stop",false;
+                p.kind=SceneStep::Kind::Music;
+                if(st.object.contains("bgm")){  // the game's own track, as its events start one (d_event_data BGM_START)
+                    if(st.object.contains("cue"))return why="music takes a cue (the mod's music) or a bgm (the game's), not both",false;
+                    p.bgm_name=st.get("bgm").string();p.bgm=mod_game_bgm::find(p.bgm_name);if(!p.bgm)return why="music bgm \""+p.bgm_name+"\" is not a game track (list_game_music)",false;
+                }else{if(!id(st.get("cue")))return why="music cue must be a textual id",false;p.cue=st.get("cue").text;}p.music_action=st.get("action").string();if(p.music_action!="start"&&p.music_action!="stop")return why="music action must be start or stop",false;
                 if(st.object.contains("fade_frames")){if(!integer(st.get("fade_frames"),0,600))return why="music fade_frames must be 0..600",false;p.fade_frames=unsigned(st.get("fade_frames").number);}
             }
             else if(type=="particle"){
