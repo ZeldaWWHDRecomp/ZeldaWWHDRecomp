@@ -70,7 +70,9 @@ int main() {
     assert(has(t, "fn #6 type 6 p18:0,8 p1:n=3/4[0,1500,-375,-375,4,0,-375,-375,8,-1500,-375,-375]"));  // smooth: Catmull-Rom slopes per second
     assert(has(t, "== JACT \"Link\"\n  f0 ANIMATION = u32 2\n  f100 ANIMATION = u32 512\n  f100 ANIM_MODE = int 1\n  f100 ANIM_FRAME = rate 30\n  f100 reserved 129 00000004000000013a03008f002a003439030000\n  f240 end\n"));
     assert(has(t, "== JSND \"se0\"\n  f0 XYZ = curves 9,10,11\n  f30 SOUND = u32 22820\n  f30 VOLUME = 0.8\n  f30 PAN = 0.5\n  f240 XYZ = 2500,900,3000\n"));
-    assert(has(t, "== JPTC \"efx0\"\n  f50 PARENT = name Dk\n  f50 PARENT_NODE = name j_dk_ashi_r3\n  f50 PARENT_ENABLE = int 1\n  f50 PARTICLE = u32 33059\n"));
+    assert(has(t, "== JPTC \"efx0\"\n  f50 PARENT = name Dk\n  f50 PARENT_NODE = name j_dk_ashi_r3\n  f50 PARENT_ENABLE = int 1\n  f50 PARTICLE = u32 98595\n  f50 code46 = 0\n"));
+    // the PARTICLE word: the id, its bank (1: a stage bank id) and the draw group a toon or projection id needs
+    assert(D::demo_particle_word(0x8123) == 0x18123 && D::demo_particle_word(0x2022) == 0x02002022 && D::demo_particle_word(0x01F7) == 0x01F7 && D::demo_particle_word(0x4004) == 0x04004004);
     assert(has(t, "== JMSG \"message\"\n  f60 MESSAGE = u32 889\n  f150 MESSAGE = u32 891\n  f240 end\n"));
     assert(has(t, "== CTRL \"control\"\n  f61 seq 4 1\n  f151 seq 4 1\n  f151 end\n"));  // waits one frame after each message
 
