@@ -25,6 +25,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "strike_reach.h"
 #include "editor_game.h"
 #include "ray_ground.h"
 
@@ -239,6 +240,9 @@ Walk g_walk;
 namespace strike {
 constexpr uint32_t kSlots = 32, kSlotBytes = 0x200, kStts = 0, kCyl = 0x40, kSrc = 0x170, kCenter = 0x1C0;
 constexpr uint32_t kAtLightArrow = 0x100000;
+// the actor's lock-on point's height (fopAc_ac_c attention_info +0x388: its position +0x08, y +0x0C); the cylinder's
+// height (cM3dGCyl {center, r +0xC, h +0x10})
+constexpr uint32_t kLockOnY = 0x388 + 0x08 + 4, kCylHeight = 0x10;
 constexpr unsigned kSteps = 450;  // 15 s of logic steps
 uint32_t g_memory = 0;
 struct Target {
@@ -293,8 +297,9 @@ void tick(Cpu* c) {
     for (size_t i = 0; i < g_state.targets.size() && i < kSlots; ++i) {
         Target& t = g_state.targets[i];
         if (t.gone) continue;
-        // gone: deleted, or its light death done (enemy_ice sets health -0x80, fopAc_ac_c::health s8 at +0x3A1)
-        if (!alive(t) || (t.hit && int8_t(ld8(t.actor + 0x3A1)) == -128)) { t.gone = true; continue; }
+        // gone: deleted, or its light death done (enemy_ice sets health -0x80, fopAc_ac_c::health s8 at +0x3A1), also when
+        // another enemy's cylinder was the one that took it (the hit is the collision manager's, not ours to count)
+        if (!alive(t) || int8_t(ld8(t.actor + 0x3A1)) == -128) { t.hit = t.hit || int8_t(ld8(t.actor + 0x3A1)) == -128; t.gone = true; continue; }
         ++left;
         if (t.hit) continue;  // its light death runs (about 3 s)
         const uint32_t slot = g_memory + uint32_t(i) * kSlotBytes, cyl = slot + kCyl, stts = slot + kStts;
@@ -304,11 +309,14 @@ void tick(Cpu* c) {
             call(c, GC(0x02516094), {cyl});                         // ClrAtHit
             if (by == t.actor) { t.hit = true; continue; }
         }
-        // centred a little behind the enemy (a shield or guard sphere in front is not touched), its feet below
+        // centred a little behind the enemy (a shield or guard sphere in front is not touched), its feet below, and as tall
+        // as reaches the point a player's arrow flies to: its lock-on point (attention_info.position; d_a_am's is 330 up, by
+        // its eye, the only part its light arrow takes), at least the arrow's own 280
         const double a = double(int16_t(ld16(t.actor + 0x32A))) * 3.14159265358979323846 / 32768.0;
         const float x = u32_as_f32(ld32(t.actor + 0x314)) - float(std::sin(a) * 60), y = u32_as_f32(ld32(t.actor + 0x318)) - 50,
                     z = u32_as_f32(ld32(t.actor + 0x31C)) - float(std::cos(a) * 60);
         st32(slot + kCenter, f32_as_u32(x)), st32(slot + kCenter + 4, f32_as_u32(y)), st32(slot + kCenter + 8, f32_as_u32(z));
+        st32(cyl + 0x118 + kCylHeight, f32_as_u32(strike_reach::strike_height(u32_as_f32(ld32(t.actor + kLockOnY)) - y)));
         call(c, GC(0x020182E0), {cyl + 0x118, slot + kCenter});  // SetC
         call(c, GC(0x02515E50), {stts + 0x1C});                   // the status moves with it
         call(c, GC(0x0200E240), {play + 0x26A4, cyl});            // into the collision manager for this step
