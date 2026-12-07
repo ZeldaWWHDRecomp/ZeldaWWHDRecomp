@@ -2582,6 +2582,7 @@ int main() {
         };
         assert(bad(R"("time": "day")", R"("time": "evening")", "\"day\" (6:00 to 18:00) or \"night\""));
         assert(bad(R"("id": "g1", "actor": "big_gate",)", R"("id": "g1", "actor": "big_gate", "time": "night",)", "is there day and night"));
+    }
     // switch 0 and the searchlight: the game's searchlight without a lookout Bokoblin turns switch 0 on as it starts
     // (d_a_obj_search _execute, mChildSwitch never set), so in a save group with one no name gets 0; without one the
     // names start at 0 as before (a released package's numbers stay); a number 0 there is Check's error
