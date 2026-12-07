@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
+  `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
+  and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
+  cutscene, are now drawn farther by default. It is in the world editor and MCP (`set_actor` `cull_far`).
 
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
@@ -450,6 +454,9 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
   own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
   (`docs/mod-sdk-v3.md`, "Light spots".)
@@ -458,6 +465,11 @@ what is on `devel` and not released yet (also in the
   its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
   game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
   or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
+
 ### Improved
 
 - **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
@@ -465,6 +477,11 @@ what is on `devel` and not released yet (also in the
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
   says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
   (`docs/mod-editor.md`.)
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
   frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
   `edit_scene_step`.
@@ -596,7 +613,12 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
-- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+-- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+  "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
+  export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
+  the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`
+  does the same for a file. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
@@ -1071,6 +1093,8 @@ what is on `devel` and not released yet (also in the
 
 ### Build and testing
 
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
 - **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
   run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
   platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
