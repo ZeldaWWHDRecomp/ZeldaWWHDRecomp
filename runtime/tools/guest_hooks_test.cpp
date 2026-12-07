@@ -361,6 +361,7 @@ void set_callbacks(Resolve,Actions){}
 void set_particle_resolver(ResolveParticle){}
 bool declare(const std::string&,const std::vector<story_notebook::ManifestScene>&,std::string&){return true;}
 bool request(const std::string&,const std::string&){return false;}
+bool playing(const std::string&,const std::string&){return false;}
 void tick(Cpu*,bool,unsigned){}
 void install(void (*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){++scene_installs;}
 void state_loaded(){}
