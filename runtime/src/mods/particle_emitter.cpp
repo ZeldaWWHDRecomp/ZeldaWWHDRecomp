@@ -20,7 +20,9 @@ void store(uint32_t at, Vec v) { st32(at, f32_as_u32(v.x)), st32(at + 4, f32_as_
 
 uint32_t emitter_of(uint32_t block) {
     const uint32_t e = ld32(block + kCallback + 4);  // the callback's mpEmitter (cleared by its end)
-    return mem2(e, 0x264) ? e : 0;
+    // and still ours: its emitter callback (+0x1E4) is this block's. An emitter the particle system freed without the
+    // callback's end (a scene's particles cleared) may be reused by another effect: it is not written to then
+    return mem2(e, 0x264) && ld32(e + 0x1E4) == block + kCallback ? e : 0;
 }
 
 bool start(Cpu* c, Invoke invoke, uint32_t block, const Spec& spec, Vec position, int16_t yaw, int32_t room) {

@@ -75,6 +75,7 @@ const std::vector<CommandInfo> kCommands = {
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
     {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
+    {"set_time", "Play-testing: sets the time of day the game's own way (dKy_instant_timechg), to see a place at night or by day.", {{"hour", "number", "0..24 (0 midnight, 12 noon)", true}}},
     {"fly_camera", "The free camera: Link stays where he is and gets no input; fly with the mouse, WASD, Q/E, Shift (faster), or the controller's sticks and shoulder buttons.",
      {{"on", "boolean", "", true}, {"place_link", "boolean", "when turning it off: Link moves to the camera's position"}}},
     {"test_mode", "Test mode: in-game saves go to a separate test save, and the test commands are allowed.", {{"on", "boolean", "", true}}},
@@ -1797,6 +1798,15 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             if (host_->busy(busy)) r["busy"] = busy;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
+        ok = true;
+        return r;
+    }
+    if (command == "set_time") {
+        if (!host_) return why = "the game is not running", r;
+        const Value& h = p.get("hour");
+        if (h.type != Value::Number || !(h.number >= 0 && h.number < 24)) return why = "hour is 0..24 (0: midnight, 12: noon; the game's night is from 18 to 6)", r;
+        if (!host_->set_time(float(h.number), why)) return r;
+        r["hour"] = h.number;
         ok = true;
         return r;
     }

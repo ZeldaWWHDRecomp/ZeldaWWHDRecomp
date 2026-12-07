@@ -10,6 +10,7 @@
 #include "mod_actor_scene_room.h"
 #include "mod_actor.h"
 #include "particle_emitter.h"
+#include <unordered_map>
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
 #include <map>
@@ -813,6 +814,10 @@ void emitter_step(Cpu*c,uint32_t a,const Decl&d){
         LOG("[mod_actor] %s:%s emitter %s runs (emitter %08X)",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),particle_emitter::emitter_of(block));
     }
     particle_emitter::step(block,e,at,yaw);
+    // WWHD_PARTICLE_TRACE=1: each emitter's state every 5 s (its emitter, flags +0x254, max frame +0x5C, rate +0x34)
+    static const bool trace=std::getenv("WWHD_PARTICLE_TRACE")!=nullptr;
+    if(trace){static std::unordered_map<uint32_t,unsigned> steps;unsigned&n=steps[a];if(n++%150==0){const uint32_t em=particle_emitter::emitter_of(block);
+        LOG("[mod_actor] %s:%s emitter %s state: emitter %08X flags %08X max_frame %d rate %.2f",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),em,em?ld32(em+0x254):0,em?int32_t(ld32(em+0x5C)):0,em?double(u32_as_f32(ld32(em+0x34))):0.0);}}
 }
 void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(d->spec.emitter.enabled&&!d->visual_role)emitter_step(c,a,*d);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
     bool unchanged=true;auto expected=d->spec.position;auto rotation=d->spec.rotation;

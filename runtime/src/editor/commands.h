@@ -190,6 +190,8 @@ public:
     }
     // The fly camera's place: its position, heading and the room under it (invalid while it is off).
     virtual Place camera() { return {}; }
+    // the time of day the game's own way (dKy_instant_timechg(hour * 15)): night and day for play-testing
+    virtual bool set_time(float hour, std::string& why) { (void)hour; return why = "the game is not running", false; }
     // A placed actor's route in the game: {"declared", "live", "status"} for a walking resident (its copy
     // follows its route; walking, skipped a blocked point, stopped, finished); null when the game has none.
     virtual Value route_state(const std::string& mod, const std::string& id) { (void)mod, (void)id; return Value(); }

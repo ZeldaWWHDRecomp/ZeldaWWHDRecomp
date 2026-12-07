@@ -1744,6 +1744,15 @@ public:
     }
     bool stop(std::string& why) override;
     bool playing() override { return g_playing; }
+    bool set_time(float hour, std::string& why) override {
+        if (!ss::link_place().valid) return why = "no game in progress (Link is not in the world)", false;
+        return on_game([hour](Cpu* c) {
+            Cpu k = *c;
+            k.f[1].ps0 = k.f[1].ps1 = double(hour) * 15.0;
+            guest_call(&k, GC(0x0256076C), {});  // dKy_instant_timechg(hour * 15)
+            LOG("[editor] set_time %.1f", double(hour));
+        }, why, 3000);
+    }
     // any thread, cheap: the game thread's last copy of the story area (records_tick)
     bool read_records(const std::vector<Record>& records, std::vector<int>& values, std::string& why) override {
         std::lock_guard<std::mutex> lk(g_records_mu);

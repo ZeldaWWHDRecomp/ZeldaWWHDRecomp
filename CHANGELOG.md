@@ -595,6 +595,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mods: an emitter after a scene clears its particles.** A mod actor's emitter whose particles the game cleared
+  underneath it is now set again instead of writing to an emitter another effect took over. With
+  `WWHD_PARTICLE_TRACE=1` each emitter's state is logged every 5 seconds, and `set_time` sets the hour from the
+  world editor and MCP, to check a place at night.
 -- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
   "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
   export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
