@@ -26,6 +26,9 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
   when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
   quest's `then` like a darknut.
+- **World editor: a scene preview can be answered over MCP.** `answer_scene` presses on where a previewed scene waits
+  for the player (a line, a demo's message) and answers a choice by its option, and `scene_state` says the step's
+  kind and a choice's options.
 - **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
   game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
   point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's

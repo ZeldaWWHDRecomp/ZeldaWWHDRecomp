@@ -693,6 +693,22 @@ void publish_scene(const std::string& phase, size_t step) {
         v["mod"] = g_scene.mod;
         if (step) v["step"] = int(step);
         v["native"] = g_scene.native;
+        // the step's kind, and where the scene waits for the player (answer_scene): a line, a choice and its options
+        if (step && step <= g_scene.scene.steps.size()) {
+            using K = story_notebook::SceneStep::Kind;
+            const auto& st = g_scene.scene.steps[step - 1];
+            static const char* names[] = {"camera", "say", "move", "face", "wait", "sound", "fade", "end", "camera_path", "camera_follow",
+                                          "animation", "walk", "choice", "music", "particle", "demo"};
+            const size_t k = size_t(st.kind);
+            v["step_kind"] = k < sizeof names / sizeof *names ? names[k] : "other";
+            if (st.kind == K::Say) v["waiting"] = "a line: answer_scene goes on";
+            if (st.kind == K::Choice) {
+                v["waiting"] = "a choice: answer_scene with option";
+                v["options"].type = Value::Array;
+                for (const auto& o : st.choices) v["options"].array.push_back(Value(o.text));
+            }
+            if (st.kind == K::Demo) v["waiting"] = "a demo: its messages wait for answer_scene";
+        }
     }
     std::lock_guard<std::mutex> lk(g_scene_mu);
     g_scene_state = v;
@@ -1955,6 +1971,21 @@ public:
     }
     bool stop(std::string& why) override;
     bool playing() override { return g_playing; }
+    bool answer_scene(unsigned option, std::string& why) override {
+        (void)why;
+        std::vector<test_input::Hold> seq;
+        uint64_t at = 0;
+        // the cursor one option on: the message window lays a choice's options side by side, so the D-pad right for 12
+        // TV frames (6 of the game's), then let go long enough for the window to see neutral; then A
+        for (unsigned k = 1; k < option; ++k) {
+            seq.push_back({0x0400, 0, 0, at += 12});
+            seq.push_back({0, 0, 0, at += 16});
+        }
+        seq.push_back({0x8000, 0, 0, at += 8});  // A
+        test_input::queue().sequence(seq, render::frame_count());
+        LOG("[editor] answer_scene %u", option);
+        return true;
+    }
     bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) override {
         (void)why;
         test_input::queue().hold(buttons, lx, ly, render::frame_count(), frames);

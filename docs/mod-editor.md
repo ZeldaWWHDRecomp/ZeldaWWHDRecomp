@@ -1092,6 +1092,7 @@ A script that plays as Link needs these:
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
 | `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
 | `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |

@@ -468,6 +468,8 @@ const std::vector<CommandInfo> kCommands = {
     {"native_scene", "The scene's native version (the game's own event: two uo2 residents turn, the camera holds and moves): made from its steps, set, or removed; says whether it would play.",
      {{"scene", "string", "", true}, {"from_steps", "boolean", "make it from the scene's face, camera and wait steps"}, {"value", "any", "the native block to set (null removes it)"}, {"mod", "string", ""}},
      true},
+    {"answer_scene", "Test mode: answers a previewed scene where it waits for the player, as a player does: without option, A (a line or a demo message goes on); with option n, the choice's cursor right n - 1 times (the options stand side by side), then A. scene_state says the step's kind and a choice's options.",
+     {{"option", "integer", "a choice's option (1 = first)"}}},
     {"preview_scene", "Test mode: plays a scene (or steps from..to of it) in the game from the editor's view; the editor's view comes back when it ends. Not while playing. A scene whose trigger names a stage (and room) is refused while Link is elsewhere, with the warp to use.",
      {{"scene", "string", "", true}, {"from", "any", "the first step (number or id)"}, {"to", "any", "the last step (default: from, or the scene's end)"},
       {"restore", "boolean", "afterwards the world goes back to how it was (default true)"}, {"mod", "string", ""}}},
