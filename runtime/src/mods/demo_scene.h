@@ -129,7 +129,9 @@ inline constexpr uint32_t kCarryLead = 2;
 inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
 struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
-struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
+// voice: text_voice.h; speaker: the demo actor who says it (for the world editor's checks: in view, facing the camera,
+// Link facing them; the game shows the line the same either way)
+struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; std::string speaker; bool operator==(const Message&) const = default; };
 // A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
 // (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
 // would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,

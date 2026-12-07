@@ -483,6 +483,9 @@ what is on `devel` and not released yet (also in the
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
   says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
   (`docs/mod-editor.md`.)
+- **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
+  when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
+  scene preview, MCP).
 - **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
   every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
   `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground

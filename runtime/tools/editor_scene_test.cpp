@@ -697,6 +697,29 @@ void demo_steps() {
     CHECK(ok(run("remove_demo_event", R"("list": "detach", "index": 0)")));
     CHECK(ok(run("remove_demo_event", R"("list": "attach", "index": 0)")));
     CHECK(ok(run("remove_demo_actor", R"("id": "guide")")));
+    // the spoken lines' checks: a line said by the bird with the camera looking away from it is flagged, Link turned away
+    // from the speaker too; with the camera and Link turned to it the warnings go; a speaker the demo lacks is refused
+    {
+        auto st = [&](const std::string& fields) { return s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": " + fields + "}").c_str())); };
+        CHECK(ok(st(R"({"origin": null, "camera": {"eye": {"keys": [{"frame": 0, "value": {"x": 0, "y": 200, "z": 0}}]}, "target": {"keys": [{"frame": 0, "value": {"x": 0, "y": 200, "z": -1000}}]}, "fovy": {"keys": [{"frame": 0, "value": 55}]}},
+            "messages": [{"frame": 40, "text": "Over here!", "speaker": "bird"}]})")));
+        CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link", "position": {"keys": [{"frame": 0, "value": {"x": 0, "y": 0, "z": 300}}]},
+            "rotation": {"keys": [{"frame": 0, "value": {"x": 0, "y": 180, "z": 0}}]}})")));
+        // the bird at frame 40: x about 0, z about 3000, ahead of +z; the camera looks to -z, Link faces -z
+        Value w = run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings");
+        std::string all;
+        for (const auto& x : w.array) all += x.string() + "; ";
+        CHECK(all.find("bird (the speaker) is out of the camera's view") != std::string::npos && all.find("Link is not facing bird") != std::string::npos);
+        CHECK(ok(st(R"({"camera": {"eye": {"keys": [{"frame": 0, "value": {"x": 0, "y": 1500, "z": 0}}]}, "target": {"keys": [{"frame": 0, "value": {"x": 0, "y": 1200, "z": 3000}}]}, "fovy": {"keys": [{"frame": 0, "value": 55}]}}})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "hero.rotation", "frame": 0, "value": {"x": 0, "y": 0, "z": 0})")));
+        w = run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings");
+        all.clear();
+        for (const auto& x : w.array) all += x.string() + "; ";
+        CHECK(all.find("out of the camera's view") == std::string::npos && all.find("Link is not facing") == std::string::npos);
+        const Value bad = st(R"({"messages": [{"frame": 40, "text": "Who?", "speaker": "nobody"}]})");
+        CHECK(!ok(bad) && err(bad).find("unknown speaker nobody") != std::string::npos);
+        CHECK(ok(run("remove_demo_actor", R"("id": "hero")")) && ok(st(R"({"messages": null})")));
+    }
     // Link: whom his head follows (look_at, a list of his like his modes) and his keys from where he stands
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link"})")));
     CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 20, "actor": "bird"})")));

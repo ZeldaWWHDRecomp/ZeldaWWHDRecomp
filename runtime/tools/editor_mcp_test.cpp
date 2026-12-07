@@ -1131,6 +1131,13 @@ void demo_tools() {
     CHECK(!is_error(v) && lanes.find("\"bird.position\"") != std::string::npos && lanes.find("Up there!") != std::string::npos && lanes.find("problem") == std::string::npos);
     v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":45,"move":false})"));
     CHECK(!is_error(v) && text_of(v).find("\"y\":800") != std::string::npos);
+    // a spoken line with its speaker: demo_lanes' warnings say when the speaker is out of view
+    CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"caller","actor":"Ls1","position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":-3000}}]}}})"))));
+    CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"messages","event":{"frame":60,"text":"Here!","speaker":"caller"}})"))));
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("caller (the speaker) is out of the camera's view") != std::string::npos);
+    CHECK(!is_error(call(h, "remove_demo_event", json(R"({"scene":"flight","step":1,"list":"messages","index":1})"))));
+    CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"caller"})"))));
     // Link's look and his keys from where he stands, through the tools: his look_at list, the flag, the pose reports both
     CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"hero","actor":"Link"}})"))));
     CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"hero","event":{"frame":10,"actor":"bird"}})"))));
