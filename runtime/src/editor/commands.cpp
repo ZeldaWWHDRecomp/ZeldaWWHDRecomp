@@ -274,6 +274,8 @@ const std::vector<CommandInfo> kCommands = {
     {"check_model", "Checks a .glb file for the game: size, triangles, texture, bones, clips and material; import_fixes lists what the import changes to make it fit (several objects merged, strips and loose edges, vertex colours, blended materials, texture sizes). With kit, it is checked as import_model with kit checks it and kit_report says which of its materials are the room's (game), have their own texture (own) or are neither (unknown: import_model refuses those).",
      {{"file", "string", "the .glb file", true},
       {"kit", "object", "{stage, room}: check it as a model with that room's materials"},
+      {"archive", "string", "check it as clips for this game character's model (kind game_clips: no meshes; the joints against the game's model)"},
+      {"game_model", "string", "with archive: the archive's model, when it has several"},
       {"materials", "object", "a kit model's material names -> the kit room's materials"},
       {"material", "string", "the kit room's material for a texture-free material that names none"}}},
     {"import_model", "Copies a .glb file into the open mod's models folder (fixed where it breaks a rule the editor can repair; fixes says what changed), adds it to the package and prepares it for the game. A model made away from its origin (on an island export) is placed at the room's origin by add_actor. With kit, its texture-free materials are game materials of that room (docs/world-objects.md#game-materials), built from your game files.",
