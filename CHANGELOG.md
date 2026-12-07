@@ -19,6 +19,11 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
+  game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
+  point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
+  death, with their drops and death switches, so an enemies-dead shutter opens). `read_state` reports the walk and
+  the defeat.
 - **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
   `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
   and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
@@ -458,7 +463,8 @@ what is on `devel` and not released yet (also in the
   `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
   game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
-  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
   (`docs/mod-sdk-v3.md`, "Light spots".)
 
 - **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):

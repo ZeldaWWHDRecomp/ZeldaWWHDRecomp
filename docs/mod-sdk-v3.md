@@ -1666,6 +1666,19 @@ wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8
   the log says why once.
 - It is light, not a model: your lamp and its beam are your own models.
 
+A lamp can also light its spot from data, with no code: give the mod actor a `light_spot`. Its `spot` (and `lens`,
+default the actor's origin) are in the actor's own frame, turned with it (its pitch, then its yaw, as the game turns its
+actors), so a lamp that turns (`wwhd_actor_set_rotation`, its path) sweeps its spot along:
+
+```json
+{"id": "lamp-1", "kind": "mod", "model": "lamp", "position": {"x": -4400, "y": 2850, "z": 3000},
+ "light_spot": {"spot": {"x": 0, "y": -2500, "z": 1500}, "radius": 460, "strength": 2, "color": "#fff2d0"}}
+```
+
+`radius` 20 to 5000 (default 300), `strength` 0.1 to 4 (default 1), `color` `"#rrggbb"` (default a warm white). The
+world editor sets it as the actor's `light_spot` property (`set_actor`); the game draws it live while you edit. It is
+a mod actor's (not a world object's).
+
 ### Scale from code
 
 `wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
