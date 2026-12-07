@@ -9,6 +9,7 @@
 #include "game_archive_copies.h"
 #include "mod_actor_scene_room.h"
 #include "mod_actor.h"
+#include "light_spot.h"
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
 #include <map>
@@ -801,7 +802,16 @@ void scene_layer_end(Cpu*c,uint32_t a){  // its execute while no scene holds it
     if(back==mod_actor_scene_room::Back::Room)call(c,GC(0x025D5418),{a,uint32_t(room)});
     else if(back==mod_actor_scene_room::Back::Delete){const auto*d=declaration(a);LOG("[mod-actor] %s:%s: its room %d was unloaded while a scene held it; it goes (made again when the room loads)",d?d->mod.c_str():"",d?d->spec.id.c_str():"",room);call(c,GC(0x025D57E0),{a});}
 }
-void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
+// a lamp's lit spot ("light_spot", light_spot.h): its spot and lens from the actor's frame into the world, each step
+void queue_light_spot(uint32_t a,const story_notebook::ManifestLightSpot& ls){
+    if(!ls.enabled||light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+    const std::array<float,3> at={number(a+0x314),number(a+0x318),number(a+0x31C)};
+    const int16_t pitch=int16_t(ld16(a+0x328)),yaw=int16_t(ld16(a+0x32A));
+    light_spot::Spot s;
+    if(light_spot::make(light_spot::from_actor(at,pitch,yaw,{ls.lens.x,ls.lens.y,ls.lens.z}),light_spot::from_actor(at,pitch,yaw,{ls.spot.x,ls.spot.y,ls.spot.z}),ls.radius,ls.rgb,s,ls.strength))
+        light_spot::queue().next.push_back(s);
+}
+void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(valid_actor(a))queue_light_spot(a,d->spec.light_spot);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
     bool unchanged=true;auto expected=d->spec.position;auto rotation=d->spec.rotation;
     if(d->spec.water_object()){const auto state=water_state(a);unchanged=state.initialized;expected={state.position.x,state.position.y,state.position.z};rotation={state.rotation.x,state.rotation.y,state.rotation.z};}
     const float position[]={expected.x,expected.y,expected.z},angles[]={rotation.x,rotation.y,rotation.z},scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};
