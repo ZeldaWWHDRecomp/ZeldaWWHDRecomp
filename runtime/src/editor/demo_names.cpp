@@ -288,6 +288,7 @@ const NamedId kParticles[] = {
     {0x0014, "everywhere", "siboupofu", "ID_AK_JN_SIBOUPOFU"},
     {0x0015, "everywhere", "sibouspirit", "ID_AK_JN_SIBOUSPIRIT"},
     {0x0016, "everywhere", "sibouflash", "ID_AK_JN_SIBOUFLASH"},
+    {0x0023, "everywhere", "water splash (element shibuki00: steps in shallow water)", "ID_AK_JN_ELEMENTSHIBUKI00"},
     {0x003D, "everywhere", "wp hamon01", "ID_IT_JN_WP_HAMON01"},
     {0x003F, "everywhere", "wp hamon03", "ID_IT_JN_WP_HAMON03"},
     {0x0055, "everywhere", "arwice out00", "ID_IT_JN_ARWICE_OUT00"},
@@ -297,6 +298,10 @@ const NamedId kParticles[] = {
     {0x043C, "everywhere", "puchi shiboua", "ID_IT_JN_PUCHI_SHIBOUA"},
     {0x043D, "everywhere", "puchi shiboub", "ID_IT_JN_PUCHI_SHIBOUB"},
     {0x043E, "everywhere", "puchi shibouc", "ID_IT_JN_PUCHI_SHIBOUC"},
+    // the ground's dust and smoke: Link's steps, landings and rolls (d_a_player setFootEffectPos: the game's own on every
+    // stage), for a takeoff, a landing or anything that kicks up the ground
+    {0x2022, "everywhere", "ground dust (element smoke00: steps, landings, a takeoff)", "ID_AK_JT_ELEMENTSMOKE00"},
+    {0x2027, "everywhere", "ground dust, thick (element smoke01)", "ID_AK_JT_ELEMENTSMOKE01"},
     {0x4004, "everywhere", "o kagerou00", "ID_AK_JP_O_KAGEROU00"},
     {0x810F, "stage", "rbridge flsh00", "ID_IT_SN_RBRIDGE_FLSH00"},
     {0x8119, "stage", "rbridge app00", "ID_IT_SN_RBRIDGE_APP00"},

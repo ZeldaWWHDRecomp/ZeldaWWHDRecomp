@@ -1995,6 +1995,22 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             r["problems"].array.push_back(v);
         }
         r["valid"] = valid;
+        // the stages' own check (check_stage): its errors make the package invalid, as the build would refuse or the game
+        // could not be played through; its warnings are listed as warnings
+        if (pkg->manifest.get("stages").type == Value::Array)
+            for (const auto& sp : stage_problems(*pkg, "").array) {
+                if (std::any_of(r.get("problems").array.begin(), r.get("problems").array.end(),
+                                [&](const Value& o) { return o.get("message").string().find(sp.get("message").string()) != std::string::npos; }))
+                    continue;  // the package's own check said it already
+                Value v;
+                v["message"] = sp.get("message");
+                v["kind"] = "stage";
+                v["id"] = sp.get("stage");
+                if (sp.get("field").type == Value::String) v["field"] = sp.get("field");
+                if (sp.get("severity").string() == "error") valid = false, r["valid"] = false;
+                else v["severity"] = "warning";
+                r["problems"].array.push_back(v);
+            }
         // models this computer could not prepare (the converter's reason): their actors are not in the game. A warning,
         // since another computer may prepare them; never "after a restart", a restart fails the same way (issue #280)
         if (host_)
