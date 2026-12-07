@@ -81,7 +81,8 @@ struct FakeHost : editor::Host {
     }
     bool reload_room(std::string&) override { return true; }
     std::vector<std::pair<std::string, std::vector<int>>> stage_rooms() override { return {{"sea", {11}}}; }
-    bool warp(const editor::Location&, std::string&) override { return true; }
+    std::string warp_refusal;  // a refused warp (the game busy), as the game says it
+    bool warp(const editor::Location&, std::string& why) override { if (!warp_refusal.empty()) return why = warp_refusal, false; return true; }
     editor::Place link() override { return link_place; }
     bool busy(std::string&) override { return false; }
     bool fly(bool, bool, std::string&) override { return true; }
@@ -110,6 +111,7 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    bool stop(std::string&) override { playing_now = false; return true; }
     float hour_set = -1;
     bool set_time(float hour, std::string&) override { hour_set = hour; return true; }
     std::string kind_now;
@@ -1168,6 +1170,21 @@ void play_testing() {
     CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
     host.playing_now = true;
     CHECK(ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 80})"))) && host.walked.z == -200 && host.walk_within == 80);
+    // what a play test must know, in the replies: a stop (or focus) undoes what happened while playing; a warp while a stage
+    // loads or an event runs says so, with when to ask again
+    {
+        Value st = s.run("stop", params("{}"));
+        CHECK(ok(st) && st.get("result").get("note").string().find("are undone") != std::string::npos);
+        host.playing_now = true;
+        host.warp_refusal = "a stage change is in progress";
+        Value w = s.run("warp", params(R"({"stage": "sea", "room": 11, "point": 0})"));
+        CHECK(!ok(w) && err(w).find("retry after about 60 frames") != std::string::npos && w.get("retry_after_frames").number == 60);
+        host.warp_refusal = "a cutscene or event is running";
+        w = s.run("warp", params(R"({"stage": "sea", "room": 11, "point": 0})"));
+        CHECK(!ok(w) && err(w).find("stop_scene") != std::string::npos && w.get("retry_after_frames").number == 120);
+        host.warp_refusal.clear();
+        host.playing_now = true;
+    }
     CHECK(!ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 5})"))));
     host.playing_now = false;
     CHECK(ok(s.run("give_item", params(R"({"item": "heart_piece"})"))) && host.given == 0x07);
