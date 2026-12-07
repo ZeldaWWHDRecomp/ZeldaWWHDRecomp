@@ -1,3 +1,4 @@
+#include "test_input.h"
 #include "file_select_quit.h"
 #include "platform/process_peak_rss.h"
 #include "platform/present_observer.h"
@@ -1634,6 +1635,7 @@ PadState read() {
     for (auto& p : rsticks)
         if (frame >= p.from && frame <= p.to) { s.rx = p.x; s.ry = p.y; }
     apply_scenario(s);
+    test_input::queue().apply(s, render::frame_count());  // the world editor's press / walk_to (MCP play-testing)
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
     input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
     input_map::merge_buttons(s, k);  // buttons, virtual inputs, the menu buttons (issue #858)

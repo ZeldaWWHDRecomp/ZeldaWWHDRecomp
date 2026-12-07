@@ -70,7 +70,9 @@ int main() {
     assert(has(t, "fn #6 type 6 p18:0,8 p1:n=3/4[0,1500,-375,-375,4,0,-375,-375,8,-1500,-375,-375]"));  // smooth: Catmull-Rom slopes per second
     assert(has(t, "== JACT \"Link\"\n  f0 ANIMATION = u32 2\n  f100 ANIMATION = u32 512\n  f100 ANIM_MODE = int 1\n  f100 ANIM_FRAME = rate 30\n  f100 reserved 129 00000004000000013a03008f002a003439030000\n  f240 end\n"));
     assert(has(t, "== JSND \"se0\"\n  f0 XYZ = curves 9,10,11\n  f30 SOUND = u32 22820\n  f30 VOLUME = 0.8\n  f30 PAN = 0.5\n  f240 XYZ = 2500,900,3000\n"));
-    assert(has(t, "== JPTC \"efx0\"\n  f50 PARENT = name Dk\n  f50 PARENT_NODE = name j_dk_ashi_r3\n  f50 PARENT_ENABLE = int 1\n  f50 PARTICLE = u32 33059\n"));
+    assert(has(t, "== JPTC \"efx0\"\n  f50 PARENT = name Dk\n  f50 PARENT_NODE = name j_dk_ashi_r3\n  f50 PARENT_ENABLE = int 1\n  f50 PARTICLE = u32 98595\n  f50 code46 = 0\n"));
+    // the PARTICLE word: the id, its bank (1: a stage bank id) and the draw group a toon or projection id needs
+    assert(D::demo_particle_word(0x8123) == 0x18123 && D::demo_particle_word(0x2022) == 0x02002022 && D::demo_particle_word(0x01F7) == 0x01F7 && D::demo_particle_word(0x4004) == 0x04004004);
     assert(has(t, "== JMSG \"message\"\n  f60 MESSAGE = u32 889\n  f150 MESSAGE = u32 891\n  f240 end\n"));
     assert(has(t, "== CTRL \"control\"\n  f61 seq 4 1\n  f151 seq 4 1\n  f151 end\n"));  // waits one frame after each message
 
@@ -599,6 +601,39 @@ int main() {
         const D::Demo still = parsed(R"({"type":"demo","frames":120,"actors":[{"id":"link","actor":"Link","modes":[{"frame":0,"mode":"walk"}]},
             {"id":"bird","actor":"Dk","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::link_start(still, {}, 0));
+    }
+    // a demo slot's yaw turned by the demo's angle (the update's placement, applied at create for frame 0)
+    assert(D::yaw_to_world(0x4000, 90) == int16_t(0x8000) && D::yaw_to_world(0, -90) == int16_t(-0x4000) && D::yaw_to_world(100, 0) == 100);
+    {
+        // Link's look_at: an actor id from the start, or a list of {frame, actor} (null: his own look again)
+        const D::Demo roc = parsed(R"({"type":"demo","frames":300,"actors":[{"id":"roc","character":"roc-1"},
+            {"id":"link","actor":"Link","look_at":[{"frame":0,"actor":null},{"frame":40,"actor":"roc"},{"frame":200,"actor":null}],
+             "modes":[{"frame":0,"mode":"wait"}]}]})");
+        const D::Actor& link = roc.actors[1];
+        assert(D::look_target(link, 0).empty() && D::look_target(link, 39).empty() && D::look_target(link, 40) == "roc" && D::look_target(link, 199) == "roc" &&
+               D::look_target(link, 200).empty());
+        const D::Demo whole = parsed(R"({"type":"demo","frames":30,"actors":[{"id":"roc","character":"roc-1"},{"id":"link","actor":"Link","look_at":"roc"}]})");
+        assert(D::look_target(whole.actors[1], 0) == "roc" && D::look_target(whole.actors[1], 30) == "roc");
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"link","actor":"Link","look_at":"nobody"}]})"), "unknown demo actor nobody"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"link","actor":"Link","look_at":"link"}]})"), "not Link"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"roc","character":"roc-1","look_at":"roc"}]})"), "Link's"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"roc","character":"r"},{"id":"link","actor":"Link","look_at":[{"frame":20,"actor":"roc"},{"frame":10,"actor":null}]}]})"),
+                   "frame order"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"roc","character":"r"},{"id":"link","actor":"Link","look_at":[{"frame":0,"actor":3}]}]})"), "look_at is"));
+        // "position_relative": his keys are offsets from where he stands, in the demo's frame (turned by its angle)
+        D::Demo run = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"link","actor":"Link","position_relative":true,
+            "position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}},{"frame":30,"value":{"x":0,"y":0,"z":300}}]},"modes":[{"frame":0,"mode":"dash"}]}]})");
+        const D::Vec here{5000, 100, -2000}, origin{4000, 0, -2000};
+        assert(D::relative_link(run, here, origin, 90));
+        const D::Vec first = D::to_world(origin, 90, run.actors[0].position.keys[0].value), last = D::to_world(origin, 90, run.actors[0].position.keys[1].value);
+        assert(std::fabs(first.x - here.x) < 0.05f && std::fabs(first.y - here.y) < 0.01f && std::fabs(first.z - here.z) < 0.05f);  // he starts where he stands
+        assert(std::fabs((last.x - first.x) - 300) < 0.05f && std::fabs(last.z - first.z) < 0.05f);  // 3 m along the demo's +z, turned 90 degrees: +x
+        D::Demo at_link = parsed(R"({"type":"demo","frames":60,"origin":"link","actors":[{"id":"link","actor":"Link","position_relative":true,
+            "position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]}}]})");
+        assert(D::relative_link(at_link, here, here, 0) && at_link.actors[0].position.keys[0].value == (D::Vec{0, 0, 0}));  // origin at Link: as given
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"link","actor":"Link","position_relative":true}]})"), "needs his position keys"));
+        D::Demo plain_keys = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"link","actor":"Link","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
+        assert(!D::relative_link(plain_keys, here, origin, 0) && plain_keys.actors[0].position.keys[0].value == (D::Vec{1, 2, 3}));  // without it: unchanged
     }
     std::puts("demo_scene: ok");
     return 0;

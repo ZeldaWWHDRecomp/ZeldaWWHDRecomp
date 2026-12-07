@@ -176,7 +176,11 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             if (!p.joint.empty()) b.name(o, p.frame, S::particle::ParentNode, p.joint);
             b.immediate_word(o, p.frame, S::particle::ParentEnable, 1);
         } else b.immediate(o, p.frame, S::particle::TXYZ, {p.position->x, p.position->y, p.position->z});
-        b.value(o, p.frame, S::particle::Particle, p.id);
+        // JStudio_JParticle's adaptor makes the emitter only at BEGIN_FADE_IN (its output, code 46), with the PARTICLE
+        // word's parts: the id (low 16 bits), the resource manager (bits 16..23: 1 for a stage bank id, 0x8000) and the
+        // draw group (bits 24..31, dPa_control_c's: 0 normal, 2 toon for a toon id, 0x2000; 4 projection, 0x4000)
+        b.value(o, p.frame, S::particle::Particle, demo_particle_word(p.id));
+        b.immediate(o, p.frame, S::particle::BeginFadeIn, {0.f});
         b.end(o, d.frames);
     }
     if (!d.messages.empty()) {

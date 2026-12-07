@@ -1,5 +1,6 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
+#include "light_spot.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -51,6 +52,21 @@ struct ManifestModel { std::string id,source,kind="static"; std::string kit_stag
     // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
     // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
     std::string game_archive,game_model; };
+// A mod actor's lit spot ("light_spot", wwhd_light_spot's light from data, light_spot.h): the spot and the lens in the
+// actor's own frame (turned by its pitch and yaw, so a lamp that turns sweeps its spot), the lit disc's radius, the
+// strength (the light's colour times it) and the colour 0xRRGGBB
+struct ManifestLightSpot {
+    bool enabled=false;WorldPoint lens{},spot{0,-1000,0};float radius=300,strength=1;uint32_t rgb=0xFFF0C8;
+};
+inline constexpr double kMinCullFar=1,kMaxCullFar=64;
+// The cull distance a mod model is created with (cullSizeFar; 0: the profile's, the game's default 1): its own
+// "cull_far", as the game raises fopAcM_setCullSizeFar for its big actors (its windmill 3, its ferris wheel and pirate
+// ship 10); else a ground or kit model the ground's distance; else a skinned mod actor (a creature, a character in a
+// demo) 4, about 200 m, where the default lost it in the middle distance. The cull box follows the model's scaled
+// bounds (mod_actor create), so a far one is not culled early either.
+inline constexpr float kCreatureCullFar=4.f;
+struct ManifestActor;
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground);
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -98,6 +114,10 @@ struct ManifestActor {
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
     bool water_body()const{return behaviour=="static"&&water_surface_material(shoreline.material);}
     ManifestLookAt look_at;ManifestPath path;
+    ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
+    // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
+    // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
+    float cull_far=0;
     bool carry_enabled=false,carry_break_on_impact=false;
     bool combat_enabled=false,native_heart_drop=false;story_mod_combat::Config combat;
     mod_actor_body::Spec body;  // "body": ride mesh, hit zones and freeze of a code-driven mod actor (mod_actor_body_manifest.h)
@@ -507,7 +527,7 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
 // preparation options too ("replace", "collision", "generation", "shoreline"; issue #281): what parse_models reads.
 inline mods::json::Value model_declaration(const mods::json::Value& request){
     mods::json::Value out;out.type=mods::json::Value::Object;
-    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures"})if(request.object.contains(key))out[key]=request.get(key);
+    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures","archive","game_model"})if(request.object.contains(key))out[key]=request.get(key);
     return out;
 }
 // a "path" object (ManifestPath); `resident`: a placed resident's route (1..15 points after its
@@ -564,6 +584,12 @@ inline const story_room_path::Path* find_room_path(const std::vector<story_room_
     for(const auto& p:paths)if(p.id==id)return &p;
     return nullptr;
 }
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground){
+    if(a.cull_far>0)return a.cull_far;
+    if(a.background_drawn())return ground;
+    if(skinned&&!a.world_object())return kCreatureCullFar;
+    return 0;
+}
 inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestActor>& out,std::string& why) {
     using namespace world_manifest;out.clear();std::vector<ManifestModel> models;if(!parse_models(m,models,why))return false;const auto& list=m.get("actors");
     std::vector<story_room_path::Path> room_paths;if(!parse_room_paths(m,room_paths,why))return false;
@@ -579,8 +605,14 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
+        if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
+            if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
+            const Value& f=v.get("cull_far");
+            if(f.type!=Value::Number||!(f.number>=kMinCullFar&&f.number<=kMaxCullFar))return why="cull_far is 1..64 (the game's cull units, about 50 m each)",false;
+            a.cull_far=float(f.number);
+        }
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;
             if(!admit(a))return false;
@@ -630,6 +662,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                     }else if(v.object.contains("drift")||v.object.contains("anchor"))return why="drift and anchor require drifting behaviour",false;
                 }
                 if(skinned_model||v.object.contains("carry")||v.object.contains("combat")||v.object.contains("path")||v.object.contains("animation")||v.object.contains("attention")||v.object.contains("talks")||v.object.contains("lines")||v.object.contains("then"))return why="world objects require a rigid model without actor interaction, animation or paths",false;
+                if(v.object.contains("light_spot"))return why="light_spot is a mod actor's (a lamp: \"kind\": \"mod\"), not a world object's",false;
                 if(collision.get("mesh").type!=Value::Null){
                     if(!keys(collision,{"mesh"})||!id(collision.get("mesh")))return why="invalid collision mesh reference",false;
                     a.collision_mesh=collision.get("mesh").text;
@@ -655,6 +688,17 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             if(radius.type!=Value::Number||height.type!=Value::Number||!std::isfinite(radius.number)||!std::isfinite(height.number)||radius.number<=0||radius.number>1000||height.number<=0||height.number>2000)return why="collision radius must be 0..1000 and height 0..2000 (exclusive zero)",false;
             const auto mode=collision.get("mode").string();if(mode!="solid"&&mode!="pushable")return why="collision mode must be solid or pushable",false;
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
+            }
+            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null){  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+                auto vec=[](const Value& p,WorldPoint& out){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>30000)return false;c[k++]=n.number;}out={float(c[0]),float(c[1]),float(c[2])};return true;};
+                if(!keys(ls,{"spot","lens","radius","strength","color"})||!vec(ls.get("spot"),a.light_spot.spot)||(ls.get("lens").type!=Value::Null&&!vec(ls.get("lens"),a.light_spot.lens)))
+                    return why="light_spot is {spot: {x, y, z} in the actor's frame (the lit spot's centre), lens (where the light leaves, default its origin), radius, strength, color}",false;
+                if(ls.get("radius").type!=Value::Null){const Value& r=ls.get("radius");if(r.type!=Value::Number||!(r.number>=light_spot::kMinRadius&&r.number<=light_spot::kMaxRadius))return why="light_spot radius is 20..5000",false;a.light_spot.radius=float(r.number);}
+                if(ls.get("strength").type!=Value::Null){const Value& r=ls.get("strength");if(r.type!=Value::Number||!(r.number>=light_spot::kMinStrength&&r.number<=light_spot::kMaxStrength))return why="light_spot strength is 0.1..4",false;a.light_spot.strength=float(r.number);}
+                if(ls.get("color").type!=Value::Null){const std::string c=ls.get("color").string();if(c.size()!=7||c[0]!='#'||c.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos)return why="light_spot color is \"#rrggbb\"",false;a.light_spot.rgb=uint32_t(std::stoul(c.substr(1),nullptr,16));}
+                light_spot::Spot probe;const WorldPoint& L=a.light_spot.lens,&S=a.light_spot.spot;
+                if(!light_spot::make({L.x,L.y,L.z},{S.x,S.y,S.z},a.light_spot.radius,a.light_spot.rgb,probe,a.light_spot.strength))return why="light_spot: the lens on the spot, or more than 300 m from it",false;
+                a.light_spot.enabled=true;
             }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}

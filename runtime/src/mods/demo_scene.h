@@ -56,6 +56,8 @@ struct Mode {
 // a mod character's own clip; blend as for Clip (the character's own morph from its pose, kDefaultBlend when left out)
 struct NamedClip { uint32_t frame = 0; std::string clip; bool loop = true; int32_t blend = -1; bool operator==(const NamedClip&) const = default; };
 struct Data { uint32_t frame = 0, id = 0; std::vector<uint8_t> bytes; bool operator==(const Data&) const = default; };
+// Link's look from a frame on: another demo actor's id (his head and eyes follow it), or "" (his own again)
+struct LookAt { uint32_t frame = 0; std::string actor; bool operator==(const LookAt&) const = default; };
 struct Actor {
     enum class Kind { Game, Link, Model, Character } kind = Kind::Game;
     std::string id, actor;  // demo-local id; the game's stage actor name (Game, Link)
@@ -73,11 +75,22 @@ struct Actor {
     // its state stays as it is (an actor with nothing else to do in the demo isn't part of it: the event holds it)
     bool hidden = false;
     Track show;
+    // Link: whom his head and eyes follow (the game's own head code, daPy_lk_c::setNeckAngle through getDemoLookActor:
+    // in his wait, walk and dash modes), and his position keys as offsets from where he stands when the demo starts
+    std::vector<LookAt> look_at;
+    bool position_relative = false;
     // Character: kept on the floor under its position track (the game's ground check each frame, as the game keeps
     // its actors on the ground): a walk over a slope or stairs follows them between its keys
     bool ground = false;
     bool operator==(const Actor&) const = default;
 };
+// the actor Link looks at at a demo frame ("" none)
+inline std::string look_target(const Actor& link, uint32_t frame) {
+    std::string out;
+    for (const auto& l : link.look_at)
+        if (l.frame <= frame) out = l.actor;
+    return out;
+}
 // whether a demo actor is drawn at a demo frame (hidden / its show track's last key at or before the frame)
 inline bool shown(const Actor& a, uint32_t frame) {
     if (a.hidden) return false;
@@ -220,6 +233,8 @@ inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
 }
+// a demo slot's yaw (s16) turned by the demo's angle (degrees), as the update places it
+inline int16_t yaw_to_world(int16_t yaw, float angle) { return int16_t(int32_t(yaw) + int32_t(std::lround(angle * 32768.f / 180.f))); }
 inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
     return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
@@ -232,6 +247,18 @@ inline bool pin_link(Demo& d, const Vec& here, const Vec& origin, float angle) {
     for (auto& a : d.actors) {
         if (a.kind != Actor::Kind::Link || !a.position.keys.empty() || a.modes.empty()) continue;
         a.position.keys.push_back({0, to_local(origin, angle, here)});
+        return true;
+    }
+    return false;
+}
+// Link with "position_relative": his position keys are offsets from where he stands when the demo starts (`here`, in the
+// world), in the demo's frame (turned by its angle): "three steps toward Wren" from wherever the player left him. With
+// the demo's origin at Link the keys already are; otherwise his place in the demo's frame is added to each. True when it did.
+inline bool relative_link(Demo& d, const Vec& here, const Vec& origin, float angle) {
+    for (auto& a : d.actors) {
+        if (a.kind != Actor::Kind::Link || !a.position_relative || a.position.keys.empty()) continue;
+        const Vec at = to_local(origin, angle, here);
+        for (auto& k : a.position.keys) k.value = {k.value.x + at.x, k.value.y + at.y, k.value.z + at.z};
         return true;
     }
     return false;
@@ -323,6 +350,13 @@ struct Compiled {
 // start without text codes (no size or colour carried over); the port resolves their message
 // numbers at run time and gives them the mod's text.
 inline constexpr uint32_t kDemoMessageCodes[2] = {889, 891};
+// A demo particle's PARTICLE word (JStudio_JParticle::TAdaptor_particle, createSimpleEmitterID): the id, its resource
+// manager (1 for a stage bank's id, 0x8000, as dPa_control_c::getRM_ID) and its draw group as the game sets each kind
+// (dPa_control_c's set / setToon / setProjection: 0 normal, 2 toon for a toon id 0x2000, 4 projection for 0x4000)
+inline constexpr uint32_t demo_particle_word(uint32_t id) {
+    const uint32_t group = (id & 0x4000) ? 4 : (id & 0x2000) ? 2 : 0;
+    return group << 24 | ((id >> 15) & 1) << 16 | (id & 0xFFFF);
+}
 inline constexpr uint32_t demo_message_code(size_t index, uint32_t first = 0) { return kDemoMessageCodes[(index + first) % 2]; }
 // The alternation continues across demos: the window still holds the code it took last (a demo right
 // after another one starts where that left off), so a demo's first message never repeats it.
