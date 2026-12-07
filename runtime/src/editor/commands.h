@@ -505,6 +505,10 @@ private:
     Package* package(const Value& params, std::string& why);
     const Package* find(const std::string& mod) const;
     Value dispatch(const std::string& command, const Value& params, std::string& why, bool& ok);
+    // editor MCP gap 5: an own mod stage in a parameter ("stage:<mod>/<id>", "stage:<id>" or the stage's id) -> its game
+    // name now (empty when it isn't one); and the manifest's form of a game name of one of `mod`'s built stages
+    std::string own_stage_game_name(const std::string& mod, const std::string& stage) const;
+    std::string own_stage_reference_of(const std::string& mod, const std::string& game_name) const;
     // a batch (editor MCP gap 4): its commands' changes go into this mod's manifest unchecked; batch_command
     // validates the result once at the end, as one undo step (or puts everything back)
     std::string batch_mod_;
