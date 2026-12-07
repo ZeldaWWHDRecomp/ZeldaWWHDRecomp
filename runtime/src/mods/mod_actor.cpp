@@ -466,6 +466,29 @@ float asked_speed(uint32_t a){const uint32_t b=rig_block(a);return b?number(b+Sp
 void set_speed(uint32_t a,uint32_t morf,float speed){number(morf+0x98,speed);if(const uint32_t b=rig_block(a))number(b+Speed,speed);}
 // the clip's next step is its first one (its start frame counts as passed)
 void clip_started(uint32_t a,float frame){if(const uint32_t b=rig_block(a)){number(b+StepFrom,frame);number(b+StepTo,frame);st32(b+StepFlags,StepFirst);}}
+// A clip switch with a blend: the game's morph (mDoExt_McaMorf's joint calc) moves each held joint toward the new clip by
+// ratio = (morph now - morph before) / (1 - morph before) at each draw, an incremental chase that is exact only for a
+// pose that stands still: a clip moving fast under it (a bird's down-stroke) is trailed far behind, and the morph's end
+// hands over to the clip in one frame (Nine's wings snapped there). The port makes it a crossfade instead: the pose
+// held when the clip changed (`from`: the joints' rotations and transforms) is put back before each draw's calc and the
+// morph before is 0, so the calc gives from -> the clip's pose this frame at the morph's weight, which reaches the clip
+// itself at 1 (mod_actor_pose.h crossfade, tested against the game's chase). Skinned models (their rig's joints).
+struct MorphFrom { uint32_t process=0; std::vector<uint8_t> quats,transforms; };
+std::map<uint32_t,MorphFrom> morph_from;  // by actor
+void morph_from_take(uint32_t a,uint32_t morf){
+    const auto*d=declaration(a);const uint32_t q=ld32(morf+0xAC),t=ld32(morf+0xA8);
+    const size_t n=d?std::min<size_t>(d->rig.joint_parents.size(),kMaxBones):0;
+    if(!n||!q||!t){morph_from.erase(a);return;}
+    auto& f=morph_from[a];f.process=ld32(a+4);f.quats.resize(n*16);f.transforms.resize(n*32);
+    std::memcpy(f.quats.data(),mem::ptr(q),n*16);std::memcpy(f.transforms.data(),mem::ptr(t),n*32);
+}
+void morph_from_put(uint32_t a,uint32_t morf){  // before a calc of the actor's model
+    const auto it=morph_from.find(a);if(it==morph_from.end())return;
+    if(it->second.process!=ld32(a+4)||!(number(morf+0xB0)<1.f)){morph_from.erase(it);return;}
+    const uint32_t q=ld32(morf+0xAC),t=ld32(morf+0xA8);if(!q||!t){morph_from.erase(it);return;}
+    std::memcpy(mem::ptr(q),it->second.quats.data(),it->second.quats.size());std::memcpy(mem::ptr(t),it->second.transforms.data(),it->second.transforms.size());
+    number(morf+0xB4,0.f);
+}
 bool animate(Cpu*c,uint32_t a,const std::string&clip,float blend,bool loop,const Playback& how={}){
     KeepCpu keep(c);
     auto*d=declaration(a);const auto it=std::find(d->clips.begin(),d->clips.end(),clip);const uint32_t morf=ld32(a+Morf);
@@ -474,6 +497,7 @@ bool animate(Cpu*c,uint32_t a,const std::string&clip,float blend,bool loop,const
     const uint32_t animation=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1+index});if(!animation)return false;
     PoseScope scope(morf);c->f[1].ps0=blend;c->f[2].ps0=how.speed;c->f[3].ps0=0;c->f[4].ps0=-1;
     call(c,GC(0x025E4A98),{morf,animation,loop?2u:0u,0});st32(a+ClipIndex,index);st32(a+ClipLoop,loop);
+    if(blend>0)morph_from_take(a,morf);else morph_from.erase(a);
     // setAnm starts a clip played backwards at its end; the frames a loop covers are always the whole clip
     set_speed(a,morf,how.speed);if(how.start>0)number(morf+0x9C,std::min(how.start,clip_end(morf)));
     clip_started(a,number(morf+0x9C));return true;
@@ -493,7 +517,7 @@ void clip_held(uint32_t a,uint32_t morf){if(const uint32_t b=rig_block(a);b&&ld3
 // draw computes them again, so a blend must not go on a second time.
 void pose_evaluate(Cpu*c,uint32_t a,uint32_t morf){
     KeepCpu keep(c);PoseScope scope(morf);if(!scope.root)return;
-    call(c,GC(0x025E55A0),{morf});pose_done(a,morf);number(morf+0xB4,number(morf+0xB0));
+    morph_from_put(a,morf);call(c,GC(0x025E55A0),{morf});pose_done(a,morf);number(morf+0xB4,number(morf+0xB0));
 }
 // WWHD_MOD_ACTOR_POSE_CHECK=1: how far the bones' places computed here are from the game's own matrices (once a second)
 void pose_check(uint32_t a,uint32_t model){
@@ -877,7 +901,7 @@ void draw_piece(Cpu*c,uint32_t a,const PieceDraw&piece){
         if(piece.light[k]==0){BackgroundLists::Pause pause(lists);call(c,GC(0x025626A4),{env,0u,a+0x314,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});continue;}
         call(c,GC(0x025626A4),{env,uint32_t(piece.light[k]),0u,a+0x110});call(c,GC(0x02562F5C),{env,models[k],a+0x110});call(c,GC(0x025E2DE0),{models[k],0});}
 }
-void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});LookScope look_scope(a,m);DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root){call(c,GC(0x025E54D8),{morf});pose_done(a,morf);}}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
+void draw(Cpu*c){uint32_t a=c->r[3];const auto*d=declaration(a);if(!d||!valid_actor(a)){result(c,1);return;}if(d->visual_role||!d->spec.distant.model.empty()){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;const int room=link?int(int8_t(ld8(link+0x326))):-1;const float x=link?ldf32(link+0x314):NAN,z=link?ldf32(link+0x31C):NAN;const int square=std::isfinite(x)&&std::isfinite(z)?1+int(std::clamp(std::lround(z/100000.f),-3L,3L)+3)*7+int(std::clamp(std::lround(x/100000.f),-3L,3L)+3):-1;const bool visible=d->visual_role==1?room==int(int8_t(ld8(a+0x326)))&&square>0&&square!=int(d->spec.room):(!d->visual_role||room==int(int8_t(ld8(a+0x326))))&&square==int(d->spec.room);if(!visible){result(c,1);return;}}const int heading_before=int16_t(ld16(a+0x32A));if(!emit(c,a,BehaviorEvent::Draw)){result(c,1);return;}uint32_t m=ld32(a+Model);if(const auto*piece=piece_draw(*d)){if(m){DistantClipScope far_clip(c,d->visual_role==1||d->spec.background_drawn());draw_piece(c,a,*piece);}result(c,1);return;}if(m){uint32_t env=call(c,GC(0x02555D0C),{});call(c,GC(0x025626A4),{env,d->visual_role==2?2u:0u,d->visual_role==2?0u:a+0x314,a+0x110});if(d->body.active)mod_actor_body::tint(a,d->spec.body);if(d->visual_role==1)distant_fog(a+0x110);call(c,GC(0x02562F5C),{env,m,a+0x110});LookScope look_scope(a,m);DistantClipScope far_clip(c,d->visual_role==1);CoastDrawScope coast_scope(c,a,m,d->visual_role==2);if(d->visual_role==2&&!coast_scope.active){result(c,1);return;}if(d->visual_role){const char*trace=std::getenv("WWHD_WORLD_VISUAL_TRACE");if(trace&&std::strcmp(trace,"1")==0){const uint32_t tick=ld32(a+Userdata)+1;st32(a+Userdata,tick);if(tick==1||tick%300==0)LOG("[world_visual] draw mod=%s id=%s role=%u actor=%08X pid=%u room=%d model=%08X",d->mod.c_str(),d->spec.id.c_str(),d->visual_role,a,ld32(a+4),int(int8_t(ld8(a+0x326))),m);}}mod_actor_shadow_proof::begin_model(m);if(const uint32_t morf=ld32(a+Morf)){PoseScope scope(morf);if(scope.root){morph_from_put(a,morf);call(c,GC(0x025E54D8),{morf});pose_done(a,morf);}}else call(c,GC(0x025E2DE0),{m,0});trace_pose(a,m,ld32(a+Morf));heading_draw(a,heading_before,m);mod_actor_shadow_proof::end_model();}result(c,1);}
 void resource_table(Cpu*c){
     const uint32_t info=c->r[3],key=c->r[4],heap=c->r[5];
     const uint32_t chars=key?ld32(key):0;
@@ -1344,7 +1368,7 @@ bool scene_rotation(Cpu*c,const Identity&id,uint32_t lease,story_notebook::World
 bool scene_pose(Cpu*c,const Identity&id,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees){const uint32_t a=resolve(c,id);if(!a||!lease||ld32(a+SceneLease)!=lease||!motion::valid(motion_point(position)))return false;point(a+0x314,position);point(a+0x300,position);return rotation_impl(a,degrees);}
 uint32_t model_address(Cpu*c,const Identity&id){const uint32_t a=resolve(c,id);return a?ld32(a+Model):0;}
 bool scene_animation(Cpu*c,const Identity&id,uint32_t lease,const std::string&clip,float blend,bool loop,bool restart){const uint32_t a=resolve(c,id);Playback how;how.restart=restart;return a&&lease&&ld32(a+SceneLease)==lease&&animate(c,a,clip,blend,loop,how);}
-void state_loaded(){scene_rooms.clear();story_world_grapple::state_loaded();restored.clear();looked.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
+void state_loaded(){morph_from.clear();scene_rooms.clear();story_world_grapple::state_loaded();restored.clear();looked.clear();if(scratch)for(size_t i=0;i<declarations.size();++i){const uint32_t a=ld32(record(i));if(valid_actor(a)){restored.insert({a,ld32(a+4)});st32(a+BehaviorHandle,0);if(declaration(a)->spec.combat_enabled){auto state=read_combat(a);if(combat::abandon_inflight_reward(state))write_combat(a,state);}}}mod_actor_shadow_proof::state_loaded();if(talk_actor)story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}
 bool talking(uint32_t actor){return actor&&talk_actor==actor;}
 bool failed(uint32_t token){return scratch&&token&&token<=128&&ld8(scratch+256+token-1)!=0;}
 void retry(uint32_t token){if(scratch&&token&&token<=128)st8(scratch+256+token-1,0);}

@@ -18,6 +18,10 @@ namespace story_native_event_depth {class Tracker;struct Call;}
 namespace story_native_outer_return {class OuterReturn;}
 namespace story_native_restore_resume {class Boundary;}
 namespace guestmods {
+// The editor's check of a "game_clips" model against the game's model (guest_mods.cpp; game_clips.py --check):
+// 0 fine (result: the tool's JSON), 1 a problem (why), -1 not checked here (why).
+int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, std::string& result,
+                     std::string& why);
 // Internal observer capability only; registration does not install hooks, change
 // owners, publish native events or enable any public route. Immutable once set.
 // Resolver is pure/noexcept and supplies a persistent Tracker and fresh native
@@ -92,6 +96,7 @@ std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std:
 // it; any thread but the game's. Throws std::runtime_error with the converter's reason.
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_kit_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry);
 void logic_service(Cpu* cpu); // once per game logic pass, never interpolation-only
+void light_spots_draw(Cpu* cpu); // at Link's draw: the mods' light spots of the last step (wwhd_light_spot)
 void frame(uint64_t step); // original full-step clock
 void draw_frame(Cpu* cpu,uint64_t executed_step); // once per actual logic pass
 void state_loaded(); // discard host HUD lists and texture handles after a full state load
