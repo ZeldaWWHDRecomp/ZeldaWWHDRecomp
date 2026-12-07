@@ -715,6 +715,10 @@ what is on `devel` and not released yet (also in the
   and could differ from where the demo's camera ended. The scene's event is now ordered before the talk ends, so the
   game ends the talk and starts it in the same event check (as its own talks go into their cutscenes), a demo shows its
   first camera from the first frame after the step before it, and the previous demo is cleared in 2 steps instead of 10.
+- **One screen + mouse camera: the mouse stayed dead after leaving the inventory from inside a bag** (#958). With
+  the Spoils, Bait or Delivery Bag open, leaving the inventory left every click swallowed and the mouse camera never
+  captured until the bag was closed. In Off-TV Play an open bag now counts as a menu only while the game's own menu
+  state is on, as the game shows its item screen there.
 - **Mod stages: a Bokoblin or Darknut that "sets" a switch numbered 0 set nothing.** The game reads their death
   switch 0 as "none", and the first switch name of a save group got number 0, so an operator's defeat could put
   nothing out. In a save group where one of them sets a switch, names now start at 1, and Check refuses a `sets` of 0.
