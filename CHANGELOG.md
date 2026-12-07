@@ -671,6 +671,11 @@ what is on `devel` and not released yet (also in the
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
   command that would change it says the editor can't edit a code-only package and what to do instead.
   (`docs/mod-editor.md`.)
+- **Linux: the decomp version no longer crashes when it is rebuilt while it runs.** An in-game rebuild of the code
+  mods (turning code-mod support on or off, or a code mod that needs it) wrote the new `libSDL3.so.0` into the one the
+  running game had loaded, and the game died with SIGBUS (signal 7) right after "Built the decomp version". It died
+  before the mod profile recorded the rebuild, so every launch started the same rebuild and crashed again. The file
+  is now written beside it and renamed over it, as the game binary already was.
 - **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
   "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
   export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
