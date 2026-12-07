@@ -243,6 +243,9 @@ void search_name(Cpu* c) {
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
 void hold_clips(Cpu* c);
+// the actors' clips under a message hold (demo_scene::clips_through_hold)
+const uint32_t kUpdateTime = GC(0x02839DB4);  // JStudio::TVariableValue::update_time_
+void clips_through_hold(Cpu* c, uint32_t control);
 // The demo message window's idle execute: the window is noted for a release with a message open.
 void demo_window_wait(Cpu* c) {
     if (recorded()) st32(g_arena + WindowAt, c->r[3]);
@@ -301,7 +304,7 @@ void manager_update(Cpu* c) {
         // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
         const uint32_t control = ld32(kDemoControl);
         if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
-            c->r[3] = 1;  // what the game's update returns with a demo file
+            c->r[3] = 1, clips_through_hold(c, control);  // what the game's update returns with a demo file
         else
             g_original(c, kManagerUpdate);
         result = c->r[3];
@@ -1042,6 +1045,27 @@ uint32_t demo00_of(uint32_t index) {
         if (trace) LOG("[demo-hold] slot %u: actor %08X profile %X execute %08X is not daDemo00's", index, a, ld16(a + 8), sub >= 0x10000000 && sub < 0x50000000 ? ld32(sub + 8) : 0);
     }
     return 0;
+}
+void clips_through_hold(Cpu* c, uint32_t control) {
+    demo_scene::HoldMemory m;
+    m.ld32 = [](uint32_t a) { return ld32(a); };
+    m.ld8 = [](uint32_t a) { return ld8(a); };
+    m.st32 = [](uint32_t a, uint32_t v) { st32(a, v); };
+    m.output = [c](uint32_t output, uint32_t adaptor, float value) {
+        const uint32_t fn = ld32(ld32(output) + 0xC);
+        if (!fn || fn >= 0x10000000u) return;
+        Cpu saved = *c;
+        c->f[1].ps0 = c->f[1].ps1 = value;
+        g_call(c, fn, {output, adaptor});
+        *c = saved;
+    };
+    m.update = [c](uint32_t adaptor, uint32_t object) {
+        const uint32_t fn = ld32(ld32(adaptor + 8) + 0x2C);  // the adaptor's do_update
+        if (fn && fn < 0x10000000u) call(c, fn, {adaptor, object, 0});
+    };
+    static uint32_t logged = 0;
+    const unsigned aged = demo_scene::clips_through_hold(m, control, kUpdateTime);
+    if (aged && logged != control) logged = control, LOG("[demo] message hold: the tracks wait, %u actors' clips play on", aged);
 }
 void hold_clips(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);
