@@ -418,6 +418,21 @@ void stage_commands(const fs::path& root) {
         CHECK(c.get("errors").number == 0);
     }
     CHECK(ok(s.run("undo")));
+    // a searchlight (placed 25 m above the given place) worked by a bokoblin of its room within 6 m ("operator": the game's searchlight Bokoblin); one too far
+    // or of another kind is refused with the reason
+    CHECK(ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "bokoblin", "id": "keeper", "at": "position", "room": 0, "position": {"x": 300, "y": 2700, "z": 0}, "path_points": [{"x": 300, "y": 2700, "z": 0}, {"x": 300, "y": 0, "z": 600}]})"))));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "id": "lamp", "at": "position", "room": 0, "position": {"x": 0, "y": 300, "z": 0}, "sets": 5, "operator": "keeper"})"));
+    if (!ok(r)) std::fprintf(stderr, "  operator: %s\n", error_of(r).c_str());
+    CHECK(ok(r) && r.get("result").get("added").get("operator").string() == "keeper");
+    {
+        const Value c = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
+        CHECK(c.get("errors").number == 0);
+    }
+    CHECK(ok(s.run("undo")));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "id": "lamp", "at": "position", "room": 0, "position": {"x": 2000, "y": 300, "z": 0}, "sets": 5, "operator": "keeper"})"));
+    CHECK(!ok(r) && error_of(r).find("600 units") != std::string::npos);
+    CHECK(ok(s.run("undo")));
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}}})"));
     CHECK(!ok(r) && error_of(r).find("needs \"sets\"") != std::string::npos);  // nothing to show
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "heat_shimmer"})"));

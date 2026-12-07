@@ -34,6 +34,10 @@ inline constexpr unsigned kPackageSwitches = 0x40;  // a package's named and num
 // a switch no actor of the game ever sets (the dungeon's temporary switches, 0x80..0xBF, start off on every visit
 // and nothing in a mod stage sets them): a sealed door's bars stay down for good
 inline constexpr unsigned kNeverSwitch = 0xBF;
+// a searchlight's operator: the game's searchlight bokoblin (d_a_bk type 6, p & 0xF), linked when its home is within 600
+// units of the lamp (d_a_bk s_s_sub)
+inline constexpr unsigned kOperatorType = 6;
+inline constexpr double kOperatorReach = 600;
 
 // A camera shot of the game's events ("camera"): the camera moves to `position` looking at `target` and stays for
 // `seconds` (a room's water, mod_stages_water.h, and a crystal switch).
@@ -76,6 +80,7 @@ struct PuzzleFields {
     // distance it sees Link at (metres; 0: the game's own)
     bool path_closed = false;
     double sight = 0;
+    std::string operator_id;  // a searchlight's operator: a bokoblin of its room that works it (the game's type 6, d_a_bk stand2)
     // a searchlight that catches Link as the fortress's does (its "caught": the place its catch sends him; the manifest's
     // RoomActor keeps the place), instead of setting a switch ("sets")
     bool caught = false;
@@ -223,18 +228,23 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         // an enemy's own death switch (d_a_bk mDeathSwitch, d_a_tn's: home angle z's low byte): on when it is defeated,
         // and it stays defeated (fopAcM_onActor; create refuses it while the switch is on)
         {"darknut", {"sets"}},
-        {"searchlight", {"sets", "stops_on", "path", "path_closed"}},
+        {"searchlight", {"sets", "stops_on", "path", "path_closed", "operator"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
                                               "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness",
-                                              "path_closed", "sight_m"};
+                                              "path_closed", "sight_m", "operator"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
             return why = "\"" + k + "\" is not a field of a " + actor, false;
     if (it == fields.end()) return true;
+    if (has("operator")) {  // the id of the bokoblin that works the lamp (checked against the room in mod_stages_manifest.h)
+        const Value& o = av.get("operator");
+        if (o.type != Value::String || o.text.empty() || o.text.size() > 64) return why = "\"operator\" is the id of a bokoblin of the lamp's room", false;
+        p.operator_id = o.text;
+    }
     if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("appears_on_switch", p.appears_on) ||
         !sw("locked_until_switch", p.locked_until) || !sw("wakes_on_switch", p.wakes_on) || !sw("stops_on", p.stops_on))
         return false;

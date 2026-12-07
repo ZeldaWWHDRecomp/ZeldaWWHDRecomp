@@ -511,6 +511,10 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: a searchlight worked by a Bokoblin.** A searchlight's `"operator"` names a Bokoblin of its room within 6
+  m (with a `path`: its way from its post). It becomes the game's lookout and works the light as in the Forsaken
+  Fortress: when it leaves its post or is defeated, the light stops sweeping at once instead of on the next room load.
+  In the world editor and MCP (`place_in_stage` with `operator`).
 - **World editor: `set_stage_switch` says when the game is held.** In the editor's view the game stands still, so a
   door's bars or a gate answer a switch only when Play resumes (a room reload made them from the switches instead,
   which looked like the only way). The answer now has `"playing"` and, when the game is held, says so.
