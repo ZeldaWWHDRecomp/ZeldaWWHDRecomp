@@ -687,6 +687,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod stages: a Bokoblin or Darknut that "sets" a switch numbered 0 set nothing.** The game reads their death
+  switch 0 as "none", and the first switch name of a save group got number 0, so an operator's defeat could put
+  nothing out. In a save group where one of them sets a switch, names now start at 1, and Check refuses a `sets` of 0.
+  Check also counts a mod lamp's `stops_on` switch as read, instead of warning that nothing reads it.
 - **Mod stages: a switch that was on from the start next to a searchlight.** The game's searchlight turns switch 0
   on as it starts (it does that without a lookout Bokoblin), so a puzzle switch that got number 0 in a stage with a
   searchlight was on at once: its gate open, its chest there. In a save group with a searchlight the switch names now

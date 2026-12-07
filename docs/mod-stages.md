@@ -834,6 +834,13 @@ don't count. An Armos that `sets` a switch and sleeps (`wakes_on_switch`) comes 
 Armos do; its switch stays on. Check (`check_stage`) reports a group an `enemies_dead_switch` or a shutter waits for
 that no enemy is in (an error), and a group nothing waits for (a warning).
 
+A Bokoblin's or Darknut's own death switch can't be switch 0: the game reads 0 as "none" (`d_a_bk`, `d_a_tn` set it only
+when it isn't 0). So in a save group where one of them `sets` a switch, no name gets number 0, and Check refuses a `sets`
+of 0 given by number.
+
+A mod lamp's `"stops_on": {"switch": "<name>"}` (mod-sdk-v3.md, "Searchlights of your own") reads that switch of the
+stage it stands in: Check counts it as read, and reports a lamp put out by a switch nothing in the stage sets.
+
 #### Switch numbers the game sets
 
 The port numbers the game-set switches per save group from 127 down, in this order: the small-key and boss
