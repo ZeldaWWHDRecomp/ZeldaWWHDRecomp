@@ -658,6 +658,9 @@ ground it sweeps.
   `group` (the game moves a lookout's home to its post, which a group can't follow). It needs a `path`:
   its way from its post, which it runs along when it notices Link (as the fortress's lookouts climb down their ladders).
 - The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- It turns switch 0 of the save group on as it starts: the game's searchlight does, when no lookout Bokoblin works it
+  (`d_a_obj_search`: the switch of its missing lookout, which is 0). So in a save group with a searchlight the switch
+  names never get number 0, and Check reports anything else that uses switch 0 by number there.
 - The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
   in the fortress's own events (its lights that come on in a cutscene); a mod stage's `operator` works its light without them.
 - The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is

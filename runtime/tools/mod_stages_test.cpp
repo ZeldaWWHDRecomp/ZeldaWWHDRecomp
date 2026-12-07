@@ -2535,6 +2535,33 @@ int main() {
         assert(bad(R"("opens_when_enemies_dead": "court")", R"("opens_when_enemies_dead": "No Way")", "a group's name"));
         assert(bad(R"("id": "keep", "actor": "big_gate", "position")", R"("id": "keep", "actor": "big_gate", "group": "court", "position")", "not a field"));
     }
+    // switch 0 and the searchlight: the game's searchlight without a lookout Bokoblin turns switch 0 on as it starts
+    // (d_a_obj_search _execute, mChildSwitch never set), so in a save group with one no name gets 0; without one the
+    // names start at 0 as before (a released package's numbers stay); a number 0 there is Check's error
+    {
+        auto stage_with = [](const std::string& extra, const std::string& sets) {
+            return R"({"stages": [{"id": "lamps", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/lamps.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                "actors": [)" + extra + R"({"id": "plate", "actor": "floor_switch", "sets": )" + sets + R"(, "position": {"x": 300, "y": 0, "z": 0}},
+                  {"id": "gate", "actor": "big_gate", "switch": )" + sets + R"(, "position": {"x": 900, "y": 0, "z": 0}}]}]}]})";
+        };
+        const std::string lamp = R"({"id": "lamp", "actor": "searchlight", "caught": {"room": 0, "point": 0}, "position": {"x": 0, "y": 2500, "z": 0},
+                                      "path": [{"x": 0, "y": 0, "z": 500}, {"x": 500, "y": 0, "z": 500}]},)";
+        std::vector<Stage> o;
+        std::string why;
+        assert(parse(parse_json(stage_with("", "\"gate-open\"")), o, why) && o[0].switches.at("gate-open") == 0);  // no searchlight: as before
+        if (!parse(parse_json(stage_with(lamp, "\"gate-open\"")), o, why)) fprintf(stderr, "lamps: %s\n", why.c_str());
+        assert(parse(parse_json(stage_with(lamp, "\"gate-open\"")), o, why) && o[0].switches.at("gate-open") == 1);
+        auto errors = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; }))
+                if (pr.severity == "error") all += pr.message + "\n";
+            return all;
+        };
+        assert(errors(stage_with(lamp, "\"gate-open\"")).find("switch 0") == std::string::npos);
+        assert(errors(stage_with(lamp, "0")).find("uses switch 0, which the stage's searchlight turns on") != std::string::npos);
+        assert(errors(stage_with("", "0")).find("switch 0") == std::string::npos);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

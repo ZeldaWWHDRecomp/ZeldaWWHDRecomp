@@ -498,6 +498,22 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         for (const auto& l : labels[v]) n += (n.empty() ? "" : " / ") + (l.empty() ? std::to_string(v) : "\"" + l + "\"");
         return "switch " + n;
     };
+    // switch 0 in a save group with a searchlight: the searchlight turns it on as it starts (kSearchlightSwitch), so
+    // whatever waits for it opens at once and whatever sets it means nothing (the names never get 0 there; a number or
+    // a pinned name can)
+    bool searchlight = false;
+    for (const auto& o : all)
+        if (o.save_group == s.save_group)
+            for (const auto& r : o.rooms)
+                for (const auto& a : r.actors) searchlight = searchlight || a.actor == "searchlight";
+    if (searchlight)
+        for (const auto* uses : {&produced, &consumed})
+            if (const auto it = uses->find(kSearchlightSwitch); it != uses->end())
+                for (const auto& u : it->second)
+                    if (u.field.rfind("stage ", 0) != 0)  // the stage's own (another stage of the group reports its own)
+                        out.push_back({"error", s.id, u.field,
+                                       u.what + " uses switch 0, which the stage's searchlight turns on as it starts (the game's searchlight "
+                                                "without a lookout Bokoblin does): give it another number"});
     std::string set_names;
     for (const auto& [v, uses] : produced) set_names += (set_names.empty() ? "" : ", ") + name_of(v).substr(7);
     for (const auto& [v, uses] : consumed)

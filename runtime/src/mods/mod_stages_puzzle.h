@@ -38,6 +38,9 @@ inline constexpr unsigned kNeverSwitch = 0xBF;
 // units of the lamp (d_a_bk s_s_sub)
 inline constexpr unsigned kOperatorType = 6;
 inline constexpr double kOperatorReach = 600;
+// The switch the game's searchlight turns on as it starts (d_a_obj_search _execute: without its lookout Bokoblin, its
+// child, it turns on mChildSwitch, which nothing sets: 0). In a save group with a searchlight no name gets it.
+inline constexpr unsigned kSearchlightSwitch = 0;
 
 // A camera shot of the game's events ("camera"): the camera moves to `position` looking at `target` and stays for
 // `seconds` (a room's water, mod_stages_water.h, and a crystal switch).
@@ -494,12 +497,13 @@ inline uint32_t chest_rule(uint32_t params, const PuzzleFields& p) {
 // inputs get a free row (never starting at 0), the other names the lowest free number. False with a reason.
 struct SwitchPlan {
     std::map<std::string, unsigned> pinned;
+    std::set<unsigned> reserved;  // numbers no name gets (switch 0 where a searchlight turns it on: kSearchlightSwitch)
     std::vector<std::vector<SwitchRef*>> rows;  // each AND's inputs
     std::vector<SwitchRef*> refs;
 };
 inline bool allocate_switches(SwitchPlan& plan, std::map<std::string, unsigned>& names, std::string& why) {
     names = plan.pinned;
-    std::set<unsigned> used;
+    std::set<unsigned> used = plan.reserved;
     for (const auto& [n, v] : plan.pinned) used.insert(v);
     for (const SwitchRef* r : plan.refs)
         if (r->name.empty() && r->number >= 0) used.insert(unsigned(r->number));

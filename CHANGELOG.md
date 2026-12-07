@@ -673,6 +673,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod stages: a switch that was on from the start next to a searchlight.** The game's searchlight turns switch 0
+  on as it starts (it does that without a lookout Bokoblin), so a puzzle switch that got number 0 in a stage with a
+  searchlight was on at once: its gate open, its chest there. In a save group with a searchlight the switch names now
+  start at 1, and Check reports a switch 0 given by number there. (`docs/mod-stages.md`, "Searchlights".)
 - **World editor: small fixes from rebuilding a quest over MCP only.** `place_in_stage` places a door of one room
   (`to_room` the room Link is in: a keep's door with its grille), and a searchlight given an exact position stays
   there instead of 25 m higher. `set_stage_field` can start a list the stage has none of yet (`doors/0`, `warps/0`).
