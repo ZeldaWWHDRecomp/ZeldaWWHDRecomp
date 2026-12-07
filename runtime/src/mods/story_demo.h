@@ -55,4 +55,9 @@ uint32_t playing_frame();  // the demo's frame while the game plays it, else kNo
 bool waiting_at_message();  // a demo message is up and the demo waits for the press
 bool active();       // a demo record exists in guest memory (not counting one that is being cleared)
 void tick(Cpu* c);   // once per logic step: finishes clearing a released demo (archives back after a few frames)
+// After Link's demo setup (daPy_lk_c::setDemoData, each step): while a mod demo plays whose Link has "look_at", his
+// head and eyes follow that actor through the game's own head code (getDemoLookActor: his demo's param0 1, the
+// event's Pt1); the event's Pt1 is given back when the look ends or the demo goes. Game thread.
+void link_demo_data(Cpu* c, uint32_t link);
+uint32_t look_pt1();  // the process id link_demo_data put in the event's Pt1 (0xFFFFFFFF none)
 }  // namespace story_demo
