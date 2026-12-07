@@ -19,6 +19,9 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
+  when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
+  quest's `then` like a darknut.
 
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title

@@ -217,7 +217,10 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"armos", {"wake_radius", "wakes_on_switch"}},
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
-        {"bokoblin", {"path", "path_closed", "sight_m"}},
+        {"bokoblin", {"path", "path_closed", "sight_m", "sets"}},
+        // an enemy's own death switch (d_a_bk mDeathSwitch, d_a_tn's: home angle z's low byte): on when it is defeated,
+        // and it stays defeated (fopAcM_onActor; create refuses it while the switch is on)
+        {"darknut", {"sets"}},
         {"searchlight", {"sets", "stops_on", "path", "path_closed"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",

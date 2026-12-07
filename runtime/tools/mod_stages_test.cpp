@@ -824,7 +824,7 @@ int main() {
         };
         int bad = 0;
         bad += !bad_then("\"step\": 2}]", "\"step\": 9}]", "undeclared quest step");
-        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut");
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut or bokoblin");
         bad += !bad_then("{\"action\": \"quest_done\", \"id\": \"sky\"}", "{\"action\": \"quest_done\", \"id\": \"other\"}", "undeclared");
         assert(!bad);
         // the darknut's defeat switch is in the recipe (its angle z, the game's own defeat switch)
@@ -833,6 +833,23 @@ int main() {
         for (const auto& a : r.get("rooms").array[0].get("actors").array)
             if (a.get("name").string() == "Tn") z = uint32_t(a.get("angle_z").number);
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
+        // a bokoblin that sets a switch of the stage when it is defeated (d_a_bk's death switch, angle z): a lamp's
+        // operator whose fall puts the lamp out; "then" on a bokoblin too, not both with "sets"
+        std::string op = sky;
+        const std::string guard = R"({"id": "guard", "actor": "darknut", "position": {"x": 0, "y": 0, "z": 0}, "then": [{"action": "quest_step", "id": "sky", "step": 3}]})";
+        op.replace(op.find(guard), guard.size(), R"({"id": "guard", "actor": "bokoblin", "position": {"x": 0, "y": 0, "z": 0}, "sets": 7})");
+        std::vector<Stage> o2;
+        std::string w2;
+        if (!parse(parse_json(op), o2, w2)) fprintf(stderr, "%s\n", w2.c_str());
+        assert(parse(parse_json(op), o2, w2) && o2[0].rooms[0].actors[1].defeat_switch == 0);
+        uint32_t bz = 0xFFFF;
+        const Value r2 = recipe(o2[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+        for (const auto& a : r2.get("rooms").array[0].get("actors").array)
+            if (a.get("name").string() == "Bk") bz = uint32_t(a.get("angle_z").number);
+        assert((bz & 0xFF) == o2[0].rooms[0].actors[1].puzzle.sets.value && o2[0].rooms[0].actors[1].puzzle.sets.value < 0xFF);
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"",
+                         "\"id\": \"guard\", \"actor\": \"bokoblin\", \"sets\": 7, \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"", "not both");
+        assert(!bad);
     }
 
 
