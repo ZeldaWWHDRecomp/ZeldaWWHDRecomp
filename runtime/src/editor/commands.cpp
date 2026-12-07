@@ -61,6 +61,8 @@ const std::vector<CommandInfo> kCommands = {
     {"set_quest_step", "Sets one property of a quest step (text, where, place, npc, available, sail_line, find...). place: {x, z} at sea, or inside {stage, room, sea: {x, z}, point} (or x, y, z instead of point). available may use flag / not_flag (a flag id or a list) and needs a text.",
      {{"quest", "string", "the quest's id", true}, {"step", "integer", "the step's n", true}, {"property", "string", "", true}, {"value", "any", "null removes the field", true}, {"mod", "string", ""}},
      true},
+    {"batch", "Runs several changes of the open mod as one: each command as on its own, the package's rules checked once on the result, one undo step; on any error nothing is kept. For states that only exist as a whole: a small-key door and its key chest, a switch and the gate it opens renamed together (several fields at once), a scene step that branches are pointed to. Only changes that need no confirmation and no file.",
+     {{"commands", "array", "[{command, params}] in order, 1 to 64", true}, {"mod", "string", ""}}, true},
     {"undo", "Takes back the last change.", {}},
     {"redo", "Does the last undone change again.", {}},
     {"history", "The undo and redo steps.", {}},
@@ -1350,6 +1352,12 @@ bool Session::change(Package& p, const std::string& label, const std::function<b
     if (next.get("scenes").type == Value::Array)
         for (auto& scene : next["scenes"].array)  // a room or area trigger's place
             if (scene.get("trigger").type == Value::Object) stable(scene["trigger"]);
+    if (batching_ && p.mod == batch_mod_) {  // in a batch: checked once at its end (batch_command)
+        p.manifest = std::move(next);
+        result["changed"] = true;
+        result["batched"] = true;
+        return true;
+    }
     auto all = all_manifests();
     std::vector<std::string> held;
     if (!validate_package(p.mod, next, all, why) || !model_files(p.dir, next, why) || !world_placements(host_, p.mod, p.manifest, next, false, why, &held)) return false;
@@ -1462,9 +1470,71 @@ std::string Session::own_stage_reference_of(const std::string& mod, const std::s
     return {};
 }
 
+// batch: several changes of one mod checked together at the end (editor MCP gap 4). Some states only exist as a whole:
+// a small-key door and its key chest, a switch and the gate it opens renamed together, a
+// scene step that branches lead to. Each command runs as on its own (its own errors stop the batch); the package
+// rules run once on the result. One undo step; on any error the mod is as it was.
+Value Session::batch_command(const Value& p, std::string& why, bool& ok) {
+    Value r;
+    ok = false;
+    if (batching_) return why = "a batch can't hold a batch", r;
+    Package* pkg = package(p, why);
+    if (!pkg) return r;
+    const Value& list = p.get("commands");
+    if (list.type != Value::Array || list.array.empty() || list.array.size() > 64) return why = "\"commands\" is a list of 1 to 64 {command, params}", r;
+    // only changes of the package that need no confirmation and no file outside it (an MCP client's Allow / Deny
+    // and file checks stay with the commands on their own)
+    for (size_t i = 0; i < list.array.size(); ++i) {
+        const Value& c = list.array[i];
+        const std::string name = c.get("command").string(), at = "commands[" + std::to_string(i) + "]";
+        const CommandInfo* info = find_command(name);
+        if (!info) return why = at + ": unknown command \"" + name + "\"", r;
+        if (!info->changes_package || info->destructive)
+            return why = at + ": " + name + " can't be in a batch (only changes of the package that need no confirmation: run it on its own)", r;
+        if (c.get("params").type != Value::Null && c.get("params").type != Value::Object) return why = at + ": \"params\" is an object", r;
+        for (const char* k : {"file", "icon_file", "path"})
+            if (c.get("params").get(k).type != Value::Null) return why = at + ": " + name + " with \"" + k + "\" can't be in a batch (a file: run it on its own)", r;
+        const Value& mod = c.get("params").get("mod");
+        if (mod.type == Value::String && mod.text != pkg->mod) return why = at + ": a batch changes one mod (" + pkg->mod + ")", r;
+    }
+    const Value start = pkg->manifest;
+    batching_ = true;
+    batch_mod_ = pkg->mod;
+    Value results;
+    results.type = Value::Array;
+    for (size_t i = 0; i < list.array.size(); ++i) {
+        const Value& c = list.array[i];
+        Value params = c.get("params").type == Value::Object ? c.get("params") : Value();
+        if (params.type != Value::Object) params.type = Value::Object;
+        params["mod"] = pkg->mod;
+        const Value sub = run(c.get("command").string(), params, false);
+        if (!sub.get("ok").boolean) {
+            batching_ = false;
+            pkg->manifest = start;
+            r["done"] = double(i);
+            return why = "commands[" + std::to_string(i) + "] (" + c.get("command").string() + "): " + sub.get("error").string() +
+                         "; nothing of the batch was kept", r;
+        }
+        results.array.push_back(sub.get("result"));
+    }
+    batching_ = false;
+    Value result = pkg->manifest;
+    pkg->manifest = start;
+    std::string label = "Batch of " + std::to_string(list.array.size()) + " (" + list.array[0].get("command").string() + ", ...)";
+    ok = change(*pkg, label, [&](Value& m, std::string&) { m = result; return true; }, r, why);
+    if (!ok) {
+        why = "the batch's result doesn't pass the package rules: " + why + "; nothing of the batch was kept";
+        return r;
+    }
+    r["results"] = results;
+    r["count"] = double(list.array.size());
+    return r;
+}
+
 Value Session::dispatch(const std::string& command, const Value& p, std::string& why, bool& ok) {
     Value r;
     ok = false;
+    if (command == "batch") return batch_command(p, why, ok);
     auto actor_edit = [&](const std::string& label, const std::function<bool(Value&, std::string&)>& set) -> Value {
         Package* pkg = package(p, why);
         if (!pkg) return r;

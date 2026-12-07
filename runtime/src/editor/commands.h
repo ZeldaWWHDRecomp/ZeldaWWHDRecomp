@@ -509,6 +509,11 @@ private:
     // name now (empty when it isn't one); and the manifest's form of a game name of one of `mod`'s built stages
     std::string own_stage_game_name(const std::string& mod, const std::string& stage) const;
     std::string own_stage_reference_of(const std::string& mod, const std::string& game_name) const;
+    // a batch (editor MCP gap 4): its commands' changes go into this mod's manifest unchecked; batch_command
+    // validates the result once at the end, as one undo step (or puts everything back)
+    std::string batch_mod_;
+    bool batching_ = false;
+    Value batch_command(const Value& params, std::string& why, bool& ok);
     // Applies `edit` to a copy of the mod's manifest; kept only when the copy validates.
     bool change(Package& p, const std::string& label, const std::function<bool(Value&, std::string&)>& edit, Value& result,
                 std::string& why);
