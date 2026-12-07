@@ -36,7 +36,7 @@ struct Kind {
 inline constexpr Kind kKinds[] = {
     // pieces that wait for Link
     {"pot", 1}, {"big_pot", 1}, {"barrel", 1}, {"crate", 1}, {"tree", 1}, {"chest", 1}, {"light", 1}, {"heat_shimmer", 1},
-    {"crystal_switch", 1}, {"floor_switch", 1}, {"area_switch", 1}, {"and_switch", 1},
+    {"crystal_switch", 1}, {"floor_switch", 1}, {"area_switch", 1}, {"and_switch", 1}, {"enemies_dead_switch", 1},
     {"moving_platform", 1}, {"elevator", 1}, {"rotating_platform", 1}, {"spike_wall", 1}, {"blade_trap", 1},
     {"big_gate", 1}, {"drop_ladder", 1}, {"light_bridge", 1},
     // flames (an emitter and an attack shape each), what takes two collision models, and the small enemies
@@ -97,7 +97,7 @@ inline constexpr KindCost kCosts[] = {
     {"crate", {12, 2, 0, 1, 0, 1, 1, 0}}, {"tree", {17, 20, 0, 0, 0, 0, 1, 0}}, {"chest", {31, 2.8, 0, 0, 0, 0, 1, 0}},
     {"light", {1, 2.9, 1, 1, 0, 1, 0, 1}}, {"heat_shimmer", {1, 1, 0, 0, 0, 0, 0, 0}},
     {"crystal_switch", {18.5, 1.9, 0, 1, 1, 2, 0, 0}}, {"floor_switch", {13.3, 1.2, 0, 0, 0, 0, 1, 0}},
-    {"area_switch", {1, 1, 0, 0, 0, 0, 0, 0}}, {"and_switch", {1, 1, 0, 0, 0, 0, 0, 0}},
+    {"area_switch", {1, 1, 0, 0, 0, 0, 0, 0}}, {"and_switch", {1, 1, 0, 0, 0, 0, 0, 0}}, {"enemies_dead_switch", {1, 1, 0, 0, 0, 0, 0, 0}},
     {"moving_platform", {15.5, 1.4, 0, 0, 0, 0, 1, 0}}, {"elevator", {12, 1, 0, 0, 0, 0, 1, 0}},
     {"rotating_platform", {15.3, 1.4, 0, 0, 0, 0, 1, 0}}, {"spike_wall", {12, 1, 0, 0, 0, 0, 1, 0}},
     {"blade_trap", {15.8, 1.5, 1, 0, 1, 1, 1, 0}}, {"big_gate", {12, 1, 0, 0, 0, 0, 1, 0}}, {"drop_ladder", {12, 1, 0, 0, 0, 0, 1, 0}},

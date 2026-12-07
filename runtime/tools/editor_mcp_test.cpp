@@ -1134,7 +1134,8 @@ void demo_tools() {
     // place_in_stage offers the earth shutter's own mode (no switch, the room's enemies) in its schema
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "place_in_stage")
-            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("type").string() == "boolean");
+            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("description").string().find("group") != std::string::npos &&
+                  t.get("inputSchema").get("properties").object.contains("group"));  // true (the room's enemies) or a group's name
     // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "place_in_stage") {

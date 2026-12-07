@@ -269,7 +269,8 @@ inline bool native_actor(const std::string& actor, const std::string& variant, c
         if (!v) return why = "wizzrobe: unknown variant \"" + variant + "\" (" + variants_of(actor) + ")", false;
         const uint32_t appears = f.appears_on.given() ? f.appears_on.value & 0xFFu : 0xFFu;
         out.name = "wiz_r";
-        out.params = 0xFFu << 24 | appears << 16 | 0xFFu << 8 | 0x00u;
+        const uint32_t dead = f.sets.given() ? f.sets.value & 0xFFu : 0xFFu;  // its death switch (d_a_wz mDisableSpawnOnDeathSwitch)
+        out.params = 0xFFu << 24 | appears << 16 | dead << 8 | 0x00u;
         if (!f.path.empty()) {
             for (const auto& q : f.path) out.path.push_back({q[0], q[1], q[2], 0});
             out.path_byte = 3;

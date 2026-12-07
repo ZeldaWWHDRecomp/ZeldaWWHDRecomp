@@ -19,6 +19,13 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: defeated enemies set a switch, alone or as a group.** Every enemy of a stage can set a switch when
+  it is defeated (`"sets"`): an Armos, ChuChu, Keese or Peahat too, which have no defeat switch in the game, through
+  the game's own "all enemies defeated" actor waiting for that one enemy. The new `enemies_dead_switch` is that actor:
+  it sets its switch when its room's enemies are defeated, or with `"group"` only the enemies of that group, so a
+  fight's foes can share a room with others that don't count. An earth shutter can wait for a group too
+  (`"opens_when_enemies_dead": "court"`). In the world editor and MCP (`place_in_stage`); Check reports a group no
+  enemy is in. (`docs/mod-stages.md`, "Defeated enemies set a switch".)
 - **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
   the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
   rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge

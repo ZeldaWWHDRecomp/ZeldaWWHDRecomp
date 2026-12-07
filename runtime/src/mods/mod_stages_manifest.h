@@ -790,7 +790,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
                                          "path_closed", "sight_m",   // a patrolling Bokoblin's
-                                         "caught"};                  // a searchlight's
+                                         "caught",                   // a searchlight's
+                                         "group"};                   // an enemy's group, the group an enemies_dead_switch waits for
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -1129,6 +1130,13 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors and enemies chests", false;
                         a.puzzle.enemies_switch = sw--;
                     }
+            // an earth shutter that waits for a group's enemies: the switch the group's ALLdie sets (the game sets it)
+            for (auto& r : s.rooms)
+                for (auto& a : r.actors)
+                    if (gate_kind(a.actor) && !a.gate.group.empty()) {
+                        if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors, enemies chests and group shutters", false;
+                        a.gate.group_switch = sw--;
+                    }
             // a water's camera shot: the event tag's own switch (it plays once; mod_stages_water.h), after the others
             for (auto& r : s.rooms)
                 if (r.water.given && r.water.has_camera) {
@@ -1326,6 +1334,8 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
             const std::string field = "rooms/" + std::to_string(r) + "/actors/" + std::to_string(i);
             if (a.defeat_switch) out.push_back({a.defeat_switch, field, a.actor + " " + a.id + ": defeated (its \"then\")"});
             if (a.actor == "chest" && a.puzzle.enemies) out.push_back({a.puzzle.enemies_switch, field, "chest " + a.id + ": appeared (room " + std::to_string(r) + "'s enemies defeated)"});
+            if (gate_kind(a.actor) && !a.gate.group.empty())
+                out.push_back({a.gate.group_switch, field, a.actor + " " + a.id + ": open (group " + a.gate.group + "'s enemies defeated)"});
             if (a.puzzle.camera.given) out.push_back({a.puzzle.shown_switch, field, "crystal_switch " + a.id + ": its camera shot shown"});
         }
     for (size_t r = 0; r < s.rooms.size(); ++r)
@@ -1400,6 +1410,19 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         v.type = Value::Array;
         v.array = {Value(p.x), Value(p.y), Value(p.z)};
         return v;
+    };
+    // the game's ALLdie for a group (mod_stages_puzzle.h alldie_params): kAlldieLift above `at` (its owner's place: the
+    // enemy or the shutter it waits for; not on it, so the port never takes it for its owner), setting switch `sw`
+    auto alldie_entry = [&](const Point& at, unsigned sw) {
+        Value e;
+        e["tag"] = "ACTR";
+        e["name"] = "ALLdie";
+        e["params"] = Value(double(alldie_params(sw, true)));
+        e["position"] = vec(Point{at.x, at.y + kAlldieLift, at.z});
+        e["angle"] = Value(0.0);
+        e["angle_x"] = Value(0.0);
+        e["angle_z"] = Value(65535.0);
+        return e;
     };
     auto place = [&](const Place& p) {
         Value v;
@@ -1564,6 +1587,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     e["evnt_shift"] = Value(double(g.evnt_shift));
                 }
                 actors.array.push_back(e);
+                if (!a.gate.group.empty()) actors.array.push_back(alldie_entry(a.position, a.gate.group_switch));  // its group's ALLdie
                 continue;
             }
             NativeActor n;
@@ -1651,6 +1675,9 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (n.path_loop) e["path_loop"] = Value(true);
             }
             actors.array.push_back(e);
+            // an enemy without a death switch of its own that "sets" one: a one-enemy group, the game's ALLdie at its place
+            // waiting for it alone (mod_stages.cpp group_tick finds the enemy there)
+            if (alldie_sets_kind(a.actor) && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF) actors.array.push_back(alldie_entry(a.position, a.puzzle.sets.value));
         }
         if (!room.cameras.empty()) {  // the camera zones as the game's camera list (stage_builder.py camera_chunks)
             Value& cams = v["cameras"];

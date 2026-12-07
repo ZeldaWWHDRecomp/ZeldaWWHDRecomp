@@ -79,13 +79,32 @@ struct PuzzleFields {
     // a searchlight that catches Link as the fortress's does (its "caught": the place its catch sends him; the manifest's
     // RoomActor keeps the place), instead of setting a switch ("sets")
     bool caught = false;
+    // an enemy's group, or the group an enemies_dead_switch waits for ("": its whole room, as the game's ALLdie)
+    std::string group;
     bool operator==(const PuzzleFields&) const = default;
 };
 
 // The kinds of the kit (beyond mod_stages_actors.h's)
 inline bool puzzle_kind(const std::string& a) {
-    static const std::set<std::string> kinds = {"crystal_switch", "floor_switch", "torch", "light", "and_switch", "area_switch", "fire", "lava_flame"};
+    static const std::set<std::string> kinds = {"crystal_switch", "floor_switch", "torch", "light", "and_switch", "area_switch", "fire", "lava_flame",
+                                                "enemies_dead_switch"};
     return kinds.count(a) > 0;
+}
+
+// The game's ALLdie (d_a_alldie): it sets its switch (p >> 8) & 0xFF when no enemy of its room has been left for 65
+// steps (fopAcM_myRoomSearchEnemy, then a timer). An enemies_dead_switch is one. With a group (the port's marker
+// kGroupMarker in (p >> 16) & 0xFF, the game's 0xFF) the port runs it instead and counts only the group's enemies
+// (mod_stages.cpp group_tick); the game keeps its switch, its timer and its action.
+inline constexpr uint32_t kGroupMarker = 0x47;
+// a one-enemy group's or a shutter's ALLdie stands this far above its owner (the enemy or the shutter it waits for)
+inline constexpr double kAlldieLift = 10;
+inline uint32_t alldie_params(unsigned sw, bool grouped) { return 0xFFu << 24 | (grouped ? kGroupMarker : 0xFFu) << 16 | (sw & 0xFFu) << 8 | 0xFFu; }
+// The enemies without a death switch of their own (d_a_am2, d_a_cc, d_a_ks, d_a_ph read none; d_a_bk, d_a_tn and d_a_wz
+// do): their "sets" is a one-enemy group, an ALLdie at the enemy's place that waits for it alone.
+inline bool alldie_sets_kind(const std::string& a) { return a == "armos" || a == "chuchu" || a == "keese" || a == "peahat"; }
+// The enemies that take "group" (and "sets")
+inline bool group_enemy_kind(const std::string& a) {
+    return alldie_sets_kind(a) || a == "bokoblin" || a == "darknut" || a == "wizzrobe";
 }
 
 // The chest items beyond the dungeon's: the game's own item numbers (TWWHD Randomizer's GameItem.hpp, MIT), and the
@@ -216,20 +235,25 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"lava_flame", {"timing"}},
         {"chest", {"appears_on_switch", "appears_when_enemies_dead", "locked_until_switch"}},
         // the enemies with fields of their own (mod_stages_actors.h)
-        {"armos", {"wake_radius", "wakes_on_switch"}},
-        {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
-        {"wizzrobe", {"appears_on_switch", "path"}},
-        {"bokoblin", {"path", "path_closed", "sight_m", "sets"}},
-        // an enemy's own death switch (d_a_bk mDeathSwitch, d_a_tn's: home angle z's low byte): on when it is defeated,
-        // and it stays defeated (fopAcM_onActor; create refuses it while the switch is on)
-        {"darknut", {"sets"}},
+        // every enemy: "sets" (its defeat turns the switch on) and "group" (an enemies_dead_switch or an earth shutter waits
+        // for the group). Bokoblins, Darknuts and Wizzrobes have a death switch of their own (d_a_bk mDeathSwitch, d_a_tn's:
+        // home angle z's low byte; d_a_wz (p >> 8) & 0xFF): on when it is defeated, and it stays defeated. The others' is a
+        // one-enemy group (alldie_sets_kind)
+        {"armos", {"wake_radius", "wakes_on_switch", "sets", "group"}},
+        {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch", "sets", "group"}},
+        {"wizzrobe", {"appears_on_switch", "path", "sets", "group"}},
+        {"bokoblin", {"path", "path_closed", "sight_m", "sets", "group"}},
+        {"darknut", {"sets", "group"}},
+        {"chuchu", {"sets", "group"}},
+        {"keese", {"sets", "group"}},
+        {"enemies_dead_switch", {"sets", "group"}},
         {"searchlight", {"sets", "stops_on", "path", "path_closed"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",
                                               "height", "once", "timing", "appears_on_switch",
                                               "appears_when_enemies_dead", "locked_until_switch",
                                               "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "path", "brightness",
-                                              "path_closed", "sight_m"};
+                                              "path_closed", "sight_m", "group"};
     const auto it = fields.find(actor);
     for (const auto& k : all)
         if (has(k.c_str()) && (it == fields.end() || !it->second.count(k)))
@@ -238,6 +262,11 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
     if (!sw("sets", p.sets) || !sw("hold", p.hold) || !sw("appears_on_switch", p.appears_on) ||
         !sw("locked_until_switch", p.locked_until) || !sw("wakes_on_switch", p.wakes_on) || !sw("stops_on", p.stops_on))
         return false;
+    if (has("group")) {
+        if (av.get("group").type != Value::String || !puzzle_detail::name_ok(av.get("group").text))
+            return why = "\"group\" is a name (lowercase letters, digits, -, _, .; up to 32): the enemies an enemies_dead_switch or an earth shutter waits for", false;
+        p.group = av.get("group").text;
+    }
     // the enemies' ranges (metres: the game's parameter bytes count 100 units, 1 m, each)
     if (!number("wake_radius", 1, 25, p.wake_radius) || !number("notice_m", 1, 25, p.notice) || !number("notice_height_m", 1, 25, p.notice_height) ||
         !number("leash_m", 1, 25, p.leash) || !number("sight_m", 1, 25, p.sight))
@@ -289,7 +318,7 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         }
     }
     // what each kind needs
-    if ((actor == "floor_switch" || actor == "and_switch" || actor == "area_switch") && !p.sets.given())
+    if ((actor == "floor_switch" || actor == "and_switch" || actor == "area_switch" || actor == "enemies_dead_switch") && !p.sets.given())
         return why = "a " + actor + " needs \"sets\": the switch it sets", false;
     if (actor == "and_switch" && p.inputs.empty()) return why = "an and_switch needs \"inputs\": the switches it waits for", false;
     if (actor == "floor_switch" && p.weight == "heavy" && !p.stays_down)
@@ -425,6 +454,13 @@ inline bool puzzle_native(const std::string& actor, const PuzzleFields& p, Puzzl
         n.name = "Yfire00";
         n.params = 0x80000000u | 0xFFu << 16 | 0x7Fu << 8 | beat;
         n.angle_z = 0;
+        return true;
+    }
+    if (actor == "enemies_dead_switch") {
+        // ALLdie (daAlldie_c): its switch (p >> 8) & 0xFF; the rest 0xFF as the game's (a group: the port's marker)
+        n.name = "ALLdie";
+        n.params = alldie_params(sets, !p.group.empty());
+        n.angle_z = 0xFFFF;
         return true;
     }
     return why = actor + " is not a puzzle kind", false;

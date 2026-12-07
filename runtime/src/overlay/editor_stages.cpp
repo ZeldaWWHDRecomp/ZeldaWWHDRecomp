@@ -370,6 +370,9 @@ void stages_area(const Value& m) {
     piece("Floor switch ahead", "floor_switch", true);
     ImGui::SameLine();
     piece("Area switch here", "area_switch", true);
+    ImGui::SameLine();
+    piece("Enemies-dead switch here", "enemies_dead_switch", true);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's ALLdie: it sets the Switch once the room's enemies are defeated (a \"group\" in the manifest: only those)");
     ImGui::SetNextItemWidth(90);
     ImGui::Combo("##torch_style", &U.torch_style, kTorchStyles, 3);
     ImGui::SameLine();

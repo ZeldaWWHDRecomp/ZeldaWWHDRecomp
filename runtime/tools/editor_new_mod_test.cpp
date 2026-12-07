@@ -350,6 +350,29 @@ void stage_commands(const fs::path& root) {
         CHECK(l.get("actor_heap_kib").number == 97 && l.get("actor_heap_max_kib").number == 8704 && l.get("collision_models").number == 1 &&
               l.get("targets").number == 4 && l.get("bodies_max").number == 240);
     }
+    {  // the enemies' groups over MCP: an Armos that sets a switch and is in a group, the game's ALLdie for the group, an
+       // earth shutter that waits for it; Check is clean, and refuses a group nothing is in
+        Value e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "armos", "id": "w1", "group": "court", "sets": "first-down"})"));
+        CHECK(ok(e) && e.get("result").get("added").get("group").string() == "court" && e.get("result").get("added").get("sets").string() == "first-down");
+        e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemies_dead_switch", "id": "clear", "group": "court", "sets": "court-clear"})"));
+        CHECK(ok(e) && e.get("result").get("added").get("actor").string() == "enemies_dead_switch" && e.get("result").get("added").get("group").string() == "court");
+        e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "variant": "earth", "id": "lane", "opens_when_enemies_dead": "court", "at": "position", "room": 0, "position": {"x": -1200, "y": 0, "z": -600}})"));
+        CHECK(ok(e) && e.get("result").get("added").get("opens_when_enemies_dead").string() == "court" && !e.get("result").get("added").object.contains("switch"));
+        e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "big_gate", "id": "g1", "switch": "court-clear", "at": "position", "room": 0, "position": {"x": -600, "y": 0, "z": -600}})"));
+        CHECK(ok(e));
+        e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "big_gate", "id": "g2", "switch": "first-down", "at": "position", "room": 0, "position": {"x": -900, "y": 0, "z": -600}})"));
+        CHECK(ok(e));
+        const Value c2 = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c2.get("errors").number != 0) std::fprintf(stderr, "%s\n", mods::json::dump(c2.get("problems")).c_str());
+        CHECK(c2.get("errors").number == 0);
+        e = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemies_dead_switch", "id": "nobody", "group": "keep-guards", "sets": "keep-clear"})"));
+        CHECK(ok(e));
+        const Value c3 = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        CHECK(c3.get("errors").number == 1 && mods::json::dump(c3.get("problems")).find("keep-guards") != std::string::npos);
+        CHECK(ok(s.run("undo", json("{}"))));
+        CHECK(ok(s.run("undo", json("{}"))) && ok(s.run("undo", json("{}"))) && ok(s.run("undo", json("{}"))) && ok(s.run("undo", json("{}"))) &&
+              ok(s.run("undo", json("{}"))));
+    }
     // a door spawn (the game's arrival through a door): the room's nearest door, or "door" its index; a locked door
     // stays shut, so only a plain one takes it; the parse puts the spawn in its doorway, facing the room he comes into (the spawn is the other room's)
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "start": "door"})"));
