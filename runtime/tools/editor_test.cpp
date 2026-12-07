@@ -1897,6 +1897,86 @@ void export_command() {
     CHECK(host.calls == 2);
 }
 
+// gap 6: a code-only package (a guest mod without world content, as base's route-bot or fight-bot) opens for
+// check_package (its manifest, its module, its dependencies); the editor says it can't change it
+struct CodeHost : FakeHost {
+    Value state;
+    Value package_state(const std::string&) override { return state; }
+};
+void code_only_packages(const fs::path& examples) {
+    const fs::path dir = temp_dir("codebot");
+    fs::create_directories(dir);
+    const Value bot = json(R"J({"format_version": 1, "game_id": "wwhd", "id": "fight-bot", "name": "Fight bot (test)", "version": "0.1.0",
+        "kind": "guest", "guest": {"api_version": 1, "elf": "mod.elf"}, "dependencies": [{"id": "story-notebook", "version": "1.0.0"}]})J");
+    CHECK(editor::code_only_manifest(bot) && !editor::code_only_manifest(json(R"({"kind": "guest", "actors": []})")));
+    CHECK(!editor::code_only_manifest(json(R"({"kind": "content"})")));
+    std::ofstream(dir / "mod.elf") << "ELF";
+    CodeHost host;
+    {
+        // with a content mod beside it: the content mod stays the open one, the bot is listed as code_only
+        std::ifstream in(examples / "sdk-v3-windfall" / "manifest.json");
+        std::stringstream text;
+        text << in.rdbuf();
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", "", mods::json::parse(text.str()));
+        s.add_package("fight-bot", "Fight bot (test)", dir.string(), bot);
+        Value r = s.run("list_mods");
+        bool listed = false;
+        for (const auto& m : r.get("result").array)
+            if (m.get("id").string() == "fight-bot") listed = m.get("code_only").boolean && !m.get("editable").boolean && !m.get("open").boolean;
+        CHECK(ok(r) && listed);
+        r = s.run("check_package");
+        CHECK(ok(r) && r.get("result").get("code_only").type == Value::Null);  // the content mod
+    }
+    editor::Session s(&host);
+    s.add_package("fight-bot", "Fight bot (test)", dir.string(), bot);
+    // alone it isn't opened on its own: no mod is open until open_mod
+    Value r = s.run("check_package");
+    CHECK(!ok(r) && r.get("error").string().find("no mod is open") != std::string::npos);
+    r = s.run("open_mod", json(R"({"mod": "fight-bot"})"));
+    CHECK(ok(r) && r.get("result").get("code_only").boolean && !r.get("result").get("note").string().empty());
+    // no mod manager here: the manifest and the module; valid, the dependencies listed
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("code_only").boolean && r.get("result").get("valid").boolean);
+    CHECK(r.get("result").get("problems").array.empty() && r.get("result").get("module").string() == "mod.elf");
+    CHECK(r.get("result").get("dependencies").array.size() == 1 && !r.get("result").get("cannot_edit").string().empty());
+    // the module missing: build it
+    fs::remove(dir / "mod.elf");
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array.size() == 1);
+    CHECK(r.get("result").get("problems").array[0].get("message").string().find("mod.elf") != std::string::npos);
+    std::ofstream(dir / "mod.elf") << "ELF";
+    // the mod manager's word: a dependency missing, then installed but off; a failed build; not enabled (info only)
+    host.state = json(R"({"found": true, "kind": "guest", "status": "Guest module loaded", "reason": "", "enabled": true, "active": true,
+        "compatible": true, "native_confirmed": true, "dependencies": [{"id": "story-notebook", "version": "1.0.0", "installed": false}]})");
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("isn't installed") != std::string::npos);
+    host.state["dependencies"].array[0]["installed"] = true;
+    host.state["dependencies"].array[0]["active"] = false;
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("not active") != std::string::npos);
+    host.state["dependencies"].array[0]["active"] = true;
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("valid").boolean && r.get("result").get("problems").array.empty() && r.get("result").get("status").string() == "Guest module loaded");
+    host.state["status"] = "Guest preparation failed";
+    host.state["reason"] = "undefined symbol wwhd_nope";
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("wwhd_nope") != std::string::npos);
+    host.state["status"] = "";
+    host.state["reason"] = "";
+    host.state["enabled"] = false;
+    host.state["active"] = false;
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("severity").string() == "info");
+    // what the editor can't do: every change and file write is refused with what to do instead
+    r = s.run("add_actor", json(R"({"type": "sign"})"));
+    CHECK(!ok(r) && r.get("error").string().find("code-only package") != std::string::npos && r.get("error").string().find("rebuild") != std::string::npos);
+    r = s.run("save_package", json(R"({"confirm": true})"));
+    CHECK(!ok(r) && r.get("error").string().find("code-only package") != std::string::npos);
+    CHECK(s.manifest("fight-bot") && *s.manifest("fight-bot") == bot);  // unchanged
+    fs::remove_all(dir);
+}
+
 // gap 7: a "game_clips" model (clips for a game character's model: a 0-mesh skeleton .glb, as the sky island's
 // hoho_moves) has its own checks, not the static model's 1-64 meshes; its joints are checked by the host
 struct ClipsHost : FakeHost {
@@ -2680,6 +2760,7 @@ int main(int argc, char** argv) {
     live_kinds_note();
     building(argv[1]);
     own_models(argv[1]);
+    code_only_packages(argv[1]);
     game_clips_models(argv[1]);
     kit_import(argv[1]);
     kit_previews_and_replace(argv[1]);

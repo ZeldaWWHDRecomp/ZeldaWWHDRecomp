@@ -990,8 +990,8 @@ A script that plays as Link needs these:
 | Command | Parameters | What it does |
 | --- | --- | --- |
 | `help` | `command`? | the commands and their parameters |
-| `list_mods` | | the active mods the editor can open |
-| `open_mod` | `mod` | open another mod |
+| `list_mods` | | the active mods the editor can open; a code-only package (a guest or native mod with no actors, models, scenes or quests, such as a test bot) is listed with `code_only` and `editable: false` |
+| `open_mod` | `mod` | open another mod; a code-only package opens for `check_package` only (the editor never opens one by itself) |
 | `new_mod` | `id`, `name`, `author`?, `description`?, `stages`?, `confirm` | create a new, empty mod, turn it on in the current mod profile and open it (needs `"confirm": true`; refused when the id is taken); `"stages": true` makes a mod of stages only, which needs no Story Notebook |
 | `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content |
 | `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it. The scene commands (`get_scene`, `set_scene`, `remove_scene`, `duplicate_scene`, `add_scene`) also take the scene as `scene`, as the step commands do; `set_scene_choice` takes `text` for `label` |
@@ -1051,7 +1051,7 @@ A script that plays as Link needs these:
 | `set_quest_step` | `quest`, `step`, `property`, `value`, `mod`? | `place` is `{x, z}` at sea, or inside a building `{stage, room, sea: {x, z}, point}` (or `x`, `y`, `z` instead of `point`); `available` may use `flag` and `not_flag` (a flag id or a list) with its `text` |
 | `undo`, `redo`, `history` | | |
 | `validate` | `mod`? | the checks, with the first problem |
-| `check_package` | `mod`? | every problem, each with what it is about; a note that only informs has `"severity": "info"` and doesn't make the package invalid |
+| `check_package` | `mod`? | every problem, each with what it is about; for a code-only package what applies to code: the manifest, the guest module (`mod.elf`) in the package, the mod manager's state (refused, build failed, not enabled, active after a restart, code not confirmed) and each dependency (installed, active); `cannot_edit` says why the editor can't change it. A note that only informs has `"severity"` `info` or `warning` and doesn't make it invalid |
 | `restart_and_return` | `confirm` | save every changed package, start the game again with the same arguments and put Link back where he is (after you choose the Quest Log), in Play or test mode as before (needs `"confirm": true`; not on Android) |
 | `save_package` | `confirm`, `mod`? | write `manifest.json` (needs `"confirm": true`) |
 | `revert_package` | `confirm`, `mod`? | forget unsaved changes (needs `"confirm": true`) |

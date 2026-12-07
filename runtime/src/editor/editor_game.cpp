@@ -1544,6 +1544,38 @@ public:
         return *ready;
     }
     std::string model_failure(const std::string& mod, const std::string& model) override { return actor_model_cache::failure_for(mod, model); }
+    Value package_state(const std::string& mod) override {
+        const auto all = mods::packages::list();
+        const auto by_id = [&](const std::string& id) -> const mods::packages::View* {
+            for (const auto& v : all)
+                if (v.id == id) return &v;
+            return nullptr;
+        };
+        const auto* v = by_id(mod);
+        Value out;
+        if (!v) return out["found"] = false, out;
+        out["found"] = true;
+        out["kind"] = v->kind;
+        out["status"] = v->status;
+        out["reason"] = v->reason;
+        out["enabled"] = v->enabled;
+        out["active"] = v->active;
+        out["compatible"] = v->compatible;
+        out["native_confirmed"] = v->native_confirmed;
+        out["dependencies"].type = Value::Array;
+        for (const auto& dep : v->dependencies) {  // "id>=version"
+            const auto at = dep.find(">=");
+            Value d;
+            d["id"] = dep.substr(0, at);
+            d["version"] = at == std::string::npos ? std::string() : dep.substr(at + 2);
+            const auto* w = by_id(d.get("id").string());
+            d["installed"] = w != nullptr;
+            if (w) d["installed_version"] = w->version, d["active"] = w->active;
+            out["dependencies"].array.push_back(d);
+        }
+        return out;
+    }
+
     int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
                          std::string& why) override {
         std::string result;
@@ -2119,7 +2151,8 @@ void set_launch_mode(bool on) {
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     bool content = false;  // world content, quests, letters, charts or items
     for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"}) content = content || manifest.get(k).type != Value::Null;
-    if (!content) return;
+    // a code-only package (a guest or native mod, e.g. a test bot) too: open_mod + check_package (editor gap 6)
+    if (!content && !code_only_manifest(manifest)) return;
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     g_session.add_package(mod, name, dir, manifest);
     LOG("[editor] package %s registered (%zu actors)", mod.c_str(), manifest.get("actors").array.size());
