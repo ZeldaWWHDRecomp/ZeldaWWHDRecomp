@@ -602,6 +602,8 @@ manifest names only the kind, the variant and these fields:
 | `searchlight` | `sets` | angle x's high byte: the switch it turns on when it finds Link (instead of the fortress's catch and jail) |
 | `searchlight` | `caught` | angle x 0xFFFF: the fortress's catch; the stage's event list gets the fortress's catch events (`Search_Light_Find`, `_With_Barrel`, `_Wall`) and its stage change goes to the place instead of the jail (`majroom`) |
 | `searchlight` | `stops_on` | byte 3: a switch that keeps it still and dark (otherwise one never set) |
+| every enemy | `sets` | the switch its defeat turns on, and it stays defeated: a bokoblin's and a darknut's own death switch (`d_a_bk`, `d_a_tn`: home angle z's low byte), a wizzrobe's (byte 1); an Armos, ChuChu, Keese or Peahat has none in the game, so the port places the game's `ALLdie` beside it that waits for it alone (see [Defeated enemies set a switch](#defeated-enemies-set-a-switch)) |
+| every enemy | `group` | the group an `enemies_dead_switch` or an earth shutter waits for |
 
 ### Patrolling Bokoblins
 
@@ -782,11 +784,39 @@ The doors and chests that set a switch of their own (a small-key door, an enemie
 the enemies are defeated, a darknut with `then`) take theirs from 64 to 127, so they never meet the package's.
 The editor's `set_stage_switch` turns a switch on or off while you test (test mode), by name or by number.
 
+#### Defeated enemies set a switch
+
+The game turns a switch on when a fight is won with its `ALLdie` actor (`d_a_alldie`): when no enemy of its room
+has been there for 65 steps (`fopAcM_myRoomSearchEnemy`, then a timer), it sets its switch and stays done.
+`"actor": "enemies_dead_switch"` places one (`sets`: its switch). By itself it waits for every enemy of its room,
+as the game's do; with `"group": "court"` it waits only for the enemies with `"group": "court"`, so a room can hold
+other enemies (a lamp's operator on a wall, say) that don't count. A group can span the stage's loaded rooms.
+
+```json
+{"id": "w1", "actor": "armos", "group": "court", "wakes_on_switch": "dial", "position": {"x": -800, "y": 1800, "z": -1200}},
+{"id": "w2", "actor": "armos", "group": "court", "wakes_on_switch": "dial", "position": {"x": 800, "y": 1800, "z": -1200}},
+{"id": "clear", "actor": "enemies_dead_switch", "group": "court", "sets": "court-clear", "position": {"x": 0, "y": 1800, "z": 0}}
+```
+
+An enemy's own `sets` turns a switch on when that one enemy is defeated: a bokoblin, darknut or wizzrobe with the
+game's own death switch (it stays defeated after that), an Armos, ChuChu, Keese or Peahat (which have none in the
+game) with an `ALLdie` that waits for it alone, 10 units above it. Two Armos that wake a second pair when they are
+defeated: give both `"group": "pair-1"` and an `enemies_dead_switch` for that group with `"sets": "pair-2"`.
+
+How the port does it: an `enemies_dead_switch` with a group is the game's `ALLdie` with the port's mark (0x47) in
+its parameter word's byte 2 (the game's 0xFF). The game keeps the actor, its switch, its action and its timer; the
+port holds the game's own step at "wait" and runs the same rule each step with the group's enemies (an enemy counts
+while the game has it, as `fopAcM_myRoomSearchEnemy` counts it). Enemies that are not the game's (a guest mod's own)
+don't count. An Armos that `sets` a switch and sleeps (`wakes_on_switch`) comes back on a later visit, as the game's
+Armos do; its switch stays on. Check (`check_stage`) reports a group an `enemies_dead_switch` or a shutter waits for
+that no enemy is in (an error), and a group nothing waits for (a warning).
+
 #### Switch numbers the game sets
 
 The port numbers the game-set switches per save group from 127 down, in this order: the small-key and boss
 doors (in the order of `doors`), the enemies with `then`, the `enemies` doors, the chests with
-`appears_when_enemies_dead` (in the order of the rooms and their actors), then the rooms' water shots (a `water`
+`appears_when_enemies_dead` (in the order of the rooms and their actors), the earth shutters that wait for a group,
+then the rooms' water shots (a `water`
 with a `camera`, in the order of the rooms). After all of these, for every stage of the save group, come the crystal
 switches with a `camera` (in the order of the stages, rooms and actors). A sealed door's bars read switch 191,
 which never comes on. Slice B of the Rime Observatory, say: its small-key door D4 has 127, the enemies doors D1
@@ -855,6 +885,11 @@ An earth shutter can also guard a fight the way the Earth Temple's do: `"opens_w
 last one is defeated, and shuts again with its shot if an enemy appears in the room later. Only its own room's enemies
 count: put the fight's enemies in the gate's room and other enemies elsewhere. It can't stand before a door (it has no
 switch the door could take as bars): an enemies door (`"lock": "enemies"`) does that job.
+
+`"opens_when_enemies_dead": "court"` (a group's name) waits only for the enemies with `"group": "court"`: the port
+places the game's `ALLdie` for that group beside it (see [Defeated enemies set a switch](#defeated-enemies-set-a-switch))
+with a switch of its own (one the game sets, from 127 down after the enemies chests), and the shutter opens on that
+switch with its shot and stays open. With that switch it can also stand before a door as its bars.
 
 ```json
 {"id": "court-gate", "actor": "shutter", "variant": "earth", "opens_when_enemies_dead": true, "position": {"x": 0, "y": 1800, "z": 720}, "angle": 180}

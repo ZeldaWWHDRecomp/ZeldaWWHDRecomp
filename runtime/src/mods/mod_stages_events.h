@@ -40,6 +40,8 @@ struct GateFields {
     double length_m = 6;      // a drop ladder: 4.5, 6, 9, 12 or 15
     bool tall = false;        // the stairs: 31 steps up 8 m (the game plays no shot for them) instead of 15 up 4 m
     bool enemies = false;     // "opens_when_enemies_dead": the earth shutter's own mode (no switch), shut while its room has enemies
+    std::string group;        // "opens_when_enemies_dead": "<group>": it opens when that group's enemies are defeated
+    unsigned group_switch = 0xFF;  // that group's switch (given by parse): an ALLdie for the group sets it, the shutter opens on it
     bool operator==(const GateFields&) const = default;
 };
 
@@ -104,8 +106,17 @@ inline bool parse_gate(const std::string& actor, const mods::json::Value& av, Ga
         // (R04DOOROPEN) when none is left, shut again (R04DOORCLOSE) when one appears: the Earth Temple's way
         if (actor != "shutter" || std::string(k->variant) != "earth")
             return why = "\"opens_when_enemies_dead\" is the earth shutter's (variant \"earth\", the game's Htobi3)", false;
-        if (av.get("opens_when_enemies_dead").type != Value::Bool || !av.get("opens_when_enemies_dead").boolean)
-            return why = "\"opens_when_enemies_dead\" is true (or leave it out and give \"switch\")", false;
+        const Value& oe = av.get("opens_when_enemies_dead");
+        if (oe.type == Value::String) {
+            // a group's enemies (their "group"): the game's ALLdie, counting only them (mod_stages_puzzle.h), sets a switch
+            // of the shutter's own, and the shutter opens on it as on any switch
+            const std::string& t = oe.text;
+            const bool ok = !t.empty() && t.size() <= 32 &&
+                            std::all_of(t.begin(), t.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'; });
+            if (!ok) return why = "\"opens_when_enemies_dead\" is true (the room's enemies) or a group's name (the enemies with that \"group\")", false;
+            g.group = t;
+        } else if (oe.type != Value::Bool || !oe.boolean)
+            return why = "\"opens_when_enemies_dead\" is true (the room's enemies) or a group's name (or leave it out and give \"switch\")", false;
         if (has("switch")) return why = "a shutter that opens when the enemies are dead has no \"switch\"", false;
         g.enemies = true;
     } else if (!has("switch") || !parse_switch(av.get("switch"), g.sw, why, "switch")) {
@@ -176,7 +187,7 @@ struct GateNative {
 inline bool gate_native(const std::string& actor, const std::string& variant, const GateFields& g, GateNative& n, std::string& why) {
     const GateKind* k = gate_info(actor, variant);
     if (!k) return why = actor + ": unknown variant \"" + variant + "\"", false;
-    const uint32_t sw = g.enemies ? 0xFFu : g.sw.value & 0xFFu;
+    const uint32_t sw = !g.group.empty() ? g.group_switch & 0xFFu : g.enemies ? 0xFFu : g.sw.value & 0xFFu;
     n = GateNative{};
     n.name = k->name;
     const std::string v = k->variant;
@@ -393,12 +404,12 @@ inline GateBars gate_bars(const StageT& s, const DoorT& d) {
                 continue;
             // the side: the gate's room, or (a door within one room) where it stands
             const bool front = d.a != d.b ? ri == d.a : ahead >= 0;
-            if (act.gate.enemies) {  // no switch to give the door as bars
+            if (act.gate.enemies && act.gate.group.empty()) {  // no switch to give the door as bars (a group's shutter has its group's)
                 g.conflict = act.actor + " " + act.id + " opens when the enemies are dead and has no switch the door (rooms " + std::to_string(d.a) + ", " +
                              std::to_string(d.b) + ") could take as bars: move it away from the door, or use an enemies door (\"lock\": \"enemies\")";
                 continue;
             }
-            const unsigned sw = act.gate.sw.value & 0xFFu;
+            const unsigned sw = (act.gate.group.empty() ? act.gate.sw.value : act.gate.group_switch) & 0xFFu;
             if (front) {
                 if (d.lock == "shutter" || d.lock == "sealed") continue;  // barred on its own switch already
                 if (d.lock != "none")

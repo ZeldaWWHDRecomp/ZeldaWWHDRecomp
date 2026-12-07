@@ -2437,6 +2437,87 @@ int main() {
             warned |= pr.severity == "warning" && pr.field == "rooms/0/cameras/1/box" && pr.message.find("overlaps camera zone stair") != std::string::npos;
         assert(warned);
     }
+    // the enemies' groups (the game's ALLdie, d_a_alldie): "sets" on every enemy (an Armos has no death switch of its
+    // own: a one-enemy ALLdie above it; a Wizzrobe's own, (p >> 8) & 0xFF), an enemies_dead_switch for a group or the
+    // whole room, an earth shutter that waits for a group; Check: a group nothing is in, a group nothing waits for
+    {
+        const std::string court = R"({"stages": [{"id": "court", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "rooms": [{"room": 0, "ground": "assets/court.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+            "actors": [
+              {"id": "w1", "actor": "armos", "position": {"x": -800, "y": 0, "z": -1200}, "group": "court", "sets": "first-down"},
+              {"id": "w2", "actor": "armos", "position": {"x": 800, "y": 0, "z": -1200}, "group": "court"},
+              {"id": "op", "actor": "bokoblin", "position": {"x": 3000, "y": 0, "z": 3000}, "sets": "lamp-off"},
+              {"id": "wz", "actor": "wizzrobe", "position": {"x": 0, "y": 0, "z": 2000}, "sets": "wz-down"},
+              {"id": "clear", "actor": "enemies_dead_switch", "position": {"x": 0, "y": 0, "z": 0}, "group": "court", "sets": "court-clear"},
+              {"id": "room-clear", "actor": "enemies_dead_switch", "position": {"x": 100, "y": 0, "z": 0}, "sets": "room-clear"},
+              {"id": "lane", "actor": "shutter", "variant": "earth", "position": {"x": 0, "y": 0, "z": 720}, "opens_when_enemies_dead": "court"},
+              {"id": "keep", "actor": "big_gate", "position": {"x": 0, "y": 0, "z": -2000}, "switch": "court-clear"},
+              {"id": "gate2", "actor": "big_gate", "position": {"x": 600, "y": 0, "z": -2000}, "switch": "first-down"},
+              {"id": "gate3", "actor": "big_gate", "position": {"x": 900, "y": 0, "z": -2000}, "switch": "lamp-off"},
+              {"id": "gate4", "actor": "big_gate", "position": {"x": 1200, "y": 0, "z": -2000}, "switch": "wz-down"},
+              {"id": "gate5", "actor": "big_gate", "position": {"x": 1500, "y": 0, "z": -2000}, "switch": "room-clear"}]}]}]})";
+        std::vector<Stage> o;
+        std::string why;
+        if (!parse(parse_json(court), o, why)) fprintf(stderr, "court: %s\n", why.c_str());
+        assert(parse(parse_json(court), o, why));
+        const auto& acts = o[0].rooms[0].actors;
+        assert(acts[0].puzzle.group == "court" && acts[0].puzzle.sets.given() && acts[4].puzzle.group == "court" && acts[6].gate.group == "court");
+        const unsigned first = acts[0].puzzle.sets.value, clear = acts[4].puzzle.sets.value, room_clear = acts[5].puzzle.sets.value, wz = acts[3].puzzle.sets.value;
+        const unsigned lane_sw = acts[6].gate.group_switch;
+        assert(lane_sw < 0xFF && lane_sw >= kPackageSwitches);  // one of the switches the game sets for itself
+        const Value re = recipe(o[0], "Zcourt0", {{"court", "Zcourt0"}}, [](const std::string& p) { return p; });
+        unsigned alldie = 0, grouped = 0;
+        bool armos_one = false, shutter_one = false, room_one = false, group_one = false, lane_on_switch = false, wz_own = false;
+        for (const auto& e : re.get("rooms").array[0].get("actors").array) {
+            const uint32_t prm = uint32_t(e.get("params").number);
+            const auto& pos = e.get("position").array;
+            if (e.get("name").string() == "ALLdie") {
+                ++alldie;
+                grouped += ((prm >> 16) & 0xFF) == kGroupMarker;
+                const unsigned sw = (prm >> 8) & 0xFF;
+                // the Armos's one-enemy group: kAlldieLift above it, its "sets"
+                armos_one |= sw == first && pos[0].number == -800 && pos[1].number == kAlldieLift && ((prm >> 16) & 0xFF) == kGroupMarker;
+                shutter_one |= sw == lane_sw && pos[2].number == 720 && pos[1].number == kAlldieLift;
+                group_one |= sw == clear && pos[1].number == 0 && ((prm >> 16) & 0xFF) == kGroupMarker;
+                room_one |= sw == room_clear && ((prm >> 16) & 0xFF) == 0xFF && (prm & 0xFF) == 0xFF && (prm >> 24) == 0xFF;  // the game's own
+            }
+            if (e.get("name").string() == "Htobi3") lane_on_switch = (prm & 0xFF) == lane_sw;
+            if (e.get("name").string() == "wiz_r") wz_own = ((prm >> 8) & 0xFF) == wz;
+        }
+        // four: the Armos's, the shutter's, the group's switch, the room's; no ALLdie for the bokoblin (its own death switch)
+        assert(alldie == 4 && grouped == 3 && armos_one && shutter_one && group_one && room_one && lane_on_switch && wz_own);
+        // Check: fine as it is; a group nobody is in; a group nothing waits for
+        auto msgs = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; })) all += pr.severity + ": " + pr.message + "\n";
+            return all;
+        };
+        assert(msgs(court).find("group") == std::string::npos);
+        std::string nobody = court;
+        const std::string watcher = R"("group": "court", "sets": "court-clear")";
+        nobody.replace(nobody.find(watcher), watcher.size(), R"("group": "keep", "sets": "court-clear")");
+        assert(msgs(nobody).find("waits for the enemies of group \"keep\", but no enemy") != std::string::npos);
+        std::string idle = court;
+        const std::string member = R"("group": "court"},)";
+        idle.replace(idle.find(member), member.size(), R"("group": "spare"},)");
+        assert(msgs(idle).find("group \"spare\": nothing waits for it") != std::string::npos);
+        // the rules: a group is a name; an enemies_dead_switch needs "sets"; a shutter's group is a name
+        auto bad = [&](const std::string& from, const std::string& to, const char* part) {
+            std::string t = court;
+            const size_t at = t.find(from);
+            assert(at != std::string::npos);
+            t.replace(at, from.size(), to);
+            std::vector<Stage> x;
+            std::string w;
+            const bool ok = parse(parse_json(t), x, w);
+            if (ok || w.find(part) == std::string::npos) fprintf(stderr, "groups: expected \"%s\", got %s\n", part, ok ? "success" : w.c_str());
+            return !ok && w.find(part) != std::string::npos;
+        };
+        assert(bad(R"("group": "court"},)", R"("group": "Court Yard"},)", "\"group\" is a name"));
+        assert(bad(R"("group": "court", "sets": "court-clear"})", R"("group": "court"})", "needs \"sets\""));
+        assert(bad(R"("opens_when_enemies_dead": "court")", R"("opens_when_enemies_dead": "No Way")", "a group's name"));
+        assert(bad(R"("id": "keep", "actor": "big_gate", "position")", R"("id": "keep", "actor": "big_gate", "group": "court", "position")", "not a field"));
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

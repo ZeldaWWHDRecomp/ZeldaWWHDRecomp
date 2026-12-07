@@ -929,6 +929,7 @@ void watch_stage_events();
 void water_tick(Cpu* c);
 void camera_zone_tick();
 void crystal_tick();
+void group_tick();
 // A room's point lights ("point_lights", docs/mod-stages.md "Point lights"): the game's own point lights, as a lantern's
 // (daEp: a LIGHT_INFLUENCE registered with dKy_plight_set, which the room model's and the actors' lighting take the
 // nearest of; position, colour (s16, a lantern 600/400/120), power, fluctuation, the table index the game writes). The
@@ -977,6 +978,7 @@ void logic(Cpu* c) {
     water_tick(c);
     camera_zone_tick();
     crystal_tick();
+    group_tick();
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -1765,6 +1767,79 @@ void crystal_tick() {
         }
         const uint32_t params = ld32(actor + kParams), want = crystal_type(params, shown);
         if (params != want) st32(actor + kParams, want);
+    }
+}
+
+// The enemies' groups (mod_stages_puzzle.h): a mod stage's ALLdie with the port's group marker counts only its group's
+// enemies. The game's actor stays: its switch, its action (0x3AC) and its timer (0x3AE) are the game's, with the game's
+// rule (daAlldie_c::actionCheck / actionTimer: no enemy left, then 65 steps without one, then its switch); the port
+// holds the game's own step at ACT_WAIT (which does nothing) and runs the rule here with the group's enemies instead
+// of fopAcM_myRoomSearchEnemy's whole room. Its group: an enemies_dead_switch's "group", or, for an ALLdie kAlldieLift
+// above an enemy (a one-enemy group: the enemy's "sets") or an earth shutter ("opens_when_enemies_dead": a group), that
+// enemy alone or the shutter's group. An enemy counts while the game has it (as fopAcM_myRoomSearchEnemy's).
+void group_tick() {
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) return;
+    constexpr uint32_t kParams = 0xB0, kSubMethod = 0xF0, kHome = 0x2EC, kHomeRoom = kHome + 0x12, kGroup = 0x2DA;
+    constexpr uint32_t kAction = 0x3AC, kState = 0x3AD, kTimer = 0x3AE;  // daAlldie_c::mAction, _3AD (the port's), mTimer
+    constexpr uint8_t kActWait = 0, kCheck = 0, kTiming = 1, kDone = 2;   // ACT_WAIT; the port's own steps in _3AD
+    constexpr int16_t kSteps = 65;                                         // the game's timer
+    const uint32_t execute = GC(0x0204854C);                               // daAlldie_Execute
+    struct Watch {
+        uint32_t actor;
+        const RoomActor* owner;
+    };
+    std::vector<Watch> watches;
+    std::vector<std::pair<uint32_t, const RoomActor*>> enemies;  // the game's enemies of this stage: actor, its manifest entry
+    uint32_t n = ld32(GD(0x101F3328));                           // g_fopAcTg_Queue
+    for (int k = 0; k < 4096 && guest_range(n, 0x14); ++k, n = ld32(n + 8)) {
+        const uint32_t actor = ld32(n + 0xC);
+        if (!guest_range(actor, 0x3B0)) continue;
+        const int8_t room = int8_t(ld8(actor + kHomeRoom));
+        if (room < 0 || size_t(room) >= b->stage.rooms.size()) continue;
+        const double x = ldf32(actor + kHome), y = ldf32(actor + kHome + 4), z = ldf32(actor + kHome + 8);
+        if (ld8(actor + kGroup) == 2) {
+            if (const RoomActor* a = placed_actor(b->stage, unsigned(room), x, y, z)) enemies.push_back({actor, a});
+            continue;
+        }
+        const uint32_t methods = ld32(actor + kSubMethod);
+        if (methods < mem::kMem2Start || methods >= mem::kMem2End || ld32(methods + 8) != execute) continue;
+        if (((ld32(actor + kParams) >> 16) & 0xFF) != kGroupMarker) continue;
+        const RoomActor* owner = placed_actor(b->stage, unsigned(room), x, y, z);
+        if (!owner || owner->actor != "enemies_dead_switch") owner = placed_actor(b->stage, unsigned(room), x, y - kAlldieLift, z);
+        if (owner) watches.push_back({actor, owner});
+    }
+    for (const auto& w : watches) {
+        const uint32_t a = w.actor;
+        st8(a + kAction, kActWait);  // the game's step does nothing; its rule runs here
+        const unsigned sw = (ld32(a + kParams) >> 8) & 0xFF;
+        if (ld8(a + kState) == kDone || record_switch(save, sw)) {
+            st8(a + kState, kDone);
+            continue;
+        }
+        const RoomActor* o = w.owner;
+        const std::string group = gate_kind(o->actor) ? o->gate.group : o->actor == "enemies_dead_switch" ? o->puzzle.group : std::string();
+        const bool alive = std::any_of(enemies.begin(), enemies.end(), [&](const auto& e) { return group.empty() ? e.second == o : e.second->puzzle.group == group; });
+        const uint8_t state = ld8(a + kState);
+        static const bool trace = std::getenv("WWHD_GROUP_TRACE") != nullptr;  // each watch's owner, state and enemies, twice a second
+        static unsigned ticks = 0;
+        if (trace && (++ticks % 15) == 0)
+            LOG("[mod-stages] group trace: ALLdie %08X switch %u owner %s %s group '%s' state %u timer %d alive %d (%zu enemies of the stage)", a, sw,
+                o->actor.c_str(), o->id.c_str(), group.c_str(), unsigned(state), int(int16_t(ld16(a + kTimer))), int(alive), enemies.size());
+        if (alive) {
+            if (state != kCheck) st8(a + kState, kCheck);
+        } else if (state == kCheck) {
+            st8(a + kState, kTiming);
+            st16(a + kTimer, uint16_t(kSteps));
+        } else if (int16_t(ld16(a + kTimer)) > 0) {
+            st16(a + kTimer, uint16_t(int16_t(ld16(a + kTimer)) - 1));
+        } else {
+            st8(a + kState, kDone);
+            record_switch_on(save, sw);
+            LOG("[mod-stages] %s: %s defeated: switch %u on (the game's ALLdie, counting %s)", b->info.id.c_str(),
+                group.empty() ? (o->actor + " " + o->id).c_str() : ("group " + group).c_str(), sw, group.empty() ? "that enemy" : "the group's enemies");
+        }
     }
 }
 

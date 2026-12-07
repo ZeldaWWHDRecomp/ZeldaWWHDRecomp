@@ -359,7 +359,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
                     for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
                                           "path_closed", "sight_m",               // a patrolling Bokoblin's
-                                          "caught", "sets", "stops_on", "operator"})  // a searchlight's (mod_stages_actors.h)
+                                          "caught", "sets", "stops_on", "operator",  // a searchlight's (mod_stages_actors.h); an enemy's defeat switch
+                                          "group"})                              // an enemy's group (an enemies_dead_switch or an earth shutter waits for it)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
                 }
@@ -468,12 +469,12 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 for (const auto& v : rv->get("actors").array)
                     if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
                 a["actor"] = what;
-                const bool here = what == "and_switch" || what == "area_switch" || what == "light";
+                const bool here = what == "and_switch" || what == "area_switch" || what == "light" || what == "enemies_dead_switch";
                 const double ahead = here ? 0 : 150;
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
                 if (!here) a["angle"] = face(180);
-                for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
+                for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness", "group"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
@@ -481,7 +482,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             } else if (mod_stages::gate_kind(what)) {
                 // a gate that opens on a switch with the game's camera shot (docs/mod-stages.md "Gates and camera shots"):
                 // 3 m ahead of Link, its front (the side the shot looks from) towards him; its fields as given
-                const bool enemies = p.get("opens_when_enemies_dead").boolean;  // an earth shutter's own mode: no switch
+                // an earth shutter's own mode, no switch: true (its room's enemies) or a group's name
+                const bool enemies = p.get("opens_when_enemies_dead").boolean || p.get("opens_when_enemies_dead").type == Value::String;
                 if (p.get("switch").type == Value::Null && !enemies) return w = "a " + what + " needs \"switch\": the switch that opens it (an earth shutter can open when the room's enemies are dead instead: \"opens_when_enemies_dead\")", false;
                 Value a;
                 a["id"] = item_id;
@@ -499,7 +501,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
             } else
                 return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
-                           "light, and_switch, area_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
+                           "light, and_switch, area_switch, enemies_dead_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
                            "blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", false;
             return true;
         });
