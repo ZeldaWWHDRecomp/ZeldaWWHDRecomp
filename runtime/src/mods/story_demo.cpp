@@ -95,8 +95,9 @@ enum : uint32_t {
     CarryMethods = Carry,                                           // 0x20: daDemo00's process methods with a do-nothing execute
     CarryArchives = Carry + 0x20,                                   // 8 x the Archives entry of an archive a carried model draws from
     MessageCodeFirst = 0x5D8,  // the demo's message code alternation starts at kDemoMessageCodes[this]
+    FloorCheck = Carry + 0x100,                                     // 0xA0: +0 'GND1' once built, +0x20 a dBgS_ObjGndChk (floor_under)
 };
-static_assert(Carry + 0x100 == kArenaBytes, "story_demo.h kArenaBytes");
+static_assert(FloorCheck + 0xA0 == kArenaBytes, "story_demo.h kArenaBytes");
 uint32_t g_arena = 0;
 Call g_call = nullptr;
 void (*g_original)(Cpu*, uint32_t) = nullptr;
@@ -1070,14 +1071,14 @@ void hold_clips(Cpu* c) {
 // above the track's height; a floor too far below it (a pit, the sea) leaves the track's height.
 const uint32_t kGndChkCtor = GC(0x0237AABC), kGroundCross = GC(0x02008974);
 constexpr float kFloorAbove = 100.f, kFloorBelow = 300.f;  // the probe's start over the track (a step, not a wall top); the deepest floor taken
-uint32_t g_floor_chk = 0;
 bool floor_under(Cpu* c, float x, float y, float z, float& floor) {
     const uint32_t play = call(c, kPlay, {});
-    if (!play) return false;
-    if (!g_floor_chk) {
-        g_floor_chk = mem::host_alloc(0x80, 16);
+    if (!play || !g_arena) return false;
+    const uint32_t g_floor_chk = g_arena + FloorCheck + 0x20;
+    if (ld32(g_arena + FloorCheck) != 0x474E4431u) {  // 'GND1': built once (the arena outlives demos)
         std::memset(mem::ptr(g_floor_chk), 0, 0x80);
         call(c, kGndChkCtor, {g_floor_chk});
+        st32(g_arena + FloorCheck, 0x474E4431u);
     }
     st32(g_floor_chk + 0x24, f32_as_u32(x));
     st32(g_floor_chk + 0x28, f32_as_u32(y + kFloorAbove));
