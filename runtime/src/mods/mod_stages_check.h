@@ -498,6 +498,22 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         for (const auto& l : labels[v]) n += (n.empty() ? "" : " / ") + (l.empty() ? std::to_string(v) : "\"" + l + "\"");
         return "switch " + n;
     };
+    // switch 0 in a save group with a searchlight: the searchlight turns it on as it starts (kSearchlightSwitch), so
+    // whatever waits for it opens at once and whatever sets it means nothing (the names never get 0 there; a number or
+    // a pinned name can)
+    bool searchlight = false;
+    for (const auto& o : all)
+        if (o.save_group == s.save_group)
+            for (const auto& r : o.rooms)
+                for (const auto& a : r.actors) searchlight = searchlight || a.actor == "searchlight";
+    if (searchlight)
+        for (const auto* uses : {&produced, &consumed})
+            if (const auto it = uses->find(kSearchlightSwitch); it != uses->end())
+                for (const auto& u : it->second)
+                    if (u.field.rfind("stage ", 0) != 0)  // the stage's own (another stage of the group reports its own)
+                        out.push_back({"error", s.id, u.field,
+                                       u.what + " uses switch 0, which the stage's searchlight turns on as it starts (the game's searchlight "
+                                                "without a lookout Bokoblin does): give it another number"});
     std::string set_names;
     for (const auto& [v, uses] : produced) set_names += (set_names.empty() ? "" : ", ") + name_of(v).substr(7);
     for (const auto& [v, uses] : consumed)
@@ -505,7 +521,7 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
             for (const auto& u : uses)
                 out.push_back({"error", s.id, u.field,
                                u.what + " waits for " + name_of(v) + ", but nothing in the stage sets it (a crystal_switch, floor_switch, torch, "
-                                                                    "area_switch or and_switch with \"sets\"" +
+                                                                    "area_switch, and_switch, enemies_dead_switch or an enemy with \"sets\"" +
                                    (set_names.empty() ? std::string(")") : "; the stage sets " + set_names + ")")});
     for (const auto& [v, uses] : produced)
         if (!consumed.count(v))
@@ -514,6 +530,26 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         if (ls.size() > 1)
             out.push_back({"warning", s.id, "switches",
                            name_of(v) + ": one switch under several names (a name pinned in \"switches\" and a bare number, say): check that is meant"});
+    // the enemies' groups: an enemies_dead_switch or an earth shutter that waits for a group nobody is in never comes on;
+    // a group nothing waits for is a slip
+    {
+        std::map<std::string, std::vector<std::string>> members, watchers;  // group -> the actors' fields
+        for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+            for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+                const RoomActor& a = s.rooms[ri].actors[ai];
+                const std::string field = "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai);
+                if (a.actor == "enemies_dead_switch" && !a.puzzle.group.empty()) watchers[a.puzzle.group].push_back(field);
+                else if (gate_kind(a.actor) && !a.gate.group.empty()) watchers[a.gate.group].push_back(field);
+                else if (!a.puzzle.group.empty()) members[a.puzzle.group].push_back(field);
+            }
+        for (const auto& [g, fields] : watchers)
+            if (!members.count(g))
+                for (const auto& f : fields)
+                    out.push_back({"error", s.id, f, "waits for the enemies of group \"" + g + "\", but no enemy of the stage has \"group\": \"" + g + "\""});
+        for (const auto& [g, fields] : members)
+            if (!watchers.count(g))
+                out.push_back({"warning", s.id, fields.front(), "group \"" + g + "\": nothing waits for it (an enemies_dead_switch with \"group\", or an earth shutter's \"opens_when_enemies_dead\")"});
+    }
     // a spike wall stays down for good when the switch after its own is on as its room loads (d_a_mtoge.cpp CreateInit)
     for (size_t ri = 0; ri < s.rooms.size(); ++ri)
         for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {

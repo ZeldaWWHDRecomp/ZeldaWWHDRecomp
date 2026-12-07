@@ -1297,6 +1297,20 @@ jobs:
       - name: Publish development pre-release
         if: env.DEVEL == 'true'
         run: |
+          # GitHub refuses a release body over 125000 characters: keep the notes' start and link the rest
+          python3 - <<'PY'
+          import os
+          p = "dist/notes.md"
+          s = open(p, encoding="utf-8").read()
+          limit = 120000
+          if len(s) > limit:
+              cut = s.rfind("\n- ", 0, limit)
+              cut = cut if cut > 0 else limit
+              url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/blob/{os.environ['GITHUB_SHA']}/CHANGELOG.md"
+              s = s[:cut] + f"\n\n…and more: the full list is in [CHANGELOG.md]({url}).\n"
+              open(p, "w", encoding="utf-8").write(s)
+              print(f"notes shortened to {len(s)} characters")
+          PY
           gh release delete devel-build --cleanup-tag --yes 2>/dev/null || true
           gh release create devel-build dist/*.zip dist/*.AppImage dist/*.apk dist/SHA256SUMS.txt --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "Development build (devel @ ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d))" \

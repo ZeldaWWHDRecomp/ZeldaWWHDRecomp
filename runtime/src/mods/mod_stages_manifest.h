@@ -789,8 +789,9 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
-                                         "path_closed", "sight_m",   // a patrolling Bokoblin's
-                                         "caught"};                  // a searchlight's
+                                         "path_closed", "sight_m", "operator",  // a patrolling Bokoblin's; a searchlight's bokoblin
+                                         "caught",                   // a searchlight's
+                                         "group"};                   // an enemy's group, the group an enemies_dead_switch waits for
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -936,6 +937,29 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.actors.push_back(a);
             }
             if (points.over()) return why = rat + "the room's actors (its decorations aside) take " + points.text(), false;
+            // a searchlight's operator (d_a_bk type 6, stand2): a bokoblin of the room whose home is within 600 units of the
+            // lamp; the game links it each step (s_s_sub finds the nearest lamp within 600 of the bokoblin's home, setChildId)
+            // and it works the lamp while it stands at its post (setBkControl): when it leaves its post or is defeated the lamp
+            // goes still. One lamp each. When it notices Link it runs along its room path (stand2 modes 50..60, the fortress's
+            // lookouts' way down from their posts), so it needs one.
+            for (const auto& lamp : r.actors) {
+                if (lamp.actor != "searchlight" || lamp.puzzle.operator_id.empty()) continue;
+                const auto op = std::find_if(r.actors.begin(), r.actors.end(), [&](const RoomActor& b) { return b.id == lamp.puzzle.operator_id; });
+                if (op == r.actors.end() || op->actor != "bokoblin")
+                    return why = rat + "searchlight " + lamp.id + ": its operator \"" + lamp.puzzle.operator_id + "\" is not a bokoblin of the room", false;
+                if (op->puzzle.path.empty())
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " needs a \"path\": its way from its post, which it runs along when it notices Link (as the fortress's lookouts climb down)", false;
+                const double dx = op->position.x - lamp.position.x, dy = op->position.y - lamp.position.y, dz = op->position.z - lamp.position.z;
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) >= kOperatorReach)
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " is more than 6 m (600 units) from the lamp; the game links only a nearer one", false;
+                for (const auto& other : r.actors)
+                    if (&other != &lamp && other.actor == "searchlight" && other.puzzle.operator_id == lamp.puzzle.operator_id)
+                        return why = rat + "bokoblin " + op->id + " works one searchlight", false;
+                // the game moves a lookout's home to its post each step (stand2), and a group finds its enemies by their homes
+                // (mod_stages.cpp group_tick): an operator in a group would count as gone from the start
+                if (!op->puzzle.group.empty())
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " stands at the lamp and can't be counted in a \"group\" (the game moves its home to its post)", false;
+            }
             if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
                 if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;
@@ -1129,6 +1153,13 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors and enemies chests", false;
                         a.puzzle.enemies_switch = sw--;
                     }
+            // an earth shutter that waits for a group's enemies: the switch the group's ALLdie sets (the game sets it)
+            for (auto& r : s.rooms)
+                for (auto& a : r.actors)
+                    if (gate_kind(a.actor) && !a.gate.group.empty()) {
+                        if (sw < kOwnSwitches) return why = "save group " + s.save_group + ": too many locked doors, enemies doors, enemies chests and group shutters", false;
+                        a.gate.group_switch = sw--;
+                    }
             // a water's camera shot: the event tag's own switch (it plays once; mod_stages_water.h), after the others
             for (auto& r : s.rooms)
                 if (r.water.given && r.water.has_camera) {
@@ -1163,6 +1194,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 for (auto& r : s.rooms)
                     for (auto& a : r.actors) {
+                        if (a.actor == "searchlight") plan.reserved.insert(kSearchlightSwitch);  // it turns switch 0 on
                         for (SwitchRef* ref : switch_refs(a.puzzle)) plan.refs.push_back(ref);
                         if (gate_kind(a.actor)) plan.refs.push_back(&a.gate.sw);
                         for (SwitchRef* ref : moving_switch_refs(a.moving)) plan.refs.push_back(ref);
@@ -1326,6 +1358,8 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
             const std::string field = "rooms/" + std::to_string(r) + "/actors/" + std::to_string(i);
             if (a.defeat_switch) out.push_back({a.defeat_switch, field, a.actor + " " + a.id + ": defeated (its \"then\")"});
             if (a.actor == "chest" && a.puzzle.enemies) out.push_back({a.puzzle.enemies_switch, field, "chest " + a.id + ": appeared (room " + std::to_string(r) + "'s enemies defeated)"});
+            if (gate_kind(a.actor) && !a.gate.group.empty())
+                out.push_back({a.gate.group_switch, field, a.actor + " " + a.id + ": open (group " + a.gate.group + "'s enemies defeated)"});
             if (a.puzzle.camera.given) out.push_back({a.puzzle.shown_switch, field, "crystal_switch " + a.id + ": its camera shot shown"});
         }
     for (size_t r = 0; r < s.rooms.size(); ++r)
@@ -1400,6 +1434,19 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         v.type = Value::Array;
         v.array = {Value(p.x), Value(p.y), Value(p.z)};
         return v;
+    };
+    // the game's ALLdie for a group (mod_stages_puzzle.h alldie_params): kAlldieLift above `at` (its owner's place: the
+    // enemy or the shutter it waits for; not on it, so the port never takes it for its owner), setting switch `sw`
+    auto alldie_entry = [&](const Point& at, unsigned sw) {
+        Value e;
+        e["tag"] = "ACTR";
+        e["name"] = "ALLdie";
+        e["params"] = Value(double(alldie_params(sw, true)));
+        e["position"] = vec(Point{at.x, at.y + kAlldieLift, at.z});
+        e["angle"] = Value(0.0);
+        e["angle_x"] = Value(0.0);
+        e["angle_z"] = Value(65535.0);
+        return e;
     };
     auto place = [&](const Place& p) {
         Value v;
@@ -1564,6 +1611,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     e["evnt_shift"] = Value(double(g.evnt_shift));
                 }
                 actors.array.push_back(e);
+                if (!a.gate.group.empty()) actors.array.push_back(alldie_entry(a.position, a.gate.group_switch));  // its group's ALLdie
                 continue;
             }
             NativeActor n;
@@ -1612,6 +1660,9 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
             n.params = with_drop(n.params, a.drops);
+            // a searchlight's operator: the game's type 6 (p & 0xF; d_a_bk stand2 at its lamp)
+            if (a.actor == "bokoblin" && std::any_of(room.actors.begin(), room.actors.end(), [&](const RoomActor& l) { return l.actor == "searchlight" && l.puzzle.operator_id == a.id; }))
+                n.params = (n.params & ~0xFu) | kOperatorType;
             // the enemy's own death switch (d_a_bk / d_a_tn: home angle z's low byte): its "then"'s, or the switch it "sets"
             if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);
             else if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF)
@@ -1651,6 +1702,9 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (n.path_loop) e["path_loop"] = Value(true);
             }
             actors.array.push_back(e);
+            // an enemy without a death switch of its own that "sets" one: a one-enemy group, the game's ALLdie at its place
+            // waiting for it alone (mod_stages.cpp group_tick finds the enemy there)
+            if (alldie_sets_kind(a.actor) && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF) actors.array.push_back(alldie_entry(a.position, a.puzzle.sets.value));
         }
         if (!room.cameras.empty()) {  // the camera zones as the game's camera list (stage_builder.py camera_chunks)
             Value& cams = v["cameras"];
