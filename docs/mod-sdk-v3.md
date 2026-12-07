@@ -1919,7 +1919,7 @@ too long, refuses the package as an unknown requirement.
 
 | Step | Fields |
 | --- | --- |
-| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
+| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to`; with `target_actor` optional `target_ease` (0.01–1): the target eases toward the moving actor, that fraction of the way each game step, from where the camera last looked (the game's `cLib_addCalc`), instead of being on it |
 | `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |

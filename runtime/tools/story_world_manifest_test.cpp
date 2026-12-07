@@ -764,6 +764,12 @@ int main() {
         for(double bad:{4.,121.}){g=f;g["scenes"].array[0]["steps"].array[0]["fovy"]=bad;assert(!parse_scenes(g,scenes,why));}
         g=f;g["scenes"].array[0]["steps"].array.insert(g["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"wait","frames":10,"fovy":50})"));assert(!parse_scenes(g,scenes,why));
     }
+    {   // a camera target that eases toward its moving actor (target_ease, cLib_addCalc's fraction a step)
+        auto e=moving;e["scenes"]=mods::json::parse(R"([{"id":"ease","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_ease":0.12,"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(e,scenes,why)&&std::fabs(scenes[0].steps[0].target_ease-0.12f)<1e-6);
+        for(double bad:{0.,1.5}){auto b=e;b["scenes"].array[0]["steps"].array[0]["target_ease"]=bad;assert(!parse_scenes(b,scenes,why));}
+        auto b=e;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));
+    }
     {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
         auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
         stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");
