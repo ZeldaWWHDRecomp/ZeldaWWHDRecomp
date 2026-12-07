@@ -123,6 +123,9 @@ The assistant looks at the screenshot and decides what to change. For example:
 
 - **The floor looks like the wall.** It maps the materials to the kit's:
   `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/materials", "value": {"floor": "<a kit floor material>", "wall": "<a kit wall material>"}}}`.
+  A wall or roof edge Link must not grab (he walks on it but can't pull himself up from its edge):
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/surfaces/roof", "value": {"wall": "no_grab"}}}`
+  (mod-stages.md "Surfaces": also `climb`, `ground: abyss`, `pass: [camera]`, `shadows: false`).
 - **The room is too dark, or the wrong shape.** It changes the model in Blender, exports it again, runs
   `import_ground` with the same file (replacing the old one), and then `rebuild_stage`.
 

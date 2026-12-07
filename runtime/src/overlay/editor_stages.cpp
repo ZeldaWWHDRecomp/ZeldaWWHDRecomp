@@ -4,6 +4,7 @@
 // (the problems as a list), and placing what a stage needs where Link stands: spawns, exits (linked to a place of
 // the game or a room of the stage), doors with their lock, chests, enemies, return warps, and, in a room of the
 // game, the way in. Every change is a command (editor/commands_stages.cpp): one undo step; Rebuild shows it.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,7 @@ float num(const Value& v, const char* k, float fallback = 0) { return v.get(k).t
 struct StagesUi {
     char new_id[33] = "dungeon", new_file[512] = "", new_template[16] = "Cave01", new_title[41] = "";
     char room_file[512] = "";
+    char surface_name[65] = "";  // a material to give collision attributes ("surfaces")
     std::string stage;   // the selected stage
     Value problems;      // the last check_stage's problems
     std::string checked;
@@ -211,6 +213,82 @@ void stages_area(const Value& m) {
     for (const auto& r : s->get("rooms").array)
         ImGui::BulletText("room %d: %s (kit %s, %dF, %d exits, %d actors)", int(num(r, "room")), r.get("ground").string().c_str(), r.get("kit").string().c_str(),
                           int(num(r, "floor", 1)), int(num(r, "exits")), int(num(r, "actors")));
+    // the game's collision attributes of a room's materials ("surfaces", mod_stages_surfaces.h): the wall code (a wall or
+    // roof edge Link doesn't grab: no_grab), the camera passing through, shadows; the rest through set_stage_field
+    for (const auto& r : s->get("rooms").array) {
+        if (r.get("ground").string() == "kit") continue;
+        const int room = int(num(r, "room"));
+        if (!ImGui::TreeNode(("Surfaces of room " + std::to_string(room) + "##surfaces" + std::to_string(room)).c_str())) continue;
+        std::vector<std::string> names;
+        for (const auto& n : r.get("materials").array) names.push_back(n.string());
+        for (const auto& [k, v] : r.get("surfaces").object)
+            if (std::find(names.begin(), names.end(), k) == names.end()) names.push_back(k);
+        const auto set = [&](const std::string& material, const Value& value) {
+            Value p;
+            p["stage"] = U.stage;
+            p["field"] = "rooms/" + std::to_string(room) + "/surfaces/" + material;
+            p["value"] = value;
+            command("set_stage_field", p, nullptr);
+        };
+        static const char* const kWalls[] = {"normal", "climb", "no_grab", "ladder"};
+        for (const auto& name : names) {
+            const Value& cur = r.get("surfaces").get(name);
+            ImGui::PushID(name.c_str());
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::SameLine(160);
+            const std::string wall = cur.get("wall").type == Value::String ? cur.get("wall").string() : cur.get("wall").type == Value::Number ? std::to_string(int(cur.get("wall").number)) : "normal";
+            ImGui::SetNextItemWidth(110);
+            if (ImGui::BeginCombo("Wall", wall.c_str())) {
+                for (const char* w : kWalls)
+                    if (ImGui::Selectable(w, wall == w)) {
+                        Value v = cur.type == Value::Object ? cur : Value();
+                        v.type = Value::Object;
+                        if (std::string(w) == "normal") v.object.erase("wall");
+                        else v["wall"] = std::string(w);
+                        set(name, v.object.empty() ? Value() : v);
+                    }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("no_grab: Link doesn't grab or hang from the edge (a low roof he walks on but can't climb from)");
+            ImGui::SameLine();
+            bool camera = false;
+            for (const auto& x : cur.get("pass").array) camera |= x.string() == "camera";
+            if (ImGui::Checkbox("Camera passes", &camera)) {
+                Value v = cur.type == Value::Object ? cur : Value();
+                v.type = Value::Object;
+                Value pass;
+                pass.type = Value::Array;
+                for (const auto& x : cur.get("pass").array) if (x.string() != "camera") pass.array.push_back(x);
+                if (camera) pass.array.push_back(Value("camera"));
+                if (pass.array.empty()) v.object.erase("pass");
+                else v["pass"] = pass;
+                set(name, v.object.empty() ? Value() : v);
+            }
+            ImGui::SameLine();
+            bool shadows = cur.get("shadows").type != Value::Bool || cur.get("shadows").boolean;
+            if (ImGui::Checkbox("Shadows", &shadows)) {
+                Value v = cur.type == Value::Object ? cur : Value();
+                v.type = Value::Object;
+                if (shadows) v.object.erase("shadows");
+                else v["shadows"] = false;
+                set(name, v.object.empty() ? Value() : v);
+            }
+            ImGui::PopID();
+        }
+        ImGui::SetNextItemWidth(160);
+        text_entry::field("##surface_name", U.surface_name, sizeof U.surface_name, 0, "a material (col_wall, roof, ...)");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!*U.surface_name);
+        if (ImGui::Button("No ledge grab")) {
+            Value v;
+            v["wall"] = "no_grab";
+            set(U.surface_name, v);
+            U.surface_name[0] = 0;
+        }
+        ImGui::EndDisabled();
+        muted("Rebuild to see a change in the game.");
+        ImGui::TreePop();
+    }
     const ImGuiStyle& st = ImGui::GetStyle();
     ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Add room").x + st.FramePadding.x * 2 + st.ItemSpacing.x));
     text_entry::field("##room_file", U.room_file, sizeof U.room_file, 0, "another room's .glb (a full path)");

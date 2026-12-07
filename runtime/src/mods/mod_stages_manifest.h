@@ -32,6 +32,7 @@
 #include "mod_stages_events.h"
 #include "mod_stages_water.h"
 #include "mod_stages_cameras.h"
+#include "mod_stages_surfaces.h"
 #include "picture_packer.h"
 
 namespace mod_stages {
@@ -135,6 +136,7 @@ struct Room {
     std::string ground;    // the package's GLB (a path in the package)
     std::string material;  // the kit material the ground is drawn with ("" the kit's first)
     std::map<std::string, std::string> materials;  // GLB material name -> kit material
+    std::map<std::string, Surface> surfaces;       // GLB material name -> the game's collision attributes (mod_stages_surfaces.h)
     std::map<std::string, std::string> textures;   // kit texture name -> the package's PNG that replaces its picture
     // "extra_materials": new materials of the room, each a copy of a kit material ("from") sampling package PNGs in
     // place of some of its kit textures (stage_builder.py extra_materials)
@@ -608,7 +610,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras", "point_lights"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras", "point_lights", "surfaces"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -654,6 +656,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
+                }
+            }
+            if (const Value& sv = rv.get("surfaces"); sv.type != Value::Null) {  // stage_builder.py check_surface
+                if (sv.type != Value::Object || sv.object.size() > kMaxSurfaces)
+                    return why = rat + "surfaces maps up to " + std::to_string(kMaxSurfaces) + " material names to the game's collision attributes", false;
+                if (r.kit_ground && !sv.object.empty()) return why = rat + "a kit room used as it is keeps its own collision (no surfaces)", false;
+                for (const auto& [k, x] : sv.object) {
+                    Surface surface;
+                    if (k.empty() || k.size() > 64 || !surfaces::parse(x, surface))
+                        return why = rat + "surfaces \"" + k + "\": " + surfaces::kRule, false;
+                    r.surfaces[k] = surface;
                 }
             }
             if (const Value& pl = rv.get("point_lights"); pl.type != Value::Null) {
@@ -1590,6 +1603,11 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         Value& mats = v["materials"];
         mats.type = Value::Object;
         for (const auto& [k, m] : room.materials) mats[k] = m;
+        if (!room.surfaces.empty()) {
+            Value& sf = v["surfaces"];
+            sf.type = Value::Object;
+            for (const auto& [k, x] : room.surfaces) sf[k] = surface_value(x);
+        }
         if (!room.textures.empty()) {
             Value& tex = v["textures"];
             tex.type = Value::Object;

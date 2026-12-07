@@ -178,6 +178,71 @@ SURFACES = ('col_stone', 'col_grass', 'col_wood', 'col_sand', 'col_metal', 'col_
             'col_hookshot', 'col_water', 'col_shallow', 'col_waterfall', 'col_ice', 'col_void', 'col_lava')
 SURFACE_CLASS = (3, 4, 2, 11, 20, 0, 0, 0, 2, 0, 19, 23, 15, 8, 6)
 WATER, VOID, CLIMB, OBJECTS, HOOKSHOT, LAVA = 9, 13, 7, 6, 8, 14
+# A room's "surfaces": the game's collision attributes for the triangles of a model material, in the info words the
+# game's own rooms carry them in (d_bg_s.cpp: dBgS::GetWallCode, GetSpecialCode, GetGroundCode, GetMtrlSndId and
+# dBgW's through bits). Info word 1: wall code bits 8-11, special code 12-15, ground code 21-25; word 0: the material
+# sound 8-12 and the shadow-through bit 27; word 3: what passes through the triangle. Names for the codes the game's
+# player code reads (d_a_player_main.cpp): wall 1 climbs like the vines (col_climb), 2 is a wall whose top edge Link
+# doesn't grab nor hang from (his ledge grab and hang-fall skip it), 4 a ladder; ground 4 an abyss (falling onto it
+# restarts the room, col_void); other values as numbers.
+MAX_SURFACES = 64
+SURFACE_FIELDS = {'wall', 'ground', 'special', 'sound', 'shadows', 'pass'}
+WALL_CODES = {'normal': 0, 'climb': 1, 'no_grab': 2, 'ladder': 4}
+GROUND_CODES = {'normal': 0, 'abyss': 4}
+PASS_BITS = {'camera': 0x01, 'objects': 0x02, 'link': 0x04, 'arrows': 0x08, 'bombs': 0x20, 'boomerang': 0x40, 'rope': 0x80}
+SHADOW_THROUGH = 1 << 27
+
+
+def surface_code(v, names, top):
+    """a surface field's code: one of its names or a number 0..top; None when it is neither"""
+    if isinstance(v, str):
+        return names.get(v)
+    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= top:
+        return v
+    return None
+
+
+def check_surface(v):
+    """a room's surfaces entry: {"wall", "ground", "special", "sound", "shadows", "pass"}, at least one"""
+    return (isinstance(v, dict) and 0 < len(v) and set(v) <= SURFACE_FIELDS and
+            ('wall' not in v or surface_code(v['wall'], WALL_CODES, 15) is not None) and
+            ('ground' not in v or surface_code(v['ground'], GROUND_CODES, 31) is not None) and
+            ('special' not in v or surface_code(v['special'], {}, 15) is not None) and
+            ('sound' not in v or surface_code(v['sound'], {}, 31) is not None) and
+            ('shadows' not in v or isinstance(v['shadows'], bool)) and
+            ('pass' not in v or (isinstance(v['pass'], list) and len(v['pass']) == len(set(v['pass'])) and all(x in PASS_BITS for x in v['pass']))))
+
+
+def surface_attrs(v):
+    """a surfaces entry as a hashable key for the info words (None: none)"""
+    if not v:
+        return None
+    return (surface_code(v['wall'], WALL_CODES, 15) if 'wall' in v else None,
+            surface_code(v['ground'], GROUND_CODES, 31) if 'ground' in v else None,
+            surface_code(v['special'], {}, 15) if 'special' in v else None,
+            surface_code(v['sound'], {}, 31) if 'sound' in v else None,
+            v.get('shadows', True), sum(PASS_BITS[x] for x in v.get('pass', [])))
+
+
+def with_attrs(words, attrs):
+    """a triangle's four info words with a surfaces entry's attributes over the surface's own"""
+    if attrs is None:
+        return words
+    wall, ground, special, sound, shadows, passes = attrs
+    w0, w1, w2, w3 = words
+    if wall is not None:
+        w1 = (w1 & ~0xF00) | (wall << 8)
+    if special is not None:
+        w1 = (w1 & ~0xF000) | (special << 12)
+    if ground is not None:
+        w1 = (w1 & ~(0x1F << 21)) | (ground << 21)
+    if sound is not None:
+        w0 = (w0 & ~0x1F00) | (sound << 8)
+    if not shadows:
+        w0 |= SHADOW_THROUGH
+    return (w0, w1, w2, w3 | passes)
+
+
 # Lava as every lava floor of the game is built (Dragon Roost Cavern, the inside of Fire Mountain, the lava caves,
 # Ganon's Tower): its surface in a group of its own with the game's lava bit (only the game's lava checks see it:
 # Link's, a bomb's, a dropped item's) and its bottom below it in the ground group (85 to 500 units down in the game's
@@ -615,9 +680,14 @@ def surface_codes():
     return out
 
 
-def surface_info(surface, exit_id, camera=NO_CAMERA):
+def surface_info(surface, exit_id, camera=NO_CAMERA, attrs=None):
     """the four info words of a triangle: as the port's world-object collision writes them, with the exit and the
-    room camera (info word 2 bits 8-15: the entry of the room's camera list, dBgS::GetRoomCamId)"""
+    room camera (info word 2 bits 8-15: the entry of the room's camera list, dBgS::GetRoomCamId), and the attributes
+    of its material's "surfaces" entry (surface_attrs)"""
+    return with_attrs(surface_words(surface, exit_id, camera), attrs)
+
+
+def surface_words(surface, exit_id, camera):
     code = surface_codes()[surface]
     if surface == LAVA:
         return (LAVA_INFO[0], (LAVA_INFO[1] & ~(0x1F << 16)) | (code << 16), LAVA_INFO[2], LAVA_INFO[3])
@@ -658,8 +728,10 @@ def build_dzb(vertices, triangles, room, cameras=None):
     WATER_G, LAVA_G = 4, 6 if has_water else 4
     infos, info_of = [], {}
     tris = []
-    for i, (a, b, c, surface, exit_id) in enumerate(triangles):
-        key = (surface, exit_id if surface != LAVA else NO_EXIT, cameras[i] if cameras and surface not in (WATER, LAVA) else NO_CAMERA)
+    for i, t in enumerate(triangles):
+        a, b, c, surface, exit_id = t[:5]
+        attrs = t[5] if len(t) > 5 and surface not in (WATER, LAVA) else None
+        key = (surface, exit_id if surface != LAVA else NO_EXIT, cameras[i] if cameras and surface not in (WATER, LAVA) else NO_CAMERA, attrs)
         if key not in info_of:
             info_of[key] = len(infos)
             infos.append(surface_info(*key))
@@ -897,10 +969,14 @@ def face_normals(pos, tris):
     return out
 
 
-def collision_from(prims, exits):
-    """welded collision vertices and triangles (a, b, c, surface, exit) of the GLB, and how many floor
-    triangles each exit box took"""
+def collision_from(prims, exits, surfaces=None):
+    """welded collision vertices and triangles (a, b, c, surface, exit, attributes) of the GLB, and how many floor
+    triangles each exit box took. surfaces: the room's "surfaces", the game's collision attributes per material name"""
+    surfaces = surfaces or {}
     sources = [p for p in prims if p['collision']] or [p for p in prims if not p['collision']]
+    named = {p['material'] for p in sources}
+    for k in surfaces:
+        require(k in named, 'surfaces names "%s", a material the ground model\'s collision doesn\'t have (%s)' % (k, ', '.join(sorted(n for n in named if n)) or 'none'))
     vertices, welded, triangles = [], {}, []
     taken = [0] * len(exits)
     for p in sources:
@@ -908,6 +984,8 @@ def collision_from(prims, exits):
         if p['collision'] or name.startswith('col_'):
             require(name in SURFACES, 'unknown collision material "%s" (col_stone, col_grass, ...)' % name)
         surface = SURFACES.index(name) if name in SURFACES else 0
+        require(name not in surfaces or surface not in (WATER, LAVA), 'surfaces: "%s" is water or lava, which has the game\'s own attributes' % name)
+        attrs = surface_attrs(surfaces.get(name))
         remap = []
         for v in p['positions']:
             v = struct.unpack('>3f', struct.pack('>3f', *v))
@@ -934,7 +1012,7 @@ def collision_from(prims, exits):
                         exit_id = k
                         taken[k] += 1
                         break
-            triangles.append((a, b, c, surface, exit_id))
+            triangles.append((a, b, c, surface, exit_id, attrs))
     require(len(vertices) <= MAX_VERTICES, 'the ground collision has more than %d vertices' % MAX_VERTICES)
     return vertices, triangles, taken
 
@@ -1027,7 +1105,7 @@ def separate_water(vertices, triangles):
                         vertices.append(vertices[i])
                     i = own[i]
                 new.append(i)
-            t = (new[0], new[1], new[2], t[3], t[4])
+            t = (new[0], new[1], new[2]) + tuple(t[3:])
         out.append(t)
     return vertices, out
 
@@ -1906,7 +1984,7 @@ def build_room(kit_files, r, doors, folder=None):
         triangles = range(struct.unpack_from('>I', dzb, 8)[0])
     else:
         prims = read_glb(r['ground'])
-        vertices, triangles, taken = collision_from(prims, r.get('exits', []))
+        vertices, triangles, taken = collision_from(prims, r.get('exits', []), r.get('surfaces'))
         walls = door_walls(vertices, triangles, doors, r['room'])
         jambs = door_jambs(vertices, triangles, doors, r['room'])
         if r.get('water'):  # moving water: its triangles' vertices its own (the port moves them)
@@ -2225,6 +2303,13 @@ def check_recipe(r):
         require(isinstance(tex, dict) and len(tex) <= MAX_TEXTURES and all(isinstance(k, str) and TEXTURE_NAME.fullmatch(k) and isinstance(v, str) and v
                                                                           for k, v in tex.items()),
                 'room %d: textures maps up to %d kit texture names to PNG files' % (x['room'], MAX_TEXTURES))
+        surfaces = x.get('surfaces', {})
+        require(isinstance(surfaces, dict) and len(surfaces) <= MAX_SURFACES and all(isinstance(k, str) and 0 < len(k) <= 64 for k in surfaces),
+                'room %d: surfaces maps up to %d material names to collision attributes' % (x['room'], MAX_SURFACES))
+        require(not (surfaces and x.get('kit_ground')), 'room %d: a kit room used as it is keeps its own collision (no surfaces)' % x['room'])
+        for k, v in surfaces.items():
+            require(check_surface(v), 'room %d: surfaces "%s": {"wall": normal, climb, no_grab, ladder or 0..15, "ground": normal, abyss or 0..31, '
+                    '"special": 0..15, "sound": 0..31, "shadows": false, "pass": [camera, objects, link, arrows, bombs, boomerang, rope]}' % (x['room'], k))
         extras = x.get('extra_materials', {})
         require(isinstance(extras, dict) and len(extras) <= MAX_EXTRA_MATERIALS, 'room %d: up to %d extra materials' % (x['room'], MAX_EXTRA_MATERIALS))
         require(not (extras and x.get('kit_ground')), 'room %d: a kit room used as it is has no extra materials' % x['room'])

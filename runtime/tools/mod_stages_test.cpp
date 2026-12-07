@@ -398,6 +398,27 @@ int main() {
         assert(lr.get("lights").get("warm").get("light_colour").string() == "#ffc080" && lr.get("lights").get("warm").get("fog_far").number == 40);
         assert(lr.get("lights").get("dark").get("stage").string() == "M_NewD2" && lr.get("lights").get("dark").get("room").number == 4);
         assert(lr.get("rooms").array[0].get("light").string() == "warm");
+        {   // "surfaces": the game's collision attributes per material (mod_stages_surfaces.h), into the recipe; refusals
+            std::string sf = kValid;
+            sf.replace(sf.find("\"spawns\""), 0, "\"surfaces\": {\"roof\": {\"wall\": \"no_grab\", \"pass\": [\"camera\", \"arrows\"]}, "
+                                                  "\"pit\": {\"ground\": \"abyss\", \"special\": 3, \"sound\": 7, \"shadows\": false, \"wall\": 9}}, ");
+            assert(parse(parse_json(sf), m, why));
+            const auto& ss = m[0].rooms[0].surfaces;
+            assert(ss.size() == 2 && ss.at("roof").wall == 2u && !ss.at("roof").ground && ss.at("roof").pass == (std::vector<std::string>{"camera", "arrows"}));
+            assert(ss.at("pit").ground == 4u && ss.at("pit").special == 3u && ss.at("pit").sound == 7u && !ss.at("pit").shadows && ss.at("pit").wall == 9u);
+            const Value sr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
+            const Value& rs = sr.get("rooms").array[0].get("surfaces");
+            assert(rs.get("roof").get("wall").string() == "no_grab" && rs.get("roof").get("pass").array.size() == 2);
+            assert(rs.get("pit").get("ground").string() == "abyss" && rs.get("pit").get("wall").number == 9 && rs.get("pit").get("shadows").type == Value::Bool &&
+                   !rs.get("pit").get("shadows").boolean && rs.get("pit").get("sound").number == 7);
+            for (const char* wrong : {"{\"roof\": {}}", "{\"roof\": {\"wall\": \"sticky\"}}", "{\"roof\": {\"wall\": 16}}", "{\"roof\": {\"ground\": 32}}",
+                                      "{\"roof\": {\"special\": \"no_grab\"}}", "{\"roof\": {\"pass\": [\"hookshot\"]}}", "{\"roof\": {\"pass\": [\"camera\", \"camera\"]}}",
+                                      "{\"roof\": {\"shadows\": 0}}", "{\"roof\": {\"colour\": 1}}", "{\"roof\": {\"wall\": 1.5}}", "[]"}) {
+                std::string t = kValid;
+                t.replace(t.find("\"spawns\""), 0, std::string("\"surfaces\": ") + wrong + ", ");
+                assert(!parse(parse_json(t), m, why) && why.find("surfaces") != std::string::npos);
+            }
+        }
         {   // "point_lights": coloured lights of the room, parsed with their defaults; refusals
             std::string pl = kValid;
             pl.replace(pl.find("\"spawns\""), 0, "\"point_lights\": [{\"id\": \"lantern\", \"position\": {\"x\": 100, \"y\": 200, \"z\": -50}, \"colour\": \"#ff8020\", "
