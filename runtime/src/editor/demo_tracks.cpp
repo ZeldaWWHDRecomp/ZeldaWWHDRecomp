@@ -148,6 +148,7 @@ bool track_at(const Value& track, bool number, double f, double out[3]) {
 std::string lane_kind_label(const Value& a) {
     if (a.get("model").type == Value::Object) return "model";
     if (a.get("character").type == Value::String) return "character";
+    if (a.get("resident").type == Value::String) return "resident";
     return a.get("actor").string() == "Link" ? "link" : "game";
 }
 std::string event_label(const std::string& list, const Value& e) {
@@ -266,7 +267,8 @@ Value demo_lanes(const Value& manifest, const Value& step) {
         ac["id"] = id;
         ac["kind"] = lane_kind_label(a);
         ac["name"] = a.get("model").type == Value::Object ? a.get("model").get("archive").string() + "/" + a.get("model").get("file").string()
-                     : a.get("character").type == Value::String ? a.get("character").text : a.get("actor").string();
+                     : a.get("character").type == Value::String ? a.get("character").text
+                     : a.get("resident").type == Value::String ? a.get("resident").text : a.get("actor").string();
         actors.array.push_back(ac);
         for (const char* f : {"position", "rotation", "scale"}) lane(id + "." + f, id, a.get(f), false);
         for (const char* l : kActorLists) {

@@ -244,6 +244,7 @@ void search_name(Cpu* c) {
 }
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
+void apply_residents(Cpu* c);
 void hold_clips(Cpu* c);
 // the actors' clips under a message hold (demo_scene::clips_through_hold)
 const uint32_t kUpdateTime = GC(0x02839DB4);  // JStudio::TVariableValue::update_time_
@@ -327,6 +328,7 @@ void manager_update(Cpu* c) {
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
         hold_clips(c);
+        apply_residents(c);  // after hold_clips: a clip played once has its frame kept on its end before he takes it
         if (const uint32_t demo_control = ld32(kDemoControl); demo_control && ld32(kDemoFile) == g_arena + Stb) particle_settings(demo_control);
         *c = saved;
     }
@@ -1320,6 +1322,7 @@ void manager_create(Cpu* c) {
     if (ld32(g_arena + CharacterCount)) apply_characters(c);
     if (ld32(g_arena + SpawnCount)) apply_spawned(c);
     hold_clips(c);
+    apply_residents(c);
     place_link(c);
     // the residents it hides and the HUD, not shown on its first frame either
     hide_actors(c);
@@ -1373,6 +1376,87 @@ void apply_spawned(Cpu* c) {
             LOG("[demo] %s (created for the demo) at %.0f,%.0f,%.0f (frame %u)", cstr(g_arena + Spawned + i * 16 + 4, 12).c_str(), u32_as_f32(ld32(actor + 0x314)),
                 u32_as_f32(ld32(actor + 0x318)), u32_as_f32(ld32(actor + 0x31C)), ld32(kDemoFrame));
     }
+}
+// The stage's own characters a demo takes over ("resident": Ho Ho, a Rito, a villager). The game's demos drive their
+// characters through the character's own code: in its demo mode it calls dDemo_setDemoData(this, flags, its morf, its
+// archive, ...), which takes its slot's place and angles and plays the slot's clip on the character's own animation
+// player (mDoExt_McaMorf), a clip of the demo's archive (id 0x10000|n) or its own. Characters whose code has no demo
+// mode (Ho Ho's daNpcAh_c) never call it, so the port calls it on their behalf each demo update, before they execute:
+// the same model, no second one, nothing hidden. Their own execute goes on (their head, collision, matrix). When the
+// demo ends their player gets back the animation it had (their routine's), blended from the demo's last pose.
+const uint32_t kSetDemoData = GC(0x02527028), kMorfSetAnm = GC(0x025E4A98), kMorfVtable = GD(0x10058CC0);
+constexpr uint32_t kMorfAnm = 0x94, kMorfRate = 0x98, kMorfMode = 0xA6;  // mpAnm; mFrameCtrl rate, attribute
+constexpr float kResidentBlendBack = 8.f;  // frames from the demo's last pose into its own animation again
+struct Resident { std::string id, name; uint32_t actor = 0, process = 0, morf = 0, anm = 0, mode = 0; float rate = 1; bool applied = false; };
+std::vector<Resident> g_residents;
+// the character's own animation player: the first mDoExt_McaMorf its actor points at
+uint32_t morf_of(uint32_t actor) {
+    for (uint32_t off = 0x300; off < 0x1400; off += 4) {
+        const uint32_t p = ld32(actor + off);
+        if (p >= 0x10000000u && p < 0x50000000u && !(p & 3) && ld32(p) == kMorfVtable) return p;
+    }
+    return 0;
+}
+void apply_residents(Cpu* c) {
+    const uint32_t pool = ld32(kDemoPool);
+    if (!pool) return;
+    for (const auto& d : g_demo.actors) {
+        if (d.kind != demo_scene::Actor::Kind::Game || !d.resident) continue;
+        auto it = std::find_if(g_residents.begin(), g_residents.end(), [&](const Resident& r) { return r.id == d.id; });
+        if (it == g_residents.end()) {
+            const uint32_t actor = find_actor(c, d.actor);
+            Resident r{d.id, d.actor};
+            if (actor && actor != ~0u) r = {d.id, d.actor, actor, ld32(actor + 4), morf_of(actor)};
+            if (r.morf) r.anm = ld32(r.morf + kMorfAnm), r.mode = ld8(r.morf + kMorfMode), r.rate = u32_as_f32(ld32(r.morf + kMorfRate));
+            if (!r.actor) LOG("[demo] resident %s (%s): the room has no such character", d.id.c_str(), d.actor.c_str());
+            else if (!r.morf) LOG("[demo] resident %s (%s): no animation player (mDoExt_McaMorf) found: its tracks move it, its clips don't play", d.id.c_str(), d.actor.c_str());
+            else LOG("[demo] resident %s: the room's %s (profile %04X) taken over, its own animation player %08X (clip %08X)", d.id.c_str(), d.actor.c_str(), ld16(r.actor + 8), r.morf, r.anm);
+            g_residents.push_back(r);
+            it = g_residents.end() - 1;
+        }
+        if (!alive(it->actor, it->process)) continue;
+        const uint32_t slot = ld8(it->actor + kDemoSlotId);
+        if (!slot || slot > 32 || !call(c, kDemoActor, {pool, slot})) continue;
+        // as its own demo mode would: place, angles, the slot's clip and frame (0x6A: translation, rotation, clip, frame)
+        const uint32_t demo = call(c, kDemoActor, {pool, slot});
+        if (!it->applied) {
+            it->applied = true;
+            LOG("[demo] resident %s at %.0f,%.0f,%.0f angle %d: its slot %u flags %04X", it->id.c_str(), u32_as_f32(ld32(it->actor + 0x314)), u32_as_f32(ld32(it->actor + 0x318)),
+                u32_as_f32(ld32(it->actor + 0x31C)), int(int16_t(ld16(it->actor + 0x32A))), slot, ld16(demo + 4));
+        }
+        // only what the demo gives it: the slot's translation and rotation flags are on even without a track (its
+        // translation then 0,0,0), so its place and angles are taken only from a position or rotation track
+        const uint32_t mask = 0x60u | (d.position.keys.empty() ? 0u : 0x2u) | (d.rotation.keys.empty() ? 0u : 0x8u);
+        call(c, kSetDemoData, {it->actor, mask, it->morf, kDemoArcName, 0, 0, 0, 0});
+        // a clip played once stops on its last frame under his own player too (its once mode, as hold_clips gives the
+        // demo's model actors): his execute plays a step more, which wrapped it back to its start
+        if (it->morf) {
+            const uint32_t id = ld32(demo + 0x2C);
+            if ((id & 0x10000u) && demo_scene::held(g_clip_spans, demo_frame(), id)) st8(it->morf + kMorfMode, 0);
+        }
+        if (std::getenv("WWHD_DEMO_TRACE") && ld32(kDemoFrame) % 30 == 0)
+            LOG("[demo] resident %s at %.0f,%.0f,%.0f clip %08X frame %.1f (frame %u)", it->id.c_str(), u32_as_f32(ld32(it->actor + 0x314)), u32_as_f32(ld32(it->actor + 0x318)),
+                u32_as_f32(ld32(it->actor + 0x31C)), it->morf ? ld32(it->morf + kMorfAnm) : 0, it->morf ? u32_as_f32(ld32(it->morf + 0x9C)) : 0.f, ld32(kDemoFrame));
+    }
+}
+// the demo ends: each resident's player gets its own animation back, blended from where the demo left it
+void release_residents(Cpu* c) {
+    for (const auto& r : g_residents) {
+        if (!alive(r.actor, r.process) || !r.morf) continue;
+        const uint32_t last = ld32(r.morf + kMorfAnm);
+        if (last != r.anm && r.anm) {
+            Cpu k = *c;
+            k.f[1].ps0 = k.f[1].ps1 = kResidentBlendBack;
+            k.f[2].ps0 = k.f[2].ps1 = r.rate;
+            k.f[3].ps0 = k.f[3].ps1 = 0.0;
+            k.f[4].ps0 = k.f[4].ps1 = -1.0;
+            g_call(&k, kMorfSetAnm, {r.morf, r.anm, r.mode, 0});
+        }
+        LOG("[demo] resident %s back to its own routine at %.0f,%.0f,%.0f angle %d: its own clip %08X again (the demo's was %08X), blended from the demo's last pose",
+            r.id.c_str(), u32_as_f32(ld32(r.actor + 0x314)), u32_as_f32(ld32(r.actor + 0x318)), u32_as_f32(ld32(r.actor + 0x31C)), int(int16_t(ld16(r.actor + 0x32A))),
+            ld32(r.morf + kMorfAnm), last);
+    }
+    g_residents.clear();
 }
 // Skip: every participant takes the pose of its tracks' last keys (relative to the demo's origin).
 void end_poses(Cpu* c) {
@@ -1540,6 +1624,7 @@ void release(Cpu* c, const char* reason) {
             call(c, kResidentAnm, {actor, own ? own : kResidentWait, 1});
         }
     }
+    release_residents(c);
     st32(g_arena + CharacterCount, 0);
     g_character_refs.clear();
     g_clip_spans.clear();

@@ -2241,12 +2241,25 @@ the demo and ends it.
   - `curve` is `linear` (the default), `smooth` (passes through every key), `bspline` (rounder, does not pass through inner keys) or `step` (jumps at each key).
   - After its last key, a track holds its final value.
 - **Camera.** `eye` and `target` come together. `fovy` and `roll` are optional. Without a camera track, the camera keeps its gameplay view.
-- **Actors.** An actor names one of four things:
+- **Actors.** An actor names one of five things:
   - a game actor by its stage name, with `"actor": "Dk"`, for example. When the room has none, the port creates one for the demo at the first key of its position track (or beside Link), moves it along its tracks also where its own code doesn't know cutscenes (a pig, an enemy), and removes it afterwards; `"params"` (a number or `"0x..."`) are its creation parameters. `"spawn": false` requires the room's own actor instead; without it the step fails with a reason in the log and the scene ends cleanly.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
   - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. When the scene's next demo has an actor again under the same id (the same model, mod character, or game actor the demo created, with the same params), that actor stays as the demo left it, drawn, through the steps between the two demos, and the next demo takes the same actor over: no empty place at the seam. What the next demo doesn't have goes when it starts, and everything at the end of the scenes. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
   - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`. `"ground": true` keeps it on the floor under its position track: between two keys it follows a slope or stairs (the game's own ground check each frame), not the straight line.
+  - the room's own game character, taken over as it stands, with `"resident": "<its stage name>"` (Ho Ho is `"Ah"`).
+    The demo binds the room's character by its name, as the game's demos bind theirs, and drives it the way the
+    game's own demo characters are driven (`dDemo_setDemoData`: its place and angles from the tracks, the clips on
+    its own animation player), also where its own code has no cutscene mode, as Ho Ho's hasn't. There is no second
+    model and nothing is hidden. Its clips come from any archive: its own (`{"archive": "Ah", "file":
+    "ah_wait01.bck"}`) or a `game_clips` copy (`{"archive": "AhM", "file": "arms_out.bck"}`, see "Own clips on a game
+    character"). Its own code keeps running (its head, its collision). When the demo ends, it goes back to its routine
+    from the demo's last pose: its own animation again, blended in over 8 frames, where the demo left it. A room
+    without that character logs it and the demo goes on. `spawn`, `params`, `hidden` and `show` aren't for a resident.
+    ```json
+    {"id": "hoho", "resident": "Ah", "rotation": {"keys": [{"frame": 0, "value": {"x": 0, "y": 180, "z": 0}}]},
+     "clips": [{"frame": 0, "archive": "AhM", "file": "arms_out.bck", "loop": false}]}
+    ```
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
 - **Doors.** `"doors": [{"frame": 120, "actor": "door10", "params": "0x0FFFF009", "action": "open"}, {"frame": 300,
   "actor": "door10", "action": "close"}]` raises or lowers a room's stone shutter door (door10) at a demo frame, as the
