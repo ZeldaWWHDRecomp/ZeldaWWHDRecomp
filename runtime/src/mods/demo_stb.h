@@ -73,7 +73,7 @@ enum : uint32_t { X = 21, Y = 22, Z = 23, XYZ = 24, Volume = 46, Pan = 47, Locat
 }
 namespace particle {
 enum : uint32_t { TX = 9, TY = 10, TZ = 11, TXYZ = 12, RXYZ = 16, SXYZ = 20, R = 29, G = 30, B = 31, A = 32,
-                  Parent = 48, ParentNode = 49, ParentEnable = 50, Particle = 68 };
+                  Parent = 48, ParentNode = 49, ParentEnable = 50, BeginFadeIn = 46, EndFadeOut = 47, Particle = 68 };
 }
 namespace message {
 enum : uint32_t { Message = 66 };

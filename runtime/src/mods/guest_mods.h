@@ -89,6 +89,9 @@ void set_package_observer(PackageObserver observer);
 std::vector<std::string> world_model_notes(const std::string& mod);
 // World editor: prepares an imported model of `mod` (its manifest entry) for the game; `archive` names it.
 bool editor_prepare_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& model,std::string& archive,std::string& why);
+// World editor: makes an imported "game_clips" model's copy of the game's archive (game_clips.py) and registers it
+// (game_archive_copies.h), so a demo's model actor plays its clips without a restart. Any thread but the game's.
+bool editor_prepare_game_clips(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry,std::string& why);
 // The world editor's island building (any thread but the game's: it runs the building converter): the
 // set of piece `id` built into `cache_dir` (story_game_pieces::build); throws with a player-facing reason.
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std::string& id,const std::string& cache_dir);
