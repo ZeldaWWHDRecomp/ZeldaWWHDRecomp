@@ -404,7 +404,7 @@ const std::vector<CommandInfo> kCommands = {
      {{"scene", "string", "", true}, {"type", "string", "camera, say, move, face, wait, sound, fade, end, camera_path, camera_follow, animation, walk, choice, music, particle or demo", true},
       {"at", "integer", "the place it takes (1 = first; default: before the scene's last step)"}, {"fields", "object", "fields to set over the defaults (null removes one)"}, {"mod", "string", ""}},
      true},
-    {"edit_scene_step", "Sets several fields of a scene step at once (null removes one). A demo's fades: fade_in {frames, hold, color [r, g, b] 0..1} and fade_out {frame, frames, color}.",
+    {"edit_scene_step", "Sets several fields of a scene step at once (null removes one). A demo's fades: fade_in {frames, hold, color [r, g, b] 0..1} and fade_out {frame, frames, color}. A camera's target_joint (a camera_follow's joint): a bone of its skinned mod actor to aim at or follow.",
      {{"scene", "string", "", true}, {"step", "any", "the step's number (1 = first) or id", true}, {"fields", "object", "{field: value}", true}, {"mod", "string", ""}}, true},
     {"remove_scene_step", "Removes a scene step (refused while another step leads to it).", {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"mod", "string", ""}}, true},
     {"move_scene_step", "Moves a scene step to another place in the list.", {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"to", "integer", "its new place, 1 = first", true}, {"mod", "string", ""}}, true},
