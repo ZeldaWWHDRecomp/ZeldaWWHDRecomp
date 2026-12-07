@@ -279,7 +279,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -371,6 +371,28 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 }
                 if (!frame_order(x.modes)) return fail(why, "Link modes must be in frame order");
             }
+            if (a.object.contains("look_at") || a.object.contains("position_relative")) {
+                if (x.kind != Actor::Kind::Link) return fail(why, "demo actor " + x.id + ": look_at and position_relative are Link's");
+                if (a.object.contains("position_relative")) {
+                    if (a.get("position_relative").type != Value::Bool) return fail(why, "Link's position_relative must be true or false");
+                    x.position_relative = a.get("position_relative").boolean;
+                    if (x.position_relative && x.position.keys.empty()) return fail(why, "Link's position_relative needs his position keys");
+                }
+                const auto& look = a.get("look_at");
+                if (look.type == Value::String) x.look_at.push_back({0, look.text});  // from the start
+                else if (look.type == Value::Array && !look.array.empty() && look.array.size() <= kMaxEvents) {
+                    for (const auto& l : look.array) {
+                        LookAt at;
+                        if (!keys_only(l, {"frame", "actor"}) || !integer(l.get("frame"), 0, d.frames, at.frame) ||
+                            (l.get("actor").type != Value::String && l.get("actor").type != Value::Null))
+                            return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+                        at.actor = l.get("actor").type == Value::String ? l.get("actor").text : "";
+                        x.look_at.push_back(at);
+                    }
+                    if (!frame_order(x.look_at)) return fail(why, "Link's look_at must be in frame order");
+                } else if (look.type != Value::Null)
+                    return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+            }
             const auto& data = a.get("data");
             if (data.type != Value::Null) {
                 if (data.type != Value::Array || data.array.size() > kMaxEvents) return fail(why, "demo actor data must be a list");
@@ -395,6 +417,13 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         }
     }
     auto find_actor = [&](const std::string& id) { return std::any_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == id; }); };
+    for (const auto& a : d.actors)  // Link looks at another of the demo's actors
+        for (const auto& l : a.look_at)
+            if (!l.actor.empty()) {
+                const auto it = std::find_if(d.actors.begin(), d.actors.end(), [&](const Actor& o) { return o.id == l.actor; });
+                if (it == d.actors.end()) return fail(why, "Link's look_at: unknown demo actor " + l.actor);
+                if (it->kind == Actor::Kind::Link) return fail(why, "Link's look_at names another demo actor, not Link");
+            }
     const auto& sounds = st.get("sounds");
     if (sounds.type != Value::Null) {
         if (sounds.type != Value::Array || sounds.array.size() > kMaxEvents) return fail(why, "demo sounds must be a list");

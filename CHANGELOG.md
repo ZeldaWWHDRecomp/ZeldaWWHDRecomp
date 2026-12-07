@@ -458,6 +458,11 @@ what is on `devel` and not released yet (also in the
   its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
   game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
   or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
+
 ### Improved
 
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
