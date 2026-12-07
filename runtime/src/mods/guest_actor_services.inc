@@ -254,6 +254,20 @@ void svc_actor_texture_bind(Cpu* c){
     else result=guest_actor_textures::bind(c,mod.id,actor,id);
     *c=caller;c->r[3]=uint32_t(result);
 }
+// wwhd_scene_play(id): one of the calling mod's data scenes, queued as an event is (story_scenes::request)
+void svc_scene_play(Cpu* c){
+    auto& mod=owner(c);std::string id;const uint32_t name=c->r[3];c->r[3]=0;
+    if(!mod_string(mod,name,64,id)||id.empty())return;
+    const bool queued=story_scenes::request(mod.id,id);
+    LOG("[guestmod:%s] wwhd_scene_play %s: %s",mod.id.c_str(),id.c_str(),queued?"queued":"refused (unknown scene, full queue or a state loading)");
+    c->r[3]=queued?1u:0u;
+}
+// wwhd_scene_playing(id or NULL)
+void svc_scene_playing(Cpu* c){
+    auto& mod=owner(c);std::string id;const uint32_t name=c->r[3];c->r[3]=0;
+    if(name&&(!mod_string(mod,name,64,id)||id.empty()))return;
+    c->r[3]=story_scenes::playing(mod.id,id)?1u:0u;
+}
 void svc_scene_music_register(Cpu* c){
     auto& mod=owner(c);const uint32_t callback=c->r[3];c->r[3]=0;if(!callback||!actor_owned_function(mod.id,callback)||g_actor_registry.in_flight())return;
     const std::string owner_id=mod.id;

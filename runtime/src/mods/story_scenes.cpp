@@ -713,6 +713,14 @@ bool request(const std::string& mod,const std::string& id){
     }return false;
 }
 void set_stage_switch_hook(StageSwitchHook hook){g_stage_switch=std::move(hook);}
+bool playing(const std::string& mod,const std::string& id){
+    const bool running=g_player.active()||g_native_player.active()||g_cleanup_pending||g_starting;
+    for(size_t i=0;i<g_entries.size();++i){
+        if(g_entries[i].mod!=mod||(!id.empty()&&g_entries[i].scene.id!=id))continue;
+        if(g_pending.count(i)||(running&&g_current==i))return true;
+    }
+    return false;
+}
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step){
     for(const auto& e:g_entries){const auto& s=e.scene;
         if(e.mod!=mod||s.trigger!=kind)continue;

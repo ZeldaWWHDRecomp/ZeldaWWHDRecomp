@@ -833,6 +833,8 @@ bool scene_trigger(const std::string& type, const Value& p, const Place& place, 
         if (p.get("quest").type != Value::String || p.get("step").type != Value::Number) return why = "a quest_step trigger names a \"quest\" and its \"step\"", false;
         trigger["quest"] = p.get("quest");
         trigger["step"] = p.get("step");
+    } else if (type == "code") {
+        // played by the mod's code (wwhd_scene_play): no place, actor or quest starts it
     } else if (type == "salvage") {
         if (p.get("chart").type != Value::String) return why = "a salvage trigger names a \"chart\"", false;
         trigger["chart"] = p.get("chart");

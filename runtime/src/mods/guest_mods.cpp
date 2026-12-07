@@ -1406,7 +1406,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_freeze_as",svc_actor_freeze_as},{"wwhd_actor_attack_zones",svc_actor_attack_zones},{"wwhd_actor_attack_result",svc_actor_attack_result},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
     {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},
     {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
-    {"wwhd_scene_music_register",svc_scene_music_register},
+    {"wwhd_scene_music_register",svc_scene_music_register},{"wwhd_scene_play",svc_scene_play},{"wwhd_scene_playing",svc_scene_playing},
     {"wwhd_audio_epoch",svc_audio_epoch},{"wwhd_audio_open",svc_audio_open},
     {"wwhd_audio_available",svc_audio_available},{"wwhd_audio_submit",svc_audio_submit},{"wwhd_audio_close",svc_audio_close},
     {"wwhd_log", svc_log},       {"wwhd_log_int", svc_log_int}, {"wwhd_log_hex", svc_log_hex},

@@ -442,6 +442,12 @@ u32 wwhd_actor_attack_cancel(wwhd_actor_handle);
  * or authored game bindings; return nonzero only after handling the event. */
 enum { WWHD_SCENE_MUSIC_START=0, WWHD_SCENE_MUSIC_STOP=1, WWHD_SCENE_MUSIC_RESTORE=2 };
 u32 wwhd_scene_music_register(u32 (*callback)(const char* cue,u32 phase,u32 fade_frames,u32 stop_reason));
+/* Plays one of this mod's data scenes (manifest "scenes", by id) from code, as the game's actors order an event
+ * (fopAcM_orderOtherEvent): it waits for a talk, an event or another scene to end, then plays. 1 when it is queued;
+ * 0 for an unknown id, a full queue or while a state loads. wwhd_scene_playing: 1 while one of this mod's scenes plays
+ * or waits (id NULL: any of them; else that one). */
+u32 wwhd_scene_play(const char* scene_id);
+u32 wwhd_scene_playing(const char* scene_id);
 void* memcpy(void* dst, const void* src, unsigned long n);
 void* memmove(void* dst, const void* src, unsigned long n);
 void* memset(void* dst, int v, unsigned long n);

@@ -397,8 +397,8 @@ const std::vector<CommandInfo> kCommands = {
     {"add_scene", "Adds a scene to the open mod (with its end step).", {{"id", "string", "the scene's id (default: scene, scene-2...)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}, true},
     {"remove_scene", "Removes a scene (refused while an actor or another scene starts it).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
     {"duplicate_scene", "Copies a scene under a new id (without its trigger).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"new_id", "string", "default: from the id"}, {"mod", "string", ""}}, true},
-    {"set_scene_trigger", "Sets what starts a scene: none, talk (an actor), quest_step, room or area (where Link or the camera is, or a given place) or salvage (a chart).",
-     {{"scene", "string", "", true}, {"type", "string", "none, talk, quest_step, room, area or salvage", true}, {"actor", "string", "talk: the actor"},
+    {"set_scene_trigger", "Sets what starts a scene: none, talk (an actor), quest_step, room or area (where Link or the camera is, or a given place), salvage (a chart) or code (the mod's code plays it with wwhd_scene_play).",
+     {{"scene", "string", "", true}, {"type", "string", "none, talk, quest_step, room, area, salvage or code (the mod's code plays it: wwhd_scene_play)", true}, {"actor", "string", "talk: the actor"},
       {"quest", "string", "quest_step: the quest"}, {"step", "integer", "quest_step: the step"}, {"chart", "string", "salvage: the chart"},
       {"at", "string", "room / area: link (default) or camera"}, {"stage", "string", "room / area"}, {"room", "integer", "room / area"},
       {"position", "point", "area: its centre"}, {"radius", "number", "area: its radius (default 500)"}, {"again", "boolean", "area: plays again once Link has left the area"}, {"mod", "string", ""}},
@@ -1687,6 +1687,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
                 v["id"] = s.get("id");
                 v["source"] = "data";
                 v["trigger"] = s.get("trigger");
+                if (s.get("trigger").get("type").string() == "code") v["played_by"] = "code";  // wwhd_scene_play
                 v["steps"] = int(s.get("steps").array.size());
                 r.array.push_back(v);
             }
