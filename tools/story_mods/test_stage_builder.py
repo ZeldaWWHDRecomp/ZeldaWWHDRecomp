@@ -401,6 +401,27 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(sb.BuildError):
             sb.check_room_table(d, [], [[0, 2]])  # 0 and 2 aren't joined
 
+    def test_layer_actors(self):
+        # actors of one layer: the game's ACT0/ACT1 (and SCO0, TRE1) beside the plain ACTR, which every layer loads
+        r = recipe(1)
+        r['rooms'][0]['actors'] = [{'tag': 'ACTR', 'name': 'Bk', 'params': 0xFFFFFF04, 'position': [4, 5, 6], 'angle': 0},
+                                   {'tag': 'ACTR', 'name': 'Bk', 'params': 0xFFFFFF05, 'position': [7, 8, 9], 'angle': 0, 'layer': 0},
+                                   {'tag': 'ACTR', 'name': 'keeth', 'params': 0xFFFFFF06, 'position': [1, 2, 3], 'angle': 0, 'layer': 1},
+                                   {'tag': 'ACTR', 'name': 'ALLdie', 'params': 0xFF4709FF, 'position': [1, 12, 3], 'angle': 0, 'layer': 1},
+                                   {'tag': 'SCOB', 'name': 'lwood', 'params': 0xFFFFFFFF, 'position': [1, 2, 3], 'angle': 90, 'scale': 1.3, 'layer': 0}]
+        sb.check_recipe(r)
+        rc = sb.read_dz(sb.build_dzr(kit_dzr(), 0, r['rooms'][0]))
+        self.assertEqual(sb.chunk(rc, 'ACTR')[1], 1)
+        self.assertEqual((sb.chunk(rc, 'ACT0')[1], struct.unpack_from('>I', sb.chunk(rc, 'ACT0')[2], 8)[0]), (1, 0xFFFFFF05))
+        self.assertEqual((sb.chunk(rc, 'ACT1')[1], sb.chunk(rc, 'ACT1')[2][:5], sb.chunk(rc, 'ACT1')[2][0x20:0x26]), (2, b'keeth', b'ALLdie'))
+        self.assertEqual((sb.chunk(rc, 'SCO0')[1], sb.chunk(rc, 'SCO0')[2][:5]), (1, b'lwood'))
+        self.assertIsNone(sb.chunk(rc, 'SCOB'))
+        for bad in (12, -1, 'night', True):
+            r2 = recipe(1)
+            r2['rooms'][0]['actors'] = [dict(r['rooms'][0]['actors'][0], layer=bad)]
+            with self.assertRaises(sb.BuildError):
+                sb.check_recipe(r2)
+
     def test_scaled_actor(self):
         r = recipe(1)
         r['rooms'][0]['actors'] = [{'tag': 'SCOB', 'name': 'lwood', 'params': 0xFFFFFFFF, 'position': [1, 2, 3], 'angle': 90, 'scale': 1.3},

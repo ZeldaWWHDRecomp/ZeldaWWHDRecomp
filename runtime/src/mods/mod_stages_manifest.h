@@ -94,6 +94,9 @@ struct RoomActor {
     double angle = 0;
     double scale = 1;   // a large tree's size (0.5 to 1.5)
     unsigned flag = 0;  // a chest's flag (0..31)
+    // "time": "day" or "night": there only by day (6:00 to 18:00) or by night, the game's layers 0 and 1 (its stages'
+    // ACT0 / ACT1: dComIfG_play_c::getLayerNo picks one as the stage loads); "" always (ACTR)
+    std::string time;
     GateFields gate;    // a gate's switch and camera shot (mod_stages_events.h)
     std::string then;   // story actions (JSON) when the chest is opened or the enemy defeated ("" none)
     unsigned defeat_switch = 0;  // an enemy with "then": the stage switch its defeat sets (given by parse)
@@ -795,7 +798,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
                                          "path_closed", "sight_m", "operator",  // a patrolling Bokoblin's; a searchlight's bokoblin
                                          "caught",                   // a searchlight's
-                                         "group"};                   // an enemy's group, the group an enemies_dead_switch waits for
+                                         "group",                    // an enemy's group, the group an enemies_dead_switch waits for
+                                         "time"};                    // by day or by night only (the game's layers 0 and 1)
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -822,6 +826,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     a.drops = av.get("drops").text;
                 }
                 if (av.get("angle").type != Value::Null && !number(av.get("angle"), -360, 360, a.angle)) return why = rat + "actor " + a.id + ": invalid angle", false;
+                if (av.get("time").type != Value::Null) {
+                    // the game's layers: a gate's or a moving piece's map event and room path are the stage's, not a layer's
+                    if (av.get("time").type != Value::String || (av.get("time").text != "day" && av.get("time").text != "night"))
+                        return why = rat + "actor " + a.id + ": \"time\" is \"day\" (6:00 to 18:00) or \"night\"", false;
+                    if (gate_kind(a.actor) || moving_kind(a.actor) || a.actor == "chest")
+                        return why = rat + "actor " + a.id + ": a " + a.actor + " is there day and night (\"time\" is for enemies, pots, decorations and the puzzle kit)", false;
+                    a.time = av.get("time").text;
+                }
                 if (av.get("size").type != Value::Null) {
                     const Value& sv = av.get("size");
                     if (a.actor != "lava") return why = rat + "actor " + a.id + ": only lava has a size", false;
@@ -1705,10 +1717,15 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 if (!around) e["path_byte"] = Value(double(n.path_byte));
                 if (n.path_loop) e["path_loop"] = Value(true);
             }
+            if (!a.time.empty()) e["layer"] = Value(a.time == "day" ? 0.0 : 1.0);  // the game's layer 0 (day) or 1 (night)
             actors.array.push_back(e);
             // an enemy without a death switch of its own that "sets" one: a one-enemy group, the game's ALLdie at its place
-            // waiting for it alone (mod_stages.cpp group_tick finds the enemy there)
-            if (alldie_sets_kind(a.actor) && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF) actors.array.push_back(alldie_entry(a.position, a.puzzle.sets.value));
+            // waiting for it alone (mod_stages.cpp group_tick finds the enemy there), in the enemy's layer
+            if (alldie_sets_kind(a.actor) && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF) {
+                Value d = alldie_entry(a.position, a.puzzle.sets.value);
+                if (!a.time.empty()) d["layer"] = e.get("layer");
+                actors.array.push_back(d);
+            }
         }
         if (!room.cameras.empty()) {  // the camera zones as the game's camera list (stage_builder.py camera_chunks)
             Value& cams = v["cameras"];

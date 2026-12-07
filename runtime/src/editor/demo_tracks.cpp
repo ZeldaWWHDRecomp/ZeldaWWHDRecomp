@@ -409,6 +409,29 @@ bool demo_set_key(Value& step, const std::string& lane, unsigned frame, const Va
     }
     return true;
 }
+bool demo_set_keys(Value& step, const Value& lanes, bool replace, unsigned& count, std::string& why) {
+    count = 0;
+    if (lanes.type != Value::Object || lanes.object.empty())
+        return fail(why, "\"lanes\" is {lane: [{frame, value}, ...]} (camera.eye, camera.target, camera.fovy, camera.roll, <actor>.position, ...)");
+    for (const auto& [lane, given] : lanes.object) {
+        const Value& keys = given.type == Value::Object ? given.get("keys") : given;
+        if (keys.type != Value::Array || keys.array.empty()) return fail(why, "lane " + lane + ": a list of keys {frame, value}");
+        if (replace) {
+            bool number = false;
+            std::string ignore;
+            if (Value* t = lane_track(step, lane, false, number, ignore)) (*t)["keys"].array.clear();
+        }
+        for (const auto& k : keys.array) {
+            if (k.get("frame").type != Value::Number || k.get("frame").number < 0 || std::floor(k.get("frame").number) != k.get("frame").number)
+                return fail(why, "lane " + lane + ": each key has a whole \"frame\" (0 or more)");
+            if (++count > kDemoKeysMax) return fail(why, "more than " + std::to_string(kDemoKeysMax) + " keys in one call");
+            std::string w;
+            if (!demo_set_key(step, lane, unsigned(k.get("frame").number), k.get("value"), w)) return fail(why, "lane " + lane + " frame " + std::to_string(int(k.get("frame").number)) + ": " + w);
+        }
+        if (given.type == Value::Object && given.get("curve").type == Value::String && !demo_set_curve(step, lane, given.get("curve").text, why)) return false;
+    }
+    return true;
+}
 bool demo_move_key(Value& step, const std::string& lane, unsigned frame, unsigned to, std::string& why) {
     bool number = false;
     Value* t = lane_track(step, lane, false, number, why);

@@ -2,6 +2,9 @@
 // walking paths, triggers, the native version, copy and paste of scenes and their steps, and previews in
 // the game. No game dependencies: the fly camera and the preview go through Host.
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -14,6 +17,7 @@
 #include "../mods/story_world_manifest.h"
 #include "commands.h"
 #include "scenes.h"
+#include "demo_camera_import.h"
 #include "demo_tracks.h"
 #include "demo_names.h"
 
@@ -423,6 +427,75 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
                 return p.get("curve").type != Value::String || demo_set_curve(st, lane, p.get("curve").text, w);
             });
             if (ok) { r["lane"] = lane; r["frame"] = int(frame); r["value"] = value; }
+            return r;
+        }
+        if (command == "set_demo_keys") {
+            // many keys of many lanes in one change (one undo step): a camera move from a script, a track from another tool
+            const bool replace = p.get("replace").boolean;
+            unsigned count = 0;
+            demo_change("Demo keys", [&](Value& st, std::string& w) { return demo_set_keys(st, p.get("lanes"), replace, count, w); });
+            if (ok) r["keys"] = int(count);
+            return r;
+        }
+        if (command == "import_demo_camera") {
+            // a camera animated in Blender: its GLB's camera node as the demo's camera lanes (demo_camera_import.h)
+            const std::string file = text(p, "file");
+            std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+            if (file.empty() || !in) return why = "\"file\": a .glb with an animated camera (" + (file.empty() ? std::string("none given") : "can't read " + file) + ")", r;
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (bytes.size() > (64u << 20)) return why = "the GLB is over 64 MiB", r;
+            DemoCameraImport opt;
+            opt.camera = text(p, "camera");
+            if (p.get("distance").type == Value::Number) opt.distance = p.get("distance").number;
+            if (!(opt.distance >= 10 && opt.distance <= 100000)) return why = "\"distance\" is 10..100000 game units", r;
+            if (p.get("start").type == Value::Number) opt.start = unsigned(std::max(0.0, p.get("start").number));
+            if (p.get("origin").type != Value::Null) {
+                WorldPoint o;
+                if (!point_of(p.get("origin"), o)) return why = "\"origin\" is {x, y, z}: where the GLB's origin is, in the demo's coordinates", r;
+                opt.origin = {o.x, o.y, o.z};
+            }
+            DemoCameraKeys keys;
+            if (!demo_camera_from_glb(bytes, opt, keys, why)) return r;
+            Value lanes;
+            auto lane = [&](const char* name, const std::vector<std::pair<unsigned, std::array<double, 3>>>& ks) {
+                Value& l = lanes[name];
+                l["keys"].type = Value::Array;
+                for (const auto& [f, v] : ks) {
+                    Value k, pt;
+                    pt["x"] = std::round(v[0] * 10) / 10, pt["y"] = std::round(v[1] * 10) / 10, pt["z"] = std::round(v[2] * 10) / 10;
+                    k["frame"] = double(f), k["value"] = pt;
+                    l["keys"].array.push_back(k);
+                }
+                l["curve"] = p.get("curve").type == Value::String ? p.get("curve").text : std::string("linear");
+            };
+            lane("camera.eye", keys.eye);
+            lane("camera.target", keys.target);
+            if (keys.fovy > 0) {  // the camera's field of view (a glTF camera's yfov), held over the move
+                Value& l = lanes["camera.fovy"];
+                l["keys"].type = Value::Array;
+                for (unsigned f : {keys.eye.front().first, keys.eye.back().first}) {
+                    Value k;
+                    k["frame"] = double(f), k["value"] = std::round(keys.fovy * 10) / 10;
+                    l["keys"].array.push_back(k);
+                    if (keys.eye.front().first == keys.eye.back().first) break;
+                }
+            }
+            unsigned count = 0;
+            const bool replace = p.get("replace").type == Value::Bool ? p.get("replace").boolean : true;
+            demo_change("Demo camera from " + keys.camera, [&](Value& st, std::string& w) {
+                if (keys.frames > unsigned(st.get("frames").number))
+                    return w = "the camera's move ends at frame " + std::to_string(keys.frames) + ", after the demo's " +
+                               std::to_string(int(st.get("frames").number)) + " frames: lengthen the demo (edit_scene_step frames) or give an earlier \"start\"", false;
+                return demo_set_keys(st, lanes, replace, count, w);
+            });
+            if (ok) {
+                r["camera"] = keys.camera;
+                r["keys"] = int(keys.eye.size());
+                r["frames"] = int(keys.frames);
+                if (keys.fovy > 0) r["fovy"] = std::round(keys.fovy * 10) / 10;
+                r["note"] = "eye and target keys at the GLB's keyframes (30 frames a second), the target " + std::to_string(int(opt.distance)) +
+                            " units ahead; GLB metres are 100 game units, \"origin\" moves them";
+            }
             return r;
         }
         if (command == "move_demo_key") {
