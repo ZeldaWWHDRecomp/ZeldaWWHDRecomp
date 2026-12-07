@@ -1893,6 +1893,116 @@ void export_command() {
     CHECK(host.calls == 2);
 }
 
+// gap 7: a "game_clips" model (clips for a game character's model: a 0-mesh skeleton .glb, as the sky island's
+// hoho_moves) has its own checks, not the static model's 1-64 meshes; its joints are checked by the host
+struct ClipsHost : FakeHost {
+    int answer = -1;
+    std::string reason = "no game files here", last_archive;
+    int check_game_clips(const std::string&, const std::string& archive, const std::string&, Value& info, std::string& why) override {
+        last_archive = archive;
+        if (answer == 0) info = json(R"({"game_model": "ah", "joints": ["center", "head"]})");
+        why = reason;
+        return answer;
+    }
+};
+static std::vector<uint8_t> clips_glb(bool with_mesh) {
+    std::string j = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"center","children":[1]},{"name":"head"}],)"
+                    R"("animations":[{"name":"wave","channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}}],"samplers":[{"input":0,"output":1}]},)"
+                    R"({"name":"nod","channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}],"samplers":[{"input":0,"output":1}]}],)"
+                    R"("accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"SCALAR"},{"bufferView":0,"componentType":5126,"count":1,"type":"VEC4"}],)"
+                    R"("bufferViews":[{"buffer":0,"byteLength":16}],"buffers":[{"byteLength":16}])";
+    if (with_mesh) j += R"(,"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}])";
+    j += "}";
+    while (j.size() % 4) j += ' ';
+    std::vector<uint8_t> out;
+    auto word = [&](uint32_t n) { for (int k = 0; k < 4; ++k) out.push_back(uint8_t(n >> (8 * k))); };
+    word(0x46546C67); word(2); word(uint32_t(12 + 8 + j.size() + 8 + 16)); word(uint32_t(j.size())); word(0x4E4F534A);
+    out.insert(out.end(), j.begin(), j.end());
+    word(16); word(0x004E4942);
+    for (int k = 0; k < 16; ++k) out.push_back(0);
+    return out;
+}
+void game_clips_models(const fs::path& examples) {
+    const fs::path dir = temp_dir("clips");
+    fs::copy(examples / "sdk-v3-windfall", dir, fs::copy_options::recursive);
+    std::ifstream in(dir / "manifest.json");
+    std::stringstream text;
+    text << in.rdbuf();
+    in.close();
+    Value manifest = mods::json::parse(text.str());
+    const auto write = [&](const char* name, bool mesh) {
+        const auto b = clips_glb(mesh);
+        std::ofstream(dir / "assets" / name, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+    };
+    write("hoho_anims.glb", false);
+    write("meshy.glb", true);
+    manifest["models"].array.push_back(json(R"({"id": "hoho_moves", "kind": "game_clips", "source": "assets/hoho_anims.glb", "archive": "Ah"})"));
+    ClipsHost host;
+    auto problems_of = [&](const Value& m, bool& valid) {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), m);
+        const Value r = s.run("check_package");
+        CHECK(ok(r));
+        valid = r.get("result").get("valid").boolean;
+        std::vector<Value> out;
+        for (const auto& pr : r.get("result").get("problems").array)
+            if (pr.get("id").string() == "hoho_moves") out.push_back(pr);
+        return out;
+    };
+    // a 0-mesh skeleton .glb: no "1-64 meshes" refusal; a host without the game says it didn't check the joints (info)
+    bool valid = false;
+    auto found = problems_of(manifest, valid);
+    CHECK(valid && found.size() == 1 && host.last_archive == "Ah");
+    CHECK(found.size() == 1 && found[0].get("severity").string() == "info" && found[0].get("message").string().find("not checked") != std::string::npos);
+    // the game's model has the joints: nothing to say
+    host.answer = 0;
+    found = problems_of(manifest, valid);
+    CHECK(valid && found.empty());
+    // a clip on a joint the game's model doesn't have: an error (check_package and export_package)
+    host.answer = 1;
+    host.reason = "clip wave moves the joint tail, which ah (Ah) does not have";
+    found = problems_of(manifest, valid);
+    CHECK(!valid && found.size() == 1 && found[0].get("severity").type == Value::Null && found[0].get("message").string().find("tail") != std::string::npos);
+    {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), manifest);
+        Value e;
+        e["confirm"] = true;
+        e["path"] = dir.string() + "-out";
+        const Value r = s.run("export_package", e);
+        CHECK(!ok(r) && r.get("error").string().find("tail") != std::string::npos);
+    }
+    // a clips file with a mesh of its own: refused by the file's own check (the model is the game's), the host not asked
+    host.answer = 0;
+    host.last_archive.clear();
+    Value meshy = manifest;
+    meshy["models"].array.back()["source"] = "assets/meshy.glb";
+    found = problems_of(meshy, valid);
+    CHECK(!valid && found.size() == 1 && found[0].get("message").string().find("only animations") != std::string::npos && host.last_archive.empty());
+    // model_clips and check_model (with archive) read it as clips
+    {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), manifest);
+        Value r = s.run("model_clips", json(R"({"model": "hoho_moves"})"));
+        CHECK(ok(r) && r.get("result").get("game_clips").boolean && r.get("result").get("clips").array.size() == 2);
+        Value p;
+        p["file"] = (dir / "assets" / "hoho_anims.glb").string();
+        p["archive"] = "Ah";
+        r = s.run("check_model", p);
+        CHECK(ok(r) && r.get("result").get("kind").string() == "game_clips" && r.get("result").get("joints_checked").boolean);
+        CHECK(r.get("result").get("joints").array.size() == 2 && r.get("result").get("game_model").string() == "ah");
+        host.answer = 1;
+        CHECK(!ok(s.run("check_model", p)));
+        host.answer = -1;
+        r = s.run("check_model", p);
+        CHECK(ok(r) && !r.get("result").get("joints_checked").boolean && !r.get("result").get("joints_note").string().empty());
+        p.object.erase("archive");  // without archive: a model check, and a 0-mesh file is no static model
+        CHECK(!ok(s.run("check_model", p)));
+    }
+    fs::remove_all(dir);
+    fs::remove_all(dir.string() + "-out");
+}
+
 // Own models made away from their origin (issue #280: a Windfall extension modelled on the island's export keeps the
 // room's coordinates): added at Link, such a model goes to the room's origin unturned, so it stands where it was
 // modelled; focus frames the model, not its origin; a model the computer could not prepare is a warning that says why;
@@ -2566,6 +2676,7 @@ int main(int argc, char** argv) {
     live_kinds_note();
     building(argv[1]);
     own_models(argv[1]);
+    game_clips_models(argv[1]);
     kit_import(argv[1]);
     kit_previews_and_replace(argv[1]);
     model_replace_remove(argv[1]);
