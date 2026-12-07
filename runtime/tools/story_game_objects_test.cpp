@@ -29,6 +29,15 @@ static bool parses(const Value& m, std::string& why) {
 }
 
 int main() {
+    {   // a game lamp's lit spot ("light_spot" on a game object): parsed as a mod lamp's, refused when bad
+        std::string why;std::vector<ManifestActor> out;
+        const std::string lamp = R"({"id": "wall", "actor": "game:lamp", "stage": "sea", "room": 11, "position": {"x": 0, "y": 0, "z": 0}, "light_spot": {"spot": {"x": 0, "y": -400, "z": 300}, "radius": 250, "strength": 1.5, "color": "#ffd890"}})";
+        assert(parse_actors(manifest(lamp), out, why) && out[0].game_object() && out[0].light_spot.enabled && out[0].light_spot.radius == 250 &&
+               out[0].light_spot.rgb == 0xFFD890 && out[0].light_spot.spot.y == -400);
+        std::string bad = lamp;bad.replace(bad.find("\"radius\": 250"), 13, "\"radius\": 10");
+        assert(!parses(manifest(bad), why) && why.find("light_spot") != std::string::npos);
+        assert(!parses(manifest(palm("p", R"(, "params": 1)")), why));  // still nothing else
+    }
     std::string why;
     // ---- the port's recipes
     const auto& c = story_game_objects::catalogue();
