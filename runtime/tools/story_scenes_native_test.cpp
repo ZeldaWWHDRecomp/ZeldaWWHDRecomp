@@ -107,6 +107,8 @@ bool burst_named(Cpu*,std::string_view effect,const Placement& placement,Options
 namespace mod_actor {
 bool identify(Cpu*,uint32_t actor,Identity& out){if(!fake_mod||actor!=kActor)return false;out={"mod","sprite",1,ld32(kActor+4)};return true;}
 bool has_animation(Cpu*,const Identity&,const std::string& clip){return clip=="walk"||clip=="talk"||clip=="idle";}
+unsigned bone_index(Cpu*,const Identity&,const std::string&){return 0;}
+bool bone_matrix(Cpu*,const Identity&,unsigned,std::array<float,12>&){return false;}
 bool snapshot(Cpu*,const Identity&,State& out){out.position={u32_as_f32(ld32(kActor+0x314)),u32_as_f32(ld32(kActor+0x318)),u32_as_f32(ld32(kActor+0x31C))};return true;}
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint point){assert(lease==actor_lease);st16(kActor+0x32A,uint16_t(point.y*65536.f/360.f));return true;}
 bool begin_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.mod=="mod"&&id.token==1&&id.process_id==ld32(kActor+4));if(actor_lease&&actor_lease!=lease)return false;actor_lease=lease;++actor_claims;return true;}

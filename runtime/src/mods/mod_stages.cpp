@@ -1489,6 +1489,7 @@ PatrolSight::~PatrolSight() {
             ldf32(kBkNoticeDistance));
     if (active_) st32(kBkNoticeDistance, saved_);
 }
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point) { write_next_stage(name, room, point); }
 // d_a_obj_search: its execute (the method table's entry), and the stage its catch sends Link to (modeFind, when the
 // catch event ends: dComIfGp_setNextStage("majroom", 0, 0, -1, ...), the fortress's jail)
 const uint32_t kSearchExecute = GC(0x0238DB44);
@@ -1849,6 +1850,21 @@ bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) 
     const uint32_t bit = 1u << (no & 31);
     st32(at, on ? (ld32(at) | bit) : (ld32(at) & ~bit));
     LOG("[mod-stages] %s/%s: switch %u turned %s by the editor", mod.c_str(), here->info.id.c_str(), no, on ? "on" : "off");
+    return true;
+}
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    if (!here || here->info.mod != mod)
+        return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + (here ? ", " + here->info.mod + "'s" : std::string(", no mod stage")) + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (!set_switch(mod, no, on, why)) return false;
+    LOG("[mod-stages] %s/%s: (that was a scene's switch step: %s)", mod.c_str(), here->info.id.c_str(), name.empty() ? std::to_string(no).c_str() : name.c_str());
     return true;
 }
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {

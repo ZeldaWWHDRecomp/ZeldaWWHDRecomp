@@ -176,9 +176,12 @@ own chests.
 
 | Value | Link gets |
 | --- | --- |
-| `rupee_green`, `rupee_blue`, `rupee_yellow`, `rupee_red` | a green (1), blue (5), yellow (10) or red (20) rupee |
-| `rupee_purple`, `rupee_orange`, `rupee_silver` | a purple (50), orange (100) or silver (200) rupee |
+| `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee` | a green (1), blue (5), yellow (10) or red (20) rupee |
+| `purple_rupee`, `orange_rupee`, `silver_rupee` | a purple (50), orange (100) or silver (200) rupee |
 | `heart_piece`, `heart_container` | a piece of heart or a heart container |
+
+The same names as a stage's chests ([mod stages](mod-stages.md#chest-items)); the older `rupee_green` ... `rupee_silver`
+and `piece_of_heart` are read as the same items.
 | `item:<id>` | one of your mod's items (declared in `items`); with `hold_up` and a `held_model`, Link holds your model up |
 | (none) | an orange rupee |
 
@@ -1641,6 +1644,23 @@ foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
 
+### A lamp's catch (`wwhd_search_find`)
+
+A mod lamp can catch Link as the Forsaken Fortress's searchlight does (d_a_obj_search `modeFind`):
+
+```c
+u32 wwhd_search_find(wwhd_actor_handle lamp, f32 lens_x, f32 lens_y, f32 lens_z,
+                     const char* stage, u32 room, u32 point);
+```
+
+The lamp (one of the mod's actors) orders the fortress's catch event: `Search_Light_Find`, or `_With_Barrel`
+with Link in a barrel, or `_Wall` with his back to a wall, with its camera. Link turns to face the lens. When the
+event ends, the alarm (SE 0x834, which the mod starts when its light finds him) stops and Link goes to `stage`
+(`"stage:<id>"` of the mod's own stages, or a game stage name) at `room` and `point`. The stage needs the catch
+events in its list: `"search_events": true` on a mod stage (a stage with a searchlight that has `caught` gets them
+too). It returns 0 and logs why when a catch or another event runs, Link isn't in the world, the lamp isn't the
+mod's, or the stage has no catch events.
+
 ### Light spots
 
 A lamp of your own can light the ground the way the Forsaken Fortress's searchlights do: a lit disc where its beam
@@ -1919,7 +1939,7 @@ too long, refuses the package as an unknown requirement.
 
 | Step | Fields |
 | --- | --- |
-| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
+| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to`; optional `target_joint`: a bone of `target_actor` (a mod actor with a skinned model) to aim at, as the game's cameras aim at a joint, instead of its origin |
 | `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
@@ -1927,18 +1947,20 @@ too long, refuses the package as an unknown requirement.
 | `sound` | A validated game UI sound name |
 | `fade` | `direction: "in"` or `"out"`, duration |
 | `camera_path` | 2–16 `points` with `eye`, `target`, and outgoing `frames`; final point omits `frames`; optional `easing: "linear"` or `"smoothstep"` |
-| `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2) |
+| `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2); optional `joint`: a bone of the actor's skinned model to follow instead of its origin |
 | `animation` | Owned skinned `actor`, named `clip`; optional `blend_seconds`, `loop` (default true); starts immediately |
 | `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place`; or a placed villager with a walk of its own (`uo1`–`uo3`, `um1`, `um2`) and 2–16 `points`: see below |
 | `choice` | `text`, exactly two `options: [{"text": "…", "next": "step-id"}, …]`, deadline; optional `default: 0` or `1` |
 | `music` | Textual `cue`, `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
 | `particle` | `effect: "auction-sparkle"` or `"beacon-sparkle"`; exactly one `actor` or world XYZ `position`; optional `scale` and `alpha`; emits once |
+| `switch` | `switch`: a switch name of the mod's stages or a number 0–127; optional `on` (default true). A switch of the mod stage Link is in, as the game's actors set one: the game's actors watching it react as in play. A gate orders its own camera shot and opens in it, and the game plays that event as soon as the scene has ended (events wait for each other). Outside a stage of the mod the step does nothing and the log says why |
 | `end` | Optional `then` actions |
 
 A villager's walk is played the way the game plays villagers in its cutscenes: as a demo with a position track along the points and a turning track, while the villager walks on its own walk clip and stands on its wait clip.
 - The first point is where it starts. It is put there if it stands elsewhere.
 - `speed` is in units a second: 0.5 to 2 times the villager's own pace (`uo2`: 15 to 60). The default is its pace.
 - The step lasts as long as its points take at that speed. `frames` and `seconds` aren't used.
+- Between the points it keeps to the floor (a slope, stairs), as a demo character with `"ground": true`.
 - At each corner it turns around the point over a few frames.
 - Villagers that borrow another's walk (`ub`, `uw`, `sa`) walk only on their routes (`path`); in a scene they `move`.
 
@@ -2083,6 +2105,14 @@ there is no third cancel branch. `default` selects the initial cursor, rather th
 automatically choosing an answer at the deadline. A choice deadline aborts the scene.
 Camera path eye and target must remain distinct throughout interpolation.
 
+A mod's code can play one of its own scenes with `wwhd_scene_play("scene-id")`, as the
+game's actors order an event (`fopAcM_orderOtherEvent`): the scene waits for a talk, an
+event or another scene to end, then plays. It returns 1 when queued, 0 for an unknown id,
+a full queue or while a state loads. `wwhd_scene_playing("scene-id")` (or `NULL` for any
+of the mod's scenes) is 1 while it waits or plays. A scene played from code needs no
+`trigger`; `"trigger": {"type": "code"}` says so (the editor lists it as played by code). Code can
+also play a scene that has another trigger.
+
 A `music` step requires that code from the same mod registered a real
 `wwhd_scene_music_register` callback before scene preflight. There is no implicit
 retail BGM service or successful no-op. The callback receives cue, START/STOP/
@@ -2140,7 +2170,7 @@ the demo and ends it.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
   - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. When the scene's next demo has an actor again under the same id (the same model, mod character, or game actor the demo created, with the same params), that actor stays as the demo left it, drawn, through the steps between the two demos, and the next demo takes the same actor over: no empty place at the seam. What the next demo doesn't have goes when it starts, and everything at the end of the scenes. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
-  - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
+  - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`. `"ground": true` keeps it on the floor under its position track: between two keys it follows a slope or stairs (the game's own ground check each frame), not the straight line.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
 - **Hiding a room actor.** A room's own actor can be left out of the picture for the demo with `"hidden": true`, or
   shown and hidden at frames with a `show` track of 0 and 1 keys (`{"curve": "step", "keys": [{"frame": 0, "value": 0},
@@ -2167,7 +2197,7 @@ the demo and ends it.
     him, whatever the demo's origin. With `"origin": "link"` the keys are that already.
 - **Archives.** Archive and file names refer to the player's own game. The port looks up their ids and loads the archives before the demo starts. The game's cutscene archives (`Demo02`, `Demo04`, `Demo07`, ...) lend their animations too: the Helmaroc King's Outset grab is in `Demo04`, its Forsaken Fortress beak grab and throw in `Demo07`. The demo itself always plays from the port's own data, so the game's special cases for its cutscenes by name don't apply.
 - **Sounds.** `sounds` play a game sound id at a `position` or following an actor, with `volume` and `pan` (0–1).
-- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`).
+- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`). An effect that would emit to the demo's end can be set the game's way: `frames` (how long its emitter emits, 1..600; after that its particles live out their lives: a one-shot puff), `life` (each particle's life in frames), `rate` (particles a frame), and `fade_out` (`{frame, frames}`: it fades out over `frames` from `frame` and ends, the game's END_FADE_OUT). The game's landing smoke is `"id": 8231` (0x2027) with `"life": 40`, `"rate": 10` and a few `frames`.
 - **Skip and save states.**
   - Plus skips the scene; the demo stops where it is. An open message window closes first (a short out animation).
   - Loading a state saved during a demo ends the demo and gives control back. It is never resumed.
@@ -2176,7 +2206,7 @@ A demo step can follow another demo step directly: it starts as soon as the
 previous demo has been cleared (about a third of a second, longer while a message
 window closes). The step's deadline is its length plus a margin. A demo that the game does not
 start within a few seconds fails the scene instead of keeping control.
-`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
+`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16; `"speaker"`: the demo actor who says it, for the world editor's checks: out of the camera's view, turned away from it, Link not facing them)
 show their text in the game's message window at their frame. The demo then
 waits there until the player closes the message with A, and continues. The
 window is silent, as every mod text box is (a demo's messages, `say` lines,
@@ -2491,6 +2521,43 @@ rooms; an absent effect returns failure without replacing or loading a bank.
 These calls create a one-shot at a copied position: the effect does not follow
 an actor, expose a cancellation handle, or retain a guest pointer. The native
 particle system owns its expiry.
+
+## Particle emitters
+
+A mod actor or world object can keep one of the game's own particle effects
+going, the way the game keeps its lamp flames and smoke going: `"emitter"`.
+
+```json
+{"id": "forge_chimney", "kind": "mod", "model": "chimney", ...,
+ "emitter": {"effect": "smoke", "offset": {"x": 0, "y": 420, "z": 0},
+             "rate": 0.6, "scale": 1.5, "direction": {"x": 1, "y": 3, "z": 0}}}
+```
+
+| effect | the game's effect | its own users |
+|---|---|---|
+| `smoke` | toon smoke (`0x2027`, with the game's smoke callback) | the smoke of a broken barrel or stool |
+| `torch-flame` | the lamp and torch flame (`0x01EA`) | lamps, torches, stand lanterns |
+| `fire` | a burning fire (`0x0461`) | the ring of fire |
+| `sparks` | a fuse's sparks and embers (`0x0011`) | a lit bomb's fuse |
+
+- `offset`: where it comes out, in the actor's own frame (it turns with the
+  actor), within 300 m. Default: the actor's position.
+- `rate`: times the effect's own emission rate, 0.1..4 (default 1).
+- `scale`: 0.1..8 (default 1), its particles and their spread.
+- `direction`: where it blows (any length, not zero; it turns with the
+  actor). Default: the effect's own, upward.
+- `alpha`: 0..255 (default 255).
+
+The actor sets the effect once with a follow callback of its own: the game's
+`dPa_followEcallBack`, or `dPa_smokeEcallBack` for the smoke. The callback
+makes the emitter continuous, moves it with the actor every frame, and lets it
+die out when the actor is deleted, for example when its room unloads or its
+`when` stops holding. Only effects of the always-loaded common bank are offered,
+so each one works on every stage. An emitter follows its actor's stage, room
+and `when`, so a forge can smoke only while its quest step holds.
+
+In the world editor and through MCP it is the actor's `emitter` property
+(`set_actor`).
 
 ## Textures on owned native props (preview)
 

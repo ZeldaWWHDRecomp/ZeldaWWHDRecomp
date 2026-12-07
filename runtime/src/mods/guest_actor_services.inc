@@ -207,6 +207,30 @@ void svc_actor_particle(Cpu* c){
     c->r[3]=story_particles::burst_named(c,name,
         {{state.position.x,state.position.y,state.position.z},room},{scale,alpha});
 }
+// wwhd_search_find (search_find.h): the lamp's handle in r3, the lens in f1..f3, the stage in r4, room r5, point r6
+void svc_search_find(Cpu* c){
+    const Cpu caller=*c;
+    auto& mod=owner(c);const uint32_t handle=c->r[3],stage_ptr=c->r[4],room=c->r[5],point=c->r[6];
+    const float lens[3]={float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)};
+    std::string stage;
+    const auto binding=actor_binding(c,handle,mod.id);
+    const bool valid=!g_actor_draw_callback&&binding&&mod_string(mod,stage_ptr,40,stage)&&room<64&&point<256&&
+        std::isfinite(lens[0])&&std::isfinite(lens[1])&&std::isfinite(lens[2]);
+    *c=caller;c->r[3]=0;
+    if(!valid){LOG("[search_find] %s: refused (not one of the mod's actors, or a bad stage, room or point)",mod.id.c_str());return;}
+    const uint32_t lamp=mod_actor::resolve(c,g_actor_identities.at(handle));
+    *c=caller;c->r[3]=0;
+    if(!lamp){LOG("[search_find] %s: the lamp is not in the world",mod.id.c_str());return;}
+    // "stage:<id>": one of this mod's own stages (by its game name); anything else a game stage
+    std::string name=stage;
+    if(stage.rfind("stage:",0)==0){name=mod_stages::resolve(stage.find('/')==std::string::npos?"stage:"+mod.id+"/"+stage.substr(6):stage);
+        if(name.empty()){LOG("[search_find] %s: no built stage %s",mod.id.c_str(),stage.c_str());return;}}
+    if(name.empty()||name.size()>7){LOG("[search_find] %s: \"%s\" is not a stage",mod.id.c_str(),stage.c_str());return;}
+    search_find::Request r;r.lamp=lamp;r.pid=ld32(lamp+4);r.lens[0]=lens[0];r.lens[1]=lens[1];r.lens[2]=lens[2];r.stage=name;r.room=room;r.point=point;
+    std::string why;
+    if(!search_find::start(c,r,why)){*c=caller;c->r[3]=0;LOG("[search_find] %s: refused: %s",mod.id.c_str(),why.c_str());return;}
+    *c=caller;c->r[3]=1;
+}
 void svc_particle_at(Cpu* c){
     const Cpu caller=*c;
     auto& mod=owner(c);const uint32_t name_ptr=c->r[3],alpha=c->r[4];
@@ -229,6 +253,20 @@ void svc_actor_texture_bind(Cpu* c){
     else if(!native_texture_refresh::installed())result=guest_actor_textures::kTextureUnavailable;
     else result=guest_actor_textures::bind(c,mod.id,actor,id);
     *c=caller;c->r[3]=uint32_t(result);
+}
+// wwhd_scene_play(id): one of the calling mod's data scenes, queued as an event is (story_scenes::request)
+void svc_scene_play(Cpu* c){
+    auto& mod=owner(c);std::string id;const uint32_t name=c->r[3];c->r[3]=0;
+    if(!mod_string(mod,name,64,id)||id.empty())return;
+    const bool queued=story_scenes::request(mod.id,id);
+    LOG("[guestmod:%s] wwhd_scene_play %s: %s",mod.id.c_str(),id.c_str(),queued?"queued":"refused (unknown scene, full queue or a state loading)");
+    c->r[3]=queued?1u:0u;
+}
+// wwhd_scene_playing(id or NULL)
+void svc_scene_playing(Cpu* c){
+    auto& mod=owner(c);std::string id;const uint32_t name=c->r[3];c->r[3]=0;
+    if(name&&(!mod_string(mod,name,64,id)||id.empty()))return;
+    c->r[3]=story_scenes::playing(mod.id,id)?1u:0u;
 }
 void svc_scene_music_register(Cpu* c){
     auto& mod=owner(c);const uint32_t callback=c->r[3];c->r[3]=0;if(!callback||!actor_owned_function(mod.id,callback)||g_actor_registry.in_flight())return;

@@ -416,6 +416,19 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
             s["speed"] = 60;
             s["frames"] = 300;
         }
+    } else if (type == "switch") {
+        // a switch of the mod's stages (the first named one; Link must be in that stage when it plays): the game's actors
+        // watching it react as in play
+        std::string name;
+        for (const auto& st : m.get("stages").array) {
+            for (const auto& room : st.get("rooms").array)
+                for (const auto& a : room.get("actors").array)
+                    for (const char* k : {"switch", "sets"})
+                        if (name.empty() && a.get(k).type == Value::String) name = a.get(k).text;
+        }
+        if (name.empty()) s["switch"] = 0;
+        else s["switch"] = name;
+        s["on"] = true;
     } else if (type == "music") {
         s["cue"] = "theme";
         s["action"] = "start";
@@ -820,6 +833,8 @@ bool scene_trigger(const std::string& type, const Value& p, const Place& place, 
         if (p.get("quest").type != Value::String || p.get("step").type != Value::Number) return why = "a quest_step trigger names a \"quest\" and its \"step\"", false;
         trigger["quest"] = p.get("quest");
         trigger["step"] = p.get("step");
+    } else if (type == "code") {
+        // played by the mod's code (wwhd_scene_play): no place, actor or quest starts it
     } else if (type == "salvage") {
         if (p.get("chart").type != Value::String) return why = "a salvage trigger names a \"chart\"", false;
         trigger["chart"] = p.get("chart");

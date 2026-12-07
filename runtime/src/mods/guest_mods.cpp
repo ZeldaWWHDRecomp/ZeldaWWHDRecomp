@@ -130,6 +130,7 @@
 #include "../platform/host.h"
 #include "wwhd_guest_abi.h"
 #include "light_spot.h"
+#include "search_find.h"
 
 namespace {std::recursive_mutex&native_hook_mutex(){static std::recursive_mutex mutex;return mutex;}
 std::atomic<bool> native_hooks_sealed{false},native_hooks_fault{false},guest_init_started{false};
@@ -209,10 +210,49 @@ bool g_world_scenes=false;
 bool g_native_scenes=false;  // native scene playback can run (set once in init): the game-thread binding
 bool g_actor_profile_import=false;
 thread_local bool g_actor_profile_entry=false;
-bool g_particle_import=false;  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
+bool g_particle_import=false;bool g_search_import=false;  // a loaded code mod imports wwhd_search_find
+  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
 std::mutex g_hud_mutex;
 thread_local bool g_map_hud_draw=false;
 uint32_t map_hud_owner(const Loaded& mod){return uint32_t(&mod-g_loaded.data())+1;}
+// A code mod holding the game's camera with its own shot (dCamera_c::Stop, as the Rime Observatory's staged round end;
+// Start gives it back): the editor's scene_state says which mod and which call. The caller is the mod whose guest
+// region holds the return address. Port entries on the two functions; game thread.
+int ordinal_of(uint32_t addr);
+struct CodeCamera { std::string mod, call; uint64_t step = 0; bool held = false; };
+CodeCamera g_code_camera;
+std::mutex g_code_camera_mutex;
+std::string mod_at(uint32_t address) {
+    for (const auto& m : g_loaded)
+        if (m.m && address >= m.m->mem_base && address - m.m->mem_base < m.region_size) return m.id;
+    return {};
+}
+void code_camera_stop(Cpu* c) {
+    const std::string mod = mod_at(c->lr);
+    if (mod.empty()) return;  // the game's own or the port's
+    std::lock_guard lock(g_code_camera_mutex);
+    if (!g_code_camera.held || g_code_camera.mod != mod) LOG("[guestmods] %s holds the game's camera (dCamera_c::Stop)", mod.c_str());
+    g_code_camera = {mod, "dCamera_c::Stop", g_logic_step.load(), true};
+}
+void code_camera_start(Cpu*) {
+    std::lock_guard lock(g_code_camera_mutex);
+    if (g_code_camera.held) LOG("[guestmods] %s gave the game's camera back", g_code_camera.mod.c_str());
+    g_code_camera.held = false;
+}
+void install_code_camera_watch() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    for (const auto& [addr, fn] : {std::pair<uint32_t, PpcFunc>{GC(0x02514F2C), code_camera_stop}, {GC(0x02514F38), code_camera_start}}) {
+        const int ordinal = ordinal_of(addr);
+        if (ordinal < 0) continue;
+        Chain& ch = g_chains[addr];
+        ch.addr = addr;
+        ch.ordinal = uint32_t(ordinal);
+        ch.entry.push_back(fn);
+        set_mod_hook_flag(ch.ordinal);
+    }
+}
 Loaded& owner(Cpu* c) {
     for(auto& mod:g_loaded)
         if(c->pc>=mod.m->mem_base&&c->pc-mod.m->mem_base<mod.m->mem_size)return mod;
@@ -1355,6 +1395,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_native_actor_profile_register",svc_native_actor_profile_register},
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
+    {"wwhd_search_find",svc_search_find},
     {"wwhd_light_spot",svc_light_spot},{"wwhd_light_spot_strength",svc_light_spot_strength},
     {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},{"wwhd_actor_set_scale",svc_actor_set_scale},
     {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
@@ -1365,7 +1406,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_freeze_as",svc_actor_freeze_as},{"wwhd_actor_attack_zones",svc_actor_attack_zones},{"wwhd_actor_attack_result",svc_actor_attack_result},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
     {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},
     {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
-    {"wwhd_scene_music_register",svc_scene_music_register},
+    {"wwhd_scene_music_register",svc_scene_music_register},{"wwhd_scene_play",svc_scene_play},{"wwhd_scene_playing",svc_scene_playing},
     {"wwhd_audio_epoch",svc_audio_epoch},{"wwhd_audio_open",svc_audio_open},
     {"wwhd_audio_available",svc_audio_available},{"wwhd_audio_submit",svc_audio_submit},{"wwhd_audio_close",svc_audio_close},
     {"wwhd_log", svc_log},       {"wwhd_log_int", svc_log_int}, {"wwhd_log_hex", svc_log_hex},
@@ -1401,6 +1442,7 @@ PpcFunc service(const char* name) {
     }
     if (!strcmp(name,"wwhd_native_actor_profile_register")) g_actor_profile_import=true;
     if (!strcmp(name, "wwhd_actor_particle") || !strcmp(name, "wwhd_particle_at")) g_particle_import = true;  // particle scratch
+    if (!strcmp(name, "wwhd_search_find")) g_search_import = true;  // its scratch (search_find::configure)
     if (!strncmp(name, "wwhd_mail_", 10)) story_mail::note_import();  // the postbox hooks are needed
     if (!strncmp(name, "wwhd_chart_", 11)) {  // the sea chart hooks are needed, and the chart list's captions
         story_chart::note_import();
@@ -1553,6 +1595,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
         LOG("[guestmods] %s %08X", h.kind == WWHD_GUEST_REPLACE ? "replace" : h.kind == WWHD_GUEST_HOOK_ENTRY ? "entry hook" : "return hook",
             h.target);
     }
+    install_code_camera_watch();  // which code mod stops the game's camera (the editor's scene_state)
     // story quests declared in the manifest (story_notebook.h): known without running the mod's code.
     // The story system runs only with its required package, the Story Notebook (it brings the notebook
     // and its look); without it no mod's quests are declared.
@@ -1963,6 +2006,7 @@ void init() {
            else if(!story_resident_routes::set_clip(k,clip.fska))LOG("[actors] the borrowed walk %s does not fit its memory (%zu bytes); those villagers stand",w.name,clip.fska.size());
            else LOG("[actors] borrowed walk %s: %s's %s on %s, %u frames, stride %.1f, %zu bytes",w.name,w.lender,w.clip,w.target,clip.frames,clip.stride,clip.fska.size());}}}
         story_actors::set_scene_start(story_scenes::request);
+        story_scenes::set_stage_switch_hook(mod_stages::scene_switch);
         story_actors::set_stage_enter(mod_stages::enter_stage);
         story_actors::set_appearance_open([](const std::string& mod){std::string why;
             if(!link_appearance::request_page(why)){LOG("[actors] %s: the colour page can't open: %s",mod.c_str(),why.c_str());return false;}
@@ -2032,6 +2076,7 @@ void init() {
         if(!story_particles::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},particle_scratch,story_particles::kScratchBytes,particle_mask))
             exception_report::raise("Curated particle scratch unavailable");
     }
+    if(g_search_import)search_find::configure(mem::runtime_alloc(0x40,16));
     story_scenes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(g_world_scenes)story_scenes::set_scratch_memory(mem::runtime_alloc(story_scenes::kScratchBytes,16));
     // Mod demos (story_demo.h): their guest record and data, only when a declared scene has a demo step.
@@ -2188,6 +2233,11 @@ void init() {
     seal_startup();
 }
 
+bool code_camera(std::string& mod,std::string& call){
+    std::lock_guard lock(g_code_camera_mutex);
+    if(!g_code_camera.held)return false;
+    mod=g_code_camera.mod;call=g_code_camera.call;return true;
+}
 std::vector<std::string> world_model_notes(const std::string& mod){
     std::lock_guard guard(g_world_model_notes_mutex);std::vector<std::string> out;
     for(const auto&[m,words]:g_world_model_notes)if(m==mod)out.push_back(words);
@@ -2478,6 +2528,7 @@ void logic_service(Cpu* c) {
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.
     if(g_native_scenes)story_native_event_game_thread::observe_logic(c);
+    search_find::tick(c);  // a lamp's catch (wwhd_search_find): after the actors' execute, as the searchlight's own
     const bool beacon=std::getenv("WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK")!=nullptr;
     const bool sparkle=!beacon&&std::getenv("WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK")!=nullptr;
     const char* probe=beacon?"WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK":sparkle?"WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK":"WWHD_TEST_PARTICLE_DOOR_DEBRIS_TICK";

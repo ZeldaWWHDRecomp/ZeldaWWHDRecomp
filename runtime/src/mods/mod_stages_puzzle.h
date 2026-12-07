@@ -6,6 +6,7 @@
 // d_a_ep, AND_SW0 d_a_andsw0, SW_C00 d_a_swc00, Fire d_a_fire, Yfire00 d_a_obj_flame. Pure code, unit-tested in
 // runtime/tools/mod_stages_test.cpp.
 #pragma once
+#include "game_item_names.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -96,7 +97,7 @@ struct GameItem {
 };
 inline constexpr GameItem kGameItems[] = {
     {"green_rupee", 0x01, 0},   {"blue_rupee", 0x02, 0},     {"yellow_rupee", 0x03, 0},   {"red_rupee", 0x04, 0},
-    {"purple_rupee", 0x05, 0},  {"orange_rupee", 0x06, 1},   {"silver_rupee", 0x0F, 1},   {"piece_of_heart", 0x07, 0},
+    {"purple_rupee", 0x05, 0},  {"orange_rupee", 0x06, 1},   {"silver_rupee", 0x0F, 1},   {"heart_piece", 0x07, 0},
     {"small_magic", 0x09, 0},   {"large_magic", 0x0A, 0},    {"bombs_5", 0x0B, 0},        {"bombs_10", 0x0C, 0},
     {"bombs_20", 0x0D, 0},      {"bombs_30", 0x0E, 0},       {"arrows_10", 0x10, 0},      {"arrows_20", 0x11, 0},
     {"arrows_30", 0x12, 0},     {"fairy", 0x16, 0},          {"three_hearts", 0x1E, 0},   {"joy_pendant", 0x1F, 0},
@@ -107,7 +108,8 @@ inline constexpr GameItem kGameItems[] = {
     {"boomerang", 0x2D, 2},     {"hookshot", 0x2F, 2},       {"bombs", 0x31, 2},          {"skull_hammer", 0x33, 2},
     {"deku_leaf", 0x34, 2},     {"empty_bottle", 0x50, 2},
 };
-inline const GameItem* game_item(const std::string& item) {
+inline const GameItem* game_item(const std::string& given) {
+    const std::string item = game_item_names::canonical(given);  // piece_of_heart, rupee_green: the same items
     for (const auto& g : kGameItems)
         if (item == g.item) return &g;
     return nullptr;
@@ -217,7 +219,10 @@ inline bool parse_puzzle(const std::string& actor, const mods::json::Value& av, 
         {"armos", {"wake_radius", "wakes_on_switch"}},
         {"peahat", {"notice_m", "notice_height_m", "leash_m", "appears_on_switch"}},
         {"wizzrobe", {"appears_on_switch", "path"}},
-        {"bokoblin", {"path", "path_closed", "sight_m"}},
+        {"bokoblin", {"path", "path_closed", "sight_m", "sets"}},
+        // an enemy's own death switch (d_a_bk mDeathSwitch, d_a_tn's: home angle z's low byte): on when it is defeated,
+        // and it stays defeated (fopAcM_onActor; create refuses it while the switch is on)
+        {"darknut", {"sets"}},
         {"searchlight", {"sets", "stops_on", "path", "path_closed"}},
     };
     static const std::set<std::string> all = {"stops_on", "sets", "seconds", "hold", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius",

@@ -166,7 +166,10 @@ TEXTURE_NAME = re.compile(r'[A-Za-z0-9_.\-]{1,64}')
 MAX_EXTENT = 100000.0      # game units from the room origin
 SAVE_SLOT = 15             # the stage settings' save slot: only the game's test stages use it
 KINDS = {'cave': 4, 'dungeon': 1}  # STAG stage type
-STARTS = {'stand': 0x0, 'fall': 0xF}  # PLYR start mode (the player's parameter bits 12-15)
+# PLYR start mode (the player's parameter bits 12-15; daPy_lk_c::playerInit's start event): 0 stands (DEFAULT_START),
+# 0xF falls in (FALL_START), 6 comes in through the door in the doorway (SHUTTER_START: the door opens, Link dashes a
+# step into the room, it closes behind him; the dungeons' rooms, Cave08's key door, Ganon's Tower)
+STARTS = {'stand': 0x0, 'fall': 0xF, 'door': 0x6}
 NAME = re.compile(r'Z[a-z0-9]{6}')
 STAGE = re.compile(r'[A-Za-z0-9_]{1,7}')
 # The surfaces (world-object collision material names, collision_mesh.SEMANTICS) and the attribute class the
@@ -1226,6 +1229,10 @@ def snap_spawns(room, floors):
     for s in room['spawns']:
         x, y, z = s['position']
         h = floor_below(floors, x, y, z)
+        if h is None and s.get('start') == 'door':
+            # in the doorway: the game finds the door within 10 units of the spawn, so it stays there
+            notes.append('spawn %d of room %d: no floor under its doorway (the door\'s place): it stays there' % (s['point'], room['room']))
+            continue
         if h is None:
             # the nearest floor instead (the middle of the floor triangle nearest in the plan)
             best = None

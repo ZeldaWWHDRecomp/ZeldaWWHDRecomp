@@ -34,6 +34,9 @@ bool room_height_range(const std::string& stage,int room,float& low,float& high,
 bool register_collision(const std::string& mod,const std::string& model,std::shared_ptr<const story_world_collision::mesh::Mesh>);
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
+// A code mod's actor holds the game's camera (wwhd_actor_camera_frame): its mod and actor id, the camera type index
+// (camera::NoType: the room's own) and the forced lock-on. False: none. Game thread.
+bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock);
 // What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
 // how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material), `ramps`: its look::kRamps light ramps.
 struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
