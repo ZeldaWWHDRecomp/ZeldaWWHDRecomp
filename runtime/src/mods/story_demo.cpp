@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 namespace story_demo {
 void hide_actors(Cpu* c);  // below: the residents a demo hides
