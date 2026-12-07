@@ -2312,6 +2312,12 @@ pointing, laughing) and play them in a demo on the game's own model:
   game's own clips, a game archive named like the copy, an archive name over 10
   letters, and a second package making the same copy.
 - The copy is for demos; a placed mod actor can't use a `game_clips` model.
+- The editor checks it on its own path (`check_package`, `check_model` with
+  `archive`): the file holds animations only (no meshes, skins or pictures),
+  1 to 64 uniquely named clips, up to 8 MB; then the clips' joints and names
+  against the game's model, as the port does when it makes the copy. Where the
+  game's files or the mod tools aren't available, check_package says so as an
+  `info` note and the game checks the joints when it prepares the copy.
 
 #### Fades and stage changes
 
