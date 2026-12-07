@@ -817,6 +817,24 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         else if (what == "particles") named(particle_names());
         else if (what == "link_modes")
             for (const char* m : link_mode_names()) items.array.push_back(Value(std::string(m)));
+        else if (what == "link_faces") {
+            // Link's own player faces by number (daPyFace, his face table's btp + btk of LkAnm): the decomp's names where
+            // it has one; every number 0..172 works ("own": his own face again)
+            static const std::pair<int, const char*> kNamed[] = {{0, "TMABAA (his normal blink)"}, {2, "TMABAB"}, {3, "TMABAC"}, {4, "TMABACB"}, {6, "TMABACC"},
+                {9, "TMABAE"}, {14, "TMABAF"}, {15, "TMABAG"}, {16, "TMABAH"}, {18, "TMABAJ_TEYORIME (eyes together)"}, {64, "TDAMDASH (hurt dash)"},
+                {146, "TMABAH_TABEKOBE"}, {162, "TDASHKAZE (into the wind)"}, {163, "TIYAYA"}};
+            Value own;
+            own["face"] = std::string("own");
+            own["label"] = std::string("his own face again");
+            items.array.push_back(own);
+            for (const auto& [n, name] : kNamed) {
+                if (!q.empty() && !matches_query(std::string(name) + " " + std::to_string(n), q)) continue;
+                Value v;
+                v["face"] = double(n);
+                v["label"] = std::string(name);
+                items.array.push_back(v);
+            }
+        }
         else if (what == "actors") {
             // our short list, the residents and game objects the editor knows, then every other stage actor
             // name of the game's object name table (shown by its name)

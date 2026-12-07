@@ -155,6 +155,25 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
                 b.data(o, m.frame, 1, m.data);
             }
         }
+        // his face at a frame while his clip runs on, the game's way: the demo's animation data again with the same clip
+        // (dProcTool takes a new body clip only when its id or mode changes, so the clip plays on) and the new face:
+        // data id 1 {bck, btp, btk} for his cutscene face (setDemoTextureAnime); for one of his own faces or his own face
+        // again, data id 0 {bck} (no demo face to hold) and the port sets the face (story_demo link_faces)
+        for (const auto& f : a.faces) {
+            const Mode* in = nullptr;
+            for (const auto& m : a.modes) if (m.frame <= f.frame) in = &m;
+            if (!in || in->clip.empty()) return fail(why, "Link's face needs a clip of his playing at its frame");
+            int32_t id = resolve ? resolve({"@Link", in->clip}) : -1, btp = 0, btk = 0;
+            if (id < 0) return fail(why, "Link has no demo animation " + in->clip);
+            S::Bytes bytes;
+            if (!f.btp.empty()) {
+                btp = resolve ? resolve({"@Link", f.btp}) : -1, btk = resolve ? resolve({"@Link", f.btk}) : -1;
+                if (btp < 0 || btk < 0) return fail(why, "Link has no demo animation " + (btp < 0 ? f.btp : f.btk));
+                bytes = {0x3A, 0x03, uint8_t(id >> 8), uint8_t(id), uint8_t(btp >> 8), uint8_t(btp), uint8_t(btk >> 8), uint8_t(btk)};
+            } else bytes = {0x32, uint8_t(id >> 8), uint8_t(id)};
+            bytes.insert(bytes.end(), {0x39, 0x02, 0x00, 0x00});
+            b.data(o, f.frame, f.btp.empty() ? 0 : 1, bytes);
+        }
         for (const auto& e : a.data) b.data(o, e.frame, e.id, e.bytes);
         b.end(o, d.frames);
     }

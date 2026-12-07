@@ -298,6 +298,44 @@ int main() {
         D::Compiled bad;
         assert(!D::compile(g, [&](const D::Resource& r) { return r.file == "07b_cl_cut8.btk" ? -1 : ids(r); }, bad, why) && has(why, "Link has no demo animation 07b_cl_cut8.btk"));
     }
+    // Link's face while his clip runs on: the demo's data again with the same clip and the new face (data id 1), or the
+    // same clip alone (data id 0) for one of his own faces and his own face again (the port sets those); no new
+    // animation value, so his body clip plays on. A look_at at a place.
+    {
+        const D::Demo f = parsed(R"({"type":"demo","frames":120,
+          "actors":[{"id":"hero","actor":"Link","modes":[{"frame":0,"clip":"04_cl_cut7_odoroki.bck"}],
+                     "faces":[{"frame":20,"btp":"07b_cl_cut8_hoba.btp","btk":"07b_cl_cut8.btk"},{"frame":40,"face":18},{"frame":60,"face":"own"}],
+                     "look_at":[{"frame":0,"position":{"x":0,"y":900,"z":-3000}},{"frame":50,"actor":null}]}]})");
+        const auto& hero = f.actors[0];
+        assert(hero.faces.size() == 3 && hero.faces[0].btk == "07b_cl_cut8.btk" && hero.faces[1].face == 18 && hero.faces[2].own);
+        assert(D::face_at(hero, 10) == nullptr && D::face_at(hero, 45) == &hero.faces[1]);
+        assert(hero.look_at[0].position && hero.look_at[0].position->z == -3000 && D::look_at(hero, 10)->position && !D::look_at(hero, 60)->position && D::look_target(hero, 10).empty());
+        auto ids = [](const D::Resource& r) -> int32_t {
+            if (r.file == "04_cl_cut7_odoroki.bck") return 0x77;
+            if (r.file == "07b_cl_cut8_hoba.btp") return 0x67;
+            if (r.file == "07b_cl_cut8.btk") return 0x6a;
+            return -1;
+        };
+        D::Compiled fc;
+        assert(D::compile(f, ids, fc, why));
+        demo_stb::File ff;
+        assert(demo_stb::parse(fc.stb, ff, why));
+        const std::string ft = demo_stb::dump(ff);
+        assert(has(ft, "  f20 reserved 129 00000004000000013a0300770067006a39020000"));
+        assert(has(ft, "  f40 reserved 129 000000040000000032007739020000"));
+        assert(has(ft, "  f60 reserved 129 000000040000000032007739020000"));
+        assert(!has(ft, "f20 ANIMATION") && !has(ft, "f40 ANIMATION"));
+        auto link = [](const std::string& faces) {
+            return R"({"type":"demo","frames":120,"actors":[{"id":"hero","actor":"Link","modes":[{"frame":10,"clip":"a.bck"}],"faces":[)" + faces + "]}]}";
+        };
+        assert(has(refused(link(R"({"frame":5,"face":3})")), "needs a clip of his playing"));
+        assert(has(refused(link(R"({"frame":10,"face":3})")), "on his clip's own frame"));
+        assert(has(refused(link(R"({"frame":20,"face":173})")), "0..172"));
+        assert(has(refused(link(R"({"frame":20,"btp":"a.btp"})")), "both btp"));
+        assert(has(refused(link(R"({"frame":20,"btp":"a.btp","btk":"a.btk","face":2})")), "btp and btk"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"d","actor":"Dk","faces":[{"frame":0,"face":1}]}]})"), "faces are Link's"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Link","look_at":[{"frame":0,"actor":"x","position":{"x":0,"y":0,"z":0}}]}]})"), "{frame, position}"));
+    }
     // clip blends: a model actor's clip morphs from the pose before over its "blend" frames (the first one too when
     // it says so), a character's clip keeps its own; 0..60; a clip that doesn't loop is held inside its frames
     {

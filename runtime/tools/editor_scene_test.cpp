@@ -726,6 +726,26 @@ void demo_steps() {
     CHECK(ok(run("remove_demo_actor", R"("id": "hoho")")));
     // the room's own Ho Ho taken over (resident): his clips from the game_clips copy and his own archive; the timeline
     // lists him as a resident; refused with spawn, or with a second way of naming the actor
+    // Link's face lane and his look at a place (faces, look_at position); refused on another actor; the face picker
+    CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link", "modes": [{"frame": 0, "clip": "04_cl_cut7_odoroki.bck"}]})")));
+    CHECK(ok(run("add_demo_event", R"("list": "faces", "actor": "hero", "event": {"frame": 30, "face": 18})")));
+    CHECK(ok(run("add_demo_event", R"("list": "faces", "actor": "hero", "event": {"frame": 60, "face": "own"})")));
+    CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 0, "position": {"x": 0, "y": 900, "z": -3000}})")));
+    CHECK(!ok(run("add_demo_event", R"("list": "faces", "actor": "bird", "event": {"frame": 30, "face": 18})")));
+    CHECK(!ok(run("add_demo_event", R"("list": "faces", "actor": "hero", "event": {"frame": 0, "face": 2})")));  // on his clip's frame
+    {
+        const Value lanes = run("demo_lanes", "\"mod\": \"scene-test\"");
+        bool face = false, look = false;
+        for (const auto& e : lanes.get("result").get("events").array)
+            for (const auto& it : e.get("items").array) {
+                face |= e.get("list").string() == "faces" && it.get("label").string() == "his face 18";
+                look |= e.get("list").string() == "look_at" && it.get("label").string() == "looks at 0,900,-3000";
+            }
+        CHECK(face && look);
+        const Value faces = s.run("demo_choices", params(R"({"what": "link_faces", "query": "TEYORIME"})"));
+        CHECK(ok(faces) && faces.get("result").get("items").array.size() == 2 && faces.get("result").get("items").array[1].get("face").number == 18);
+    }
+    CHECK(ok(run("remove_demo_actor", R"("id": "hero")")));
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hoho", "resident": "Ah", "clips": [{"frame": 0, "archive": "AhM", "file": "arms_out.bck", "loop": false}, {"frame": 90, "archive": "Ah", "file": "ah_wait01.bck"}]})")));
     {
         bool listed = false;

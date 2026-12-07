@@ -58,7 +58,20 @@ struct Mode {
 struct NamedClip { uint32_t frame = 0; std::string clip; bool loop = true; int32_t blend = -1; bool operator==(const NamedClip&) const = default; };
 struct Data { uint32_t frame = 0, id = 0; std::vector<uint8_t> bytes; bool operator==(const Data&) const = default; };
 // Link's look from a frame on: another demo actor's id (his head and eyes follow it), or "" (his own again)
-struct LookAt { uint32_t frame = 0; std::string actor; bool operator==(const LookAt&) const = default; };
+// whom or where Link looks from a frame: another demo actor (its eyes), a world point (relative to the demo's origin,
+// as its keys), or nothing (actor empty, no point: he looks where he will)
+struct LookAt { uint32_t frame = 0; std::string actor; std::optional<Vec> position; bool operator==(const LookAt&) const = default; };
+// Link's face from a frame while his body clip runs on: his cutscene face (btp + btk of his demo animations, the game's
+// demo face data), one of his own player faces (face: daPyFace index, the faces his gameplay shows), or back to his own
+// (own: the game's resetDemoTextureAnime)
+inline constexpr uint32_t kLinkFaces = 0xAD;  // daPyFace 0..0xAC (0xAD: none)
+struct Face {
+    uint32_t frame = 0;
+    std::string btp, btk;  // his demo archive's (both), or
+    int32_t face = -1;     // daPyFace index, or
+    bool own = false;      // his own face again
+    bool operator==(const Face&) const = default;
+};
 struct Actor {
     enum class Kind { Game, Link, Model, Character } kind = Kind::Game;
     std::string id, actor;  // demo-local id; the game's stage actor name (Game, Link)
@@ -83,6 +96,7 @@ struct Actor {
     // Link: whom his head and eyes follow (the game's own head code, daPy_lk_c::setNeckAngle through getDemoLookActor:
     // in his wait, walk and dash modes), and his position keys as offsets from where he stands when the demo starts
     std::vector<LookAt> look_at;
+    std::vector<Face> faces;  // Link: his face changes at frames while his clip runs on
     bool position_relative = false;
     // Character: kept on the floor under its position track (the game's ground check each frame, as the game keeps
     // its actors on the ground): a walk over a slope or stairs follows them between its keys
@@ -98,6 +112,20 @@ inline std::string look_target(const Actor& link, uint32_t frame) {
     std::string out;
     for (const auto& l : link.look_at)
         if (l.frame <= frame) out = l.actor;
+    return out;
+}
+// the look_at in force at a demo frame (nullptr: none yet)
+inline const LookAt* look_at(const Actor& link, uint32_t frame) {
+    const LookAt* out = nullptr;
+    for (const auto& l : link.look_at)
+        if (l.frame <= frame) out = &l;
+    return out;
+}
+// the face change due at a demo frame: the last one at or before it (nullptr: none yet)
+inline const Face* face_at(const Actor& link, uint32_t frame) {
+    const Face* out = nullptr;
+    for (const auto& f : link.faces)
+        if (f.frame <= frame) out = &f;
     return out;
 }
 // whether a demo actor is drawn at a demo frame (hidden / its show track's last key at or before the frame)

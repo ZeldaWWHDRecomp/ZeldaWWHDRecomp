@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Demos: Link's face and gaze.** A demo changes Link's face while his clip plays on (`faces`: his cutscene face, one
+  of his own player faces by number, or his own again), and his head and eyes turn to an actor or a place also during
+  his clips (`look_at` with a `position`), with the game's own head code. In the editor and MCP (`add_demo_event`
+  `faces`, `demo_choices` `link_faces`). (`docs/mod-sdk-v3.md`, demo Link.)
 - **Demos: the room's own characters.** A demo actor `"resident": "Ah"` takes over the room's Ho Ho (or a Rito, a
   villager) as he stands, as the game's demos drive their characters: his place, angles and clips (his own or a
   `game_clips` copy's, AhM's `arms_out`) on his own model, no second one; afterwards he goes back to his routine from
