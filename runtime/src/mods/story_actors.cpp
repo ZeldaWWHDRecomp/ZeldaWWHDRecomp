@@ -1029,10 +1029,35 @@ void mod_searchlights(Cpu* c){
         else LOG("[searchlight] %s:%s: the catch is refused: %s",a.mod.c_str(),a.spec.id.c_str(),why.c_str());
     }
 }
+// mod models that move on a stage switch (mod_switch_move.h): toward their place plus "move" while the switch is on (and
+// the off_switch isn't), back otherwise, at the move's steady pace; the game's sound as a move starts
+struct SwitchMove{float at=0;bool moving=false,placed=false;};
+std::map<std::pair<std::string,std::string>,SwitchMove> g_switch_moves;
+void switch_moves(Cpu* c){
+    for(auto& a:g_actors){
+        const auto& sm=a.spec.switch_move;
+        if(!sm.enabled||a.game)continue;
+        const uint32_t at=live_address(c,a);
+        if(!at){g_switch_moves.erase({a.mod,a.spec.id});continue;}
+        mod_actor::Identity id;if(!mod_actor::identify(c,at,id))continue;
+        bool on=false,off=false;std::string why;
+        if(!mod_stages::switch_state(a.mod,sm.on,-1,on,why))continue;  // Link not in its stage
+        if(!sm.off.empty())mod_stages::switch_state(a.mod,sm.off,-1,off,why);
+        auto& st=g_switch_moves[{a.mod,a.spec.id}];
+        const bool moved=on&&!off;
+        if(!st.placed){st.placed=true;st.at=moved?1.f:0.f;}  // a room entered with the switch on: there at once, as the game's open gates
+        if(mod_switch_move::step(st.at,moved,sm,st.moving)){
+            LOG("[switch-move] %s:%s: moves %s (switch %s %s)",a.mod.c_str(),a.spec.id.c_str(),moved?"out":"back",sm.on.c_str(),on?"on":"off");
+            if(sm.sound){Cpu k=*c;g_call(&k,GC(0x025E1A40),{sm.sound,at+0x314,0,0});}  // mDoAud_seStart at the model
+        }
+        const auto& p=a.spec.position;
+        mod_actor::set_position(c,id,{p.x+sm.move[0]*st.at,p.y+sm.move[1]*st.at,p.z+sm.move[2]*st.at});
+    }
+}
 void service(Cpu* c){
     if(!g_installed||!g_scratch)return;
     close_rat_holes();apply_defeat_switches();
-    game_lamp_spots(c);mod_searchlights(c);
+    game_lamp_spots(c);mod_searchlights(c);switch_moves(c);
     if(pose_trace()){static unsigned n=0;if(n++%20==0)for(const auto& a:g_actors)if(!a.removed&&a.process!=0xFFFFFFFFu)trace_drawn(c,a,"step");}
     refresh_link();
     if(g_talk.actor&&g_talk.actor->spec.actor=="resident"){

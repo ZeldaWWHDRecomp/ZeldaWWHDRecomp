@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: models that move on a switch.** A mod model in a mod stage can move while a switch of the stage is on and
+  back when it is off (`"switch_move"`: the court's bars that rise for a fight, a grate, a bridge), with its collision
+  and a game sound, as the game's gates move. In the world editor and MCP (`set_actor` `switch_move`).
+  (`docs/mod-sdk-v3.md`, "Models that move on a switch".)
 - **Mod stages: checkpoints.** Once Link has stood in a stage's checkpoint, a fall brings him back there, as the
   game's doors move his restart point (`"checkpoints"`, `place_in_stage` `checkpoint`). (`docs/mod-stages.md`,
   "Checkpoints".)

@@ -572,6 +572,25 @@ int main() {
         const auto down=turn(mod_searchlight::head_turn(0,90),{0,0,1});assert(std::fabs(down[1]+1)<1e-4f);
         const auto both=turn(mod_searchlight::head_turn(90,45),{0,0,1});assert(std::fabs(both[0]-0.7071f)<1e-3f&&std::fabs(both[1]+0.7071f)<1e-3f);
     }
+    { // a mod model that moves on a stage switch ("switch_move", mod_switch_move.h): the field, its refusals, the steady pace
+        auto bars=valid_mod;auto& a=bars["actors"].array[0];a["stage"]="stage:isle";
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","off_switch":"court-clear","move":{"x":0,"y":720,"z":0},"seconds":1.5,"sound":10345})");
+        if(!parse_actors(bars,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(bars,actors,why)&&actors[0].switch_move.enabled&&actors[0].switch_move.on=="dial"&&actors[0].switch_move.off=="court-clear"&&
+               actors[0].switch_move.move[1]==720&&actors[0].switch_move.seconds==1.5f&&actors[0].switch_move.sound==10345);
+        for(const char* bad:{R"({"switch":"dial"})",R"({"switch":"Dial","move":{"x":0,"y":1,"z":0}})",R"({"switch":"dial","move":{"x":0,"y":0,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":60})",R"({"switch":"dial","off_switch":"dial","move":{"x":0,"y":100,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"speed":3})"}){
+            a["switch_move"]=mods::json::parse(bad);assert(!parse_actors(bars,actors,why));}
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0}})");a["stage"]="sea";assert(!parse_actors(bars,actors,why));  // a mod stage's
+        // the pace: 1 s is 30 steps out; it starts moving once (its sound), arrives, and goes back as steadily
+        mod_switch_move::Spec sm;std::string w;assert(mod_switch_move::parse(mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":1})"),sm,w));
+        float at=0;bool moving=false;unsigned starts=0;
+        for(int k=0;k<29;++k)starts+=mod_switch_move::step(at,true,sm,moving);
+        assert(starts==1&&moving&&at<1&&at>0.9f);
+        mod_switch_move::step(at,true,sm,moving);mod_switch_move::step(at,true,sm,moving);assert(at==1&&!moving);
+        assert(mod_switch_move::step(at,false,sm,moving)&&at<1);
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());

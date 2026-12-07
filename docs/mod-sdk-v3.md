@@ -1739,6 +1739,23 @@ well.
 Make the lamp's glass glow with its model's material looks (`"materials": {"glass": {"glow": 2}}` on a skinned
 model; `import_model` and `set_model_materials` set them).
 
+### Models that move on a switch
+
+A mod model in a mod stage can move while one of the stage's switches is on, as the game's gates and shutters do: the
+court's bars that rise while the fight is on, a grate that sinks, a bridge that slides out. Give the mod actor a
+`"switch_move"`:
+
+```json
+{"id": "court-bar-1", "kind": "mod", "model": "gate_bars", "stage": "stage:isle", "room": 0, "position": {"x": -188, "y": 1080, "z": 720},
+ "collision": {"mesh": "gate_bars"},
+ "switch_move": {"switch": "dial", "off_switch": "court-clear", "move": {"x": 0, "y": 720, "z": 0}, "seconds": 1.5, "sound": 10345}}
+```
+
+- While `switch` is on (and `off_switch`, if given, is off) it moves to its place plus `move`, at a steady pace over
+  `seconds`; otherwise it moves back. Its collision goes with it.
+- `sound`: a game sound played at the model as each move starts (the gates' rumble, say).
+- A room entered with the switch already on finds the model moved, without the move, as the game's open gates.
+
 ### Scale from code
 
 `wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same

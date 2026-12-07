@@ -4,6 +4,7 @@
 #include "game_item_names.h"
 #include "light_spot.h"
 #include "mod_searchlight.h"
+#include "mod_switch_move.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -119,7 +120,8 @@ struct ManifestActor {
     ManifestLookAt look_at;ManifestPath path;
     particle_emitter::Spec emitter;  // "emitter": a continuous game particle effect (particle_emitter.h)
     ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
-    mod_searchlight::Spec searchlight;  // "searchlight": a lamp that sweeps, lights and catches as the fortress's (mod_searchlight.h)
+    mod_searchlight::Spec searchlight;
+    mod_switch_move::Spec switch_move;  // "switch_move": it moves while a stage switch is on (mod_switch_move.h)  // "searchlight": a lamp that sweeps, lights and catches as the fortress's (mod_searchlight.h)
     // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
     // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
     float cull_far=0;
@@ -645,7 +647,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","cull_far","emitter"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","switch_move","cull_far","emitter"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
@@ -736,6 +738,10 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
             }
             if(const auto& ls=v.get("light_spot");ls.type!=Value::Null&&!light_spot_field(ls,a.light_spot,why))return false;  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+            if(const auto& sm=v.get("switch_move");sm.type!=Value::Null){  // it moves on a stage switch (docs/mod-sdk-v3.md "Models that move on a switch")
+                if(v.get("stage").string().rfind("stage:",0)!=0)return why="actor "+a.id+": switch_move reads a switch of a mod stage: the actor stands in one (\"stage\": \"stage:<id>\")",false;
+                if(!mod_switch_move::parse(sm,a.switch_move,why))return why="actor "+a.id+": "+why,false;
+            }
             if(const auto& sl=v.get("searchlight");sl.type!=Value::Null){  // a lamp that sweeps and catches (docs/mod-sdk-v3.md "Searchlights of your own")
                 if(a.light_spot.enabled)return why="actor "+a.id+": a searchlight lights its own spot: not with light_spot",false;
                 if(!mod_searchlight::parse(sl,a.searchlight,why))return why="actor "+a.id+": "+why,false;
