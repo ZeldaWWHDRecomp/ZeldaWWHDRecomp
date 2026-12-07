@@ -755,6 +755,37 @@ int main() {
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"branch-duration","steps":[{"id":"choose","type":"choice","text":"Choose","frames":1,"options":[{"text":"A","next":"a"},{"text":"B","next":"b"}]},{"id":"a","type":"wait","frames":10000,"next":"a-end"},{"id":"a-end","type":"end"},{"id":"b","type":"wait","frames":10000,"next":"b-end"},{"id":"b-end","type":"end"}]}])");assert(parse_scenes(v,scenes,why));v["scenes"].array[0]["steps"].array[1]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[1]["actor"]="link";assert(parse_scenes(v,scenes,why));
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"mod-move","steps":[{"type":"move","actor":"post","position":{"x":100,"y":0,"z":0},"frames":60},{"type":"face","actor":"post","target_actor":"link"},{"type":"end"}]}])");assert(parse_scenes(v,scenes,why));
+    {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
+        auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
+        stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");
+        assert(parse_scenes(stroll,scenes,why));
+        const auto& w=scenes[0].steps[0];
+        assert(w.kind==SceneStep::Kind::Demo&&w.demo&&w.demo->actors.size()==1);
+        // no view before it: one of the whole walk (beside it, looking at its middle), never the game's own behind Link
+        assert(w.demo->eye.keys.size()==1&&w.demo->target.keys.size()==1&&w.demo->target.keys[0].value.x==150&&w.demo->target.keys[0].value.z==150&&w.demo->eye.keys[0].value.y>w.demo->target.keys[0].value.y);
+        const auto& a=w.demo->actors[0];
+        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty());
+        assert(w.demo->frames==608);  // uo2 at its own 30 units a second: 300 units a stretch, 10 s each (30 frames a second), 8 still frames
+        assert(a.position.keys.size()==3&&a.position.keys[1].frame==300&&a.position.keys[2].frame==600&&a.position.keys[2].value.z==300);
+        assert(a.rotation.keys.size()==3&&a.rotation.keys[0].value.y==90&&a.rotation.keys[1].frame==296&&a.rotation.keys[1].value.y==90&&a.rotation.keys[2].frame==304&&a.rotation.keys[2].value.y==0);
+        {   // a camera step before it: its view holds through the walk
+            auto c=stroll;c["scenes"].array[0]["steps"].array.insert(c["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"camera","eye":{"x":0,"y":500,"z":900},"target":{"x":150,"y":50,"z":0},"frames":30})"));
+            assert(parse_scenes(c,scenes,why));
+            const auto& d=*scenes[0].steps[1].demo;
+            assert(d.eye.keys.size()==1&&d.eye.keys[0].value.z==900&&d.target.keys[0].value.x==150);
+        }
+        auto x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=60;assert(parse_scenes(x,scenes,why)&&scenes[0].steps[0].demo->frames==308);
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=61;assert(!parse_scenes(x,scenes,why)&&why.find("15 to 60")!=std::string::npos);  // 0.5 to 2 times its pace
+        // turning the short way round: from 170 to -170 degrees is 20 degrees on, not 340 back
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"]=mods::json::parse(R"([{"x":0,"y":0,"z":0},{"x":52,"y":0,"z":-295},{"x":0,"y":0,"z":-590}])");
+        assert(parse_scenes(x,scenes,why));
+        {const auto& r=scenes[0].steps[0].demo->actors[0].rotation.keys;assert(r.size()==3&&std::fabs(r[0].value.y-170)<0.1&&std::fabs(r[2].value.y-190)<0.1);}
+        x=stroll;x["actors"].array[0]["parameters"]["resident"]="ub1";assert(!parse_scenes(x,scenes,why)&&why.find("no walk of its own")!=std::string::npos);  // a borrowed walk only on routes
+        x=stroll;x["scenes"].array[0]["steps"].array[0].object.erase("points");x["scenes"].array[0]["steps"].array[0]["quest_place"]="destination";x["quests"]=mods::json::parse("[{\"id\":\"destination\"}]");assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array.resize(1);assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array[1]=x["scenes"].array[0]["steps"].array[0]["points"].array[0];assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array[1]["x"]=60000;x["scenes"].array[0]["steps"].array[0]["speed"]=15;assert(!parse_scenes(x,scenes,why)&&why.find("five minutes")!=std::string::npos);
+    }
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"sparkle","steps":[{"type":"particle","effect":"auction-sparkle","actor":"post","scale":1.5,"alpha":180},{"type":"particle","effect":"auction-sparkle","position":{"x":1,"y":2,"z":3}},{"type":"end"}]}])");
     assert(parse_scenes(v,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Particle&&scenes[0].steps[1].particle_has_position);
     auto beacon_particle=v;beacon_particle["scenes"].array[0]["steps"].array[0]["effect"]="beacon-sparkle";assert(parse_scenes(beacon_particle,scenes,why)&&scenes[0].steps[0].particle=="beacon-sparkle");
