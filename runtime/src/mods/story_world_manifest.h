@@ -51,6 +51,15 @@ struct ManifestModel { std::string id,source,kind="static"; std::string kit_stag
     // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
     // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
     std::string game_archive,game_model; };
+inline constexpr double kMinCullFar=1,kMaxCullFar=64;
+// The cull distance a mod model is created with (cullSizeFar; 0: the profile's, the game's default 1): its own
+// "cull_far", as the game raises fopAcM_setCullSizeFar for its big actors (its windmill 3, its ferris wheel and pirate
+// ship 10); else a ground or kit model the ground's distance; else a skinned mod actor (a creature, a character in a
+// demo) 4, about 200 m, where the default lost it in the middle distance. The cull box follows the model's scaled
+// bounds (mod_actor create), so a far one is not culled early either.
+inline constexpr float kCreatureCullFar=4.f;
+struct ManifestActor;
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground);
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -98,6 +107,9 @@ struct ManifestActor {
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
     bool water_body()const{return behaviour=="static"&&water_surface_material(shoreline.material);}
     ManifestLookAt look_at;ManifestPath path;
+    // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
+    // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
+    float cull_far=0;
     bool carry_enabled=false,carry_break_on_impact=false;
     bool combat_enabled=false,native_heart_drop=false;story_mod_combat::Config combat;
     mod_actor_body::Spec body;  // "body": ride mesh, hit zones and freeze of a code-driven mod actor (mod_actor_body_manifest.h)
@@ -564,6 +576,12 @@ inline const story_room_path::Path* find_room_path(const std::vector<story_room_
     for(const auto& p:paths)if(p.id==id)return &p;
     return nullptr;
 }
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground){
+    if(a.cull_far>0)return a.cull_far;
+    if(a.background_drawn())return ground;
+    if(skinned&&!a.world_object())return kCreatureCullFar;
+    return 0;
+}
 inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestActor>& out,std::string& why) {
     using namespace world_manifest;out.clear();std::vector<ManifestModel> models;if(!parse_models(m,models,why))return false;const auto& list=m.get("actors");
     std::vector<story_room_path::Path> room_paths;if(!parse_room_paths(m,room_paths,why))return false;
@@ -579,8 +597,14 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","cull_far"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
+        if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
+            if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
+            const Value& f=v.get("cull_far");
+            if(f.type!=Value::Number||!(f.number>=kMinCullFar&&f.number<=kMaxCullFar))return why="cull_far is 1..64 (the game's cull units, about 50 m each)",false;
+            a.cull_far=float(f.number);
+        }
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;
             if(!admit(a))return false;

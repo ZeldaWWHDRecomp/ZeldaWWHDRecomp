@@ -354,7 +354,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             } else if (mod_stages::gate_kind(what)) {
                 // a gate that opens on a switch with the game's camera shot (docs/mod-stages.md "Gates and camera shots"):
                 // 3 m ahead of Link, its front (the side the shot looks from) towards him; its fields as given
-                if (p.get("switch").type == Value::Null) return w = "a " + what + " needs \"switch\": the switch that opens it", false;
+                const bool enemies = p.get("opens_when_enemies_dead").boolean;  // an earth shutter's own mode: no switch
+                if (p.get("switch").type == Value::Null && !enemies) return w = "a " + what + " needs \"switch\": the switch that opens it (an earth shutter can open when the room's enemies are dead instead: \"opens_when_enemies_dead\")", false;
                 Value a;
                 a["id"] = item_id;
                 for (const auto& v : rv->get("actors").array)
@@ -364,8 +365,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
                 a["angle"] = face(180);
-                for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall"})
-                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall", "opens_when_enemies_dead"})
+                    if (p.get(k).type != Value::Null && !(enemies && std::string(k) == "switch")) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
                 if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
