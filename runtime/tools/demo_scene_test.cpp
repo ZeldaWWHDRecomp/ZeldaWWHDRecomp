@@ -91,6 +91,40 @@ void test_clips_through_hold() {
     assert(mem[adaptors[1] + 0x100 + 4] == 45 && mem[adaptors[2] + 0x100 + 4] == 45);  // the camera and the ended actor stay
     mem[v + 4] = 0xFFFFFFFFu;                                                  // a saturated age stays
     assert(D::clips_through_hold(m, control, update_time) == 0 && mem[v + 4] == 0xFFFFFFFFu);
+    // moves_through_hold: the walker's curve-valued values (a position, value 3) age too and are read off their curve
+    // (the game's update_functionValue_: here the age itself); its texture frame (value 1, a function value but a clip
+    // value) stays as before, the others' values too
+    {
+        mem[v + 4] = 48;
+        const uint32_t pos = v + 3 * 0x14;
+        mem[pos + 4] = 7, mem[pos + 8] = update_fn, mem[pos + 0x10] = 0x20030000;
+        m.moves = [&](uint32_t object) { return object == objects[0]; };
+        m.update_function = [&](uint32_t value, double seconds) { mem[value] = f(float(mem[value + 4] * seconds * 30.0)); };
+        m.function_update = update_fn;
+        outputs.clear();
+        assert(D::clips_through_hold(m, control, update_time) == 1 && D::clips_through_hold(m, control, update_time) == 1);
+        assert(mem[pos + 4] == 9 && std::fabs(as_f(mem[pos]) - 9.f) < 1e-3f && mem[v + 0x14 + 4] == 10);
+        assert(outputs.size() == 4 && std::fabs(outputs[3] - 9.f) < 1e-3f);  // the clip frame and the position, twice
+        // only its tracks (translation, rotation, scaling: values 3..11) move: a function-valued value 2 or 12 waits
+        const uint32_t v2 = v + 2 * 0x14, v12 = v + 12 * 0x14;
+        mem[v2 + 4] = 5, mem[v2 + 8] = update_fn, mem[v12 + 4] = 5, mem[v12 + 8] = update_fn;
+        assert(D::clips_through_hold(m, control, update_time) == 1 && mem[pos + 4] == 10 && mem[v2 + 4] == 5 && mem[v12 + 4] == 5);
+        m.moves = [&](uint32_t) { return false; };                          // not a walker: its position waits
+        assert(D::clips_through_hold(m, control, update_time) == 1 && mem[pos + 4] == 10);
+        m.moves = nullptr;
+    }
+    // an STB object's name: its id may lie in the port's arena above guest memory (the demo's STB at 0x6003D...)
+    {
+        std::map<uint32_t, uint32_t> w;
+        std::map<uint32_t, uint8_t> b;
+        w[0x21000000] = 0x6003D96C, w[0x21000004] = 3;
+        b[0x6003D96C] = 'D', b[0x6003D96D] = 'k', b[0x6003D96E] = 0;
+        auto r32 = [&](uint32_t a) { auto i = w.find(a); return i == w.end() ? 0u : i->second; };
+        auto r8 = [&](uint32_t a) { auto i = b.find(a); return i == b.end() ? uint8_t(0) : i->second; };
+        assert(D::stb_object_name(r32, r8, 0x21000000) == "Dk");
+        w[0x21000000] = 0x100;  // not an address
+        assert(D::stb_object_name(r32, r8, 0x21000000).empty());
+    }
     assert(D::clips_through_hold(m, 0, update_time) == 0);
 }
 
@@ -351,6 +385,17 @@ int main() {
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"x","spawn":false}]})"), "spawn and params are for game actors"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","model":{"archive":"Dk","file":"dk.bdl"}}]})"), "one of actor, model or character"));
+    // moves_through_hold: parsed, named in the compiled demo by the actor's STB name; refused without a curve to move along
+    {
+        const D::Demo w = parsed(R"({"type":"demo","frames":120,"actors":[{"id":"w","actor":"Dk","moves_through_hold":true,
+            "position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}},{"frame":100,"value":{"x":500,"y":0,"z":0}}]}}]})");
+        assert(w.actors[0].moves_through_hold);
+        D::Compiled wc;
+        std::string w2;
+        assert(D::compile(w, [](const D::Resource&) { return -1; }, wc, w2) && wc.through_hold == std::vector<std::string>{"Dk"});
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","actor":"Dk","moves_through_hold":true,"position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]}}]})"), "moves_through_hold needs"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","actor":"Dk","moves_through_hold":1}]})"), "moves_through_hold is true or false"));
+    }
     // a package of stages with a wordless scene stands on its own; text, sounds and story actions need the Story Notebook
     {
         namespace N = story_scene_needs;

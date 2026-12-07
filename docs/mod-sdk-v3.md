@@ -2292,9 +2292,14 @@ show their text in the game's message window at their frame. The demo then
 waits there until the player closes the message with A, and continues. The
 window is silent, as every mod text box is (a demo's messages, `say` lines,
 choices, talks, letters and the notebook): no game character's voice or
-opening sound comes with it. Tracks
-that are moving along a curve keep moving while a message is open; the demo's
-next keys wait. Each message adds 20 seconds of reading time to the step's
+opening sound comes with it. While a
+message is open the demo's time waits: the camera, the tracks and the next keys
+wait for the press, and the actors' clips play on, as in the game's own
+cutscenes at a box. An actor with `"moves_through_hold": true` keeps moving too:
+its position, rotation and scale curves (a track of two keys or more, not
+`step`) go on under the box, so a walker keeps walking while its line is read.
+Its track then runs ahead of the demo's time by the time the box was open, as
+its clips do; it holds its last key once it gets there. Each message adds 20 seconds of reading time to the step's
 deadline. Messages are plain text; choices are not available inside a demo
 (use a `choice` step before or after it).
 

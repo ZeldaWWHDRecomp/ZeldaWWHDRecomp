@@ -728,6 +728,11 @@ void demo_steps() {
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 0, "value": {"x": -2500, "y": 1800, "z": 3000})")));
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 120, "value": {"x": 2500, "y": 900, "z": 3000}, "curve": "smooth")")));
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 60, "value": {"x": 0, "y": 1500, "z": 3200})")));
+    // the bird flies on while a message waits (moves_through_hold): set and taken off; refused on a demo actor without a
+    // curve to move along (the guide)
+    CHECK(ok(run("edit_demo_actor", R"("id": "bird", "fields": {"moves_through_hold": true})")));
+    CHECK(!ok(run("edit_demo_actor", R"("id": "guide", "fields": {"moves_through_hold": true})")));
+    CHECK(ok(run("edit_demo_actor", R"("id": "bird", "fields": {"moves_through_hold": null})")));
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 60, "value": {"x": 0, "y": 1400, "z": 3200})")));
     CHECK(ok(run("move_demo_key", R"("lane": "bird.position", "frame": 60, "to": 50)")));
     CHECK(!ok(run("move_demo_key", R"("lane": "bird.position", "frame": 50, "to": 120)")));  // a key is there
