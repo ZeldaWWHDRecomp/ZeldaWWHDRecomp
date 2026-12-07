@@ -35,7 +35,7 @@ using story_notebook::ManifestActor;
 // ---------------------------------------------------------------- the command list
 const std::vector<CommandInfo> kCommands = {
     {"help", "The command list with each command's parameters, or one command.", {{"command", "string", "a command name"}}},
-    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests).", {}},
+    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests); a code-only package (a guest or native mod without world content) is listed with code_only: it opens for check_package, the editor can't change it.", {}},
     {"open_mod", "Opens a mod: later commands without \"mod\" act on it.", {{"mod", "string", "the mod's id", true}}},
     {"new_mod", "Creates a new, empty mod (a package of its own in the mod manager's mods folder), turns it on in the current mod profile and opens it. Refused when a mod with that id exists; other mods are not touched. Not an undo step: remove a mod you don't want in Settings > Mods (turn it off, then Remove).",
      {{"id", "string", "the new mod's id: up to 64 of a-z, 0-9, '-', '_' and '.' (not starting with '.')", true}, {"name", "string", "the name players see (up to 128 characters)", true},
@@ -1002,9 +1002,18 @@ unsigned reset_records(story_mail::Book& book, const std::vector<Record>& own, c
 }
 
 // ---------------------------------------------------------------- session
+bool code_only_manifest(const Value& manifest) {
+    const std::string kind = manifest.get("kind").string();
+    if (kind != "guest" && kind != "native") return false;
+    for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"})
+        if (manifest.get(k).type != Value::Null) return false;
+    return true;
+}
+
 void Session::add_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     if (find(mod)) return;
     packages_.push_back({mod, name, dir, manifest, manifest, manifest});
+    packages_.back().code_only = code_only_manifest(manifest);
     // the editor's own sidecar in the package (quest graph places); the game never reads it
     if (!dir.empty()) {
         std::ifstream f(fs::path(dir) / "editor" / "quest-layout.json", std::ios::binary);
@@ -1018,8 +1027,11 @@ void Session::add_package(const std::string& mod, const std::string& name, const
         }
     }
     // open the first mod that places actors (a quest-only package like a shared notebook comes first otherwise)
+    // (never a code-only package on its own: open_mod opens one)
     const Package* current = find(open_);
-    if (open_.empty() || (current && current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())) open_ = mod;
+    if (!packages_.back().code_only &&
+        (open_.empty() || (current && (current->code_only || (current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())))))
+        open_ = mod;
 }
 const Session::Package* Session::find(const std::string& mod) const {
     for (const auto& p : packages_)
@@ -1060,6 +1072,21 @@ std::vector<std::pair<std::string, Value>> Session::all_manifests() const {
     return out;
 }
 
+// A code-only package (a guest or native mod with no world content: its game code is a module built from its source)
+// opens for check_package; the commands that would change it or its files are refused, saying what to do instead.
+std::string Session::code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const {
+    static const std::set<std::string> writes = {"import_model", "reload_model", "replace_model", "watch_model", "save_package",
+                                                 "revert_package", "export_package", "prepare_collision"};
+    if (!info.changes_package && !writes.contains(command)) return {};
+    const std::string mod = params.get("mod").type == Value::String ? params.get("mod").text : open_;
+    const Package* p = find(mod);
+    if (!p || !p->code_only) return {};
+    return mod + " is a code-only package (a " + p->manifest.get("kind").string() +
+           " mod: its game code is a module built from its source, no actors, models, scenes or quests): the editor checks it "
+           "(check_package: its manifest, its module and its dependencies) but can't change it. Edit its source and manifest "
+           "in its own folder and rebuild it; " + command + " works on a content mod (new_mod makes one).";
+}
+
 Value Session::run(const std::string& command, const Value& params, bool log, const std::string& source) {
     Value out;
     std::string why;
@@ -1069,6 +1096,7 @@ Value Session::run(const std::string& command, const Value& params, bool log, co
         if (!info) why = "unknown command \"" + command + "\"";
         else if (check_params(*info, params, why)) {
             if (info->destructive && !params.get("confirm").boolean) why = command + " needs \"confirm\": true";
+            else if (const std::string refused = code_only_refusal(command, *info, params); !refused.empty()) why = refused;
             else {
                 Value result = dispatch(command, params, why, ok);
                 if (ok) out["result"] = result;
@@ -1469,6 +1497,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             v["open"] = pk.mod == open_;
             v["dirty"] = !(pk.manifest == pk.saved);
             for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items"}) v[k] = int(pk.manifest.get(k).array.size());
+            if (pk.code_only) {
+                v["code_only"] = true;
+                v["editable"] = false;  // check_package only (code_only_refusal)
+            }
             r.array.push_back(v);
         }
         ok = true;
@@ -1478,6 +1510,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (!find(text(p, "mod"))) return why = "no active mod \"" + text(p, "mod") + "\"", r;
         open_ = text(p, "mod");
         r["mod"] = open_;
+        if (find(open_)->code_only) {
+            r["code_only"] = true;
+            r["note"] = "a code-only package: check_package checks its manifest, its module and its dependencies; the editor can't change it";
+        }
         ok = true;
         return r;
     }
