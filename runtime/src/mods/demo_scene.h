@@ -80,6 +80,9 @@ struct Actor {
     // in his wait, walk and dash modes), and his position keys as offsets from where he stands when the demo starts
     std::vector<LookAt> look_at;
     bool position_relative = false;
+    // Character: kept on the floor under its position track (the game's ground check each frame, as the game keeps
+    // its actors on the ground): a walk over a slope or stairs follows them between its keys
+    bool ground = false;
     bool operator==(const Actor&) const = default;
 };
 // the actor Link looks at at a demo frame ("" none)
@@ -333,7 +336,7 @@ inline std::optional<LinkStart> link_start(const Demo& d, const Vec& origin, flo
     return std::nullopt;
 }
 struct Cast { std::string name; bool spawn = true; uint32_t params = 0; bool placed = false; Vec position; bool own = false; };  // a game actor the demo names
-struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; };                       // "MA00".. -> a mod-placed actor
+struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; bool ground = false; };                       // "MA00".. -> a mod-placed actor
 // A model actor's clip over its frames [from, to) (to: the actor's next clip or the demo's end) under its STB id.
 // The game's player of a demo clip (dDemo_setDemoData: setFrame(frame - 1), then play) plays it in the clip's own
 // mode, a loop for the game's clips; past its end it wraps to the first pose whatever the demo's frame does. A clip

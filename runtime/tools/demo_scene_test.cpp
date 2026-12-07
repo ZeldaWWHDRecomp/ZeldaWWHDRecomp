@@ -153,6 +153,14 @@ int main() {
     assert(D::compile(cast, [](const D::Resource& r) -> int32_t { return r.archive == "@Link" && r.file == "udeage_onetime.bck" ? 0x8f : -1; }, cc, why));
     assert(cc.cast.size() == 1 && cc.cast[0].name == "Dk" && cc.cast[0].placed && cc.cast[0].position.y == 1500);
     assert(cc.characters.size() == 1 && cc.characters[0].name == "MA00" && cc.characters[0].character == "baker" && cc.characters[0].clips.size() == 2);
+    assert(!cc.characters[0].ground);
+    {   // "ground": a character kept on the floor under its track (a walk over a slope or stairs); characters only
+        const D::Demo g = parsed(R"({"type":"demo","frames":90,"actors":[{"id":"baker","character":"baker","ground":true,"position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]}}]})");
+        D::Compiled gc;
+        assert(g.actors[0].ground && D::compile(g, [](const D::Resource&) -> int32_t { return -1; }, gc, why) && gc.characters.size() == 1 && gc.characters[0].ground);
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","ground":true}]})"), "ground"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"baker","ground":1}]})"), "ground"));
+    }
     demo_stb::File cf;
     assert(demo_stb::parse(cc.stb, cf, why));
     const std::string ct = demo_stb::dump(cf);

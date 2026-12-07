@@ -795,7 +795,7 @@ int main() {
         // no view before it: one of the whole walk (beside it, looking at its middle), never the game's own behind Link
         assert(w.demo->eye.keys.size()==1&&w.demo->target.keys.size()==1&&w.demo->target.keys[0].value.x==150&&w.demo->target.keys[0].value.z==150&&w.demo->eye.keys[0].value.y>w.demo->target.keys[0].value.y);
         const auto& a=w.demo->actors[0];
-        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty());
+        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty()&&a.ground);  // on the floor between its points
         assert(w.demo->frames==608);  // uo2 at its own 30 units a second: 300 units a stretch, 10 s each (30 frames a second), 8 still frames
         assert(a.position.keys.size()==3&&a.position.keys[1].frame==300&&a.position.keys[2].frame==600&&a.position.keys[2].value.z==300);
         assert(a.rotation.keys.size()==3&&a.rotation.keys[0].value.y==90&&a.rotation.keys[1].frame==296&&a.rotation.keys[1].value.y==90&&a.rotation.keys[2].frame==304&&a.rotation.keys[2].value.y==0);

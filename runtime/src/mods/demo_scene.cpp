@@ -81,7 +81,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             char stand_in[8];
             std::snprintf(stand_in, sizeof stand_in, "MA%02u", characters++);
             name = stand_in;
-            out.characters.push_back({name, a.character, a.named_clips});
+            out.characters.push_back({name, a.character, a.named_clips, a.ground});
         } else {
             out.participants.push_back(a.actor);
             if (a.kind == Actor::Kind::Game) {

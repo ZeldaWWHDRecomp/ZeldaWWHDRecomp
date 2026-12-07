@@ -102,8 +102,9 @@ enum : uint32_t {
     CarryMethods = Carry,                                           // 0x20: daDemo00's process methods with a do-nothing execute
     CarryArchives = Carry + 0x20,                                   // 8 x the Archives entry of an archive a carried model draws from
     MessageCodeFirst = 0x5D8,  // the demo's message code alternation starts at kDemoMessageCodes[this]
+    FloorCheck = Carry + 0x100,                                     // 0xA0: +0 'GND1' once built, +0x20 a dBgS_ObjGndChk (floor_under)
 };
-static_assert(Carry + 0x100 == kArenaBytes, "story_demo.h kArenaBytes");
+static_assert(FloorCheck + 0xA0 == kArenaBytes, "story_demo.h kArenaBytes");
 uint32_t g_arena = 0;
 Call g_call = nullptr;
 void (*g_original)(Cpu*, uint32_t) = nullptr;
@@ -1124,6 +1125,31 @@ void hold_clips(Cpu* c) {
         st8(morf + kMorfAttribute, 0);
     }
 }
+// The floor under a character that keeps to it ("ground": a villager's walk over a slope or stairs): the game's own
+// ground check (dBgS::GroundCross with a dBgS_ObjGndChk, what its actors' collision does each frame), from a little
+// above the track's height; a floor too far below it (a pit, the sea) leaves the track's height.
+const uint32_t kGndChkCtor = GC(0x0237AABC), kGroundCross = GC(0x02008974);
+constexpr float kFloorAbove = 100.f, kFloorBelow = 300.f;  // the probe's start over the track (a step, not a wall top); the deepest floor taken
+bool floor_under(Cpu* c, float x, float y, float z, float& floor) {
+    const uint32_t play = call(c, kPlay, {});
+    if (!play || !g_arena) return false;
+    const uint32_t g_floor_chk = g_arena + FloorCheck + 0x20;
+    if (ld32(g_arena + FloorCheck) != 0x474E4431u) {  // 'GND1': built once (the arena outlives demos)
+        std::memset(mem::ptr(g_floor_chk), 0, 0x80);
+        call(c, kGndChkCtor, {g_floor_chk});
+        st32(g_arena + FloorCheck, 0x474E4431u);
+    }
+    st32(g_floor_chk + 0x24, f32_as_u32(x));
+    st32(g_floor_chk + 0x28, f32_as_u32(y + kFloorAbove));
+    st32(g_floor_chk + 0x2C, f32_as_u32(z));
+    st32(g_floor_chk + 8, 0xFFFFFFFFu);
+    Cpu k = *c;
+    g_call(&k, kGroundCross, {play + 0x12A0, g_floor_chk});
+    const double h = k.f[1].ps0;
+    if (!std::isfinite(h) || h < double(y) - kFloorBelow || h > double(y) + kFloorAbove) return false;
+    floor = float(h);
+    return true;
+}
 // A demo slot's values (dDemo_actor_c: flags +4, translation +8, scale +0x14, rotation s16 +0x20) go to an
 // actor whose code doesn't read its slot: mod actors through their scene lease, resident villagers with
 // their own matrix update, any other actor (enemies, objects) by its position, angles and scale.
@@ -1140,13 +1166,21 @@ void apply_characters(Cpu* c) {
         if (!(flags & 0x0E)) continue;
         const uint32_t position = (flags & 2) ? demo + 8 : actor + 0x314;
         const int16_t rx = int16_t(ld16((flags & 8) ? demo + 0x20 : actor + 0x328)), ry = int16_t(ld16((flags & 8) ? demo + 0x22 : actor + 0x32A)), rz = int16_t(ld16((flags & 8) ? demo + 0x24 : actor + 0x32C));
+        const bool ground = (flags & 2) && i < g_character_refs.size() && g_character_refs[i].ground;
         mod_actor::Identity id;
         if (mod_actor::identify(c, actor, id)) {
-            const story_notebook::WorldPoint p{u32_as_f32(ld32(position)), u32_as_f32(ld32(position + 4)), u32_as_f32(ld32(position + 8))};
+            story_notebook::WorldPoint p{u32_as_f32(ld32(position)), u32_as_f32(ld32(position + 4)), u32_as_f32(ld32(position + 8))};
+            if (float h = 0; ground && floor_under(c, p.x, p.y, p.z, h)) p.y = h;
             mod_actor::scene_pose(c, id, ld32(g_arena + Lease), p, {rx * 180.f / 32768.f, ry * 180.f / 32768.f, rz * 180.f / 32768.f});
             continue;
         }
         if (flags & 2) for (uint32_t off : {0x314u, 0x300u}) for (unsigned k = 0; k < 12; k += 4) st32(actor + off + k, ld32(demo + 8 + k));
+        if (float h = 0; ground && floor_under(c, u32_as_f32(ld32(demo + 8)), u32_as_f32(ld32(demo + 12)), u32_as_f32(ld32(demo + 16)), h))
+        {
+            for (uint32_t off : {0x318u, 0x304u}) st32(actor + off, f32_as_u32(h));  // on the floor (current and old y)
+            if (std::getenv("WWHD_DEMO_TRACE") && ld32(kDemoFrame) % 30 == 0)
+                LOG("[demo-ground] f%u %s: track y %.1f, floor %.1f at %.0f %.0f", ld32(kDemoFrame), g_character_refs[i].character.c_str(), u32_as_f32(ld32(demo + 12)), h, u32_as_f32(ld32(demo + 8)), u32_as_f32(ld32(demo + 16)));
+        }
         if (flags & 8) for (uint32_t off : {0x320u, 0x328u}) { st16(actor + off, uint16_t(rx)); st16(actor + off + 2, uint16_t(ry)); st16(actor + off + 4, uint16_t(rz)); }
         if (flags & 4) for (unsigned k = 0; k < 12; k += 4) st32(actor + 0x330 + k, ld32(demo + 0x14 + k));
         if (ld16(actor + 8) == 0x175) {
