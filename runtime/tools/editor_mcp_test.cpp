@@ -1083,6 +1083,26 @@ void new_mod_tools() {
 // A demo step built through tools/call, as the Scenes timeline does it: the step, an actor, a flight
 // (position keys, a curve), the camera, a message and rain; the lanes and the pose at a frame; what the
 // game refuses comes back as a tool error and changes nothing; undo takes back one key.
+// a scene played by the mod's code (wwhd_scene_play): its trigger "code" over MCP, listed as played by code, valid
+void code_scene_tools() {
+    FakeBackend be;
+    be.session.add_package("editor-test", "Editor test", "", json(kManifest));
+    Handler h(be, kToken, 47615);
+    CHECK(!is_error(call(h, "add_scene", json(R"({"id":"round-end"})"))));
+    CHECK(!is_error(call(h, "add_scene_step", json(R"({"scene":"round-end","type":"wait","fields":{"frames":30}})"))));
+    Value r = call(h, "set_scene_trigger", json(R"({"scene":"round-end","type":"code"})"));
+    CHECK(!is_error(r));
+    r = call(h, "list_scenes", json("{}"));
+    CHECK(!is_error(r) && text_of(r).find("\"played_by\":\"code\"") != std::string::npos);
+    r = call(h, "get_scene", json(R"({"id":"round-end"})"));
+    CHECK(!is_error(r) && text_of(r).find("\"trigger\":{\"type\":\"code\"}") != std::string::npos);
+    r = call(h, "check_package", json("{}"));
+    CHECK(!is_error(r) && text_of(r).find("round-end") == std::string::npos);  // no problem names it
+    r = call(h, "set_scene_trigger", json(R"({"scene":"round-end","type":"none"})"));  // and without a trigger, too
+    CHECK(!is_error(r));
+    CHECK(text_of(call(h, "check_package", json("{}"))).find("round-end") == std::string::npos);
+}
+
 void demo_tools() {
     FakeBackend be;
     be.session.add_package("editor-test", "Editor test", "", json(kManifest));
@@ -1177,6 +1197,7 @@ int main() {
     game_object_tools();
     water_tools();
     demo_tools();
+    code_scene_tools();
     kept_token_and_session();
     listener();
     if (g_failures) {

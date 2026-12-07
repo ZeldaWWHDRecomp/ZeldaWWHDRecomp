@@ -2068,7 +2068,8 @@ game's actors order an event (`fopAcM_orderOtherEvent`): the scene waits for a t
 event or another scene to end, then plays. It returns 1 when queued, 0 for an unknown id,
 a full queue or while a state loads. `wwhd_scene_playing("scene-id")` (or `NULL` for any
 of the mod's scenes) is 1 while it waits or plays. A scene played from code needs no
-`trigger`; it may still have one.
+`trigger`; `"trigger": {"type": "code"}` says so (the editor lists it as played by code). Code can
+also play a scene that has another trigger.
 
 A `music` step requires that code from the same mod registered a real
 `wwhd_scene_music_register` callback before scene preflight. There is no implicit
