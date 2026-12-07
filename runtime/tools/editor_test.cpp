@@ -2079,6 +2079,66 @@ void game_clips_models(const fs::path& examples) {
         p.object.erase("archive");  // without archive: a model check, and a 0-mesh file is no static model
         CHECK(!ok(s.run("check_model", p)));
     }
+    // gap 6 (a): import_model with kind game_clips copies the clips file as it is and declares it for the archive
+    {
+        Value plain = manifest;
+        plain["models"].array.pop_back();  // the package without hoho_moves
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), plain);
+        Value p;
+        p["file"] = (dir / "assets" / "hoho_anims.glb").string();
+        p["id"] = "hoho_moves";
+        p["archive"] = "Ah";
+        Value r = s.run("import_model", p);  // archive without kind game_clips
+        CHECK(!ok(r) && r.get("error").string().find("kind game_clips") != std::string::npos);
+        p["kind"] = "skinned";
+        CHECK(!ok(s.run("import_model", p)));
+        p["kind"] = "game_clips";
+        p.object.erase("archive");
+        r = s.run("import_model", p);  // no archive
+        CHECK(!ok(r) && r.get("error").string().find("archive") != std::string::npos);
+        p["archive"] = "Ah";
+        Value mp = p;
+        mp["file"] = (dir / "assets" / "meshy.glb").string();
+        r = s.run("import_model", mp);  // a mesh of its own: the file's check, nothing copied
+        CHECK(!ok(r) && r.get("error").string().find("only animations") != std::string::npos && !fs::exists(dir / "models" / "hoho_moves.glb"));
+        host.answer = 1;  // a joint the game's model doesn't have
+        r = s.run("import_model", p);
+        CHECK(!ok(r) && r.get("error").string().find("tail") != std::string::npos && !fs::exists(dir / "models" / "hoho_moves.glb"));
+        host.answer = 0;
+        host.last_archive.clear();
+        r = s.run("import_model", p);
+        CHECK(ok(r) && host.last_archive == "Ah");
+        const Value& m = r.get("result").get("model");
+        CHECK(m.get("kind").string() == "game_clips" && m.get("archive").string() == "Ah" && m.get("source").string() == "models/hoho_moves.glb" &&
+              m.get("game_model").type == Value::Null);
+        CHECK(r.get("result").get("joints_checked").boolean && r.get("result").get("game_model").string() == "ah");
+        {   // the file as it was (no import fixes)
+            std::ifstream a(dir / "assets" / "hoho_anims.glb", std::ios::binary), b(dir / "models" / "hoho_moves.glb", std::ios::binary);
+            CHECK(std::string(std::istreambuf_iterator<char>(a), {}) == std::string(std::istreambuf_iterator<char>(b), {}));
+        }
+        r = s.run("check_package");
+        CHECK(ok(r) && r.get("result").get("valid").boolean);
+        Value again = p;
+        again["id"] = "hoho_more";
+        r = s.run("import_model", again);  // one game_clips model per archive (the game's copy is the package's one)
+        CHECK(!ok(r) && r.get("error").string().find("already") != std::string::npos);
+        again["archive"] = "Bo";
+        again["game_model"] = "bo";
+        r = s.run("import_model", again);
+        CHECK(ok(r) && r.get("result").get("model").get("game_model").string() == "bo");
+        CHECK(ok(s.run("undo")));
+        Value k = p;
+        k["id"] = "hoho_kit";
+        k["kit"] = json(R"({"stage": "sea", "room": 11})");
+        CHECK(!ok(s.run("import_model", k)));
+        host.answer = -1;  // no game here: imported, the joints not checked
+        Value later = again;
+        later["id"] = "hoho_later";
+        r = s.run("import_model", later);
+        CHECK(ok(r) && !r.get("result").get("joints_checked").boolean && !r.get("result").get("joints_note").string().empty());
+        fs::remove_all(dir / "models");
+    }
     fs::remove_all(dir);
     fs::remove_all(dir.string() + "-out");
 }

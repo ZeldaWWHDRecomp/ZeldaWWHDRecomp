@@ -980,7 +980,7 @@ int main(int argc, char** argv) {
     if (mods::packages::has_code_mod_support() && mods::required::check_local()) mods::packages::refresh_guest_startup();
     // the world editor's inspector: only with --editor (or WWHD_EDITOR=1), so a normal start copies no manifest
     // into an editor session; set_launch_mode ran in the argument loop above, before any package loads
-    if (editor::enabled()) guestmods::set_package_observer(editor::register_package);
+    if (editor::enabled()) guestmods::set_package_observer(editor::register_package), editor::reserve_guest_memory();
     try { guestmods::init(); }  // trusted manager packages, before guest threads start
     catch(const std::exception& e) { fatal("Cannot load code mods: %s\n%s",e.what(),mod_recovery); }
     // MCP reads live game globals. Publish its listener only after the RPX is mapped
