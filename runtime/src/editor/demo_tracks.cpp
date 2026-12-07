@@ -26,7 +26,7 @@ Value demo_point(const WorldPoint& p) {
     return v;
 }
 const char* const kLists[] = {"messages", "sounds", "particles", "attach", "detach", "time", "weather", "doors"};
-const char* const kActorLists[] = {"clips", "modes", "data", "look_at"};  // look_at: Link's, whom his head follows
+const char* const kActorLists[] = {"clips", "modes", "data", "look_at", "faces"};  // look_at: Link's, whom or where his head follows; faces: Link's face changes
 bool step_list(const std::string& l) { return std::any_of(std::begin(kLists), std::end(kLists), [&](const char* n) { return l == n; }); }
 bool actor_list(const std::string& l) { return std::any_of(std::begin(kActorLists), std::end(kActorLists), [&](const char* n) { return l == n; }); }
 
@@ -77,8 +77,9 @@ Value* event_list(Value& step, const std::string& list, const std::string& actor
         holder = actor_by_id(step, actor);
         if (!holder) return fail(why, list + " belong to an actor: give \"actor\" (an id of the demo's actors)"), nullptr;
     } else if (step_list(list)) holder = &step;
-    else return fail(why, "event lists are clips, modes, data, look_at (an actor's), messages, sounds, particles, attach, detach, time, weather and doors"), nullptr;
+    else return fail(why, "event lists are clips, modes, data, look_at, faces (an actor's), messages, sounds, particles, attach, detach, time, weather and doors"), nullptr;
     if (list == "look_at" && holder->get("actor").string() != "Link") return fail(why, "look_at is Link's (whom his head follows)"), nullptr;
+    if (list == "faces" && holder->get("actor").string() != "Link") return fail(why, "faces are Link's (his face while his clip runs on)"), nullptr;
     if (list == "look_at" && holder->get(list).type == Value::String) {  // the whole demo's: as a list from frame 0
         Value e;
         e["frame"] = 0.0;
@@ -159,7 +160,20 @@ std::string event_label(const std::string& list, const Value& e) {
         return "clip " + e.get("clip").text + once + (e.get("btp").type == Value::String ? " +face" : "") +
                (e.get("blend").type == Value::Number ? " blend " + std::to_string(int(e.get("blend").number)) : "");
     if (list == "modes") return e.get("mode").type == Value::String ? e.get("mode").text : "mode " + std::to_string(int(e.get("mode").number));
-    if (list == "look_at") return e.get("actor").type == Value::String ? "looks at " + e.get("actor").text : "looks ahead";
+    if (list == "look_at") {
+        if (e.get("actor").type == Value::String) return "looks at " + e.get("actor").text;
+        if (e.get("position").type == Value::Object) {
+            char t[64];
+            std::snprintf(t, sizeof t, "looks at %.0f,%.0f,%.0f", e.get("position").get("x").number, e.get("position").get("y").number, e.get("position").get("z").number);
+            return t;
+        }
+        return "looks ahead";
+    }
+    if (list == "faces") {
+        if (e.get("btp").type == Value::String) return "face " + e.get("btp").text + " + " + e.get("btk").string();
+        if (e.get("face").type == Value::String) return "his own face";
+        return "his face " + std::to_string(int(e.get("face").number));
+    }
     if (list == "messages") return e.get("text").string();
     if (list == "sounds") return "sound " + std::to_string(long(e.get("id").number));
     if (list == "particles") return "particle " + std::to_string(long(e.get("id").number));

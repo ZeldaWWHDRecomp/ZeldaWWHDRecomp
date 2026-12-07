@@ -305,7 +305,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp", "moves_through_hold", "resident"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp", "moves_through_hold", "resident", "faces"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) + int(a.object.contains("resident")) != 1)
@@ -432,15 +432,53 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 else if (look.type == Value::Array && !look.array.empty() && look.array.size() <= kMaxEvents) {
                     for (const auto& l : look.array) {
                         LookAt at;
-                        if (!keys_only(l, {"frame", "actor"}) || !integer(l.get("frame"), 0, d.frames, at.frame) ||
-                            (l.get("actor").type != Value::String && l.get("actor").type != Value::Null))
-                            return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+                        if (!keys_only(l, {"frame", "actor", "position"}) || !integer(l.get("frame"), 0, d.frames, at.frame) ||
+                            (l.get("actor").type != Value::String && l.get("actor").type != Value::Null) ||
+                            (l.get("actor").type == Value::String && l.object.contains("position")))
+                            return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} or {frame, position} (actor null: he looks where he will)");
                         at.actor = l.get("actor").type == Value::String ? l.get("actor").text : "";
+                        if (l.object.contains("position")) {  // a place in the world (relative to the demo's origin, as its keys)
+                            Vec p;
+                            if (!vec(l.get("position"), p)) return fail(why, "Link's look_at position is {x, y, z}");
+                            at.position = p;
+                        }
                         x.look_at.push_back(at);
                     }
                     if (!frame_order(x.look_at)) return fail(why, "Link's look_at must be in frame order");
                 } else if (look.type != Value::Null)
                     return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+            }
+            const auto& faces = a.get("faces");
+            if (faces.type != Value::Null) {
+                // his face while his clip runs on: {frame, btp, btk} (his demo animations'), {frame, face: daPyFace index}
+                // (his own player faces) or {frame, face: "own"} (back to his own face)
+                if (x.kind != Actor::Kind::Link) return fail(why, "demo actor " + x.id + ": faces are Link's");
+                if (faces.type != Value::Array || faces.array.size() > kMaxEvents) return fail(why, "Link's faces must be a list");
+                for (const auto& f : faces.array) {
+                    Face face;
+                    if (!keys_only(f, {"frame", "btp", "btk", "face"}) || !integer(f.get("frame"), 0, d.frames, face.frame)) return fail(why, "Link's face needs a frame");
+                    const bool files = f.object.contains("btp") || f.object.contains("btk");
+                    if (files == f.object.contains("face")) return fail(why, "Link's face is btp and btk (his cutscene face) or face (one of his own, or \"own\")");
+                    if (files) {
+                        face.btp = f.get("btp").string(), face.btk = f.get("btk").string();
+                        auto named = [](const std::string& n, const char* ext) { return plain(n, 31, true) && n.size() >= 5 && n.compare(n.size() - 4, 4, ext) == 0; };
+                        if (!named(face.btp, ".btp") || !named(face.btk, ".btk")) return fail(why, "Link's face needs both btp (a .btp) and btk (a .btk) of his demo animations");
+                    } else if (f.get("face").type == Value::String && f.get("face").text == "own") face.own = true;
+                    else {
+                        uint32_t n = 0;
+                        if (!integer(f.get("face"), 0, kLinkFaces - 1, n)) return fail(why, "Link's face is one of his own faces by number (0..172, daPyFace) or \"own\"");
+                        face.face = int32_t(n);
+                    }
+                    x.faces.push_back(face);
+                }
+                if (!frame_order(x.faces)) return fail(why, "Link's faces must be in frame order");
+                // his face changes while a clip of his plays: the clip (a mode with one) in force at each face's frame
+                for (const auto& face : x.faces) {
+                    const Mode* in = nullptr;
+                    for (const auto& m : x.modes) if (m.frame <= face.frame) in = &m;
+                    if (!in || in->clip.empty()) return fail(why, "Link's face at frame " + std::to_string(face.frame) + " needs a clip of his playing then (a mode with a clip at or before it)");
+                    if (in->frame == face.frame) return fail(why, "Link's face at frame " + std::to_string(face.frame) + " is on his clip's own frame: give the clip its btp and btk, or the face a later frame");
+                }
             }
             const auto& data = a.get("data");
             if (data.type != Value::Null) {

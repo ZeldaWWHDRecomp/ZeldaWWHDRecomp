@@ -2281,11 +2281,18 @@ the demo and ends it.
   - `"btp"` and `"btk"` (both) give him the cutscene's face, his eyes and mouth: `{"frame": 30, "clip": "04_cl_cut7_odoroki.bck", "btp": "04_cl_cut7_odoroki.btp", "btk": "04_cl_cut7_odoroki.btk", "loop": false}`. A clip's `.btk` often covers several cuts (`07b_cl_cut4_5_6_7_10.btk`); the editor's file list shows them.
   - `"blend"` (0–60 frames) blends from his previous pose into the clip instead of the game's default.
   - `"data"` (hex) passes a raw cutscene data block, for modes the list doesn't cover.
-  - `"look_at"`: whom his head and eyes follow, another of the demo's actors (a mod character or a game actor):
-    `"look_at": "roc"` for the whole demo, or a list `[{"frame": 0, "actor": null}, {"frame": 40, "actor": "roc"}]`
-    (`null`: he looks where he will). It is the game's own head turning, as when he follows a speaker in its cutscenes:
-    it works while he is in his `wait`, `walk` or `dash` mode, and within the game's limits (his head turns so far,
-    then he looks straight ahead); during one of his clips the clip moves his head.
+  - `"look_at"`: whom or where his head and eyes turn: another of the demo's actors (a mod character or a game actor),
+    or a place: `"look_at": "roc"` for the whole demo, or a list `[{"frame": 0, "actor": null}, {"frame": 40, "actor":
+    "roc"}, {"frame": 120, "position": {"x": 0, "y": 900, "z": -3000}}]` (`null`: he looks where he will; a `position`
+    is in the demo's frame, as its keys). It is the game's own head turning (`setNeckAngle`: his head half the way,
+    his eyes the rest, eased, within its limits), in his `wait`, `walk` and `dash` modes and also during his clips: the
+    clip moves his body and his head follows it, turned toward the target on top, as his head does in play.
+  - `"faces"`: his face from a frame while his clip runs on, the way the game's cutscene data changes his face
+    without restarting his body clip: `{"frame": 60, "btp": "04_cl_cut7_odoroki.btp", "btk": "04_cl_cut7_odoroki.btk"}`
+    (his cutscene face, from his demo animations), `{"frame": 90, "face": 18}` (one of his own player faces by its
+    number, daPyFace 0..172, the faces his gameplay shows; `demo_choices` `link_faces` names some) or `{"frame": 120,
+    "face": "own"}` (his own face again). A face needs a clip of his playing at its frame (a mode with a clip before
+    it); on the clip's own frame give the clip its `btp` and `btk` instead. A later clip with its own face replaces it.
   - `"position_relative": true`: his position keys are offsets from where he stands when the demo starts, in the
     demo's frame (turned by its `angle`), so `"z": 300` at frame 30 is "three steps ahead" from wherever the player left
     him, whatever the demo's origin. With `"origin": "link"` the keys are that already.

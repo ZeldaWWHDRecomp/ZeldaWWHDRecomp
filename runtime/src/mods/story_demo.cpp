@@ -358,6 +358,46 @@ void restore_manager(Cpu* c) {
 }
 }  // namespace
 
+// Link's head and eyes during his clips and toward a place (look_at): the game's own head code, daPy_lk_c::setNeckAngle,
+// which turns them to a point (head half the way, eyes the rest, within its limits, eased as in play) when his mode lets
+// his head look (mModeFlg 0x80) and it has a point. In his clip mode (dProcTool) neither is so: the game's demos let the
+// clip move his head. Around the call the port gives it both, the way the game gives the Pictobox selfie pose its
+// point (player status1 0x100000: the camera's eye plus its selfie offset, HD), and puts everything back after it.
+const uint32_t kSetNeckAngle = GC(0x02400C4C);
+constexpr uint32_t kLinkModeFlg = 0x6A70, kLinkCurProc = 0x65F0, kLinkCameraIdx = 0x69BC, kDemoToolProc = 0xA9;
+const uint32_t kPlayStatus1 = GI(0x5CDC), kPlayCameras = GI(0x5AF8);  // play_c mPlayerStatus[0][1] (+0x4A3C), mCameraInfo (+0x4858)
+constexpr uint32_t kCameraInfoSize = 0x34, kCameraEye = 0x264, kCameraSelfie = 0x7C0;
+bool look_point(Cpu* c, uint32_t link, float out[3], std::string& what);
+void set_neck_angle(Cpu* c) {
+    const uint32_t link = c->r[3];
+    float p[3];
+    std::string what;
+    if (!g_arena || !g_call || !look_point(c, link, p, what)) { g_original(c, kSetNeckAngle); return; }
+    const uint32_t play = call(c, kPlay, {});
+    const uint32_t idx = ld32(link + kLinkCameraIdx);
+    const uint32_t camera = play && idx < 4 ? ld32(play + kPlayCameras + idx * kCameraInfoSize) : 0;
+    if (camera < 0x10000000u || camera >= 0x50000000u) {
+        static bool told = false;
+        if (!told) told = true, LOG("[demo] Link's look_at: no camera %u (%08X): his head code as it is", idx, camera);
+        g_original(c, kSetNeckAngle);
+        return;
+    }
+    const uint32_t flags = ld32(link + kLinkModeFlg), status = ld32(play + kPlayStatus1);
+    uint32_t offset[3];
+    for (unsigned k = 0; k < 3; ++k) {
+        offset[k] = ld32(camera + kCameraSelfie + k * 4);
+        st32(camera + kCameraSelfie + k * 4, f32_as_u32(p[k] - u32_as_f32(ld32(camera + kCameraEye + k * 4))));
+    }
+    st32(link + kLinkModeFlg, flags | 0x80u);
+    st32(play + kPlayStatus1, status | 0x100000u);
+    g_original(c, kSetNeckAngle);
+    st32(link + kLinkModeFlg, flags);
+    st32(play + kPlayStatus1, status);
+    for (unsigned k = 0; k < 3; ++k) st32(camera + kCameraSelfie + k * 4, offset[k]);
+    static std::string looked;
+    if (looked != what) looked = what, LOG("[demo] Link's head and eyes turn to %s (the game's head code)", what.c_str());
+}
+
 void configure(uint32_t arena, Call call_fn, void (*original)(Cpu*, uint32_t)) {
     g_arena = arena; g_call = call_fn; g_original = original;
     if (g_arena) std::memset(mem::ptr(g_arena), 0, kArenaBytes);
@@ -374,6 +414,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by, const std:
     replace(kManagerCreate, manager_create);
     replace(kSearchFromName, search_name);
     replace(kDemoWindowWait, demo_window_wait);
+    if (replaced_by(kSetNeckAngle).empty()) replace(kSetNeckAngle, set_neck_angle);
+    else LOG("[demo] %s owns %08X; Link's look_at only in his wait, walk and dash modes", replaced_by(kSetNeckAngle).c_str(), kSetNeckAngle);
     g_installed = true;
     // the environment's execute only when a declared demo changes the weather (holds it on the Great Sea)
     const bool weather = story_scenes::any_demo_step([](const demo_scene::Demo& d) { return !d.weather.empty(); });
@@ -1871,9 +1913,58 @@ uint32_t demo_actor_address(Cpu* c, const std::string& id) {  // a Character or 
 }
 }  // namespace
 uint32_t look_pt1() { return g_pt1_saved ? g_looked_pid : 0xFFFFFFFFu; }
+// the point Link's head turns to through set_neck_angle: a look_at's place (in the demo's frame, as its keys), or a
+// demo actor's eyes while he plays a clip of his (in his wait, walk and dash modes the game's own Pt1 way does it)
+bool look_point(Cpu* c, uint32_t link, float out[3], std::string& what) {
+    const uint32_t frame = playing_frame();
+    if (frame == kNoFrame || !link) return false;
+    const demo_scene::LookAt* l = nullptr;
+    for (const auto& a : g_demo.actors)
+        if (a.kind == demo_scene::Actor::Kind::Link) l = demo_scene::look_at(a, frame);
+    if (!l) return false;
+    if (l->position) {
+        const demo_scene::Vec origin{u32_as_f32(ld32(g_arena + Origin)), u32_as_f32(ld32(g_arena + Origin + 4)), u32_as_f32(ld32(g_arena + Origin + 8))};
+        const demo_scene::Vec w = (g_demo.origin_link || g_demo.origin) ? demo_scene::to_world(origin, u32_as_f32(ld32(g_arena + Origin + 12)), *l->position) : *l->position;
+        out[0] = w.x, out[1] = w.y, out[2] = w.z;
+        char text[64];
+        std::snprintf(text, sizeof text, "the place %.0f,%.0f,%.0f", w.x, w.y, w.z);
+        what = text;
+        return true;
+    }
+    if (l->actor.empty() || ld32(link + kLinkCurProc) != kDemoToolProc) return false;
+    const uint32_t actor = demo_actor_address(c, l->actor);
+    if (!actor || !alive(actor, ld32(actor + 4))) return false;
+    for (unsigned k = 0; k < 3; ++k) out[k] = u32_as_f32(ld32(actor + 0x37C + k * 4));  // its eyePos
+    what = l->actor + " (during his clip)";
+    return true;
+}
+// Link's own player faces in a demo (faces with "face"): the game's daPy_lk_c::changeTextureAnime(btp, btk, -1), as its
+// event "face" does, with the face's pair from his face table (daPyFace: {u16 btp, u16 btk} of LkAnm); "own": his face
+// back to his own (resetDemoTextureAnime). His cutscene faces (btp + btk) come with the demo's data (dProcTool).
+const uint32_t kChangeTextureAnime = GC(0x02443DA0), kResetDemoTextureAnime = GC(0x023DDD48), kFaceTable = GD(0x100362A8);
+const demo_scene::Face* g_face_done = nullptr;
+void link_faces(Cpu* c, uint32_t link, uint32_t frame) {
+    const demo_scene::Face* f = nullptr;
+    if (frame != kNoFrame)
+        for (const auto& a : g_demo.actors)
+            if (a.kind == demo_scene::Actor::Kind::Link) f = demo_scene::face_at(a, frame);
+    if (f == g_face_done) return;
+    g_face_done = f;
+    if (!f || !f->btp.empty()) return;
+    if (f->own) {
+        call(c, kResetDemoTextureAnime, {link});
+        LOG("[demo] Link's face: his own again (demo frame %u)", frame);
+        return;
+    }
+    const uint32_t entry = kFaceTable + uint32_t(f->face) * 4;
+    const uint32_t btp = ld16(entry), btk = ld16(entry + 2);
+    call(c, kChangeTextureAnime, {link, btp, btk, 0xFFFFFFFFu});
+    LOG("[demo] Link's face: his face %d (LkAnm btp %u, btk %u) from demo frame %u", f->face, btp, btk, frame);
+}
 void link_demo_data(Cpu* c, uint32_t link) {
     if (!g_arena || !g_call) return;
     const uint32_t frame = playing_frame();
+    if (link) link_faces(c, link, frame);
     const demo_scene::Actor* me = nullptr;
     if (frame != kNoFrame)
         for (const auto& a : g_demo.actors)
