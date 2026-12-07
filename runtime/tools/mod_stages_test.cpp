@@ -919,7 +919,8 @@ int main() {
             assert((keeper & 0xF) == kOperatorType && guard_params != 0);
             // without the operator field the same bokoblin keeps its own type
             assert(parse(parse_json(with_lamp("", boko)), o, w));
-            for (const auto& a : recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; }).get("rooms").array[0].get("actors").array)
+            const Value plain_recipe = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            for (const auto& a : plain_recipe.get("rooms").array[0].get("actors").array)
                 if (a.get("name").string() == "Bk") assert((uint32_t(a.get("params").number) & 0xF) != kOperatorType);
             assert(!parse(parse_json(with_lamp(", \"operator\": \"guard\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
             assert(!parse(parse_json(with_lamp(", \"operator\": \"nobody\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
@@ -930,6 +931,22 @@ int main() {
             const std::string two = "{\"id\": \"lamp2\", \"actor\": \"searchlight\", \"position\": {\"x\": 1200, \"y\": 300, \"z\": 300}, \"sets\": 6, \"operator\": \"keeper\"}, " + boko;
             assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", two)), o, w) && w.find("works one searchlight") != std::string::npos);
             assert(!parse(parse_json(with_lamp(", \"operator\": 3", boko)), o, w) && w.find("operator") != std::string::npos);
+            // with an enemy group in the same room (the court: its earth shutter waits for the group's Armos): the operated lamp
+            // and the group stand together, the operator outside the group; an operator in a group is refused (the game moves
+            // a lookout's home to its post, and a group finds its enemies by their homes)
+            const std::string court = boko + "{\"id\": \"w1\", \"actor\": \"armos\", \"position\": {\"x\": -600, \"y\": 0, \"z\": -600}, \"group\": \"court\"}, "
+                                      "{\"id\": \"gate\", \"actor\": \"shutter\", \"variant\": \"earth\", \"position\": {\"x\": 0, \"y\": 0, \"z\": -1200}, \"opens_when_enemies_dead\": \"court\"}, ";
+            const std::string both = with_lamp(", \"operator\": \"keeper\"", court);
+            if (!parse(parse_json(both), o, w)) fprintf(stderr, "%s\n", w.c_str());
+            assert(parse(parse_json(both), o, w));
+            uint32_t keeper_with_court = 0;
+            const Value court_recipe = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            for (const auto& a : court_recipe.get("rooms").array[0].get("actors").array)
+                if (a.get("name").string() == "Bk") keeper_with_court = uint32_t(a.get("params").number);
+            assert((keeper_with_court & 0xF) == kOperatorType);
+            std::string grouped = court;
+            grouped.replace(grouped.find("\"path\""), 0, "\"group\": \"court\", ");
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", grouped)), o, w) && w.find("can't be counted in a \"group\"") != std::string::npos);
         }
     }
 

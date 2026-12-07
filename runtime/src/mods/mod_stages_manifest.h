@@ -955,6 +955,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (const auto& other : r.actors)
                     if (&other != &lamp && other.actor == "searchlight" && other.puzzle.operator_id == lamp.puzzle.operator_id)
                         return why = rat + "bokoblin " + op->id + " works one searchlight", false;
+                // the game moves a lookout's home to its post each step (stand2), and a group finds its enemies by their homes
+                // (mod_stages.cpp group_tick): an operator in a group would count as gone from the start
+                if (!op->puzzle.group.empty())
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " stands at the lamp and can't be counted in a \"group\" (the game moves its home to its post)", false;
             }
             if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;

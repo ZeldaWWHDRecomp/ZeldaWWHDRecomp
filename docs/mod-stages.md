@@ -652,7 +652,8 @@ ground it sweeps.
   saw Link, it is fighting) or is defeated, the light stops sweeping at once, without a room reload (as the fortress's
   lights do). Give the Bokoblin `"sets"` the lamp's `stops_on` switch and the light is also dark from the next time
   the room loads. Its home must
-  be within 6 m (600 units) of the lamp, as the game links only a nearer one, and it works one lamp. It needs a `path`:
+  be within 6 m (600 units) of the lamp, as the game links only a nearer one, it works one lamp, and it is in no
+  `group` (the game moves a lookout's home to its post, which a group can't follow). It needs a `path`:
   its way from its post, which it runs along when it notices Link (as the fortress's lookouts climb down their ladders).
 - The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
 - The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
