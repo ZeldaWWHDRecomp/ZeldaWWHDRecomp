@@ -19,6 +19,8 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: a searchlight's head turns, its body stays.** A data searchlight can turn only a bone of its model (`"head"`),
+  as the fortress's lamp turns its head. (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
 - **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no
   code (`"searchlight"`): its spot sweeps a path at the game's pace, the lamp turns to it, the game's light lights it,
   a beam model of yours stretches from the lens to it, and Link found in it is caught as in the fortress and sent to
