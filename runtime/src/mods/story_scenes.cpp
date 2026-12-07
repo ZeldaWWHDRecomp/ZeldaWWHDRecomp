@@ -515,7 +515,7 @@ public:
             if(!g_stage_switch||!g_stage_switch(g_entries[g_current].mod,step.switch_name,step.switch_no,step.switch_on,why))
                 LOG("[scenes] %s:%s switch step not done: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),g_stage_switch?why.c_str():"no mod stages in this session");
             return true;
-else if(step.kind==SceneStep::Kind::Particle){
+        }else if(step.kind==SceneStep::Kind::Particle){
             if(!g_cpu||!owns(call(kPlay))||!same_room(call(kPlay)))return false;
             WorldPoint where=step.position;
             if(step.actor=="link"){
