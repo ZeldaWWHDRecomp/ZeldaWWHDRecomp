@@ -1043,7 +1043,7 @@ void clips_through_hold(Cpu* c, uint32_t control) {
     m.st32 = [](uint32_t a, uint32_t v) { st32(a, v); };
     m.output = [c](uint32_t output, uint32_t adaptor, float value) {
         const uint32_t fn = ld32(ld32(output) + 0xC);
-        if (fn < 0x02000000u || fn >= 0x10000000u) return;
+        if (!fn || fn >= 0x10000000u) return;
         Cpu saved = *c;
         c->f[1].ps0 = c->f[1].ps1 = value;
         g_call(c, fn, {output, adaptor});
@@ -1051,7 +1051,7 @@ void clips_through_hold(Cpu* c, uint32_t control) {
     };
     m.update = [c](uint32_t adaptor, uint32_t object) {
         const uint32_t fn = ld32(ld32(adaptor + 8) + 0x2C);  // the adaptor's do_update
-        if (fn >= 0x02000000u && fn < 0x10000000u) call(c, fn, {adaptor, object, 0});
+        if (fn && fn < 0x10000000u) call(c, fn, {adaptor, object, 0});
     };
     static uint32_t logged = 0;
     const unsigned aged = demo_scene::clips_through_hold(m, control, kUpdateTime);
