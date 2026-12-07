@@ -148,6 +148,35 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             if (what != "entry" && !rv) return w = "the stage has no room " + room, false;
             const std::string item_id = p.get("id").type == Value::String ? p.get("id").text : what + "-" + std::to_string(int(std::fabs(place.position.x)) % 10000);
             if (what == "spawn") {
+                // how Link arrives: stand (default), fall (from above) or door (through a door of this room: the nearest,
+                // or "door" its index; he stands in its doorway, the door opens and he dashes in, as in the game's dungeons)
+                const std::string start = p.get("start").string();
+                if (!start.empty() && start != "stand" && start != "fall" && start != "door") return w = "start is stand, fall or door", false;
+                int door = -1;
+                if (start == "door") {
+                    if (p.get("door").type == Value::Number) door = int(p.get("door").number);
+                    else {
+                        double best = 0;
+                        const auto& ds = s.get("doors").array;
+                        for (size_t i = 0; i < ds.size(); i++) {
+                            const auto& rr = ds[i].get("rooms").array;
+                            bool here = false;
+                            for (const auto& x : rr) here = here || x.number == place.room;
+                            if (!here) continue;
+                            const double dx = ds[i].get("position").get("x").number - place.position.x, dz = ds[i].get("position").get("z").number - place.position.z;
+                            if (door < 0 || dx * dx + dz * dz < best) door = int(i), best = dx * dx + dz * dz;
+                        }
+                        if (door < 0) return w = "room " + room + " has no door for Link to come in through (place one first)", false;
+                    }
+                } else if (p.get("door").type != Value::Null)
+                    return w = "\"door\" is for a door spawn (start door)", false;
+                auto arrival = [&](Value& q) {
+                    if (start.empty()) return;
+                    if (start == "stand") q.object.erase("start");
+                    else q["start"] = start;
+                    if (door >= 0) q["door"] = double(door);
+                    else q.object.erase("door");
+                };
                 Value sp;
                 unsigned point = 0;
                 for (const auto& v : s["rooms"].array)
@@ -156,6 +185,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     for (auto& q : list(*rv, "spawns").array)
                         if (q.get("point").number == p.get("point").number) {
                             q["position"] = point_value(place.position.x, place.position.y, place.position.z), q["angle"] = std::round(yaw);
+                            arrival(q);
                             r["moved"] = q;
                             return true;
                         }
@@ -164,8 +194,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 sp["point"] = double(point);
                 sp["position"] = point_value(place.position.x, place.position.y, place.position.z);
                 sp["angle"] = std::round(yaw);
+                arrival(sp);
                 list(*rv, "spawns").array.push_back(sp);
                 r["added"] = sp;
+                if (door >= 0) r["note"] = "Link comes in through door " + std::to_string(door) + ": he appears in its doorway facing out, the door opens and he dashes into the room (the spawn's position only tells the side)";
             } else if (what == "exit") {
                 if (p.get("to").type != Value::Object) return w = "an exit needs \"to\": a place of the game {stage, room, point}, or {room, point} of this stage", false;
                 Value e;

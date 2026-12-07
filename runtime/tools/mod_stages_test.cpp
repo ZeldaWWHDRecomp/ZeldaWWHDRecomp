@@ -195,7 +195,11 @@ int main() {
     bad += !fails("\"template\": \"Cave01\", \"kind\"", "\"template\": \"Cave0123\", \"kind\"", "template");
     bad += !fails("\"to\": {\"room\": 0, \"point\": 0}}]", "\"to\": {\"room\": 0, \"point\": 7}}]", "entry passage leads to a spawn");
     bad += !fails("\"size\": {\"x\": 200", "\"size\": {\"x\": 2", "size");
-    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand or fall");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand, fall or door");
+    // a door spawn: names the door, a plain door of its room
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\"", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fall\", \"door\": 0", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 1", "has no door 1");
     bad += !fails("\"id\": \"other\"", "\"id\": \"chamber\"", "duplicate stage id");
     bad += !fails("\"min\": {\"x\": 900", "\"min\": {\"x\": 1300", "min below max");
     bad += !fails("\"music_like\"", "\"musik\"", "unknown stage field");
@@ -228,6 +232,27 @@ int main() {
     assert(rooms[1].get("spawns").array[0].get("start").string() == "fall");
     assert(r.get("doors").array.size() == 1 && r.get("doors").array[0].get("rooms").array[1].number == 1);
     assert(r.get("entries").type == Value::Null);  // the entries are the runtime's, not the builder's
+
+    // a door spawn (gap: the game's door arrival, SHUTTER_START): in the doorway of its door, facing out of its room
+    {
+        auto with = [](const std::string& from, const std::string& to) { std::string t = kValid; const size_t at = t.find(from); assert(at != std::string::npos); t.replace(at, from.size(), to); return t; };
+        std::vector<Stage> o;
+        std::string w;
+        // room 1 is the door's second room (its back): he faces the door's way (270), his dash goes the other way, into room 1
+        assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
+        const Spawn& d1 = o[0].rooms[1].spawns[0];
+        assert(d1.start == "door" && d1.door == 0 && d1.position.x == -1000 && d1.position.z == 0 && std::fabs(d1.angle - -90) < 1e-9);
+        // room 0 is its first room (its front): he faces the door's back (90)
+        assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
+        assert(std::fabs(o[0].rooms[0].spawns[0].angle - 90) < 1e-9 && o[0].rooms[0].spawns[0].position.x == -1000);
+        const Value rr = recipe(o[0], "Zaaaaaa", names, [](const std::string& p) { return "/pkg/" + p; });
+        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number == -1000);
+        // a locked door stays shut: refused
+        std::string locked = with("\"angle\": 270, \"rooms\": [0, 1]}", "\"angle\": 270, \"rooms\": [0, 1], \"lock\": \"small_key\"}");
+        const size_t at = locked.find("\"start\": \"fall\"");
+        locked.replace(at, 15, "\"start\": \"door\", \"door\": 0");
+        assert(!parse(parse_json(locked), o, w) && w.find("plain door") != std::string::npos);
+    }
 
     // phase 2: kits from any stage, a kit room as it is, actors, locked doors, joins, warps, save groups
     {
