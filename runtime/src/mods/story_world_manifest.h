@@ -170,6 +170,7 @@ struct SceneStep {
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
     std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
+    float target_ease=0;  // Camera with target_actor: the fraction of the way to the actor the target moves each game step (cLib_addCalc's scale; 0: it is on the actor)
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
@@ -1042,7 +1043,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             if(st.object.contains("next")){if(!id(st.get("next")))return why="invalid scene successor id",false;p.next=st.get("next").text;explicit_graph=true;}
             auto fields=st;fields.object.erase("id");fields.object.erase("next");
             bool step_keys=false;
-            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","frames","seconds"});
+            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","target_ease","pan","eye_to","target_to","frames","seconds"});
             else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds","voice"});
             else if(type=="move")step_keys=keys(fields,{"type","actor","position","frames","seconds"});
             else if(type=="face")step_keys=keys(fields,{"type","actor","position","target_actor"});
@@ -1059,7 +1060,10 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
-            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
+            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;
+                // target_ease: the target eases toward the moving actor (the game's cLib_addCalc: each step this fraction of
+                // the way there), from where the scene's camera last looked, instead of being on it
+                if(st.object.contains("target_ease")){if(p.target_actor.empty()||!number(st.get("target_ease"),0.01,1,p.target_ease))return why="camera target_ease (0.01 to 1, the fraction of the way each step) needs target_actor",false;}if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
             else if(type=="say"){p.kind=SceneStep::Kind::Say;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!lines(st.get("text"),p.text))return why="say needs a known character and text",false;
                 if(st.object.contains("voice")&&!text_voice::parse(st.get("voice"),p.voice,why))return why="say: "+why,false;}
             else if(type=="move"||type=="face"){p.kind=type=="move"?SceneStep::Kind::Move:SceneStep::Kind::Face;timed=type=="move";p.actor=st.get("actor").string();if(!character(m,p.actor))return why="unknown scene character",false;if(!resident_character(m,p.actor)&&!mod_character(m,p.actor))return why="move/face requires a placed resident or mod actor",false;if(type=="face"&&st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown face target",false;}else if(!point(st.get("position"),p.position))return why="move/face needs a position",false;}

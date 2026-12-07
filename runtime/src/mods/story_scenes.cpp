@@ -79,6 +79,7 @@ struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,sci
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
+struct Ease{WorldPoint at{};unsigned elapsed=0;bool valid=false;} g_ease;  // an eased camera target (target_ease)
 RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
@@ -130,7 +131,7 @@ bool lease_actor(const mod_actor::Identity& value,uint32_t actor){
         if(!ld32(slot)){if(!mod_actor::begin_scene(g_cpu,value,ld32(g_scratch+LeaseID)))return false;st32(slot,actor);st32(slot+4,value.process_id);st32(slot+8,value.token);return true;}}
     return false;
 }
-void release_actors(){
+void release_actors(){g_ease={};
     const uint32_t index=ld32(g_scratch+SceneIndex);if(index>=g_entries.size())return;
     for(unsigned i=0;i<16;++i){const uint32_t slot=g_scratch+ActorLeases+i*ActorLeaseStride,actor=ld32(slot);if(!actor)continue;
         mod_actor::Identity value;if(mod_actor::identify(g_cpu,actor,value)&&value.mod==g_entries[index].mod&&value.process_id==ld32(slot+4)&&value.token==ld32(slot+8))mod_actor::end_scene(g_cpu,value,ld32(g_scratch+LeaseID));st32(slot,0);}
@@ -611,7 +612,17 @@ public:
         } else if(step.kind==SceneStep::Kind::Camera) {
             WorldPoint eye=step.eye,target=step.target;
             if(step.pan){const float t=float(elapsed)/float(step.frames);eye=mix(eye,step.eye_to,t);target=mix(target,step.target_to,t);}
-            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);}
+            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);
+                if(step.target_ease>0){
+                    // the game's cLib_addCalc: each game step (2 timeline frames) the target moves this fraction of the way
+                    // to the actor, from where the scene's camera last looked (or the actor, at the scene's first shot)
+                    if(elapsed==0||elapsed<g_ease.elapsed||!g_ease.valid){g_ease.at=g_ease.valid?g_ease.at:target;g_ease.elapsed=elapsed;g_ease.valid=true;}
+                    const double steps=double(elapsed-g_ease.elapsed)/2.0,keep=std::pow(1.0-double(step.target_ease),steps);
+                    g_ease.at={float(target.x+(g_ease.at.x-target.x)*keep),float(target.y+(g_ease.at.y-target.y)*keep),float(target.z+(g_ease.at.z-target.z)*keep)};
+                    g_ease.elapsed=elapsed;target=g_ease.at;
+                }
+            }
+            if(step.target_actor.empty()||step.target_ease<=0)g_ease={target,elapsed,true};  // where the camera looks now: an eased shot starts there
             forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
         } else if(step.kind==SceneStep::Kind::Say) {
             const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;

@@ -755,6 +755,12 @@ int main() {
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"branch-duration","steps":[{"id":"choose","type":"choice","text":"Choose","frames":1,"options":[{"text":"A","next":"a"},{"text":"B","next":"b"}]},{"id":"a","type":"wait","frames":10000,"next":"a-end"},{"id":"a-end","type":"end"},{"id":"b","type":"wait","frames":10000,"next":"b-end"},{"id":"b-end","type":"end"}]}])");assert(parse_scenes(v,scenes,why));v["scenes"].array[0]["steps"].array[1]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[1]["actor"]="link";assert(parse_scenes(v,scenes,why));
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"mod-move","steps":[{"type":"move","actor":"post","position":{"x":100,"y":0,"z":0},"frames":60},{"type":"face","actor":"post","target_actor":"link"},{"type":"end"}]}])");assert(parse_scenes(v,scenes,why));
+    {   // a camera target that eases toward its moving actor (target_ease, cLib_addCalc's fraction a step)
+        auto e=moving;e["scenes"]=mods::json::parse(R"([{"id":"ease","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_ease":0.12,"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(e,scenes,why)&&std::fabs(scenes[0].steps[0].target_ease-0.12f)<1e-6);
+        for(double bad:{0.,1.5}){auto b=e;b["scenes"].array[0]["steps"].array[0]["target_ease"]=bad;assert(!parse_scenes(b,scenes,why));}
+        auto b=e;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));
+    }
     {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
         auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
         stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");

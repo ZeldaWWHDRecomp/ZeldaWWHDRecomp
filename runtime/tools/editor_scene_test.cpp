@@ -929,7 +929,19 @@ void play_testing() {
     CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
+// a camera target that eases toward its actor, over the editor's commands
+void camera_ease() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "ease"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "ease", "type": "camera", "at": 1, "fields": {"target": null, "target_actor": "sprite", "target_ease": 0.12}})"))));
+    CHECK(near(step_at(s, "ease", 1).get("target_ease").number, 0.12) && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "ease", "step": 1, "fields": {"target_ease": 2}})"))));
+}
+
 int main(int argc, char** argv) {
+    camera_ease();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();
