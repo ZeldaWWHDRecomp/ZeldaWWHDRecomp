@@ -1327,6 +1327,36 @@ want it around the origin, and make the spawns, exits and doors fit it.
 - **Unwrap every visible mesh** (UVs; in Blender **UV → Smart UV Project** or **Cube Projection**). A surface
   without texture coordinates shows a single colour of its texture. The editor's `check_stage` reports both.
 
+### Surfaces
+
+A room's `surfaces` gives the triangles of one of its ground model's materials the game's own collision attributes,
+as Nintendo's rooms carry them in their collision. The key is the material's name in the `.glb` (a `col_` name or a
+visible material that is the collision); the value names what to change, the rest stays as the surface gives it:
+
+```json
+"surfaces": {
+  "roof": {"wall": "no_grab"},
+  "fence": {"pass": ["camera"], "shadows": false},
+  "pit_floor": {"ground": "abyss"}
+}
+```
+
+- `wall`: how Link takes the triangle as a wall. `no_grab`: he doesn't grab its top edge nor hang from it, as the
+  game's walls that must not be climbed: a low roof he can walk on but not pull himself up onto from its edge,
+  the rim of a pit. `climb`: he climbs it like the vines (as `col_climb`). `ladder`: the game's ladder code.
+  `normal`, or the game's code as a number 0..15.
+- `ground`: `abyss`: landing on it restarts the room, as the game's bottomless pits (as `col_void`); `normal`,
+  or a number 0..31.
+- `pass`: what goes through the triangle: `camera` (the camera doesn't stop at it: a thin fence, a pillar it
+  would bump into), `objects`, `link`, `arrows`, `bombs`, `boomerang`, `rope` (the grappling hook).
+- `shadows`: `false` draws no shadows on it (they fall through to what is below).
+- `special` (0..15) and `sound` (0..31, the material sound some actors and the camera's ambience read) take the
+  game's codes as numbers.
+
+Water and lava keep the game's own attributes. A kit room used as it is (`"ground": "kit"`) keeps its collision.
+In the editor: a room's **Surfaces** (the wall code, the camera passing, shadows), or `set_stage_field`
+`rooms/<n>/surfaces/<material>`. Rebuild to see a change.
+
 ### Lava
 
 A `col_lava` surface in the room's collision is lava, as in the game's lava rooms: Link burns, jumps out, loses

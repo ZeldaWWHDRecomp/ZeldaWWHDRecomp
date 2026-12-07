@@ -643,6 +643,45 @@ class Collision(unittest.TestCase):
         self.assertEqual(sum(1 for g, _ in out if g == 4), 1)
         self.assertEqual(depth_two(d), {'ground': 0, 'Water': 3 | 0x100})
 
+    def test_surfaces(self):
+        # a room's "surfaces": the game's collision attributes for a material's triangles (d_bg_s.cpp info words)
+        pos, tris = box_room(-10, 10)
+        roof = [(0, 300, 0), (100, 300, 0), (0, 300, 100)]
+        prims = [{'collision': False, 'material': 'rock', 'positions': [tuple(100 * x for x in p) for p in pos], 'triangles': tris,
+                  'normals': None, 'uvs': None, 'colors': None},
+                 {'collision': False, 'material': 'roof', 'positions': roof, 'triangles': [(0, 2, 1)], 'normals': None, 'uvs': None, 'colors': None},
+                 {'collision': False, 'material': 'col_climb', 'positions': [(0, 0, 300), (100, 0, 300), (0, 100, 300)], 'triangles': [(0, 1, 2)],
+                  'normals': None, 'uvs': None, 'colors': None}]
+        surfaces = {'roof': {'wall': 'no_grab', 'pass': ['camera', 'arrows'], 'shadows': False, 'sound': 5},
+                    'col_climb': {'ground': 'abyss', 'special': 3}}
+        verts, ctris, _ = sb.collision_from(prims, [], surfaces)
+        d = sb.build_dzb(verts, ctris, 0)
+        nv, ov, nt, ot, nb, ob, nn, on, ng, og, ni, oi = struct.unpack_from('>12I', d, 0)
+        infos = [struct.unpack_from('>4I', d, oi + 16 * i) for i in range(ni)]
+        tri_info = [struct.unpack_from('>5H', d, ot + 10 * i)[3] for i in range(nt)]
+        plain = sb.surface_info(0, sb.NO_EXIT)
+        no_grab = [i for i in infos if (i[1] >> 8) & 0xF == 2]
+        self.assertEqual(len(no_grab), 1)                             # the roof's: wall code 2 (no ledge grab)
+        w0, w1, w2, w3 = no_grab[0]
+        self.assertEqual((w0 >> 8) & 0x1F, 5)                         # the material sound (GetMtrlSndId)
+        self.assertTrue(w0 & (1 << 27))                               # shadows pass through (GetShdwThrough)
+        self.assertEqual(w3, 0x01 | 0x08)                             # GetPolyCamThrough, GetPolyArrowThrough
+        self.assertEqual(w1 & ~0xF00, plain[1] & ~0xF00)              # the rest as stone's
+        climb = [i for i in infos if (i[1] >> 8) & 0xF == 1]
+        self.assertEqual(len(climb), 1)                               # col_climb keeps its wall code 1, with
+        self.assertEqual(((climb[0][1] >> 21) & 0x1F, (climb[0][1] >> 12) & 0xF), (4, 3))  # ground 4 (abyss), special 3
+        self.assertIn(plain, infos)                                   # the rock without attributes
+        self.assertEqual(sum(1 for t in tri_info if (infos[t][1] >> 8) & 0xF == 2), 1)
+        # a name the collision doesn't have, water, and bad values are refused
+        with self.assertRaises(sb.BuildError):
+            sb.collision_from(prims, [], {'tile': {'wall': 'no_grab'}})
+        for bad in [{}, {'wall': 'sticky'}, {'wall': 16}, {'ground': 32}, {'pass': ['hookshot']}, {'shadows': 0}, {'colour': 1}, {'wall': True}]:
+            self.assertFalse(sb.check_surface(bad), bad)
+        self.assertTrue(sb.check_surface({'wall': 7, 'ground': 'normal', 'pass': []}))
+        water = [{'collision': False, 'material': 'col_water', 'positions': roof, 'triangles': [(0, 2, 1)]}]
+        with self.assertRaises(sb.BuildError):
+            sb.collision_from(water, [], {'col_water': {'wall': 'no_grab'}})
+
     def test_surface_codes(self):
         codes = sb.surface_codes()
         self.assertEqual(len(codes), len(sb.SURFACES))

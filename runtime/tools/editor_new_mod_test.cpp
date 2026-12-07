@@ -416,6 +416,19 @@ void stage_commands(const fs::path& root) {
         CHECK(ok(s.run("undo")) && !s.manifest("dun")->get("stages").array[0].object.contains("warps"));
         CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "warps/1", "value": {"id": "home"}})"))));  // only from the first
         CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "warps/0", "value": null})"))));          // nothing to remove
+        // a material's collision attributes ("surfaces"): set on a material, listed by list_stages, wrong values refused
+        r = s.run("set_stage_field", json(R"({"stage": "keep", "field": "rooms/0/surfaces/roof", "value": {"wall": "no_grab", "pass": ["camera"]}})"));
+        if (!ok(r)) std::fprintf(stderr, "  surfaces: %s\n", error_of(r).c_str());
+        CHECK(ok(r));
+        {
+            const Value ls = s.run("list_stages").get("result");
+            bool seen = false;
+            for (const auto& st : ls.get("stages").array)
+                if (st.get("id").string() == "keep") seen = st.get("rooms").array[0].get("surfaces").get("roof").get("wall").string() == "no_grab";
+            CHECK(seen);
+        }
+        CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "rooms/0/surfaces/roof", "value": {"wall": "sticky"}})"))));
+        CHECK(ok(s.run("undo")) && !s.manifest("dun")->get("stages").array[0].get("rooms").array[0].object.contains("surfaces"));
         // an Armos that waits for a switch nothing sets: check_stage's error, and check_package is not valid
         r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "armos", "wakes_on_switch": "nobody-sets-me"})"));
         CHECK(ok(r));

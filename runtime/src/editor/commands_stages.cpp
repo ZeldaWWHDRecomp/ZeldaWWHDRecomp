@@ -880,6 +880,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 rv["exits"] = double(room.exits.size());
                 rv["cameras"] = double(room.cameras.size());
                 rv["actors"] = double(room.actors.size());
+                // the ground model's material names the room maps, and the game's collision attributes given to some
+                // ("surfaces": set_stage_field rooms/<n>/surfaces/<material>)
+                Value& names = rv["materials"];
+                names.type = Value::Array;
+                for (const auto& [k, kit] : room.materials) names.array.push_back(Value(k));
+                Value& sf = rv["surfaces"];
+                sf.type = Value::Object;
+                for (const auto& [k, x] : room.surfaces) sf[k] = mod_stages::surface_value(x);
                 rooms.array.push_back(rv);
             }
             v["doors"] = double(s.doors.size());

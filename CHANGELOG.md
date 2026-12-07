@@ -19,6 +19,11 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: the game's collision attributes on a material.** A room's `surfaces` gives a ground-model material's
+  triangles the codes Nintendo's rooms carry: a wall or roof edge Link doesn't grab (`"wall": "no_grab"`, the game's
+  wall code 2), climbing and ladder walls, abysses, what passes through (the camera, arrows, bombs, ...), no
+  shadows, and the special and material-sound codes. In the editor under a room's Surfaces, and with
+  `set_stage_field rooms/<n>/surfaces/<material>`.
 - **Demos: Link's face and gaze.** A demo changes Link's face while his clip plays on (`faces`: his cutscene face, one
   of his own player faces by number, or his own again), and his head and eyes turn to an actor or a place also during
   his clips (`look_at` with a `position`), with the game's own head code. In the editor and MCP (`add_demo_event`
