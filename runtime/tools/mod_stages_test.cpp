@@ -893,6 +893,44 @@ int main() {
             bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
             assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
         }
+        // a searchlight's operator: a bokoblin of its room within 600 units becomes the game's searchlight bokoblin (type 6,
+        // d_a_bk stand2), which the lamp's own link (s_s_sub, setChildId, setBkControl) ties to it; refused when it isn't a
+        // bokoblin of the room, is 6 m or more away, has no path (its way from its post), or works a second lamp
+        {
+            const std::string guard = "{\"id\": \"guard\", \"actor\": \"darknut\"";
+            auto with_lamp = [&](const std::string& lamp, const std::string& boko) {
+                std::string t = sky;
+                t.replace(t.find(guard), 1, "{\"id\": \"lamp\", \"actor\": \"searchlight\", \"position\": {\"x\": 1000, \"y\": 300, \"z\": 0}, \"sets\": 5" + lamp + "}, " + boko + "{");
+                return t;
+            };
+            const std::string boko = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1300, \"y\": 200, \"z\": 100}, \"path\": [{\"x\": 1300, \"y\": 200, \"z\": 100}, {\"x\": 1300, \"y\": 0, \"z\": 900}]}, ";
+            std::vector<Stage> o;
+            std::string w;
+            const std::string good = with_lamp(", \"operator\": \"keeper\"", boko);
+            if (!parse(parse_json(good), o, w)) fprintf(stderr, "%s\n", w.c_str());
+            assert(parse(parse_json(good), o, w));
+            assert(std::any_of(o[0].rooms[0].actors.begin(), o[0].rooms[0].actors.end(), [](const RoomActor& a) { return a.id == "lamp" && a.puzzle.operator_id == "keeper"; }));
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            uint32_t keeper = 0, guard_params = 0;
+            for (const auto& a : rr.get("rooms").array[0].get("actors").array) {
+                if (a.get("name").string() == "Bk") keeper = uint32_t(a.get("params").number);
+                if (a.get("name").string() == "Tn") guard_params = uint32_t(a.get("params").number);
+            }
+            assert((keeper & 0xF) == kOperatorType && guard_params != 0);
+            // without the operator field the same bokoblin keeps its own type
+            assert(parse(parse_json(with_lamp("", boko)), o, w));
+            for (const auto& a : recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; }).get("rooms").array[0].get("actors").array)
+                if (a.get("name").string() == "Bk") assert((uint32_t(a.get("params").number) & 0xF) != kOperatorType);
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"guard\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"nobody\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
+            const std::string far = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1700, \"y\": 300, \"z\": 0}, \"path\": [{\"x\": 1700, \"y\": 300, \"z\": 0}, {\"x\": 1700, \"y\": 0, \"z\": 900}]}, ";
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", far)), o, w) && w.find("600 units") != std::string::npos);
+            const std::string standing = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1300, \"y\": 200, \"z\": 100}}, ";
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", standing)), o, w) && w.find("needs a \"path\"") != std::string::npos);
+            const std::string two = "{\"id\": \"lamp2\", \"actor\": \"searchlight\", \"position\": {\"x\": 1200, \"y\": 300, \"z\": 300}, \"sets\": 6, \"operator\": \"keeper\"}, " + boko;
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", two)), o, w) && w.find("works one searchlight") != std::string::npos);
+            assert(!parse(parse_json(with_lamp(", \"operator\": 3", boko)), o, w) && w.find("operator") != std::string::npos);
+        }
     }
 
 

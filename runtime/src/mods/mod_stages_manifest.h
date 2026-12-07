@@ -789,7 +789,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
-                                         "path_closed", "sight_m",   // a patrolling Bokoblin's
+                                         "path_closed", "sight_m", "operator",  // a patrolling Bokoblin's; a searchlight's bokoblin
                                          "caught"};                  // a searchlight's
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
@@ -936,6 +936,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.actors.push_back(a);
             }
             if (points.over()) return why = rat + "the room's actors (its decorations aside) take " + points.text(), false;
+            // a searchlight's operator (d_a_bk type 6, stand2): a bokoblin of the room whose home is within 600 units of the
+            // lamp; the game links it each step (s_s_sub finds the nearest lamp within 600 of the bokoblin's home, setChildId)
+            // and it works the lamp while it stands at its post (setBkControl): when it leaves its post or is defeated the lamp
+            // goes still. One lamp each. When it notices Link it runs along its room path (stand2 modes 50..60, the fortress's
+            // lookouts' way down from their posts), so it needs one.
+            for (const auto& lamp : r.actors) {
+                if (lamp.actor != "searchlight" || lamp.puzzle.operator_id.empty()) continue;
+                const auto op = std::find_if(r.actors.begin(), r.actors.end(), [&](const RoomActor& b) { return b.id == lamp.puzzle.operator_id; });
+                if (op == r.actors.end() || op->actor != "bokoblin")
+                    return why = rat + "searchlight " + lamp.id + ": its operator \"" + lamp.puzzle.operator_id + "\" is not a bokoblin of the room", false;
+                if (op->puzzle.path.empty())
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " needs a \"path\": its way from its post, which it runs along when it notices Link (as the fortress's lookouts climb down)", false;
+                const double dx = op->position.x - lamp.position.x, dy = op->position.y - lamp.position.y, dz = op->position.z - lamp.position.z;
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) >= kOperatorReach)
+                    return why = rat + "searchlight " + lamp.id + ": its operator " + op->id + " is more than 6 m (600 units) from the lamp; the game links only a nearer one", false;
+                for (const auto& other : r.actors)
+                    if (&other != &lamp && other.actor == "searchlight" && other.puzzle.operator_id == lamp.puzzle.operator_id)
+                        return why = rat + "bokoblin " + op->id + " works one searchlight", false;
+            }
             if (rv.get("water").type != Value::Null) {  // its water's level on a switch (mod_stages_water.h)
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
                 if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;
@@ -1612,6 +1631,9 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
             n.params = with_drop(n.params, a.drops);
+            // a searchlight's operator: the game's type 6 (p & 0xF; d_a_bk stand2 at its lamp)
+            if (a.actor == "bokoblin" && std::any_of(room.actors.begin(), room.actors.end(), [&](const RoomActor& l) { return l.actor == "searchlight" && l.puzzle.operator_id == a.id; }))
+                n.params = (n.params & ~0xFu) | kOperatorType;
             // the enemy's own death switch (d_a_bk / d_a_tn: home angle z's low byte): its "then"'s, or the switch it "sets"
             if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);
             else if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF)

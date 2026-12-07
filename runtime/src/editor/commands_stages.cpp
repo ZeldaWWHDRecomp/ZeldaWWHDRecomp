@@ -359,7 +359,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
                     for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
                                           "path_closed", "sight_m",               // a patrolling Bokoblin's
-                                          "caught", "sets", "stops_on"})         // a searchlight's (mod_stages_actors.h)
+                                          "caught", "sets", "stops_on", "operator"})  // a searchlight's (mod_stages_actors.h)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
                 }

@@ -511,6 +511,10 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: a searchlight worked by a Bokoblin.** A searchlight's `"operator"` names a Bokoblin of its room within 6
+  m (with a `path`: its way from its post). It becomes the game's lookout and works the light as in the Forsaken
+  Fortress: when it leaves its post or is defeated, the light stops sweeping at once instead of on the next room load.
+  In the world editor and MCP (`place_in_stage` with `operator`).
 - **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
   checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
