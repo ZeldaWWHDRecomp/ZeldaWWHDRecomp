@@ -772,8 +772,10 @@ void demo_steps() {
     // and its rotation (a quarter turn about y at 2 s), yfov 0.6981 (40 degrees)
     {
         const std::string glb = (fs::temp_directory_path() / "wwhd_demo_camera_test.glb").string();
+        const std::string file = mods::json::dump(Value(glb));  // the path as a JSON string (a Windows path's backslashes escaped)
+        CHECK(params(("{\"f\": " + mods::json::dump(Value(std::string("C:\\Users\\x\\Temp\\a.glb"))) + "}").c_str()).get("f").string() == "C:\\Users\\x\\Temp\\a.glb");
         write_camera_glb(glb);
-        Value c = run("import_demo_camera", ("\"file\": \"" + glb + "\", \"distance\": 500, \"origin\": {\"x\": 1000, \"y\": 0, \"z\": 0}").c_str());
+        Value c = run("import_demo_camera", ("\"file\": " + file + ", \"distance\": 500, \"origin\": {\"x\": 1000, \"y\": 0, \"z\": 0}").c_str());
         if (!ok(c)) std::fprintf(stderr, "  import_demo_camera: %s\n", err(c).c_str());
         CHECK(ok(c) && c.get("result").get("camera").string() == "Shot" && c.get("result").get("keys").number == 3 && c.get("result").get("frames").number == 60 &&
               std::fabs(c.get("result").get("fovy").number - 40) < 0.1);
@@ -788,8 +790,8 @@ void demo_steps() {
         // at 2 s a quarter turn about y: -z turns to -x
         CHECK(std::fabs(target[2].get("value").get("x").number - (eye[2].get("value").get("x").number - 500)) < 1);
         CHECK(lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 2);
-        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"camera\": \"Other\"").c_str())));  // no such camera
-        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"start\": 100").c_str())));        // past the demo's end
+        CHECK(!ok(run("import_demo_camera", ("\"file\": " + file + ", \"camera\": \"Other\"").c_str())));  // no such camera
+        CHECK(!ok(run("import_demo_camera", ("\"file\": " + file + ", \"start\": 100").c_str())));        // past the demo's end
         fs::remove(glb);
         CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 1);  // the import is one undo step
     }
