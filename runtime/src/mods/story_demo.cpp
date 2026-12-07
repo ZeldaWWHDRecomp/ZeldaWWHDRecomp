@@ -1088,7 +1088,10 @@ void clips_through_hold(Cpu* c, uint32_t control) {
             const uint32_t text = a >= 0x10000000u && a < 0x50000000u ? a : b, size = text == a ? b : a;
             if (text < 0x10000000u || text >= 0x50000000u || size == 0 || size > 32) return false;
             std::string name(cstr(text, size).c_str());
-            return std::find(g_through_hold.begin(), g_through_hold.end(), name) != g_through_hold.end();
+            const bool moves = std::find(g_through_hold.begin(), g_through_hold.end(), name) != g_through_hold.end();
+            static uint32_t noted = 0;
+            if (moves && noted != object) noted = object, LOG("[demo] message hold: %s moves on along its tracks", name.c_str());
+            return moves;
         };
         m.update_function = [c](uint32_t value, double seconds) {
             Cpu k = *c;
