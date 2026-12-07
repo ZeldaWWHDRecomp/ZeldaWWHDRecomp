@@ -78,6 +78,20 @@ inline int32_t resource_index(const std::string& archive, const std::string& fil
         if (file == c.textures[i] + ".bti") return int32_t(2 + c.clips.size() + i);
     return -1;
 }
+// The registered copies' names (the editor's demo pickers list them with the game's archives) and a copy's files as
+// a demo names them, in its resource order: "<model>.bdl", "<clip>.bck" each, "<texture>.bti" each.
+inline std::vector<std::string> names() {
+    std::lock_guard lock(g_mutex);
+    std::vector<std::string> out;
+    for (const auto& [name, copy] : g_copies) out.push_back(name);
+    return out;
+}
+inline std::vector<std::string> files(const Copy& c) {
+    std::vector<std::string> out{c.model + ".bdl"};
+    for (const auto& clip : c.clips) out.push_back(clip + ".bck");
+    for (const auto& t : c.textures) out.push_back(t + ".bti");
+    return out;
+}
 inline bool any() { std::lock_guard lock(g_mutex); return !g_copies.empty(); }  // (mod_actor installs the archive table hook for them)
 inline uint32_t slots(const Copy& copy) { return uint32_t(2 + copy.clips.size() + copy.textures.size()); }
 }  // namespace game_archive_copies

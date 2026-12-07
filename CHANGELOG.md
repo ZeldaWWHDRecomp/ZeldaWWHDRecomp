@@ -19,6 +19,11 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
+  game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
+  point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
+  death, with their drops and death switches, so an enemies-dead shutter opens). `read_state` reports the walk and
+  the defeat.
 - **Mods: a mod lamp catches Link as the Forsaken Fortress's searchlight does.** `wwhd_search_find` plays the
   fortress's own catch (its event and camera, Link turning to the light, the alarm stopping) and sends Link to the
   mod's place; a mod stage gets the catch events with `"search_events": true`.
@@ -461,7 +466,8 @@ what is on `devel` and not released yet (also in the
   `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
   game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
-  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
   (`docs/mod-sdk-v3.md`, "Light spots".)
 
 - **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
@@ -475,6 +481,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
+  checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
+  the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
+  says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
+  (`docs/mod-editor.md`.)
 - **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
   every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
   `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
@@ -611,6 +622,15 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+-- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+  active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
+  applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
+  command that would change it says the editor can't edit a code-only package and what to do instead.
+  (`docs/mod-editor.md`.)
 -- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
   "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
   export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and

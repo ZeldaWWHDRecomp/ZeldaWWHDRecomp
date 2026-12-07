@@ -517,6 +517,62 @@ void ground_bounds(const fs::path& root) {
     const Value& spawn = s.manifest("isle")->get("stages").array[0].get("rooms").array[0].get("spawns").array[0].get("position");
     CHECK(spawn.get("x").number == 1100 && spawn.get("y").number == 100 && spawn.get("z").number == 100);
 }
+
+// editor MCP gap 4: a batch of changes checked together at the end
+void batches(const fs::path& root) {
+    const fs::path mods = root / "Mods";
+    fs::create_directories(mods);
+    StagesHost host;
+    host.mods_dir = mods.string();
+    host.where.valid = true;
+    host.where.stage = "sea", host.where.room = 34, host.where.position = {0, 0, 0};
+    editor::Session s(&host);
+    CHECK(ok(s.run("new_mod", json(R"({"id": "bat", "name": "Batch", "stages": true, "confirm": true})"))));
+    write_glb(mods / "bat" / "assets" / "room.glb");
+    CHECK(ok(s.run("add_stage", json(R"({"id": "keep", "ground": "assets/room.glb"})"))));
+    CHECK(ok(s.run("add_room", json(R"({"stage": "keep", "ground": "assets/room.glb"})"))));
+    // on its own, the key door is refused until its key chest exists; in a batch, door first, then the chest
+    Value r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "door", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 400}, "to_room": 1, "lock": "small_key"})"));
+    CHECK(!ok(r) && error_of(r).find("small key in a chest") != std::string::npos);
+    const size_t undo_before = s.undo_depth();
+    r = s.run("batch", json(R"({"commands": [
+        {"command": "place_in_stage", "params": {"stage": "keep", "what": "door", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 400}, "to_room": 1, "lock": "small_key"}},
+        {"command": "place_in_stage", "params": {"stage": "keep", "what": "chest", "at": "position", "room": 0, "position": {"x": 200, "y": 0, "z": 0}, "item": "small_key", "id": "key-chest"}}]})"));
+    CHECK(ok(r) && r.get("result").get("count").number == 2 && s.undo_depth() == undo_before + 1);
+    CHECK(s.manifest("bat")->get("stages").array[0].get("doors").array.size() == 1);
+    const Value before = *s.manifest("bat");
+    // a failing command stops it: which one, and nothing kept
+    r = s.run("batch", json(R"({"commands": [
+        {"command": "place_in_stage", "params": {"stage": "keep", "what": "chest", "at": "position", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "item": "small_key", "id": "c2"}},
+        {"command": "set_stage_field", "params": {"stage": "nowhere", "field": "map", "value": null}}]})"));
+    CHECK(!ok(r) && error_of(r).rfind("commands[1] (set_stage_field)", 0) == 0 && *s.manifest("bat") == before);
+    // what can't be in a batch: confirmations, files, another mod, a batch
+    CHECK(!ok(s.run("batch", json(R"({"commands": [{"command": "save_package", "params": {"confirm": true}}]})"))));
+    CHECK(!ok(s.run("batch", json(R"({"commands": [{"command": "import_ground", "params": {"file": "/tmp/x.glb"}}]})"))));
+    CHECK(!ok(s.run("batch", json(R"({"commands": [{"command": "batch", "params": {"commands": []}}]})"))));
+    CHECK(!ok(s.run("batch", json(R"({"commands": [{"command": "add_scene", "params": {"mod": "other"}}]})"))));
+    CHECK(!ok(s.run("batch", json(R"({"commands": []})"))));
+    // one undo takes the whole batch back
+    const size_t depth = s.undo_depth();
+    CHECK(ok(s.run("undo")) && s.undo_depth() == depth - 1);
+    // a scene: a shared fade-out after a choice's two branches; on its own the step can't be reached yet (the error names
+    // it), in a batch with the branches pointed at it it can
+    CHECK(ok(s.run("add_scene", json(R"({"id": "talk"})"))));
+    CHECK(ok(s.run("add_scene_step", json(R"({"scene": "talk", "type": "choice"})"))));
+    CHECK(ok(s.run("edit_scene_step", json(R"({"scene": "talk", "step": "choice-b", "fields": {"next": "choice-after"}})"))));
+    r = s.run("add_scene_step", json(R"({"scene": "talk", "type": "fade", "fields": {"id": "outro", "direction": "out"}})"));
+    CHECK(!ok(r) && error_of(r).find("(outro) can't be reached") != std::string::npos);
+    // the same step alone in a batch: the result breaks the rule, the rule's message, nothing kept
+    const Value scene_before = *s.manifest("bat");
+    r = s.run("batch", json(R"({"commands": [{"command": "add_scene_step", "params": {"scene": "talk", "type": "fade", "fields": {"id": "outro", "direction": "out"}}}]})"));
+    CHECK(!ok(r) && error_of(r).find("doesn't pass the package rules") != std::string::npos && error_of(r).find("(outro) can't be reached") != std::string::npos);
+    CHECK(*s.manifest("bat") == scene_before);
+    r = s.run("batch", json(R"({"commands": [
+        {"command": "add_scene_step", "params": {"scene": "talk", "type": "fade", "fields": {"id": "outro", "direction": "out"}}},
+        {"command": "edit_scene_step", "params": {"scene": "talk", "step": "choice-a", "fields": {"next": "outro"}}},
+        {"command": "edit_scene_step", "params": {"scene": "talk", "step": "choice-b", "fields": {"next": "outro"}}}]})"));
+    CHECK(ok(r));
+}
 }  // namespace
 
 int main() {
@@ -527,6 +583,7 @@ int main() {
     command_layer(root / "manager");
     stage_commands(root / "stages");
     ground_bounds(root / "bounds");
+    batches(root / "batches");
     std::error_code ec;
     fs::remove_all(root, ec);  // this test's own temporary folder
     if (g_failures) {
