@@ -454,6 +454,9 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
   own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
   (`docs/mod-sdk-v3.md`, "Light spots".)
@@ -469,6 +472,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
   frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
   `edit_scene_step`.
