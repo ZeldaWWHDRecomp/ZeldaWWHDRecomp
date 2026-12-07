@@ -486,6 +486,16 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
                 consumed[o.rooms[ri].water.sw.value].push_back({(o.id == s.id ? "" : "stage " + o.id + ": ") + "rooms/" + std::to_string(ri) + "/water",
                                                                "room " + std::to_string(ri) + "'s water"}),
                     note(o.rooms[ri].water.sw);
+        // the package's mod lamps in the stage: their stops_on switch is read (story_actors mod_searchlights)
+        for (const auto& [lamp, name] : o.lamp_stops) {
+            const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "actors: " + lamp;
+            if (const auto it = o.switches.find(name); it != o.switches.end()) {
+                SwitchRef r;
+                r.name = name, r.value = it->second;
+                consumed[it->second].push_back({field, "mod lamp " + lamp + " (its stops_on)"}), note(r);
+            } else if (o.id == s.id)
+                out.push_back({"error", s.id, field, "mod lamp " + lamp + " is put out by switch \"" + name + "\", but nothing in the stage sets it (an operator's \"sets\", say)"});
+        }
         for (size_t di = 0; di < o.doors.size(); ++di) {
             const Door& d = o.doors[di];
             const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "doors/" + std::to_string(di);
@@ -506,6 +516,14 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
         if (o.save_group == s.save_group)
             for (const auto& r : o.rooms)
                 for (const auto& a : r.actors) searchlight = searchlight || a.actor == "searchlight";
+    // a Bokoblin's or Darknut's death switch 0 is the game's "none": it would never come on
+    for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+        for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+            const RoomActor& a = s.rooms[ri].actors[ai];
+            if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value == kDeathSwitchNone)
+                out.push_back({"error", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                               a.actor + " " + a.id + " sets switch 0, which the game's " + a.actor + " reads as none (its defeat would set nothing): give it another number"});
+        }
     if (searchlight)
         for (const auto* uses : {&produced, &consumed})
             if (const auto it = uses->find(kSearchlightSwitch); it != uses->end())

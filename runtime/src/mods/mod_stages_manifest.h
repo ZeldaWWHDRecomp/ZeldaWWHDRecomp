@@ -214,6 +214,9 @@ struct Warp {
 struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
     bool search_events = false;  // "search_events": the fortress's searchlight catch events in its list (wwhd_search_find)
+    // the switches the package's mod lamps in this stage read ("searchlight" "stops_on": {"switch"}; mod_searchlight.h), with
+    // the lamp's id: Check counts them as read, and as waiting for a setter
+    std::vector<std::pair<std::string, std::string>> lamp_stops;
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
     Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
@@ -573,7 +576,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         // a mod lamp of the package that catches in this stage (an actor's "searchlight" with "caught", mod_searchlight.h):
         // the stage gets the fortress's catch events, as with "search_events"
         for (const auto& av : m.get("actors").array)
-            if (av.get("searchlight").get("caught").type == Value::Object && av.get("stage").string() == "stage:" + s.id) s.search_events = true;
+            if (av.get("stage").string() == "stage:" + s.id) {
+                if (av.get("searchlight").get("caught").type == Value::Object) s.search_events = true;
+                if (av.get("searchlight").get("stops_on").get("switch").type == Value::String)
+                    s.lamp_stops.push_back({av.get("id").string(), av.get("searchlight").get("stops_on").get("switch").text});
+            }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
             if (!music_allowed(s.music_like)) return why = at + "music_like names a stage whose music has no story state (a cave, a house, ...)", false;
@@ -1211,6 +1218,9 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 for (auto& r : s.rooms)
                     for (auto& a : r.actors) {
                         if (a.actor == "searchlight") plan.reserved.insert(kSearchlightSwitch);  // it turns switch 0 on
+                        // a Bokoblin's or Darknut's own death switch: the game reads 0 as none (d_a_bk, d_a_tn: "!= 0"), so
+                        // a switch it sets never gets 0
+                        if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given()) plan.reserved.insert(kDeathSwitchNone);
                         for (SwitchRef* ref : switch_refs(a.puzzle)) plan.refs.push_back(ref);
                         if (gate_kind(a.actor)) plan.refs.push_back(&a.gate.sw);
                         for (SwitchRef* ref : moving_switch_refs(a.moving)) plan.refs.push_back(ref);

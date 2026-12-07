@@ -2632,6 +2632,36 @@ int main() {
         if (!parse(parse_json(t), o, why)) fprintf(stderr, "lamp stage: %s\n", why.c_str());
         assert(parse(parse_json(t), o, why) && o[0].id == "chamber" && o[0].search_events && !o[1].search_events);
     }
+    // a Bokoblin's or Darknut's death switch: the game reads 0 as none (d_a_bk, d_a_tn), so a switch one sets never gets
+    // 0 and a number 0 is Check's error; a mod lamp's stops_on reads its switch (no "nothing reads it" warning), and one
+    // that names a switch nothing sets is an error
+    {
+        auto keep = [](const std::string& sets, const std::string& lamp_switch) {
+            std::string t = R"({"stages": [{"id": "keep", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/keep.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                "actors": [{"id": "op", "actor": "bokoblin", "position": {"x": 3000, "y": 0, "z": 3000}, "sets": )" + sets + R"(}]}]}])";
+            if (!lamp_switch.empty())
+                t += R"(, "actors": [{"id": "lamp", "kind": "mod", "model": "lamp", "stage": "stage:keep", "room": 0, "position": {"x": 0, "y": 2000, "z": 0},
+                  "searchlight": {"path": [{"x": 0, "y": 0, "z": 0}, {"x": 500, "y": 0, "z": 0}], "stops_on": {"switch": ")" + lamp_switch + R"("}}}])";
+            return t + "}";
+        };
+        std::vector<Stage> o;
+        std::string why;
+        if (!parse(parse_json(keep("\"lamp-off\"", "")), o, why)) fprintf(stderr, "keep: %s\n", why.c_str());
+        assert(parse(parse_json(keep("\"lamp-off\"", "")), o, why) && o[0].switches.at("lamp-off") == 1);  // not 0
+        auto msgs = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; })) all += pr.severity + ": " + pr.message + "\n";
+            return all;
+        };
+        assert(msgs(keep("0", "")).find("error: bokoblin op sets switch 0, which the game's bokoblin reads as none") != std::string::npos);
+        assert(msgs(keep("7", "")).find("reads as none") == std::string::npos);
+        // without the lamp: "nothing reads"; with it: read; a lamp naming a switch nothing sets: an error
+        assert(msgs(keep("\"lamp-off\"", "")).find("which nothing reads") != std::string::npos);
+        assert(parse(parse_json(keep("\"lamp-off\"", "lamp-off")), o, why) && o[0].lamp_stops.size() == 1);
+        assert(msgs(keep("\"lamp-off\"", "lamp-off")).find("which nothing reads") == std::string::npos);
+        assert(msgs(keep("\"lamp-off\"", "lamp-out")).find("error: mod lamp lamp is put out by switch \"lamp-out\", but nothing in the stage sets it") != std::string::npos);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }
