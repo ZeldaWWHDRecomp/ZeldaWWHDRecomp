@@ -1005,6 +1005,14 @@ void stage_event_scenes() {
     r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
     CHECK(ok(r) && r.get("result").get("source").string() == "stage_event" && host.switches.size() == 1 && host.switches[0].second &&
           r.get("result").get("switch").number == host.switches[0].first);
+    // set_stage_switch in the editor's view: the game is held, so the answer says the stage answers when Play resumes;
+    // while playing it says nothing more
+    host.playing_now = false;
+    r = s.run("set_stage_switch", params(R"({"mod": "gates", "switch": "open"})"));
+    CHECK(ok(r) && host.switches.size() == 2 && !r.get("result").get("playing").boolean && r.get("result").get("note").string().find("when Play resumes") != std::string::npos);
+    host.playing_now = true;
+    r = s.run("set_stage_switch", params(R"({"mod": "gates", "switch": "open", "on": false})"));
+    CHECK(ok(r) && host.switches.size() == 3 && !host.switches[2].second && r.get("result").get("playing").boolean && !r.get("result").object.contains("note"));
 }
 
 // play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,

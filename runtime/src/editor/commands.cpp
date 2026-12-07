@@ -195,7 +195,7 @@ const std::vector<CommandInfo> kCommands = {
      {{"stage", "string", ""}, {"mod", "string", ""}}},
     {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. The stage Link is in loads again where he stands; others from their next way in. Reports each stage's problems from the builder.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
-    {"set_stage_switch", "Test mode: turns one of the stage's switches on or off (its name in the manifest, as list_stages shows them, or its number), in the stage Link is in: to try a puzzle's later part. The game's log names every switch of a mod stage that changes.",
+    {"set_stage_switch", "Test mode: turns one of the stage's switches on or off (its name in the manifest, as list_stages shows them, or its number), in the stage Link is in: to try a puzzle's later part. The game's log names every switch of a mod stage that changes. In the editor's view the game is held still: the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the result says whether it is playing.",
      {{"switch", "any", "a switch name or number", true}, {"on", "boolean", "default true"}, {"stage", "string", "the stage the name is in"}, {"mod", "string", ""}}},
     {"reset_stage_save", "Test mode: forgets what the loaded Quest Log keeps of the mod's stages (opened chests and doors, keys, map, compass) for a fresh run.",
      {{"stage", "string", "only its save group"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},

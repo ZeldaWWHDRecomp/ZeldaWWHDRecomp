@@ -511,6 +511,9 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **World editor: `set_stage_switch` says when the game is held.** In the editor's view the game stands still, so a
+  door's bars or a gate answer a switch only when Play resumes (a room reload made them from the switches instead,
+  which looked like the only way). The answer now has `"playing"` and, when the game is held, says so.
 - **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
   checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
