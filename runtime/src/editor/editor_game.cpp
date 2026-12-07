@@ -1568,6 +1568,14 @@ public:
         }
         return out;
     }
+
+    int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
+                         std::string& why) override {
+        std::string result;
+        const int r = guestmods::check_game_clips(glb, archive, game_model, result, why);
+        if (r == 0) try { info = mods::json::parse(result); } catch (...) { info = Value(); }
+        return r;
+    }
     bool collision_preparing(const std::string& mod, const std::string& model) override {
         std::lock_guard guard(g_collision_mutex);
         return g_collision_preparing.contains({mod, model});

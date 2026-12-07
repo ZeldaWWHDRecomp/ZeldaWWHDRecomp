@@ -235,6 +235,16 @@ public:
         (void)mod;
         return Value();
     }
+
+    // A "game_clips" model (its clips .glb `glb`, the game's archive and model) against the game's model: each clip's
+    // joints are the model's, no clip is named like one of the game's (game_clips.py --check). 0 fine (`info`: joints,
+    // clips), 1 a problem (`why`), -1 not checked on this host (`why`: no game files or mod tools).
+    virtual int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
+                                 std::string& why) {
+        (void)glb, (void)archive, (void)game_model, (void)info;
+        why = "the game's model is not available here";
+        return -1;
+    }
     // Whether the collision of a model of `mod` is being prepared (prepare_model with "collision"): a world object on it
     // is placed and the game checks its place when the collision is ready, as for an island building being made.
     virtual bool collision_preparing(const std::string& mod, const std::string& model) {
@@ -589,6 +599,10 @@ Value duplicate_actor(const Value& a, const std::string& id);
 // Whether a model's GLB has collision of its own: a mesh, or the node drawing it, named "<name>_col".
 bool model_has_collision_mesh(const std::string& dir, const Value& manifest, const std::string& model);
 bool check_model_file(const std::string& path, Value& info, std::string& why);
+// A "game_clips" model's file (kind game_clips, docs/mod-sdk-v3.md "Own clips on a game character"): animations only,
+// no meshes, skins or pictures, 1 to 64 uniquely named clips, up to 8 MiB (game_clips_source.h). info: kind
+// "game_clips", clips, joints (the nodes the clips move). Not the static model's checks: the model is the game's.
+bool check_game_clips_file(const std::string& path, Value& info, std::string& why);
 bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::string& why);
 // A .glb to import: made to fit the game's rules where it can be (model_import.h), then checked as check_model_file
 // does. `bytes` is the file the package keeps; info["import_fixes"] lists what was changed (absent: nothing).

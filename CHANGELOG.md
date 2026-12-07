@@ -20,6 +20,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 
+- **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
+  buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
+  and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
 - **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
   flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
   the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
@@ -445,12 +450,19 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  (`docs/mod-sdk-v3.md`, "Light spots".)
+
 - **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
   its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
   game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
   or it turns on a switch of the stage (`sets`).
 ### Improved
 
+- **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
+  frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
+  `edit_scene_step`.
 - **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
   materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
 - **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
@@ -584,6 +596,11 @@ what is on `devel` and not released yet (also in the
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
   command that would change it says the editor can't edit a code-only package and what to do instead.
   (`docs/mod-editor.md`.)
+-- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+  "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
+  export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
+  the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`
+  does the same for a file. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
  **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The

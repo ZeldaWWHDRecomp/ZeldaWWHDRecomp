@@ -1617,6 +1617,14 @@ PadState read() {
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
     if (no_host) s = PadState{};
+    // debug: WWHD_TEST_PAD_GAME=1 also plays WWHD_TEST_PAD's held inputs into the game as one controller with
+    // the shared bindings (scripted controller runs; WWHD_TEST_PAD alone reaches only the overlay)
+    static const bool test_pad_game = getenv("WWHD_TEST_PAD_GAME") && getenv("WWHD_TEST_PAD");
+    if (test_pad_game) {
+        float v[input_map::kPadCount] = {};
+        overlay::test_pad_values(v);
+        s = input_map::combine(s, input_map::controller_state(input_map::current(), v));
+    }
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
     s.buttons |= dsweep::pad_buttons(frame);  // a title D-sweep (setup) passes the boot's notice screen
@@ -1627,8 +1635,8 @@ PadState read() {
     apply_scenario(s);
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
     input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
-    s.buttons |= k.buttons;
-    s.virt |= k.virt;  // Jump anywhere, the moon jump, the slow walk (keys of their own)
+    // buttons, the jumps' and the slow walk's own keys, and the menu buttons (issue #858)
+    input_map::merge_buttons(s, k);
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly

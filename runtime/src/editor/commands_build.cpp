@@ -10,6 +10,7 @@
 #include <set>
 #include <system_error>
 
+#include "../mods/game_clips_source.h"
 #include "../mods/mod_stages_manifest.h"
 #include "../mods/skinned_model_validation.h"
 #include "../mods/static_model_validation.h"
@@ -322,6 +323,44 @@ bool check_model_file(const std::string& path, Value& info, std::string& why) {
     if (bytes.size() != size) return why = "cannot read " + path, false;
     return check_model_bytes(bytes, info, why);
 }
+bool check_game_clips_file(const std::string& path, Value& info, std::string& why) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path file = utf8_path(path);
+    if (!fs::is_regular_file(file, ec)) return why = "no file " + path, false;
+    constexpr uintmax_t kMaxClipsSource = 8u << 20;  // game_clips.py MAX_SOURCE
+    const auto size = fs::file_size(file, ec);
+    if (ec || size > kMaxClipsSource) return why = "the clips file can be up to 8 MB", false;
+    std::ifstream f(file, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.size() != size) return why = "cannot read " + path, false;
+    std::vector<std::string> clips;
+    if (!game_clips_source::check(bytes, why, &clips)) return false;
+    info = Value();
+    info["kind"] = "game_clips";
+    info["size"] = double(bytes.size());
+    info["clips"] = array();
+    for (const auto& c : clips) info["clips"].array.push_back(Value(c));
+    // the joints the clips move, by name (the game model's are checked against them: check_package, check_model)
+    std::set<std::string> moved;
+    try {
+        uint32_t length;
+        std::memcpy(&length, bytes.data() + 12, 4);
+        const Value doc = mods::json::parse(std::string(reinterpret_cast<const char*>(bytes.data() + 20), length));
+        const auto& nodes = doc.get("nodes").array;
+        for (const auto& a : doc.get("animations").array)
+            for (const auto& c : a.get("channels").array) {
+                const auto& n = c.get("target").get("node");
+                if (n.type == Value::Number && n.number >= 0 && size_t(n.number) < nodes.size())
+                    moved.insert(nodes[size_t(n.number)].get("name").string());
+            }
+    } catch (...) {
+    }
+    info["joints"] = array();
+    for (const auto& j : moved) info["joints"].array.push_back(Value(j));
+    return true;
+}
+
 bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::string& why) {
     if (bytes.size() > static_models::kMaxSourceBytes) {
         char mb[32];
@@ -742,6 +781,30 @@ std::vector<Value> Session::watch_due(int64_t now_ms) {
 }
 
 // ---------------------------------------------------------------- problems and export
+// issue: the editor's gap 7. A "game_clips" model's clips against the game's model (the host runs game_clips.py --check):
+// a clip on a joint the model doesn't have, or named like one of the game's clips, is a problem; a host that can't check
+// (no game files or mod tools) says so as an "info" note
+std::vector<Problem> game_clips_problems(Host* host, const std::string& dir, const Value& manifest, const std::vector<Problem>& found) {
+    std::vector<Problem> out;
+    if (dir.empty()) return out;
+    for (const auto& m : manifest.get("models").array) {
+        if (m.get("kind").string() != "game_clips") continue;
+        const std::string id = m.get("id").string();
+        if (std::any_of(found.begin(), found.end(), [&](const Problem& p) { return p.kind == "model" && p.id == id; })) continue;
+        const std::string glb = (fs::path(utf8_path(dir)) / utf8_path(m.get("source").string())).string();
+        Value info;
+        std::string why;
+        const int r = host ? host->check_game_clips(glb, m.get("archive").string(), m.get("game_model").string(), info, why)
+                           : (why = "no game here", -1);
+        if (r == 1) out.push_back({"model " + id + ": " + why, "model", id, "source"});
+        else if (r < 0)
+            out.push_back({"model " + id + ": its clips' joints are not checked against the game's model " + m.get("archive").string() +
+                               " here (" + why + "); the game checks them when it prepares the model",
+                           "model", id, "archive", "info"});
+    }
+    return out;
+}
+
 std::vector<Problem> package_problems(const std::string& mod, const Value& manifest, const std::vector<std::pair<std::string, Value>>& all,
                                       const std::string& dir) {
     std::vector<Problem> out;
@@ -786,6 +849,10 @@ std::vector<Problem> package_problems(const std::string& mod, const Value& manif
         if (!fs::is_regular_file(file, ec)) add({"model " + id + ": " + source + " is not in the package", "model", id, "source"});
         else if (m.get("kind").string() == "kit") {
             if (!check_kit_model_file(file.string(), m, info, why)) add({"model " + id + ": " + why, "model", id, "source"});
+        } else if (m.get("kind").string() == "game_clips") {
+            // clips for a game character's model: no mesh of their own, so not the static model's checks
+            // (their joints against the game model: check_package asks the host, check_game_clips)
+            if (!check_game_clips_file(file.string(), info, why)) add({"model " + id + ": " + why, "model", id, "source"});
         } else if (!check_model_file(file.string(), info, why)) add({"model " + id + ": " + why, "model", id, "source"});
         else if (m.get("kind").string("static") != info.get("kind").string())
             add({"model " + id + ": the file is a " + info.get("kind").string() + " model, the package says " + m.get("kind").string("static"), "model", id, "kind"});
@@ -1389,6 +1456,25 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             ok = true;
             return r;
         }
+        if (p.get("archive").type != Value::Null) {
+            // a "game_clips" model: clips for a game character's model (its archive, maybe its model): the file's own
+            // checks, then its joints against the game's model
+            if (!check_game_clips_file(text(p, "file"), r, why)) return r;
+            Value info;
+            std::string w;
+            const int c = host_ ? host_->check_game_clips(text(p, "file"), text(p, "archive"), text(p, "game_model"), info, w) : (w = "no game here", -1);
+            if (c == 1) return why = w, r;
+            if (c == 0) {
+                r["game_model"] = info.get("game_model");
+                r["game_joints"] = info.get("joints");
+                r["joints_checked"] = true;
+            } else {
+                r["joints_checked"] = false;
+                r["joints_note"] = w;
+            }
+            ok = true;
+            return r;
+        }
         std::vector<uint8_t> bytes;  // what import_model would put into the package ("import_fixes": what it changes)
         if (!import_model_file(text(p, "file"), bytes, r, why)) return r;
         ok = true;
@@ -1402,7 +1488,16 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!md) return why = "no model \"" + text(p, "model") + "\"", r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         Value info;
-        if (!check_model_file((fs::path(utf8_path(pkg->dir)) / utf8_path(md->get("source").string())).string(), info, why)) return r;
+        const std::string source = (fs::path(utf8_path(pkg->dir)) / utf8_path(md->get("source").string())).string();
+        if (md->get("kind").string() == "game_clips") {  // the game character's model plays them (a demo's model actor)
+            if (!check_game_clips_file(source, info, why)) return r;
+            r["clips"] = info.get("clips");
+            r["skinned"] = true;
+            r["game_clips"] = true;
+            ok = true;
+            return r;
+        }
+        if (!check_model_file(source, info, why)) return r;
         r["clips"] = info.get("clips");
         r["skinned"] = info.get("kind").string() == "skinned";
         ok = true;
@@ -1841,15 +1936,19 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         }
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
+        for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems)) problems.push_back(std::move(pr));
+        bool valid = true;
         for (const auto& pr : problems) {
             Value v;
             v["message"] = pr.message;
             v["kind"] = pr.kind;
             if (!pr.id.empty()) v["id"] = pr.id;
             if (!pr.field.empty()) v["field"] = pr.field;
+            if (!pr.severity.empty()) v["severity"] = pr.severity;
+            else valid = false;
             r["problems"].array.push_back(v);
         }
-        r["valid"] = r["problems"].array.empty();
+        r["valid"] = valid;
         // models this computer could not prepare (the converter's reason): their actors are not in the game. A warning,
         // since another computer may prepare them; never "after a restart", a restart fails the same way (issue #280)
         if (host_)
@@ -1881,6 +1980,8 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!pkg) return r;
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
+        for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems))
+            if (pr.severity.empty()) problems.push_back(std::move(pr));  // (a note that it isn't checked here never blocks)
         if (!problems.empty()) {
             why = "not exported: " + std::to_string(problems.size()) + " problem(s), the first: " + problems.front().message + " (check_package lists them)";
             return r;
