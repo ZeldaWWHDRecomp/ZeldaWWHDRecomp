@@ -997,6 +997,11 @@ bool Session::where(const Value& p, Place& place, std::string& why) {
         if (!read_point(p.get("position"), place.position)) return why = "at = position needs \"position\": {x, y, z}", false;
         const Place link = host_ ? host_->link() : Place();
         place.stage = p.get("stage").type == Value::String ? p.get("stage").text : link.stage;
+        {  // one of the mod's own stages: "stage:<mod>/<id>", "stage:<id>" or its id (editor MCP gap 5) -> its game name
+            const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+            const std::string game = own_stage_game_name(mod, place.stage);
+            if (!game.empty()) place.stage = game;
+        }
         place.room = p.get("room").type == Value::Number ? int(p.get("room").number) : link.room;
         if (place.stage == "sea" && p.get("room").type != Value::Number) place.room = sea_room(place.position.x, place.position.z);
         place.angle = link.angle;
@@ -1169,6 +1174,15 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!pkg) return r;
         Place place;
         if (!where(p, place, why)) return r;
+        // at Link while the fly camera looks elsewhere (more than 20 m away): said, the actor goes where Link stands
+        Value far_note;
+        if (host_ && p.get("at").string("link") == "link") {
+            const Place cam = host_->camera();
+            const double dx = cam.position.x - place.position.x, dy = cam.position.y - place.position.y, dz = cam.position.z - place.position.z;
+            if (cam.valid && std::sqrt(dx * dx + dy * dy + dz * dz) > 2000)
+                far_note = "placed where Link stands, " + std::to_string(int(std::lround(std::sqrt(dx * dx + dy * dy + dz * dz) / 100))) +
+                           " m from the fly camera (\"at\": \"camera\" places it under the camera)";
+        }
         Value info;
         snap(place.position, info);
         const std::string type = text(p, "type");
@@ -1291,6 +1305,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (!note.empty()) r["note"] = note;
             r["state"] = host_->piece_state(pkg->mod, ref);
         }
+        if (far_note.type == Value::String) r["camera_note"] = far_note;
         return r;
     }
     if (command == "remove_actor") {
@@ -2009,6 +2024,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
     if (command == "export_package") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
+        if (text(p, "path").empty()) return why = "export_package needs \"path\": the folder to write (over MCP it defaults to the editor's export folder)", r;
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
         for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems))
@@ -2033,6 +2049,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         const bool place = p.get("id").type == Value::Null && read_point(p.get("position"), at);  // a place instead of an actor
         if (!place && (!a || !read_point(a->get("position"), at))) return why = "no placed actor \"" + text(p, "id") + "\"", r;
         if (!host_) return why = "the game is not running", r;
+        if (host_->playing()) r["note"] = "Play stopped: the editor's view comes back looking there";
         // a world object (a building, a pond, a river): its whole extent in the picture, from its middle
         float distance = 700;
         bool framed = false;

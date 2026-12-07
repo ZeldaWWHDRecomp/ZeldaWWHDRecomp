@@ -1,3 +1,5 @@
+#include <cstring>
+#include <map>
 // SPDX-License-Identifier: MPL-2.0
 // Mod demo step: manifest parsing, checks and the compiled STB (read back with demo_stb).
 #include "mods/demo_event_image.h"
@@ -8,6 +10,8 @@
 #include "mods/story_scene_needs.h"
 
 #include <cmath>
+#include <map>
+#include <vector>
 
 #include <cassert>
 #include <cstdio>
@@ -44,7 +48,112 @@ static const char* kBird = R"({"type":"demo","frames":240,"origin":"link",
  "particles":[{"frame":50,"id":33059,"actor":"bird","joint":"j_dk_ashi_r3"}],
  "messages":[{"frame":60,"text":"Help!"},{"frame":150,"text":"Big brother!"}]})";
 
+// the clips under a message hold: an actor object's time-driven clip frames age a frame and its adaptor takes them; its
+// position (a function value), a camera object and an ended actor stay
+void test_clips_through_hold() {
+    std::map<uint32_t, uint32_t> mem;
+    auto f = [](float x) { uint32_t b; std::memcpy(&b, &x, 4); return b; };
+    auto as_f = [](uint32_t b) { float x; std::memcpy(&x, &b, 4); return x; };
+    const uint32_t control = 0x20000000, update_time = 0x02839DB4, update_fn = 0x02839DF4;
+    const double spf = 1.0 / 30.0;
+    uint64_t bits;
+    std::memcpy(&bits, &spf, 8);
+    mem[control + 0x58] = uint32_t(bits >> 32), mem[control + 0x5C] = uint32_t(bits);
+    // three objects: an actor (waiting), a camera (11 values), an actor that ended (status 1)
+    const uint32_t objects[3] = {0x20001000, 0x20002000, 0x20003000}, adaptors[3] = {0x20011000, 0x20012000, 0x20013000};
+    const uint32_t counts[3] = {14, 11, 14}, status[3] = {2, 2, 1};
+    uint32_t prev = control + 0x10;
+    for (int i = 0; i < 3; ++i) {
+        mem[prev] = objects[i] + 8, prev = objects[i] + 8;
+        mem[objects[i] + 0x2C] = status[i], mem[objects[i] + 0x34] = adaptors[i];
+        mem[adaptors[i]] = adaptors[i] + 0x100, mem[adaptors[i] + 4] = counts[i];
+        const uint32_t v = adaptors[i] + 0x100;
+        mem[v + 4] = 45, mem[v + 8] = update_time, mem[v + 0xC] = f(30.f), mem[v] = f(45.f);  // the clip frame: 30 per second, 45 frames in
+        mem[v + 0x14 + 4] = 10, mem[v + 0x14 + 8] = update_fn;                                 // (texture frame: a function value)
+        mem[v + 0x28 * 2 - 0x14 + 4] = 7;                                                      // a position (value 3...) not touched
+    }
+    mem[prev] = control + 0x10;
+    std::map<uint32_t, uint8_t> bytes = {{objects[0] + 0x1A, 1}, {objects[1] + 0x1A, 1}, {objects[2] + 0x1A, 1}};
+    std::vector<uint32_t> updated;
+    std::vector<float> outputs;
+    D::HoldMemory m;
+    m.ld32 = [&](uint32_t a) { return mem.count(a) ? mem[a] : 0u; };
+    m.ld8 = [&](uint32_t a) { return bytes.count(a) ? bytes[a] : uint8_t(0); };
+    m.st32 = [&](uint32_t a, uint32_t v) { mem[a] = v; };
+    m.output = [&](uint32_t, uint32_t, float v) { outputs.push_back(v); };
+    m.update = [&](uint32_t adaptor, uint32_t) { updated.push_back(adaptor); };
+    mem[adaptors[0] + 0x100 + 0x10] = 0x20020000;  // the actor's clip frame has an output
+    for (int step = 0; step < 3; ++step) assert(D::clips_through_hold(m, control, update_time) == 1);
+    const uint32_t v = adaptors[0] + 0x100;
+    assert(mem[v + 4] == 48 && std::fabs(as_f(mem[v]) - 48.f) < 1e-3f);       // three frames on: 48
+    assert(mem[v + 0x14 + 4] == 10);                                           // the function value waits
+    assert(updated == std::vector<uint32_t>(3, adaptors[0]) && outputs.size() == 3 && std::fabs(outputs[2] - 48.f) < 1e-3f);
+    assert(mem[adaptors[1] + 0x100 + 4] == 45 && mem[adaptors[2] + 0x100 + 4] == 45);  // the camera and the ended actor stay
+    mem[v + 4] = 0xFFFFFFFFu;                                                  // a saturated age stays
+    assert(D::clips_through_hold(m, control, update_time) == 0 && mem[v + 4] == 0xFFFFFFFFu);
+    assert(D::clips_through_hold(m, 0, update_time) == 0);
+}
+
+// a demo particle's emitter the game's way: frames (how long it emits), life, rate set once on the emitter its object
+// makes; fade_out keyed as END_FADE_OUT; refusals name the ranges
+static void particle_emitters() {
+    const D::Demo d = parsed(R"({"type":"demo","frames":200,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]},"target":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":1}}]}},
+      "particles":[{"frame":10,"id":8231,"position":{"x":0,"y":0,"z":0},"frames":6,"life":40,"rate":10},
+                   {"frame":20,"id":8226,"position":{"x":1,"y":0,"z":0},"fade_out":{"frame":60,"frames":15}},
+                   {"frame":30,"id":503,"position":{"x":2,"y":0,"z":0}}]})");
+    assert(d.particles[0].frames == 6 && d.particles[0].life == 40 && *d.particles[0].rate == 10.f && d.particles[0].emitter_settings());
+    assert(d.particles[1].fade_out->frame == 60 && d.particles[1].fade_out->frames == 15 && !d.particles[1].emitter_settings() && !d.particles[2].emitter_settings());
+    D::Compiled c;
+    std::string why;
+    assert(D::compile(d, [](const D::Resource&) { return int32_t(-1); }, c, why));
+    demo_stb::File f;
+    assert(demo_stb::parse(c.stb, f, why));
+    const std::string t = demo_stb::dump(f);
+    assert(has(t, "== JPTC \"efx1\"\n  f20 TXYZ = 1,0,0\n  f20 PARTICLE = u32 33562658\n  f20 code46 = 0\n  f60 code47 = 15\n  f200 end\n"));
+    assert(has(t, "== JPTC \"efx0\"\n  f10 TXYZ = 0,0,0\n  f10 PARTICLE = u32 33562663\n  f10 code46 = 0\n  f200 end\n"));  // its settings go to the emitter
+    const char* base = R"({"type":"demo","frames":100,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]},"target":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":1}}]}},"particles":[{"frame":10,"id":1,"position":{"x":0,"y":0,"z":0},)";
+    assert(has(refused(std::string(base) + R"("frames":0}]})"), "frames (how long it emits) is 1..600"));
+    assert(has(refused(std::string(base) + R"("life":601}]})"), "life (each particle's, in frames) is 1..600"));
+    assert(has(refused(std::string(base) + R"("rate":0}]})"), "rate (particles a frame)"));
+    assert(has(refused(std::string(base) + R"("fade_out":{"frame":10,"frames":5}}]})"), "fade_out is {frame (after the particle's"));
+    assert(has(refused(std::string(base) + R"("fade_out":{"frame":50,"frames":400}}]})"), "frames 1..300"));
+    // the settings on the emitter (simulated memory: a control with the three objects; an adaptor whose emitter's
+    // callback is the word after it)
+    std::map<uint32_t, uint32_t> mem32;
+    std::map<uint32_t, uint8_t> mem8;
+    auto w32 = [&](uint32_t a, uint32_t v) { mem32[a] = v; };
+    auto r32 = [&](uint32_t a) { auto i = mem32.find(a); return i == mem32.end() ? 0u : i->second; };
+    uint16_t life = 0;
+    const D::ParticleMemory m{r32, [&](uint32_t a) { auto i = mem8.find(a); return i == mem8.end() ? uint8_t(0) : i->second; }, w32,
+                              [&](uint32_t a, uint16_t v) { if (a == 0x30000000 + D::kEmitterLifeTime) life = v; }};
+    const uint32_t control = 0x20000000;
+    uint32_t prev = control + 0x10;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t object = 0x21000000 + i * 0x100, id = 0x6003D96C + i * 0x44, adaptor = 0x22000000 + i * 0x1000;  // the id in the STB
+        const std::string name = "efx" + std::to_string(i);
+        for (size_t k = 0; k < name.size(); ++k) mem8[id + uint32_t(k)] = uint8_t(name[k]);
+        w32(object, id), w32(object + 4, uint32_t(name.size() + 1)), w32(object + 0x34, adaptor);
+        w32(prev, object + 8), prev = object + 8;
+    }
+    w32(prev, control + 0x10);
+    std::vector<uint32_t> applied;
+    assert(D::particle_settings(m, control, d.particles, applied) == 0);  // no emitter yet (before its BEGIN_FADE_IN)
+    const uint32_t emitter = 0x30000000, slot = 0x22000000 + 0x1A0;
+    w32(slot, emitter), w32(emitter + D::kEmitterCallback, slot + 4);
+    assert(D::particle_emitter_of(m, 0x22000000) == emitter);
+    assert(D::particle_settings(m, control, d.particles, applied) == 1 && r32(emitter + D::kEmitterMaxFrame) == 6 && life == 40 &&
+           r32(emitter + D::kEmitterRate) == 0x41200000u && applied[0] == emitter);
+    w32(emitter + D::kEmitterMaxFrame, 0);
+    assert(D::particle_settings(m, control, d.particles, applied) == 0 && r32(emitter + D::kEmitterMaxFrame) == 0);  // once per emitter
+    w32(0x22001000 + 0x1A0, 0x30001000), w32(0x30001000 + D::kEmitterCallback, 0x22001000 + 0x1A4);
+    assert(D::particle_settings(m, control, d.particles, applied) == 0);  // efx1 has no emitter settings (only its fade)
+    // efx0's emitter ends (its adaptor's word cleared): its neighbour's emitter is never taken for it
+    w32(slot, 0);
+    assert(D::particle_emitter_of(m, 0x22000000) == 0 && D::particle_settings(m, control, d.particles, applied) == 0);
+}
+
 int main() {
+    test_clips_through_hold();
     const D::Demo d = parsed(kBird);
     assert(d.frames == 240 && d.origin_link && d.actors.size() == 3 && d.messages.size() == 2);
     // the game's ids of the referenced files (from its resource id tables)
@@ -105,6 +214,14 @@ int main() {
     assert(D::compile(cast, [](const D::Resource& r) -> int32_t { return r.archive == "@Link" && r.file == "udeage_onetime.bck" ? 0x8f : -1; }, cc, why));
     assert(cc.cast.size() == 1 && cc.cast[0].name == "Dk" && cc.cast[0].placed && cc.cast[0].position.y == 1500);
     assert(cc.characters.size() == 1 && cc.characters[0].name == "MA00" && cc.characters[0].character == "baker" && cc.characters[0].clips.size() == 2);
+    assert(!cc.characters[0].ground);
+    {   // "ground": a character kept on the floor under its track (a walk over a slope or stairs); characters only
+        const D::Demo g = parsed(R"({"type":"demo","frames":90,"actors":[{"id":"baker","character":"baker","ground":true,"position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]}}]})");
+        D::Compiled gc;
+        assert(g.actors[0].ground && D::compile(g, [](const D::Resource&) -> int32_t { return -1; }, gc, why) && gc.characters.size() == 1 && gc.characters[0].ground);
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","ground":true}]})"), "ground"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"baker","ground":1}]})"), "ground"));
+    }
     demo_stb::File cf;
     assert(demo_stb::parse(cc.stb, cf, why));
     const std::string ct = demo_stb::dump(cf);
@@ -594,6 +711,8 @@ int main() {
             {"id":"bird","actor":"Dk","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::link_start(still, {}, 0));
     }
+    // a demo slot's yaw turned by the demo's angle (the update's placement, applied at create for frame 0)
+    assert(D::yaw_to_world(0x4000, 90) == int16_t(0x8000) && D::yaw_to_world(0, -90) == int16_t(-0x4000) && D::yaw_to_world(100, 0) == 100);
     {
         // Link's look_at: an actor id from the start, or a list of {frame, actor} (null: his own look again)
         const D::Demo roc = parsed(R"({"type":"demo","frames":300,"actors":[{"id":"roc","character":"roc-1"},
@@ -625,6 +744,7 @@ int main() {
         D::Demo plain_keys = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"link","actor":"Link","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::relative_link(plain_keys, here, origin, 0) && plain_keys.actors[0].position.keys[0].value == (D::Vec{1, 2, 3}));  // without it: unchanged
     }
+    particle_emitters();
     std::puts("demo_scene: ok");
     return 0;
 }

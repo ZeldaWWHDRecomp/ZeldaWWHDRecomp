@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "mods/mod_stages_scenes.h"
 #include "mods/mod_stages_check.h"
 #include "mods/mod_stages_lights.h"
 #include "mods/mod_stages_manifest.h"
@@ -195,7 +196,11 @@ int main() {
     bad += !fails("\"template\": \"Cave01\", \"kind\"", "\"template\": \"Cave0123\", \"kind\"", "template");
     bad += !fails("\"to\": {\"room\": 0, \"point\": 0}}]", "\"to\": {\"room\": 0, \"point\": 7}}]", "entry passage leads to a spawn");
     bad += !fails("\"size\": {\"x\": 200", "\"size\": {\"x\": 2", "size");
-    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand or fall");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand, fall or door");
+    // a door spawn: names the door, a plain door of its room
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\"", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fall\", \"door\": 0", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 1", "has no door 1");
     bad += !fails("\"id\": \"other\"", "\"id\": \"chamber\"", "duplicate stage id");
     bad += !fails("\"min\": {\"x\": 900", "\"min\": {\"x\": 1300", "min below max");
     bad += !fails("\"music_like\"", "\"musik\"", "unknown stage field");
@@ -228,6 +233,28 @@ int main() {
     assert(rooms[1].get("spawns").array[0].get("start").string() == "fall");
     assert(r.get("doors").array.size() == 1 && r.get("doors").array[0].get("rooms").array[1].number == 1);
     assert(r.get("entries").type == Value::Null);  // the entries are the runtime's, not the builder's
+
+    // a door spawn (gap: the game's door arrival, SHUTTER_START): in its door's doorway, facing the room on the
+    // door's other side, which he comes into
+    {
+        auto with = [](const std::string& from, const std::string& to) { std::string t = kValid; const size_t at = t.find(from); assert(at != std::string::npos); t.replace(at, from.size(), to); return t; };
+        std::vector<Stage> o;
+        std::string w;
+        // from room 1 (the door's back) into room 0: he faces the door's way (270, written -90)
+        assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
+        const Spawn& d1 = o[0].rooms[1].spawns[0];
+        assert(d1.start == "door" && d1.door == 0 && d1.position.x == -1000 && d1.position.z == 0 && std::fabs(d1.angle - -90) < 1e-9);
+        // from room 0 (its front) into room 1: he faces its back (90)
+        assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
+        assert(std::fabs(o[0].rooms[0].spawns[0].angle - 90) < 1e-9 && o[0].rooms[0].spawns[0].position.x == -1000);
+        const Value rr = recipe(o[0], "Zaaaaaa", names, [](const std::string& p) { return "/pkg/" + p; });
+        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number == -1000);
+        // a locked door stays shut: refused
+        std::string locked = with("\"angle\": 270, \"rooms\": [0, 1]}", "\"angle\": 270, \"rooms\": [0, 1], \"lock\": \"small_key\"}");
+        const size_t at = locked.find("\"start\": \"fall\"");
+        locked.replace(at, 15, "\"start\": \"door\", \"door\": 0");
+        assert(!parse(parse_json(locked), o, w) && w.find("plain door") != std::string::npos);
+    }
 
     // phase 2: kits from any stage, a kit room as it is, actors, locked doors, joins, warps, save groups
     {
@@ -764,7 +791,7 @@ int main() {
         bad += !refuse("\"style\": \"updraft\", \"height\": 1500", "\"height\": 1500", "only an updraft has a height");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"../sky.wwht\"", "is a .wwht file in the package");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"assets/sky.bin\"", "is a .wwht file in the package");
-        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_piece\"", "heart_container");
+        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_crystal\"", "heart_container");  // (heart_piece is a game item: gap 7)
         assert(!bad);
         // the warp's chest must be one of the stage: "after" naming a pot is refused too
         std::string pot = sky;
@@ -824,7 +851,7 @@ int main() {
         };
         int bad = 0;
         bad += !bad_then("\"step\": 2}]", "\"step\": 9}]", "undeclared quest step");
-        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut");
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut or bokoblin");
         bad += !bad_then("{\"action\": \"quest_done\", \"id\": \"sky\"}", "{\"action\": \"quest_done\", \"id\": \"other\"}", "undeclared");
         assert(!bad);
         // the darknut's defeat switch is in the recipe (its angle z, the game's own defeat switch)
@@ -833,6 +860,39 @@ int main() {
         for (const auto& a : r.get("rooms").array[0].get("actors").array)
             if (a.get("name").string() == "Tn") z = uint32_t(a.get("angle_z").number);
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
+        // a bokoblin that sets a switch of the stage when it is defeated (d_a_bk's death switch, angle z): a lamp's
+        // operator whose fall puts the lamp out; "then" on a bokoblin too, not both with "sets"
+        std::string op = sky;
+        const std::string guard = R"({"id": "guard", "actor": "darknut", "position": {"x": 0, "y": 0, "z": 0}, "then": [{"action": "quest_step", "id": "sky", "step": 3}]})";
+        op.replace(op.find(guard), guard.size(), R"({"id": "guard", "actor": "bokoblin", "position": {"x": 0, "y": 0, "z": 0}, "sets": 7})");
+        std::vector<Stage> o2;
+        std::string w2;
+        if (!parse(parse_json(op), o2, w2)) fprintf(stderr, "%s\n", w2.c_str());
+        assert(parse(parse_json(op), o2, w2) && o2[0].rooms[0].actors[1].defeat_switch == 0);
+        uint32_t bz = 0xFFFF;
+        const Value r2 = recipe(o2[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+        for (const auto& a : r2.get("rooms").array[0].get("actors").array)
+            if (a.get("name").string() == "Bk") bz = uint32_t(a.get("angle_z").number);
+        assert((bz & 0xFF) == o2[0].rooms[0].actors[1].puzzle.sets.value && o2[0].rooms[0].actors[1].puzzle.sets.value < 0xFF);
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"",
+                         "\"id\": \"guard\", \"actor\": \"bokoblin\", \"sets\": 7, \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"", "not both");
+        assert(!bad);
+        // "search_events": the fortress's three searchlight catch events in the stage's list (wwhd_search_find), as a
+        // caught searchlight gets them; refused when not a boolean
+        {
+            std::string with = sky;
+            with.replace(with.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": true");
+            std::vector<Stage> o;
+            std::string w;
+            assert(parse(parse_json(with), o, w) && o[0].search_events);
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            unsigned searches = 0;
+            for (const auto& e : rr.get("events").array) searches += e.get("search").type == Value::String;
+            assert(searches == 3);
+            std::string bad = sky;
+            bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
+            assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
+        }
     }
 
 
@@ -1862,6 +1922,26 @@ int main() {
         const auto& e = ev["MODGATE00"].get("eye").array;
         assert(c[0].number == 0 && c[1].number == -100 && c[2].number == 0 && e[0].number == -1200 && e[1].number == 200 && e[2].number == 0);
         assert(ev["MODGATE00"].get("hold").number == 75 && ev["MODGATE00"].get("move").number == kCameraFrames);
+        // the editor's view of them (mod_stages_scenes.h, gap 9): one stage scene per event, its camera back in the world,
+        // previewed through the switch that makes the gate order it
+        {
+            const auto scenes = stage_scenes(g);
+            assert(scenes.size() == 8);
+            const StageScene* ladder = nullptr;
+            const StageScene* tower = nullptr;
+            for (const auto& sc : scenes) {
+                if (sc.event == "MODGATE00") ladder = &sc;
+                if (sc.event == "HYSDOOROPEN") tower = &sc;
+            }
+            assert(ladder && ladder->id == "stage:gates/MODGATE00" && ladder->kind == "gate" && ladder->actor_id == "ladder" && ladder->preview_switch == int(drop));
+            assert(std::fabs(ladder->eye[0] - 300) < 1e-6 && std::fabs(ladder->eye[1] - 600) < 1e-6 && std::fabs(ladder->eye[2] - 1200) < 1e-6);  // as given
+            assert(std::fabs(ladder->hold_seconds - 2.5) < 1e-9 && ladder->cuts.size() == 2);
+            assert(tower && tower->actor_id == "door" && tower->preview_switch == int(open) && tower->cuts.size() == 3 && tower->cuts[1].find("OPEN") != std::string::npos);
+            const Value v = stage_scene_value(*tower, true);
+            assert(v.get("source").string() == "stage_event" && v.get("read_only").boolean && v.get("cuts").array.size() == 3 &&
+                   v.get("preview").string().find("switch " + std::to_string(open)) != std::string::npos);
+            assert(stage_scene_value(*tower, false).get("camera").type == Value::Null);
+        }
         // the frame both ways
         const auto lp = to_gate_frame({300, 600, 1200}, {300, 400, 0}, 90);
         const auto wp = from_gate_frame(lp, {300, 400, 0}, 90);

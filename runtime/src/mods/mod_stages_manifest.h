@@ -70,7 +70,12 @@ struct Spawn {
     unsigned point = 0;
     Point position;
     double angle = 0;          // degrees about the vertical axis (0: towards +z, 90: towards +x)
-    std::string start = "stand";  // or "fall"
+    // "stand", "fall" (he drops in from above) or "door": he comes through door `door` of the stage (its index) out
+    // of this room into the room on its other side, as the game's dungeon rooms are entered (spawn mode 6, the stage
+    // event SHUTTER_START: the door opens, he dashes a step through, it closes behind him). The game finds the door
+    // within 10 units of the spawn, so parse puts a door spawn in the doorway, facing the other room.
+    std::string start = "stand";
+    int door = -1;
     bool operator==(const Spawn&) const = default;
 };
 struct Exit {
@@ -205,6 +210,7 @@ struct Warp {
 };
 struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
+    bool search_events = false;  // "search_events": the fortress's searchlight catch events in its list (wwhd_search_find)
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
     Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
@@ -488,7 +494,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+        if (!keys(v, {"id", "template", "kind", "music_like", "search_events", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
@@ -556,6 +562,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (!id(Value(k))) return why = at + "lights: \"" + k + "\" is not a name (lowercase letters, digits, - _ . (1 to 32))", false;
                 if (!parse_light(l, s.lights[k], w)) return why = at + "light \"" + k + "\": " + w, false;
             }
+        }
+        if (v.get("search_events").type != Value::Null) {
+            if (v.get("search_events").type != Value::Bool) return why = at + "search_events is true or false", false;
+            s.search_events = v.get("search_events").boolean;
         }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
@@ -734,13 +744,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (spawns.type != Value::Array || spawns.array.empty() || spawns.array.size() > kMaxSpawns) return why = rat + "spawns must be a list of 1 to " + std::to_string(kMaxSpawns), false;
             for (const auto& sv : spawns.array) {
                 Spawn sp;
-                if (!keys(sv, {"point", "position", "angle", "start"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
+                if (!keys(sv, {"point", "position", "angle", "start", "door"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
                     return why = rat + "a spawn has a point (0..99) and a position", false;
                 if (sv.get("angle").type != Value::Null && !number(sv.get("angle"), -360, 360, sp.angle)) return why = rat + "invalid spawn angle", false;
                 if (sv.get("start").type != Value::Null) {
                     sp.start = sv.get("start").string();
-                    if (sp.start != "stand" && sp.start != "fall") return why = rat + "a spawn's start is stand or fall", false;
+                    if (sp.start != "stand" && sp.start != "fall" && sp.start != "door") return why = rat + "a spawn's start is stand, fall or door", false;
                 }
+                unsigned door_index = 0;
+                if ((sp.start == "door") != (sv.get("door").type != Value::Null) || (sp.start == "door" && !integer(sv.get("door"), 0, 63, door_index)))
+                    return why = rat + "a door spawn (\"start\": \"door\") names the stage's door it comes in through: \"door\" its index in doors (0 = the first)", false;
+                if (sp.start == "door") sp.door = int(door_index);
                 if (!points.insert(sp.point).second) return why = rat + "spawn point " + std::to_string(sp.point) + " is used twice in the stage", false;
                 r.spawns.push_back(sp);
             }
@@ -810,8 +824,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "actor " + a.id + ": lava's size is {\"x\", \"z\"}, " + std::to_string(int(kLavaStep)) + " to " + std::to_string(int(255 * kLavaStep)) + " game units each", false;
                 }
                 if (av.get("then").type != Value::Null) {
-                    if (a.actor != "chest" && a.actor != "darknut")
-                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut (when it is defeated)", false;
+                    if (a.actor != "chest" && a.actor != "darknut" && a.actor != "bokoblin")
+                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut or bokoblin (when it is defeated)", false;
+                    if (av.get("sets").type != Value::Null && a.actor != "chest")
+                        return why = rat + "actor " + a.id + ": a defeated enemy sets its own switch (\"sets\") or runs \"then\", not both", false;
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
@@ -972,6 +988,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             }
             s.doors.push_back(d);
         }
+        // door spawns: Link starts in the doorway of a plain door of the spawn's room and comes through it into the
+        // room on its other side. Measured in the game: the door's event takes him to the room on the door's other side
+        // from the spawn's room (facing the other way he dashed into the spawn's own room, which then was no longer his,
+        // and fell through it); in the doorway itself, as Nintendo's spawns stand (on the seam 8 units off he slipped).
+        for (auto& r : s.rooms)
+            for (auto& sp : r.spawns) {
+                if (sp.start != "door") continue;
+                const std::string sat = at + "spawn " + std::to_string(sp.point) + ": ";
+                if (sp.door < 0 || size_t(sp.door) >= s.doors.size()) return why = sat + "the stage has no door " + std::to_string(sp.door) + " (doors 0.." + std::to_string(int(s.doors.size()) - 1) + ")", false;
+                const Door& d = s.doors[size_t(sp.door)];
+                if ((d.a != r.room && d.b != r.room) || d.a == d.b)
+                    return why = sat + "door " + std::to_string(sp.door) + " is not a door between room " + std::to_string(r.room) + " and another room", false;
+                if (d.lock != "none" || d.back.given())
+                    return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
+                // he faces the other room: from room a (the door's front, the side `angle` faces) he faces its back
+                sp.angle = std::fmod(d.angle + (d.a == r.room ? 180.0 : 0.0) + 360.0, 360.0);
+                if (sp.angle > 180) sp.angle -= 360;
+                sp.position = d.position;
+            }
         const Value& entries = v.get("entries");
         if (entries.type != Value::Null && (entries.type != Value::Array || entries.array.size() > kMaxEntries)) return why = at + "entries must be a list of up to " + std::to_string(kMaxEntries), false;
         for (const auto& nv : entries.array) {
@@ -1402,7 +1437,8 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         r["events"].array.push_back(shot_event_value(water_event_name(room.room), w.camera_target, 0, w.camera_position, w.camera_target, w.seconds));
     }
     // a searchlight that catches Link orders the fortress's catch events by name (stage_events.search_event)
-    if (std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
+    // (or the stage asks for them: a mod's own lamp plays the catch through wwhd_search_find)
+    if (s.search_events || std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
             return std::any_of(room.actors.begin(), room.actors.end(), [](const RoomActor& a) { return a.actor == "searchlight" && a.puzzle.caught; });
         })) {
         if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
@@ -1576,7 +1612,10 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
             n.params = with_drop(n.params, a.drops);
-            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);  // the darknut's defeat switch
+            // the enemy's own death switch (d_a_bk / d_a_tn: home angle z's low byte): its "then"'s, or the switch it "sets"
+            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);
+            else if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF)
+                n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.puzzle.sets.value);
             Value e;
             e["tag"] = n.tag;
             e["name"] = n.name;

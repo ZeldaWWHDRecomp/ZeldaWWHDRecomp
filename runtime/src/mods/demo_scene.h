@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <string>
@@ -79,6 +80,9 @@ struct Actor {
     // in his wait, walk and dash modes), and his position keys as offsets from where he stands when the demo starts
     std::vector<LookAt> look_at;
     bool position_relative = false;
+    // Character: kept on the floor under its position track (the game's ground check each frame, as the game keeps
+    // its actors on the ground): a walk over a slope or stairs follows them between its keys
+    bool ground = false;
     bool operator==(const Actor&) const = default;
 };
 // the actor Link looks at at a demo frame ("" none)
@@ -128,14 +132,132 @@ inline std::vector<std::string> carried(const std::vector<Actor>& before, const 
 inline constexpr uint32_t kCarryLead = 2;
 inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
-struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
-struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
+// A demo particle's emitter as the game sets its own (d_a_player_particle setFootEffect: the landing puff's setLifeTime(40),
+// setRate(10)): `frames` how long it emits (JPABaseEmitter mMaxFrame; after that it stops and its particles live out
+// their lives: a one-shot), `life` each particle's life (mLifeTime), `rate` particles a frame (mRate); 0 / none: the
+// effect's own. `fade_out`: the demo keys END_FADE_OUT (JStudio_JParticle, code 47) at its frame, and the emitter fades
+// out over its frames and is removed, as the game's demos end an effect before the demo does.
+inline constexpr uint32_t kMaxParticleFrames = 600, kMaxParticleLife = 600, kMaxParticleFade = 300;
+inline constexpr float kMaxParticleRate = 100.f;
+struct ParticleFade { uint32_t frame = 0, frames = 0; bool operator==(const ParticleFade&) const = default; };
+struct Particle {
+    uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position;
+    uint32_t frames = 0, life = 0; std::optional<float> rate; std::optional<ParticleFade> fade_out;
+    bool emitter_settings() const { return frames || life || rate; }
+    bool operator==(const Particle&) const = default;
+};
+// The emitter a demo particle object made: its adaptor's JPABaseEmitter* (+0x1A0), checked by the emitter's callback
+// (+0x1E4: the adaptor's TJPACallback_ right after it, as JStudio_JParticle sets it; 0 once the emitter is gone). HD emitter:
+// rate +0x34 (f32), mMaxFrame +0x5C (s32), mLifeTime +0x60 (s16). An object's id {data +0, size +4} ("efx<n>": the
+// demo's particle n, its size with the NUL; the id lies in the STB); its adaptor +0x34. Applies each particle's settings once to each emitter it makes; returns how many.
+struct ParticleMemory {
+    std::function<uint32_t(uint32_t)> ld32;
+    std::function<uint8_t(uint32_t)> ld8;
+    std::function<void(uint32_t, uint32_t)> st32;
+    std::function<void(uint32_t, uint16_t)> st16;
+};
+inline constexpr uint32_t kEmitterCallback = 0x1E4, kEmitterRate = 0x34, kEmitterMaxFrame = 0x5C, kEmitterLifeTime = 0x60;
+inline constexpr uint32_t kAdaptorEmitter = 0x1A0;  // TAdaptor_particle::mEmitter, as on the GameCube (its callback +0x1A4)
+inline uint32_t particle_emitter_of(const ParticleMemory& m, uint32_t adaptor) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    const uint32_t w = m.ld32(adaptor + kAdaptorEmitter);
+    return at(w) && m.ld32(w + kEmitterCallback) == adaptor + kAdaptorEmitter + 4 ? w : 0;
+}
+inline unsigned particle_settings(const ParticleMemory& m, uint32_t control, const std::vector<Particle>& particles, std::vector<uint32_t>& applied) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    if (!at(control)) return 0;
+    applied.resize(particles.size(), 0);
+    unsigned n = 0;
+    const uint32_t end = control + 0x10;
+    uint32_t node = m.ld32(end);
+    for (int k = 0; at(node) && node != end && k < 512; ++k) {
+        const uint32_t object = node - 8;
+        node = m.ld32(node);
+        const uint32_t id = m.ld32(object), size = m.ld32(object + 4), adaptor = m.ld32(object + 0x34);
+        // (the id is in the demo's STB, which may sit in the port's own arena above guest memory)
+        if (id < 0x10000000u || size < 4 || size > 8 || !at(adaptor) || m.ld8(id) != 'e' || m.ld8(id + 1) != 'f' || m.ld8(id + 2) != 'x') continue;
+        uint32_t index = 0;
+        bool digits = true;
+        for (uint32_t i = 3; i < size && m.ld8(id + i); ++i) {
+            const uint8_t ch = m.ld8(id + i);
+            if (ch < '0' || ch > '9') { digits = false; break; }
+            index = index * 10 + (ch - '0');
+        }
+        if (!digits || index >= particles.size() || !particles[index].emitter_settings()) continue;
+        const uint32_t emitter = particle_emitter_of(m, adaptor);
+        if (!emitter || applied[index] == emitter) continue;
+        const Particle& p = particles[index];
+        if (p.frames) m.st32(emitter + kEmitterMaxFrame, p.frames);
+        if (p.life) m.st16(emitter + kEmitterLifeTime, uint16_t(p.life));
+        if (p.rate) { uint32_t bits; std::memcpy(&bits, &*p.rate, 4); m.st32(emitter + kEmitterRate, bits); }
+        applied[index] = emitter;
+        ++n;
+    }
+    return n;
+}
+// voice: text_voice.h; speaker: the demo actor who says it (for the world editor's checks: in view, facing the camera,
+// Link facing them; the game shows the line the same either way)
+struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; std::string speaker; bool operator==(const Message&) const = default; };
 // A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
 // (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update
 // would go on forwarding every other object under the open box: the camera's moves and cuts, the actors' tracks,
-// shakes, sounds, and its frame counter. The port holds the whole update while that count is up, as the game's own
-// cutscenes stand at a box: nothing of the demo moves on until the press, and the frame counter is the demo's time.
+// shakes, sounds, and its frame counter. The port holds the whole update while that count is up: the tracks, the camera
+// and the frame counter (the demo's time) wait for the press. The actors' clips do not (clips_through_hold).
 inline bool demo_update_held(int32_t message_suspend) { return message_suspend > 0; }
+// The clips under a held update, as in the game's own cutscenes at a box: there the message suspends the control
+// (dDemo_manager_c::update, stb::TObject::forward), which still runs each object's on_wait with the frame, so every
+// time-driven value ages on (TAdaptor::adaptor_updateVariableValue). A clip's frame is one (its rate per second,
+// update_time_), so the actors go on animating while the box waits. Here only the clip frames age: an actor object's
+// values 0 (the animation frame) and 1 (the texture frame), then its adaptor takes them (do_update with 0 frames, as the
+// true-60 evaluate pass runs it). Positions, the camera and the keys stay. A looping clip goes round; one that holds
+// its end stops there (its once mode). HD layout: a control's objects at +0x10 (node at object +8), its seconds per
+// frame (f64) at +0x58; an object's bSequence_ +0x1A, status +0x2C (2 wait, 4 suspend), adaptor +0x34; an adaptor's
+// values +0, count +4 (14: JStudio::TAdaptor_actor, the only one with 14); a value {f32 value, u32 age, update,
+// param, output}, 0x14 bytes. Returns the actors whose clips aged.
+struct HoldMemory {
+    std::function<uint32_t(uint32_t)> ld32;
+    std::function<uint8_t(uint32_t)> ld8;
+    std::function<void(uint32_t, uint32_t)> st32;
+    std::function<void(uint32_t output, uint32_t adaptor, float value)> output;  // a value's output (its vtable +0xC)
+    std::function<void(uint32_t adaptor, uint32_t object)> update;                // the adaptor's do_update, 0 frames
+};
+inline constexpr uint32_t kActorValueCount = 14;
+inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32_t update_time) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    if (!at(control)) return 0;
+    const uint64_t bits = uint64_t(m.ld32(control + 0x58)) << 32 | m.ld32(control + 0x5C);
+    double seconds;
+    std::memcpy(&seconds, &bits, 8);
+    if (!(seconds > 0 && seconds < 1)) return 0;
+    unsigned aged = 0;
+    const uint32_t end = control + 0x10;
+    uint32_t node = m.ld32(end);
+    for (int k = 0; at(node) && node != end && k < 512; ++k) {
+        const uint32_t object = node - 8;
+        node = m.ld32(node);
+        const uint32_t status = m.ld32(object + 0x2C), adaptor = m.ld32(object + 0x34);
+        if ((status != 2 && status != 4) || !m.ld8(object + 0x1A) || !at(adaptor) || m.ld32(adaptor + 4) != kActorValueCount) continue;
+        const uint32_t values = m.ld32(adaptor);
+        if (!at(values)) continue;
+        bool any = false;
+        for (uint32_t i = 0; i < 2; ++i) {
+            const uint32_t v = values + i * 0x14, age = m.ld32(v + 4);
+            if (m.ld32(v + 8) != update_time || age == 0xFFFFFFFFu) continue;
+            m.st32(v + 4, age + 1);
+            const uint32_t rate_bits = m.ld32(v + 0xC);
+            float rate;
+            std::memcpy(&rate, &rate_bits, 4);
+            const float value = float(double(age + 1) * seconds * double(rate));
+            uint32_t value_bits;
+            std::memcpy(&value_bits, &value, 4);
+            m.st32(v, value_bits);
+            if (const uint32_t output = m.ld32(v + 0x10); at(output)) m.output(output, adaptor, value);
+            any = true;
+        }
+        if (any) ++aged, m.update(adaptor, object);
+    }
+    return aged;
+}
 // One demo actor carried on a joint of another from `frame` until `release` (a detach's frame, or
 // kNoRelease: to the end). Its pose is the carrier joint's matrix times offset/rotation (degrees, ZXY).
 inline constexpr uint32_t kNoRelease = 0xFFFFFFFFu, kMaxAttach = 8;
@@ -230,6 +352,8 @@ inline Vec to_world(const Vec& origin, float angle, const Vec& v) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a);
     return {origin.x + v.x * cs + v.z * sn, origin.y + v.y, origin.z - v.x * sn + v.z * cs};
 }
+// a demo slot's yaw (s16) turned by the demo's angle (degrees), as the update places it
+inline int16_t yaw_to_world(int16_t yaw, float angle) { return int16_t(int32_t(yaw) + int32_t(std::lround(angle * 32768.f / 180.f))); }
 inline Vec to_local(const Vec& origin, float angle, const Vec& w) {
     const float a = angle * 3.14159265f / 180.f, cs = std::cos(a), sn = std::sin(a), dx = w.x - origin.x, dz = w.z - origin.z;
     return {dx * cs - dz * sn, w.y - origin.y, dx * sn + dz * cs};
@@ -274,7 +398,7 @@ inline std::optional<LinkStart> link_start(const Demo& d, const Vec& origin, flo
     return std::nullopt;
 }
 struct Cast { std::string name; bool spawn = true; uint32_t params = 0; bool placed = false; Vec position; bool own = false; };  // a game actor the demo names
-struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; };                       // "MA00".. -> a mod-placed actor
+struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; bool ground = false; };                       // "MA00".. -> a mod-placed actor
 // A model actor's clip over its frames [from, to) (to: the actor's next clip or the demo's end) under its STB id.
 // The game's player of a demo clip (dDemo_setDemoData: setFrame(frame - 1), then play) plays it in the clip's own
 // mode, a loop for the game's clips; past its end it wraps to the first pose whatever the demo's frame does. A clip

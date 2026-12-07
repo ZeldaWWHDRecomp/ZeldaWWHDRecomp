@@ -81,7 +81,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             char stand_in[8];
             std::snprintf(stand_in, sizeof stand_in, "MA%02u", characters++);
             name = stand_in;
-            out.characters.push_back({name, a.character, a.named_clips});
+            out.characters.push_back({name, a.character, a.named_clips, a.ground});
         } else {
             out.participants.push_back(a.actor);
             if (a.kind == Actor::Kind::Game) {
@@ -181,6 +181,8 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         // draw group (bits 24..31, dPa_control_c's: 0 normal, 2 toon for a toon id, 0x2000; 4 projection, 0x4000)
         b.value(o, p.frame, S::particle::Particle, demo_particle_word(p.id));
         b.immediate(o, p.frame, S::particle::BeginFadeIn, {0.f});
+        // the game's end of an effect inside a demo: END_FADE_OUT (code 47) with the fade's length in frames
+        if (p.fade_out) b.immediate(o, p.fade_out->frame, S::particle::EndFadeOut, {float(p.fade_out->frames)});
         b.end(o, d.frames);
     }
     if (!d.messages.empty()) {

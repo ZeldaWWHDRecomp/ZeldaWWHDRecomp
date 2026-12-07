@@ -32,6 +32,7 @@
 #include "../gfx/renderer.h"
 #include "../hle/save_root.h"
 #include "../input.h"
+#include "../mods/game_archive_copies.h"
 #include "../mods/guest_mods.h"
 #include "../mods/code_mods.h"
 #include "../mods/mod_actor.h"
@@ -214,6 +215,7 @@ struct ResumeView {
     float speed = 1000;
 };
 ResumeView g_resume;                       // game thread
+ResumeView g_after_play;  // game thread: focus asked in Play (editor MCP gap 7): the view once the editor's view is back
 std::mutex g_focus_mu;
 bool g_focus_set = false;                  // under g_focus_mu
 struct Walk {
@@ -409,6 +411,11 @@ bool fly_start(Cpu* c, std::string& why) {
         for (int i = 0; i < 3; i++) g_fly.eye[i] = g_resume.eye[i];
         g_fly.yaw = g_resume.yaw, g_fly.pitch = g_resume.pitch, g_fly.speed = g_resume.speed;
         g_resume.set = false;
+    }
+    if (g_after_play.set) {  // a focus asked in Play wins over the view Play started from
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = g_after_play.eye[i];
+        g_fly.yaw = g_after_play.yaw, g_fly.pitch = g_after_play.pitch;
+        g_after_play.set = false;
     }
     g_flying = true;
     fly_submit(c);
@@ -686,6 +693,22 @@ void publish_scene(const std::string& phase, size_t step) {
         v["mod"] = g_scene.mod;
         if (step) v["step"] = int(step);
         v["native"] = g_scene.native;
+        // the step's kind, and where the scene waits for the player (answer_scene): a line, a choice and its options
+        if (step && step <= g_scene.scene.steps.size()) {
+            using K = story_notebook::SceneStep::Kind;
+            const auto& st = g_scene.scene.steps[step - 1];
+            static const char* names[] = {"camera", "say", "move", "face", "wait", "sound", "fade", "end", "camera_path", "camera_follow",
+                                          "animation", "walk", "choice", "music", "particle", "demo"};
+            const size_t k = size_t(st.kind);
+            v["step_kind"] = k < sizeof names / sizeof *names ? names[k] : "other";
+            if (st.kind == K::Say) v["waiting"] = "a line: answer_scene goes on";
+            if (st.kind == K::Choice) {
+                v["waiting"] = "a choice: answer_scene with option";
+                v["options"].type = Value::Array;
+                for (const auto& o : st.choices) v["options"].array.push_back(Value(o.text));
+            }
+            if (st.kind == K::Demo) v["waiting"] = "a demo: its messages wait for answer_scene";
+        }
     }
     std::lock_guard<std::mutex> lk(g_scene_mu);
     g_scene_state = v;
@@ -1087,18 +1110,24 @@ public:
         return out = cached, true;
     }
     bool archive_files(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
+        // a package's copy of a game archive with its own clips (AhM, kind game_clips): its model, clips and textures
+        if (const auto* copy = game_archive_copies::find(archive)) return out = game_archive_copies::files(*copy), true;
         out = story_demo::resource_names(archive);
         if (out.empty()) return why = "the game has no object archive called " + archive, false;
         return true;
     }
     bool archive_joints(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
-        out = editor::archive_bones(config::game_dir, archive);
+        const auto* copy = game_archive_copies::find(archive);  // a copy (AhM) has the joints of its game archive (Ah)
+        out = editor::archive_bones(config::game_dir, copy ? copy->archive : archive);
         if (out.empty()) return why = "no joints found in the archive " + archive, false;
         return true;
     }
     std::vector<std::string> game_archives() override {
         static std::vector<std::string> cached = editor::game_archive_names(config::game_dir);
-        return cached;
+        auto out = cached;  // and the packages' copies with clips of their own (AhM), made at start or by import_model
+        for (const auto& n : game_archive_copies::names())
+            if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+        return out;
     }
     std::vector<NamedActor> more_actor_names() override {
         std::vector<NamedActor> out;
@@ -1523,7 +1552,8 @@ public:
         return p;
     }
     bool focus(const WorldPoint& target, std::string& why) override {
-        (void)why;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        if (g_playing && !stop(why)) return false;  // in Play: Play stops and the editor's view comes back there
         {
             std::lock_guard<std::mutex> lk(g_focus_mu);
             g_focus_set = true;
@@ -1784,17 +1814,22 @@ public:
         return true;
     }
     bool look(const WorldPoint& eye, const WorldPoint& target, std::string& why) override {
-        if (g_playing || g_previewing) return why = "not while playing", false;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        // in Play (editor MCP gap 7): Play stops (as stop does) and the editor's view comes back looking there
+        const bool was_playing = g_playing;
+        if (g_playing && !stop(why)) return false;
         const double d[3] = {double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z};
         if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e-3) return why = "the eye and the target are one point", false;
-        post([eye, d](Cpu*) {
+        post([eye, d, was_playing](Cpu*) {
             ResumeView v;
             v.set = true;
             v.eye[0] = eye.x, v.eye[1] = eye.y, v.eye[2] = eye.z;
             v.yaw = std::atan2(d[0], d[2]);
             v.pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
             v.speed = g_fly.active ? g_fly.speed : 1000;
-            if (g_fly.active) {
+            if (was_playing) {
+                g_after_play = v;  // applied when the editor's view comes back (whatever view Play resumes)
+            } else if (g_fly.active) {
                 for (int i = 0; i < 3; i++) g_fly.eye[i] = v.eye[i];
                 g_fly.yaw = v.yaw, g_fly.pitch = v.pitch;
             } else {
@@ -1867,13 +1902,48 @@ public:
         return true;
     }
     Value scene_state() override {
-        std::lock_guard<std::mutex> lk(g_scene_mu);
-        if (g_scene_state.type == Value::Null) {
-            Value v;
-            v["playing"] = false;
-            return v;
+        Value v;
+        {
+            std::lock_guard<std::mutex> lk(g_scene_mu);
+            v = g_scene_state;
         }
-        return g_scene_state;
+        if (v.type == Value::Null) v["playing"] = false;
+        // what else holds the picture: the game's own event (a stage event a gate or a door orders, the game's demos)
+        // and a code mod's own shot (dCamera_c::Stop, or a mod actor's camera frame)
+        std::string why;
+        Value game;
+        on_game([&](Cpu* c) {
+            const uint32_t play = call(c, kPlayFn);
+            if (!play) return;
+            const bool running = ld8(play + 0x51D0 + 0xC2) != 0;  // dEvt_control_c::mMode (runCheck)
+            game["event_running"] = running;
+            if (running) {
+                const uint32_t name = call(c, GC(0x02542E94), {play + 0x52C4});  // dEvent_manager_c::getCurrentEventName
+                std::string text;
+                for (uint32_t i = 0; name && i < 32; ++i) {
+                    const char ch = char(ld8(name + i));
+                    if (!ch) break;
+                    text += ch;
+                }
+                if (!text.empty()) game["event"] = text;
+            }
+            std::string mod, actor, callname;
+            uint32_t type = 0;
+            bool lock = false;
+            if (guestmods::code_camera(mod, callname)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = callname;
+            } else if (mod_actor::camera_framed(mod, actor, type, lock)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = "wwhd_actor_camera_frame";
+                game["camera"]["actor"] = actor;
+                if (lock) game["camera"]["lock_on"] = true;
+            }
+        }, why);
+        if (game.type == Value::Object) v["game"] = game;
+        return v;
     }
     bool play(bool from_camera, bool restore, std::string& why) override { return request_play(from_camera, restore, why); }
     bool restart_and_return(std::string& why) override {
@@ -1909,6 +1979,21 @@ public:
             guest_call(&k, GC(0x0256076C), {});  // dKy_instant_timechg(hour * 15)
             LOG("[editor] set_time %.1f", double(hour));
         }, why, 3000);
+    }
+    bool answer_scene(unsigned option, std::string& why) override {
+        (void)why;
+        std::vector<test_input::Hold> seq;
+        uint64_t at = 0;
+        // the cursor one option on: the message window lays a choice's options side by side, so the D-pad right for 12
+        // TV frames (6 of the game's), then let go long enough for the window to see neutral; then A
+        for (unsigned k = 1; k < option; ++k) {
+            seq.push_back({0x0400, 0, 0, at += 12});
+            seq.push_back({0, 0, 0, at += 16});
+        }
+        seq.push_back({0x8000, 0, 0, at += 8});  // A
+        test_input::queue().sequence(seq, render::frame_count());
+        LOG("[editor] answer_scene %u", option);
+        return true;
     }
     bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) override {
         (void)why;
@@ -2410,6 +2495,9 @@ void run_async(const std::string& command, const Value& params, std::function<vo
                     q = std::move(g_queue.front());
                     g_queue.pop_front();
                 }
+                // a command asked before the game is in memory (an MCP client during boot) waits for it: the commands
+                // read the game's memory (Link's place, the stage)
+                while (!mem::game_loaded()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 Value r;
                 {
                     std::lock_guard<std::recursive_mutex> lk(g_mu);

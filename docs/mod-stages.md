@@ -250,7 +250,7 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
 | `extra_materials` | Optional: up to 64 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `packed_textures` | Optional: `true` stores all the room's own pictures the way the game stores its own, in about an eighth of the memory; a list (`["stage-tex/wall.png"]`) only those (see [Packed pictures](#packed-pictures)). Without it they are stored exactly. |
-| `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
+| `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default), `fall` (Link drops in from above) or `door` with `door`, the index of a door between the spawn's room and another room in the stage's `doors` (0 = the first): Link comes through that door out of the spawn's room into the room on its other side, as the game's dungeon rooms are entered (its `SHUTTER_START`): he appears in the doorway, the door opens, he dashes a step through and it closes behind him. So list a door spawn in the room he comes from; an exit or warp to it names that room and its point (`place_in_stage` does this for you: standing in the room he comes into). The port puts a door spawn in the doorway itself, facing the other room (the game looks for the door within 10 units of the spawn). The door must be plain (`lock` `none`, no `back_switch`): a lock or bars would stay shut. |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
 | `actors` | The game's actors (see [Actors](#actors)), up to 474 points of them, as long as the rooms loaded together fit the game's heaps and tables ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
@@ -715,7 +715,8 @@ Besides `small_key`, `map`, `compass`, `boss_key` and `heart_container`, a chest
 (the chest fits the item: rupees and small things in the small chest, equipment in the big one):
 
 - rupees: `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee`, `purple_rupee`, `orange_rupee`, `silver_rupee`;
-  `piece_of_heart`, `three_hearts`, `fairy`, `small_magic`, `large_magic`;
+  `heart_piece` (`piece_of_heart` is read too), `three_hearts`, `fairy`, `small_magic`, `large_magic` (the rupees'
+  `rupee_green`-style spelling of world chests is read as well);
 - ammunition: `bombs_5`, `bombs_10`, `bombs_20`, `bombs_30`, `arrows_10`, `arrows_20`, `arrows_30`;
 - spoils and bait: `joy_pendant`, `skull_necklace`, `boko_baba_seed`, `golden_feather`, `knights_crest`,
   `red_chu_jelly`, `green_chu_jelly`, `blue_chu_jelly`, `all_purpose_bait`, `hyoi_pear`;
@@ -1172,13 +1173,13 @@ to the other (a small floor far below) so Link never leaves the first room there
 
 ### A quest through the stage
 
-A stage's chests, darknuts, entries and warps can move a quest of the package on, with `then`: the same
+A stage's chests, darknuts, bokoblins, entries and warps can move a quest of the package on, with `then`: the same
 story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `scene`):
 
 | On | `then` runs when |
 |---|---|
 | a chest (`"actor": "chest"`) | Link opens it |
-| a darknut (`"actor": "darknut"`) | it is defeated (by the sword, or falling off the stage) |
+| a darknut or bokoblin (`"actor": "darknut"`, `"bokoblin"`) | it is defeated (by the sword, or falling off the stage) |
 | an entry | Link takes it (an updraft: when the wind starts to lift him) |
 | a return warp | Link steps into it, as the warp light takes him |
 
@@ -1189,8 +1190,13 @@ story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `sce
 
 Quest steps only go forward, so a chest opened before the step it belongs to (the heart container before
 the guardian falls) moves the quest past the steps in between, and a step reached twice changes nothing.
-A defeated darknut stays defeated: the port gives it one of the save group's switches, which the game sets
-when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+A defeated darknut or bokoblin stays defeated: the port gives it one of the save group's switches, which the
+game sets when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+
+A darknut or bokoblin can instead set a switch of the stage when it is defeated, with `"sets"` (a name or a number,
+as a puzzle piece's): the enemy's own death switch (d_a_bk's and d_a_tn's, their home angle z), which the game turns
+on when it falls, and the enemy stays defeated. A lamp worked by a bokoblin operator goes out for good when its
+operator falls, for example. `sets` and `then` are not used together.
 
 A quest step's `place` can be inside one of the package's own stages: `{"stage": "stage:sky", "room": 1,
 "sea": {"x": -194790, "z": 314530}, "x": 0, "y": 200, "z": 3600}`. The sea chart's ring goes to the `sea`

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace test_input {
 
@@ -39,13 +40,30 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         s_ = {0, lx, ly, now + frames};
     }
+    // presses one after another (a choice: down, down, then A), each its own frames with a gap after it
+    void sequence(const std::vector<Hold>& relative, uint64_t now) {
+        std::lock_guard<std::mutex> lk(mu_);
+        seq_.clear();
+        for (const auto& x : relative) seq_.push_back({x.buttons, x.lx, x.ly, now + x.until});
+        seq_from_ = now;
+    }
     void clear() {
         std::lock_guard<std::mutex> lk(mu_);
         h_ = s_ = {};
+        seq_.clear();
     }
     // into the pad of TV frame `now`
     template <class Pad> void apply(Pad& p, uint64_t now) {
         std::lock_guard<std::mutex> lk(mu_);
+        // the sequence: entry k is held from the previous one's end (the gaps are entries without input)
+        uint64_t from = seq_from_;
+        for (const auto& x : seq_) {
+            if (now >= from && now < x.until) {
+                p.buttons |= x.buttons;
+                if (x.lx || x.ly) p.lx = x.lx, p.ly = x.ly;
+            }
+            from = x.until;
+        }
         for (const Hold* x : {&s_, &h_})
             if (now < x->until) {
                 p.buttons |= x->buttons;
@@ -54,12 +72,14 @@ public:
     }
     bool active(uint64_t now) {
         std::lock_guard<std::mutex> lk(mu_);
-        return now < h_.until || now < s_.until;
+        return now < h_.until || now < s_.until || (!seq_.empty() && now < seq_.back().until);
     }
 
 private:
     std::mutex mu_;
     Hold h_, s_;
+    std::vector<Hold> seq_;  // `until` absolute
+    uint64_t seq_from_ = 0;
 };
 Queue& queue();
 

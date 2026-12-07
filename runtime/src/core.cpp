@@ -502,3 +502,9 @@ extern "C" void hle_unimplemented(Cpu* c, const char* lib, const char* name) {
     }
     c->r[3] = 0;
 }
+
+namespace mem {
+namespace { std::atomic<bool> g_game_loaded{false}; }
+bool game_loaded() { return g_game_loaded.load(std::memory_order_acquire); }
+void set_game_loaded() { g_game_loaded.store(true, std::memory_order_release); }
+}  // namespace mem
