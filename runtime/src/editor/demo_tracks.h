@@ -42,6 +42,10 @@ bool demo_set_key(Value& step, const std::string& lane, unsigned frame, const Va
 bool demo_move_key(Value& step, const std::string& lane, unsigned frame, unsigned to, std::string& why);
 bool demo_remove_key(Value& step, const std::string& lane, unsigned frame, std::string& why);
 bool demo_set_curve(Value& step, const std::string& lane, const std::string& curve, std::string& why);
+// Many keys at once: `lanes` {lane: [{frame, value}, ...] or {"keys": [...], "curve": ...}}; with `replace` each named
+// lane's keys go first. All or nothing (the caller edits a copy). `count`: the keys set. Up to kDemoKeysMax.
+inline constexpr unsigned kDemoKeysMax = 5000;
+bool demo_set_keys(Value& step, const Value& lanes, bool replace, unsigned& count, std::string& why);
 
 // Events of a list ("clips", "modes", "data" need `actor`): added in frame order; edit sets fields
 // (null removes one) and keeps the order; remove by index (0-based, as demo_lanes lists them).
