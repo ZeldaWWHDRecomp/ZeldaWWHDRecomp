@@ -440,8 +440,11 @@ const std::vector<CommandInfo> kCommands = {
       {"curve", "string", "linear, smooth, bspline or step"}, {"mod", "string", ""}},
      true},
     {"set_demo_keys", "Sets many keys of a demo's lanes in one change (one undo step): {lanes: {lane: [{frame, value}, ...] or {keys: [...], curve}}}; lanes as set_demo_key's (camera.eye, camera.target, camera.fovy, camera.roll, <actor>.position, .rotation, .scale). replace: each named lane's old keys go first. All or nothing; up to 5000 keys.",
-     {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"lanes", "object", "{lane: [{frame, value}, ...]} or {lane: {keys, curve}}", true},
+     {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"lanes", "object", "{lane: [{frame, value}, ...]} or {lane: {keys, curve}}"}, {"events", "array", "events too, as set_demo_events's [{list, actor?, event}]"},
       {"replace", "boolean", "clear each named lane first (default false: keys are added or replaced at their frames)"}, {"mod", "string", ""}},
+     true},
+    {"set_demo_events", "Adds many events to a demo in one change (one undo step): [{list, actor?, event}, ...], each as add_demo_event's (clips, modes, data with their actor; messages, sounds, particles, attach, detach, time, weather, doors). replace: each list (and actor) named loses its old events first. All or nothing; up to 2000.",
+     {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"events", "array", "[{list, actor?, event}]", true}, {"replace", "boolean", "clear each named list first (default false)"}, {"mod", "string", ""}},
      true},
     {"import_demo_camera", "Imports a camera animated in Blender (or another glTF tool) into a demo step: the GLB's camera node (unparented), its animated place and turn as camera.eye and camera.target keys at its keyframes (30 frames a second; GLB metres are 100 game units), the target \"distance\" ahead along its view, and its field of view as camera.fovy. One undo step; the camera lanes' old keys go (replace false keeps them).",
      {{"scene", "string", "", true}, {"step", "any", "the demo step (number or id)", true}, {"file", "string", "the .glb (export with the camera selected, Cameras and Animation ticked)", true},
@@ -1161,6 +1164,7 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
             else {
                 Value result = dispatch(command, params, why, ok);
                 if (ok) out["result"] = result;
+                else if (result.get("retry_after_frames").type == Value::Number) out["retry_after_frames"] = result.get("retry_after_frames");  // try again then
             }
         }
     } catch (const std::exception& e) {
@@ -2003,7 +2007,17 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             to.angle = last_place_.angle;
         }
         to.play = p.get("play").type == Value::Bool && p.get("play").boolean;
-        if (!warp_to(to, why)) return r;  // warp_back twice: back and forth between the two places
+        if (!warp_to(to, why)) {  // warp_back twice: back and forth between the two places
+            // what the game is doing: when it has finished, the warp goes (a script waits and asks again)
+            if (why.find("a stage change is in progress") != std::string::npos) {
+                why += ": a stage is loading (a rebuild_stage, a warp or a door): retry after about 60 frames (1 second), or once read_state has no \"busy\"";
+                r["retry_after_frames"] = 60;
+            } else if (why.find("a cutscene or event is running") != std::string::npos) {
+                why += ": wait until it ends (read_state's \"busy\"; a gate's or door's shot takes a few seconds), or end a previewed scene with stop_scene";
+                r["retry_after_frames"] = 120;
+            }
+            return r;
+        }
         r["requested"] = true;
         r["to"] = location_value(to);
         ok = true;

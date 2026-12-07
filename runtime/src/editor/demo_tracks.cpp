@@ -480,6 +480,31 @@ bool demo_add_event(Value& step, const std::string& list, const std::string& act
     for (size_t i = 0; i < l->array.size(); ++i) if (l->array[i].get("frame").number <= event.get("frame").number) index = i;
     return true;
 }
+bool demo_add_events(Value& step, const Value& events, bool replace, unsigned& count, std::string& why) {
+    count = 0;
+    if (events.type != Value::Array || events.array.empty()) return fail(why, "\"events\" is a list of {list, actor?, event}");
+    if (events.array.size() > kDemoEventsMax) return fail(why, "more than " + std::to_string(kDemoEventsMax) + " events in one call");
+    for (const auto& e : events.array)
+        if (e.type != Value::Object || e.get("list").type != Value::String || e.get("event").type != Value::Object)
+            return fail(why, "each of \"events\" is {list, actor?, event} (the event with its frame)");
+    if (replace) {  // each (list, actor) named: its old events go first
+        std::set<std::pair<std::string, std::string>> done;
+        for (const auto& e : events.array) {
+            const std::string list = e.get("list").text, actor = e.get("actor").string();
+            if (!done.insert({list, actor}).second) continue;
+            std::string ignore;
+            if (Value* l = event_list(step, list, actor, false, ignore)) l->array.clear();
+        }
+    }
+    for (size_t i = 0; i < events.array.size(); ++i) {
+        const Value& e = events.array[i];
+        size_t at = 0;
+        std::string w;
+        if (!demo_add_event(step, e.get("list").text, e.get("actor").string(), e.get("event"), at, w)) return fail(why, "event " + std::to_string(i + 1) + " (" + e.get("list").text + "): " + w);
+        ++count;
+    }
+    return true;
+}
 bool demo_edit_event(Value& step, const std::string& list, const std::string& actor, size_t index, const Value& fields, std::string& why) {
     Value* l = event_list(step, list, actor, false, why);
     if (!l) return false;

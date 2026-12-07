@@ -81,7 +81,8 @@ struct FakeHost : editor::Host {
     }
     bool reload_room(std::string&) override { return true; }
     std::vector<std::pair<std::string, std::vector<int>>> stage_rooms() override { return {{"sea", {11}}}; }
-    bool warp(const editor::Location&, std::string&) override { return true; }
+    std::string warp_refusal;  // a refused warp (the game busy), as the game says it
+    bool warp(const editor::Location&, std::string& why) override { if (!warp_refusal.empty()) return why = warp_refusal, false; return true; }
     editor::Place link() override { return link_place; }
     bool busy(std::string&) override { return false; }
     bool fly(bool, bool, std::string&) override { return true; }
@@ -110,6 +111,7 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    bool stop(std::string&) override { playing_now = false; return true; }
     float hour_set = -1;
     bool set_time(float hour, std::string&) override { hour_set = hour; return true; }
     std::string kind_now;
@@ -749,12 +751,31 @@ void demo_steps() {
         CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.eye") == 3);
         CHECK(!ok(run("set_demo_keys", R"("lanes": {})")) && !ok(run("set_demo_keys", R"("lanes": {"camera.eye": [{"frame": 1.5, "value": {"x": 0, "y": 0, "z": 0}}]})")));
     }
+    // many events at once (set_demo_events; set_demo_keys with "events"): one undo step, all or nothing, replace
+    {
+        const size_t before = s.undo_depth();
+        Value e = run("set_demo_events", R"("events": [{"list": "clips", "actor": "bird", "event": {"frame": 60, "archive": "Dk", "file": "fly1.bck"}},
+            {"list": "messages", "event": {"frame": 80, "text": "Look up!"}}, {"list": "sounds", "event": {"frame": 90, "id": 18437}}])");
+        if (!ok(e)) std::fprintf(stderr, "  set_demo_events: %s\n", err(e).c_str());
+        CHECK(ok(e) && e.get("result").get("events").number == 3 && s.undo_depth() == before + 1);
+        const auto msgs = [&]() { return step_at(s, "flight", n).get("messages").array.size(); };
+        const size_t m0 = msgs();
+        CHECK(!ok(run("set_demo_events", R"("events": [{"list": "messages", "event": {"frame": 85, "text": "fine"}}, {"list": "clips", "event": {"frame": 0}}])")) && msgs() == m0);  // whose clip? nothing added
+        CHECK(ok(run("set_demo_events", R"("replace": true, "events": [{"list": "messages", "event": {"frame": 70, "text": "Only this"}}])")) && msgs() == 1);
+        CHECK(ok(s.run("undo")) && msgs() == m0);
+        Value both = run("set_demo_keys", R"("lanes": {"camera.roll": [{"frame": 30, "value": 2}]}, "events": [{"list": "messages", "event": {"frame": 100, "text": "And this"}}])");
+        CHECK(ok(both) && both.get("result").get("keys").number == 1 && both.get("result").get("events").number == 1 && msgs() == m0 + 1);
+        CHECK(ok(s.run("undo")) && msgs() == m0);
+        CHECK(!ok(run("set_demo_events", R"("events": [])")) && !ok(run("set_demo_events", R"("events": [{"list": "messages"}])")));
+    }
     // a camera animated in Blender (import_demo_camera): a GLB with a camera node, its translation keyed at 0, 1 and 2 s
     // and its rotation (a quarter turn about y at 2 s), yfov 0.6981 (40 degrees)
     {
         const std::string glb = (fs::temp_directory_path() / "wwhd_demo_camera_test.glb").string();
+        const std::string file = mods::json::dump(Value(glb));  // the path as a JSON string (a Windows path's backslashes escaped)
+        CHECK(params(("{\"f\": " + mods::json::dump(Value(std::string("C:\\Users\\x\\Temp\\a.glb"))) + "}").c_str()).get("f").string() == "C:\\Users\\x\\Temp\\a.glb");
         write_camera_glb(glb);
-        Value c = run("import_demo_camera", ("\"file\": \"" + glb + "\", \"distance\": 500, \"origin\": {\"x\": 1000, \"y\": 0, \"z\": 0}").c_str());
+        Value c = run("import_demo_camera", ("\"file\": " + file + ", \"distance\": 500, \"origin\": {\"x\": 1000, \"y\": 0, \"z\": 0}").c_str());
         if (!ok(c)) std::fprintf(stderr, "  import_demo_camera: %s\n", err(c).c_str());
         CHECK(ok(c) && c.get("result").get("camera").string() == "Shot" && c.get("result").get("keys").number == 3 && c.get("result").get("frames").number == 60 &&
               std::fabs(c.get("result").get("fovy").number - 40) < 0.1);
@@ -769,8 +790,8 @@ void demo_steps() {
         // at 2 s a quarter turn about y: -z turns to -x
         CHECK(std::fabs(target[2].get("value").get("x").number - (eye[2].get("value").get("x").number - 500)) < 1);
         CHECK(lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 2);
-        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"camera\": \"Other\"").c_str())));  // no such camera
-        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"start\": 100").c_str())));        // past the demo's end
+        CHECK(!ok(run("import_demo_camera", ("\"file\": " + file + ", \"camera\": \"Other\"").c_str())));  // no such camera
+        CHECK(!ok(run("import_demo_camera", ("\"file\": " + file + ", \"start\": 100").c_str())));        // past the demo's end
         fs::remove(glb);
         CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 1);  // the import is one undo step
     }
@@ -1151,6 +1172,21 @@ void play_testing() {
     CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
     host.playing_now = true;
     CHECK(ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 80})"))) && host.walked.z == -200 && host.walk_within == 80);
+    // what a play test must know, in the replies: a stop (or focus) undoes what happened while playing; a warp while a stage
+    // loads or an event runs says so, with when to ask again
+    {
+        Value st = s.run("stop", params("{}"));
+        CHECK(ok(st) && st.get("result").get("note").string().find("are undone") != std::string::npos);
+        host.playing_now = true;
+        host.warp_refusal = "a stage change is in progress";
+        Value w = s.run("warp", params(R"({"stage": "sea", "room": 11, "point": 0})"));
+        CHECK(!ok(w) && err(w).find("retry after about 60 frames") != std::string::npos && w.get("retry_after_frames").number == 60);
+        host.warp_refusal = "a cutscene or event is running";
+        w = s.run("warp", params(R"({"stage": "sea", "room": 11, "point": 0})"));
+        CHECK(!ok(w) && err(w).find("stop_scene") != std::string::npos && w.get("retry_after_frames").number == 120);
+        host.warp_refusal.clear();
+        host.playing_now = true;
+    }
     CHECK(!ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 5})"))));
     host.playing_now = false;
     CHECK(ok(s.run("give_item", params(R"({"item": "heart_piece"})"))) && host.given == 0x07);

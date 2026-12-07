@@ -41,6 +41,9 @@ inline constexpr double kOperatorReach = 600;
 // The switch the game's searchlight turns on as it starts (d_a_obj_search _execute: without its lookout Bokoblin, its
 // child, it turns on mChildSwitch, which nothing sets: 0). In a save group with a searchlight no name gets it.
 inline constexpr unsigned kSearchlightSwitch = 0;
+// The death switch a Bokoblin or Darknut reads as "none" (d_a_bk, d_a_tn: they set it only when it is not 0): a switch
+// one of them "sets" never gets this number, and Check refuses it given by number
+inline constexpr unsigned kDeathSwitchNone = 0;
 
 // A camera shot of the game's events ("camera"): the camera moves to `position` looking at `target` and stays for
 // `seconds` (a room's water, mod_stages_water.h, and a crystal switch).

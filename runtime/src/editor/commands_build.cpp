@@ -1037,6 +1037,10 @@ std::string place_text(const WorldPoint& p) {
 }  // namespace
 
 // ---------------------------------------------------------------- session: the building commands
+inline constexpr const char* kStopRestores =
+    "with Play's restore (the default), the world goes back to how it was when Play began: Link's place, the switches, "
+    "the defeated enemies, a catch and the hour are undone; take a test's pictures and readings while it plays "
+    "(or play with restore false to keep what happened)";
 Value Session::dispatch_build(const std::string& command, const Value& p, std::string& why, bool& ok, bool& handled) {
     Value r;
     ok = false;
@@ -2098,7 +2102,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         const bool place = p.get("id").type == Value::Null && read_point(p.get("position"), at);  // a place instead of an actor
         if (!place && (!a || !read_point(a->get("position"), at))) return why = "no placed actor \"" + text(p, "id") + "\"", r;
         if (!host_) return why = "the game is not running", r;
-        if (host_->playing()) r["note"] = "Play stopped: the editor's view comes back looking there";
+        if (host_->playing()) r["note"] = std::string("Play stopped: the editor's view comes back looking there; ") + kStopRestores;
         // a world object (a building, a pond, a river): its whole extent in the picture, from its middle
         float distance = 700;
         bool framed = false;
@@ -2145,8 +2149,11 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (!host_->play(from == "camera", restore, why)) return r;
             r["from"] = from;
             r["restore"] = restore;
-        } else if (!host_->stop(why))
-            return r;
+        } else {
+            const bool was_playing = host_->playing();
+            if (!host_->stop(why)) return r;
+            if (was_playing) r["note"] = std::string("Stopped: ") + kStopRestores;
+        }
         r["requested"] = true;
         ok = true;
         return r;
