@@ -360,7 +360,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
                                           "path_closed", "sight_m",               // a patrolling Bokoblin's
                                           "caught", "sets", "stops_on",          // a searchlight's (mod_stages_actors.h); an enemy's defeat switch
-                                          "group"})                              // an enemy's group (an enemies_dead_switch or an earth shutter waits for it)
+                                          "group",                               // an enemy's group (an enemies_dead_switch or an earth shutter waits for it)
+                                          "time"})                               // by day or by night only (the game's layers)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
                 }
@@ -370,6 +371,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 }
                 if ((what == "pot" || what == "big_pot") && p.get("drops").type != Value::Null) a["drops"] = p.get("drops");
+                if (what != "chest" && p.get("time").type != Value::Null) a["time"] = p.get("time");  // the pots' too
                 // a chest or pot 1.5 m in front of Link, facing him (he opens a chest from its front); an enemy 3 m
                 const double ahead = what == "enemy" ? 300 : 150;
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
@@ -420,7 +422,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
                 if (!here) a["angle"] = face(180);
-                for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count", "drops"})
+                for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count", "drops", "time"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
@@ -474,7 +476,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
                 if (!here) a["angle"] = face(180);
-                for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness", "group"})
+                for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness", "group", "time"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;

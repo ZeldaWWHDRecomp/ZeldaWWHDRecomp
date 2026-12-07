@@ -187,6 +187,8 @@ LAVA_GROUP = 0x200
 LAVA_DEPTH = 100.0
 LAVA_INFO = (0x07FFF7FF, 0xFF | (6 << 16), 0xFFFFFF00, 0)
 NO_EXIT = 0x3F
+# a layer's chunk letter (ACT0..ACT9, ACTa, ACTb): the game's twelve layers
+LAYER_CHARS = '0123456789ab'
 DOOR_MODEL = 'door10'
 # the template's Stage.bfres models a door needs: the knob door, the boss door, the small-key lock, the stop bars
 DOOR_MODELS = {'door10': ['door10'], 'door20': ['door20']}
@@ -530,9 +532,17 @@ def build_dzr(kit_dzr, room, recipe_room):
     if paths:
         out += path_chunks(paths)
     for tag in ('ACTR', 'SCOB', 'TRES'):
-        entries = [a for a in actors if a['tag'] == tag]
+        entries = [a for a in actors if a['tag'] == tag and a.get('layer') is None]
         if entries:
             out.append((tag, len(entries), b''.join(actor_entry(a, room) for a in entries)))
+    # actors of one layer only (the game's ACT0..ACTb, SCO0..SCOb, TRE0..TREb): the game loads the room's layer chunks of
+    # the layer it picks as the stage loads (dComIfG_play_c::getLayerNo: 0 by day, 6:00 to 18:00, 1 by night), and the
+    # plain ones always
+    for layer in sorted({a['layer'] for a in actors if a.get('layer') is not None}):
+        for tag, base in (('ACTR', 'ACT'), ('SCOB', 'SCO'), ('TRES', 'TRE')):
+            entries = [a for a in actors if a['tag'] == tag and a.get('layer') == layer]
+            if entries:
+                out.append((base + LAYER_CHARS[layer], len(entries), b''.join(actor_entry(a, room) for a in entries)))
     return write_dz(out)
 
 
@@ -2257,6 +2267,8 @@ def check_recipe(r):
                     'room %d: invalid actor path' % x['room'])
             require(a.get('path_byte') in (None, 0, 1, 2, 3) and (a.get('path_byte') is None or path), 'room %d: invalid actor path byte' % x['room'])
             require(a.get('path_loop') in (None, True, False) and (not a.get('path_loop') or path), 'room %d: invalid actor path loop' % x['room'])
+            require(a.get('layer') is None or (isinstance(a['layer'], int) and not isinstance(a['layer'], bool) and 0 <= a['layer'] < len(LAYER_CHARS)),
+                    'room %d: invalid actor layer' % x['room'])
         spawns = x.get('spawns')
         require(isinstance(spawns, list) and 0 < len(spawns) <= MAX_SPAWNS, 'room %d: 1 to %d spawns' % (x['room'], MAX_SPAWNS))
         for s in spawns:

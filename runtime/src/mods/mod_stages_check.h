@@ -530,6 +530,31 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
             if (!members.count(g))
                 for (const auto& f : fields)
                     out.push_back({"error", s.id, f, "waits for the enemies of group \"" + g + "\", but no enemy of the stage has \"group\": \"" + g + "\""});
+        // a switch that waits for enemies that are there only by day (or night): in the other half of the day it finds
+        // none and sets its switch (the game's ALLdie does the same): it should have their "time" too
+        for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+            for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+                const RoomActor& w = s.rooms[ri].actors[ai];
+                const bool waits = w.actor == "enemies_dead_switch" || (gate_kind(w.actor) && w.gate.enemies);
+                if (!waits || !w.time.empty()) continue;
+                const std::string g = w.actor == "enemies_dead_switch" ? w.puzzle.group : w.gate.group;
+                std::set<std::string> times;
+                unsigned counted = 0;
+                for (size_t rj = 0; rj < s.rooms.size(); ++rj)
+                    for (const auto& e : s.rooms[rj].actors) {
+                        if (!stage_enemy(e.actor) || e.actor == "searchlight") continue;
+                        if (g.empty() ? rj != ri : e.puzzle.group != g) continue;
+                        ++counted;
+                        times.insert(e.time);
+                    }
+                if (counted && times.size() == 1 && !times.begin()->empty())
+                    out.push_back({"warning", s.id, "rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai),
+                                   w.actor + " " + w.id + " waits for enemies that are there only by " + *times.begin() + ": by " +
+                                       (*times.begin() == "day" ? "night" : "day") + " it finds none and goes on at once; " +
+                                       (gate_kind(w.actor) ? std::string("a gate is there day and night: have the fight's enemies there day and night, or open it "
+                                                                         "with an enemies_dead_switch that has their \"time\"")
+                                                           : "give it \"time\": \"" + *times.begin() + "\" too")});
+            }
         for (const auto& [g, fields] : members)
             if (!watchers.count(g))
                 out.push_back({"warning", s.id, fields.front(), "group \"" + g + "\": nothing waits for it (an enemies_dead_switch with \"group\", or an earth shutter's \"opens_when_enemies_dead\")"});

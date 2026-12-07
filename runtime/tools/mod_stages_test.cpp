@@ -2480,6 +2480,54 @@ int main() {
         assert(bad(R"("opens_when_enemies_dead": "court")", R"("opens_when_enemies_dead": "No Way")", "a group's name"));
         assert(bad(R"("id": "keep", "actor": "big_gate", "position")", R"("id": "keep", "actor": "big_gate", "group": "court", "position")", "not a field"));
     }
+    // day and night (the game's layers 0 and 1, d_com_inf_game getLayerNo): an actor with "time" goes into its layer's
+    // list (the recipe's "layer"), an Armos's own ALLdie with it; a gate, a moving piece or a chest is refused; a switch
+    // that waits for night-only enemies without "time" is Check's warning
+    {
+        const std::string isle = R"({"stages": [{"id": "isle", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+          "rooms": [{"room": 0, "ground": "assets/isle.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+            "actors": [
+              {"id": "day-bok", "actor": "bokoblin", "time": "day", "position": {"x": 0, "y": 0, "z": 1000}},
+              {"id": "night-bok", "actor": "bokoblin", "time": "night", "position": {"x": 0, "y": 0, "z": 2000}},
+              {"id": "night-armos", "actor": "armos", "time": "night", "group": "watch", "sets": "armos-down", "position": {"x": 500, "y": 0, "z": 2000}},
+              {"id": "pot", "actor": "pot", "position": {"x": 900, "y": 0, "z": 0}},
+              {"id": "watch-over", "actor": "enemies_dead_switch", "group": "watch", "sets": "watch-over", "position": {"x": 0, "y": 0, "z": 0}},
+              {"id": "g1", "actor": "big_gate", "switch": "watch-over", "position": {"x": 1500, "y": 0, "z": -2000}},
+              {"id": "g2", "actor": "big_gate", "switch": "armos-down", "position": {"x": 1800, "y": 0, "z": -2000}}]}]}]})";
+        std::vector<Stage> o;
+        std::string why;
+        if (!parse(parse_json(isle), o, why)) fprintf(stderr, "isle: %s\n", why.c_str());
+        assert(parse(parse_json(isle), o, why) && o[0].rooms[0].actors[0].time == "day" && o[0].rooms[0].actors[1].time == "night" &&
+               o[0].rooms[0].actors[3].time.empty());
+        const Value re = recipe(o[0], "Zisle00", {{"isle", "Zisle00"}}, [](const std::string& p) { return p; });
+        std::map<std::string, int> layers;  // name and z -> layer (-1: none)
+        for (const auto& e : re.get("rooms").array[0].get("actors").array)
+            layers[e.get("name").string() + "@" + std::to_string(int(e.get("position").array[2].number))] =
+                e.get("layer").type == Value::Null ? -1 : int(e.get("layer").number);
+        assert(layers.at("Bk@1000") == 0 && layers.at("Bk@2000") == 1 && layers.at("amos2@2000") == 1 && layers.at("ALLdie@2000") == 1 &&
+               layers.at("kotubo@0") == -1 && layers.at("ALLdie@0") == -1);
+        auto msgs = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; })) all += pr.severity + ": " + pr.message + "\n";
+            return all;
+        };
+        assert(msgs(isle).find("only by night: by day it finds none") != std::string::npos);
+        std::string fixed = isle;
+        const std::string w = R"("id": "watch-over", "actor": "enemies_dead_switch",)";
+        fixed.replace(fixed.find(w), w.size(), R"("id": "watch-over", "actor": "enemies_dead_switch", "time": "night",)");
+        assert(msgs(fixed).find("finds none") == std::string::npos);
+        auto bad = [&](const std::string& from, const std::string& to, const char* part) {
+            std::string t = isle;
+            t.replace(t.find(from), from.size(), to);
+            std::vector<Stage> x;
+            std::string w2;
+            const bool ok = parse(parse_json(t), x, w2);
+            if (ok || w2.find(part) == std::string::npos) fprintf(stderr, "time: expected \"%s\", got %s\n", part, ok ? "success" : w2.c_str());
+            return !ok && w2.find(part) != std::string::npos;
+        };
+        assert(bad(R"("time": "day")", R"("time": "evening")", "\"day\" (6:00 to 18:00) or \"night\""));
+        assert(bad(R"("id": "g1", "actor": "big_gate",)", R"("id": "g1", "actor": "big_gate", "time": "night",)", "is there day and night"));
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }
