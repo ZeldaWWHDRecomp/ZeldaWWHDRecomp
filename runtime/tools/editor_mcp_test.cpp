@@ -868,7 +868,7 @@ void quest_format_tools() {
     std::string all;
     const Value tools = r.get("result").get("tools");
     for (const auto& t : tools.array) all += t.get("description").string() + "\n";
-    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}"}) CHECK(all.find(form) != std::string::npos);
+    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}", "cull_far", "light_spot"}) CHECK(all.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"tale","title":"A tale","text":"Talk to the keeper."})"))));
     CHECK(!is_error(call(h, "add_quest_step", json(R"({"quest":"tale","text":"Look inside."})"))));
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"bell","title":"The bell"})"))));
@@ -1094,6 +1094,17 @@ void demo_tools() {
     for (const char* n : {"demo_lanes", "demo_pose", "set_demo_key", "move_demo_key", "remove_demo_key", "set_demo_curve", "add_demo_event", "edit_demo_event",
                           "remove_demo_event", "add_demo_actor", "remove_demo_actor"})
         CHECK(names.count(n) == 1);
+    // place_in_stage offers the earth shutter's own mode (no switch, the room's enemies) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage")
+            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("type").string() == "boolean");
+    // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage") {
+            const Value& props = t.get("inputSchema").get("properties");
+            CHECK(props.get("caught").get("type").string() == "object" && props.get("path_closed").get("type").string() == "boolean" &&
+                  props.object.contains("stops_on") && props.object.contains("sets"));
+        }
     CHECK(!is_error(call(h, "add_scene", json(R"({"id":"flight"})"))));
     Value v = call(h, "add_scene_step", json(R"({"scene":"flight","type":"demo","fields":{"frames":90}})"));
     CHECK(!is_error(v));
@@ -1120,6 +1131,19 @@ void demo_tools() {
     CHECK(!is_error(v) && lanes.find("\"bird.position\"") != std::string::npos && lanes.find("Up there!") != std::string::npos && lanes.find("problem") == std::string::npos);
     v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":45,"move":false})"));
     CHECK(!is_error(v) && text_of(v).find("\"y\":800") != std::string::npos);
+    // Link's look and his keys from where he stands, through the tools: his look_at list, the flag, the pose reports both
+    CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"hero","actor":"Link"}})"))));
+    CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"hero","event":{"frame":10,"actor":"bird"}})"))));
+    v = call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"bird","event":{"frame":0,"actor":"hero"}})"));
+    CHECK(is_error(v) && text_of(v).find("Link's") != std::string::npos);
+    CHECK(!is_error(call(h, "set_demo_key", json(R"({"scene":"flight","step":1,"lane":"hero.position","frame":0,"value":{"x":0,"y":0,"z":200}})"))));
+    CHECK(!is_error(call(h, "edit_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero","fields":{"position_relative":true}})"))));
+    v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":20,"move":false})"));
+    CHECK(!is_error(v) && text_of(v).find("\"look_at\":\"bird\"") != std::string::npos);
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("looks at bird") != std::string::npos && text_of(v).find("\"position_relative\":true") != std::string::npos);
+    CHECK(text_of(v).find("hero is never in the demo camera") == std::string::npos);  // his offsets aren't world places (gap 3)
+    CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero"})"))));
     // the demo's fades through the step tool: a white fade in, a warm fade out; demo_lanes reports them; a colour out of
     // range is the game's refusal
     CHECK(!is_error(call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_in":{"hold":5,"color":[1,1,1]},"fade_out":{"frame":80,"color":[1,0.9,0.8]}}})"))));

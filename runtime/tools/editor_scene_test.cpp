@@ -106,6 +106,18 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    // play-testing over MCP: what the tools asked of the game
+    uint32_t pressed = 0, press_frames = 0;
+    float press_lx = 0, press_ly = 0;
+    editor::WorldPoint walked{};
+    float walk_within = 0;
+    uint8_t given = 0;
+    float defeat_radius = -1;
+    bool press(uint32_t b, float lx, float ly, unsigned frames, std::string&) override { pressed = b, press_lx = lx, press_ly = ly, press_frames = frames; return true; }
+    bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
+    bool give_item(uint8_t item, std::string&) override { given = item; return true; }
+    bool defeat_remove = false;
+    bool defeat_enemies(float radius, bool remove, unsigned& count, std::string&) override { defeat_radius = radius, defeat_remove = remove, count = 3; return true; }
     bool look(const editor::WorldPoint& e, const editor::WorldPoint& t, std::string&) override {
         looks.push_back({e, t});
         return true;
@@ -406,6 +418,31 @@ void walking_paths_and_triggers() {
     CHECK(scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
     CHECK(ok(s.run("set_scene_trigger", params(R"({"scene": "harbor", "type": "none"})"))) && !scene_of(s, "harbor")->object.contains("trigger"));
     CHECK(ok(s.run("undo")) && scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
+    // gap 6 (b): a villager's walk (uo2): from where it stands, at its own pace, as long as its points take
+    Value fields;
+    fields["scene"] = "harbor";
+    fields["type"] = "walk";
+    fields["fields"]["actor"] = "guide";
+    CHECK(ok(s.run("add_scene_step", fields)));
+    Value plain = json(kManifest);
+    plain["actors"].array.erase(plain["actors"].array.begin() + 2);  // without the skinned sprite
+    plain["models"].array.clear();
+    editor::Session v(&host);
+    v.add_package("scene-test", "Scene test", "", plain);
+    CHECK(ok(v.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
+    const size_t vw = steps(v, "harbor") - 1;
+    const Value& st = step_at(v, "harbor", vw);
+    CHECK(st.get("actor").string() == "guide" && st.get("speed").number == 30 && !st.object.contains("frames") && near(st.get("points").array[0].get("x").number, 100));
+    CHECK(valid(v));
+    Value tl = v.run("scene_timeline", params(R"({"scene": "harbor"})"));
+    CHECK(ok(tl));
+    for (const auto& e : tl.get("result").get("steps").array)
+        if (e.get("type").string() == "walk") CHECK(e.get("frames").number == 400);  // 200 units at 30 a second: 400 sixtieths
+    plain["actors"].array[0]["parameters"]["resident"] = "ub1";  // no walk of its own: not a walker
+    plain["actors"].array[1]["parameters"]["resident"] = "sa1";
+    editor::Session u(&host);
+    u.add_package("scene-test", "Scene test", "", plain);
+    CHECK(!ok(u.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
 }
 
 void native_version() {
@@ -576,6 +613,15 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a lamp's lit spot from data (set_actor light_spot on a mod actor): set, its ranges refused by the manifest's check
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot",
+        "value": {"spot": {"x": 0, "y": -2000, "z": 1200}, "radius": 460, "strength": 2, "color": "#fff2d0"}})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": {"spot": {"x": 0, "y": -2000, "z": 0}, "radius": 9000}})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": null})"))) && valid(s));
+    // a mod model's draw distance (set_actor cull_far): set, out of range refused, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 10})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 100})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": null})"))) && valid(s));
     CHECK(ok(s.run("add_scene", params(R"({"id": "flight"})"))));
     // a new demo step: the fly camera's view as its first camera key, 120 frames (240 on the timeline)
     Value r = s.run("add_scene_step", params(R"({"scene": "flight", "type": "demo"})"));
@@ -651,6 +697,35 @@ void demo_steps() {
     CHECK(ok(run("remove_demo_event", R"("list": "detach", "index": 0)")));
     CHECK(ok(run("remove_demo_event", R"("list": "attach", "index": 0)")));
     CHECK(ok(run("remove_demo_actor", R"("id": "guide")")));
+    // Link: whom his head follows (look_at, a list of his like his modes) and his keys from where he stands
+    CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link"})")));
+    CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 20, "actor": "bird"})")));
+    CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 90, "actor": null})")));
+    CHECK(!ok(run("add_demo_event", R"("list": "look_at", "actor": "bird", "event": {"frame": 0, "actor": "hero"})")));  // Link's only
+    CHECK(!ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 0, "actor": "nobody"})")));  // the game's check
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"origin\": {\"x\": 0, \"y\": 0, \"z\": 0}}}").c_str()))));
+    CHECK(ok(run("set_demo_key", R"("lane": "hero.position", "frame": 0, "value": {"x": 0, "y": 0, "z": 300})")));
+    CHECK(ok(run("edit_demo_actor", R"("id": "hero", "fields": {"position_relative": true})")) && valid(s));
+    lanes = run("demo_lanes", "\"mod\": \"scene-test\"").get("result");
+    bool looks = false, relative = false;
+    for (const auto& e : lanes.get("events").array)
+        if (e.get("list").string() == "look_at")
+            looks = e.get("actor").string() == "hero" && e.get("items").array.size() == 2 && e.get("items").array[0].get("label").string() == "looks at bird" &&
+                    e.get("items").array[1].get("label").string() == "looks ahead";
+    for (const auto& a : lanes.get("actors").array) relative |= a.get("id").string() == "hero" && a.get("position_relative").boolean;
+    if (lanes.object.contains("problem")) std::fprintf(stderr, "  problem: %s\n", lanes.get("problem").string().c_str());
+    CHECK(looks && relative && !lanes.object.contains("problem"));
+    pose = run("demo_pose", "\"frame\": 30, \"move\": false").get("result");
+    const Value& hero = pose.get("actors").array[1];
+    CHECK(hero.get("look_at").string() == "bird" && near(hero.get("position").get("x").number, 200) && near(hero.get("position").get("z").number, -201400 + 300));
+    pose = run("demo_pose", "\"frame\": 100, \"move\": false").get("result");
+    CHECK(!pose.get("actors").array[1].object.contains("look_at"));  // he looks ahead again
+    // the whole demo's look (a string) shows as one event at frame 0 and becomes a list when it is edited
+    CHECK(ok(run("edit_demo_actor", R"("id": "hero", "fields": {"look_at": "bird"})")));
+    CHECK(ok(run("edit_demo_event", R"("list": "look_at", "actor": "hero", "index": 0, "fields": {"actor": "bird"})")));
+    CHECK(step_at(s, "flight", n).get("actors").array[1].get("look_at").type == Value::Array);
+    CHECK(ok(run("remove_demo_actor", R"("id": "hero")")));
+    CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": {\"origin\": \"link\"}}").c_str()))));
     // the demo's fades: in from white after a hold, out to a warm colour at a frame; demo_lanes reports them for the timeline
     CHECK(ok(s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at +
         ", \"fields\": {\"fade_in\": {\"hold\": 10, \"color\": [1, 1, 1]}, \"fade_out\": {\"frame\": 100, \"frames\": 20, \"color\": [1, 0.9, 0.8]}}}").c_str()))) && valid(s));
@@ -688,9 +763,14 @@ void demo_actor_out_of_view() {
     auto warnings = [&]() { return run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings").array; };
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "link", "actor": "Link"})")));
     CHECK(ok(run("add_demo_event", R"("list": "modes", "actor": "link", "event": {"frame": 5, "mode": "walk"})")));
-    // no position key: he stays where he stands
+    // no position key: he stays where he stands, which only the game knows: not judged here; the preview (the game's
+    // place) judges him there: standing where the fly camera looks, in the picture
     auto w = warnings();
-    CHECK(w.size() == 1 && w[0].string().find("no position key") != std::string::npos);
+    CHECK(w.empty());
+    {
+        const Value pr = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(ok(pr) && pr.get("result").get("note").string().find("not in the picture") == std::string::npos);
+    }
     // the editor's first key (Add key): at Link, although the editor also gives (0,0,0)
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "from": "link", "value": {"x": 0, "y": 0, "z": 0})")));
     const Value& key = step_at(s, "intro", n).get("actors").array[0].get("position").get("keys").array[0].get("value");
@@ -709,6 +789,19 @@ void demo_actor_out_of_view() {
     CHECK(warnings().size() == 1);
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 100, "y": 1000, "z": -201700})")));
     CHECK(warnings().empty());
+    // his keys from where he stands (position_relative): offsets, not world places; not judged offline, and the preview
+    // places them at Link: a few steps from where he stands, in the picture
+    {
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "value": {"x": 0, "y": 0, "z": 0})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 0, "y": 0, "z": 300})")));
+        CHECK(ok(run("edit_demo_actor", R"("id": "link", "fields": {"position_relative": true})")));
+        CHECK(warnings().empty());
+        const Value pr = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(ok(pr) && pr.get("result").get("note").string().find("not in the picture") == std::string::npos);
+        CHECK(ok(run("edit_demo_actor", R"("id": "link", "fields": {"position_relative": null})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 100, "y": 1000, "z": -201700})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 0, "value": {"x": 6200, "y": 1040, "z": -201400})")));
+    }
     // a game actor and a mod character the same way
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "pig", "actor": "Kb"})")));
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "guide", "character": "guide"})")));
@@ -807,6 +900,35 @@ void docs_table(const char* path) {
 
 }  // namespace
 
+// play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
+// both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
+void play_testing() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("press", params(R"({"buttons": ["A", "up"], "frames": 10})"))) && host.pressed == (0x8000u | 0x0200u) && host.press_frames == 10);
+    CHECK(ok(s.run("press", params(R"({"stick": {"x": 0, "y": 1}})"))) && host.press_ly == 1 && host.press_frames == 6);
+    Value bad = s.run("press", params(R"({"buttons": ["jump"]})"));
+    CHECK(!ok(bad) && err(bad).find("A, B, X, Y") != std::string::npos);
+    CHECK(!ok(s.run("press", params(R"({"buttons": "A", "frames": 0})"))) && !ok(s.run("press", params(R"({})"))));
+    CHECK(!ok(s.run("press", params(R"({"stick": {"x": 2, "y": 0}})"))));
+    host.playing_now = false;
+    bad = s.run("walk_to", params(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
+    CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
+    host.playing_now = true;
+    CHECK(ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 80})"))) && host.walked.z == -200 && host.walk_within == 80);
+    CHECK(!ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 5})"))));
+    host.playing_now = false;
+    CHECK(ok(s.run("give_item", params(R"({"item": "heart_piece"})"))) && host.given == 0x07);
+    CHECK(ok(s.run("give_item", params(R"({"item": "small_key"})"))) && host.given == 0x15);
+    CHECK(ok(s.run("give_item", params(R"({"item": "boomerang"})"))) && host.given == 0x2D);
+    bad = s.run("give_item", params(R"({"item": "master_sword"})"));
+    CHECK(!ok(bad) && err(bad).find("small_key, green_rupee") != std::string::npos);
+    const Value d = s.run("defeat_enemies", params(R"({"radius": 1500})"));
+    CHECK(ok(d) && host.defeat_radius == 1500 && !host.defeat_remove && d.get("result").get("enemies").number == 3);
+    CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
+    CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
+}
 int main(int argc, char** argv) {
     scenes_and_steps();
     choices();
@@ -819,6 +941,7 @@ int main(int argc, char** argv) {
     demo_steps();
     demo_actor_out_of_view();
     demo_pickers();
+    play_testing();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

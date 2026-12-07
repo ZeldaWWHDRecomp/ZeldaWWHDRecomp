@@ -986,12 +986,22 @@ A script that plays as Link needs these:
   of a fall or a hit.
 - Commands that change the game (`set_stage_switch`, `reset_stage_save`) run at once from a script: the script runs
   on the game thread.
+- **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
+  stick for some frames (60 a second), as a player would, including on the title screen and in its file select
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
+  `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
+  (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
+  `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
+  `"how": "remove"` only deletes them (no drop, no death switch).
 
 | Command | Parameters | What it does |
 | --- | --- | --- |
 | `help` | `command`? | the commands and their parameters |
-| `list_mods` | | the active mods the editor can open |
-| `open_mod` | `mod` | open another mod |
+| `list_mods` | | the active mods the editor can open; a code-only package (a guest or native mod with no actors, models, scenes or quests, such as a test bot) is listed with `code_only` and `editable: false` |
+| `open_mod` | `mod` | open another mod; a code-only package opens for `check_package` only (the editor never opens one by itself) |
 | `new_mod` | `id`, `name`, `author`?, `description`?, `stages`?, `confirm` | create a new, empty mod, turn it on in the current mod profile and open it (needs `"confirm": true`; refused when the id is taken); `"stages": true` makes a mod of stages only, which needs no Story Notebook |
 | `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content |
 | `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it |
@@ -1029,7 +1039,7 @@ A script that plays as Link needs these:
 | `pick` | `origin`, `direction`, `range`? | the first ground a ray meets |
 | `ground` | `position` | the ground height below a point |
 | `focus` | `id` or `position`, `distance`?, `yaw`?, `eye`?, `mod`? | fly the camera to an actor (a world object: its whole extent in view) or a place; `distance` back, looking along `yaw` degrees, or from `eye` (any height, below an island say) |
-| `check_model` | `file`, `kit`?, `materials`?, `material`? | check a `.glb` file; `import_fixes` lists what the import would change ([What the import fixes](#what-the-import-fixes-for-you)); with `kit`, checked as a model with game materials and `kit_report` says which of its materials are the room's, which have their own texture and which are neither |
+| `check_model` | `file`, `kit`?, `materials`?, `material`?, `archive`?, `game_model`? | check a `.glb` file; `import_fixes` lists what the import would change ([What the import fixes](#what-the-import-fixes-for-you)); with `kit`, checked as a model with game materials and `kit_report` says which of its materials are the room's, which have their own texture and which are neither; with `archive`, checked as clips for that game character's model (kind `game_clips`: animations only, no meshes): `clips`, `joints` (the ones the clips move), and `joints_checked` with the game model's joints (`game_joints`), or `joints_note` when this computer can't read the game's model |
 | `import_model` | `file`, `id`?, `confirm`?, `kit`?, `materials`?, `material`?, `mod`? | copy a `.glb` into the mod and add the model, fixed where it can be (`fixes`); with `kit`, a model with game materials ([Game materials](world-objects.md#game-materials)) |
 | `set_model_kit` | `model`, `kit`?, `materials`?, `material`?, `mod`? | change a kit model's kit room and material names; built again, live |
 | `replace_model` | `model`, `file`?, `mod`? | a model's new version under the same id: its placements keep their places and show it, collision included, when it is prepared; the file before is kept as `models/.previous/<file>`; not an undo step ([Replacing, watching and removing a model](#replacing-watching-and-removing-a-model)) |
@@ -1051,7 +1061,7 @@ A script that plays as Link needs these:
 | `set_quest_step` | `quest`, `step`, `property`, `value`, `mod`? | `place` is `{x, z}` at sea, or inside a building `{stage, room, sea: {x, z}, point}` (or `x`, `y`, `z` instead of `point`); `available` may use `flag` and `not_flag` (a flag id or a list) with its `text` |
 | `undo`, `redo`, `history` | | |
 | `validate` | `mod`? | the checks, with the first problem |
-| `check_package` | `mod`? | every problem, each with what it is about |
+| `check_package` | `mod`? | every problem, each with what it is about; for a code-only package what applies to code: the manifest, the guest module (`mod.elf`) in the package, the mod manager's state (refused, build failed, not enabled, active after a restart, code not confirmed) and each dependency (installed, active); `cannot_edit` says why the editor can't change it. A note that only informs has `"severity"` `info` or `warning` and doesn't make it invalid |
 | `restart_and_return` | `confirm` | save every changed package, start the game again with the same arguments and put Link back where he is (after you choose the Quest Log), in Play or test mode as before (needs `"confirm": true`; not on Android) |
 | `save_package` | `confirm`, `mod`? | write `manifest.json` (needs `"confirm": true`) |
 | `revert_package` | `confirm`, `mod`? | forget unsaved changes (needs `"confirm": true`) |
@@ -1067,7 +1077,8 @@ A script that plays as Link needs these:
 | `list_kit_materials` | `stage`, `room` | a kit room's materials for `materials`: their textures' names, how many of its triangles use each and the texture coordinates the room gives them (a range inside 0..1 marks an atlas); `main` is the default |
 | `export_glb` | `stage` and `room`, or `piece`; `name`?, `collision`?, `actors`?, `max_texture`? | a room of the game or a game piece as a `.glb` for Blender in your own exports folder: a reference only, never for sharing or for a mod ([Export the game's islands](world-objects.md#export-the-games-islands-for-reference)) |
 | `list_stage_templates` | `sky`?, `door`? | the stages of your game files a stage can take as its template: rooms, sky, door kinds, whether their music can be borrowed |
-| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)): rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number), its `game_switches` (the switches the game sets itself: each door's and enemy's number, `field` and `what`, [Switch numbers](mod-stages.md#switch-numbers-the-game-sets)) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
+| `get_stage` | `stage`, `mod`? | one stage as the manifest declares it, with `elements`: every spawn, actor, exit, camera zone, door, join, entry and warp with its `path` for `set_stage_field` (`rooms/0/actors/2`, `doors/1`) and its id, kind and position; each room's ground `bounds` (`min`, `max` in game units, the model's node transforms applied); `valid` and the `problem` while the stage doesn't pass its checks yet |
+| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)); a stage that doesn't pass its checks yet (a room nothing leads to, say) is listed with `valid: false` and its `problem`, and the others as usual: rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number), its `game_switches` (the switches the game sets itself: each door's and enemy's number, `field` and `what`, [Switch numbers](mod-stages.md#switch-numbers-the-game-sets)) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
 | `add_stage` | `id`, `ground`, `template`?, `kind`?, `kit`?, `materials`?, `material`?, `spawn`?, `angle`?, `title`?, `music_like`?, `entrance`?, `entry`?, `mod`? | a new stage with one room whose ground is a `.glb` in the package; `kit` a room number of the template or `{"stage", "room"}` of any stage (as `add_room`) |
 | `add_room` | `stage`, `ground` (a `.glb` or `kit`), `kit`?, `floor`?, `materials`?, `material`?, `spawn`?, `angle`?, `mod`? | one more room |
 | `set_stage_field` | `stage`, `field`, `value`, `mod`? | one field of a stage by its path (`map`, `entrance`, `light`, `lights`, `doors`, `joins`, `entries`, `warps`, `rooms/1/exits`, `rooms/0/actors`, `rooms/2/light`, ...); an index one past a list's end adds, `null` removes. A room's light is the name of one of the stage's `lights` or a light of its own ([mod stages](mod-stages.md#light-per-room)); `list_stages` shows each room's (`"own"` for its own) and the stage's light names. A room's water that drains or fills on a switch is `rooms/<n>/water` (`{"switch", "level", "speed"?, "sound"?, "camera"?}`, [mod stages](mod-stages.md#water-that-drains-and-fills)). A room's camera zones are `rooms/<n>/cameras` (`[{"id", "box", "style", ...}]`, [mod stages](mod-stages.md#camera-zones)); `list_stages` shows each room's count |
@@ -1079,6 +1090,10 @@ A script that plays as Link needs these:
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
+| `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
+| `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
+| `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |
