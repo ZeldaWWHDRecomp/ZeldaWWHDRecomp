@@ -1085,10 +1085,8 @@ void clips_through_hold(Cpu* c, uint32_t control) {
     if (!g_through_hold.empty()) {
         // an STB object's id: its name's bytes and their count at its start (stb::TObject id)
         m.moves = [](uint32_t object) {
-            const uint32_t a = ld32(object), b = ld32(object + 4);
-            const uint32_t text = a >= 0x10000000u && a < 0x50000000u ? a : b, size = text == a ? b : a;
-            if (text < 0x10000000u || text >= 0x50000000u || size == 0 || size > 32) return false;
-            std::string name(cstr(text, size).c_str());
+            const std::string name = demo_scene::stb_object_name([](uint32_t a) { return ld32(a); }, [](uint32_t a) { return ld8(a); }, object);
+            if (name.empty()) return false;
             const bool moves = std::find(g_through_hold.begin(), g_through_hold.end(), name) != g_through_hold.end();
             static std::set<uint32_t> noted;
             if (noted.size() > 64) noted.clear();

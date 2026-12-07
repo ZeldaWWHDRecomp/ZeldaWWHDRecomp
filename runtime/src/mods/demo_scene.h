@@ -233,6 +233,21 @@ struct HoldMemory {
     uint32_t function_update = 0;  // the update routine of a function-valued value (its +8)
 };
 inline constexpr uint32_t kActorValueCount = 14;
+// TAdaptor_actor's tracks: translation x..z (3..5), rotation x..z (6..8), scaling x..z (9..11)
+inline constexpr uint32_t kTrackValues[2] = {3, 12};
+// An STB object's name: its id {data +0, size +4 with its NUL} (stb::TObject); the data lies in the demo's STB, which
+// may sit in the port's own arena above guest memory (0x6003D...). Empty when it isn't one.
+inline std::string stb_object_name(const std::function<uint32_t(uint32_t)>& ld32, const std::function<uint8_t(uint32_t)>& ld8, uint32_t object) {
+    const uint32_t text = ld32(object), size = ld32(object + 4);
+    if (text < 0x10000000u || size < 2 || size > 32) return {};
+    std::string name;
+    for (uint32_t i = 0; i + 1 < size; ++i) {
+        const char ch = char(ld8(text + i));
+        if (!ch) break;
+        name += ch;
+    }
+    return name;
+}
 inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32_t update_time) {
     auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
     if (!at(control)) return 0;
@@ -267,7 +282,7 @@ inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32
         }
         // its tracks: every curve-valued value (position, rotation, scale) ages a frame too, read off its curve
         if (m.function_update && m.moves && m.update_function && m.moves(object))
-            for (uint32_t i = 2; i < kActorValueCount; ++i) {
+            for (uint32_t i = kTrackValues[0]; i < kTrackValues[1]; ++i) {
                 const uint32_t v = values + i * 0x14, age = m.ld32(v + 4);
                 if (m.ld32(v + 8) != m.function_update || age == 0xFFFFFFFFu) continue;
                 m.st32(v + 4, age + 1);

@@ -105,9 +105,25 @@ void test_clips_through_hold() {
         assert(D::clips_through_hold(m, control, update_time) == 1 && D::clips_through_hold(m, control, update_time) == 1);
         assert(mem[pos + 4] == 9 && std::fabs(as_f(mem[pos]) - 9.f) < 1e-3f && mem[v + 0x14 + 4] == 10);
         assert(outputs.size() == 4 && std::fabs(outputs[3] - 9.f) < 1e-3f);  // the clip frame and the position, twice
+        // only its tracks (translation, rotation, scaling: values 3..11) move: a function-valued value 2 or 12 waits
+        const uint32_t v2 = v + 2 * 0x14, v12 = v + 12 * 0x14;
+        mem[v2 + 4] = 5, mem[v2 + 8] = update_fn, mem[v12 + 4] = 5, mem[v12 + 8] = update_fn;
+        assert(D::clips_through_hold(m, control, update_time) == 1 && mem[pos + 4] == 10 && mem[v2 + 4] == 5 && mem[v12 + 4] == 5);
         m.moves = [&](uint32_t) { return false; };                          // not a walker: its position waits
-        assert(D::clips_through_hold(m, control, update_time) == 1 && mem[pos + 4] == 9);
+        assert(D::clips_through_hold(m, control, update_time) == 1 && mem[pos + 4] == 10);
         m.moves = nullptr;
+    }
+    // an STB object's name: its id may lie in the port's arena above guest memory (the demo's STB at 0x6003D...)
+    {
+        std::map<uint32_t, uint32_t> w;
+        std::map<uint32_t, uint8_t> b;
+        w[0x21000000] = 0x6003D96C, w[0x21000004] = 3;
+        b[0x6003D96C] = 'D', b[0x6003D96D] = 'k', b[0x6003D96E] = 0;
+        auto r32 = [&](uint32_t a) { auto i = w.find(a); return i == w.end() ? 0u : i->second; };
+        auto r8 = [&](uint32_t a) { auto i = b.find(a); return i == b.end() ? uint8_t(0) : i->second; };
+        assert(D::stb_object_name(r32, r8, 0x21000000) == "Dk");
+        w[0x21000000] = 0x100;  // not an address
+        assert(D::stb_object_name(r32, r8, 0x21000000).empty());
     }
     assert(D::clips_through_hold(m, 0, update_time) == 0);
 }
