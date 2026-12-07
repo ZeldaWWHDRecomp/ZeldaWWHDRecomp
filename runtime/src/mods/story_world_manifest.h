@@ -155,7 +155,7 @@ inline bool condition_matches(const Condition&c,Quest quest,Item item,Flag flag,
 struct SceneCameraKey {WorldPoint eye,target;unsigned frames=0;bool operator==(const SceneCameraKey&)const=default;};
 struct SceneChoiceOption {std::string text,next;size_t next_step=0;bool operator==(const SceneChoiceOption&)const=default;};
 struct SceneStep {
-    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo };
+    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo,Switch };
     Kind kind=Kind::Wait; std::string actor,target_actor,text,sound;
     std::string id,next,clip,quest_place,cue,music_action,particle,easing="linear";
     std::vector<size_t> successors;std::vector<SceneCameraKey> camera_keys;
@@ -165,6 +165,8 @@ struct SceneStep {
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
+    // Kind::Switch: a switch of the mod stage Link is in, by its name (a manifest switch name) or number (-1: by name)
+    std::string switch_name;int switch_no=-1;bool switch_on=true;
     bool operator==(const SceneStep&)const=default;
 };
 struct ManifestScene {
@@ -965,6 +967,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","eye_offset","target_offset","half_life","frames","seconds"});
             else if(type=="animation")step_keys=keys(fields,{"type","actor","clip","blend_seconds","loop"});
             else if(type=="walk")step_keys=keys(fields,{"type","actor","points","quest_place","speed","frames","seconds"});
+            else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
             else if(type=="music")step_keys=keys(fields,{"type","cue","action","fade_frames"});
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
@@ -1021,6 +1024,15 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 else p.particle_has_position=true;
                 if(st.object.contains("scale")&&!number(st.get("scale"),0.1,4,p.particle_scale))return why="particle scale must be 0.1..4",false;
                 if(st.object.contains("alpha")){if(!integer(st.get("alpha"),0,255))return why="particle alpha must be 0..255",false;p.particle_alpha=unsigned(st.get("alpha").number);}
+            }
+            else if(type=="switch"){
+                // a switch of the mod stage Link is in (as the game's actors switch dSv_info's stage bits): the game's own
+                // actors watching it (a gate, the water) react as in play, ordering their own event when the scene ends
+                p.kind=SceneStep::Kind::Switch;const auto& sw=st.get("switch");
+                if(sw.type==Value::String){if(!id(sw))return why="switch step: switch is a switch name of the mod's stages or a number 0..127",false;p.switch_name=sw.text;}
+                else if(!integer(sw,0,127))return why="switch step: switch is a switch name of the mod's stages or a number 0..127",false;
+                else p.switch_no=int(sw.number);
+                if(st.object.contains("on")){if(st.get("on").type!=Value::Bool)return why="switch step: on is true or false",false;p.switch_on=st.get("on").boolean;}
             }
             else if(type=="demo"){
                 p.kind=SceneStep::Kind::Demo;demo_scene::Demo demo;

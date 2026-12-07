@@ -79,6 +79,7 @@ struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,sci
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
+StageSwitchHook g_stage_switch;  // set_stage_switch_hook: mod_stages (the mod stage Link is in)
 RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
@@ -507,7 +508,14 @@ public:
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}
             return true;
-        }else if(step.kind==SceneStep::Kind::Particle){
+        }else if(step.kind==SceneStep::Kind::Switch){
+            // a switch of the mod stage Link is in; the actors that watch it react as in play (a gate orders its own
+            // event, which the game plays once this scene has ended)
+            std::string why;
+            if(!g_stage_switch||!g_stage_switch(g_entries[g_current].mod,step.switch_name,step.switch_no,step.switch_on,why))
+                LOG("[scenes] %s:%s switch step not done: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),g_stage_switch?why.c_str():"no mod stages in this session");
+            return true;
+else if(step.kind==SceneStep::Kind::Particle){
             if(!g_cpu||!owns(call(kPlay))||!same_room(call(kPlay)))return false;
             WorldPoint where=step.position;
             if(step.actor=="link"){
@@ -704,6 +712,7 @@ bool request(const std::string& mod,const std::string& id){
         if(!g_queue.push(i,active))return false;g_pending.insert(i);return true;
     }return false;
 }
+void set_stage_switch_hook(StageSwitchHook hook){g_stage_switch=std::move(hook);}
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step){
     for(const auto& e:g_entries){const auto& s=e.scene;
         if(e.mod!=mod||s.trigger!=kind)continue;
