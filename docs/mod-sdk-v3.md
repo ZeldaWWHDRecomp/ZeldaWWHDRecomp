@@ -1932,11 +1932,18 @@ too long, refuses the package as an unknown requirement.
 | `camera_path` | 2–16 `points` with `eye`, `target`, and outgoing `frames`; final point omits `frames`; optional `easing: "linear"` or `"smoothstep"` |
 | `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2) |
 | `animation` | Owned skinned `actor`, named `clip`; optional `blend_seconds`, `loop` (default true); starts immediately |
-| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place` |
+| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place`; or a placed villager with a walk of its own (`uo1`–`uo3`, `um1`, `um2`) and 2–16 `points`: see below |
 | `choice` | `text`, exactly two `options: [{"text": "…", "next": "step-id"}, …]`, deadline; optional `default: 0` or `1` |
 | `music` | Textual `cue`, `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
 | `particle` | `effect: "auction-sparkle"` or `"beacon-sparkle"`; exactly one `actor` or world XYZ `position`; optional `scale` and `alpha`; emits once |
 | `end` | Optional `then` actions |
+
+A villager's walk is played the way the game plays villagers in its cutscenes: as a demo with a position track along the points and a turning track, while the villager walks on its own walk clip and stands on its wait clip.
+- The first point is where it starts. It is put there if it stands elsewhere.
+- `speed` is in units a second: 0.5 to 2 times the villager's own pace (`uo2`: 15 to 60). The default is its pace.
+- The step lasts as long as its points take at that speed. `frames` and `seconds` aren't used.
+- At each corner it turns around the point over a few frames.
+- Villagers that borrow another's walk (`ub`, `uw`, `sa`) walk only on their routes (`path`); in a scene they `move`.
 
 Character references name a placed actor ID or `link` where supported. Movement
 and facing support placed residents and mod actors; they cannot move or turn Link, signs

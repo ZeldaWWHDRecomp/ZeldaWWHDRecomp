@@ -4,6 +4,9 @@
 // stage change (door, death, a stage set by mod code) dCam_getBody returns 0x248 (the camera process is gone,
 // the body is at +0x248), and dCamera_c::Stop on it wrote to guest 0x24C (the crash this test is for); after a
 // loaded state or once the next stage is up it returns another camera, which goes on unstopped.
+// --first-frame: the demo manager's first update of a playing demo already gives the demo's values to its
+// characters (manager_update), before the actors run and are drawn; before, that waited for poll() to mark the
+// demo playing after the logic step, and the first played frame showed them as they stood before the demo.
 #include "mods/story_demo.h"
 #include "mods/story_demo_parts.h"
 #include "mods/story_mail.h"
@@ -69,6 +72,85 @@ uint32_t game(Cpu*, uint32_t fn, std::initializer_list<uint32_t> args) {
     default: return 0;
     }
 }
+constexpr uint32_t kDemoFile = 0x101D6004, kDemoMode = 0x101D6010, kDemoPool = 0x101D5FFC, kDemoFrame = 0x101D6008;
+constexpr uint32_t kActor = 0x20300000, kSlot = 0x20301000, kPool = 0x20301800, kProcess = 0x1234;
+constexpr uint32_t CharacterCount = 0x03C, Characters = 0x400, Stb = 0xF80, kManagerUpdate = 0x025291C8;
+unsigned updates = 0;
+void (*update_hook)(Cpu*) = nullptr, (*create_hook)(Cpu*) = nullptr;
+constexpr uint32_t kManagerCreate = 0x02528CEC;
+// the game's dDemo_manager_c::update: this frame's track values in the character's demo slot
+void original(Cpu* c, uint32_t fn) {
+    if (fn == kManagerCreate) {  // dDemo_manager_c::create: the game plays our data from here, frame 0 in the slots
+        st32(kDemoFile, kArena + Stb); st32(kDemoMode, 1);
+        st16(kSlot + 4, 2 | 8);
+        st32(kSlot + 8, f32_as_u32(100.f)); st32(kSlot + 12, f32_as_u32(200.f)); st32(kSlot + 16, f32_as_u32(300.f));
+        st16(kSlot + 0x20, 0); st16(kSlot + 0x22, 0x4000); st16(kSlot + 0x24, 0);
+        return;
+    }
+    if (fn != kManagerUpdate) return;
+    ++updates;
+    st16(kSlot + 4, 2 | 8);  // translation and rotation set
+    st32(kSlot + 8, f32_as_u32(100.f)); st32(kSlot + 12, f32_as_u32(200.f)); st32(kSlot + 16, f32_as_u32(300.f));
+    st16(kSlot + 0x20, 0); st16(kSlot + 0x22, 0x4000); st16(kSlot + 0x24, 0);
+    c->r[3] = 1;
+}
+uint32_t demo_game(Cpu* c, uint32_t fn, std::initializer_list<uint32_t> args) {
+    std::vector<uint32_t> a(args);
+    if (fn == 0x02526E70) return a.size() == 2 && a[0] == kPool && a[1] == 1 ? kSlot : 0;  // dDemo_object_c::getActor
+    return game(c, fn, args);
+}
+// a demo whose character stands at 5,5,5 facing 0, at its phase with the game's demo state as given
+void demo_at(uint32_t phase, uint32_t file, uint32_t mode) {
+    story_demo::configure(kArena, demo_game, original);
+    st32(kArena, kMarker);
+    st32(kArena + Phase, phase);
+    st32(kArena + CharacterCount, 1);
+    st32(kArena + Characters, kActor); st32(kArena + Characters + 4, kProcess);
+    std::memset(mem::ptr(kActor), 0, 0x400);
+    std::memset(mem::ptr(kSlot), 0, 0x80);
+    st32(kActor + 4, kProcess);
+    st8(kActor + 0x2DC, 1);  // its demo slot
+    for (uint32_t k = 0; k < 12; k += 4) st32(kActor + 0x314 + k, f32_as_u32(5.f));
+    st32(kDemoPool, kPool); st32(kDemoFile, file); st32(kDemoMode, mode); st32(kDemoFrame, 0);
+    updates = 0;
+}
+bool at_track(uint32_t actor) {
+    return u32_as_f32(ld32(actor + 0x314)) == 100.f && u32_as_f32(ld32(actor + 0x318)) == 200.f && u32_as_f32(ld32(actor + 0x31C)) == 300.f && ld16(actor + 0x32A) == 0x4000;
+}
+int first_frame() {
+    Cpu cpu{};
+    story_demo::configure(kArena, demo_game, original);
+    story_demo::install([](uint32_t) { return std::string(); }, [](uint32_t fn, void (*f)(Cpu*)) {
+        if (fn == kManagerUpdate) update_hook = f;
+        if (fn == kManagerCreate) create_hook = f;
+    });
+    assert(update_hook && create_hook);
+    // the demo created in the event step, after the frame's demo update (n48h: home1): the game's create puts frame 0 in
+    // the slots and the character takes it there, before this frame is drawn and before any update
+    demo_at(1, 0, 0);
+    cpu.r[3] = kArena + Stb;
+    create_hook(&cpu);
+    assert(updates == 0 && at_track(kActor));
+    // the first update of the playing demo (the game started our data; poll() hasn't run yet): the character is on
+    // its track in this update, before it is drawn
+    demo_at(1, kArena + Stb, 1);
+    cpu.r[3] = 0;
+    update_hook(&cpu);
+    assert(updates == 1 && cpu.r[3] == 1 && at_track(kActor));
+    // marked playing: every update, as before
+    demo_at(2, kArena + Stb, 1);
+    update_hook(&cpu);
+    assert(updates == 1 && at_track(kActor));
+    // not playing yet (the game hasn't started the data), or another demo's data: the character stays where it is
+    demo_at(1, kArena + Stb, 0);
+    update_hook(&cpu);
+    assert(updates == 1 && !at_track(kActor) && u32_as_f32(ld32(kActor + 0x314)) == 5.f);
+    demo_at(1, 0x30000000, 1);
+    update_hook(&cpu);
+    assert(updates == 1 && !at_track(kActor));
+    std::puts("story_demo_release_test --first-frame: ok");
+    return 0;
+}
 void* map(uint32_t at, uint32_t bytes) {
 #ifdef _WIN32
     return VirtualAlloc(mem::ptr(at), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -86,11 +168,13 @@ void running(uint32_t camera) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     assert(map(0x101D0000, 0x30000) == mem::ptr(0x101D0000));
     assert(map(0x10470000, 0x10000) == mem::ptr(0x10470000));  // mDemoArcName
     assert(map(kArena, 0x10000) == mem::ptr(kArena));
     assert(map(0x20100000, 0x1000) == mem::ptr(0x20100000) && map(0x20200000, 0x1000) == mem::ptr(0x20200000));
+    assert(map(0x20300000, 0x2000) == mem::ptr(0x20300000));
+    if (argc > 1 && std::strcmp(argv[1], "--first-frame") == 0) return first_frame();
     Cpu cpu{};
 
     // skipped or ended on its own: the same camera is stopped again (back to the scene's held camera)
