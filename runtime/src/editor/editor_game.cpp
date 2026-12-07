@@ -1435,6 +1435,19 @@ public:
     bool prepare_model(const std::string& mod, const std::string& dir, const Value& model, std::string& note, std::string& why) override {
         (void)why;
         // the model tool runs on a thread of its own; the game takes the result at its next pass
+        if (model.get("kind").string() == "game_clips") {
+            // a game character's clips: the renamed copy of its archive with them (game_clips.py), registered for the
+            // game's file reads; a demo's model actor naming <archive>M plays them (an archive the game holds already
+            // is read again when it next loads)
+            std::thread([mod, dir, model] {
+                std::string w;
+                if (!guestmods::editor_prepare_game_clips(mod, dir, mods::packages::package_data_directory(mod), model, w))
+                    return set_status("Model " + model.get("id").string() + " could not be prepared: " + w);
+                set_status("Model " + model.get("id").string() + " is ready: a demo's model actor with archive " + model.get("archive").string() + "M plays its clips");
+            }).detach();
+            note = "The clips are being added to a copy of " + model.get("archive").string() + " (" + model.get("archive").string() + "M); a demo's model actor with that archive plays them.";
+            return true;
+        }
         if (model.get("kind").string() == "kit") {
             // a kit model: built from the player's game files (kit_model.py), registered like a game piece; a changed
             // model is a new archive (its identity follows its content), so the live actors take it
