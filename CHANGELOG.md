@@ -710,6 +710,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod actors: code poses on a skinned model without clips did nothing.** The game moves a model's bones only while a
+  clip plays, so `wwhd_actor_pose` (and the searchlight's head) never reached the picture of a model that has none, such
+  as the sky island's beacons. Such a model now gets one clip, `rest` (its bind pose), and plays it; a pose that can't be
+  applied is refused with a log line instead of being kept silently.
 - **Mod scenes: stray frames at a talk's or a demo's end.** After a talk box closed, a few frames of the talk camera
   with the HUD showed before the scene the talk started; between two demos, the last picture held for half a second
   and could differ from where the demo's camera ended. The scene's event is now ordered before the talk ends, so the

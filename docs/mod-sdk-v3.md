@@ -1824,6 +1824,9 @@ and a `scale`. `wwhd/pose.h` has the mathematics for them (sines, quaternions, a
 | `WWHD_BONE_REPLACE` | instead of the clip's values; without it they are added to them (the turn after the clip's, the move and the scale on top) |
 | `WWHD_BONE_ACTOR_SPACE` | given in the actor's own space (origin at its position, +z ahead, +y up) whatever the bones above do; without it a turn is about the bone's own axes and a move along its parent's |
 
+- A skinned model without clips of its own gets one, `rest` (its bind pose, two frames), and plays it: the game moves a
+  model's bones only while a clip plays, so poses need one. `wwhd_actor_play(actor, "rest", ...)` goes back to it. A model
+  with clips gets no `rest`. An actor that can't be posed (its model isn't skinned) refuses the pose (0) and the log says why.
 - The pose is applied after the clip's blend and never goes into the next one, so clips keep changing with their blends
   underneath it. `weight` (0 to 1) fades it: raise it over some steps to take a bone over from the clip, and lower it to give
   it back.

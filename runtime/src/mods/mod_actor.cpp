@@ -1352,7 +1352,13 @@ void material_refreshed(Cpu*,uint32_t model){
 }
 unsigned bone_index(Cpu*c,const Identity&id,const std::string& name){const uint32_t a=resolve(c,id);if(!a)return 0;const auto& names=declaration(a)->rig.joint_names;const auto it=std::find(names.begin(),names.end(),name);return it==names.end()?0:unsigned(it-names.begin())+1;}
 bool set_pose(Cpu*c,const Identity&id,const std::vector<std::pair<unsigned,pose::Bone>>& bones){
-    const uint32_t a=resolve(c,id),b=a?rig_block(a):0,morf=b?ld32(a+Morf):0;if(!morf)return false;const size_t count=declaration(a)->rig.joint_names.size();
+    const uint32_t a=resolve(c,id),b=a?rig_block(a):0,morf=b?ld32(a+Morf):0;
+    if(!morf){  // nothing would move it: refused, and said once per actor
+        static std::set<std::pair<std::string,std::string>> told;
+        if(a&&told.insert({id.mod,id.id}).second)LOG("[mod_actor] %s:%s: pose refused: %s",id.mod.c_str(),id.id.c_str(),!declaration(a)->skinned?"its model is not skinned (no bones to pose)":!ld32(a+Morf)?"its model has no animation player":"its bones are not set up");
+        return false;
+    }
+    const size_t count=declaration(a)->rig.joint_names.size();
     for(const auto&[i,bone]:bones)if(i>=count||!pose::valid(bone))return false;
     for(const auto&[i,bone]:bones)write_pose(b,i,bone);
     unsigned posed=0;for(unsigned i=0;i<count;++i)posed+=ld32(b+Poses+i*PoseBytes)!=0;st32(b+Posed,posed);

@@ -16,7 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import actor_model as static  # noqa: E402
 
 require = static.require
-VERSION = 2
+VERSION = 3
+REST_CLIP, REST_END = 'rest', 1  # the clip a skinned model without clips gets (skinned_model_validation.h kRestClip)
 MAX_CLIPS = 64  # runtime/src/mods/mod_actor_clip.h kMaxClips
 MAX_FRAMES = 900
 MAX_SAMPLE_BYTES = 2 * 1024 * 1024
@@ -152,6 +153,15 @@ def clips(model):
             rows.append(dict(name=model['bones'][index]['name'], rotation=rotation, translation=translation, samples=sampled))
         require(total_bytes <= MAX_SAMPLE_BYTES, 'animation sample budget exceeds 2 MiB')
         result.append(dict(name=name, frames=end + 1, end=end, bones=rows))
+    if not animations:
+        # A skinned model without clips gets one: "rest", its bind pose. The game's animation player (mDoExt_McaMorf)
+        # poses a model's joints only while it plays a clip; without one, code's poses (wwhd_actor_pose) and the
+        # searchlight's head never reach the picture (skinned_model_validation.h kRestClip).
+        rows = [dict(name=model['bones'][index]['name'], rotation=_euler(doc['nodes'][node].get('rotation', (0., 0., 0., 1.))),
+                     translation=tuple(x * 100 for x in doc['nodes'][node].get('translation', (0., 0., 0.))), samples={})
+                for index, node in enumerate(joint_nodes)]
+        rows[0]['samples'] = {'rotation': [rows[0]['rotation']] * (REST_END + 2)}  # one curve: the root held where it is
+        result.append(dict(name=REST_CLIP, frames=REST_END + 1, end=REST_END, bones=rows))
     return result
 
 
