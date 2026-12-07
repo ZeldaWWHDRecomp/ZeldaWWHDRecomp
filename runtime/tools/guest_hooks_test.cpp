@@ -277,6 +277,10 @@ namespace editor { bool launch_mode(){return false;} }  // a start without --edi
 #endif
 namespace story_room_paths { bool declare(const std::string&,const std::vector<story_room_path::Path>&,std::string&){return true;} bool declared(){return false;} void set_memory(uint32_t){} }  // the mod paths' records (none here)
 // Island buildings: the loader asks for the pieces its actors use (none here) and builds nothing.
+// a lamp's catch (search_find.h): the request it gets, and its answer
+namespace search_find { Request fixture_last; bool fixture_ok=true; unsigned fixture_starts=0, fixture_ticks=0;
+    void configure(uint32_t) {} bool active() {return false;} void tick(Cpu*) {++fixture_ticks;}
+    bool start(Cpu*,const Request& r,std::string& why) {++fixture_starts;fixture_last=r;if(!fixture_ok)return why="fixture",false;return true;} }
 // mod stages (mod_stages.h): none in the loader tests
 namespace mod_stages {
 static bool fixture_has_corner_map = false;
@@ -1319,6 +1323,20 @@ int main() {
     // the declared size (mod_actor::scale_refusal)
     c.r[3]=first_handle;c.f[1].ps0=0.4;c.f[2].ps0=0.4;c.f[3].ps0=12.5;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==1&&mod_actor::scale_set.z==12.5f&&mod_actor::scale_set.x==0.4f);
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
+    // wwhd_search_find: the lamp in r3, the lens in f1..f3, the stage in r4, room r5, point r6; a game stage goes to the
+    // catch as it is, the catch's refusal returns 0, and a bad handle or stage never reaches it
+    {
+        const bool identity=mod_actor::particle_identity;mod_actor::particle_identity=true;
+        const uint32_t stage=data_base+0x980;std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"majroom");
+        auto find=[&](uint32_t handle,uint32_t room){c.pc=data_base+0x100;c.r[3]=handle;c.r[4]=stage;c.r[5]=room;c.r[6]=2;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;
+            guestmods::svc_search_find(&c);return c.r[3];};
+        assert(find(first_handle,1)==1&&search_find::fixture_starts==1&&search_find::fixture_last.stage=="majroom"&&search_find::fixture_last.room==1&&
+               search_find::fixture_last.point==2&&search_find::fixture_last.lens[2]==30.f&&search_find::fixture_last.lamp==0x10008000);
+        search_find::fixture_ok=false;assert(find(first_handle,1)==0&&search_find::fixture_starts==2);search_find::fixture_ok=true;
+        assert(find(first_handle,64)==0&&find(0xDEAD,1)==0&&search_find::fixture_starts==2);
+        std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"toolongname");assert(find(first_handle,1)==0&&search_find::fixture_starts==2);
+        mod_actor::particle_identity=identity;
+    }
     // wwhd_light_spot: lens and spot in f1..f6, the radius in f7, the colour in r3; up to 8 a step (light_spot.h); refused
     // with the lens on the spot
     for(int k=0;k<9;++k){c.f[1].ps0=0;c.f[2].ps0=3000;c.f[3].ps0=0;c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[7].ps0=400;c.r[3]=0xFFF0C8;

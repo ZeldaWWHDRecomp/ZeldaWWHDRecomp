@@ -833,6 +833,22 @@ int main() {
         for (const auto& a : r.get("rooms").array[0].get("actors").array)
             if (a.get("name").string() == "Tn") z = uint32_t(a.get("angle_z").number);
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
+        // "search_events": the fortress's three searchlight catch events in the stage's list (wwhd_search_find), as a
+        // caught searchlight gets them; refused when not a boolean
+        {
+            std::string with = sky;
+            with.replace(with.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": true");
+            std::vector<Stage> o;
+            std::string w;
+            assert(parse(parse_json(with), o, w) && o[0].search_events);
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            unsigned searches = 0;
+            for (const auto& e : rr.get("events").array) searches += e.get("search").type == Value::String;
+            assert(searches == 3);
+            std::string bad = sky;
+            bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
+            assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
+        }
     }
 
 

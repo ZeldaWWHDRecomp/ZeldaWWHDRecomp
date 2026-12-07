@@ -207,6 +207,30 @@ void svc_actor_particle(Cpu* c){
     c->r[3]=story_particles::burst_named(c,name,
         {{state.position.x,state.position.y,state.position.z},room},{scale,alpha});
 }
+// wwhd_search_find (search_find.h): the lamp's handle in r3, the lens in f1..f3, the stage in r4, room r5, point r6
+void svc_search_find(Cpu* c){
+    const Cpu caller=*c;
+    auto& mod=owner(c);const uint32_t handle=c->r[3],stage_ptr=c->r[4],room=c->r[5],point=c->r[6];
+    const float lens[3]={float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)};
+    std::string stage;
+    const auto binding=actor_binding(c,handle,mod.id);
+    const bool valid=!g_actor_draw_callback&&binding&&mod_string(mod,stage_ptr,40,stage)&&room<64&&point<256&&
+        std::isfinite(lens[0])&&std::isfinite(lens[1])&&std::isfinite(lens[2]);
+    *c=caller;c->r[3]=0;
+    if(!valid){LOG("[search_find] %s: refused (not one of the mod's actors, or a bad stage, room or point)",mod.id.c_str());return;}
+    const uint32_t lamp=mod_actor::resolve(c,g_actor_identities.at(handle));
+    *c=caller;c->r[3]=0;
+    if(!lamp){LOG("[search_find] %s: the lamp is not in the world",mod.id.c_str());return;}
+    // "stage:<id>": one of this mod's own stages (by its game name); anything else a game stage
+    std::string name=stage;
+    if(stage.rfind("stage:",0)==0){name=mod_stages::resolve(stage.find('/')==std::string::npos?"stage:"+mod.id+"/"+stage.substr(6):stage);
+        if(name.empty()){LOG("[search_find] %s: no built stage %s",mod.id.c_str(),stage.c_str());return;}}
+    if(name.empty()||name.size()>7){LOG("[search_find] %s: \"%s\" is not a stage",mod.id.c_str(),stage.c_str());return;}
+    search_find::Request r;r.lamp=lamp;r.pid=ld32(lamp+4);r.lens[0]=lens[0];r.lens[1]=lens[1];r.lens[2]=lens[2];r.stage=name;r.room=room;r.point=point;
+    std::string why;
+    if(!search_find::start(c,r,why)){*c=caller;c->r[3]=0;LOG("[search_find] %s: refused: %s",mod.id.c_str(),why.c_str());return;}
+    *c=caller;c->r[3]=1;
+}
 void svc_particle_at(Cpu* c){
     const Cpu caller=*c;
     auto& mod=owner(c);const uint32_t name_ptr=c->r[3],alpha=c->r[4];

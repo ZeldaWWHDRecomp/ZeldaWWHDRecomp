@@ -19,6 +19,9 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: a mod lamp catches Link as the Forsaken Fortress's searchlight does.** `wwhd_search_find` plays the
+  fortress's own catch (its event and camera, Link turning to the light, the alarm stopping) and sends Link to the
+  mod's place; a mod stage gets the catch events with `"search_events": true`.
 - **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
   `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
   and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a

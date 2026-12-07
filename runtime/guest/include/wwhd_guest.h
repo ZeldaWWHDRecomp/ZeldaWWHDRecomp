@@ -267,6 +267,14 @@ u32 wwhd_light_spot(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 s
 /* The same with a strength (0.1..4, 1 as wwhd_light_spot): how bright the pool is; the game's light takes its colour in
  * floats, so 2 lights twice as much. One call a lamp instead of two for a brighter pool. */
 u32 wwhd_light_spot_strength(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,f32 strength,u32 rgb);
+/* A lamp's catch, as the Forsaken Fortress's searchlight catches Link (d_a_obj_search modeFind): the lamp (one of
+ * this mod's actors) orders the fortress's catch event (Search_Light_Find; _With_Barrel with Link in a barrel, _Wall
+ * with his back to a wall) with its camera; Link turns to face the lens; when the event ends the alarm SE 0x834 stops
+ * (start it yourself when the light finds him) and Link goes to `stage` ("stage:<id>" of this mod's own stages, or a
+ * game stage name) room / point. The stage needs the catch events: "search_events": true on a mod stage (or a caught
+ * searchlight in it). Returns 0 (and logs why) when a catch or event already runs, Link isn't in the world, the lamp
+ * isn't this mod's, or the stage has no catch events; 1 when the catch starts. */
+u32 wwhd_search_find(wwhd_actor_handle lamp,f32 lens_x,f32 lens_y,f32 lens_z,const char* stage,u32 room,u32 point);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
 /* Clips from code (docs/mod-sdk-v3.md "Clips from code"). Frames count from 0, 30 to a second at speed 1, as authored.
  * wwhd_actor_play starts a clip at start_frame, blending from the pose shown now over blend_seconds (0..2); speed 0 holds,
