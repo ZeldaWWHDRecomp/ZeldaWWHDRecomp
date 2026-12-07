@@ -986,12 +986,22 @@ A script that plays as Link needs these:
   of a fall or a hit.
 - Commands that change the game (`set_stage_switch`, `reset_stage_save`) run at once from a script: the script runs
   on the game thread.
+- **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
+  stick for some frames (60 a second), as a player would, including on the title screen and in its file select
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
+  `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
+  (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
+  `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
+  `"how": "remove"` only deletes them (no drop, no death switch).
 
 | Command | Parameters | What it does |
 | --- | --- | --- |
 | `help` | `command`? | the commands and their parameters |
-| `list_mods` | | the active mods the editor can open |
-| `open_mod` | `mod` | open another mod |
+| `list_mods` | | the active mods the editor can open; a code-only package (a guest or native mod with no actors, models, scenes or quests, such as a test bot) is listed with `code_only` and `editable: false` |
+| `open_mod` | `mod` | open another mod; a code-only package opens for `check_package` only (the editor never opens one by itself) |
 | `new_mod` | `id`, `name`, `author`?, `description`?, `stages`?, `confirm` | create a new, empty mod, turn it on in the current mod profile and open it (needs `"confirm": true`; refused when the id is taken); `"stages": true` makes a mod of stages only, which needs no Story Notebook |
 | `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content |
 | `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it |
@@ -1049,9 +1059,10 @@ A script that plays as Link needs these:
 | `get_water` | `id`, `mod`? | a body of water's parameters in world units, a river's steps and levels |
 | `set_scene` | `id`, `property` (`trigger`, `steps`, `native`), `value`, `mod`? | (`null` removes a trigger or the native version) |
 | `set_quest_step` | `quest`, `step`, `property`, `value`, `mod`? | `place` is `{x, z}` at sea, or inside a building `{stage, room, sea: {x, z}, point}` (or `x`, `y`, `z` instead of `point`); `available` may use `flag` and `not_flag` (a flag id or a list) with its `text` |
+| `batch` | `commands`, `mod`? | several changes of the open mod as one: `commands` is `[{command, params}]` (1 to 64) in order; each runs as on its own (its error stops the batch and names it: `commands[1] (set_stage_field): ...`), the package rules are checked once on the result, one undo step, and on any error nothing is kept. For states that only exist as a whole: a small-key door with its key chest, a switch and the gate it opens renamed together (`sets` and `switch` at once), a scene step that branches are pointed to. Only changes that need no confirmation and no file (those run on their own) |
 | `undo`, `redo`, `history` | | |
 | `validate` | `mod`? | the checks, with the first problem |
-| `check_package` | `mod`? | every problem, each with what it is about; a note that only informs has `"severity": "info"` and doesn't make the package invalid |
+| `check_package` | `mod`? | every problem, each with what it is about; for a code-only package what applies to code: the manifest, the guest module (`mod.elf`) in the package, the mod manager's state (refused, build failed, not enabled, active after a restart, code not confirmed) and each dependency (installed, active); `cannot_edit` says why the editor can't change it. A note that only informs has `"severity"` `info` or `warning` and doesn't make it invalid |
 | `restart_and_return` | `confirm` | save every changed package, start the game again with the same arguments and put Link back where he is (after you choose the Quest Log), in Play or test mode as before (needs `"confirm": true`; not on Android) |
 | `save_package` | `confirm`, `mod`? | write `manifest.json` (needs `"confirm": true`) |
 | `revert_package` | `confirm`, `mod`? | forget unsaved changes (needs `"confirm": true`) |
@@ -1080,6 +1091,10 @@ A script that plays as Link needs these:
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
+| `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
+| `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
+| `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |

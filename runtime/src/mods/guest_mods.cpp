@@ -547,6 +547,32 @@ void note_record_owner(const std::string& mod,const mods::json::Value& manifest)
     for(auto& o:g_owners)if(o.mod==mod){o=std::move(owner);return;}
     g_owners.push_back(std::move(owner));
 }
+// A "game_clips" model's copy of the game's archive with its clips (game_clips.py, game_archive_copies.h): made at a
+// package's load and by the editor's import_model; registered, so a demo's model actor plays the clips from it
+static bool prepare_game_clips_copy(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const story_notebook::ManifestModel& model,std::string& why){
+    try {
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
+        const std::string name=game_archive_copies::copy_name(model.game_archive);
+        if(name.empty())throw std::runtime_error("the archive name "+model.game_archive+" is too long for its copy");
+        const auto source=std::filesystem::path(package_dir)/model.source;
+        const auto out=std::filesystem::path(data_dir)/"game_copies"/(name+".szs");
+        std::filesystem::create_directories(out.parent_path());
+        auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",model.game_archive,"--glb",source.string(),"--out",out.string()});
+        if(!model.game_model.empty())command.insert(command.end(),{"--game-model",model.game_model});
+        const auto process=host::run_process(command);
+        if(!process.error.empty()||process.code!=0){std::string reason=process.error;if(reason.empty())reason=process.output;while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();const auto nl=reason.rfind('\n');throw std::runtime_error(nl==std::string::npos?reason:reason.substr(nl+1));}
+        const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
+        const auto result=mods::json::parse(process.output.substr(line==std::string::npos?0:line+1));
+        game_archive_copies::Copy copy{mod,model.id,result.get("copy").string(),model.game_archive,out.string(),result.get("game_model").string(),{},{}};
+        for(const auto& c:result.get("clips").array)copy.clips.push_back(c.string());
+        for(const auto& t:result.get("textures").array)copy.textures.push_back(t.string());
+        if(!game_archive_copies::add(copy,why))throw std::runtime_error(why);
+        LOG("[world] %s: model %s: %s, the copy of %s with %zu clips of its own",mod.c_str(),model.id.c_str(),copy.name.c_str(),copy.archive.c_str(),result.get("own_clips").array.size());
+        return true;
+    } catch(const std::exception& e) {return why=e.what(),false;}
+}
+
 void load_world(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir,const std::string& data_dir) {
     note_record_owner(mod,manifest);
     mod_actor::configure_world_objects(config::game_dir);
@@ -616,28 +642,10 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
         // a game character's clips (kind game_clips): a renamed player-local copy of the game's archive with them
         // (game_clips.py, game_archive_copies.h), which a demo's model actor plays
         if(model.kind=="game_clips") {
-            try {
-                const auto bridge=BuildBridge::installed(std::string(),false);
-                const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
-                const std::string name=game_archive_copies::copy_name(model.game_archive);
-                if(name.empty())throw std::runtime_error("the archive name "+model.game_archive+" is too long for its copy");
-                const auto source=std::filesystem::path(package_dir)/model.source;
-                const auto out=std::filesystem::path(data_dir)/"game_copies"/(name+".szs");
-                std::filesystem::create_directories(out.parent_path());
-                auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",model.game_archive,"--glb",source.string(),"--out",out.string()});
-                if(!model.game_model.empty())command.insert(command.end(),{"--game-model",model.game_model});
-                const auto process=host::run_process(command);
-                if(!process.error.empty()||process.code!=0){std::string reason=process.error;if(reason.empty())reason=process.output;while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();const auto nl=reason.rfind('\n');throw std::runtime_error(nl==std::string::npos?reason:reason.substr(nl+1));}
-                const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
-                const auto result=mods::json::parse(process.output.substr(line==std::string::npos?0:line+1));
-                game_archive_copies::Copy copy{mod,model.id,result.get("copy").string(),model.game_archive,out.string(),result.get("game_model").string(),{},{}};
-                for(const auto& c:result.get("clips").array)copy.clips.push_back(c.string());
-                for(const auto& t:result.get("textures").array)copy.textures.push_back(t.string());
-                if(!game_archive_copies::add(copy,why))throw std::runtime_error(why);
-                LOG("[world] %s: model %s: %s, the copy of %s with %zu clips of its own",mod.c_str(),model.id.c_str(),copy.name.c_str(),copy.archive.c_str(),result.get("own_clips").array.size());
-            } catch(const std::exception& e) {
-                LOG("[world] %s: model %s is not ready: %s",mod.c_str(),model.id.c_str(),e.what());
-                {std::lock_guard guard(g_world_model_notes_mutex);g_world_model_notes.push_back({mod,"Model "+model.id+" is not ready: "+e.what()});}
+            std::string w;
+            if(!prepare_game_clips_copy(mod,package_dir,data_dir,model,w)) {
+                LOG("[world] %s: model %s is not ready: %s",mod.c_str(),model.id.c_str(),w.c_str());
+                {std::lock_guard guard(g_world_model_notes_mutex);g_world_model_notes.push_back({mod,"Model "+model.id+" is not ready: "+w});}
                 failed_models.push_back(model.id);
             }
             continue;
@@ -857,7 +865,6 @@ void svc_input(Cpu* c) {
 }
 // ---- light spots (light_spot.h; docs/mod-sdk-v3.md "Light spots"): a mod's spots of one step are drawn until its next
 // step, through HD's directed lights as the Forsaken Fortress's searchlights draw theirs (d_a_obj_search _draw)
-std::vector<light_spot::Spot> g_spots_next,g_spots_shown;  // (game thread)
 std::map<std::string,unsigned> g_spots_counted;
 void light_spot_call(Cpu* c,float strength) {
     const uint32_t rgb=c->r[3];
@@ -876,7 +883,8 @@ void light_spot_call(Cpu* c,float strength) {
         return;
     }
     ++n;
-    g_spots_next.push_back(s);
+    if(light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+    light_spot::queue().next.push_back(s);
     c->r[3]=1;
 }
 void svc_light_spot(Cpu* c) {light_spot_call(c,1.f);}
@@ -2212,6 +2220,13 @@ bool editor_prepare_model(const std::string& mod,const std::string& package_dir,
     } catch(const std::exception& e) {return why=e.what(),false;}
 }
 
+bool editor_prepare_game_clips(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry,std::string& why){
+    mods::json::Value manifest;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(story_notebook::model_declaration(entry));
+    std::vector<story_notebook::ManifestModel> models;if(!story_notebook::parse_models(manifest,models,why))return false;
+    if(models.size()!=1||models[0].kind!="game_clips")return why="not a game_clips model",false;
+    return prepare_game_clips_copy(mod,package_dir,data_dir,models[0],why);
+}
+
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_kit_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry){
     // only the declaration: the editor's request may carry preparation options ("replace" after Replace from file, Watch
     // file or an import under a removed model's id), which a declaration doesn't take (issue #281)
@@ -2442,13 +2457,14 @@ void draw_frame(Cpu* c,uint64_t step) {
 // outer, intensity 0, attenuation)
 void light_spots_draw(Cpu* c) {
     static const uint32_t kManager=GD(0x101F8A20),kEnqueueExtra=GC(0x027386D4),kBlack=GD(0x104A01CC);
-    if(g_spots_shown.empty())return;
+    const auto& shown=light_spot::queue().shown;
+    if(shown.empty())return;
     const uint32_t manager=ld32(kManager);
     if(!manager)return;
     static uint32_t scratch=0;  // apex, direction, colour
     if(!scratch)scratch=mem::runtime_alloc(0x30,16);
     if(!scratch)return;
-    for(const auto& s:g_spots_shown){
+    for(const auto& s:shown){
         for(unsigned k=0;k<3;++k){st32(scratch+k*4,f32_as_u32(s.apex[k]));st32(scratch+0xC+k*4,f32_as_u32(s.direction[k]));}
         for(unsigned k=0;k<4;++k)st32(scratch+0x18+k*4,f32_as_u32(s.color[k]));
         Cpu k=*c;
@@ -2457,8 +2473,7 @@ void light_spots_draw(Cpu* c) {
     }
 }
 void logic_service(Cpu* c) {
-    g_spots_shown.swap(g_spots_next);  // this step's spots (the mods' actors ran in it) are drawn until the next
-    g_spots_next.clear();
+    light_spot::end_step();  // this step's spots (the mods' actors ran in it) are drawn until the next
     g_spots_counted.clear();
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.
