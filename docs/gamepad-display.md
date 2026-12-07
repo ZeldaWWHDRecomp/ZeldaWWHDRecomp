@@ -114,7 +114,11 @@ below are canonical USA addresses and are translated through `GD()` for regional
   `+8`, whose descriptor is at `+8`; without a current object, the pending descriptor is at `+4`.
   This mirrors the read-only getter `02006478` without calling guest code.
 - The scene’s item screen at `+17C` has a bag window selector at `+54`: `0..2` are the bag
-  windows and `3` is closed. This covers bags opened inside the ordinary Play state too.
+  windows and `3` is closed. This covers bags opened inside the ordinary Play state too, in TV play,
+  where the GamePad shows the item screen through play. In Off-TV Play (and One screen) the game shows its
+  item screen only in its menu state, and leaving the menu from inside a bag leaves the selector where it
+  was, so there an open bag counts only with the menu state (#958): back in play, the mouse camera
+  captures again.
 - `101F8348`: the UI manager’s screen routing status. `2` denotes the DRC menu overlay; `4` also
   occurs in cutscenes and must not, by itself, trigger PiP.
 - `101F5088`: hdInputManager singleton; `+1D0` is controller routing. `1` is GamePad with TV

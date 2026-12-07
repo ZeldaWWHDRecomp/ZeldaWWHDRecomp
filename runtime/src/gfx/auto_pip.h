@@ -89,8 +89,12 @@ inline bool gamepad_menu_state(uint32_t descriptor, uint32_t routing, uint32_t c
 // A game menu on the GamePad's touch screen (the item menu with its drags onto X / Y / R, the map, the bottles...),
 // in TV play (1) or in Off-TV Play (2), where the GamePad picture is the only one: the menus gamepad_menu_state
 // finds in TV play. One screen mode's touches and clicks on that picture ask it (one_screen.h).
+// An open bag window counts only in TV play, where the GamePad shows the item screen through play. In Off-TV Play the
+// game shows its item screen only in its menu state (the scene's state machine), and the bag selector stays where it
+// was when the menu is left from inside a bag (only requestOutAll and finishSaveWindow put it back): a stale bag there
+// held the mouse camera as if a menu were open (#958).
 inline bool gamepad_touch_menu_state(uint32_t descriptor, uint32_t routing, uint32_t controller, bool bag_open = false) {
-    return (controller == 1 || controller == 2) && gamepad_menu_state(descriptor, routing, 1, bag_open);
+    return (controller == 1 || controller == 2) && gamepad_menu_state(descriptor, routing, 1, bag_open && controller == 1);
 }
 // Wind Waker: the metronome flag is on while Link conducts, the scene's song-list states
 // while the GamePad shows the songs (they open a few frames after the flag and close after it).

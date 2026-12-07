@@ -85,7 +85,11 @@ int main() {
     assert(gamepad_menu_state(GD(0x1049EC00), 2, 1));
     assert(gamepad_menu_state(GD(0x1049EC00), 0, 1, true)); // bag may open within Play
     // the game's menus on the GamePad's touch screen, also in Off-TV Play (One screen mode's touches and clicks)
-    assert(gamepad_touch_menu_state(GD(0x1049EC00), 0, 2, true) && gamepad_touch_menu_state(GD(0x1049EC00), 0, 1, true));
+    assert(gamepad_touch_menu_state(GD(0x1049EC00), 0, 1, true));  // TV play: the GamePad's item screen through play
+    // Off-TV Play: a bag selector left open when the menu was left from inside a bag is no menu in play (#958); the
+    // menu state and the overlay routing still are, bag or not
+    assert(!gamepad_touch_menu_state(GD(0x1049EC00), 0, 2, true));
+    assert(gamepad_touch_menu_state(GD(0x1049EC84), 0, 2, true) && gamepad_touch_menu_state(GD(0x1049EC00), 2, 2, true));
     assert(!gamepad_touch_menu_state(GD(0x1049EC00), 0, 2) && !gamepad_touch_menu_state(GD(0x1049EC00), 0, 0, true));
     assert(gamepad_touch_menu_state(GD(0x1049EC84), 0, 2) && !gamepad_touch_menu_state(GD(0x1049EC84), 0, 0));
     assert(!gamepad_touch_menu_state(GD(0x1049ED08), 4, 2));  // Game Over's save window: on the TV
