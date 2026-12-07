@@ -1683,7 +1683,7 @@ wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8
   the log says why once.
 - It is light, not a model: your lamp and its beam are your own models.
 
-A lamp can also light its spot from data, with no code: give the mod actor a `light_spot`. Its `spot` (and `lens`,
+A lamp can also light its spot from data, with no code: give the mod actor (or a game object, such as the game's wall lamp `"actor": "game:lamp"`) a `light_spot`. Its `spot` (and `lens`,
 default the actor's origin) are in the actor's own frame, turned with it (its pitch, then its yaw, as the game turns its
 actors), so a lamp that turns (`wwhd_actor_set_rotation`, its path) sweeps its spot along:
 

@@ -32,6 +32,7 @@
 #include "story_treasure_chest.h"
 #include "story_resident_types.h"
 #include "story_game_objects.h"
+#include "light_spot.h"
 #include "story_room_paths.h"
 #include "story_enemies_summons.h"
 #include "story_resident_routes.h"
@@ -929,9 +930,26 @@ void apply_defeat_switches(){
         if(set_flag(book,sw.mod,sw.spec.switch_flag,true))LOG("[actors] %s:%s set: every enemy naming it is defeated",sw.mod.c_str(),sw.spec.id.c_str());
     }
 }
+// game lamps' lit spots ("light_spot" on a game object, light_spot.h): each step from the live object's place and turn
+// (its shape angle, pitch then yaw, as mod lamps and the game's searchlights turn theirs)
+void game_lamp_spots(Cpu* c){
+    for(auto& a:g_actors){
+        if(!a.game||!a.spec.light_spot.enabled||a.removed||a.process==0xFFFFFFFFu)continue;
+        if(light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+        Cpu call=*c;st32(g_scratch+0x40,0);g_call(&call,kSearch,{a.process,g_scratch+0x40});const uint32_t at=ld32(g_scratch+0x40);
+        if(!at||ld32(at+4)!=a.process)continue;
+        const auto& ls=a.spec.light_spot;
+        const std::array<float,3> o={u32_as_f32(ld32(at+0x314)),u32_as_f32(ld32(at+0x318)),u32_as_f32(ld32(at+0x31C))};
+        const int16_t pitch=int16_t(ld16(at+0x328)),yaw=int16_t(ld16(at+0x32A));
+        light_spot::Spot spot;
+        if(light_spot::make(light_spot::from_actor(o,pitch,yaw,{ls.lens.x,ls.lens.y,ls.lens.z}),light_spot::from_actor(o,pitch,yaw,{ls.spot.x,ls.spot.y,ls.spot.z}),ls.radius,ls.rgb,spot,ls.strength))
+            light_spot::queue().next.push_back(spot);
+    }
+}
 void service(Cpu* c){
     if(!g_installed||!g_scratch)return;
     close_rat_holes();apply_defeat_switches();
+    game_lamp_spots(c);
     if(pose_trace()){static unsigned n=0;if(n++%20==0)for(const auto& a:g_actors)if(!a.removed&&a.process!=0xFFFFFFFFu)trace_drawn(c,a,"step");}
     refresh_link();
     if(g_talk.actor&&g_talk.actor->spec.actor=="resident"){

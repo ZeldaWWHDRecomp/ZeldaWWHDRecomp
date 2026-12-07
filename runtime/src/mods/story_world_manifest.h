@@ -386,8 +386,8 @@ inline bool place(const Value& v,std::string& stage,unsigned& room) {
 // stage, room, position, a turn and a uniform scale inside the entry's limits, and nothing else (no
 // params, flags, then, paths or dialogue). `need`: the manifest's requires.game_objects (0: none).
 inline bool game_object_fields(const Value& v,unsigned need,ManifestActor& a,std::string& why,const story_game_objects::Catalogue& c=story_game_objects::catalogue()) {
-    for(const auto&[key,value]:v.object){bool allowed=false;for(const char*name:{"id","actor","variant","stage","room","position","rotation","scale"})allowed|=key==name;
-        if(!allowed)return why="actor "+a.id+": a game object takes only id, actor, variant, stage, room, position, rotation and scale (not \""+key+"\": no params, flags, then, paths or dialogue)",false;}
+    for(const auto&[key,value]:v.object){bool allowed=false;for(const char*name:{"id","actor","variant","stage","room","position","rotation","scale","light_spot"})allowed|=key==name;
+        if(!allowed)return why="actor "+a.id+": a game object takes only id, actor, variant, stage, room, position, rotation, scale and light_spot (not \""+key+"\": no params, flags, then, paths or dialogue)",false;}
     const std::string ref=story_game_objects::reference(a.actor);const auto* e=c.find(ref);
     if(!e)return why="actor "+a.id+": \""+a.actor+"\" is not in the game objects catalogue",false;
     if(!need)return why="actor "+a.id+": a manifest with game objects names the catalogue version it needs (\"requires\": {\"game_objects\": "+std::to_string(e->since)+"})",false;
@@ -615,6 +615,19 @@ inline float cull_far_of(const ManifestActor& a,bool skinned,float ground){
     if(skinned&&!a.world_object())return kCreatureCullFar;
     return 0;
 }
+// "light_spot" (docs/mod-sdk-v3.md "Light spots"): a mod lamp's or a game lamp's lit spot each step, in the actor's frame
+inline bool light_spot_field(const mods::json::Value& ls,ManifestLightSpot& out,std::string& why){
+    using namespace world_manifest;struct A{ManifestLightSpot light_spot;} a;
+                auto vec=[](const Value& p,WorldPoint& out){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>30000)return false;c[k++]=n.number;}out={float(c[0]),float(c[1]),float(c[2])};return true;};
+    if(!keys(ls,{"spot","lens","radius","strength","color"})||!vec(ls.get("spot"),a.light_spot.spot)||(ls.get("lens").type!=Value::Null&&!vec(ls.get("lens"),a.light_spot.lens)))
+        return why="light_spot is {spot: {x, y, z} in the actor's frame (the lit spot's centre), lens (where the light leaves, default its origin), radius, strength, color}",false;
+    if(ls.get("radius").type!=Value::Null){const Value& r=ls.get("radius");if(r.type!=Value::Number||!(r.number>=light_spot::kMinRadius&&r.number<=light_spot::kMaxRadius))return why="light_spot radius is 20..5000",false;a.light_spot.radius=float(r.number);}
+    if(ls.get("strength").type!=Value::Null){const Value& r=ls.get("strength");if(r.type!=Value::Number||!(r.number>=light_spot::kMinStrength&&r.number<=light_spot::kMaxStrength))return why="light_spot strength is 0.1..4",false;a.light_spot.strength=float(r.number);}
+    if(ls.get("color").type!=Value::Null){const std::string c=ls.get("color").string();if(c.size()!=7||c[0]!='#'||c.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos)return why="light_spot color is \"#rrggbb\"",false;a.light_spot.rgb=uint32_t(std::stoul(c.substr(1),nullptr,16));}
+    light_spot::Spot probe;const WorldPoint& L=a.light_spot.lens,&S=a.light_spot.spot;
+    if(!light_spot::make({L.x,L.y,L.z},{S.x,S.y,S.z},a.light_spot.radius,a.light_spot.rgb,probe,a.light_spot.strength))return why="light_spot: the lens on the spot, or more than 300 m from it",false;
+    a.light_spot.enabled=true;out=a.light_spot;return true;
+}
 inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestActor>& out,std::string& why) {
     using namespace world_manifest;out.clear();std::vector<ManifestModel> models;if(!parse_models(m,models,why))return false;const auto& list=m.get("actors");
     std::vector<story_room_path::Path> room_paths;if(!parse_room_paths(m,room_paths,why))return false;
@@ -649,6 +662,8 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         }
         if(a.game_object()){
             if(!game_object_fields(v,need,a,why))return false;
+            // a game lamp's lit spot (the game's own light, light_spot.h), turned with the object as a mod lamp's is
+            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null&&!light_spot_field(ls,a.light_spot,why))return why="actor "+a.id+": "+why,false;
             if(!admit(a))return false;
             continue;
         }
@@ -718,17 +733,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             const auto mode=collision.get("mode").string();if(mode!="solid"&&mode!="pushable")return why="collision mode must be solid or pushable",false;
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
             }
-            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null){  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
-                auto vec=[](const Value& p,WorldPoint& out){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>30000)return false;c[k++]=n.number;}out={float(c[0]),float(c[1]),float(c[2])};return true;};
-                if(!keys(ls,{"spot","lens","radius","strength","color"})||!vec(ls.get("spot"),a.light_spot.spot)||(ls.get("lens").type!=Value::Null&&!vec(ls.get("lens"),a.light_spot.lens)))
-                    return why="light_spot is {spot: {x, y, z} in the actor's frame (the lit spot's centre), lens (where the light leaves, default its origin), radius, strength, color}",false;
-                if(ls.get("radius").type!=Value::Null){const Value& r=ls.get("radius");if(r.type!=Value::Number||!(r.number>=light_spot::kMinRadius&&r.number<=light_spot::kMaxRadius))return why="light_spot radius is 20..5000",false;a.light_spot.radius=float(r.number);}
-                if(ls.get("strength").type!=Value::Null){const Value& r=ls.get("strength");if(r.type!=Value::Number||!(r.number>=light_spot::kMinStrength&&r.number<=light_spot::kMaxStrength))return why="light_spot strength is 0.1..4",false;a.light_spot.strength=float(r.number);}
-                if(ls.get("color").type!=Value::Null){const std::string c=ls.get("color").string();if(c.size()!=7||c[0]!='#'||c.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos)return why="light_spot color is \"#rrggbb\"",false;a.light_spot.rgb=uint32_t(std::stoul(c.substr(1),nullptr,16));}
-                light_spot::Spot probe;const WorldPoint& L=a.light_spot.lens,&S=a.light_spot.spot;
-                if(!light_spot::make({L.x,L.y,L.z},{S.x,S.y,S.z},a.light_spot.radius,a.light_spot.rgb,probe,a.light_spot.strength))return why="light_spot: the lens on the spot, or more than 300 m from it",false;
-                a.light_spot.enabled=true;
-            }
+            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null&&!light_spot_field(ls,a.light_spot,why))return false;  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}
             if(v.object.contains("combat")){
