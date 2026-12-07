@@ -1094,6 +1094,10 @@ void demo_tools() {
     for (const char* n : {"demo_lanes", "demo_pose", "set_demo_key", "move_demo_key", "remove_demo_key", "set_demo_curve", "add_demo_event", "edit_demo_event",
                           "remove_demo_event", "add_demo_actor", "remove_demo_actor"})
         CHECK(names.count(n) == 1);
+    // place_in_stage offers the earth shutter's own mode (no switch, the room's enemies) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage")
+            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("type").string() == "boolean");
     // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "place_in_stage") {
