@@ -170,6 +170,7 @@ struct SceneStep {
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
     std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
+    float fovy=0;  // Camera, CameraPath, CameraFollow: the field of view in degrees (dCamera_c::Set with fovY; 0: the game's)
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
@@ -1042,7 +1043,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             if(st.object.contains("next")){if(!id(st.get("next")))return why="invalid scene successor id",false;p.next=st.get("next").text;explicit_graph=true;}
             auto fields=st;fields.object.erase("id");fields.object.erase("next");
             bool step_keys=false;
-            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","frames","seconds"});
+            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","fovy","frames","seconds"});
             else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds","voice"});
             else if(type=="move")step_keys=keys(fields,{"type","actor","position","frames","seconds"});
             else if(type=="face")step_keys=keys(fields,{"type","actor","position","target_actor"});
@@ -1050,8 +1051,8 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="sound")step_keys=keys(fields,{"type","name"});
             else if(type=="fade")step_keys=keys(fields,{"type","direction","frames","seconds"});
             else if(type=="end")step_keys=keys(fields,{"type","then"});
-            else if(type=="camera_path")step_keys=keys(fields,{"type","points","easing"});
-            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","eye_offset","target_offset","half_life","frames","seconds"});
+            else if(type=="camera_path")step_keys=keys(fields,{"type","points","easing","fovy"});
+            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","eye_offset","target_offset","half_life","fovy","frames","seconds"});
             else if(type=="animation")step_keys=keys(fields,{"type","actor","clip","blend_seconds","loop"});
             else if(type=="walk")step_keys=keys(fields,{"type","actor","points","quest_place","speed","frames","seconds"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
@@ -1137,6 +1138,9 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 p.demo=std::move(demo);
             }
             else return why="unknown scene step",false;
+            if(st.object.contains("fovy")){  // a camera's field of view (as the game's demo cameras and dCamera_c::Set take one)
+                if(p.kind!=SceneStep::Kind::Camera&&p.kind!=SceneStep::Kind::CameraPath&&p.kind!=SceneStep::Kind::CameraFollow)return why="only camera steps have fovy",false;
+                if(!number(st.get("fovy"),5,120,p.fovy))return why="camera fovy is 5 to 120 degrees",false;}
             if(timed&&!scene_duration(st,p.frames,why))return false;
             if(p.kind!=SceneStep::Kind::End&&p.frames==0)p.frames=1;
             s.steps.push_back(std::move(p));

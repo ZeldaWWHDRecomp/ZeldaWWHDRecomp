@@ -2082,6 +2082,9 @@ limit is not a guarantee of rendered width. The native choice pane disables canc
 there is no third cancel branch. `default` selects the initial cursor, rather than
 automatically choosing an answer at the deadline. A choice deadline aborts the scene.
 Camera path eye and target must remain distinct throughout interpolation.
+A `camera`, `camera_path` or `camera_follow` step may set the camera's field of view with `fovy`
+(5–120 degrees), as the game's demo cameras do (`dCamera_c::Set` with a field of view). Without it
+the game's own view angle stays.
 
 A `music` step requires that code from the same mod registered a real
 `wwhd_scene_music_register` callback before scene preflight. There is no implicit

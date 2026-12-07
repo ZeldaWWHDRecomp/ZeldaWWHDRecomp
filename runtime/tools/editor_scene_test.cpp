@@ -929,7 +929,20 @@ void play_testing() {
     CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
+// a camera's field of view over the editor's commands
+void camera_fov() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "wide"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "wide", "type": "camera", "at": 1, "fields": {"fovy": 50}})"))));
+    CHECK(step_at(s, "wide", 1).get("fovy").number == 50 && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "wide", "step": 1, "fields": {"fovy": 200}})"))));
+    CHECK(ok(s.run("edit_scene_step", params(R"({"scene": "wide", "step": 1, "fields": {"fovy": null}})"))) && !step_at(s, "wide", 1).object.contains("fovy"));
+}
+
 int main(int argc, char** argv) {
+    camera_fov();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();

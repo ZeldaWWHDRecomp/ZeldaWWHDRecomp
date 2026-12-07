@@ -755,6 +755,15 @@ int main() {
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"branch-duration","steps":[{"id":"choose","type":"choice","text":"Choose","frames":1,"options":[{"text":"A","next":"a"},{"text":"B","next":"b"}]},{"id":"a","type":"wait","frames":10000,"next":"a-end"},{"id":"a-end","type":"end"},{"id":"b","type":"wait","frames":10000,"next":"b-end"},{"id":"b-end","type":"end"}]}])");assert(parse_scenes(v,scenes,why));v["scenes"].array[0]["steps"].array[1]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[1]["actor"]="link";assert(parse_scenes(v,scenes,why));
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"mod-move","steps":[{"type":"move","actor":"post","position":{"x":100,"y":0,"z":0},"frames":60},{"type":"face","actor":"post","target_actor":"link"},{"type":"end"}]}])");assert(parse_scenes(v,scenes,why));
+    {   // a camera's field of view (fovy, 5..120 degrees): camera, camera_path and camera_follow only
+        auto f=moving;f["scenes"]=mods::json::parse(R"([{"id":"wide","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target":{"x":0,"y":0,"z":0},"fovy":50,"frames":60},
+          {"type":"camera_path","fovy":30,"points":[{"eye":{"x":0,"y":100,"z":100},"target":{"x":0,"y":0,"z":0},"frames":30},{"eye":{"x":100,"y":100,"z":100},"target":{"x":0,"y":0,"z":0}}]},
+          {"type":"camera_follow","actor":"post","fovy":80,"eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(f,scenes,why)&&scenes[0].steps[0].fovy==50&&scenes[0].steps[1].fovy==30&&scenes[0].steps[2].fovy==80);
+        auto g=f;g["scenes"].array[0]["steps"].array[0].object.erase("fovy");assert(parse_scenes(g,scenes,why)&&scenes[0].steps[0].fovy==0);  // the game's own
+        for(double bad:{4.,121.}){g=f;g["scenes"].array[0]["steps"].array[0]["fovy"]=bad;assert(!parse_scenes(g,scenes,why));}
+        g=f;g["scenes"].array[0]["steps"].array.insert(g["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"wait","frames":10,"fovy":50})"));assert(!parse_scenes(g,scenes,why));
+    }
     {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
         auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
         stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");

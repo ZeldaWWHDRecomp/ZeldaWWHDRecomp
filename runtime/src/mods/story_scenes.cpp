@@ -31,7 +31,7 @@ void forget_shot(){if(demo_backend().forget)demo_backend().forget();}  // a came
 void scene_ended(){if(demo_backend().scene_ended)demo_backend().scene_ended();}  // the end (not a chain): hidden actors back
 using namespace story_notebook;
 const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253FD1C),kEnd=GC(0x0253EFA8);
-const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
+const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kSetCameraFov=GC(0x02514F88),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
 const uint32_t kMessageManager=GD(0x101F4B5C),kMessage=GC(0x025F7DB0),kMessageStatus=GC(0x025F795C),kSetMessageStatus=GC(0x025F74D0),kResetMessage=GC(0x025F78C4),kFade=GC(0x025F069C);
 constexpr uint32_t kControl=0x51D0,kMode=0x5292,kOrderCount=0x5290,kStage=0x5134,kPos=0x314,kRoom=0x326,kAngleY=0x32A;
 const uint32_t kPlayer=GI(0x5B34);
@@ -150,7 +150,13 @@ bool restore_music(){
 }
 bool distinct(motion::Point a,motion::Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z>1e-6;}
 motion::Point motion_point(WorldPoint p){return {p.x,p.y,p.z};}
-bool submit_camera(const motion::Camera& view){forget_shot();if(!motion::valid(view.eye)||!motion::valid(view.target)||!distinct(view.eye,view.target))return false;point(g_scratch+80,{float(view.target.x),float(view.target.y),float(view.target.z)});point(g_scratch+92,{float(view.eye.x),float(view.eye.y),float(view.eye.z)});call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});return true;}
+// the scene's camera at g_scratch+80 (target) and +92 (eye): dCamera_c::Set, or with a field of view (fovy > 0) the
+// game's Set(center, eye, fovY, bank) that its demo cameras use (bank 0)
+void set_camera(float fovy){
+    if(fovy>0){Cpu c=*g_cpu;c.f[1].ps0=c.f[1].ps1=fovy;g_call(&c,kSetCameraFov,{ld32(g_scratch+8),g_scratch+80,g_scratch+92,0});}
+    else call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
+}
+bool submit_camera(const motion::Camera& view,float fovy=0){forget_shot();if(!motion::valid(view.eye)||!motion::valid(view.target)||!distinct(view.eye,view.target))return false;point(g_scratch+80,{float(view.target.x),float(view.target.y),float(view.target.z)});point(g_scratch+92,{float(view.eye.x),float(view.eye.y),float(view.eye.z)});set_camera(fovy);return true;}
 bool preflight(const Entry& entry){
     if(!music_preflight(entry))return false;
     for(const auto& step:entry.scene.steps){
@@ -557,8 +563,8 @@ public:
     }
     StepResult update_step(size_t index,unsigned elapsed) {
         const SceneStep& step=g_entries[g_current].scene.steps[index];
-        if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view))return StepResult::Failed;
-        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view))return StepResult::Failed;
+        if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view,step.fovy))return StepResult::Failed;
+        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view,step.fovy))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::Demo){
             // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
             if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
@@ -612,7 +618,7 @@ public:
             WorldPoint eye=step.eye,target=step.target;
             if(step.pan){const float t=float(elapsed)/float(step.frames);eye=mix(eye,step.eye_to,t);target=mix(target,step.target_to,t);}
             if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);}
-            forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
+            forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);set_camera(step.fovy);
         } else if(step.kind==SceneStep::Kind::Say) {
             const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;
             if(g_message_phase==0){if(call(kMessage,{manager,kCarrier,0})!=0xFFFFFFFFu)g_message_phase=1;return StepResult::Running;}
