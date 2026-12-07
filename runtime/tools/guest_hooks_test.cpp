@@ -613,6 +613,7 @@ bool arm_get_text(uint16_t,bool) {return false;}
 namespace story_mail { bool item_get_text(uint32_t,const std::u16string*) {return false;} }
 // and so has the story progress store (story_notebook_test)
 namespace story_store {
+story_mail::Book book() { static uint8_t bytes[story_mail::kBookSize] = {}; return story_mail::Book(bytes); }  // the branch step's flag condition
 void set_progress_loaded(void(*)()) {}
 void set_memory(uint32_t) {}
 void set_game_calls(void (*)(Cpu*,uint32_t)) {}
