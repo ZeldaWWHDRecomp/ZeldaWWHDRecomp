@@ -19,6 +19,9 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: checkpoints.** Once Link has stood in a stage's checkpoint, a fall brings him back there, as the
+  game's doors move his restart point (`"checkpoints"`, `place_in_stage` `checkpoint`). (`docs/mod-stages.md`,
+  "Checkpoints".)
 - **Mods: a searchlight's head turns, its body stays.** A data searchlight can turn only a bone of its model (`"head"`),
   as the fortress's lamp turns its head. (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
 - **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no

@@ -211,6 +211,16 @@ struct Warp {
     std::string then;     // story actions (JSON) when Link takes it ("" none)
     bool operator==(const Warp&) const = default;
 };
+// A checkpoint ("checkpoints"): a box in a room; Link standing in it makes its place where he comes back after a fall
+// (the game's restart: dSv_restart_c::setRoom, as its doors and his own arrival set it)
+struct Checkpoint {
+    std::string id;
+    unsigned room = 0;
+    Point position, size;  // the box (its position the centre of its floor): also where he comes back, facing angle
+    double angle = 0;
+    bool operator==(const Checkpoint&) const = default;
+};
+inline constexpr size_t kMaxCheckpoints = 32;
 struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
     bool search_events = false;  // "search_events": the fortress's searchlight catch events in its list (wwhd_search_find)
@@ -229,6 +239,7 @@ struct Stage {
     std::vector<std::pair<unsigned, unsigned>> joins;  // rooms joined by an open passage (no door)
     std::vector<Entry> entries;
     std::vector<Warp> warps;
+    std::vector<Checkpoint> checkpoints;
     bool keys = false;  // the key counter shows (a small-key door or a small key in the stage)
     bool map = false;   // the stage has a dungeon map (the map screen's dungeon view, drawn by the port)
     std::string map_title;  // its title on the map screen ("" none)
@@ -500,7 +511,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "search_events", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+        if (!keys(v, {"id", "template", "kind", "music_like", "search_events", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "checkpoints", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
@@ -1120,6 +1131,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             for (const auto& old : s.warps)
                 if (old.id == w.id) return why = at + "duplicate warp id", false;
             s.warps.push_back(w);
+        }
+        const Value& checkpoints = v.get("checkpoints");
+        if (checkpoints.type != Value::Null && (checkpoints.type != Value::Array || checkpoints.array.size() > kMaxCheckpoints))
+            return why = at + "checkpoints must be a list of up to " + std::to_string(kMaxCheckpoints), false;
+        for (const auto& cv : checkpoints.array) {
+            Checkpoint c;
+            if (!keys(cv, {"id", "room", "position", "size", "angle"}))
+                return why = at + "checkpoint " + cv.get("id").string() + ": " + unknown_key(cv, {"id", "room", "position", "size", "angle"}), false;
+            if (!id(cv.get("id"))) return why = at + id_problem("a checkpoint", cv.get("id")), false;
+            c.id = cv.get("id").text;
+            if (!integer(cv.get("room"), 0, 63, c.room) || c.room >= s.rooms.size()) return why = at + "checkpoint " + c.id + ": \"room\" is a room of the stage", false;
+            if (!point(cv.get("position"), kMaxCoordinate, c.position)) return why = at + "checkpoint " + c.id + ": a position {x, y, z}", false;
+            c.size = {400, 300, 400};
+            if (cv.get("size").type != Value::Null && (!point(cv.get("size"), 5000, c.size) || c.size.x < 50 || c.size.y < 50 || c.size.z < 50))
+                return why = at + "checkpoint " + c.id + ": its size is 50..5000 units each way", false;
+            if (cv.get("angle").type != Value::Null && !number(cv.get("angle"), -360, 360, c.angle)) return why = at + "checkpoint " + c.id + ": invalid angle", false;
+            for (const auto& old : s.checkpoints)
+                if (old.id == c.id) return why = at + "duplicate checkpoint id", false;
+            s.checkpoints.push_back(c);
         }
         {  // the game stages the lights borrow rows from (each one's stage file is read at build time)
             std::set<std::string> borrowed;
@@ -1803,5 +1833,6 @@ inline bool inside_box(const Point& position, const Point& size, double x, doubl
 }
 inline bool inside(const Entry& e, double x, double y, double z) { return inside_box(e.position, e.size, x, y, z); }
 inline bool inside(const Warp& w, double x, double y, double z) { return inside_box(w.position, w.size, x, y, z); }
+inline bool inside(const Checkpoint& c, double x, double y, double z) { return inside_box(c.position, c.size, x, y, z); }
 
 }  // namespace mod_stages

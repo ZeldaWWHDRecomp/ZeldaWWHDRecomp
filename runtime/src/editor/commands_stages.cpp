@@ -356,6 +356,18 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (p.get("after").type == Value::String) wv["after"] = p.get("after").text;  // a chest of the stage that opens it
                 list(s, "warps").array.push_back(wv);
                 r["added"] = wv;
+            } else if (what == "checkpoint") {
+                // where Link comes back after a fall once he has stood here (the game's restart, as its doors set it): a box
+                // at his feet (size, default 4 m square, 3 m high), facing his way
+                Value cv;
+                cv["id"] = item_id;
+                cv["room"] = double(place.room);
+                cv["position"] = point_value(place.position.x, place.position.y, place.position.z);
+                cv["size"] = p.get("size").type == Value::Object ? p.get("size") : point_value(400, 300, 400);
+                cv["angle"] = std::round(yaw);
+                list(s, "checkpoints").array.push_back(cv);
+                r["added"] = cv;
+                r["note"] = "once Link has stood in this box, a fall brings him back here, facing this way (until he stands in another, or goes through a door)";
             } else if (what == "entry") {
                 Value e;
                 e["id"] = item_id;
@@ -524,7 +536,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 r["added"] = a;
                 if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
             } else
-                return w = "\"what\" is spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
+                return w = "\"what\" is spawn, exit, door, warp, checkpoint, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, "
                            "light, and_switch, area_switch, enemies_dead_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, "
                            "blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", false;
             return true;
