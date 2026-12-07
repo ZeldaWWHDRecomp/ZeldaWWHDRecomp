@@ -65,6 +65,19 @@ what is on `devel` and not released yet (also in the
 - **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
   smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
   normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mod scenes: the camera's field of view and a target that follows smoothly** (#931). A `camera`, `camera_path` or
+  `camera_follow` step can set the camera's view angle (`fovy`, 5 to 120 degrees), as the game's demo cameras do, for a
+  wide shot or a close-up. A camera aimed at a moving actor can ease after it (`target_ease`, the part of the way it
+  moves each step, the game's own easing) instead of being fixed on it; with `target_joint` it eases after that bone.
+  Both are in the world editor and MCP (`edit_scene_step`). (`docs/mod-sdk-v3.md`, "Scenes".)
+- **Mod scenes: a branch by a switch or a flag** (#932). A scene's `branch` step goes on at one of two steps (`on`,
+  `off`) depending on a stage switch of the mod stage Link is in or on a mod flag, with no box for the player: a staged
+  shot can pick its side from where Link stands, and a mod's code can choose by setting the switch or flag before
+  `wwhd_scene_play`. In the world editor and MCP, `add_scene_step` `branch` brings its two steps.
+  (`docs/mod-sdk-v3.md`, "Scenes".)
+- **Mods: the game's wall lamp lights its spot** (#933). A placed game object, such as the game's own wall lamp
+  (`game:lamp`), can light a disc on the ground from data (`"light_spot"`) as a mod lamp does, turned with the object.
+  It is in the world editor and MCP (`set_actor` `light_spot`). (`docs/mod-sdk-v3.md`, "Light spots".)
 - **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
   switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
   at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
