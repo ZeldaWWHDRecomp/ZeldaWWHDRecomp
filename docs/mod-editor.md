@@ -993,8 +993,8 @@ A script that plays as Link needs these:
 | `list_mods` | | the active mods the editor can open; a code-only package (a guest or native mod with no actors, models, scenes or quests, such as a test bot) is listed with `code_only` and `editable: false` |
 | `open_mod` | `mod` | open another mod; a code-only package opens for `check_package` only (the editor never opens one by itself) |
 | `new_mod` | `id`, `name`, `author`?, `description`?, `stages`?, `confirm` | create a new, empty mod, turn it on in the current mod profile and open it (needs `"confirm": true`; refused when the id is taken); `"stages": true` makes a mod of stages only, which needs no Story Notebook |
-| `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content |
-| `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it |
+| `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content; `list_scenes` also lists the shots its stages play by their own code (`source` `stage_event`, id `stage:<stage>/<event>`: a gate's camera shot, a room's water shot, a crystal switch's), beside its data scenes (`source` `data`) |
+| `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it; a stage scene read-only: what orders it, its camera in the world, its hold, its cuts and how it previews |
 | `list_actor_types` | | what `add_actor` places, and what appears without a restart |
 | `list_game_objects` | `category`?, `query`? | the game's own objects `add_actor` places as `game:<id>`, with variants, limits and whether your game files have them, and island buildings it places as `piece:<id>` (`state`: preparing, ready or the reason it failed) |
 | `add_actor` | `type`, `id`?, `at`? (`link`, `camera`, `position`), `position`?, `stage`?, `room`?, `angle`?, `snap`?, `model`?, `options`?, `mod`? | place a new actor (on the ground unless `snap` is false); `type` `game:<id>` places a game object (`options.variant`), `piece:<id>` an island building (made from your game files first: `state`, `note`); a model made away from its origin goes to the room's origin ([Models made on an island export](#models-made-on-an-island-export)) |
@@ -1147,9 +1147,9 @@ A script that plays as Link needs these:
 | `set_scene_choice` | `scene`, `step`, `option`?, `label`?, `next`?, `default`?, `mod`? | a choice's labels, where each option leads, the default answer |
 | `add_walk_point`, `set_walk_point`, `remove_walk_point` | `scene`, `step`, `at`? / `point`, `from`? (`camera`, `link`, `position`), `position`?, `mod`? | the points of a walk |
 | `native_scene` | `scene`, `from_steps`?, `value`?, `mod`? | the scene's native version: made from its steps, set or removed; whether it would play |
-| `preview_scene` | `scene`, `from`?, `to`?, `restore`?, `mod`? | test mode: play the scene (or some of its steps) in the game |
+| `preview_scene` | `scene`, `from`?, `to`?, `restore`?, `mod`? | test mode: play the scene (or some of its steps) in the game; a stage scene (`stage:<stage>/<event>`, see `list_scenes`) plays as in play: the switch that makes its gate order it comes on (Link in the stage) and the game's event manager plays it |
 | `skip_scene`, `stop_scene` | | skip the scene that plays; stop the preview and go back to the editor |
-| `scene_state` | | whether a preview plays, which scene and step |
+| `scene_state` | | whether a preview plays, which scene and step; `game`: whether the game runs an event of its own and its name (`event`: a stage scene, a door, a chest), and `camera` when a code mod holds the game's camera (`mod`, `call`: `dCamera_c::Stop` for a shot of its own, or `wwhd_actor_camera_frame` with its `actor`) |
 | `list_letters`, `list_charts`, `list_items` | `mod`? | the mod's letters on their own, charts or items, each with what uses it (`used_by`) |
 | `add_letter` | `sender`, `text`, `id`?, `encloses`?, `when`?, `after_days`?, `mod`? | a letter on its own; `encloses` lists `"chart:<id>"` and `"item:<id>"`; `when` waits for `{quest, step}`, `{quest, done: true}`, `quests`, `flag`, `not_flag`; `after_days` waits that many game days more |
 | `set_letter` | `id`, `fields`, `mod`? | its `sender`, `text`, `encloses`, `when` or `after_days` (`null` removes `encloses`, `when` or `after_days`) |
