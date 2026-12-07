@@ -710,6 +710,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Demos: a resident (Ho Ho) juddered while a demo drove him.** His own turn code turned him up to 11 degrees toward
+  his look target every step and the demo set him back the next, so his head and spyglass flickered between the two
+  (through a whole talk). While a demo drives a resident his own execute is now held, as a game character's demo mode
+  applies only the demo's data, and given back when the demo ends. `WWHD_DEMO_RESIDENT_TRACE=1` logs him step by step.
 - **Mod scenes: stray frames at a talk's or a demo's end.** After a talk box closed, a few frames of the talk camera
   with the HUD showed before the scene the talk started; between two demos, the last picture held for half a second
   and could differ from where the demo's camera ended. The scene's event is now ordered before the talk ends, so the
