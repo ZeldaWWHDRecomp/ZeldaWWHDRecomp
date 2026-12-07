@@ -1886,13 +1886,48 @@ public:
         return true;
     }
     Value scene_state() override {
-        std::lock_guard<std::mutex> lk(g_scene_mu);
-        if (g_scene_state.type == Value::Null) {
-            Value v;
-            v["playing"] = false;
-            return v;
+        Value v;
+        {
+            std::lock_guard<std::mutex> lk(g_scene_mu);
+            v = g_scene_state;
         }
-        return g_scene_state;
+        if (v.type == Value::Null) v["playing"] = false;
+        // what else holds the picture: the game's own event (a stage event a gate or a door orders, the game's demos)
+        // and a code mod's own shot (dCamera_c::Stop, or a mod actor's camera frame)
+        std::string why;
+        Value game;
+        on_game([&](Cpu* c) {
+            const uint32_t play = call(c, kPlayFn);
+            if (!play) return;
+            const bool running = ld8(play + 0x51D0 + 0xC2) != 0;  // dEvt_control_c::mMode (runCheck)
+            game["event_running"] = running;
+            if (running) {
+                const uint32_t name = call(c, GC(0x02542E94), {play + 0x52C4});  // dEvent_manager_c::getCurrentEventName
+                std::string text;
+                for (uint32_t i = 0; name && i < 32; ++i) {
+                    const char ch = char(ld8(name + i));
+                    if (!ch) break;
+                    text += ch;
+                }
+                if (!text.empty()) game["event"] = text;
+            }
+            std::string mod, actor, callname;
+            uint32_t type = 0;
+            bool lock = false;
+            if (guestmods::code_camera(mod, callname)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = callname;
+            } else if (mod_actor::camera_framed(mod, actor, type, lock)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = "wwhd_actor_camera_frame";
+                game["camera"]["actor"] = actor;
+                if (lock) game["camera"]["lock_on"] = true;
+            }
+        }, why);
+        if (game.type == Value::Object) v["game"] = game;
+        return v;
     }
     bool play(bool from_camera, bool restore, std::string& why) override { return request_play(from_camera, restore, why); }
     bool restart_and_return(std::string& why) override {

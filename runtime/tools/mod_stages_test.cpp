@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "mods/mod_stages_scenes.h"
 #include "mods/mod_stages_check.h"
 #include "mods/mod_stages_lights.h"
 #include "mods/mod_stages_manifest.h"
@@ -1905,6 +1906,26 @@ int main() {
         const auto& e = ev["MODGATE00"].get("eye").array;
         assert(c[0].number == 0 && c[1].number == -100 && c[2].number == 0 && e[0].number == -1200 && e[1].number == 200 && e[2].number == 0);
         assert(ev["MODGATE00"].get("hold").number == 75 && ev["MODGATE00"].get("move").number == kCameraFrames);
+        // the editor's view of them (mod_stages_scenes.h, gap 9): one stage scene per event, its camera back in the world,
+        // previewed through the switch that makes the gate order it
+        {
+            const auto scenes = stage_scenes(g);
+            assert(scenes.size() == 8);
+            const StageScene* ladder = nullptr;
+            const StageScene* tower = nullptr;
+            for (const auto& sc : scenes) {
+                if (sc.event == "MODGATE00") ladder = &sc;
+                if (sc.event == "HYSDOOROPEN") tower = &sc;
+            }
+            assert(ladder && ladder->id == "stage:gates/MODGATE00" && ladder->kind == "gate" && ladder->actor_id == "ladder" && ladder->preview_switch == int(drop));
+            assert(std::fabs(ladder->eye[0] - 300) < 1e-6 && std::fabs(ladder->eye[1] - 600) < 1e-6 && std::fabs(ladder->eye[2] - 1200) < 1e-6);  // as given
+            assert(std::fabs(ladder->hold_seconds - 2.5) < 1e-9 && ladder->cuts.size() == 2);
+            assert(tower && tower->actor_id == "door" && tower->preview_switch == int(open) && tower->cuts.size() == 3 && tower->cuts[1].find("OPEN") != std::string::npos);
+            const Value v = stage_scene_value(*tower, true);
+            assert(v.get("source").string() == "stage_event" && v.get("read_only").boolean && v.get("cuts").array.size() == 3 &&
+                   v.get("preview").string().find("switch " + std::to_string(open)) != std::string::npos);
+            assert(stage_scene_value(*tower, false).get("camera").type == Value::Null);
+        }
         // the frame both ways
         const auto lp = to_gate_frame({300, 600, 1200}, {300, 400, 0}, 90);
         const auto wp = from_gate_frame(lp, {300, 400, 0}, 90);

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 #include "commands.h"
+#include "../mods/mod_stages_scenes.h"
 #include "../test_input.h"
 #include "../mods/mod_stages_puzzle.h"
 #include "../mods/mod_stages_manifest.h"
@@ -54,7 +55,7 @@ const std::vector<CommandInfo> kCommands = {
     {"scale_actor", "Scales a placed actor.", {{"id", "string", "", true}, {"scale", "point", "{x, y, z}, each above 0 and up to 25.5", true}, {"mod", "string", ""}}, true},
     {"set_dialogue", "Sets what a placed actor says (up to three lines).", {{"id", "string", "", true}, {"lines", "any", "a string or a list of up to three strings", true}, {"mod", "string", ""}}, true},
     {"list_models", "The open mod's models and the actors that use them.", {{"mod", "string", ""}}},
-    {"list_scenes", "The open mod's scenes.", {{"mod", "string", ""}}},
+    {"list_scenes", "The open mod's scenes: its data scenes (source data) and the shots its stages play by their own code (source stage_event: a gate's, the water's, a crystal's; read-only, get_scene shows one, preview_scene plays one through what orders it).", {{"mod", "string", ""}}},
     {"get_scene", "One scene as the manifest declares it.", {{"id", "string", "the scene's id (or give it as scene)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}},
     {"set_scene", "Sets one property of a scene (trigger, steps or native; null removes trigger or native).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"property", "string", "trigger, steps or native", true}, {"value", "any", "", true}, {"mod", "string", ""}}, true},
     {"list_quests", "The open mod's quests and their steps.", {{"mod", "string", ""}}},
@@ -1678,14 +1679,23 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
                     if (a.get("model") == md.get("id")) v["used_by"].array.push_back(a.get("id"));
                 r.array.push_back(v);
             }
-        else if (command == "list_scenes")
+        else if (command == "list_scenes") {
             for (const auto& s : m.get("scenes").array) {
                 Value v;
                 v["id"] = s.get("id");
+                v["source"] = "data";
                 v["trigger"] = s.get("trigger");
                 v["steps"] = int(s.get("steps").array.size());
                 r.array.push_back(v);
             }
+            // the shots the mod's stages play by their own code (a gate's, the water's, a crystal's: the game's event
+            // manager plays them from the stage's event list): read-only, previewed through what orders them
+            std::vector<mod_stages::Stage> stages;
+            std::string ignored;
+            if (m.get("stages").type == Value::Array && mod_stages::parse(m, stages, ignored))
+                for (const auto& st : stages)
+                    for (const auto& sc : mod_stages::stage_scenes(st)) r.array.push_back(mod_stages::stage_scene_value(sc, false));
+        }
         else
             for (const auto& q : m.get("quests").array) {
                 Value v;
@@ -1706,6 +1716,14 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
     if (command == "get_actor" || command == "get_scene") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
+        if (command == "get_scene" && text(p, "id").rfind("stage:", 0) == 0) {  // a stage's own shot (list_scenes)
+            std::vector<mod_stages::Stage> stages;
+            if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+            for (const auto& st : stages)
+                for (const auto& sc : mod_stages::stage_scenes(st))
+                    if (sc.id == text(p, "id")) return ok = true, mod_stages::stage_scene_value(sc, true);
+            return why = "no stage scene \"" + text(p, "id") + "\" (list_scenes lists them)", r;
+        }
         const Value* v = find_by_id(pkg->manifest.get(command == "get_actor" ? "actors" : "scenes"), text(p, "id"));
         if (!v) return why = "no " + std::string(command == "get_actor" ? "placed actor" : "scene") + " \"" + text(p, "id") + "\"", r;
         ok = true;

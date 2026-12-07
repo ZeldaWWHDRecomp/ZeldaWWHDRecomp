@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../mods/mod_stages_scenes.h"
 #include "../mods/story_world_manifest.h"
 #include "commands.h"
 #include "scenes.h"
@@ -602,6 +603,28 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         Package* pkg = package(p, why);
         if (!pkg) return r;
         if (!host_) return why = "the game is not running", r;
+        if (scene.rfind("stage:", 0) == 0) {
+            // a stage's own shot: the game's actor orders it when its switch comes on, as in play (the game's event
+            // manager plays it, not the scene runner): test mode, Link in the stage
+            std::vector<mod_stages::Stage> stages;
+            if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+            for (const auto& st : stages)
+                for (const auto& sc : mod_stages::stage_scenes(st)) {
+                    if (sc.id != scene) continue;
+                    if (sc.preview_switch < 0) return why = "it can't be previewed from the editor: " + sc.why_not, r;
+                    if (!host_->test_mode()) return why = "only in test mode (test_mode on): it turns the stage switch that orders it on", r;
+                    if (!host_->set_stage_switch(pkg->mod, unsigned(sc.preview_switch), true, why)) return r;
+                    r["scene"] = scene;
+                    r["source"] = "stage_event";
+                    r["switch"] = double(sc.preview_switch);
+                    r["note"] = "stage switch " + std::to_string(sc.preview_switch) + " is on: the " + sc.actor_kind +
+                                " orders " + sc.event + " and the game plays it (scene_state: game.event); set_stage_switch on false closes it again";
+                    if (!why.empty()) r["queued"] = true, why.clear();
+                    ok = true;
+                    return r;
+                }
+            return why = "no stage scene \"" + scene + "\" (list_scenes lists them)", r;
+        }
         if (host_->playing()) return why = "Stop first: a scene preview starts from the editor's view", r;
         const Value* s = by_id(pkg->manifest.get("scenes"), scene);
         if (!s) return why = "no scene \"" + scene + "\"", r;

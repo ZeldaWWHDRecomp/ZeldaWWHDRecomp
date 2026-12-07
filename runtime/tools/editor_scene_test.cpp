@@ -93,6 +93,8 @@ struct FakeHost : editor::Host {
         return v;
     }
     bool set_test_mode(bool on, std::string&) override { return testing = on, true; }
+    std::vector<std::pair<unsigned, bool>> switches;  // set_stage_switch calls
+    bool set_stage_switch(const std::string&, unsigned no, bool on, std::string&) override { return switches.push_back({no, on}), true; }
     bool test_mode() override { return testing; }
     bool reset_records(const std::string&, const std::vector<editor::Record>&, const std::vector<editor::Record>&, unsigned&, std::string&) override { return true; }
     bool test_state(bool, int, const std::string&, const std::vector<editor::Record>&, std::string&) override { return true; }
@@ -942,6 +944,35 @@ void docs_table(const char* path) {
 
 }  // namespace
 
+// gap 9: the shots a mod's stages play by their own code (a gate's camera shot): listed with their source, shown
+// read-only, previewed through the switch that makes the gate order them
+void stage_event_scenes() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("gates", "Gates", "", json(R"({"format_version": 1, "id": "gates", "name": "Gates", "version": "1.0.0", "kind": "content",
+      "scenes": [{"id": "hello", "steps": [{"type": "wait", "frames": 10}, {"type": "end"}]}],
+      "stages": [{"id": "keep", "template": "Cave01", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+        "rooms": [{"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+          "actors": [{"id": "plate", "actor": "floor_switch", "sets": "open", "position": {"x": 0, "y": 0, "z": 0}},
+                     {"id": "door", "actor": "shutter", "switch": "open", "position": {"x": 1000, "y": 0, "z": 0}, "angle": 90,
+                      "camera": {"position": {"x": 1000, "y": 300, "z": 800}, "target": {"x": 1000, "y": 100, "z": 0}, "seconds": 2}}]}]}]})"));
+    Value r = s.run("list_scenes");
+    CHECK(ok(r));
+    const auto& list = r.get("result").array;
+    CHECK(list.size() == 2 && list[0].get("source").string() == "data" && list[1].get("source").string() == "stage_event" &&
+          list[1].get("id").string() == "stage:keep/HYSDOOROPEN" && list[1].get("ordered_by").get("id").string() == "door" && list[1].get("previewable").boolean);
+    r = s.run("get_scene", params(R"({"id": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(ok(r) && r.get("result").get("read_only").boolean && near(r.get("result").get("camera").get("eye").get("z").number, 800) &&
+          near(r.get("result").get("hold_seconds").number, 2) && r.get("result").get("cuts").array.size() == 3);
+    CHECK(!ok(s.run("get_scene", params(R"({"id": "stage:keep/NOPE"})"))));
+    r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(!ok(r) && r.get("error").string().find("test mode") != std::string::npos && host.switches.empty());
+    host.testing = true;
+    r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(ok(r) && r.get("result").get("source").string() == "stage_event" && host.switches.size() == 1 && host.switches[0].second &&
+          r.get("result").get("switch").number == host.switches[0].first);
+}
+
 // play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
 // both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
 void play_testing() {
@@ -972,6 +1003,7 @@ void play_testing() {
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
 int main(int argc, char** argv) {
+    stage_event_scenes();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();

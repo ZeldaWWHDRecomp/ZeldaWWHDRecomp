@@ -1065,6 +1065,9 @@ bool set_piece_draw(const std::string&archive,int index,PieceDraw draw){
     if(draw.light[0]<0||draw.light[0]>4||draw.light[1]<1||draw.light[1]>4)return false;
     piece_draws[{archive,index}]=draw;return true;
 }
+bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock){  // game thread
+    if(!camera_frame_state.active)return false;const Decl*d=valid_actor(camera_frame_state.actor)?declaration(camera_frame_state.actor):nullptr;
+    mod=d?d->mod:std::string();actor=d?d->spec.id:std::string();type=camera_frame_state.type;lock=camera_frame_state.lock;return true;}
 bool has_collision(const std::string&mod,const std::string&model){std::lock_guard guard(world_mutex);return collision_models.contains({mod,model});}
 bool register_collision(const std::string&mod,const std::string&model,std::shared_ptr<const story_world_collision::mesh::Mesh> collision){
     std::lock_guard guard(world_mutex);std::string why;if(!collision||!story_world_collision::mesh::validate(*collision,why))return false;collision_models[{mod,model}]=std::move(collision);return true;

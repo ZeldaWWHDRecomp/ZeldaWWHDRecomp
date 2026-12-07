@@ -213,6 +213,44 @@ bool g_particle_import=false;  // a loaded code mod imports wwhd_actor_particle 
 std::mutex g_hud_mutex;
 thread_local bool g_map_hud_draw=false;
 uint32_t map_hud_owner(const Loaded& mod){return uint32_t(&mod-g_loaded.data())+1;}
+// A code mod holding the game's camera with its own shot (dCamera_c::Stop, as the Rime Observatory's staged round end;
+// Start gives it back): the editor's scene_state says which mod and which call. The caller is the mod whose guest
+// region holds the return address. Port entries on the two functions; game thread.
+int ordinal_of(uint32_t addr);
+struct CodeCamera { std::string mod, call; uint64_t step = 0; bool held = false; };
+CodeCamera g_code_camera;
+std::mutex g_code_camera_mutex;
+std::string mod_at(uint32_t address) {
+    for (const auto& m : g_loaded)
+        if (m.m && address >= m.m->mem_base && address - m.m->mem_base < m.region_size) return m.id;
+    return {};
+}
+void code_camera_stop(Cpu* c) {
+    const std::string mod = mod_at(c->lr);
+    if (mod.empty()) return;  // the game's own or the port's
+    std::lock_guard lock(g_code_camera_mutex);
+    if (!g_code_camera.held || g_code_camera.mod != mod) LOG("[guestmods] %s holds the game's camera (dCamera_c::Stop)", mod.c_str());
+    g_code_camera = {mod, "dCamera_c::Stop", g_logic_step.load(), true};
+}
+void code_camera_start(Cpu*) {
+    std::lock_guard lock(g_code_camera_mutex);
+    if (g_code_camera.held) LOG("[guestmods] %s gave the game's camera back", g_code_camera.mod.c_str());
+    g_code_camera.held = false;
+}
+void install_code_camera_watch() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    for (const auto& [addr, fn] : {std::pair<uint32_t, PpcFunc>{GC(0x02514F2C), code_camera_stop}, {GC(0x02514F38), code_camera_start}}) {
+        const int ordinal = ordinal_of(addr);
+        if (ordinal < 0) continue;
+        Chain& ch = g_chains[addr];
+        ch.addr = addr;
+        ch.ordinal = uint32_t(ordinal);
+        ch.entry.push_back(fn);
+        set_mod_hook_flag(ch.ordinal);
+    }
+}
 Loaded& owner(Cpu* c) {
     for(auto& mod:g_loaded)
         if(c->pc>=mod.m->mem_base&&c->pc-mod.m->mem_base<mod.m->mem_size)return mod;
@@ -1553,6 +1591,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
         LOG("[guestmods] %s %08X", h.kind == WWHD_GUEST_REPLACE ? "replace" : h.kind == WWHD_GUEST_HOOK_ENTRY ? "entry hook" : "return hook",
             h.target);
     }
+    install_code_camera_watch();  // which code mod stops the game's camera (the editor's scene_state)
     // story quests declared in the manifest (story_notebook.h): known without running the mod's code.
     // The story system runs only with its required package, the Story Notebook (it brings the notebook
     // and its look); without it no mod's quests are declared.
@@ -2188,6 +2227,11 @@ void init() {
     seal_startup();
 }
 
+bool code_camera(std::string& mod,std::string& call){
+    std::lock_guard lock(g_code_camera_mutex);
+    if(!g_code_camera.held)return false;
+    mod=g_code_camera.mod;call=g_code_camera.call;return true;
+}
 std::vector<std::string> world_model_notes(const std::string& mod){
     std::lock_guard guard(g_world_model_notes_mutex);std::vector<std::string> out;
     for(const auto&[m,words]:g_world_model_notes)if(m==mod)out.push_back(words);
