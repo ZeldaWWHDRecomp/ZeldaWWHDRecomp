@@ -15,6 +15,13 @@ int main() {
     assert(g::resource_index("AhM", "ah.bdl") == 1 && g::resource_index("AhM", "ah_wait01.bck") == 2 && g::resource_index("AhM", "startle.bck") == 4 && g::resource_index("AhM", "arms_out.bck") == 5);
     assert(g::resource_index("AhM", "ah_body.bti") == 6 && g::resource_index("AhM", "wave.bck") == -1 && g::resource_index("Ah", "ah.bdl") == -1);
     assert(g::slots(hoho) == 8);
+    // the editor's demo pickers: AhM among the archives, its files in resource order (resource_index agrees)
+    assert(g::names() == std::vector<std::string>{"AhM"});
+    {
+        const auto f = g::files(hoho);
+        assert(f.size() == 7 && f[0] == "ah.bdl" && f[4] == "arms_out.bck" && f[5] == "ah_body.bti");
+        for (size_t i = 0; i < f.size(); ++i) assert(g::resource_index("AhM", f[i]) == int32_t(i + 1));
+    }
     // the same package again (a restart of the package): fine; another package's copy of Ah: refused
     assert(g::add(hoho, why));
     g::Copy other = hoho; other.mod = "other-mod";
