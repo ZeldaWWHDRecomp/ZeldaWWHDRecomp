@@ -66,6 +66,9 @@ struct Actor {
     Resource btp;           // Model: a texture pattern animation (its eyes: the blink) the model plays from the start
     std::string character;  // Character: an actor this mod placed (resident villager, mod actor, enemy) by its id
     bool spawn = true;      // Game: created for the demo when the room doesn't have one (and removed after)
+    // Game ("resident": its name): the room's own character, driven by the demo through its own animation player (the
+    // game's dDemo_setDemoData on its behalf); never created, and back to its own routine from its last pose after
+    bool resident = false;
     bool own = false;       // Game ("spawn": "always"): created for the demo even when the room has one
     uint32_t params = 0;    // Game: the spawned actor's parameters
     std::vector<NamedClip> named_clips;  // Character: the mod actor's own clips

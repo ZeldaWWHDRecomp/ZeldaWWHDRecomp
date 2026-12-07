@@ -350,7 +350,21 @@ int main() {
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","character":"wren","clips":[{"frame":0,"clip":"wave","blend":-1}]}]})"), "clip blend must be 0..60"));
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"x","spawn":false}]})"), "spawn and params are for game actors"));
-    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","model":{"archive":"Dk","file":"dk.bdl"}}]})"), "one of actor, model or character"));
+    assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","model":{"archive":"Dk","file":"dk.bdl"}}]})"), "one of actor, model, character or resident"));
+    // a resident: the room's own character (Ho Ho), bound by its name, never spawned; its clips from any archive (the
+    // game_clips copy AhM, its own Ah) go into the demo's archive as a game actor's do
+    {
+        const D::Demo r = parsed(R"({"type":"demo","frames":120,"actors":[{"id":"hoho","resident":"Ah","rotation":{"keys":[{"frame":0,"value":{"x":0,"y":180,"z":0}}]},
+            "clips":[{"frame":0,"archive":"AhM","file":"arms_out.bck","loop":false},{"frame":60,"archive":"Ah","file":"ah_wait01.bck"}]}]})");
+        assert(r.actors.size() == 1 && r.actors[0].kind == D::Actor::Kind::Game && r.actors[0].resident && !r.actors[0].spawn && r.actors[0].actor == "Ah" && r.actors[0].clips.size() == 2);
+        const D::Resolver any = [](const D::Resource& x) -> int32_t { return x.file == "arms_out.bck" ? 0x30 : x.file == "ah_wait01.bck" ? 0x8 : -1; };
+        D::Compiled rc;
+        std::string w;
+        assert(D::compile(r, any, rc, w) && rc.participants == std::vector<std::string>{"Ah"} && rc.cast.size() == 1 && !rc.cast[0].spawn && rc.virtual_ids.size() == 2);
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"h","resident":"Ah","spawn":true}]})"), "a resident is the room's own character"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"h","resident":"Link"}]})"), "resident is the stage name of a game character"));
+        assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"h","resident":"Ah"},{"id":"g","actor":"Ah"}]})"), "listed twice"));
+    }
     // a package of stages with a wordless scene stands on its own; text, sounds and story actions need the Story Notebook
     {
         namespace N = story_scene_needs;

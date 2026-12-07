@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Demos: the room's own characters.** A demo actor `"resident": "Ah"` takes over the room's Ho Ho (or a Rito, a
+  villager) as he stands, as the game's demos drive their characters: his place, angles and clips (his own or a
+  `game_clips` copy's, AhM's `arms_out`) on his own model, no second one; afterwards he goes back to his routine from
+  the demo's last pose. In the editor and MCP (`add_demo_actor` `resident`). (`docs/mod-sdk-v3.md`, demo actors.)
 - **Scenes: the game's own music.** A scene's music step can start a game track by name (`"bgm": "MBOSS"`) and fade
   the game's music out, as the game's events do, without code. `list_game_music` lists the tracks.
   (`docs/mod-sdk-v3.md`, scene music.)

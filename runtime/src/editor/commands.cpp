@@ -466,7 +466,7 @@ const std::vector<CommandInfo> kCommands = {
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", ""}, {"index", "integer", "0-based, as demo_lanes lists them", true}, {"fields", "object", "", true}, {"mod", "string", ""}},
      true},
     {"remove_demo_event", "Removes a demo event.", {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", ""}, {"index", "integer", "", true}, {"mod", "string", ""}}, true},
-    {"add_demo_actor", "Adds an actor to a demo: {id, and actor (a game actor's stage name or Link), model {archive, file} or character (one of the mod's placed actors)}.",
+    {"add_demo_actor", "Adds an actor to a demo: {id, and actor (a game actor's stage name or Link), model {archive, file}, character (one of the mod's placed actors) or resident (the room's own game character by its stage name, Ho Ho is \"Ah\": the demo takes it over as it stands, its clips play on its own model (its archive's, or a game_clips copy's: {archive: \"AhM\", file: \"arms_out.bck\"}), and it goes back to its routine after)}.",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"actor", "object", "", true}, {"mod", "string", ""}}, true},
     {"edit_demo_actor", "Sets fields of a demo actor (spawn, params, model, character, ground (a character kept on the floor under its position track), btp (a model actor's texture pattern animation from its archive, {archive, file}: Ho Ho's blink is AhM maba.btp), ...; null removes one; its id stays).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"id", "string", "the actor's id in the demo", true}, {"fields", "object", "{field: value}", true}, {"mod", "string", ""}}, true},

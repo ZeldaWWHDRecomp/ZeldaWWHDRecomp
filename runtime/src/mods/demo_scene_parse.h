@@ -305,11 +305,23 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp", "resident"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
-            if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
-            if (a.object.contains("character")) {
+            if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) + int(a.object.contains("resident")) != 1)
+                return fail(why, "demo actor " + x.id + ": one of actor, model, character or resident");
+            if (a.object.contains("resident")) {
+                // the stage's own game character (Ho Ho, a Rito, a villager), taken over as it stands: the demo binds the
+                // room's actor by its name, as the game's demos bind theirs, and drives it (story_demo apply_residents)
+                x.kind = Actor::Kind::Game;
+                x.resident = true;
+                x.spawn = false;
+                x.actor = a.get("resident").string();
+                if (!plain(x.actor, 7) || x.actor == "Link" || x.actor.rfind("d_act", 0) == 0) return fail(why, "demo actor " + x.id + ": resident is the stage name of a game character in the room (\"Ah\" for Ho Ho)");
+                if (!names.insert(x.actor).second) return fail(why, "demo actor " + x.actor + " listed twice");
+                if (a.object.contains("spawn") || a.object.contains("params") || a.object.contains("hidden") || a.object.contains("show"))
+                    return fail(why, "demo actor " + x.id + ": a resident is the room's own character, as it stands (no spawn, params, hidden or show)");
+            } else if (a.object.contains("character")) {
                 x.kind = Actor::Kind::Character;
                 x.character = a.get("character").string();
                 if (!plain(x.character, 63)) return fail(why, "demo actor " + x.id + ": invalid character id");
