@@ -1076,6 +1076,8 @@ what is on `devel` and not released yet (also in the
 
 ### Build and testing
 
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
 - **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
   run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
   platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
