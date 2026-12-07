@@ -608,6 +608,7 @@ static bool prepare_game_clips_copy(const std::string& mod,const std::string& pa
         game_archive_copies::Copy copy{mod,model.id,result.get("copy").string(),model.game_archive,out.string(),result.get("game_model").string(),{},{}};
         for(const auto& c:result.get("clips").array)copy.clips.push_back(c.string());
         for(const auto& t:result.get("textures").array)copy.textures.push_back(t.string());
+        for(const auto& t:result.get("btps").array)copy.btps.push_back(t.string());
         if(!game_archive_copies::add(copy,why))throw std::runtime_error(why);
         LOG("[world] %s: model %s: %s, the copy of %s with %zu clips of its own",mod.c_str(),model.id.c_str(),copy.name.c_str(),copy.archive.c_str(),result.get("own_clips").array.size());
         return true;

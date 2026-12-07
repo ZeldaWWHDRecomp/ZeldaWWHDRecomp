@@ -158,9 +158,10 @@ def build(game, archive, model_name, glb_path, out):
                     joints=[b['name'] for b in bones], clips=clips, own_clips=[c['name'] for c in own], checked=True)
     packed = base.yaz0_stored(base.sarc({name + '.bfres': bfres, shader_names[0]: files[shader_names[0]]}))
     textures = [n for n, _ in src.dict(src.rel(0x24))] if src.s32(0x24) else []
+    btps = [n for n, _ in src.dict(src.rel(0x38))] if src.s32(0x38) else []  # its texture pattern animations (eyes)
     info = dict(converter='game_clips', converter_version=VERSION, archive=archive, copy=name, game_model=model_name,
                 joints=[b['name'] for b in bones], clips=clips, own_clips=[c['name'] for c in own],
-                frames={c['name']: c['frames'] for c in own}, textures=textures,
+                frames={c['name']: c['frames'] for c in own}, textures=textures, btps=btps,
                 archive_bytes=len(packed), archive_sha256=hashlib.sha256(packed).hexdigest())
     # a temporary file of this process's own beside the copy, then renamed over it: two ports preparing the same copy
     # never write into one file, and a reader gets the old copy or the new one whole

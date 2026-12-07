@@ -952,6 +952,7 @@ void resource_table(Cpu*c){
         load(GC(0x02608308),copy->model+".bmd",1);
         for(size_t i=0;i<copy->clips.size();++i)load(GC(0x0260873C),copy->clips[i]+".bck",uint32_t(2+i));
         for(size_t i=0;i<copy->textures.size();++i)load(GC(0x02609A3C),copy->textures[i]+".bti",uint32_t(2+copy->clips.size()+i));
+        for(size_t i=0;i<copy->btps.size();++i)load(GC(0x02608B90),copy->btps[i]+".btp",uint32_t(2+copy->clips.size()+copy->textures.size()+i));
         LOG("[game_copy] %s: the copy of %s, its model %s and %zu clips (%zu of the game's), %zu textures",copy->name.c_str(),copy->archive.c_str(),copy->model.c_str(),copy->clips.size(),copy->clips.size(),copy->textures.size());
         *c=incoming;return;
     }

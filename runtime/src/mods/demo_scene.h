@@ -63,6 +63,7 @@ struct Actor {
     enum class Kind { Game, Link, Model, Character } kind = Kind::Game;
     std::string id, actor;  // demo-local id; the game's stage actor name (Game, Link)
     Resource model;         // Model
+    Resource btp;           // Model: a texture pattern animation (its eyes: the blink) the model plays from the start
     std::string character;  // Character: an actor this mod placed (resident villager, mod actor, enemy) by its id
     bool spawn = true;      // Game: created for the demo when the room doesn't have one (and removed after)
     bool own = false;       // Game ("spawn": "always"): created for the demo even when the room has one

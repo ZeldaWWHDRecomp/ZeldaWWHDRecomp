@@ -662,6 +662,14 @@ void demo_steps() {
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "bird", "actor": "Dk"})")));
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "guide", "character": "guide"})")));
     CHECK(!ok(run("add_demo_actor", R"("actor": {"id": "bird", "model": {"archive": "Dk", "file": "dk.bdl"}})")));  // ids are unique
+    // a model actor's blink (btp, the game's texture pattern animation of its archive): set and removed; refused on a
+    // game actor and for a file that isn't a .btp (the demo's own check)
+    CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hoho", "model": {"archive": "AhM", "file": "ah.bdl"}})")));
+    CHECK(ok(run("edit_demo_actor", R"("id": "hoho", "fields": {"btp": {"archive": "AhM", "file": "maba.btp"}})")));
+    CHECK(!ok(run("edit_demo_actor", R"("id": "hoho", "fields": {"btp": {"archive": "AhM", "file": "maba.bck"}})")));
+    CHECK(!ok(run("edit_demo_actor", R"("id": "bird", "fields": {"btp": {"archive": "Dk", "file": "maba.btp"}})")));
+    CHECK(ok(run("edit_demo_actor", R"("id": "hoho", "fields": {"btp": null})")));
+    CHECK(ok(run("remove_demo_actor", R"("id": "hoho")")));
     // the bird's flight: three keys, smooth; a key replaced; one moved; the lane's curve
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 0, "value": {"x": -2500, "y": 1800, "z": 3000})")));
     CHECK(ok(run("set_demo_key", R"("lane": "bird.position", "frame": 120, "value": {"x": 2500, "y": 900, "z": 3000}, "curve": "smooth")")));

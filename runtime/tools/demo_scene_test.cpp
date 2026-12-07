@@ -545,6 +545,10 @@ int main() {
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":9},{"frame":5}]})"), "frame order"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"frames":20},{"frame":10},{"frame":15,"frames":5}]})"), "quakes may not overlap"));
     assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"shakes":[{"frame":5,"power":2}]})"), "a shake needs a frame"));
+    // a model's eyes: a texture pattern animation of the archive it plays from the start (daDemo00's btp)
+    assert(parsed(R"({"type":"demo","frames":60,"actors":[{"id":"h","model":{"archive":"AhM","file":"ah.bdl"},"btp":{"archive":"AhM","file":"maba.btp"}}]})").actors[0].btp == (D::Resource{"AhM", "maba.btp"}));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"h","actor":"Ah","btp":{"archive":"Ah","file":"maba.btp"}}]})"), "btp is for a model"));
+    assert(has(refused(R"({"type":"demo","frames":60,"actors":[{"id":"h","model":{"archive":"AhM","file":"ah.bdl"},"btp":{"archive":"AhM","file":"maba.bck"}}]})"), "btp"));
     // a message's voice: a name, a game clip by number (opening sound or tag), or none
     {
         const D::Demo v = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"a","actor":"Dk"}],"messages":[{"frame":5,"text":"Hoy!","voice":"aryll_hoy"},{"frame":20,"text":"Ho ho!","voice":"ho_ho"},{"frame":30,"text":"...","voice":{"opening":173}},{"frame":40,"text":"Yuk!","voice":{"tag":125}},{"frame":50,"text":"Quiet."}]})");

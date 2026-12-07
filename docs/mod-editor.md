@@ -1157,7 +1157,7 @@ A script that plays as Link needs these:
 | `edit_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `fields`, `mod`? | fields of an event (`null` removes one) |
 | `remove_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `mod`? | remove an event |
 | `add_demo_actor` | `scene`, `step`, `actor`, `mod`? | an actor of the demo: `{"id", and "actor" (a game actor or Link), "model" {archive, file} or "character" (one of the mod's placed actors)}` |
-| `edit_demo_actor` | `scene`, `step`, `id`, `fields`, `mod`? | fields of an actor of the demo (`spawn`, `params`, ...; `null` removes one; its id stays) |
+| `edit_demo_actor` | `scene`, `step`, `id`, `fields`, `mod`? | fields of an actor of the demo (`spawn`, `params`, `btp` a model's texture pattern animation, ...; `null` removes one; its id stays) |
 | `remove_demo_actor` | `scene`, `step`, `id`, `mod`? | remove an actor (refused while a sound, particle or attachment names it) |
 | `demo_choices` | `what` (`sounds`, `particles`, `actors`, `link_modes`, `archives`, `files`, `joints`), `query`?, `archive`? | names for a demo's pickers: sound effects and particles (id and a readable name), actors (the game's name, a readable name, its archive, a suggested id), Link's modes, the game's object archives, an archive's files or its models' joints |
 | `play_sound` | `id` | play a sound effect with the game's own sound playback |

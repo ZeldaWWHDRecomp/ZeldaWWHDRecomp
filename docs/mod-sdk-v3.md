@@ -2399,6 +2399,10 @@ pointing, laughing) and play them in a demo on the game's own model:
   against the game's model, as the port does when it makes the copy. Where the
   game's files or the mod tools aren't available, check_package says so as an
   `info` note and the game checks the joints when it prepares the copy.
+- A model actor can play one of the archive's texture pattern animations from the
+  start: `"btp": {"archive": "AhM", "file": "maba.btp"}` is Ho Ho's blink (his
+  archive also has `hou.btp`, his cheeks). Without it, his eyes stay as the model
+  has them. Any model of the game's archives takes `btp` the same way.
 
 #### Fades and stage changes
 

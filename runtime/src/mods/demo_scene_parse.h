@@ -279,7 +279,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -290,6 +290,8 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             } else if (a.object.contains("model")) {
                 x.kind = Actor::Kind::Model;
                 if (!resource(a.get("model"), ".bdl", x.model, why)) return fail(why, "demo actor " + x.id + ": " + why);
+                // its eyes (a texture pattern animation of the archive: Ho Ho's blink "maba.btp")
+                if (a.object.contains("btp") && !resource(a.get("btp"), ".btp", x.btp, why)) return fail(why, "demo actor " + x.id + ": btp: " + why);
             } else {
                 x.actor = a.get("actor").string();
                 if (!plain(x.actor, 7) || x.actor.rfind("d_act", 0) == 0) return fail(why, "demo actor " + x.id + ": invalid stage actor name");
@@ -314,6 +316,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             if (!track(a.get("position"), false, d.frames, x.position, why, "actor position") || !track(a.get("rotation"), false, d.frames, x.rotation, why, "actor rotation") ||
                 !track(a.get("scale"), false, d.frames, x.scale, why, "actor scale"))
                 return fail(why, "demo actor " + x.id + ": " + why);
+            if (a.object.contains("btp") && x.kind != Actor::Kind::Model) return fail(why, "demo actor " + x.id + ": btp is for a model of the game's archives");
             const auto& clips = a.get("clips");
             if (clips.type != Value::Null) {
                 if (x.kind == Actor::Kind::Link) return fail(why, "Link plays demo modes, not clips");
