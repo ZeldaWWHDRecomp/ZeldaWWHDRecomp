@@ -2002,6 +2002,7 @@ void init() {
            else if(!story_resident_routes::set_clip(k,clip.fska))LOG("[actors] the borrowed walk %s does not fit its memory (%zu bytes); those villagers stand",w.name,clip.fska.size());
            else LOG("[actors] borrowed walk %s: %s's %s on %s, %u frames, stride %.1f, %zu bytes",w.name,w.lender,w.clip,w.target,clip.frames,clip.stride,clip.fska.size());}}}
         story_actors::set_scene_start(story_scenes::request);
+        story_scenes::set_stage_switch_hook(mod_stages::scene_switch);
         story_actors::set_stage_enter(mod_stages::enter_stage);
         story_actors::set_appearance_open([](const std::string& mod){std::string why;
             if(!link_appearance::request_page(why)){LOG("[actors] %s: the colour page can't open: %s",mod.c_str(),why.c_str());return false;}

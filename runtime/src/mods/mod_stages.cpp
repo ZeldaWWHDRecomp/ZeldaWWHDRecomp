@@ -1851,6 +1851,21 @@ bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) 
     LOG("[mod-stages] %s/%s: switch %u turned %s by the editor", mod.c_str(), here->info.id.c_str(), no, on ? "on" : "off");
     return true;
 }
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    if (!here || here->info.mod != mod)
+        return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + (here ? ", " + here->info.mod + "'s" : std::string(", no mod stage")) + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (!set_switch(mod, no, on, why)) return false;
+    LOG("[mod-stages] %s/%s: (that was a scene's switch step: %s)", mod.c_str(), here->info.id.c_str(), name.empty() ? std::to_string(no).c_str() : name.c_str());
+    return true;
+}
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {
     const uint16_t key = save_key(mod, "group:" + group);
     g_session_records.erase(key);

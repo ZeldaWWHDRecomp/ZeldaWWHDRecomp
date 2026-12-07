@@ -80,6 +80,10 @@ size_t checkpoint();
 bool rollback(size_t checkpoint) noexcept;
 // Requests wait for the current talk/game event to finish; bounded FIFO, one scene at a time.
 bool request(const std::string& mod,const std::string& scene);
+// A scene's switch step: turns a switch of the mod stage Link is in on or off, by name (a manifest switch name of `mod`'s
+// stages) or number (name empty). False with why: Link is not in a stage of the mod, or no such switch.
+using StageSwitchHook=std::function<bool(const std::string& mod,const std::string& name,int number,bool on,std::string& why)>;
+void set_stage_switch_hook(StageSwitchHook hook);
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step=0);
 void install(void (*original)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 // frames: 60 Hz timeline units; full 30 Hz base logic services pass 2.
