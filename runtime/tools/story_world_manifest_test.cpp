@@ -785,6 +785,7 @@ int main() {
         assert(scenes[0].steps[1].switch_no==12&&scenes[0].steps[1].switch_name.empty()&&!scenes[0].steps[1].switch_on);
         for(const char* bad:{R"({"type":"switch","switch":128})",R"({"type":"switch"})",R"({"type":"switch","switch":"a b"})",R"({"type":"switch","switch":1,"on":1})",R"({"type":"switch","switch":1,"frames":5})"}){
             auto b=sw;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    }
     {   // a bone to aim at or follow (target_joint / joint): a skinned mod actor's, as the game's cameras aim at a joint
         auto j=moving;j["scenes"]=mods::json::parse(R"([{"id":"look","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_joint":"Head","frames":60},
           {"type":"camera_follow","actor":"post","joint":"Head","eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
