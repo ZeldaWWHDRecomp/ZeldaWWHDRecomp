@@ -54,6 +54,10 @@ what is on `devel` and not released yet (also in the
   each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
   follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
   (`docs/mod-sdk-v3.md`, "Scale from code".)
+
+- **Mod demos: doors.** A demo can open and close a room's stone shutter door at a frame (`doors`), its bars too, as
+  the game moves them; the door's lock and the player's way through are as they were when the demo ends.
+  (`docs/mod-sdk-v3.md`, "Doors".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
   it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
   back when the scene ends. (`docs/mod-sdk-v3.md`,

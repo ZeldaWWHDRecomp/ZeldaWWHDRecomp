@@ -25,7 +25,7 @@ Value demo_point(const WorldPoint& p) {
     v["z"] = std::round(p.z * 10) / 10;
     return v;
 }
-const char* const kLists[] = {"messages", "sounds", "particles", "attach", "detach", "time", "weather"};
+const char* const kLists[] = {"messages", "sounds", "particles", "attach", "detach", "time", "weather", "doors"};
 const char* const kActorLists[] = {"clips", "modes", "data", "look_at"};  // look_at: Link's, whom his head follows
 bool step_list(const std::string& l) { return std::any_of(std::begin(kLists), std::end(kLists), [&](const char* n) { return l == n; }); }
 bool actor_list(const std::string& l) { return std::any_of(std::begin(kActorLists), std::end(kActorLists), [&](const char* n) { return l == n; }); }
@@ -77,7 +77,7 @@ Value* event_list(Value& step, const std::string& list, const std::string& actor
         holder = actor_by_id(step, actor);
         if (!holder) return fail(why, list + " belong to an actor: give \"actor\" (an id of the demo's actors)"), nullptr;
     } else if (step_list(list)) holder = &step;
-    else return fail(why, "event lists are clips, modes, data, look_at (an actor's), messages, sounds, particles, attach, detach, time and weather"), nullptr;
+    else return fail(why, "event lists are clips, modes, data, look_at (an actor's), messages, sounds, particles, attach, detach, time, weather and doors"), nullptr;
     if (list == "look_at" && holder->get("actor").string() != "Link") return fail(why, "look_at is Link's (whom his head follows)"), nullptr;
     if (list == "look_at" && holder->get(list).type == Value::String) {  // the whole demo's: as a list from frame 0
         Value e;
@@ -162,6 +162,7 @@ std::string event_label(const std::string& list, const Value& e) {
     if (list == "messages") return e.get("text").string();
     if (list == "sounds") return "sound " + std::to_string(long(e.get("id").number));
     if (list == "particles") return "particle " + std::to_string(long(e.get("id").number));
+    if (list == "doors") return "door " + e.get("actor").text + " " + e.get("action").text;
     if (list == "attach") return e.get("actor").string() + " on " + e.get("to").string() + (e.get("joint").type == Value::String ? ":" + e.get("joint").text : "") +
                                  (e.get("blend").type == Value::Number && e.get("blend").number > 0 ? " blend " + std::to_string(int(e.get("blend").number)) : "");
     if (list == "detach") return e.get("actor").string() + " off";

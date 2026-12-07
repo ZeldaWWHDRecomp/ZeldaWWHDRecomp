@@ -298,6 +298,11 @@ struct MusicCue { uint32_t frame = 0; std::string cue; bool start = true; uint32
 // longer up the scale); `rumble: false` shakes the camera only. Demo frames.
 inline constexpr uint32_t kMaxShakes = 16, kMaxShakeStrength = 8;
 struct Shake { uint32_t frame = 0, frames = 0, strength = 4; bool rumble = true; bool operator==(const Shake&) const = default; };
+// A room's door opened or closed at a demo frame (`doors`): the game's door10 (a stone shutter) rising or falling as its
+// own code moves it (speed, height, sounds, its collision taken off while open), driven by the scene; its lock and the
+// player's way through it are not touched, and at the demo's end it is as it was. `params` picks one of several doors.
+inline constexpr uint32_t kMaxDoors = 8;
+struct DoorMove { uint32_t frame = 0; std::string actor; std::optional<uint32_t> params; bool open = true; bool operator==(const DoorMove&) const = default; };
 struct Demo {
     uint32_t frames = 0;
     bool origin_link = false;
@@ -316,6 +321,7 @@ struct Demo {
     std::optional<FadeIn> fade_in;
     std::vector<MusicCue> music;
     std::vector<Shake> shakes;
+    std::vector<DoorMove> doors;
     bool operator==(const Demo&) const = default;
 };
 // The demo's time and weather changes merged per frame, in frame order: each is one CHANGE cut of the
