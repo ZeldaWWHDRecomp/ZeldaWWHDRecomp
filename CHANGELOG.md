@@ -681,7 +681,8 @@ what is on `devel` and not released yet (also in the
 
 - **World editor: `defeat_enemies` defeats an Armos.** The Armos takes a light arrow only on its eye (high on its body),
   which the hit never reached. The hit now reaches each enemy's lock-on point, where a player's arrow flies, and an
-  enemy killed by a neighbour's hit counts as defeated instead of making the command wait until it gives up.- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
+  enemy killed by a neighbour's hit counts as defeated instead of making the command wait until it gives up.
+- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
   every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
   but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end
   stays on its last frame.
