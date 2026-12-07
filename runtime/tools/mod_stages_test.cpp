@@ -2632,6 +2632,26 @@ int main() {
         if (!parse(parse_json(t), o, why)) fprintf(stderr, "lamp stage: %s\n", why.c_str());
         assert(parse(parse_json(t), o, why) && o[0].id == "chamber" && o[0].search_events && !o[1].search_events);
     }
+    // checkpoints: a box in a room where Link standing makes its place where a fall brings him back (the game's restart)
+    {
+        auto with = [](const std::string& c) {
+            std::string t = kValid;
+            const std::string anchor = R"("entries": [)";
+            t.replace(t.find(anchor), anchor.size(), "\"checkpoints\": [" + c + "], " + anchor);
+            return t;
+        };
+        std::vector<Stage> o;
+        std::string why;
+        const std::string ok1 = R"({"id": "landing", "room": 1, "position": {"x": -4200, "y": 0, "z": 6000}, "angle": 118})";
+        if (!parse(parse_json(with(ok1)), o, why)) fprintf(stderr, "checkpoints: %s\n", why.c_str());
+        assert(parse(parse_json(with(ok1)), o, why) && o[0].checkpoints.size() == 1 && o[0].checkpoints[0].room == 1 && o[0].checkpoints[0].size.x == 400 &&
+               o[0].checkpoints[0].angle == 118 && inside(o[0].checkpoints[0], -4100, 100, 6150) && !inside(o[0].checkpoints[0], -4100, 500, 6150));
+        for (const char* bad : {R"({"id": "x", "room": 9, "position": {"x": 0, "y": 0, "z": 0}})", R"({"id": "x", "room": 0})",
+                                R"({"id": "x", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 10, "y": 10, "z": 10}})",
+                                R"({"id": "x", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "jump": 1})"})
+            assert(!parse(parse_json(with(bad)), o, why));
+        assert(!parse(parse_json(with(std::string(ok1) + ", " + ok1)), o, why));  // the same id twice
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

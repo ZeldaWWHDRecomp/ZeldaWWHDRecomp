@@ -1155,6 +1155,20 @@ camera reads the ground under Link and takes that entry's type and arrow, as it 
 - In a kit room used as it is (`"ground": "kit"`) the kit room's own camera areas are gone; give it zones of your own.
 - The editor shows a zone as a violet box with its name and style, its eyes as violet marks, with move handles.
 
+### Checkpoints
+
+Where does Link come back after he falls off? The game keeps a restart point: the place he entered the stage, moved
+on by each door he goes through (`dSv_restart_c::setRoom`). A stage's `"checkpoints"` move it as well: a box in a room
+(its `position` the middle of its floor, `size` default 4 m square and 3 m high), and once Link has stood in it, a
+fall brings him back to that place, facing `angle`, until he stands in another checkpoint or goes through a door.
+
+```json
+"checkpoints": [{"id": "landing", "room": 0, "position": {"x": -4200, "y": 0, "z": 6000}, "angle": 118},
+                {"id": "court", "room": 0, "position": {"x": 0, "y": 1800, "z": -200}, "angle": 180}]
+```
+
+In the editor, `place_in_stage` with `"what": "checkpoint"` puts one at Link's feet, facing his way.
+
 ### Return warps
 
 ```json

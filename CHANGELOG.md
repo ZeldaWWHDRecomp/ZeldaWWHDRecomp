@@ -19,6 +19,9 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: checkpoints.** Once Link has stood in a stage's checkpoint, a fall brings him back there, as the
+  game's doors move his restart point (`"checkpoints"`, `place_in_stage` `checkpoint`). (`docs/mod-stages.md`,
+  "Checkpoints".)
 - **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no
   code (`"searchlight"`): its spot sweeps a path at the game's pace, the lamp turns to it, the game's light lights it,
   a beam model of yours stretches from the lens to it, and Link found in it is caught as in the fortress and sent to
