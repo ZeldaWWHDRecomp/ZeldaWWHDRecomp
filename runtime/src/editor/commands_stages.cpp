@@ -159,14 +159,13 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                         double best = 0;
                         const auto& ds = s.get("doors").array;
                         for (size_t i = 0; i < ds.size(); i++) {
+                            // a door whose front (its first room) is this room: the game brings Link in on a door's front
                             const auto& rr = ds[i].get("rooms").array;
-                            bool here = false;
-                            for (const auto& x : rr) here = here || x.number == place.room;
-                            if (!here) continue;
+                            if (rr.empty() || rr[0].number != place.room) continue;
                             const double dx = ds[i].get("position").get("x").number - place.position.x, dz = ds[i].get("position").get("z").number - place.position.z;
                             if (door < 0 || dx * dx + dz * dz < best) door = int(i), best = dx * dx + dz * dz;
                         }
-                        if (door < 0) return w = "room " + room + " has no door for Link to come in through (place one first)", false;
+                        if (door < 0) return w = "room " + room + " has no door for Link to come in through: a door whose first room is this one (place one from here)", false;
                     }
                 } else if (p.get("door").type != Value::Null)
                     return w = "\"door\" is for a door spawn (start door)", false;

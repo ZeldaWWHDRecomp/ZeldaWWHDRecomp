@@ -233,15 +233,13 @@ int main() {
     assert(r.get("doors").array.size() == 1 && r.get("doors").array[0].get("rooms").array[1].number == 1);
     assert(r.get("entries").type == Value::Null);  // the entries are the runtime's, not the builder's
 
-    // a door spawn (gap: the game's door arrival, SHUTTER_START): in the doorway of its door, facing out of its room
+    // a door spawn (gap: the game's door arrival, SHUTTER_START): 8 units into its room from its door, facing the door's way
     {
         auto with = [](const std::string& from, const std::string& to) { std::string t = kValid; const size_t at = t.find(from); assert(at != std::string::npos); t.replace(at, from.size(), to); return t; };
         std::vector<Stage> o;
         std::string w;
-        // room 1 is the door's second room (its back): he faces away from the door's way (270 + 180), his dash goes into room 1
-        assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
-        const Spawn& d1 = o[0].rooms[1].spawns[0];
-        assert(d1.start == "door" && d1.door == 0 && std::fabs(d1.position.x - -992) < 1e-3 && std::fabs(d1.position.z) < 1e-3 && std::fabs(d1.angle - 90) < 1e-9);  // 8 units into room 1
+        // room 1 is the door's second room (its back): refused, the game brings him in on the door's front
+        assert(!parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w) && w.find("turn door 0 round") != std::string::npos);
         // room 0 is its first room (its front): he faces the door's way (270, written -90)
         assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
         assert(std::fabs(o[0].rooms[0].spawns[0].angle - -90) < 1e-9 && std::fabs(o[0].rooms[0].spawns[0].position.x - -1008) < 1e-3);

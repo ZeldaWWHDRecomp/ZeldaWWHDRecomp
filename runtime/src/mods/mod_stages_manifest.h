@@ -992,10 +992,13 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (d.a != r.room && d.b != r.room) return why = sat + "door " + std::to_string(sp.door) + " is not a door of room " + std::to_string(r.room), false;
                 if (d.lock != "none" || d.back.given())
                     return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
-                // its front (the side `angle` faces) is room a's: coming into room a he faces the door's way
-                const double rad = d.angle * 3.14159265358979323846 / 180;
-                const bool front = d.a == d.b ? (sp.position.x - d.position.x) * std::sin(rad) + (sp.position.z - d.position.z) * std::cos(rad) >= 0 : d.a == r.room;
-                sp.angle = std::fmod(d.angle + (front ? 0.0 : 180.0) + 360.0, 360.0);
+                // the game's door brings him in on its front (the side `angle` faces, room a's): from its back the door
+                // takes him to its front room while he dashes into the back one, which then is no longer his and he
+                // falls through it (measured). So a door spawn is in the door's first room, facing the door's way.
+                if (d.a != r.room)
+                    return why = sat + "Link comes in through a door on its front, into the first of its rooms (" + std::to_string(d.a) +
+                                 "): to come into room " + std::to_string(r.room) + ", turn door " + std::to_string(sp.door) + " round (its rooms the other way, its angle + 180)", false;
+                sp.angle = std::fmod(d.angle + 360.0, 360.0);
                 if (sp.angle > 180) sp.angle -= 360;
                 // kDoorSpawnInside units into the room from the door's plane: on the room's own floor (the doorway's
                 // threshold is where the two rooms' floors meet: standing on the seam he slipped through and fell),
