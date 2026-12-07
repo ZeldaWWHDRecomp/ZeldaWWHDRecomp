@@ -767,6 +767,7 @@ int main() {
     {   // a camera target that eases toward its moving actor (target_ease, cLib_addCalc's fraction a step)
         auto e=moving;e["scenes"]=mods::json::parse(R"([{"id":"ease","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_ease":0.12,"frames":60},{"type":"end"}]}])");
         assert(parse_scenes(e,scenes,why)&&std::fabs(scenes[0].steps[0].target_ease-0.12f)<1e-6);
+        auto both=e;both["scenes"].array[0]["steps"].array[0]["fovy"]=50;assert(parse_scenes(both,scenes,why)&&scenes[0].steps[0].fovy==50&&scenes[0].steps[0].target_ease>0);  // with a field of view
         for(double bad:{0.,1.5}){auto b=e;b["scenes"].array[0]["steps"].array[0]["target_ease"]=bad;assert(!parse_scenes(b,scenes,why));}
         auto b=e;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));
     }
