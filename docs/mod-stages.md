@@ -646,6 +646,9 @@ ground it sweeps.
     react (a gate, a chest that appears, a scene). It keeps following Link for a while, then goes back to its path.
 - `stops_on`: a switch that, when it is on as the room is entered, keeps the light still and dark.
 - The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- It turns switch 0 of the save group on as it starts: the game's searchlight does, when no lookout Bokoblin works it
+  (`d_a_obj_search`: the switch of its missing lookout, which is 0). So in a save group with a searchlight the switch
+  names never get number 0, and Check reports anything else that uses switch 0 by number there.
 - The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
   (the fortress's lights that come on in a cutscene), which a mod stage's light has none of.
 - The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is

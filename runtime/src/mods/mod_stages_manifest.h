@@ -1163,6 +1163,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 for (auto& r : s.rooms)
                     for (auto& a : r.actors) {
+                        if (a.actor == "searchlight") plan.reserved.insert(kSearchlightSwitch);  // it turns switch 0 on
                         for (SwitchRef* ref : switch_refs(a.puzzle)) plan.refs.push_back(ref);
                         if (gate_kind(a.actor)) plan.refs.push_back(&a.gate.sw);
                         for (SwitchRef* ref : moving_switch_refs(a.moving)) plan.refs.push_back(ref);
