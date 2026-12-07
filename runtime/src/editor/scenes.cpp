@@ -101,7 +101,7 @@ std::vector<size_t> default_path(const Value& scene) {
 }
 // the first actor of the manifest that fits a step
 // a placed villager's own walking pace (units a second; 0: it has no walk of its own, story_resident_types.h)
-double resident_pace(const Value& actor) {
+double own_walk_pace(const Value& actor) {
     const auto* type = story_resident_types::find(actor.get("parameters").get("resident").string());
     const auto* w = type ? story_resident_types::walker(type->subtype) : nullptr;
     return w && w->borrowed < 0 ? w->pace : 0;
@@ -116,7 +116,7 @@ std::string first_actor(const Value& m, const char* what) {
                 if (md.get("id").string() == a.get("model").string()) skinned = md.get("kind").string() == "skinned";
         const std::string w = what;
         if (w == "any" || (w == "mover" && (resident || kind == "mod")) || (w == "skinned" && skinned) || (w == "uo2" && resident && a.get("parameters").get("resident").string() == "uo2") ||
-            (w == "walker" && (skinned || (resident && resident_pace(a) > 0))))
+            (w == "walker" && (skinned || (resident && own_walk_pace(a) > 0))))
             return id;
     }
     return {};
@@ -409,7 +409,7 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
         s["points"].array.push_back(pt({a.x + 200, a.y, a.z}));
         double pace = 0;
         for (const auto& x : m.get("actors").array)
-            if (x.get("id").string() == who && x.get("kind").string() != "mod") pace = resident_pace(x);
+            if (x.get("id").string() == who && x.get("kind").string() != "mod") pace = own_walk_pace(x);
         if (pace > 0) {
             s["speed"] = pace;
         } else {
