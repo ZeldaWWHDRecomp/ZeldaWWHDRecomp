@@ -868,7 +868,7 @@ void quest_format_tools() {
     std::string all;
     const Value tools = r.get("result").get("tools");
     for (const auto& t : tools.array) all += t.get("description").string() + "\n";
-    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}"}) CHECK(all.find(form) != std::string::npos);
+    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}", "cull_far"}) CHECK(all.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"tale","title":"A tale","text":"Talk to the keeper."})"))));
     CHECK(!is_error(call(h, "add_quest_step", json(R"({"quest":"tale","text":"Look inside."})"))));
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"bell","title":"The bell"})"))));
