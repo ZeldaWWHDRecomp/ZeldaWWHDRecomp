@@ -111,6 +111,25 @@ class GameClipsTest(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(f.read()).hexdigest(), new['archive_sha256'])
             self.assertEqual(os.listdir(os.path.dirname(out)), ['AhM.szs'])  # no temporary file left behind
 
+    @unittest.skipUnless(os.environ.get('WWHD_TEST_GAME'), 'set WWHD_TEST_GAME to a game folder to check against Ho Ho\'s model')
+    def test_check_writes_nothing(self):
+        # the editor's check (--check, out None): every check against the game's model, no copy written
+        import tempfile
+        game = os.environ['WWHD_TEST_GAME']
+        with tempfile.TemporaryDirectory() as d:
+            clips = os.path.join(d, 'clips.glb')
+            with open(clips, 'wb') as f:
+                f.write(glb(['center', 'backbone'], ['backbone'], clip='startle'))
+            info = gc.build(game, 'Ah', 'ah', clips, None)
+            self.assertTrue(info['checked'])
+            self.assertEqual(info['own_clips'], ['startle'])
+            self.assertIn('backbone', info['joints'])
+            self.assertEqual(sorted(os.listdir(d)), ['clips.glb'])
+            with open(clips, 'wb') as f:
+                f.write(glb(['center', 'tail'], ['tail']))
+            with self.assertRaisesRegex(gc.ClipError, 'joint tail'):
+                gc.build(game, 'Ah', 'ah', clips, None)
+
     def test_not_a_glb(self):
         with self.assertRaisesRegex(gc.ClipError, 'not a GLB'):
             gc.read_glb(b'nope' * 8)
