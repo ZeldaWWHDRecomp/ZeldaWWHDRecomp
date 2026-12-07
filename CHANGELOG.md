@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **World editor: a scene's camera from Blender, and many keys at once.** `import_demo_camera` takes a camera
+  animated in Blender (a `.glb` with the camera and its animation) into a demo step: its moves become the scene
+  camera's keys and its lens the field of view. `set_demo_keys` sets many keys of many lanes in one call and one undo
+  step. Both are MCP commands. (`docs/mod-editor.md`, demo commands.)
 - **Mod stages: enemies by day and by night.** An enemy, a pot, a piece of the puzzle kit or a decoration can be in a
   stage only by day or only by night (`"time": "day"` or `"night"`), through the game's own day and night layers, as
   its islands have their night guards. In the world editor and MCP (`place_in_stage` `time`); Check warns about a

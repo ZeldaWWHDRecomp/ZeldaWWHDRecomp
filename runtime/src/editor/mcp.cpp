@@ -377,6 +377,7 @@ const std::vector<PathParam>& path_params() {
         {"watch_model", "file", false},
         {"import_ground", "file", false},
         {"import_texture", "file", false},
+        {"import_demo_camera", "file", false},
         {"add_item", "icon_file", false},
         {"set_item", "icon_file", false},
         {"export_package", "path", true},

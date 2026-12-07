@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -622,6 +623,45 @@ void drag_is_one_undo_step() {
 
 // A demo step built and edited key by key: lanes, poses at a frame (the preview), events, actors, curves,
 // the game's own check, and undo / redo.
+
+namespace fs = std::filesystem;
+// a demo step's lanes (demo_lanes) and how many keys one has
+Value demo_lanes_of(editor::Session& s, const char* scene, size_t step) {
+    return s.run("demo_lanes", params(("{\"scene\": \"" + std::string(scene) + "\", \"step\": " + std::to_string(step) + "}").c_str())).get("result");
+}
+size_t lane_keys(const Value& lanes, const char* lane) {
+    for (const auto& l : lanes.get("lanes").array)
+        if (l.get("lane").string() == lane) return l.get("keys").array.size();
+    return 0;
+}
+// a GLB 2.0 with one camera node "Shot" (yfov 40 degrees): translation keys (0,0,0) (1,2,3) (2,0,0) metres at 0, 1, 2 s,
+// rotation keys identity at 0 and 1 s, a quarter turn about +y at 2 s
+void write_camera_glb(const std::string& path) {
+    std::vector<float> t = {0, 1, 2}, tr = {0, 0, 0, 1, 2, 3, 2, 0, 0};
+    const float h = std::sqrt(0.5f);
+    std::vector<float> rot = {0, 0, 0, 1, 0, 0, 0, 1, 0, h, 0, h};
+    std::string bin;
+    auto put = [&](const std::vector<float>& v) { bin.append(reinterpret_cast<const char*>(v.data()), v.size() * 4); };
+    put(t), put(tr), put(rot);
+    const std::string json = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": "Shot", "camera": 0}],
+      "cameras": [{"type": "perspective", "perspective": {"yfov": 0.6981317, "znear": 0.1}}],
+      "buffers": [{"byteLength": )" + std::to_string(bin.size()) + R"(}],
+      "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 12}, {"buffer": 0, "byteOffset": 12, "byteLength": 36}, {"buffer": 0, "byteOffset": 48, "byteLength": 48}],
+      "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "SCALAR"}, {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                    {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"}],
+      "animations": [{"name": "move", "samplers": [{"input": 0, "output": 1}, {"input": 0, "output": 2}],
+                      "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}, {"sampler": 1, "target": {"node": 0, "path": "rotation"}}]}]})";
+    std::string j = json;
+    while (j.size() % 4) j += ' ';
+    while (bin.size() % 4) bin += '\0';
+    auto u32 = [](std::string& o, uint32_t v) { o.append(reinterpret_cast<const char*>(&v), 4); };
+    std::string out = "glTF";
+    u32(out, 2), u32(out, uint32_t(12 + 8 + j.size() + 8 + bin.size()));
+    u32(out, uint32_t(j.size())), u32(out, 0x4E4F534A), out += j;
+    u32(out, uint32_t(bin.size())), u32(out, 0x004E4942), out += bin;
+    std::ofstream(path, std::ios::binary) << out;
+}
+
 void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
@@ -683,6 +723,46 @@ void demo_steps() {
     CHECK(ok(run("set_demo_key", R"("lane": "camera.fovy", "frame": 0, "value": 55)")));
     CHECK(ok(run("set_demo_curve", R"("lane": "bird.position", "curve": "bspline")")));
     CHECK(!ok(run("set_demo_curve", R"("lane": "bird.position", "curve": "wobbly")")));
+    // many keys at once (set_demo_keys): two lanes in one change, one undo step; replace; all or nothing
+    {
+        const size_t before = s.undo_depth();
+        Value k = run("set_demo_keys", R"("lanes": {"camera.eye": [{"frame": 0, "value": {"x": 0, "y": 300, "z": -600}}, {"frame": 60, "value": {"x": 200, "y": 320, "z": -500}},
+            {"frame": 120, "value": {"x": 400, "y": 340, "z": -400}}], "camera.roll": {"keys": [{"frame": 0, "value": 0}, {"frame": 120, "value": 5}], "curve": "smooth"}})");
+        CHECK(ok(k) && k.get("result").get("keys").number == 5 && s.undo_depth() == before + 1);
+        Value d = demo_lanes_of(s, "flight", n);
+        CHECK(lane_keys(d, "camera.eye") == 3 && lane_keys(d, "camera.roll") == 2);
+        CHECK(!ok(run("set_demo_keys", R"("lanes": {"camera.eye": [{"frame": 30, "value": {"x": 1, "y": 2, "z": 3}}], "camera.roll": [{"frame": 500, "value": 1}]})")));  // past the end: nothing
+        CHECK(lane_keys(demo_lanes_of(s, "flight", n), "camera.eye") == 3);
+        CHECK(ok(run("set_demo_keys", R"("replace": true, "lanes": {"camera.eye": [{"frame": 10, "value": {"x": 5, "y": 300, "z": -600}}]})")));
+        CHECK(lane_keys(demo_lanes_of(s, "flight", n), "camera.eye") == 1);
+        CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.eye") == 3);
+        CHECK(!ok(run("set_demo_keys", R"("lanes": {})")) && !ok(run("set_demo_keys", R"("lanes": {"camera.eye": [{"frame": 1.5, "value": {"x": 0, "y": 0, "z": 0}}]})")));
+    }
+    // a camera animated in Blender (import_demo_camera): a GLB with a camera node, its translation keyed at 0, 1 and 2 s
+    // and its rotation (a quarter turn about y at 2 s), yfov 0.6981 (40 degrees)
+    {
+        const std::string glb = (fs::temp_directory_path() / "wwhd_demo_camera_test.glb").string();
+        write_camera_glb(glb);
+        Value c = run("import_demo_camera", ("\"file\": \"" + glb + "\", \"distance\": 500, \"origin\": {\"x\": 1000, \"y\": 0, \"z\": 0}").c_str());
+        if (!ok(c)) std::fprintf(stderr, "  import_demo_camera: %s\n", err(c).c_str());
+        CHECK(ok(c) && c.get("result").get("camera").string() == "Shot" && c.get("result").get("keys").number == 3 && c.get("result").get("frames").number == 60 &&
+              std::fabs(c.get("result").get("fovy").number - 40) < 0.1);
+        const Value& st = step_at(s, "flight", n);
+        const auto& eye = st.get("camera").get("eye").get("keys").array;
+        const auto& target = st.get("camera").get("target").get("keys").array;
+        CHECK(eye.size() == 3 && target.size() == 3 && eye[1].get("frame").number == 30);
+        // at 1 s: the GLB's (1, 2, 3) metres plus the origin; its view down -z (no turn yet): the target 500 ahead
+        CHECK(std::fabs(eye[1].get("value").get("x").number - 1100) < 0.5 && std::fabs(eye[1].get("value").get("y").number - 200) < 0.5 &&
+              std::fabs(eye[1].get("value").get("z").number - 300) < 0.5);
+        CHECK(std::fabs(target[0].get("value").get("z").number - (0 - 500)) < 0.5);
+        // at 2 s a quarter turn about y: -z turns to -x
+        CHECK(std::fabs(target[2].get("value").get("x").number - (eye[2].get("value").get("x").number - 500)) < 1);
+        CHECK(lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 2);
+        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"camera\": \"Other\"").c_str())));  // no such camera
+        CHECK(!ok(run("import_demo_camera", ("\"file\": \"" + glb + "\", \"start\": 100").c_str())));        // past the demo's end
+        fs::remove(glb);
+        CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.fovy") == 1);  // the import is one undo step
+    }
     // the camera's target from the fly camera
     host.target = {100, 1200, -201300};
     CHECK(ok(run("set_demo_key", R"("lane": "camera.target", "frame": 120, "from": "camera")")));
