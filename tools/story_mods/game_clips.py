@@ -2,6 +2,7 @@
 """A renamed copy of a game character's archive with a mod's own clips, built from the player's own game files.
 
   python3 tools/story_mods/game_clips.py --game GAME --archive Ah --game-model ah --glb clips.glb --out AhM.szs
+  python3 tools/story_mods/game_clips.py --game GAME --archive Ah --glb clips.glb --check   (all checks, nothing written)
 
 The .glb holds only animations (and the joints they move, by name), authored against the character's skeleton as
 game_skeleton.py exports it. The copy (<archive>M: AhM, its resource file named so) keeps the model, its materials,
@@ -118,7 +119,9 @@ def append_own_clips(bfres, model):
 
 def build(game, archive, model_name, glb_path, out):
     """a renamed player-local copy of the game archive (<archive>M.szs: its files under their own names) whose model
-    gains the package's clips after its own; returns the metadata the port registers it with"""
+    gains the package's clips after its own; returns the metadata the port registers it with. out None: every check
+    (the file, the archive, each clip's joints against the model's, the clip names) and nothing written (the editor's
+    check_package)"""
     with open(glb_path, 'rb') as f:
         source = f.read(MAX_SOURCE + 1)
     require(len(source) <= MAX_SOURCE, 'the clips file exceeds 8 MiB')
@@ -150,6 +153,9 @@ def build(game, archive, model_name, glb_path, out):
     shader_names = [n for n in files if n.endswith('.sharcfb')]
     require(len(shader_names) == 1, 'the archive %s has not one shader file' % archive)
     bfres, clips = append_own_clips(template, model)
+    if out is None:
+        return dict(converter='game_clips', converter_version=VERSION, archive=archive, copy=name, game_model=model_name,
+                    joints=[b['name'] for b in bones], clips=clips, own_clips=[c['name'] for c in own], checked=True)
     packed = base.yaz0_stored(base.sarc({name + '.bfres': bfres, shader_names[0]: files[shader_names[0]]}))
     textures = [n for n, _ in src.dict(src.rel(0x24))] if src.s32(0x24) else []
     info = dict(converter='game_clips', converter_version=VERSION, archive=archive, copy=name, game_model=model_name,
@@ -178,10 +184,13 @@ def main():
     a.add_argument('--archive', required=True)
     a.add_argument('--game-model')
     a.add_argument('--glb', required=True)
-    a.add_argument('--out', required=True)
+    a.add_argument('--out')
+    a.add_argument('--check', action='store_true', help='every check, nothing written')
     args = a.parse_args()
+    if not args.check and not args.out:
+        a.error('--out is needed (or --check)')
     try:
-        info = build(args.game, args.archive, args.game_model, args.glb, args.out)
+        info = build(args.game, args.archive, args.game_model, args.glb, None if args.check else args.out)
     except (ClipError, game_skeleton.SkeletonError, base.BuildError, actor_animation.static.BuildError, OSError, ValueError, KeyError, IndexError, TypeError, struct.error) as e:
         a.exit(1, 'game_clips: %s\n' % e)
     print(json.dumps(info, sort_keys=True))

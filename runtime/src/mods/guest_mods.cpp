@@ -2508,6 +2508,32 @@ void state_loaded() {
     for(auto& mod:g_loaded)mod.hud_called=false;
 }
 
+// The editor's check of a "game_clips" model (check_package, check_model with archive): game_clips.py --check runs
+// every check the preparation does (the clips' joints against the game model's, the clip names) and writes nothing.
+// 0: fine (`result`: the tool's JSON line), 1: a problem (`why`), -1: not checked here (`why`: no tools or game files).
+int check_game_clips(const std::string& glb,const std::string& archive,const std::string& game_model,std::string& result,std::string& why){
+    try{
+        if(config::game_dir.empty())return why="the game's files are not known here",-1;
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
+        if(!std::filesystem::is_regular_file(tool))return why="the mod tools (game_clips.py) are not installed",-1;
+        auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",archive,"--glb",glb,"--check"});
+        if(!game_model.empty())command.insert(command.end(),{"--game-model",game_model});
+        const auto process=host::run_process(command);
+        if(!process.error.empty())return why=process.error,-1;
+        if(process.code!=0){
+            std::string reason=process.output;
+            while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();
+            const auto nl=reason.rfind('\n');reason=nl==std::string::npos?reason:reason.substr(nl+1);
+            if(reason.starts_with("game_clips: "))reason=reason.substr(12);
+            return why=reason.empty()?"the clips can't be put on the game's model":reason,1;
+        }
+        const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
+        result=process.output.substr(line==std::string::npos?0:line+1);
+        return 0;
+    }catch(const std::exception& e){return why=e.what(),-1;}
+}
+
 }  // namespace guestmods
 namespace mods {
 void guest_pad_filter(Cpu* c, input::PadState& p, bool repeat) { guestmods::pad_filter(c, p, repeat); }
