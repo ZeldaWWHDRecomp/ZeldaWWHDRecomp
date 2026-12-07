@@ -257,7 +257,8 @@ void write_glb(const fs::path& file) {
 
 // a host whose Link can stand in a built mod stage
 struct StagesHost : FakeHost {
-    editor::Place where;
+    editor::Place where, cam;
+    editor::Place camera() override { return cam; }
     std::vector<ModStage> built;
     editor::Place link() override { return where; }
     std::vector<ModStage> mod_stages() override { return built; }
@@ -509,6 +510,18 @@ void placement(const fs::path& root) {
         // a change made there stores "stage:keep" again, never "Zdef456"
         CHECK(ok(s.run("add_actor", json(R"({"type": "sign", "id": "sign-there", "at": "position", "stage": "Zdef456", "room": 0, "position": {"x": 0, "y": 0, "z": 0}})"))));
         for (const auto& v : s.manifest("pl")->get("actors").array) if (v.get("id").string() == "sign-there") CHECK(v.get("stage").string() == "stage:keep");
+    }
+    // at Link while the fly camera is far away: placed at Link, and the answer says so (editor MCP gap 10)
+    {
+        host.cam.valid = true, host.cam.stage = "sea", host.cam.room = 34, host.cam.position = {5000, 0, 0};
+        host.where.stage = "sea", host.where.room = 34, host.where.position = {0, 0, 0};
+        const Value far = s.run("add_actor", json(R"({"type": "sign", "id": "sign-far"})"));
+        CHECK(ok(far) && far.get("result").get("actor").get("position").get("x").number == 0 &&
+              far.get("result").get("camera_note").string().find("50 m from the fly camera") != std::string::npos);
+        host.cam.position = {500, 0, 0};
+        const Value near = s.run("add_actor", json(R"({"type": "sign", "id": "sign-near"})"));
+        CHECK(ok(near) && near.get("result").get("camera_note").type == Value::Null);
+        host.cam.valid = false;
     }
     // a game stage stays as it is
     host.where.stage = "sea", host.where.room = 34;

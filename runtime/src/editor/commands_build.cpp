@@ -1107,6 +1107,15 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!pkg) return r;
         Place place;
         if (!where(p, place, why)) return r;
+        // at Link while the fly camera looks elsewhere (more than 20 m away): said, the actor goes where Link stands
+        Value far_note;
+        if (host_ && p.get("at").string("link") == "link") {
+            const Place cam = host_->camera();
+            const double dx = cam.position.x - place.position.x, dy = cam.position.y - place.position.y, dz = cam.position.z - place.position.z;
+            if (cam.valid && std::sqrt(dx * dx + dy * dy + dz * dz) > 2000)
+                far_note = "placed where Link stands, " + std::to_string(int(std::lround(std::sqrt(dx * dx + dy * dy + dz * dz) / 100))) +
+                           " m from the fly camera (\"at\": \"camera\" places it under the camera)";
+        }
         Value info;
         snap(place.position, info);
         const std::string type = text(p, "type");
@@ -1229,6 +1238,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (!note.empty()) r["note"] = note;
             r["state"] = host_->piece_state(pkg->mod, ref);
         }
+        if (far_note.type == Value::String) r["camera_note"] = far_note;
         return r;
     }
     if (command == "remove_actor") {
