@@ -749,6 +749,23 @@ void demo_steps() {
         CHECK(ok(s.run("undo")) && lane_keys(demo_lanes_of(s, "flight", n), "camera.eye") == 3);
         CHECK(!ok(run("set_demo_keys", R"("lanes": {})")) && !ok(run("set_demo_keys", R"("lanes": {"camera.eye": [{"frame": 1.5, "value": {"x": 0, "y": 0, "z": 0}}]})")));
     }
+    // many events at once (set_demo_events; set_demo_keys with "events"): one undo step, all or nothing, replace
+    {
+        const size_t before = s.undo_depth();
+        Value e = run("set_demo_events", R"("events": [{"list": "clips", "actor": "bird", "event": {"frame": 60, "archive": "Dk", "file": "fly1.bck"}},
+            {"list": "messages", "event": {"frame": 80, "text": "Look up!"}}, {"list": "sounds", "event": {"frame": 90, "id": 18437}}])");
+        if (!ok(e)) std::fprintf(stderr, "  set_demo_events: %s\n", err(e).c_str());
+        CHECK(ok(e) && e.get("result").get("events").number == 3 && s.undo_depth() == before + 1);
+        const auto msgs = [&]() { return step_at(s, "flight", n).get("messages").array.size(); };
+        const size_t m0 = msgs();
+        CHECK(!ok(run("set_demo_events", R"("events": [{"list": "messages", "event": {"frame": 85, "text": "fine"}}, {"list": "clips", "event": {"frame": 0}}])")) && msgs() == m0);  // whose clip? nothing added
+        CHECK(ok(run("set_demo_events", R"("replace": true, "events": [{"list": "messages", "event": {"frame": 70, "text": "Only this"}}])")) && msgs() == 1);
+        CHECK(ok(s.run("undo")) && msgs() == m0);
+        Value both = run("set_demo_keys", R"("lanes": {"camera.roll": [{"frame": 30, "value": 2}]}, "events": [{"list": "messages", "event": {"frame": 100, "text": "And this"}}])");
+        CHECK(ok(both) && both.get("result").get("keys").number == 1 && both.get("result").get("events").number == 1 && msgs() == m0 + 1);
+        CHECK(ok(s.run("undo")) && msgs() == m0);
+        CHECK(!ok(run("set_demo_events", R"("events": [])")) && !ok(run("set_demo_events", R"("events": [{"list": "messages"}])")));
+    }
     // a camera animated in Blender (import_demo_camera): a GLB with a camera node, its translation keyed at 0, 1 and 2 s
     // and its rotation (a quarter turn about y at 2 s), yfov 0.6981 (40 degrees)
     {
