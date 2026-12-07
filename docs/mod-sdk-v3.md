@@ -1390,6 +1390,25 @@ package's local data cache; do not ship them in packages. Editing the model or
 changing the player template invalidates its cache key. Packages and this
 repository must never include game-derived material or shader templates.
 
+### Draw distance (`cull_far`)
+
+A mod model (a mod actor or a world object) is drawn up to the game's own cull
+distance. Big things seen from far can ask for more with `"cull_far"`, in the
+game's cull units of about 50 m each (1..64). The game raises the same value,
+fopAcM_setCullSizeFar, for its own big actors: its windmill 3, its ferris wheel
+and pirate ship 10.
+
+```json
+{"id": "cloud_bank", "kind": "mod", "model": "isle_cloud", "cull_far": 10, ...}
+```
+
+Without it, an island ground or kit model is drawn across its square (16), an
+animated (skinned) mod actor such as a creature in a demo up to 4 units (about
+200 m), and any other mod model at the game's default 1. The cull box follows
+the model's scaled bounds, so a large model is not culled early near the edge
+of the view. In the world editor and through MCP it is the actor's `cull_far`
+property (`set_actor`).
+
 ### Game materials by name
 
 A static world object's model can use the game's own materials instead of, or next to, its own textures: declare
@@ -2121,6 +2140,14 @@ the demo and ends it.
   - `"btp"` and `"btk"` (both) give him the cutscene's face, his eyes and mouth: `{"frame": 30, "clip": "04_cl_cut7_odoroki.bck", "btp": "04_cl_cut7_odoroki.btp", "btk": "04_cl_cut7_odoroki.btk", "loop": false}`. A clip's `.btk` often covers several cuts (`07b_cl_cut4_5_6_7_10.btk`); the editor's file list shows them.
   - `"blend"` (0–60 frames) blends from his previous pose into the clip instead of the game's default.
   - `"data"` (hex) passes a raw cutscene data block, for modes the list doesn't cover.
+  - `"look_at"`: whom his head and eyes follow, another of the demo's actors (a mod character or a game actor):
+    `"look_at": "roc"` for the whole demo, or a list `[{"frame": 0, "actor": null}, {"frame": 40, "actor": "roc"}]`
+    (`null`: he looks where he will). It is the game's own head turning, as when he follows a speaker in its cutscenes:
+    it works while he is in his `wait`, `walk` or `dash` mode, and within the game's limits (his head turns so far,
+    then he looks straight ahead); during one of his clips the clip moves his head.
+  - `"position_relative": true`: his position keys are offsets from where he stands when the demo starts, in the
+    demo's frame (turned by its `angle`), so `"z": 300` at frame 30 is "three steps ahead" from wherever the player left
+    him, whatever the demo's origin. With `"origin": "link"` the keys are that already.
 - **Archives.** Archive and file names refer to the player's own game. The port looks up their ids and loads the archives before the demo starts. The game's cutscene archives (`Demo02`, `Demo04`, `Demo07`, ...) lend their animations too: the Helmaroc King's Outset grab is in `Demo04`, its Forsaken Fortress beak grab and throw in `Demo07`. The demo itself always plays from the port's own data, so the game's special cases for its cutscenes by name don't apply.
 - **Sounds.** `sounds` play a game sound id at a `position` or following an actor, with `volume` and `pan` (0–1).
 - **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`).
