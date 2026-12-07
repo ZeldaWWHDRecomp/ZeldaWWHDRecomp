@@ -659,6 +659,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **World editor: small fixes from rebuilding a quest over MCP only.** `place_in_stage` places a door of one room
+  (`to_room` the room Link is in: a keep's door with its grille), and a searchlight given an exact position stays
+  there instead of 25 m higher. `set_stage_field` can start a list the stage has none of yet (`doors/0`, `warps/0`).
+  `check_package` is no longer valid while `check_stage` reports an error, and lists the stages' problems. The
+  scene particle picker has the game's ground dust and water splash (search "dust").
 - **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
   every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
   but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end

@@ -303,6 +303,8 @@ is on (an area switch on the first room's side, say, so the shortcut opens once 
 the door (a short passage). With an exit box on that passage's floor it is a door out: Link opens it, walks
 through, steps on the exit and leaves the stage. With `"lock": "sealed"` it is a closed doorway (so a room's way
 out doesn't end in the black fade of a tunnel). Its model shows the template's door (M_NewD2's stone door, say).
+In the editor, `place_in_stage` with `"what": "door"` and `"to_room"` the room Link stands in places one (with its
+`lock` and `switch`, a keep's door with a grille, say).
 
 ```json
 "doors": [{"position": {"x": 0, "y": 0, "z": -500}, "angle": 270, "rooms": [1, 0], "lock": "enemies"},

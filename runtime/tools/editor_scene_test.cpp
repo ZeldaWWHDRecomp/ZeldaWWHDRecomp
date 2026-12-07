@@ -910,6 +910,10 @@ void demo_pickers() {
     const Value splash = items(R"({"what": "sounds", "query": "fall water"})");
     CHECK(!splash.array.empty() && splash.array[0].get("code").string().find("FALL_WATER") != std::string::npos && splash.array[0].get("id").number > 0);
     CHECK(items(R"({"what": "particles", "query": "smoke"})").array.size() >= 3);
+    {   // the ground's dust (Link's steps and landings, the game's own everywhere): "dust" finds it
+        const Value dust = items(R"({"what": "particles", "query": "dust"})");
+        CHECK(!dust.array.empty() && dust.array[0].get("id").number == 0x2022 && dust.array[0].get("label").string().find("everywhere") != std::string::npos);
+    }
     CHECK(editor::sound_label(0x6918).find("fall water") != std::string::npos && editor::sound_label(0x12345) == "0x12345");
     // actors: ours, the editor's catalogues, then the game's other names; a listed name the game lacks is dropped
     const Value actors = items(R"({"what": "actors"})");
