@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <string>
@@ -128,7 +129,69 @@ inline std::vector<std::string> carried(const std::vector<Actor>& before, const 
 inline constexpr uint32_t kCarryLead = 2;
 inline bool carry_due(uint32_t game_frame, uint32_t frames) { return frames && game_frame + kCarryLead >= frames; }
 struct Sound { uint32_t frame = 0, id = 0; std::string actor; std::optional<Vec> position; float volume = 1, pan = 0.5f; bool operator==(const Sound&) const = default; };
-struct Particle { uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position; bool operator==(const Particle&) const = default; };
+// A demo particle's emitter as the game sets its own (d_a_player_particle setFootEffect: the landing puff's setLifeTime(40),
+// setRate(10)): `frames` how long it emits (JPABaseEmitter mMaxFrame; after that it stops and its particles live out
+// their lives: a one-shot), `life` each particle's life (mLifeTime), `rate` particles a frame (mRate); 0 / none: the
+// effect's own. `fade_out`: the demo keys END_FADE_OUT (JStudio_JParticle, code 47) at its frame, and the emitter fades
+// out over its frames and is removed, as the game's demos end an effect before the demo does.
+inline constexpr uint32_t kMaxParticleFrames = 600, kMaxParticleLife = 600, kMaxParticleFade = 300;
+inline constexpr float kMaxParticleRate = 100.f;
+struct ParticleFade { uint32_t frame = 0, frames = 0; bool operator==(const ParticleFade&) const = default; };
+struct Particle {
+    uint32_t frame = 0, id = 0; std::string actor, joint; std::optional<Vec> position;
+    uint32_t frames = 0, life = 0; std::optional<float> rate; std::optional<ParticleFade> fade_out;
+    bool emitter_settings() const { return frames || life || rate; }
+    bool operator==(const Particle&) const = default;
+};
+// The emitter a demo particle object made: its adaptor's JPABaseEmitter* (+0x1A0), checked by the emitter's callback
+// (+0x1E4: the adaptor's TJPACallback_ right after it, as JStudio_JParticle sets it; 0 once the emitter is gone). HD emitter:
+// rate +0x34 (f32), mMaxFrame +0x5C (s32), mLifeTime +0x60 (s16). An object's id {data +0, size +4} ("efx<n>": the
+// demo's particle n, its size with the NUL; the id lies in the STB); its adaptor +0x34. Applies each particle's settings once to each emitter it makes; returns how many.
+struct ParticleMemory {
+    std::function<uint32_t(uint32_t)> ld32;
+    std::function<uint8_t(uint32_t)> ld8;
+    std::function<void(uint32_t, uint32_t)> st32;
+    std::function<void(uint32_t, uint16_t)> st16;
+};
+inline constexpr uint32_t kEmitterCallback = 0x1E4, kEmitterRate = 0x34, kEmitterMaxFrame = 0x5C, kEmitterLifeTime = 0x60;
+inline constexpr uint32_t kAdaptorEmitter = 0x1A0;  // TAdaptor_particle::mEmitter, as on the GameCube (its callback +0x1A4)
+inline uint32_t particle_emitter_of(const ParticleMemory& m, uint32_t adaptor) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    const uint32_t w = m.ld32(adaptor + kAdaptorEmitter);
+    return at(w) && m.ld32(w + kEmitterCallback) == adaptor + kAdaptorEmitter + 4 ? w : 0;
+}
+inline unsigned particle_settings(const ParticleMemory& m, uint32_t control, const std::vector<Particle>& particles, std::vector<uint32_t>& applied) {
+    auto at = [](uint32_t a) { return a >= 0x10000000u && a < 0x50000000u; };
+    if (!at(control)) return 0;
+    applied.resize(particles.size(), 0);
+    unsigned n = 0;
+    const uint32_t end = control + 0x10;
+    uint32_t node = m.ld32(end);
+    for (int k = 0; at(node) && node != end && k < 512; ++k) {
+        const uint32_t object = node - 8;
+        node = m.ld32(node);
+        const uint32_t id = m.ld32(object), size = m.ld32(object + 4), adaptor = m.ld32(object + 0x34);
+        // (the id is in the demo's STB, which may sit in the port's own arena above guest memory)
+        if (id < 0x10000000u || size < 4 || size > 8 || !at(adaptor) || m.ld8(id) != 'e' || m.ld8(id + 1) != 'f' || m.ld8(id + 2) != 'x') continue;
+        uint32_t index = 0;
+        bool digits = true;
+        for (uint32_t i = 3; i < size && m.ld8(id + i); ++i) {
+            const uint8_t ch = m.ld8(id + i);
+            if (ch < '0' || ch > '9') { digits = false; break; }
+            index = index * 10 + (ch - '0');
+        }
+        if (!digits || index >= particles.size() || !particles[index].emitter_settings()) continue;
+        const uint32_t emitter = particle_emitter_of(m, adaptor);
+        if (!emitter || applied[index] == emitter) continue;
+        const Particle& p = particles[index];
+        if (p.frames) m.st32(emitter + kEmitterMaxFrame, p.frames);
+        if (p.life) m.st16(emitter + kEmitterLifeTime, uint16_t(p.life));
+        if (p.rate) { uint32_t bits; std::memcpy(&bits, &*p.rate, 4); m.st32(emitter + kEmitterRate, bits); }
+        applied[index] = emitter;
+        ++n;
+    }
+    return n;
+}
 struct Message { uint32_t frame = 0; std::string text; text_voice::Voice voice; bool operator==(const Message&) const = default; };  // voice: text_voice.h
 // A mod demo at a message point. The STB's suspend item (a step after the message) suspends only its control object
 // (its +0x38 count, which the demo message window waits on and counts back at the press); the game's demo update

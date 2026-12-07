@@ -1150,7 +1150,7 @@ A script that plays as Link needs these:
 | `move_demo_key` | `scene`, `step`, `lane`, `frame`, `to`, `mod`? | move a key to another frame |
 | `remove_demo_key` | `scene`, `step`, `lane`, `frame`, `mod`? | remove a key (the lane goes with its last key) |
 | `set_demo_curve` | `scene`, `step`, `lane`, `curve`, `mod`? | a lane's curve: `linear`, `smooth`, `bspline` or `step` |
-| `add_demo_event` | `scene`, `step`, `list`, `actor`?, `event`, `mod`? | an event in frame order: `clips`, `modes`, `data` (an actor's), `messages`, `sounds`, `particles`, `attach`, `detach`, `time`, `weather` |
+| `add_demo_event` | `scene`, `step`, `list`, `actor`?, `event`, `mod`? | an event in frame order: `clips`, `modes`, `data` (an actor's), `messages`, `sounds`, `particles` (with `frames`, `life`, `rate`, `fade_out`: the emitter the game's way), `attach`, `detach`, `time`, `weather` |
 | `edit_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `fields`, `mod`? | fields of an event (`null` removes one) |
 | `remove_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `mod`? | remove an event |
 | `add_demo_actor` | `scene`, `step`, `actor`, `mod`? | an actor of the demo: `{"id", and "actor" (a game actor or Link), "model" {archive, file} or "character" (one of the mod's placed actors)}` |

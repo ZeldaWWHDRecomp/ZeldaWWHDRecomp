@@ -236,6 +236,7 @@ void search_name(Cpu* c) {
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
 void hold_clips(Cpu* c);
+void particle_settings(uint32_t control);
 // The demo message window's idle execute: the window is noted for a release with a message open.
 void demo_window_wait(Cpu* c) {
     if (recorded()) st32(g_arena + WindowAt, c->r[3]);
@@ -293,6 +294,7 @@ void manager_update(Cpu* c) {
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
         hold_clips(c);
+        if (const uint32_t demo_control = ld32(kDemoControl); demo_control && ld32(kDemoFile) == g_arena + Stb) particle_settings(demo_control);
         *c = saved;
     }
     c->r[3] = result;
@@ -349,6 +351,15 @@ void install(const std::function<std::string(uint32_t)>& replaced_by, const std:
 
 namespace {
 demo_scene::Demo g_demo;  // host copy of the requested demo (the record says where it is)
+std::vector<uint32_t> g_particle_emitters;  // each demo particle's emitter its settings went to (demo_scene::particle_settings)
+// a demo particle's emitter settings (frames, life, rate), once on each emitter its object makes, as the game sets its own
+void particle_settings(uint32_t control) {
+    if (std::none_of(g_demo.particles.begin(), g_demo.particles.end(), [](const demo_scene::Particle& p) { return p.emitter_settings(); })) return;
+    const demo_scene::ParticleMemory m{[](uint32_t a) { return ld32(a); }, [](uint32_t a) { return ld8(a); }, [](uint32_t a, uint32_t v) { st32(a, v); },
+                                       [](uint32_t a, uint16_t v) { st16(a, v); }};
+    if (const unsigned n = demo_scene::particle_settings(m, control, g_demo.particles, g_particle_emitters))
+        LOG("[demo] %u particle emitter(s) set at frame %u (how long they emit, their particles' life, their rate)", n, demo_frame());
+}
 bool g_camera_stopped = false;
 CharacterResolver g_characters;                        // mod-placed actors by id (the scene's characters)
 std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host side; the record keeps the actors)
@@ -867,6 +878,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
+    g_particle_emitters.clear();
     g_carry_captured = false;
     g_taken_models.clear();
     carry_adopt(c, demo);
