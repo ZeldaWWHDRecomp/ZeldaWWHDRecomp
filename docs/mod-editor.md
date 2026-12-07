@@ -993,7 +993,9 @@ A script that plays as Link needs these:
   `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
   (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
   `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
-  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door). The hit
+  reaches up to where a player's arrow flies, the enemy's lock-on point, so an Armos is struck on its eye; an
+  Armos that sleeps until a switch takes no hit while that switch is off, as in the game;
   `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
   `"how": "remove"` only deletes them (no drop, no death switch).
 
