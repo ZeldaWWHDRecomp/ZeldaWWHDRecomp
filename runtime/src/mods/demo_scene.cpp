@@ -92,6 +92,7 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         }
         const size_t o = b.object(S::kActor, name);
         objects[a.id] = {o, &a};
+        if (a.moves_through_hold) out.through_hold.push_back(name);
         if (a.kind == Actor::Kind::Model) {
             uint32_t shape;
             if (!virtual_id(a.model, shape)) return false;

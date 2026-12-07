@@ -466,7 +466,7 @@ const std::vector<CommandInfo> kCommands = {
     {"remove_demo_event", "Removes a demo event.", {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", ""}, {"index", "integer", "", true}, {"mod", "string", ""}}, true},
     {"add_demo_actor", "Adds an actor to a demo: {id, and actor (a game actor's stage name or Link), model {archive, file} or character (one of the mod's placed actors)}.",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"actor", "object", "", true}, {"mod", "string", ""}}, true},
-    {"edit_demo_actor", "Sets fields of a demo actor (spawn, params, model, character, ground (a character kept on the floor under its position track), btp (a model actor's texture pattern animation from its archive, {archive, file}: Ho Ho's blink is AhM maba.btp), ...; null removes one; its id stays).",
+    {"edit_demo_actor", "Sets fields of a demo actor (spawn, params, model, character, ground (a character kept on the floor under its position track), btp (a model actor's texture pattern animation from its archive, {archive, file}: Ho Ho's blink is AhM maba.btp), moves_through_hold (true: its position, rotation and scale tracks go on while a demo message waits for the press), ...; null removes one; its id stays).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"id", "string", "the actor's id in the demo", true}, {"fields", "object", "{field: value}", true}, {"mod", "string", ""}}, true},
     {"remove_demo_actor", "Removes an actor from a demo (refused while a sound, particle or attachment names it).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"id", "string", "", true}, {"mod", "string", ""}}, true},

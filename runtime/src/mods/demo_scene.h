@@ -84,6 +84,10 @@ struct Actor {
     // Character: kept on the floor under its position track (the game's ground check each frame, as the game keeps
     // its actors on the ground): a walk over a slope or stairs follows them between its keys
     bool ground = false;
+    // its position, rotation and scale tracks go on while a demo message holds the demo (the camera, the others and the
+    // demo's time wait for the press): a walker keeps walking under a box; its track runs ahead of the demo's time
+    // by the hold, as its clips do (clips_through_hold)
+    bool moves_through_hold = false;
     bool operator==(const Actor&) const = default;
 };
 // the actor Link looks at at a demo frame ("" none)
@@ -221,6 +225,12 @@ struct HoldMemory {
     std::function<void(uint32_t, uint32_t)> st32;
     std::function<void(uint32_t output, uint32_t adaptor, float value)> output;  // a value's output (its vtable +0xC)
     std::function<void(uint32_t adaptor, uint32_t object)> update;                // the adaptor's do_update, 0 frames
+    // actors that keep moving their tracks through the hold ("moves_through_hold"): whether an object is one, and a
+    // function-valued value's update at its age (the game's TVariableValue::update_functionValue_, its curve at age x
+    // seconds per frame). Unset: only the clips age.
+    std::function<bool(uint32_t object)> moves;
+    std::function<void(uint32_t value, double seconds)> update_function;
+    uint32_t function_update = 0;  // the update routine of a function-valued value (its +8)
 };
 inline constexpr uint32_t kActorValueCount = 14;
 inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32_t update_time) {
@@ -255,6 +265,19 @@ inline unsigned clips_through_hold(const HoldMemory& m, uint32_t control, uint32
             if (const uint32_t output = m.ld32(v + 0x10); at(output)) m.output(output, adaptor, value);
             any = true;
         }
+        // its tracks: every curve-valued value (position, rotation, scale) ages a frame too, read off its curve
+        if (m.function_update && m.moves && m.update_function && m.moves(object))
+            for (uint32_t i = 2; i < kActorValueCount; ++i) {
+                const uint32_t v = values + i * 0x14, age = m.ld32(v + 4);
+                if (m.ld32(v + 8) != m.function_update || age == 0xFFFFFFFFu) continue;
+                m.st32(v + 4, age + 1);
+                m.update_function(v, seconds);
+                uint32_t bits = m.ld32(v);
+                float value;
+                std::memcpy(&value, &bits, 4);
+                if (const uint32_t output = m.ld32(v + 0x10); at(output)) m.output(output, adaptor, value);
+                any = true;
+            }
         if (any) ++aged, m.update(adaptor, object);
     }
     return aged;
@@ -468,6 +491,7 @@ struct Compiled {
     std::vector<std::string> participants;                   // stage actor names that must exist when the demo starts
     std::vector<Cast> cast;                                  // the same, with how to spawn them
     std::vector<CharacterRef> characters;                    // mod-placed actors, by their stand-in names
+    std::vector<std::string> through_hold;                   // STB object names of the actors that move through a message hold
     std::vector<Message> messages;                           // in frame order; one suspend point each
 };
 // The demo message codes the JMSG track carries. The game's demo message window looks a code up in

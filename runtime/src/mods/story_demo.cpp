@@ -246,6 +246,8 @@ void apply_spawned(Cpu* c);
 void hold_clips(Cpu* c);
 // the actors' clips under a message hold (demo_scene::clips_through_hold)
 const uint32_t kUpdateTime = GC(0x02839DB4);  // JStudio::TVariableValue::update_time_
+const uint32_t kUpdateFunction = GC(0x02839DF4);  // JStudio::TVariableValue::update_functionValue_
+std::vector<std::string> g_through_hold;  // the STB objects (actors) whose tracks go on through a message hold
 void clips_through_hold(Cpu* c, uint32_t control);
 void particle_settings(uint32_t control);
 // The demo message window's idle execute: the window is noted for a release with a message open.
@@ -773,6 +775,7 @@ bool begin(Cpu* c, std::string& why) {
     st32(g_arena + CharacterCount, uint32_t(compiled.characters.size()));
     g_character_refs = compiled.characters;
     g_clip_spans = compiled.clip_spans;
+    g_through_hold = compiled.through_hold;
     for (auto& h : g_clip_holds) h.clear();
     for (auto& p : g_prerolls) p = {};
     for (const auto& a : g_demo.actors)
@@ -1078,9 +1081,26 @@ void clips_through_hold(Cpu* c, uint32_t control) {
         const uint32_t fn = ld32(ld32(adaptor + 8) + 0x2C);  // the adaptor's do_update
         if (fn && fn < 0x10000000u) call(c, fn, {adaptor, object, 0});
     };
+    if (!g_through_hold.empty()) {
+        // an STB object's id: its name's bytes and their count at its start (stb::TObject id)
+        m.moves = [](uint32_t object) {
+            const uint32_t a = ld32(object), b = ld32(object + 4);
+            const uint32_t text = a >= 0x10000000u && a < 0x50000000u ? a : b, size = text == a ? b : a;
+            if (text < 0x10000000u || text >= 0x50000000u || size == 0 || size > 32) return false;
+            std::string name(cstr(text, size).c_str());
+            return std::find(g_through_hold.begin(), g_through_hold.end(), name) != g_through_hold.end();
+        };
+        m.update_function = [c](uint32_t value, double seconds) {
+            Cpu k = *c;
+            k.f[1].ps0 = k.f[1].ps1 = seconds;
+            g_call(&k, kUpdateFunction, {value});
+        };
+        m.function_update = kUpdateFunction;
+    }
     static uint32_t logged = 0;
     const unsigned aged = demo_scene::clips_through_hold(m, control, kUpdateTime);
-    if (aged && logged != control) logged = control, LOG("[demo] message hold: the tracks wait, %u actors' clips play on", aged);
+    if (aged && logged != control)
+        logged = control, LOG("[demo] message hold: the tracks wait, %u actors' clips play on%s", aged, g_through_hold.empty() ? "" : " (and the tracks of those that move through it)");
 }
 void hold_clips(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);

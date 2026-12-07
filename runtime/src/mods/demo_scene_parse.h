@@ -305,7 +305,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp", "moves_through_hold"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -343,6 +343,14 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 !track(a.get("scale"), false, d.frames, x.scale, why, "actor scale"))
                 return fail(why, "demo actor " + x.id + ": " + why);
             if (a.object.contains("btp") && x.kind != Actor::Kind::Model) return fail(why, "demo actor " + x.id + ": btp is for a model of the game's archives");
+            if (a.object.contains("moves_through_hold")) {
+                if (a.get("moves_through_hold").type != Value::Bool) return fail(why, "demo actor " + x.id + ": moves_through_hold is true or false");
+                x.moves_through_hold = a.get("moves_through_hold").boolean;
+                // what goes on through a hold is a curve: a track of two keys or more that isn't stepped
+                auto moving = [](const Track& t) { return t.keys.size() >= 2 && t.curve != Curve::Step; };
+                if (x.moves_through_hold && !moving(x.position) && !moving(x.rotation) && !moving(x.scale))
+                    return fail(why, "demo actor " + x.id + ": moves_through_hold needs a position, rotation or scale track of two keys or more (not step)");
+            }
             const auto& clips = a.get("clips");
             if (clips.type != Value::Null) {
                 if (x.kind == Actor::Kind::Link) return fail(why, "Link plays demo modes, not clips");
