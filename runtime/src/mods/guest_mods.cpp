@@ -101,6 +101,7 @@
 #include "story_bag.h"
 #include "story_manifest.h"
 #include "story_store.h"
+#include "story_actors_core.h"
 #include "story_takeover.h"
 #include "story_treasure_chest.h"
 #include "mod_json.h"
@@ -2007,6 +2008,9 @@ void init() {
            else LOG("[actors] borrowed walk %s: %s's %s on %s, %u frames, stride %.1f, %zu bytes",w.name,w.lender,w.clip,w.target,clip.frames,clip.stride,clip.fska.size());}}}
         story_actors::set_scene_start(story_scenes::request);
         story_scenes::set_stage_switch_hook(mod_stages::scene_switch);
+        story_scenes::set_condition_hook([](const std::string& mod,const std::string& flag,const std::string& name,int number,bool& on,std::string& why){
+            if(!flag.empty()){on=story_actors::flag(story_store::book(),mod,flag);return true;}
+            return mod_stages::switch_state(mod,name,number,on,why);});
         story_actors::set_stage_enter(mod_stages::enter_stage);
         story_actors::set_appearance_open([](const std::string& mod){std::string why;
             if(!link_appearance::request_page(why)){LOG("[actors] %s: the colour page can't open: %s",mod.c_str(),why.c_str());return false;}

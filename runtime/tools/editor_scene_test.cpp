@@ -1056,6 +1056,21 @@ void camera_ease() {
     CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "ease", "step": 1, "fields": {"target_ease": 2}})"))));
 }
 
+// a branch step (gap 9 (4)): add_scene_step brings its "on" and "off" steps; the timeline follows "on"
+void branch_steps() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "fork"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "fork", "type": "branch", "at": 1, "fields": {"switch": 3}})"))));
+    CHECK(steps(s, "fork") == 4 && step_at(s, "fork", 1).get("type").string() == "branch" && step_at(s, "fork", 1).get("switch").number == 3 &&
+          step_at(s, "fork", 1).get("on").string() == "branch-on" && step_at(s, "fork", 3).get("id").string() == "branch-off" && valid(s));
+    CHECK(ok(s.run("edit_scene_step", params(R"({"scene": "fork", "step": 1, "fields": {"switch": null, "flag": "met-hoho"}})"))) && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "fork", "step": 1, "fields": {"off": "nowhere"}})"))));
+    const Value t = s.run("scene_timeline", params(R"({"scene": "fork"})"));
+    CHECK(ok(t) && t.get("result").get("path").array.size() >= 2 && t.get("result").get("path").array[1].number == 2);
+}
+
 // a camera aims at a bone of a skinned mod actor (target_joint) and camera_follow follows one (joint), set over the
 // editor's commands; a static model's actor or no actor: refused
 void joint_targets() {
@@ -1076,6 +1091,7 @@ int main(int argc, char** argv) {
     joint_targets();
     camera_fov();
     camera_ease();
+    branch_steps();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();

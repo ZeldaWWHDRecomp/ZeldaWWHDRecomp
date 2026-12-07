@@ -301,6 +301,7 @@ bool declared(){return false;}
 void logic(Cpu*){}
 bool enter_stage(const std::string&,const std::string&,unsigned,unsigned){return false;}
 bool scene_switch(const std::string&,const std::string&,int,bool,std::string&){return false;}
+bool switch_state(const std::string&,const std::string&,int,bool&,std::string&){return false;}
 void set_story_actions(std::function<bool(const std::string&,const std::vector<story_notebook::StoryAction>&)>){}
 }
 namespace story_game_pieces {
@@ -367,6 +368,7 @@ void set_particle_resolver(ResolveParticle){}
 bool declare(const std::string&,const std::vector<story_notebook::ManifestScene>&,std::string&){return true;}
 bool request(const std::string&,const std::string&){return false;}
 void set_stage_switch_hook(StageSwitchHook){}
+void set_condition_hook(ConditionHook){}
 bool playing(const std::string&,const std::string&){return false;}
 void tick(Cpu*,bool,unsigned){}
 void install(void (*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){++scene_installs;}
@@ -616,6 +618,7 @@ bool arm_get_text(uint16_t,bool) {return false;}
 namespace story_mail { bool item_get_text(uint32_t,const std::u16string*) {return false;} }
 // and so has the story progress store (story_notebook_test)
 namespace story_store {
+story_mail::Book book() { static uint8_t bytes[story_mail::kBookSize] = {}; return story_mail::Book(bytes); }  // the branch step's flag condition
 void set_progress_loaded(void(*)()) {}
 void set_memory(uint32_t) {}
 void set_game_calls(void (*)(Cpu*,uint32_t)) {}

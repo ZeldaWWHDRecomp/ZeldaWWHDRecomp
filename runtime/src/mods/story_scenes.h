@@ -84,6 +84,10 @@ bool request(const std::string& mod,const std::string& scene);
 // stages) or number (name empty). False with why: Link is not in a stage of the mod, or no such switch.
 using StageSwitchHook=std::function<bool(const std::string& mod,const std::string& name,int number,bool on,std::string& why)>;
 void set_stage_switch_hook(StageSwitchHook hook);
+// A scene's branch step: whether the mod flag `flag` (when given) or the stage switch (name, or number when name is
+// empty) of the mod stage Link is in is on. False with why when it can't be read (the branch goes "off").
+using ConditionHook=std::function<bool(const std::string& mod,const std::string& flag,const std::string& name,int number,bool& on,std::string& why)>;
+void set_condition_hook(ConditionHook hook);
 // one of `mod`'s scenes plays or waits (scene empty: any of them)
 bool playing(const std::string& mod,const std::string& scene);
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step=0);
