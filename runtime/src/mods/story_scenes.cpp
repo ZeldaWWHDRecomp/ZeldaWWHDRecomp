@@ -123,6 +123,15 @@ bool owns(uint32_t play) {
 constexpr uint32_t ChoiceScratch=256,ActorLeases=768,ActorLeaseStride=12,MusicMask=200,LeaseID=224,SceneIndex=168;
 bool scene_lease(Cpu* cpu){if(!cpu||!g_scratch||ld32(g_scratch)!=kMarker)return false;Cpu copy=*cpu;return owns(g_call(&copy,kPlay,{}));}
 mod_actor::Identity identity(uint32_t actor){mod_actor::Identity value;if(!actor||!mod_actor::identify(g_cpu,actor,value)||value.mod!=g_entries[g_current].mod)return {};return value;}
+// where a camera aims at or follows an actor: a bone of its model when one is named (the bone's world matrix, its
+// translation, as the game's cameras aim at a joint), else the actor's position
+WorldPoint aim(uint32_t actor,const std::string& joint){
+    if(!joint.empty()){const auto value=identity(actor);
+        if(value.token){const unsigned bone=mod_actor::bone_index(g_cpu,value,joint);std::array<float,12> m{};
+            if(bone&&mod_actor::bone_matrix(g_cpu,value,bone-1,m))return {m[3],m[7],m[11]};}
+        static std::string told;if(told!=joint){told=joint;LOG("[scenes] bone %s not found on the actor: its position instead",joint.c_str());}}
+    return position(actor);
+}
 bool lease_actor(const mod_actor::Identity& value,uint32_t actor){
     if(!value.token||!ld32(g_scratch+LeaseID))return false;
     for(unsigned i=0;i<16;++i){const uint32_t slot=g_scratch+ActorLeases+i*ActorLeaseStride;
@@ -483,7 +492,7 @@ public:
             return g_camera_path.set(std::move(keys),step.easing=="smoothstep"?motion::Easing::Smoothstep:motion::Easing::Linear);
         }else if(step.kind==SceneStep::Kind::CameraFollow){
             const uint32_t actor=resolve(step.actor);if(!actor)return false;st32(g_scratch+176,actor);st32(g_scratch+180,ld32(actor+4));
-            return g_camera_follow.start((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),motion_point(step.eye_offset),motion_point(step.target_offset),step.half_life);
+            return g_camera_follow.start((uint64_t(ld32(actor+4))<<32)|actor,motion_point(aim(actor,step.target_joint)),motion_point(step.eye_offset),motion_point(step.target_offset),step.half_life);
         }else if(step.kind==SceneStep::Kind::Animation){
             const uint32_t actor=resolve(step.actor);const auto value=identity(actor);return lease_actor(value,actor)&&mod_actor::scene_animation(g_cpu,value,ld32(g_scratch+LeaseID),step.clip,step.blend_seconds*30,step.loop);
         }else if(step.kind==SceneStep::Kind::Walk){
@@ -558,7 +567,7 @@ public:
     StepResult update_step(size_t index,unsigned elapsed) {
         const SceneStep& step=g_entries[g_current].scene.steps[index];
         if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view))return StepResult::Failed;
-        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view))return StepResult::Failed;
+        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(aim(actor,step.target_joint)),1./60,view)||!submit_camera(view))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::Demo){
             // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
             if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
@@ -611,7 +620,7 @@ public:
         } else if(step.kind==SceneStep::Kind::Camera) {
             WorldPoint eye=step.eye,target=step.target;
             if(step.pan){const float t=float(elapsed)/float(step.frames);eye=mix(eye,step.eye_to,t);target=mix(target,step.target_to,t);}
-            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);}
+            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=aim(actor,step.target_joint);}
             forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
         } else if(step.kind==SceneStep::Kind::Say) {
             const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;
