@@ -699,6 +699,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod scenes: stray frames at a talk's or a demo's end.** After a talk box closed, a few frames of the talk camera
+  with the HUD showed before the scene the talk started; between two demos, the last picture held for half a second
+  and could differ from where the demo's camera ended. The scene's event is now ordered before the talk ends, so the
+  game ends the talk and starts it in the same event check (as its own talks go into their cutscenes), a demo shows its
+  first camera from the first frame after the step before it, and the previous demo is cleared in 2 steps instead of 10.
 - **Mod stages: a Bokoblin or Darknut that "sets" a switch numbered 0 set nothing.** The game reads their death
   switch 0 as "none", and the first switch name of a save group got number 0, so an operator's defeat could put
   nothing out. In a save group where one of them sets a switch, names now start at 1, and Check refuses a `sets` of 0.

@@ -118,6 +118,15 @@ bool same_stage(uint32_t play) {
 bool same_room(uint32_t play) {
     return same_stage(play)&&ld8(ld32(play+kPlayer)+kRoom)==ld8(g_scratch+24);
 }
+// A talk that ends at the game's next event check hands over to the scene its words started (its "then" or a talk
+// trigger): the scene's compulsory order goes in now, so that check ends the talk and starts the scene's event in the
+// same frame (dEvt_control_c::check: endProc, then checkStart; the game's CHANGE orders go from a talk to its demo
+// the same way), and the scene takes the event over in the next step: no frame of play view between them.
+constexpr uint8_t kTalkMode=1;constexpr uint16_t kEventEnds=8;  // dEvtMode_TALK_e; mEventFlag 8 (dComIfGp_event_reset)
+uint32_t g_handover=0;  // the play whose event check gets the scene's order
+bool handover_started(uint32_t play){
+    return play&&g_handover==play&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&ld32(play+kControl+0xC4)==0xFFFFFFFF&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
+}
 bool owns(uint32_t play) {
     return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&(ld32(play+kControl+0xC4)==0xFFFFFFFF||(demo_backend().look_pt1&&ld32(play+kControl+0xC4)==demo_backend().look_pt1()))&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
 }
@@ -474,16 +483,20 @@ public:
             return true;
         }
         const uint32_t play=call(kPlay),camera=call(kCamera);
-        if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
+        const bool handed=handover_started(play);g_handover=0;
+        if(handed&&(!mem::in_mem2(camera)||!ld32(play+kPlayer))){st16(play+kControl+0xE8,ld16(play+kControl+0xE8)|kEventEnds);return false;}  // the game ends the event it started for us
+        if(!handed&&(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount)))return false;
         forget_shot();scene_ended();  // a new event: no last shot or hidden actor from an earlier one
         // Native compulsory admission with no event resource/partners: no stage flags, no
         // event-list pointer replacement and no saved game event bits are involved.
-        std::array<uint8_t,0xF4> previous;
-        std::memcpy(previous.data(),mem::ptr(play+kControl),previous.size());
-        if(!call(kOrder,{play+kControl,3,1,0,0,0,0,0xFFFFFFFFu,0xFF}))return false;
-        if(!call(kCheckStart,{play+kControl})||ld8(play+kMode)!=3) {
-            std::memcpy(mem::ptr(play+kControl),previous.data(),previous.size());
-            return false;
+        if(!handed){
+            std::array<uint8_t,0xF4> previous;
+            std::memcpy(previous.data(),mem::ptr(play+kControl),previous.size());
+            if(!call(kOrder,{play+kControl,3,1,0,0,0,0,0xFFFFFFFFu,0xFF}))return false;
+            if(!call(kCheckStart,{play+kControl})||ld8(play+kMode)!=3) {
+                std::memcpy(mem::ptr(play+kControl),previous.data(),previous.size());
+                return false;
+            }
         }
         std::memset(mem::ptr(g_scratch+168),0,kScratchBytes-168);st32(g_scratch+SceneIndex,uint32_t(g_current));if(!++g_lease_serial)++g_lease_serial;st32(g_scratch+LeaseID,g_lease_serial);
         st32(g_scratch+108,0);st32(g_scratch,kMarker);st32(g_scratch+4,play);st32(g_scratch+8,camera);st8(g_scratch+12,0);st8(g_scratch+13,0);st32(g_scratch+160,0);
@@ -493,7 +506,7 @@ public:
         st32(g_scratch+148,ld32(camera+0x5FC));st32(g_scratch+152,ld32(camera+0x604));st8(g_scratch+156,g_curtain.phase?uint8_t(g_curtain.hud):ld8(play+GI(0x5C22)));
         call(kStopCamera,{camera});call(kTrim,{camera,2});call(kHideHud);
         g_active_input.store(true,std::memory_order_relaxed);
-        LOG("[scenes] %s:%s started (native compulsory event / direct camera-message fallback)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str());
+        LOG("[scenes] %s:%s started (native compulsory event%s / direct camera-message fallback)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),handed?", handed over from the talk in the same event check":"");
         return true;
     }
     bool enter(size_t index) override {
@@ -884,7 +897,16 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
     }
     const bool chained=g_chained&&ld32(g_scratch)==kMarker&&owns(play);
     if(g_chained&&(!chained||!g_queue.size()))end_chain();
-    if(g_queue.size()&&(chained||(!ld8(play+kMode)&&!ld8(play+kOrderCount)))){
+    const bool handed=handover_started(play);
+    if(g_handover&&!handed)g_handover=0;  // the check did not start it (another order went first): the scene waits as before
+    if(handed&&!g_queue.size()){st16(play+kControl+0xE8,ld16(play+kControl+0xE8)|kEventEnds);g_handover=0;}  // its scene went meanwhile (aborted): the game ends the event
+    else if(g_queue.size()&&!chained&&!handed&&!g_handover&&ld8(play+kMode)==kTalkMode&&(ld16(play+kControl+0xE8)&kEventEnds)&&!ld8(play+kOrderCount)&&!g_native_deferred&&
+        story_native_scene_coverage::inspect(g_entries[*g_queue.front()].scene).selection!=story_native_scene_coverage::Selection::NativeAlternative&&preflight(g_entries[*g_queue.front()])&&
+        call(kOrder,{play+kControl,3,1,0,0,0,0,0xFFFFFFFFu,0xFF})){
+        g_handover=play;
+        LOG("[scenes] %s:%s ordered as the talk ends: the game starts it in the same event check",g_entries[*g_queue.front()].mod.c_str(),g_entries[*g_queue.front()].scene.id.c_str());
+    }
+    if(g_queue.size()&&(chained||handed||(!ld8(play+kMode)&&!ld8(play+kOrderCount)))){
         g_current=*g_queue.front();
         if(g_native_deferred&&*g_native_deferred!=g_current)clear_native_deferral();
         g_starting=true;
@@ -920,7 +942,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_back.phase=0;forget_shot();scene_ended();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_back.phase=0;g_handover=0;forget_shot();scene_ended();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}

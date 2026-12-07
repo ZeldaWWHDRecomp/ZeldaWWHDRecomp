@@ -724,6 +724,17 @@ int main() {
             {"id":"bird","actor":"Dk","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::link_start(still, {}, 0));
     }
+    {
+        // the demo's first picture (held from the first frame after the step before it): frame 0 of its camera, in the world
+        const D::Demo shot = parsed(R"({"type":"demo","frames":90,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":100,"y":200,"z":0}},{"frame":60,"value":{"x":0,"y":0,"z":0}}]},
+            "target":{"keys":[{"frame":0,"value":{"x":0,"y":20,"z":0}}]},"fovy":{"keys":[{"frame":0,"value":40},{"frame":30,"value":60}]}}})");
+        auto first = D::first_shot(shot, {}, 0);
+        assert(first && first->eye == (D::Vec{100, 200, 0}) && first->centre == (D::Vec{0, 20, 0}) && first->fovy && *first->fovy == 40);
+        first = D::first_shot(shot, {1000, 50, -2000}, 90);  // turned around the origin as the tracks are
+        assert(first && std::fabs(first->eye.x - 1000) < 0.01f && first->eye.y == 250 && std::fabs(first->eye.z - (-2100)) < 0.01f);
+        const D::Demo none = parsed(R"({"type":"demo","frames":30,"actors":[{"id":"bird","actor":"Dk","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
+        assert(!D::first_shot(none, {}, 0));
+    }
     // a demo slot's yaw turned by the demo's angle (the update's placement, applied at create for frame 0)
     assert(D::yaw_to_world(0x4000, 90) == int16_t(0x8000) && D::yaw_to_world(0, -90) == int16_t(-0x4000) && D::yaw_to_world(100, 0) == 100);
     {

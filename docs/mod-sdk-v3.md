@@ -2139,6 +2139,14 @@ hands over to it in the next step: the event, the camera on the last shot and th
 HUD stay, so no frame of play shows between the two. Only the last scene of such a chain
 gives control back. If the next scene can't start, control comes back at once.
 
+A scene that a talk starts (a `talk` trigger, or a `quest_step` the talk's `then` sets)
+takes over as the talk's window closes: its event is ordered before the game ends the
+talk, so the game ends the one and starts the other in the same event check, as its own
+talks hand over to their cutscenes. A demo step shows its frame-0 camera from the first
+frame after the step before it (the talk, or the demo before it) until its own camera
+draws, so no frame of the play or talk camera shows at the seam; between two demos the
+previous one is cleared in 2 steps instead of 10.
+
 After every end (finished, skipped or broken off) the play camera starts from the scene's
 last shot and turns to Link by itself, a short move as the game makes after a talk. When the
 last shot is far from Link (more than 15 m), a wall stands between them, or it looks at him from
