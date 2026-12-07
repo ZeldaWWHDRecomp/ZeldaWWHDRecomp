@@ -868,7 +868,7 @@ void quest_format_tools() {
     std::string all;
     const Value tools = r.get("result").get("tools");
     for (const auto& t : tools.array) all += t.get("description").string() + "\n";
-    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}", "cull_far", "emitter (a mod model's continuous game particle effect", "dKy_instant_timechg"}) CHECK(all.find(form) != std::string::npos);
+    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}", "cull_far", "emitter (a mod model's continuous game particle effect", "light_spot", "dKy_instant_timechg"}) CHECK(all.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"tale","title":"A tale","text":"Talk to the keeper."})"))));
     CHECK(!is_error(call(h, "add_quest_step", json(R"({"quest":"tale","text":"Look inside."})"))));
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"bell","title":"The bell"})"))));
@@ -1094,6 +1094,10 @@ void demo_tools() {
     for (const char* n : {"demo_lanes", "demo_pose", "set_demo_key", "move_demo_key", "remove_demo_key", "set_demo_curve", "add_demo_event", "edit_demo_event",
                           "remove_demo_event", "add_demo_actor", "remove_demo_actor"})
         CHECK(names.count(n) == 1);
+    // place_in_stage offers the earth shutter's own mode (no switch, the room's enemies) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage")
+            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("type").string() == "boolean");
     // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "place_in_stage") {

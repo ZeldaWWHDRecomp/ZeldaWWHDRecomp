@@ -11,6 +11,7 @@
 #include "mod_actor.h"
 #include "particle_emitter.h"
 #include <unordered_map>
+#include "light_spot.h"
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
 #include <map>
@@ -822,7 +823,16 @@ void emitter_step(Cpu*c,uint32_t a,const Decl&d){
     if(trace){static std::unordered_map<uint32_t,unsigned> steps;unsigned&n=steps[a];if(n++%150==0){const uint32_t em=particle_emitter::emitter_of(block);
         LOG("[mod_actor] %s:%s emitter %s state: emitter %08X flags %08X max_frame %d rate %.2f",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),em,em?ld32(em+0x254):0,em?int32_t(ld32(em+0x5C)):0,em?double(u32_as_f32(ld32(em+0x34))):0.0);}}
 }
-void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(d->spec.emitter.enabled&&!d->visual_role)emitter_step(c,a,*d);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
+// a lamp's lit spot ("light_spot", light_spot.h): its spot and lens from the actor's frame into the world, each step
+void queue_light_spot(uint32_t a,const story_notebook::ManifestLightSpot& ls){
+    if(!ls.enabled||light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+    const std::array<float,3> at={number(a+0x314),number(a+0x318),number(a+0x31C)};
+    const int16_t pitch=int16_t(ld16(a+0x328)),yaw=int16_t(ld16(a+0x32A));
+    light_spot::Spot s;
+    if(light_spot::make(light_spot::from_actor(at,pitch,yaw,{ls.lens.x,ls.lens.y,ls.lens.z}),light_spot::from_actor(at,pitch,yaw,{ls.spot.x,ls.spot.y,ls.spot.z}),ls.radius,ls.rgb,s,ls.strength))
+        light_spot::queue().next.push_back(s);
+}
+void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(d->spec.emitter.enabled&&!d->visual_role)emitter_step(c,a,*d);if(valid_actor(a))queue_light_spot(a,d->spec.light_spot);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
     bool unchanged=true;auto expected=d->spec.position;auto rotation=d->spec.rotation;
     if(d->spec.water_object()){const auto state=water_state(a);unchanged=state.initialized;expected={state.position.x,state.position.y,state.position.z};rotation={state.rotation.x,state.rotation.y,state.rotation.z};}
     const float position[]={expected.x,expected.y,expected.z},angles[]={rotation.x,rotation.y,rotation.z},scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};

@@ -495,6 +495,22 @@ int main() {
         a["then"]=mods::json::parse("[]");assert(!parse_actors(talks,actors,why));
     }
 
+    { // a lamp's lit spot ("light_spot", light_spot.h): from data, in the actor's frame; its ranges; not on a world object
+        auto lamp=valid_mod;auto&a=lamp["actors"].array[0];
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":1500},"radius":460,"strength":2,"color":"#fff2d0"})");
+        assert(parse_actors(lamp,actors,why)&&actors[0].light_spot.enabled&&actors[0].light_spot.radius==460&&actors[0].light_spot.strength==2&&
+               actors[0].light_spot.rgb==0xFFF2D0&&actors[0].light_spot.spot.y==-2500&&actors[0].light_spot.lens.x==0);
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":0},"lens":{"x":0,"y":120,"z":0}})");  // the defaults: 3 m, strength 1
+        assert(parse_actors(lamp,actors,why)&&actors[0].light_spot.radius==300&&actors[0].light_spot.strength==1&&actors[0].light_spot.lens.y==120);
+        for(const char* bad:{R"({"spot":{"x":0,"y":-2500}})",R"({"spot":{"x":0,"y":-2500,"z":0},"radius":10})",R"({"spot":{"x":0,"y":-2500,"z":0},"strength":5})",
+                             R"({"spot":{"x":0,"y":-2500,"z":0},"color":"white"})",R"({"spot":{"x":0,"y":0,"z":0}})",R"({"spot":{"x":0,"y":-2500,"z":0},"cone":1})"}){
+            a["light_spot"]=mods::json::parse(bad);assert(!parse_actors(lamp,actors,why));}
+        // a lamp that turns sweeps its spot: the spot follows the actor's yaw and pitch (the game's order: pitch, then yaw)
+        const auto at=light_spot::from_actor({100,2000,0},0,16384,{0,-2000,1000});  // yaw 90 degrees: its +z is the world's +x
+        assert(std::fabs(at[0]-1100)<0.5f&&std::fabs(at[1]-0)<0.5f&&std::fabs(at[2])<0.5f);
+        const auto down=light_spot::from_actor({0,0,0},8192,0,{0,0,1000});  // pitched 45 degrees about x
+        assert(std::fabs(down[1]+707.1f)<0.5f&&std::fabs(down[2]-707.1f)<0.5f);
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());
