@@ -733,12 +733,20 @@ int main() {
         stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");
         assert(parse_scenes(stroll,scenes,why));
         const auto& w=scenes[0].steps[0];
-        assert(w.kind==SceneStep::Kind::Demo&&w.demo&&w.demo->actors.size()==1&&w.demo->eye.keys.empty());
+        assert(w.kind==SceneStep::Kind::Demo&&w.demo&&w.demo->actors.size()==1);
+        // no view before it: one of the whole walk (beside it, looking at its middle), never the game's own behind Link
+        assert(w.demo->eye.keys.size()==1&&w.demo->target.keys.size()==1&&w.demo->target.keys[0].value.x==150&&w.demo->target.keys[0].value.z==150&&w.demo->eye.keys[0].value.y>w.demo->target.keys[0].value.y);
         const auto& a=w.demo->actors[0];
         assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty());
         assert(w.demo->frames==608);  // uo2 at its own 30 units a second: 300 units a stretch, 10 s each (30 frames a second), 8 still frames
         assert(a.position.keys.size()==3&&a.position.keys[1].frame==300&&a.position.keys[2].frame==600&&a.position.keys[2].value.z==300);
         assert(a.rotation.keys.size()==3&&a.rotation.keys[0].value.y==90&&a.rotation.keys[1].frame==296&&a.rotation.keys[1].value.y==90&&a.rotation.keys[2].frame==304&&a.rotation.keys[2].value.y==0);
+        {   // a camera step before it: its view holds through the walk
+            auto c=stroll;c["scenes"].array[0]["steps"].array.insert(c["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"camera","eye":{"x":0,"y":500,"z":900},"target":{"x":150,"y":50,"z":0},"frames":30})"));
+            assert(parse_scenes(c,scenes,why));
+            const auto& d=*scenes[0].steps[1].demo;
+            assert(d.eye.keys.size()==1&&d.eye.keys[0].value.z==900&&d.target.keys[0].value.x==150);
+        }
         auto x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=60;assert(parse_scenes(x,scenes,why)&&scenes[0].steps[0].demo->frames==308);
         x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=61;assert(!parse_scenes(x,scenes,why)&&why.find("15 to 60")!=std::string::npos);  // 0.5 to 2 times its pace
         // turning the short way round: from 170 to -170 degrees is 20 degrees on, not 340 back

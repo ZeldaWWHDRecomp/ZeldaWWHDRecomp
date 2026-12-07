@@ -901,7 +901,8 @@ inline const char* resident_code(const Value& m,const std::string& name){
     for(const auto& a:m.get("actors").array)if(a.get("id").string()==name&&a.get("parameters").get("resident").type==Value::String)return a.get("parameters").get("resident").text.c_str();
     return nullptr;
 }
-inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::string& why){
+// `eye`/`target`: the view the scene shows before it (its camera holds through the walk); none: a view of the whole walk
+inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::string& why,const WorldPoint* eye=nullptr,const WorldPoint* target=nullptr){
     const std::string who=st.get("actor").string();
     const char* code=resident_code(m,who);const auto* type=code?story_resident_types::find(code):nullptr;
     const auto* walker=type?story_resident_types::walker(type->subtype):nullptr;
@@ -940,6 +941,20 @@ inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::s
     }
     Value actor;actor["id"]="walker";actor["character"]=who;actor["position"]=std::move(position);actor["rotation"]=std::move(rotation);
     demo=Value();demo["type"]="demo";demo["frames"]=double(frames);demo["actors"].type=Value::Array;demo["actors"].array.push_back(std::move(actor));
+    // the camera: a demo without one would take the game's own view behind Link
+    WorldPoint e{},t{};
+    if(eye&&target){e=*eye;t=*target;}
+    else{
+        double lo[3]={1e30,1e30,1e30},hi[3]={-1e30,-1e30,-1e30};
+        for(const auto& q:at){const double c[3]={q.x,q.y,q.z};for(int k=0;k<3;++k){lo[k]=std::min(lo[k],c[k]);hi[k]=std::max(hi[k],c[k]);}}
+        const double cx=(lo[0]+hi[0])/2,cy=(lo[1]+hi[1])/2,cz=(lo[2]+hi[2])/2,r=std::max(100.0,std::hypot(hi[0]-lo[0],hi[2]-lo[2])/2);
+        double dx=double(at.back().x)-at.front().x,dz=double(at.back().z)-at.front().z;const double len=std::hypot(dx,dz);
+        if(len<1){dx=1;dz=0;}else{dx/=len;dz/=len;}
+        t={float(cx),float(cy+80),float(cz)};
+        e={float(cx+dz*(r*2+400)),float(cy+r*0.8+250),float(cz-dx*(r*2+400))};  // beside the way it walks, a little above
+    }
+    auto held=[&](const WorldPoint& q){Value tr;tr["curve"]="linear";tr["keys"].type=Value::Array;tr["keys"].array.push_back(key(0,vec(q.x,q.y,q.z)));return tr;};
+    demo["camera"]["eye"]=held(e);demo["camera"]["target"]=held(t);
     return true;
 }
 }  // namespace world_manifest
@@ -1027,7 +1042,15 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             }
             else if(type=="walk"&&resident_character(m,st.get("actor").string())){
                 // a villager's walk: a demo of it (resident_walk_demo); it lasts as its points and speed say
-                Value walk;if(!resident_walk_demo(m,st,walk,why))return false;
+                // the view before it holds (a camera step's, a camera path's last, a demo's last), else one of the whole walk
+                const WorldPoint* eye=nullptr;const WorldPoint* target=nullptr;WorldPoint e{},t{};
+                for(auto it=s.steps.rbegin();it!=s.steps.rend()&&!eye;++it){
+                    if(it->kind==SceneStep::Kind::Camera&&it->target_actor.empty()){e=it->pan?it->eye_to:it->eye;t=it->pan?it->target_to:it->target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::CameraPath&&!it->camera_keys.empty()){e=it->camera_keys.back().eye;t=it->camera_keys.back().target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Demo&&it->demo&&!it->demo->eye.keys.empty()&&!it->demo->target.keys.empty()){const auto& a=it->demo->eye.keys.back().value;const auto& b=it->demo->target.keys.back().value;e={a.x,a.y,a.z};t={b.x,b.y,b.z};eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Camera||it->kind==SceneStep::Kind::CameraFollow)break;  // a view that follows someone: the walk's own
+                }
+                Value walk;if(!resident_walk_demo(m,st,walk,why,eye,target))return false;
                 p.kind=SceneStep::Kind::Demo;p.actor=st.get("actor").string();demo_scene::Demo demo;
                 if(!demo_scene::parse(walk,demo,why))return why="walk: "+why,false;
                 p.frames=std::min<unsigned>(kMaxSceneFrames,demo.frames*2+120+2*demo_start_gate::kLimitTicks);
