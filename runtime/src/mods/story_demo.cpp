@@ -1069,7 +1069,7 @@ void hold_clips(Cpu* c) {
 // ground check (dBgS::GroundCross with a dBgS_ObjGndChk, what its actors' collision does each frame), from a little
 // above the track's height; a floor too far below it (a pit, the sea) leaves the track's height.
 const uint32_t kGndChkCtor = GC(0x0237AABC), kGroundCross = GC(0x02008974);
-constexpr float kFloorAbove = 200.f, kFloorBelow = 300.f;  // the probe's start over the track; the deepest floor taken
+constexpr float kFloorAbove = 100.f, kFloorBelow = 300.f;  // the probe's start over the track (a step, not a wall top); the deepest floor taken
 uint32_t g_floor_chk = 0;
 bool floor_under(Cpu* c, float x, float y, float z, float& floor) {
     const uint32_t play = call(c, kPlay, {});
