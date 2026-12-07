@@ -22,6 +22,10 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
   when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
   quest's `then` like a darknut.
+- **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
+  `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
+  and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
+  cutscene, are now drawn farther by default. It is in the world editor and MCP (`set_actor` `cull_far`).
 
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
@@ -453,6 +457,9 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
   own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
   (`docs/mod-sdk-v3.md`, "Light spots".)

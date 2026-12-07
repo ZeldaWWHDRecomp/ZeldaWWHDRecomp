@@ -827,7 +827,7 @@ opens, and play goes on. These gates do the same in a mod stage:
 |---|---|---|
 | `shutter` | `variant` `tower` (default; the Tower of the Gods' double shutter, `Htobi1`) | Its two halves (2.2 m wide together) slide 2 m apart, once: it stays open. |
 | `shutter` | `variant` `wind` (the Wind Temple's small shutter, `Htobi2`) | Opens; closes again (with its shot) when the switch goes off. |
-| `shutter` | `variant` `earth` (the Earth Temple's shutter, `Htobi3`) | Rises 3.5 m; closes again (with its shot) when the switch goes off. |
+| `shutter` | `variant` `earth` (the Earth Temple's shutter, `Htobi3`) | Rises 3.5 m; closes again (with its shot) when the switch goes off. Or, with `"opens_when_enemies_dead": true` instead of a `switch`: shut while its room has enemies, rising when the last is defeated (see below). |
 | `big_gate` | The Tower of the Gods' iron gate (`Htetu1`, 19 m wide, 23 m high) | Shakes, then sinks 23 m into the floor. Only the camera shot holds Link; the gate goes on sinking after it. |
 | `drop_ladder` | The Earth Temple's ladder (`Mhsg`) | Placed up on a ledge, it shakes and drops to the floor below. `length_m`: 4.5, 6 (default), 9, 12 or 15. |
 | `rising_stairs` | The Earth Temple's stairs (`Msdan`) | 15 steps rise out of the floor in a row along the side its `angle` faces (7.5 m, up 4 m). `"tall": true`: 31 steps up 8 m, without a shot (as the game's). |
@@ -840,6 +840,16 @@ opens, and play goes on. These gates do the same in a mod stage:
   {"id": "ledge", "actor": "drop_ladder", "switch": 12, "length_m": 9, "position": {"x": 1500, "y": 900, "z": 1480}, "angle": 180,
    "camera": {"position": {"x": 1500, "y": 1100, "z": 300}, "target": {"x": 1500, "y": 500, "z": 1400}, "seconds": 2.5}}
 ]
+```
+
+An earth shutter can also guard a fight the way the Earth Temple's do: `"opens_when_enemies_dead": true` and no
+`switch`. It stands shut while any enemy of its room is there (sleeping Armos count too), rises with its shot when the
+last one is defeated, and shuts again with its shot if an enemy appears in the room later. Only its own room's enemies
+count: put the fight's enemies in the gate's room and other enemies elsewhere. It can't stand before a door (it has no
+switch the door could take as bars): an enemies door (`"lock": "enemies"`) does that job.
+
+```json
+{"id": "court-gate", "actor": "shutter", "variant": "earth", "opens_when_enemies_dead": true, "position": {"x": 0, "y": 1800, "z": 720}, "angle": 180}
 ```
 
 `switch` is a switch name or number, as everywhere in the puzzle kit (a floor switch, a crystal, an AND, ...).
