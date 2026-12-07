@@ -418,6 +418,31 @@ void walking_paths_and_triggers() {
     CHECK(scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
     CHECK(ok(s.run("set_scene_trigger", params(R"({"scene": "harbor", "type": "none"})"))) && !scene_of(s, "harbor")->object.contains("trigger"));
     CHECK(ok(s.run("undo")) && scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
+    // gap 6 (b): a villager's walk (uo2): from where it stands, at its own pace, as long as its points take
+    Value fields;
+    fields["scene"] = "harbor";
+    fields["type"] = "walk";
+    fields["fields"]["actor"] = "guide";
+    CHECK(ok(s.run("add_scene_step", fields)));
+    Value plain = json(kManifest);
+    plain["actors"].array.erase(plain["actors"].array.begin() + 2);  // without the skinned sprite
+    plain["models"].array.clear();
+    editor::Session v(&host);
+    v.add_package("scene-test", "Scene test", "", plain);
+    CHECK(ok(v.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
+    const size_t vw = steps(v, "harbor") - 1;
+    const Value& st = step_at(v, "harbor", vw);
+    CHECK(st.get("actor").string() == "guide" && st.get("speed").number == 30 && !st.object.contains("frames") && near(st.get("points").array[0].get("x").number, 100));
+    CHECK(valid(v));
+    Value tl = v.run("scene_timeline", params(R"({"scene": "harbor"})"));
+    CHECK(ok(tl));
+    for (const auto& e : tl.get("result").get("steps").array)
+        if (e.get("type").string() == "walk") CHECK(e.get("frames").number == 400);  // 200 units at 30 a second: 400 sixtieths
+    plain["actors"].array[0]["parameters"]["resident"] = "ub1";  // no walk of its own: not a walker
+    plain["actors"].array[1]["parameters"]["resident"] = "sa1";
+    editor::Session u(&host);
+    u.add_package("scene-test", "Scene test", "", plain);
+    CHECK(!ok(u.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
 }
 
 void native_version() {

@@ -32,6 +32,7 @@
 #include "../gfx/renderer.h"
 #include "../hle/save_root.h"
 #include "../input.h"
+#include "../mods/game_archive_copies.h"
 #include "../mods/guest_mods.h"
 #include "../mods/code_mods.h"
 #include "../mods/mod_actor.h"
@@ -1087,18 +1088,24 @@ public:
         return out = cached, true;
     }
     bool archive_files(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
+        // a package's copy of a game archive with its own clips (AhM, kind game_clips): its model, clips and textures
+        if (const auto* copy = game_archive_copies::find(archive)) return out = game_archive_copies::files(*copy), true;
         out = story_demo::resource_names(archive);
         if (out.empty()) return why = "the game has no object archive called " + archive, false;
         return true;
     }
     bool archive_joints(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
-        out = editor::archive_bones(config::game_dir, archive);
+        const auto* copy = game_archive_copies::find(archive);  // a copy (AhM) has the joints of its game archive (Ah)
+        out = editor::archive_bones(config::game_dir, copy ? copy->archive : archive);
         if (out.empty()) return why = "no joints found in the archive " + archive, false;
         return true;
     }
     std::vector<std::string> game_archives() override {
         static std::vector<std::string> cached = editor::game_archive_names(config::game_dir);
-        return cached;
+        auto out = cached;  // and the packages' copies with clips of their own (AhM), made at start or by import_model
+        for (const auto& n : game_archive_copies::names())
+            if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+        return out;
     }
     std::vector<NamedActor> more_actor_names() override {
         std::vector<NamedActor> out;

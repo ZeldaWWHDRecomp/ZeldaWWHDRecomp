@@ -478,6 +478,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
+  checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
+  the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
+  says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
+  (`docs/mod-editor.md`.)
 - **Mod demos: a particle effect can be a short puff.** A demo particle used to emit until its demo ended, so landing
   dust stayed far too long. Its emitter can now be set the game's way: `frames` (how long it emits; its particles then
   live out their lives), `life` and `rate` (the game's landing smoke: life 40, rate 10), and `fade_out` (it fades out
@@ -618,6 +623,10 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
 -- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
   active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every

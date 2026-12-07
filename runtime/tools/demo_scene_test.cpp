@@ -655,6 +655,8 @@ int main() {
             {"id":"bird","actor":"Dk","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::link_start(still, {}, 0));
     }
+    // a demo slot's yaw turned by the demo's angle (the update's placement, applied at create for frame 0)
+    assert(D::yaw_to_world(0x4000, 90) == int16_t(0x8000) && D::yaw_to_world(0, -90) == int16_t(-0x4000) && D::yaw_to_world(100, 0) == 100);
     {
         // Link's look_at: an actor id from the start, or a list of {frame, actor} (null: his own look again)
         const D::Demo roc = parsed(R"({"type":"demo","frames":300,"actors":[{"id":"roc","character":"roc-1"},
