@@ -824,6 +824,17 @@ game writes the test save, never your own. A small **Stop / back to editor** but
 on (the default), the world goes back to how it was when you pressed Play: Link's place, the progress
 and the mod's flags.
 
+Over MCP the same holds for `stop`, and for `focus`, which stops Play to show its place: with `play`'s
+`restore` (the default) everything that happened while playing is undone, the stage's switches, the defeated
+enemies, a searchlight's catch and the hour with it. Their replies say so. Take a play test's screenshots and
+readings (`screenshot`, `read_state`, the log) while it plays, or start it with `"restore": false` to keep the
+result. `set_stage_switch` with Play stopped changes the switch, but gates, doors and shots answer only once
+Play resumes (its reply says so).
+
+A `warp` while a stage is loading (right after `rebuild_stage` or another warp) or while a game event runs (a
+gate's shot) is refused with what is going on and `"retry_after_frames"`: ask again after that many frames, or
+once `read_state` shows no `busy`.
+
 ## Warp, camera and test mode
 
 - **Warp** (Outliner): the open mod's actors (Link lands in front of them) and its quest steps' places,

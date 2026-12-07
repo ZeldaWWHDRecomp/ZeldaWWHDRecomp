@@ -1161,6 +1161,7 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
             else {
                 Value result = dispatch(command, params, why, ok);
                 if (ok) out["result"] = result;
+                else if (result.get("retry_after_frames").type == Value::Number) out["retry_after_frames"] = result.get("retry_after_frames");  // try again then
             }
         }
     } catch (const std::exception& e) {
@@ -2003,7 +2004,17 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             to.angle = last_place_.angle;
         }
         to.play = p.get("play").type == Value::Bool && p.get("play").boolean;
-        if (!warp_to(to, why)) return r;  // warp_back twice: back and forth between the two places
+        if (!warp_to(to, why)) {  // warp_back twice: back and forth between the two places
+            // what the game is doing: when it has finished, the warp goes (a script waits and asks again)
+            if (why.find("a stage change is in progress") != std::string::npos) {
+                why += ": a stage is loading (a rebuild_stage, a warp or a door): retry after about 60 frames (1 second), or once read_state has no \"busy\"";
+                r["retry_after_frames"] = 60;
+            } else if (why.find("a cutscene or event is running") != std::string::npos) {
+                why += ": wait until it ends (read_state's \"busy\"; a gate's or door's shot takes a few seconds), or end a previewed scene with stop_scene";
+                r["retry_after_frames"] = 120;
+            }
+            return r;
+        }
         r["requested"] = true;
         r["to"] = location_value(to);
         ok = true;
