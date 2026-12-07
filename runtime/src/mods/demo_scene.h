@@ -473,6 +473,16 @@ inline std::optional<LinkStart> link_start(const Demo& d, const Vec& origin, flo
     }
     return std::nullopt;
 }
+// The demo's first picture: its camera at frame 0 in the world (origin and angle as the demo starts; none: the world).
+// A scene shows it from the first frame after the step before (a talk, another demo) until the demo's own camera draws,
+// as the game's events hand over from one to the next with no frame of another camera between. None without a camera.
+struct FirstShot { Vec centre, eye; std::optional<float> fovy; };
+inline std::optional<FirstShot> first_shot(const Demo& d, const Vec& origin, float angle) {
+    if (d.eye.keys.empty() || d.target.keys.empty()) return std::nullopt;
+    FirstShot s{to_world(origin, angle, d.target.keys.front().value), to_world(origin, angle, d.eye.keys.front().value), std::nullopt};
+    if (!d.fovy.keys.empty()) s.fovy = d.fovy.keys.front().value.x;
+    return s;
+}
 struct Cast { std::string name; bool spawn = true; uint32_t params = 0; bool placed = false; Vec position; bool own = false; };  // a game actor the demo names
 struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; bool ground = false; };                       // "MA00".. -> a mod-placed actor
 // A model actor's clip over its frames [from, to) (to: the actor's next clip or the demo's end) under its STB id.

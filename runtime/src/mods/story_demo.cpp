@@ -70,6 +70,7 @@ constexpr uint32_t kActorVtable = 0xB4, kSetPlayerPosAndAngle = 0x114;  // daPy_
 // guest record (arena)
 constexpr uint32_t kMarker = 0x444D4F31;  // 'DMO1'
 constexpr uint32_t kDraining = 9;  // released; archives are given back after a few frames
+constexpr uint32_t kDrainTicks = 10, kDrainTicksChained = 2;
 constexpr uint32_t kSpawning = 5;  // archives loaded; missing game actors are being created
 enum : uint32_t {
     Marker = 0x000, Phase = 0x004, ManagerAt = 0x008, RetailWords = 0x00C, RetailCameraPlay = 0x02C, RetailCurrent = 0x030, Ticks = 0x034,
@@ -923,11 +924,12 @@ demo_start_gate::Gate g_gate;
 // mode ends, a wider picture from the same eye and lens) and the trim size (+0x600) the demo drew with.
 // Above all the body's own view (+0x10: centre, eye, up, bank, fovy +0x38), which the camera's store copies to the
 // process's look-at that camera_draw draws with: the demo's lens is there.
+constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
 constexpr uint32_t kBodyView = 0x10, kViewCache = 0x3C, kViewBytes = 0x2C, kTrimSize = 0x600, kZoom = 0x730;
 struct Drawn { uint8_t body[kViewBytes]{}, view[kViewBytes]{}; uint32_t trim = 0, zoom[2]{}; };
 void note_drawn(uint32_t camera, Drawn& d) { std::memcpy(d.body, mem::ptr(camera + kBodyView), kViewBytes); std::memcpy(d.view, mem::ptr(camera + kViewCache), kViewBytes); d.trim = ld32(camera + kTrimSize); d.zoom[0] = ld32(camera + kZoom); d.zoom[1] = ld32(camera + kZoom + 4); }
 void put_drawn(uint32_t camera, const Drawn& d) { std::memcpy(mem::ptr(camera + kBodyView), d.body, kViewBytes); std::memcpy(mem::ptr(camera + 0xD4 - 0x248), d.body + 0x28, 4); /* the process's fovy too */ std::memcpy(mem::ptr(camera + kViewCache), d.view, kViewBytes); st32(camera + kTrimSize, d.trim); st32(camera + kZoom, d.zoom[0]); st32(camera + kZoom + 4, d.zoom[1]); }
-struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; Drawn drawn; } g_shot;
+struct Shot { bool valid = false; uint32_t camera = 0; float centre[3]{}, eye[3]{}; bool view = false; Drawn drawn; float fovy = 0; } g_shot;
 bool g_demo_view = false;
 Drawn g_demo_drawn;
 bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archives, std::string& why) {
@@ -941,6 +943,55 @@ bool archives_of(const demo_scene::Demo& demo, std::vector<std::string>& archive
 }
 }  // namespace
 
+// A scene's demo shows its first picture from the first frame after the step before it (the talk whose words started the
+// scene, the demo before it): held on the scene's stopped camera while its data loads (or the demo before is cleared),
+// until its own camera draws. The game hands over from one event to the next in one event check (dEvt_control_c::check:
+// the old one's endProc, then the next one starts), so no frame of another camera shows between them.
+// the first shot into the stopped camera (dCamera_c): where it steers from (direction +0x08, centre +0x10, eye +0x1C,
+// fovy +0x38), the view this frame is drawn from (mViewCache +0x3C: direction +0, centre +8, eye +0x14, fovy +0x24) and
+// the process's look-at (centre 0xE8, eye 0xDC, fovy 0xD4; the body sits 0x248 into the process); the direction is the
+// eye from the centre as a globe (radius, inclination, azimuth: cSGlobe), the fovy only when the demo has one
+void put_first_shot(uint32_t camera) {
+    const float dx = g_shot.eye[0] - g_shot.centre[0], dy = g_shot.eye[1] - g_shot.centre[1], dz = g_shot.eye[2] - g_shot.centre[2];
+    const auto angle = [](float y, float x) { return uint16_t(int16_t(std::lround(std::atan2(y, x) * 32768.f / 3.14159265f))); };
+    const float radius = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const uint16_t inclination = angle(dy, std::sqrt(dx * dx + dz * dz)), azimuth = angle(dx, dz);
+    struct Place { uint32_t direction, centre, eye, fovy; };
+    for (const Place& p : {Place{camera + 0x08, camera + 0x10, camera + 0x1C, camera + 0x38}, Place{camera + kViewCache, camera + kViewCache + 8, camera + kViewCache + 0x14, camera + kViewCache + 0x24},
+                           Place{0, camera + 0xE8 - 0x248, camera + 0xDC - 0x248, camera + 0xD4 - 0x248}}) {
+        if (p.direction) st32(p.direction, f32_as_u32(radius)), st16(p.direction + 4, inclination), st16(p.direction + 6, azimuth);
+        for (int i = 0; i < 3; ++i) st32(p.centre + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(p.eye + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
+        if (g_shot.fovy > 0) st32(p.fovy, f32_as_u32(g_shot.fovy));
+    }
+}
+
+void hold_first_shot(Cpu* c, const demo_scene::Demo& demo) {
+    const uint32_t camera = call(c, kCamera, {});
+    if (!mem::in_mem2(camera)) return;
+    demo_scene::Vec origin{};
+    if (demo.origin_link) {
+        const uint32_t play = call(c, kPlay, {}), link = play ? ld32(play + kPlayer) : 0;
+        if (!link) return;
+        origin = {u32_as_f32(ld32(link + 0x314)), u32_as_f32(ld32(link + 0x318)), u32_as_f32(ld32(link + 0x31C))};
+    } else if (demo.origin) origin = *demo.origin;
+    const auto first = demo_scene::first_shot(demo, origin, demo.angle);
+    if (!first) return;
+    // a model the demo before kept for this one that this one doesn't have goes when it starts: out of its first picture now
+    for (const auto& m : g_carry_models)
+        if (alive(m.actor, m.process) && std::none_of(demo.actors.begin(), demo.actors.end(), [&](const demo_scene::Actor& a) { return a.id == m.id; }))
+            st32(m.actor + kActorStatus, ld32(m.actor + kActorStatus) | kNoDraw);
+    g_shot = Shot{};
+    g_shot.valid = true; g_shot.camera = camera; g_shot.fovy = first->fovy.value_or(0.f);
+    const demo_scene::Vec* from[2] = {&first->centre, &first->eye};
+    for (int k = 0; k < 2; ++k) for (int i = 0; i < 3; ++i) (k ? g_shot.eye : g_shot.centre)[i] = i == 0 ? from[k]->x : i == 1 ? from[k]->y : from[k]->z;
+    // the stopped camera's own place (dCamera_c::Set, as the scenes' camera steps), so its next update keeps the shot
+    // (and not one set before, the last demo's), and the shot into this frame's picture already
+    const uint32_t at = g_arena + PartsScratch + 0x20;
+    for (int i = 0; i < 3; ++i) st32(at + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(at + 12 + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
+    call(c, kSetCamera, {camera, at, at + 12});
+    put_first_shot(camera);  // this frame's picture already (the step runs after the camera's own update, before the draw)
+}
+
 bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterResolver characters, std::string& why) {
     if (!g_installed || !configured()) return why = "demo steps are not installed", false;
     if (recorded() && ld32(g_arena + Phase) != kDraining) return why = "another demo is running", false;
@@ -949,6 +1000,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     if (recorded()) {
         // right after another demo: this one starts once that one is cleared (poll())
         g_waiting = Waiting{demo, camera_stopped, std::move(characters)};
+        if (camera_stopped) hold_first_shot(c, demo);
         g_gate.arm();
         LOG("[demo] requested while the previous demo is being cleared: it starts when that is done");
         return true;
@@ -968,7 +1020,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     g_first_applied = false;
     g_camera_stopped = camera_stopped;
     g_characters = std::move(characters);
-    (void)c;
+    if (camera_stopped) hold_first_shot(c, demo);
     st32(g_arena + Phase, 0);
     st32(g_arena + Marker, kMarker);
     LOG("[demo] requested: %zu archives to load", archives.size());
@@ -1570,6 +1622,7 @@ bool hold_last_shot(uint32_t camera) {
         for (int k = 0; k < 2; ++k)
             for (int i = 0; i < 3; ++i) st32(centre[k] + uint32_t(i) * 4, f32_as_u32(g_shot.centre[i])), st32(eye[k] + uint32_t(i) * 4, f32_as_u32(g_shot.eye[i]));
         if (g_shot.view) put_drawn(camera, g_shot.drawn);
+        else put_first_shot(camera);
         return true;
     }
     if (!recorded() || ld32(g_arena + Phase) != 2 || !ld32(g_arena + CameraStarted) || g_demo.eye.keys.empty() || g_demo.target.keys.empty()) return false;
@@ -1584,7 +1637,10 @@ bool hold_last_shot(uint32_t camera) {
             st32(at, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + 4, f32_as_u32(oy + v.y)); st32(at + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
         }
     }
-    if (g_demo_view) put_drawn(camera, g_demo_drawn);
+    if (g_demo_view) {  // the picture last drawn rather than the last keys (a demo the game ended before them)
+        put_drawn(camera, g_demo_drawn);
+        std::memcpy(mem::ptr(centre[1]), g_demo_drawn.body, 12); std::memcpy(mem::ptr(eye[1]), g_demo_drawn.body + 12, 12);
+    }
     return true;
 }
 
@@ -1633,6 +1689,16 @@ void release(Cpu* c, const char* reason) {
     if (const uint32_t started = ld32(g_arena + CameraStarted)) {
         const uint32_t camera = call(c, kCamera, {});
         if (mem::in_mem2(camera) && camera == started) {
+            // the picture last drawn: its look-at in the camera's process (centre 0xE8, eye 0xDC; the body sits 0x248 into
+            // the process), read before the stop changes it
+            float drawn_centre[3], drawn_eye[3];
+            bool drawn_ok = true;
+            for (int i = 0; i < 3; ++i) {
+                drawn_centre[i] = u32_as_f32(ld32(camera + 0xE8 - 0x248 + uint32_t(i) * 4));
+                drawn_eye[i] = u32_as_f32(ld32(camera + 0xDC - 0x248 + uint32_t(i) * 4));
+                drawn_ok = drawn_ok && std::isfinite(drawn_centre[i]) && std::isfinite(drawn_eye[i]);
+            }
+            drawn_ok = drawn_ok && (drawn_centre[0] != drawn_eye[0] || drawn_centre[1] != drawn_eye[1] || drawn_centre[2] != drawn_eye[2]);
             call(c, kStopCamera, {camera});
             // A demo that played to its end leaves the scene's held camera on its last framing (not the
             // view from before the demo), so a following step (another demo, which waits for this one's
@@ -1647,6 +1713,11 @@ void release(Cpu* c, const char* reason) {
                     st32(at + k, f32_as_u32(ox + v.x * cs + v.z * sn)); st32(at + k + 4, f32_as_u32(oy + v.y)); st32(at + k + 8, f32_as_u32(oz - v.x * sn + v.z * cs));
                     k += 12;
                 }
+                // the shot held is the one last drawn (the camera's own view): the demo's last keys need not be where its
+                // picture ended (a demo the game finished before its last key, a curve's end), and a held shot that differs
+                // from the last picture shows as a stray shot until the next demo's first frame
+                if (drawn_ok)
+                    for (int i = 0; i < 3; ++i) st32(at + uint32_t(i) * 4, f32_as_u32(drawn_centre[i])), st32(at + 12 + uint32_t(i) * 4, f32_as_u32(drawn_eye[i]));
                 call(c, kSetCamera, {camera, at, at + 12});
                 g_shot.valid = true; g_shot.camera = camera; g_shot.view = g_demo_view; g_shot.drawn = g_demo_drawn; g_demo_view = false;
                 for (int i = 0; i < 3; ++i) g_shot.centre[i] = u32_as_f32(ld32(at + uint32_t(i) * 4)), g_shot.eye[i] = u32_as_f32(ld32(at + 12 + uint32_t(i) * 4));
@@ -1686,7 +1757,6 @@ void release(Cpu* c, const char* reason) {
 // The room's actors a demo hides (demo_scene.h shown): the game's no-draw status bit (fopAcStts_NODRAW_e, actor status
 // +0x2E0), which fopAc_Draw takes back after each draw, set again every step before the draw; nothing else of the
 // actor changes, and it is drawn again as soon as the demo shows it or ends (skip, a loaded state)
-constexpr uint32_t kActorStatus = 0x2E0, kNoDraw = 0x01000000;
 // (g_hidden_now, g_hidden_after: see release and keep_hidden)
 void hide_actors(Cpu* c) {
     const uint32_t frame = playing_frame();
@@ -1859,7 +1929,10 @@ void tick(Cpu* c) {
         LOG("[demo] message window closed after %u ticks: demo data removed", ticks);
         return;
     }
-    if (ticks < 10) return;
+    // the demo's model actors delete themselves on their next execute: a demo waiting to start (a scene's next demo)
+    // takes over after 2 ticks, so its first frame comes as soon after the last one as it can (the held shot, the last
+    // picture, in between); without one the clean-up waits as before
+    if (ticks < (g_waiting ? kDrainTicksChained : kDrainTicks)) return;
     restore_doors(c);  // the demo's doors back as they were
     if (g_carry_models.empty()) {
         restore_models();  // the demo's actors are gone
