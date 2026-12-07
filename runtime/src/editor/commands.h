@@ -190,6 +190,8 @@ public:
     }
     // The fly camera's place: its position, heading and the room under it (invalid while it is off).
     virtual Place camera() { return {}; }
+    // the time of day the game's own way (dKy_instant_timechg(hour * 15)): night and day for play-testing
+    virtual bool set_time(float hour, std::string& why) { (void)hour; return why = "the game is not running", false; }
     // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
     // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
     virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }

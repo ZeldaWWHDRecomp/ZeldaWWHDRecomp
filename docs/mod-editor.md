@@ -1096,6 +1096,7 @@ A script that plays as Link needs these:
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
 | `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |
+| `set_time` | `hour` (0..24: 0 midnight, 12 noon) | sets the time of day the game's own way (`dKy_instant_timechg`), to see a place at night or by day |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |

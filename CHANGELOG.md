@@ -667,6 +667,11 @@ what is on `devel` and not released yet (also in the
   - `add_stage` takes `light` (a place of the game's light through the day) and otherwise says the stage follows its
     template's light, which is why an open-air stage on some templates is dark at night.
 - **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+- **Mods: an emitter after a scene clears its particles.** A mod actor's emitter whose particles the game cleared
+  underneath it is now set again instead of writing to an emitter another effect took over. With
+  `WWHD_PARTICLE_TRACE=1` each emitter's state is logged every 5 seconds, and `set_time` sets the hour from the
+  world editor and MCP, to check a place at night.
+-- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
   active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
   command that would change it says the editor can't edit a code-only package and what to do instead.

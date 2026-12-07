@@ -108,6 +108,8 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    float hour_set = -1;
+    bool set_time(float hour, std::string&) override { hour_set = hour; return true; }
     std::string kind_now;
     unsigned options_now = 0, answered = 99;
     bool answer_scene(unsigned option, std::string&) override { answered = option; return true; }
@@ -623,6 +625,12 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // the time of day for play-testing (set_time): 22 is passed to the game; out of range refused with the range
+    CHECK(ok(s.run("set_time", params(R"({"hour": 22})"))) && host.hour_set == 22);
+    {
+        const Value bad = s.run("set_time", params(R"({"hour": 25})"));
+        CHECK(!ok(bad) && err(bad).find("0..24") != std::string::npos && host.hour_set == 22);
+    }
     // a mod model's continuous game effect (set_actor emitter): set, an unknown effect refused with the names, removed
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter",
         "value": {"effect": "smoke", "offset": {"x": 0, "y": 300, "z": 0}, "rate": 0.5, "scale": 2, "direction": {"x": 1, "y": 3, "z": 0}}})"))) && valid(s));

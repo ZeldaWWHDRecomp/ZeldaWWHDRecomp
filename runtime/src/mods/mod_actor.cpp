@@ -10,6 +10,7 @@
 #include "mod_actor_scene_room.h"
 #include "mod_actor.h"
 #include "particle_emitter.h"
+#include <unordered_map>
 #include "light_spot.h"
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
@@ -817,6 +818,10 @@ void emitter_step(Cpu*c,uint32_t a,const Decl&d){
         LOG("[mod_actor] %s:%s emitter %s runs (emitter %08X)",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),particle_emitter::emitter_of(block));
     }
     particle_emitter::step(block,e,at,yaw);
+    // WWHD_PARTICLE_TRACE=1: each emitter's state every 5 s (its emitter, flags +0x254, max frame +0x5C, rate +0x34)
+    static const bool trace=std::getenv("WWHD_PARTICLE_TRACE")!=nullptr;
+    if(trace){static std::unordered_map<uint32_t,unsigned> steps;unsigned&n=steps[a];if(n++%150==0){const uint32_t em=particle_emitter::emitter_of(block);
+        LOG("[mod_actor] %s:%s emitter %s state: emitter %08X flags %08X max_frame %d rate %.2f",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),em,em?ld32(em+0x254):0,em?int32_t(ld32(em+0x5C)):0,em?double(u32_as_f32(ld32(em+0x34))):0.0);}}
 }
 // a lamp's lit spot ("light_spot", light_spot.h): its spot and lens from the actor's frame into the world, each step
 void queue_light_spot(uint32_t a,const story_notebook::ManifestLightSpot& ls){

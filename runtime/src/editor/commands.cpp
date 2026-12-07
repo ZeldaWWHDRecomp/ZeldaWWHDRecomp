@@ -80,6 +80,7 @@ const std::vector<CommandInfo> kCommands = {
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
     {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
+    {"set_time", "Play-testing: sets the time of day the game's own way (dKy_instant_timechg), to see a place at night or by day.", {{"hour", "number", "0..24 (0 midnight, 12 noon)", true}}},
     {"press", "Play-testing: holds the game's controller buttons and/or the left stick for some TV frames (60 a second), as a player would: the title screen and its menus, a message's A, a choice (up/down then A), sword (B), items (X, Y, R). Answers at once; the presses run in the game's next frames.",
      {{"buttons", "any", "a button or a list: A, B, X, Y, L, R, ZL, ZR, plus, minus, up, down, left, right"}, {"stick", "object", "the left stick {x, y}, each -1..1 (y 1: away from the camera)"},
       {"frames", "integer", "how long it is held (1..600, default 6)"}}},
@@ -2014,6 +2015,15 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             if (const Value d = host_->defeat_state(); d.type != Value::Null) r["defeat"] = d;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
+        ok = true;
+        return r;
+    }
+    if (command == "set_time") {
+        if (!host_) return why = "the game is not running", r;
+        const Value& h = p.get("hour");
+        if (h.type != Value::Number || !(h.number >= 0 && h.number < 24)) return why = "hour is 0..24 (0: midnight, 12: noon; the game's night is from 18 to 6)", r;
+        if (!host_->set_time(float(h.number), why)) return r;
+        r["hour"] = h.number;
         ok = true;
         return r;
     }
