@@ -279,7 +279,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -403,6 +403,10 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                     x.data.push_back(item);
                 }
             }
+            if (a.object.contains("ground")) {
+                if (x.kind != Actor::Kind::Character || a.get("ground").type != Value::Bool) return fail(why, "demo actor " + x.id + ": ground (true or false) is for a character (one of the mod's placed actors)");
+                x.ground = a.get("ground").boolean;
+            }
             if (a.object.contains("hidden") || a.object.contains("show")) {
                 if (x.kind != Actor::Kind::Game || x.spawn != !a.object.contains("spawn") || x.own || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors (no params; \"spawn\" may only be false)");
                 if (a.object.contains("hidden") && a.object.contains("show")) return fail(why, "demo actor " + x.id + ": hidden or show, not both");
@@ -444,8 +448,25 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (particles.type != Value::Array || particles.array.size() > kMaxEvents) return fail(why, "demo particles must be a list");
         for (const auto& p : particles.array) {
             Particle x;
-            if (!keys_only(p, {"frame", "id", "actor", "joint", "position"}) || !integer(p.get("frame"), 0, d.frames, x.frame) || !integer(p.get("id"), 0, 0xFFFF, x.id))
+            if (!keys_only(p, {"frame", "id", "actor", "joint", "position", "frames", "life", "rate", "fade_out"}) || !integer(p.get("frame"), 0, d.frames, x.frame) ||
+                !integer(p.get("id"), 0, 0xFFFF, x.id))
                 return fail(why, "demo particle needs frame and id");
+            // its emitter the game's way (demo_scene.h Particle): how long it emits, each particle's life, its rate
+            if (p.object.contains("frames") && !integer(p.get("frames"), 1, kMaxParticleFrames, x.frames)) return fail(why, "demo particle frames (how long it emits) is 1..600");
+            if (p.object.contains("life") && !integer(p.get("life"), 1, kMaxParticleLife, x.life)) return fail(why, "demo particle life (each particle's, in frames) is 1..600");
+            if (p.object.contains("rate")) {
+                const auto& r = p.get("rate");
+                if (r.type != Value::Number || !(r.number > 0 && r.number <= kMaxParticleRate)) return fail(why, "demo particle rate (particles a frame) is more than 0, up to 100");
+                x.rate = float(r.number);
+            }
+            if (p.object.contains("fade_out")) {
+                const auto& f = p.get("fade_out");
+                ParticleFade pf;
+                if (f.type != Value::Object || !keys_only(f, {"frame", "frames"}) || !integer(f.get("frame"), x.frame + 1, d.frames, pf.frame) ||
+                    !integer(f.get("frames"), 1, kMaxParticleFade, pf.frames))
+                    return fail(why, "demo particle fade_out is {frame (after the particle's, inside the demo), frames 1..300}");
+                x.fade_out = pf;
+            }
             if (p.object.contains("actor") == p.object.contains("position")) return fail(why, "demo particle: actor or position, exclusively");
             if (p.object.contains("actor")) {
                 x.actor = p.get("actor").string();
@@ -465,9 +486,14 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (messages.type != Value::Array || messages.array.size() > 16) return fail(why, "demo messages must be a list of up to 16");
         for (const auto& m : messages.array) {
             Message x;
-            if (!keys_only(m, {"frame", "text", "voice"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
+            if (!keys_only(m, {"frame", "text", "voice", "speaker"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
                 return fail(why, "demo message needs a frame before the end and text");
             x.text = m.get("text").text;
+            if (m.object.contains("speaker")) {  // one of the demo's actors (checked by the world editor's demo_lanes)
+                x.speaker = m.get("speaker").string();
+                if (std::none_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == x.speaker; }))
+                    return fail(why, "demo message: unknown speaker " + x.speaker + " (one of the demo's actors)");
+            }
             if (m.object.contains("voice") && !text_voice::parse(m.get("voice"), x.voice, why)) return fail(why, "demo message: " + why);
             {
                 std::u16string checked;

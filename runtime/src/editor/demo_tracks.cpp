@@ -171,6 +171,57 @@ std::string event_label(const std::string& list, const Value& e) {
 }
 }  // namespace
 
+// What a viewer would find wrong at a spoken line ("speaker" of a message), in the demo's own frame at its frame: the
+// speaker out of the camera's view (16:9, the camera's fovy; its head about 1 m up), the speaker turned away from the
+// camera (more than 90 degrees), Link not facing the speaker (more than 45 degrees). Lines without a speaker, and
+// what has no keys to tell (a speaker without a position track, Link pinned where he stands), are not judged.
+std::vector<std::string> speaker_warnings(const Value& step) {
+    std::vector<std::string> out;
+    auto warn = [&](const Value& m, size_t i, const std::string& what) {
+        out.push_back("frame " + std::to_string(int(m.get("frame").number)) + ", message " + std::to_string(i + 1) + ": " + what);
+    };
+    const Value& cam = step.get("camera");
+    const Value* link = nullptr;
+    for (const auto& a : step.get("actors").array)
+        if (a.get("actor").string() == "Link" && !a.get("position_relative").boolean) link = &a;
+    const auto& messages = step.get("messages").array;
+    for (size_t i = 0; i < messages.size(); ++i) {
+        const Value& m = messages[i];
+        const std::string who = m.get("speaker").string();
+        const Value* a = who.empty() ? nullptr : actor_by_id(step, who);
+        if (!a) continue;
+        const double f = m.get("frame").number;
+        double e[3], t[3], p[3], r[3], n[3];
+        if (!track_at(a->get("position"), false, f, p)) continue;
+        if (track_at(cam.get("eye"), false, f, e) && track_at(cam.get("target"), false, f, t)) {
+            const double fovy = track_at(cam.get("fovy"), true, f, n) ? n[0] : 60.0;
+            double d[3] = {t[0] - e[0], t[1] - e[1], t[2] - e[2]}, v[3] = {p[0] - e[0], p[1] + 100 - e[1], p[2] - e[2]};
+            const double dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dl > 1e-3) {
+                for (double& c : d) c /= dl;
+                double right[3] = {d[2], 0, -d[0]};  // up (0,1,0) x forward
+                const double rl = std::hypot(right[0], right[2]);
+                if (rl > 1e-6) right[0] /= rl, right[2] /= rl;
+                const double up[3] = {d[1] * right[2] - d[2] * right[1], d[2] * right[0] - d[0] * right[2], d[0] * right[1] - d[1] * right[0]};
+                const double z = v[0] * d[0] + v[1] * d[1] + v[2] * d[2], x = v[0] * right[0] + v[2] * right[2], y = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+                const double tv = std::tan(fovy * 3.14159265358979 / 360), th = tv * 16.0 / 9.0;
+                if (z <= 0 || std::fabs(x) / z > th || std::fabs(y) / z > tv) warn(m, i, who + " (the speaker) is out of the camera's view");
+            }
+            if (track_at(a->get("rotation"), false, f, r)) {
+                const double yaw = r[1] * 3.14159265358979 / 180, fx = std::sin(yaw), fz = std::cos(yaw), cx = e[0] - p[0], cz = e[2] - p[2];
+                const double cl = std::hypot(cx, cz);
+                if (cl > 1 && (fx * cx + fz * cz) / cl < 0) warn(m, i, who + " (the speaker) is turned away from the camera");
+            }
+        }
+        if (link && link != a && track_at(link->get("position"), false, f, n) && track_at(link->get("rotation"), false, f, r)) {
+            const double yaw = r[1] * 3.14159265358979 / 180, fx = std::sin(yaw), fz = std::cos(yaw), sx = p[0] - n[0], sz = p[2] - n[2];
+            const double sl = std::hypot(sx, sz);
+            if (sl > 1 && (fx * sx + fz * sz) / sl < std::cos(45 * 3.14159265358979 / 180)) warn(m, i, "Link is not facing " + who + " (more than 45 degrees off)");
+        }
+    }
+    return out;
+}
+
 Value demo_lanes(const Value& manifest, const Value& step) {
     Value out;
     out["frames"] = step.get("frames").number;
@@ -287,6 +338,7 @@ std::vector<std::string> demo_warnings(const Value& step, const WorldPoint* stan
             out.push_back(id + " is never in the demo camera's view: its position keys are " + std::to_string(int(std::lround(nearest))) +
                           " units from where the camera looks (move its keys, or the camera)");
     }
+    for (auto& w : speaker_warnings(step)) out.push_back(std::move(w));  // the spoken lines' checks (a message's "speaker")
     return out;
 }
 

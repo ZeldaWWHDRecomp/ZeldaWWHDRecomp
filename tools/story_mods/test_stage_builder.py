@@ -345,6 +345,18 @@ class ChunkFiles(unittest.TestCase):
         self.assertEqual(struct.unpack_from('>h', e, 0x1A)[0], -32768)
         scls = sb.chunk(chunks, 'SCLS')
         self.assertEqual(scls[2][:12], sb.scls_entry('sea', 1, 34))
+        # a door spawn: start mode 6, the game's SHUTTER_START (the door opens, Link dashes in from its doorway)
+        r['spawns'].append({'point': 6, 'position': [4, 5, 6], 'angle': -90, 'start': 'door', 'door': 0})
+        plyr = sb.chunk(sb.read_dz(sb.build_dzr(kit_dzr(), 0, r)), 'PLYR')
+        self.assertEqual(plyr[1], 3)
+        self.assertEqual(struct.unpack_from('>I', plyr[2][0x40:0x60], 8)[0], 0xFFFF6000)
+
+    def test_door_spawn_keeps_its_doorway(self):
+        """a door spawn with no floor under its doorway stays there (the game finds the door within 10 units)"""
+        room = {'room': 0, 'spawns': [{'point': 0, 'position': [5000, 0, 5000], 'start': 'door', 'door': 0}]}
+        notes = sb.snap_spawns(room, [((0, 0, 0), (100, 0, 0), (0, 0, 100))])
+        self.assertEqual(room['spawns'][0]['position'], [5000, 0, 5000])
+        self.assertIn('stays there', notes[0])
 
 
 class Phase2(unittest.TestCase):

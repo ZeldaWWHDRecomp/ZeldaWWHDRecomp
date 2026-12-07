@@ -1,3 +1,4 @@
+#include <cmath>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -10,6 +11,8 @@
 #include <vector>
 #include "mods/story_world_manifest.h"
 #include "mods/story_actor_identity.h"
+#include "mods/mod_stages_puzzle.h"
+#include "mods/story_manifest.h"
 using namespace story_notebook;
 using mods::json::Value;
 static Value example() {
@@ -17,6 +20,23 @@ static Value example() {
 }
 int main() {
     std::string why;std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
+    { // "emitter": a mod model's continuous game effect, by name, with its ranges; refused on a game actor
+        auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"stack","source":"assets/stack.glb"}],"actors":[)"+actor+"]}");};
+        const std::string chimney=R"({"id":"chimney","kind":"mod","model":"stack","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
+        std::vector<ManifestActor> a;std::string w;
+        assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"smoke","offset":{"x":0,"y":420,"z":0},"rate":0.5,"scale":2,"direction":{"x":1,"y":2,"z":0},"alpha":200}})"),a,w));
+        const auto& e=a[0].emitter;
+        assert(e.enabled&&e.effect&&e.effect->id==0x2027&&e.effect->group==2&&e.offset.y==420&&e.rate==0.5f&&e.scale==2&&e.has_direction&&e.alpha==200);
+        a.clear();assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"torch-flame"}})"),a,w)&&a[0].emitter.rate==1&&a[0].emitter.scale==1&&!a[0].emitter.has_direction&&a[0].emitter.effect->id==0x01EA);
+        for(const char* bad:{R"({"effect":"steam"})",R"({"effect":"smoke","rate":5})",R"({"effect":"smoke","scale":0})",R"({"effect":"smoke","direction":{"x":0,"y":0,"z":0}})",R"({"effect":"smoke","alpha":300})",R"({"effect":"smoke","wind":1})"}){
+            a.clear();assert(!parse_actors(with(chimney+R"(,"emitter":)"+bad+"}"),a,w)&&w.find("emitter")!=std::string::npos);
+        }
+        a.clear();assert(!parse_actors(with(R"({"id":"note","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"emitter":{"effect":"smoke"}})"),a,w)&&w.find("not a game actor")!=std::string::npos);
+        // the emitter's point and direction turn with the actor (yaw 90 degrees: +x in its frame is -z in the world)
+        const auto p=particle_emitter::place({100,0,200},16384,{50,10,0});
+        assert(std::fabs(p.x-100)<1e-3&&p.y==10&&std::fabs(p.z-150)<1e-3);
+        particle_emitter::Vec d;assert(particle_emitter::direction(0,{0,2,0},d)&&std::fabs(d.y-1)<1e-6&&!particle_emitter::direction(0,{0,0,0},d));
+    }
     { // "cull_far": a mod model's draw distance (1..64), refused on a game actor; the create default by kind
         auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[)"+actor+"]}");};
         const std::string eel=R"({"id":"eel","kind":"mod","model":"creature","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
@@ -439,6 +459,10 @@ int main() {
      assert(holds(nullptr,0x06,""));  // as before: an orange rupee
      assert(holds("rupee_green",0x01,"")&&holds("rupee_red",0x04,"")&&holds("rupee_orange",0x06,""));
      assert(holds("rupee_silver",0x0F,"")&&holds("heart_piece",0x07,"")&&holds("heart_container",0x08,""));
+     // editor MCP gap 7: one name for both chests: green_rupee ... and piece_of_heart read as the same items
+     assert(holds("green_rupee",0x01,"")&&holds("silver_rupee",0x0F,"")&&holds("piece_of_heart",0x07,""));
+     assert(mod_stages::game_item("heart_piece")&&mod_stages::game_item("piece_of_heart")&&mod_stages::game_item("rupee_green")==mod_stages::game_item("green_rupee"));
+     assert(story_notebook::chart_game_item("piece_of_heart")==0x07&&story_notebook::chart_game_item("rupee_purple")==0x05);
      assert(holds("item:crystal",kChestModItem,"crystal"));
      for(const char* bad:{"item:nothing","triforce","game:heart_piece","rupee_gold","",})
          {assert(!parse_actors(with(bad),actors,why));}
@@ -771,6 +795,24 @@ int main() {
         for(double bad:{0.,1.5}){auto b=e;b["scenes"].array[0]["steps"].array[0]["target_ease"]=bad;assert(!parse_scenes(b,scenes,why));}
         auto b=e;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));
     }
+    {   // a switch step: a stage switch by name or number, on (default) or off
+        auto sw=moving;sw["scenes"]=mods::json::parse(R"([{"id":"open-up","steps":[{"type":"switch","switch":"gate-open"},{"type":"switch","switch":12,"on":false},{"type":"end"}]}])");
+        assert(parse_scenes(sw,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Switch&&scenes[0].steps[0].switch_name=="gate-open"&&scenes[0].steps[0].switch_on);
+        assert(scenes[0].steps[1].switch_no==12&&scenes[0].steps[1].switch_name.empty()&&!scenes[0].steps[1].switch_on);
+        for(const char* bad:{R"({"type":"switch","switch":128})",R"({"type":"switch"})",R"({"type":"switch","switch":"a b"})",R"({"type":"switch","switch":1,"on":1})",R"({"type":"switch","switch":1,"frames":5})"}){
+            auto b=sw;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    }
+    {   // a bone to aim at or follow (target_joint / joint): a skinned mod actor's, as the game's cameras aim at a joint
+        auto j=moving;j["scenes"]=mods::json::parse(R"([{"id":"look","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_joint":"Head","frames":60},
+          {"type":"camera_follow","actor":"post","joint":"Head","eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(j,scenes,why)&&scenes[0].steps[0].target_joint=="Head"&&scenes[0].steps[1].target_joint=="Head");
+        auto b=j;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));  // no actor
+        b=j;b["scenes"].array[0]["steps"].array[0]["target_actor"]="link";assert(!parse_scenes(b,scenes,why));  // not a mod actor
+        b=j;b["models"].array[0]["kind"]="static";assert(!parse_scenes(b,scenes,why));  // no bones
+        b=j;b["scenes"].array[0]["steps"].array[1]["joint"]="a b";assert(!parse_scenes(b,scenes,why));
+        auto bj=j;bj["scenes"].array[0]["steps"].array[0]["target_ease"]=0.2;bj["scenes"].array[0]["steps"].array[1]["fovy"]=60;
+        assert(parse_scenes(bj,scenes,why)&&scenes[0].steps[0].target_joint=="Head"&&scenes[0].steps[0].target_ease>0&&scenes[0].steps[1].fovy==60);  // with an eased target and a field of view
+    }
     {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
         auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
         stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");
@@ -780,7 +822,7 @@ int main() {
         // no view before it: one of the whole walk (beside it, looking at its middle), never the game's own behind Link
         assert(w.demo->eye.keys.size()==1&&w.demo->target.keys.size()==1&&w.demo->target.keys[0].value.x==150&&w.demo->target.keys[0].value.z==150&&w.demo->eye.keys[0].value.y>w.demo->target.keys[0].value.y);
         const auto& a=w.demo->actors[0];
-        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty());
+        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty()&&a.ground);  // on the floor between its points
         assert(w.demo->frames==608);  // uo2 at its own 30 units a second: 300 units a stretch, 10 s each (30 frames a second), 8 still frames
         assert(a.position.keys.size()==3&&a.position.keys[1].frame==300&&a.position.keys[2].frame==600&&a.position.keys[2].value.z==300);
         assert(a.rotation.keys.size()==3&&a.rotation.keys[0].value.y==90&&a.rotation.keys[1].frame==296&&a.rotation.keys[1].value.y==90&&a.rotation.keys[2].frame==304&&a.rotation.keys[2].value.y==0);

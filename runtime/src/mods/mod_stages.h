@@ -78,11 +78,16 @@ std::vector<Info> stages();
 bool find(const std::string& name, Info& out);
 // "stage:<mod>/<id>" or a game name -> the game name ("" when unknown)
 std::string resolve(const std::string& reference);
+// the game's stage request (dComIfGp_setNextStage's, made this step) sent to `name` (a game name) room / point instead;
+// the layer, the wipe and the request stay the game's (as a stage searchlight's catch: SearchCatch)
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point);
 // Test mode (game thread): what the loaded Quest Log keeps of the package's save group (its stage record) is
 // erased, and the working record too when Link is in one of the group's stages.
 bool reset_save(const std::string& mod, const std::string& group, std::string& why);
 // a switch (0..127) of the stage Link is in, which must be one of `mod`'s, on or off (the editor's set_stage_switch)
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why);
+// A scene's switch step (story_scenes): a switch of the mod stage Link is in, by its manifest name or number.
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why);
 // A stage name a save state names that can't be loaded now: a mod stage's name (by its form) that no
 // installed package makes and the game files don't have.
 bool missing(const std::string& stage);

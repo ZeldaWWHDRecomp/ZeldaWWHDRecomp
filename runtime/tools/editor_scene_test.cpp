@@ -93,6 +93,8 @@ struct FakeHost : editor::Host {
         return v;
     }
     bool set_test_mode(bool on, std::string&) override { return testing = on, true; }
+    std::vector<std::pair<unsigned, bool>> switches;  // set_stage_switch calls
+    bool set_stage_switch(const std::string&, unsigned no, bool on, std::string&) override { return switches.push_back({no, on}), true; }
     bool test_mode() override { return testing; }
     bool reset_records(const std::string&, const std::vector<editor::Record>&, const std::vector<editor::Record>&, unsigned&, std::string&) override { return true; }
     bool test_state(bool, int, const std::string&, const std::vector<editor::Record>&, std::string&) override { return true; }
@@ -106,6 +108,9 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    std::string kind_now;
+    unsigned options_now = 0, answered = 99;
+    bool answer_scene(unsigned option, std::string&) override { answered = option; return true; }
     // play-testing over MCP: what the tools asked of the game
     uint32_t pressed = 0, press_frames = 0;
     float press_lx = 0, press_ly = 0;
@@ -136,6 +141,11 @@ struct FakeHost : editor::Host {
         Value v;
         v["playing"] = previews > stops;
         v["scene"] = last_scene.id;
+        if (!kind_now.empty()) {
+            v["step_kind"] = kind_now;
+            v["options"].type = Value::Array;
+            for (unsigned k = 0; k < options_now; ++k) v["options"].array.push_back(Value("o" + std::to_string(k)));
+        }
         return v;
     }
 };
@@ -613,6 +623,14 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a mod model's continuous game effect (set_actor emitter): set, an unknown effect refused with the names, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter",
+        "value": {"effect": "smoke", "offset": {"x": 0, "y": 300, "z": 0}, "rate": 0.5, "scale": 2, "direction": {"x": 1, "y": 3, "z": 0}}})"))) && valid(s));
+    {
+        const Value bad = s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": {"effect": "steam"}})"));
+        CHECK(!ok(bad) && err(bad).find("smoke, torch-flame, fire, sparks") != std::string::npos);
+    }
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": null})"))) && valid(s));
     // a lamp's lit spot from data (set_actor light_spot on a mod actor): set, its ranges refused by the manifest's check
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot",
         "value": {"spot": {"x": 0, "y": -2000, "z": 1200}, "radius": 460, "strength": 2, "color": "#fff2d0"}})"))) && valid(s));
@@ -660,6 +678,12 @@ void demo_steps() {
     CHECK(ok(run("add_demo_event", R"("list": "detach", "event": {"frame": 100, "actor": "guide"})")));
     CHECK(!ok(run("add_demo_event", R"("list": "clips", "event": {"frame": 0, "archive": "Dk", "file": "fly1.bck"})")));  // whose clip?
     CHECK(!ok(run("add_demo_event", R"("list": "weather", "event": {"frame": 30, "rain": 5})")));  // the game's check: rain is 0..1
+    // a one-shot puff on the bird (the game's landing smoke: emits 6 frames, each particle lives 40, rate 10) and its fade;
+    // the demo's own check refuses a life of 0 and a fade before the particle
+    CHECK(ok(run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "frames": 6, "life": 40, "rate": 10, "fade_out": {"frame": 90, "frames": 20}})")));
+    CHECK(ok(run("edit_demo_event", R"("list": "particles", "index": 0, "fields": {"frames": 8})")));
+    { const Value bad = run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "life": 0})"); CHECK(!ok(bad) && err(bad).find("life") != std::string::npos); }
+    CHECK(!ok(run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "fade_out": {"frame": 20, "frames": 5}})")));
     CHECK(ok(run("edit_demo_event", R"("list": "messages", "index": 0, "fields": {"text": "Look up!"})")));
     CHECK(valid(s));
     // the lanes as the timeline draws them
@@ -697,6 +721,29 @@ void demo_steps() {
     CHECK(ok(run("remove_demo_event", R"("list": "detach", "index": 0)")));
     CHECK(ok(run("remove_demo_event", R"("list": "attach", "index": 0)")));
     CHECK(ok(run("remove_demo_actor", R"("id": "guide")")));
+    // the spoken lines' checks: a line said by the bird with the camera looking away from it is flagged, Link turned away
+    // from the speaker too; with the camera and Link turned to it the warnings go; a speaker the demo lacks is refused
+    {
+        auto st = [&](const std::string& fields) { return s.run("edit_scene_step", params(("{\"scene\": \"flight\", \"step\": " + at + ", \"fields\": " + fields + "}").c_str())); };
+        CHECK(ok(st(R"({"origin": null, "camera": {"eye": {"keys": [{"frame": 0, "value": {"x": 0, "y": 200, "z": 0}}]}, "target": {"keys": [{"frame": 0, "value": {"x": 0, "y": 200, "z": -1000}}]}, "fovy": {"keys": [{"frame": 0, "value": 55}]}},
+            "messages": [{"frame": 40, "text": "Over here!", "speaker": "bird"}]})")));
+        CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link", "position": {"keys": [{"frame": 0, "value": {"x": 0, "y": 0, "z": 300}}]},
+            "rotation": {"keys": [{"frame": 0, "value": {"x": 0, "y": 180, "z": 0}}]}})")));
+        // the bird at frame 40: x about 0, z about 3000, ahead of +z; the camera looks to -z, Link faces -z
+        Value w = run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings");
+        std::string all;
+        for (const auto& x : w.array) all += x.string() + "; ";
+        CHECK(all.find("bird (the speaker) is out of the camera's view") != std::string::npos && all.find("Link is not facing bird") != std::string::npos);
+        CHECK(ok(st(R"({"camera": {"eye": {"keys": [{"frame": 0, "value": {"x": 0, "y": 1500, "z": 0}}]}, "target": {"keys": [{"frame": 0, "value": {"x": 0, "y": 1200, "z": 3000}}]}, "fovy": {"keys": [{"frame": 0, "value": 55}]}}})")));
+        CHECK(ok(run("set_demo_key", R"("lane": "hero.rotation", "frame": 0, "value": {"x": 0, "y": 0, "z": 0})")));
+        w = run("demo_lanes", "\"mod\": \"scene-test\"").get("result").get("warnings");
+        all.clear();
+        for (const auto& x : w.array) all += x.string() + "; ";
+        CHECK(all.find("out of the camera's view") == std::string::npos && all.find("Link is not facing") == std::string::npos);
+        const Value bad = st(R"({"messages": [{"frame": 40, "text": "Who?", "speaker": "nobody"}]})");
+        CHECK(!ok(bad) && err(bad).find("unknown speaker nobody") != std::string::npos);
+        CHECK(ok(run("remove_demo_actor", R"("id": "hero")")) && ok(st(R"({"messages": null})")));
+    }
     // Link: whom his head follows (look_at, a list of his like his modes) and his keys from where he stands
     CHECK(ok(run("add_demo_actor", R"("actor": {"id": "hero", "actor": "Link"})")));
     CHECK(ok(run("add_demo_event", R"("list": "look_at", "actor": "hero", "event": {"frame": 20, "actor": "bird"})")));
@@ -781,6 +828,17 @@ void demo_actor_out_of_view() {
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 6500, "y": 1040, "z": -201400})")));
     w = warnings();
     CHECK(w.size() == 1 && w[0].string().find("link is never in the demo camera's view") != std::string::npos);
+    // a scene that belongs elsewhere (its trigger in sea room 14, where its characters are): refused with the warp to
+    // use while Link is in room 11; with Link there it plays
+    {
+        CHECK(ok(s.run("set_scene", params(R"({"id": "intro", "property": "trigger", "value": {"type": "area", "stage": "sea", "room": 14, "position": {"x": 0, "y": 0, "z": 0}, "radius": 100}})"))));
+        const Value away = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(!ok(away) && err(away).find("plays at its trigger's place (sea room 14)") != std::string::npos && err(away).find("warp with {\"stage\": \"sea\", \"room\": 14}") != std::string::npos);
+        host.link_place.room = 14;
+        CHECK(ok(s.run("preview_scene", params(R"({"scene": "intro"})"))));
+        host.link_place.room = 11;
+        CHECK(ok(s.run("set_scene", params(R"({"id": "intro", "property": "trigger", "value": null})"))));
+    }
     // the preview plays it, and its status line says why Link isn't in the picture
     Value r = s.run("preview_scene", params(R"({"scene": "intro"})"));
     CHECK(ok(r) && r.get("result").get("note").string().find("not in the picture: link is never") != std::string::npos);
@@ -900,8 +958,54 @@ void docs_table(const char* path) {
 
 }  // namespace
 
+// gap 9: the shots a mod's stages play by their own code (a gate's camera shot): listed with their source, shown
+// read-only, previewed through the switch that makes the gate order them
+void stage_event_scenes() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("gates", "Gates", "", json(R"({"format_version": 1, "id": "gates", "name": "Gates", "version": "1.0.0", "kind": "content",
+      "scenes": [{"id": "hello", "steps": [{"type": "wait", "frames": 10}, {"type": "end"}]}],
+      "stages": [{"id": "keep", "template": "Cave01", "kind": "dungeon", "entrance": {"stage": "sea", "room": 34, "point": 1},
+        "rooms": [{"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+          "actors": [{"id": "plate", "actor": "floor_switch", "sets": "open", "position": {"x": 0, "y": 0, "z": 0}},
+                     {"id": "door", "actor": "shutter", "switch": "open", "position": {"x": 1000, "y": 0, "z": 0}, "angle": 90,
+                      "camera": {"position": {"x": 1000, "y": 300, "z": 800}, "target": {"x": 1000, "y": 100, "z": 0}, "seconds": 2}}]}]}]})"));
+    Value r = s.run("list_scenes");
+    CHECK(ok(r));
+    const auto& list = r.get("result").array;
+    CHECK(list.size() == 2 && list[0].get("source").string() == "data" && list[1].get("source").string() == "stage_event" &&
+          list[1].get("id").string() == "stage:keep/HYSDOOROPEN" && list[1].get("ordered_by").get("id").string() == "door" && list[1].get("previewable").boolean);
+    r = s.run("get_scene", params(R"({"id": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(ok(r) && r.get("result").get("read_only").boolean && near(r.get("result").get("camera").get("eye").get("z").number, 800) &&
+          near(r.get("result").get("hold_seconds").number, 2) && r.get("result").get("cuts").array.size() == 3);
+    CHECK(!ok(s.run("get_scene", params(R"({"id": "stage:keep/NOPE"})"))));
+    r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(!ok(r) && r.get("error").string().find("test mode") != std::string::npos && host.switches.empty());
+    host.testing = true;
+    r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
+    CHECK(ok(r) && r.get("result").get("source").string() == "stage_event" && host.switches.size() == 1 && host.switches[0].second &&
+          r.get("result").get("switch").number == host.switches[0].first);
+}
+
 // play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
 // both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
+// a previewed scene's message or choice answered over MCP (answer_scene): A at a line, the option at a choice, refused
+// when nothing plays, an option at a line, and an option the choice hasn't
+void answer_scenes() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    Value bad = s.run("answer_scene", params(R"({})"));
+    CHECK(!ok(bad) && err(bad).find("preview_scene first") != std::string::npos);
+    host.previews = 1, host.kind_now = "say";
+    CHECK(ok(s.run("answer_scene", params(R"({})"))) && host.answered == 0);
+    bad = s.run("answer_scene", params(R"({"option": 2})"));
+    CHECK(!ok(bad) && err(bad).find("not at a choice") != std::string::npos);
+    host.kind_now = "choice", host.options_now = 3;
+    CHECK(ok(s.run("answer_scene", params(R"({"option": 3})"))) && host.answered == 3);
+    bad = s.run("answer_scene", params(R"({"option": 4})"));
+    CHECK(!ok(bad) && err(bad).find("3 option") != std::string::npos);
+}
 void play_testing() {
     FakeHost host;
     editor::Session s(&host);
@@ -952,7 +1056,24 @@ void camera_ease() {
     CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "ease", "step": 1, "fields": {"target_ease": 2}})"))));
 }
 
+// a camera aims at a bone of a skinned mod actor (target_joint) and camera_follow follows one (joint), set over the
+// editor's commands; a static model's actor or no actor: refused
+void joint_targets() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "close-up"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "close-up", "type": "camera", "at": 1})"))));
+    Value r = s.run("edit_scene_step", params(R"({"scene": "close-up", "step": 1, "fields": {"target": null, "target_actor": "sprite", "target_joint": "Head"}})"));
+    CHECK(ok(r) && step_at(s, "close-up", 1).get("target_joint").string() == "Head");
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "close-up", "step": 1, "fields": {"target_actor": "guide"}})"))));  // a resident: no bones
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "close-up", "type": "camera_follow", "at": 2, "fields": {"actor": "sprite", "joint": "Head"}})"))));
+    CHECK(step_at(s, "close-up", 2).get("joint").string() == "Head" && valid(s));
+}
+
 int main(int argc, char** argv) {
+    stage_event_scenes();
+    joint_targets();
     camera_fov();
     camera_ease();
     scenes_and_steps();
@@ -967,6 +1088,7 @@ int main(int argc, char** argv) {
     demo_actor_out_of_view();
     demo_pickers();
     play_testing();
+    answer_scenes();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
