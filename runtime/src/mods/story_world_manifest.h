@@ -1150,7 +1150,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             for(auto&choice:step.choices){if(!resolve_next(choice.next,choice.next_step))return why="choice must name a forward step",false;step.successors.push_back(choice.next_step);}
             graph.push_back({step.frames,step.kind==SceneStep::Kind::End,step.successors});
         }
-        if(!story_scenes::valid_graph(graph))return why="scene graph must be reachable, forward, bounded and end on every path",false;
+        if(!story_scenes::valid_graph(graph)){std::vector<std::string> names;for(const auto& st:s.steps)names.push_back(st.id);why="scene "+s.id+": "+story_scenes::graph_problem(graph,names);return false;}
         out.push_back(std::move(s));
     }return true;
 }
