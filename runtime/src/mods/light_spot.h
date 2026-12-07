@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace light_spot {
 
@@ -41,6 +42,31 @@ inline bool make(const std::array<float, 3>& lens, const std::array<float, 3>& s
     out.inner = std::atan(radius / (kBehind + length));  // the half angle that gives the radius at the spot
     out.outer = length + kBehind + kBeyond;
     return true;
+}
+
+// The spots to draw: what the mods ask for during a logic step (the guest service, a mod actor's "light_spot") goes to
+// `next`; at the step's end (guestmods::logic_service) it becomes `shown`, drawn until the next step's end. Game thread.
+struct Queue {
+    std::vector<Spot> next, shown;
+};
+inline Queue& queue() {
+    static Queue q;
+    return q;
+}
+inline void end_step() {
+    Queue& q = queue();
+    q.shown.swap(q.next);
+    q.next.clear();
+}
+inline constexpr unsigned kMaxQueued = 32;  // all mods together, a step (the game's directed lights are a small pool)
+
+// A point in an actor's frame (its shape angles: pitch x, then yaw y, as the game turns its actors) into the world
+inline std::array<float, 3> from_actor(const std::array<float, 3>& at, int16_t pitch, int16_t yaw, const std::array<float, 3>& v) {
+    const float p = float(pitch) * 3.14159265f / 32768.f, y = float(yaw) * 3.14159265f / 32768.f;
+    const float cp = std::cos(p), sp = std::sin(p), cy = std::cos(y), sy = std::sin(y);
+    const float y1 = v[1] * cp - v[2] * sp, z1 = v[1] * sp + v[2] * cp;  // pitch about x
+    const float x2 = v[0] * cy + z1 * sy, z2 = -v[0] * sy + z1 * cy;    // yaw about y
+    return {at[0] + x2, at[1] + y1, at[2] + z2};
 }
 
 }  // namespace light_spot
