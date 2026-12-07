@@ -197,7 +197,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 arrival(sp);
                 list(*rv, "spawns").array.push_back(sp);
                 r["added"] = sp;
-                if (door >= 0) r["note"] = "Link comes in through door " + std::to_string(door) + ": he appears in its doorway facing out, the door opens and he dashes into the room (the spawn's position only tells the side)";
+                if (door >= 0) r["note"] = "Link comes in through door " + std::to_string(door) + ": he appears in its doorway facing into the room, the door opens and he dashes in (the spawn's position only tells the side)";
             } else if (what == "exit") {
                 if (p.get("to").type != Value::Object) return w = "an exit needs \"to\": a place of the game {stage, room, point}, or {room, point} of this stage", false;
                 Value e;

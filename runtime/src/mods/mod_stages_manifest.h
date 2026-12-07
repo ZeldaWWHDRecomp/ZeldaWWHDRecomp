@@ -73,7 +73,7 @@ struct Spawn {
     // "stand", "fall" (he drops in from above) or "door": he comes in through door `door` of the stage (its index),
     // as the game's dungeon rooms are entered (spawn mode 6, the stage event SHUTTER_START: the door opens, he dashes
     // a step into the room, it closes behind him). The game finds the door within 10 units of the spawn, so a door
-    // spawn stands in the doorway (parse puts position and angle there: facing out, his dash goes into the room).
+    // spawn stands in the doorway (parse puts position and angle there: facing into the room, he dashes ahead).
     std::string start = "stand";
     int door = -1;
     bool operator==(const Spawn&) const = default;
@@ -981,7 +981,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             }
             s.doors.push_back(d);
         }
-        // door spawns: in the doorway of a plain door of their room, facing out of it (the game's dash goes the other way)
+        // door spawns: in the doorway of a plain door of their room, facing into the room (the game's dash goes ahead)
         for (auto& r : s.rooms)
             for (auto& sp : r.spawns) {
                 if (sp.start != "door") continue;
@@ -991,11 +991,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (d.a != r.room && d.b != r.room) return why = sat + "door " + std::to_string(sp.door) + " is not a door of room " + std::to_string(r.room), false;
                 if (d.lock != "none" || d.back.given())
                     return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
-                // its front (the side `angle` faces) is room a's: from room a's side he faces the way of the door's back
+                // its front (the side `angle` faces) is room a's: coming into room a he faces the door's way
                 const double rad = d.angle * 3.14159265358979323846 / 180;
                 const bool front = d.a == d.b ? (sp.position.x - d.position.x) * std::sin(rad) + (sp.position.z - d.position.z) * std::cos(rad) >= 0 : d.a == r.room;
                 sp.position = d.position;
-                sp.angle = std::fmod(d.angle + (front ? 180.0 : 0.0) + 360.0, 360.0);
+                sp.angle = std::fmod(d.angle + (front ? 0.0 : 180.0) + 360.0, 360.0);
                 if (sp.angle > 180) sp.angle -= 360;
             }
         const Value& entries = v.get("entries");
