@@ -1,5 +1,6 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
+#include "particle_emitter.h"
 #include "light_spot.h"
 #include "text_size.h"
 #include "story_world_calm.h"
@@ -114,6 +115,7 @@ struct ManifestActor {
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
     bool water_body()const{return behaviour=="static"&&water_surface_material(shoreline.material);}
     ManifestLookAt look_at;ManifestPath path;
+    particle_emitter::Spec emitter;  // "emitter": a continuous game particle effect (particle_emitter.h)
     ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
     // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
     // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
@@ -584,6 +586,20 @@ inline const story_room_path::Path* find_room_path(const std::vector<story_room_
     for(const auto& p:paths)if(p.id==id)return &p;
     return nullptr;
 }
+inline bool parse_emitter(const mods::json::Value& em,particle_emitter::Spec& out,std::string& why){
+    namespace pe=particle_emitter;using mods::json::Value;using world_manifest::keys;
+    auto vec=[](const Value& p,pe::Vec& o){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>pe::kMaxOffset)return false;c[k++]=n.number;}o={float(c[0]),float(c[1]),float(c[2])};return true;};
+    if(em.type!=Value::Object||!keys(em,{"effect","offset","rate","scale","direction","alpha"}))return why="emitter is {effect, offset: {x, y, z} in the actor's frame, rate, scale, direction: {x, y, z}, alpha}",false;
+    pe::Spec s;s.effect=pe::find(em.get("effect").string());
+    if(!s.effect)return why="emitter effect is one of "+pe::names(),false;
+    if(em.get("offset").type!=Value::Null&&!vec(em.get("offset"),s.offset))return why="emitter offset is {x, y, z} within 300 m",false;
+    if(em.get("direction").type!=Value::Null){if(!vec(em.get("direction"),s.direction)||!(std::fabs(s.direction.x)+std::fabs(s.direction.y)+std::fabs(s.direction.z)>0))return why="emitter direction is {x, y, z}, not zero",false;s.has_direction=true;}
+    auto num=[&](const char* k,float lo,float hi,float& o){const Value& n=em.get(k);if(n.type==Value::Null)return true;if(n.type!=Value::Number||!(n.number>=lo&&n.number<=hi))return false;o=float(n.number);return true;};
+    if(!num("rate",pe::kMinRate,pe::kMaxRate,s.rate))return why="emitter rate is 0.1..4 (times the effect's own)",false;
+    if(!num("scale",pe::kMinScale,pe::kMaxScale,s.scale))return why="emitter scale is 0.1..8",false;
+    float alpha=255;if(!num("alpha",0,255,alpha))return why="emitter alpha is 0..255",false;s.alpha=uint8_t(alpha);
+    s.enabled=true;out=s;return true;
+}
 inline float cull_far_of(const ManifestActor& a,bool skinned,float ground){
     if(a.cull_far>0)return a.cull_far;
     if(a.background_drawn())return ground;
@@ -605,13 +621,17 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far","emitter"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
             const Value& f=v.get("cull_far");
             if(f.type!=Value::Number||!(f.number>=kMinCullFar&&f.number<=kMaxCullFar))return why="cull_far is 1..64 (the game's cull units, about 50 m each)",false;
             a.cull_far=float(f.number);
+        }
+        if(const auto& em=v.get("emitter");em.type!=Value::Null){  // a continuous game effect (docs/mod-sdk-v3.md "Particle emitters")
+            if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="emitter is a mod model's (a mod actor or world object), not a game actor's",false;
+            if(!parse_emitter(em,a.emitter,why))return false;
         }
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;

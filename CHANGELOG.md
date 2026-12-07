@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
+  the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
+  rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
+  that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
 - **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
   game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
   point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's

@@ -613,6 +613,14 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a mod model's continuous game effect (set_actor emitter): set, an unknown effect refused with the names, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter",
+        "value": {"effect": "smoke", "offset": {"x": 0, "y": 300, "z": 0}, "rate": 0.5, "scale": 2, "direction": {"x": 1, "y": 3, "z": 0}}})"))) && valid(s));
+    {
+        const Value bad = s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": {"effect": "steam"}})"));
+        CHECK(!ok(bad) && err(bad).find("smoke, torch-flame, fire, sparks") != std::string::npos);
+    }
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "emitter", "value": null})"))) && valid(s));
     // a lamp's lit spot from data (set_actor light_spot on a mod actor): set, its ranges refused by the manifest's check
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot",
         "value": {"spot": {"x": 0, "y": -2000, "z": 1200}, "radius": 460, "strength": 2, "color": "#fff2d0"}})"))) && valid(s));

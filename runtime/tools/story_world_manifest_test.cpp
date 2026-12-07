@@ -1,3 +1,4 @@
+#include <cmath>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -17,6 +18,23 @@ static Value example() {
 }
 int main() {
     std::string why;std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
+    { // "emitter": a mod model's continuous game effect, by name, with its ranges; refused on a game actor
+        auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"stack","source":"assets/stack.glb"}],"actors":[)"+actor+"]}");};
+        const std::string chimney=R"({"id":"chimney","kind":"mod","model":"stack","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
+        std::vector<ManifestActor> a;std::string w;
+        assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"smoke","offset":{"x":0,"y":420,"z":0},"rate":0.5,"scale":2,"direction":{"x":1,"y":2,"z":0},"alpha":200}})"),a,w));
+        const auto& e=a[0].emitter;
+        assert(e.enabled&&e.effect&&e.effect->id==0x2027&&e.effect->group==2&&e.offset.y==420&&e.rate==0.5f&&e.scale==2&&e.has_direction&&e.alpha==200);
+        a.clear();assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"torch-flame"}})"),a,w)&&a[0].emitter.rate==1&&a[0].emitter.scale==1&&!a[0].emitter.has_direction&&a[0].emitter.effect->id==0x01EA);
+        for(const char* bad:{R"({"effect":"steam"})",R"({"effect":"smoke","rate":5})",R"({"effect":"smoke","scale":0})",R"({"effect":"smoke","direction":{"x":0,"y":0,"z":0}})",R"({"effect":"smoke","alpha":300})",R"({"effect":"smoke","wind":1})"}){
+            a.clear();assert(!parse_actors(with(chimney+R"(,"emitter":)"+bad+"}"),a,w)&&w.find("emitter")!=std::string::npos);
+        }
+        a.clear();assert(!parse_actors(with(R"({"id":"note","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"emitter":{"effect":"smoke"}})"),a,w)&&w.find("not a game actor")!=std::string::npos);
+        // the emitter's point and direction turn with the actor (yaw 90 degrees: +x in its frame is -z in the world)
+        const auto p=particle_emitter::place({100,0,200},16384,{50,10,0});
+        assert(std::fabs(p.x-100)<1e-3&&p.y==10&&std::fabs(p.z-150)<1e-3);
+        particle_emitter::Vec d;assert(particle_emitter::direction(0,{0,2,0},d)&&std::fabs(d.y-1)<1e-6&&!particle_emitter::direction(0,{0,0,0},d));
+    }
     { // "cull_far": a mod model's draw distance (1..64), refused on a game actor; the create default by kind
         auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[)"+actor+"]}");};
         const std::string eel=R"({"id":"eel","kind":"mod","model":"creature","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";

@@ -2492,6 +2492,43 @@ These calls create a one-shot at a copied position: the effect does not follow
 an actor, expose a cancellation handle, or retain a guest pointer. The native
 particle system owns its expiry.
 
+## Particle emitters
+
+A mod actor or world object can keep one of the game's own particle effects
+going, the way the game keeps its lamp flames and smoke going: `"emitter"`.
+
+```json
+{"id": "forge_chimney", "kind": "mod", "model": "chimney", ...,
+ "emitter": {"effect": "smoke", "offset": {"x": 0, "y": 420, "z": 0},
+             "rate": 0.6, "scale": 1.5, "direction": {"x": 1, "y": 3, "z": 0}}}
+```
+
+| effect | the game's effect | its own users |
+|---|---|---|
+| `smoke` | toon smoke (`0x2027`, with the game's smoke callback) | the smoke of a broken barrel or stool |
+| `torch-flame` | the lamp and torch flame (`0x01EA`) | lamps, torches, stand lanterns |
+| `fire` | a burning fire (`0x0461`) | the ring of fire |
+| `sparks` | a fuse's sparks and embers (`0x0011`) | a lit bomb's fuse |
+
+- `offset`: where it comes out, in the actor's own frame (it turns with the
+  actor), within 300 m. Default: the actor's position.
+- `rate`: times the effect's own emission rate, 0.1..4 (default 1).
+- `scale`: 0.1..8 (default 1), its particles and their spread.
+- `direction`: where it blows (any length, not zero; it turns with the
+  actor). Default: the effect's own, upward.
+- `alpha`: 0..255 (default 255).
+
+The actor sets the effect once with a follow callback of its own: the game's
+`dPa_followEcallBack`, or `dPa_smokeEcallBack` for the smoke. The callback
+makes the emitter continuous, moves it with the actor every frame, and lets it
+die out when the actor is deleted, for example when its room unloads or its
+`when` stops holding. Only effects of the always-loaded common bank are offered,
+so each one works on every stage. An emitter follows its actor's stage, room
+and `when`, so a forge can smoke only while its quest step holds.
+
+In the world editor and through MCP it is the actor's `emitter` property
+(`set_actor`).
+
 ## Textures on owned native props (preview)
 
 A placed `pot`, `barrel`, or `crate` may name a PNG in its own package. The SDK
