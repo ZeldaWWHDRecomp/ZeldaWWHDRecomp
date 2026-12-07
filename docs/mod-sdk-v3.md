@@ -2011,7 +2011,7 @@ too long, refuses the package as an unknown requirement.
 | `animation` | Owned skinned `actor`, named `clip`; optional `blend_seconds`, `loop` (default true); starts immediately |
 | `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place`; or a placed villager with a walk of its own (`uo1`–`uo3`, `um1`, `um2`) and 2–16 `points`: see below |
 | `choice` | `text`, exactly two `options: [{"text": "…", "next": "step-id"}, …]`, deadline; optional `default: 0` or `1` |
-| `music` | Textual `cue`, `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
+| `music` | Textual `cue` (the mod's music hook) or `bgm` (a game track by name, `list_game_music`), `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
 | `particle` | `effect: "auction-sparkle"` or `"beacon-sparkle"`; exactly one `actor` or world XYZ `position`; optional `scale` and `alpha`; emits once |
 | `switch` | `switch`: a switch name of the mod's stages or a number 0–127; optional `on` (default true). A switch of the mod stage Link is in, as the game's actors set one: the game's actors watching it react as in play. A gate orders its own camera shot and opens in it, and the game plays that event as soon as the scene has ended (events wait for each other). Outside a stage of the mod the step does nothing and the log says why |
 | `branch` | `switch` (a stage switch name or number) or `flag` (a mod flag), and `on`, `off`: the step ids it goes to. No box: when it plays the scene goes on at `on` while the switch or flag is on, else at `off`, as the game's event lists branch on a flag or switch. A mod's code can choose a scene's way this way, setting the switch or flag before `wwhd_scene_play` |
@@ -2177,7 +2177,19 @@ of the mod's scenes) is 1 while it waits or plays. A scene played from code need
 `trigger`; `"trigger": {"type": "code"}` says so (the editor lists it as played by code). Code can
 also play a scene that has another trigger.
 
-A `music` step requires that code from the same mod registered a real
+A `music` step can play the game's own music, as the game's events do: `"bgm"` names a
+track (the decomp's `JA_BGM_*` names without the prefix: `MBOSS`, `TETRA_MEET`, `BATTLE_NORM`...;
+`list_game_music` lists them). `"action": "start"` starts it (`mDoAud_bgmStart`, the event's
+BGM_START); `"stop"` fades the game's music out over `fade_frames` (`mDoAud_bgmStop`, the event's
+BGMSTOP Timer). A track started by a scene plays on after the scene finishes, as the game's event
+music does (a boss's theme into the fight); a scene that ends early (skipped, aborted) stops it.
+It needs no code.
+
+```json
+{"id": "court-theme", "type": "music", "bgm": "MBOSS", "action": "start"}
+```
+
+A `music` step with a `cue` requires that code from the same mod registered a real
 `wwhd_scene_music_register` callback before scene preflight. There is no implicit
 retail BGM service or successful no-op. The callback receives cue, START/STOP/
 RESTORE phase, fade frames and stop reason, and returns nonzero only after
@@ -2188,7 +2200,7 @@ The callback must restore its prior audio state; a failed restore prevents natur
 end rewards. Stop reasons are 0 Finished, 1 Skipped, 2 Aborted, 3 StateLoaded,
 4 Interrupted, 5 Failed and 6 TimedOut. START/STOP receive reason 0; RESTORE receives
 the actual lease exit reason. A data-only scene without
-a registered hook must not declare music steps.
+a registered hook must not declare `cue` music steps.
 
 A demo step can start and stop cues at its own frames too, through the same
 callback, so a cue can begin right after a message in the middle of a demo:

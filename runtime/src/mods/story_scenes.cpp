@@ -148,8 +148,10 @@ void release_actors(){g_ease={};
 }
 std::set<std::string> g_demo_music_started;  // the cues a demo step of the scene started or stopped (restored at its end)
 size_t g_demo_music_next=0;  // the running demo step's next music cue
-bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if((step.kind==SceneStep::Kind::Music||(step.kind==SceneStep::Kind::Demo&&step.demo&&!step.demo->music.empty()))&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
+bool music_preflight(const Entry& entry){for(const auto& step:entry.scene.steps)if(((step.kind==SceneStep::Kind::Music&&!step.bgm)||(step.kind==SceneStep::Kind::Demo&&step.demo&&!step.demo->music.empty()))&&!g_music.count(entry.mod)){LOG("[scenes] %s:%s requires an owned music hook",entry.mod.c_str(),entry.scene.id.c_str());return false;}return true;}
 bool dispatch_music(const MusicHook& hook,const std::string& cue,MusicPhase phase,unsigned fade,StopReason reason){try{return hook(g_cpu,cue,phase,fade,reason);}catch(...){LOG("[scenes] owned music hook raised an exception");return false;}}
+const uint32_t kBgmStart=GC(0x025E18EC),kBgmStop=GC(0x025E1904),kZelBasic=GD(0x101FFC78);  // mDoAud_bgmStart(u32 id), mDoAud_bgmStop(u32 frames)
+uint32_t g_game_bgm=0;  // the game track a scene's music step started and no step has stopped
 bool restore_music(){
     const uint32_t index=ld32(g_scratch+SceneIndex);if(index>=g_entries.size())return false;const auto& entry=g_entries[index];const auto found=g_music.find(entry.mod);bool success=true;
     std::set<std::string> restored;
@@ -157,6 +159,8 @@ bool restore_music(){
         const auto& step=entry.scene.steps[i];
         if(step.kind==SceneStep::Kind::Demo&&step.demo&&found!=g_music.end())  // a demo's music: the cues it started or stopped
             for(const auto& m:step.demo->music)if(g_demo_music_started.count(m.cue)&&restored.insert(m.cue).second&&!dispatch_music(found->second,m.cue,MusicPhase::Restore,m.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),m.cue.c_str());}
+        if(step.kind==SceneStep::Kind::Music&&step.bgm){  // a game track the scene started: it plays on past the scene's end, as the game's event music does; stopped when the scene ends early (skipped, aborted)
+            if(step.music_action=="start"&&g_game_bgm==step.bgm&&g_restore_reason!=StopReason::Finished){call(kBgmStop,{step.fade_frames?step.fade_frames:30});}g_game_bgm=0;continue;}
         if(step.kind==SceneStep::Kind::Music&&restored.insert(step.cue).second&&found!=g_music.end()){if(!dispatch_music(found->second,step.cue,MusicPhase::Restore,step.fade_frames,g_restore_reason)){success=false;LOG("[scenes] music hook restore failed for %s:%s",entry.mod.c_str(),step.cue.c_str());}}}g_demo_music_started.clear();return success;
 }
 bool distinct(motion::Point a,motion::Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z>1e-6;}
@@ -511,6 +515,13 @@ public:
             g_text.clear();std::string why;if(!story_mail::can_say()||!text_size::append(step.text,true,g_text,why)||step.choices.size()!=2)return false;
             for(unsigned n=0;n<2;++n){g_choice_labels[n].clear();if(!story_mail::append_utf16(step.choices[n].text,false,g_choice_labels[n]))return false;}
             story_mail::say(kCarrier,&g_text);g_message_phase=0;st8(g_scratch+12,1);st8(g_scratch+13,0);return true;
+        }else if(step.kind==SceneStep::Kind::Music&&step.bgm){
+            // the game's own track, as its events do: BGM_START starts it, BGMSTOP fades it over its Timer frames
+            const uint32_t at=g_scratch+MusicMask+uint32_t(index/32)*4;st32(at,ld32(at)|(1u<<(index%32)));
+            if(step.music_action=="start"){call(kBgmStart,{step.bgm});g_game_bgm=step.bgm;}else{call(kBgmStop,{step.fade_frames});g_game_bgm=0;}
+            const uint32_t zel=ld32(kZelBasic);  // JAIZelBasic: its mMainBgmNum is the track the game now plays
+            LOG("[scenes] %s:%s music: game track %s %s (the game's main music now 0x%08X)",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),step.bgm_name.c_str(),step.music_action.c_str(),zel?ld32(zel+0x88):0u);
+            return true;
         }else if(step.kind==SceneStep::Kind::Music){
             const auto found=g_music.find(g_entries[g_current].mod);if(found==g_music.end())return false;
             const uint32_t at=g_scratch+MusicMask+uint32_t(index/32)*4;st32(at,ld32(at)|(1u<<(index%32)));
@@ -717,7 +728,7 @@ bool validate(const std::vector<ManifestScene>& scenes,std::string& why) {
                 for(const auto& option:step.choices){std::u16string text;if(!story_mail::append_utf16(option.text,false,text)||text.empty()||text.size()>32||std::find(step.successors.begin(),step.successors.end(),option.next_step)==step.successors.end())return why="invalid scene choice label or branch",false;}
             }else if(step.kind==SceneStep::Kind::Animation){if(step.clip.empty()||!std::isfinite(step.blend_seconds)||step.blend_seconds<0||step.blend_seconds>10)return why="invalid scene animation",false;
             }else if(step.kind==SceneStep::Kind::Walk){if(!std::isfinite(step.speed)||step.speed<=0||step.speed>1500||step.loop||(!step.quest_place.empty()&&!step.walk_points.empty())||(step.quest_place.empty()&&(step.walk_points.size()<2||step.walk_points.size()>16)))return why="invalid scene walk",false;for(const auto& p:step.walk_points)if(!motion::valid(motion_point(p)))return why="invalid scene walk point",false;
-            }else if(step.kind==SceneStep::Kind::Music){if(step.cue.empty()||(step.music_action!="start"&&step.music_action!="stop")||step.fade_frames>600)return why="invalid scene music hook",false;}
+            }else if(step.kind==SceneStep::Kind::Music){if((step.cue.empty()&&!step.bgm)||(step.music_action!="start"&&step.music_action!="stop")||step.fade_frames>600)return why="invalid scene music hook",false;}
             else if(step.kind==SceneStep::Kind::Particle){
                 if((step.particle!="auction-sparkle"&&step.particle!="beacon-sparkle")||(step.actor.empty()!=step.particle_has_position)||
                    (step.particle_has_position&&!motion::valid(motion_point(step.position)))||
