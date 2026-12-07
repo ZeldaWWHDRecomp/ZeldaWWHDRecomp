@@ -1033,8 +1033,24 @@ void play_testing() {
     CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
+// a camera aims at a bone of a skinned mod actor (target_joint) and camera_follow follows one (joint), set over the
+// editor's commands; a static model's actor or no actor: refused
+void joint_targets() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "close-up"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "close-up", "type": "camera", "at": 1})"))));
+    Value r = s.run("edit_scene_step", params(R"({"scene": "close-up", "step": 1, "fields": {"target": null, "target_actor": "sprite", "target_joint": "Head"}})"));
+    CHECK(ok(r) && step_at(s, "close-up", 1).get("target_joint").string() == "Head");
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "close-up", "step": 1, "fields": {"target_actor": "guide"}})"))));  // a resident: no bones
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "close-up", "type": "camera_follow", "at": 2, "fields": {"actor": "sprite", "joint": "Head"}})"))));
+    CHECK(step_at(s, "close-up", 2).get("joint").string() == "Head" && valid(s));
+}
+
 int main(int argc, char** argv) {
     stage_event_scenes();
+    joint_targets();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();

@@ -173,6 +173,7 @@ struct SceneStep {
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
     std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
+    std::string target_joint;  // Camera: a bone of target_actor to aim at; CameraFollow: a bone of actor to follow
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
@@ -1069,7 +1070,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             if(st.object.contains("next")){if(!id(st.get("next")))return why="invalid scene successor id",false;p.next=st.get("next").text;explicit_graph=true;}
             auto fields=st;fields.object.erase("id");fields.object.erase("next");
             bool step_keys=false;
-            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","frames","seconds"});
+            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","target_joint","pan","eye_to","target_to","frames","seconds"});
             else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds","voice"});
             else if(type=="move")step_keys=keys(fields,{"type","actor","position","frames","seconds"});
             else if(type=="face")step_keys=keys(fields,{"type","actor","position","target_actor"});
@@ -1078,7 +1079,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="fade")step_keys=keys(fields,{"type","direction","frames","seconds"});
             else if(type=="end")step_keys=keys(fields,{"type","then"});
             else if(type=="camera_path")step_keys=keys(fields,{"type","points","easing"});
-            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","eye_offset","target_offset","half_life","frames","seconds"});
+            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","joint","eye_offset","target_offset","half_life","frames","seconds"});
             else if(type=="animation")step_keys=keys(fields,{"type","actor","clip","blend_seconds","loop"});
             else if(type=="walk")step_keys=keys(fields,{"type","actor","points","quest_place","speed","frames","seconds"});
             else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
@@ -1087,7 +1088,10 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
-            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
+            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;
+                // target_joint: a bone of the character's model (a mod actor with a skinned model), as the game's cameras aim
+                // at a joint's matrix (its translation), not the actor's origin
+                if(st.object.contains("target_joint")){if(p.target_actor.empty()||!mod_character(m,p.target_actor,true)||!bone_name(st.get("target_joint")))return why="camera target_joint names a bone of target_actor, a mod actor with a skinned model",false;p.target_joint=st.get("target_joint").text;}if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
             else if(type=="say"){p.kind=SceneStep::Kind::Say;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!lines(st.get("text"),p.text))return why="say needs a known character and text",false;
                 if(st.object.contains("voice")&&!text_voice::parse(st.get("voice"),p.voice,why))return why="say: "+why,false;}
             else if(type=="move"||type=="face"){p.kind=type=="move"?SceneStep::Kind::Move:SceneStep::Kind::Face;timed=type=="move";p.actor=st.get("actor").string();if(!character(m,p.actor))return why="unknown scene character",false;if(!resident_character(m,p.actor)&&!mod_character(m,p.actor))return why="move/face requires a placed resident or mod actor",false;if(type=="face"&&st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown face target",false;}else if(!point(st.get("position"),p.position))return why="move/face needs a position",false;}
@@ -1105,7 +1109,8 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 }
             }
             else if(type=="camera_follow"){
-                p.kind=SceneStep::Kind::CameraFollow;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!scene_point(st.get("eye_offset"),p.eye_offset)||!scene_point(st.get("target_offset"),p.target_offset)||!camera_separated(p.eye_offset,p.target_offset))return why="invalid camera follow character or offsets",false;if(st.object.contains("half_life")&&!number(st.get("half_life"),0,10,p.half_life))return why="invalid camera follow half_life",false;
+                p.kind=SceneStep::Kind::CameraFollow;timed=true;p.actor=st.get("actor").string();
+                if(st.object.contains("joint")){if(!mod_character(m,p.actor,true)||!bone_name(st.get("joint")))return why="camera_follow joint names a bone of actor, a mod actor with a skinned model",false;p.target_joint=st.get("joint").text;}if(!character(m,p.actor)||!scene_point(st.get("eye_offset"),p.eye_offset)||!scene_point(st.get("target_offset"),p.target_offset)||!camera_separated(p.eye_offset,p.target_offset))return why="invalid camera follow character or offsets",false;if(st.object.contains("half_life")&&!number(st.get("half_life"),0,10,p.half_life))return why="invalid camera follow half_life",false;
             }
             else if(type=="animation"){
                 p.kind=SceneStep::Kind::Animation;p.actor=st.get("actor").string();if(!mod_character(m,p.actor,true)||!id(st.get("clip")))return why="animation needs an owned skinned actor and clip",false;p.clip=st.get("clip").text;

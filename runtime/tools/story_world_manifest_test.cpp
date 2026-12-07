@@ -785,6 +785,14 @@ int main() {
         assert(scenes[0].steps[1].switch_no==12&&scenes[0].steps[1].switch_name.empty()&&!scenes[0].steps[1].switch_on);
         for(const char* bad:{R"({"type":"switch","switch":128})",R"({"type":"switch"})",R"({"type":"switch","switch":"a b"})",R"({"type":"switch","switch":1,"on":1})",R"({"type":"switch","switch":1,"frames":5})"}){
             auto b=sw;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    {   // a bone to aim at or follow (target_joint / joint): a skinned mod actor's, as the game's cameras aim at a joint
+        auto j=moving;j["scenes"]=mods::json::parse(R"([{"id":"look","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_joint":"Head","frames":60},
+          {"type":"camera_follow","actor":"post","joint":"Head","eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(j,scenes,why)&&scenes[0].steps[0].target_joint=="Head"&&scenes[0].steps[1].target_joint=="Head");
+        auto b=j;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));  // no actor
+        b=j;b["scenes"].array[0]["steps"].array[0]["target_actor"]="link";assert(!parse_scenes(b,scenes,why));  // not a mod actor
+        b=j;b["models"].array[0]["kind"]="static";assert(!parse_scenes(b,scenes,why));  // no bones
+        b=j;b["scenes"].array[0]["steps"].array[1]["joint"]="a b";assert(!parse_scenes(b,scenes,why));
     }
     {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
         auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
