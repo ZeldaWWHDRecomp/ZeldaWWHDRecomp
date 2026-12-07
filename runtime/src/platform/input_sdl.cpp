@@ -1,3 +1,4 @@
+#include "test_input.h"
 #include "file_select_quit.h"
 #include "platform/process_peak_rss.h"
 #include "platform/present_observer.h"
@@ -1618,6 +1619,14 @@ PadState read() {
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
     if (no_host) s = PadState{};
+    // debug: WWHD_TEST_PAD_GAME=1 also plays WWHD_TEST_PAD's held inputs into the game as one controller with
+    // the shared bindings (scripted controller runs; WWHD_TEST_PAD alone reaches only the overlay)
+    static const bool test_pad_game = getenv("WWHD_TEST_PAD_GAME") && getenv("WWHD_TEST_PAD");
+    if (test_pad_game) {
+        float v[input_map::kPadCount] = {};
+        overlay::test_pad_values(v);
+        s = input_map::combine(s, input_map::controller_state(input_map::current(), v));
+    }
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
     s.buttons |= dsweep::pad_buttons(frame);  // a title D-sweep (setup) passes the boot's notice screen
@@ -1626,16 +1635,16 @@ PadState read() {
     for (auto& p : rsticks)
         if (frame >= p.from && frame <= p.to) { s.rx = p.x; s.ry = p.y; }
     apply_scenario(s);
+    test_input::queue().apply(s, render::frame_count());  // the world editor's press / walk_to (MCP play-testing)
     mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
     input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
-    s.buttons |= k.buttons;
+    input_map::merge_buttons(s, k);  // buttons, virtual inputs, the menu buttons (issue #858)
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
     s.virt |= g_touch_virt.load(std::memory_order_relaxed);  // the on-screen Jump / Moon jump buttons
-    s.virt |= k.virt;
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits
     static const bool log_buttons = getenv("WWHD_LOG_BUTTONS") != nullptr;

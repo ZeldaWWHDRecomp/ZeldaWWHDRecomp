@@ -107,12 +107,14 @@ bool burst_named(Cpu*,std::string_view effect,const Placement& placement,Options
 namespace mod_actor {
 bool identify(Cpu*,uint32_t actor,Identity& out){if(!fake_mod||actor!=kActor)return false;out={"mod","sprite",1,ld32(kActor+4)};return true;}
 bool has_animation(Cpu*,const Identity&,const std::string& clip){return clip=="walk"||clip=="talk"||clip=="idle";}
+unsigned bone_index(Cpu*,const Identity&,const std::string&){return 0;}
+bool bone_matrix(Cpu*,const Identity&,unsigned,std::array<float,12>&){return false;}
 bool snapshot(Cpu*,const Identity&,State& out){out.position={u32_as_f32(ld32(kActor+0x314)),u32_as_f32(ld32(kActor+0x318)),u32_as_f32(ld32(kActor+0x31C))};return true;}
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint point){assert(lease==actor_lease);st16(kActor+0x32A,uint16_t(point.y*65536.f/360.f));return true;}
 bool begin_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.mod=="mod"&&id.token==1&&id.process_id==ld32(kActor+4));if(actor_lease&&actor_lease!=lease)return false;actor_lease=lease;++actor_claims;return true;}
 bool end_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.process_id==ld32(kActor+4)&&lease==actor_lease);actor_lease=0;++actor_releases;return true;}
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>& points,float speed){assert(lease==actor_lease&&points.size()>=2&&speed>0);++actor_paths;last_path=points;walk_finished=false;return true;}
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop,bool){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
@@ -381,11 +383,14 @@ int main(){
         assert(!story_scenes::active()&&message_status==0&&end_calls==prior_ends+1);
         assert(reset_calls==before_abort_resets+cycle+1&&ld8(kPlay+0x5292)==0);
     }
-    // A normal dialogue that receives no further confirm expires at its declared
-    // scene deadline, resets immediately and cannot apply end rewards.
+    // A dialogue the player hasn't confirmed yet waits: neither its step deadline
+    // nor the scene's total runs out while the box is open. Only an exit ends it,
+    // which resets the message core immediately and applies no end rewards.
     const unsigned before_deadline_resets=reset_calls,before_deadline_rewards=finished;
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);
-    for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
+    for(unsigned i=0;i<120;++i)test_tick(&cpu);
+    assert(story_scenes::active()&&message_status==16&&reset_calls==before_deadline_resets&&finished==before_deadline_rewards);
+    story_scenes::abort();test_tick(&cpu);
     assert(!story_scenes::active()&&reset_calls==before_deadline_resets+1&&message_status==0&&finished==before_deadline_rewards);
     // A full-state abort during an owned dialogue follows the same no-input path.
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);
@@ -424,11 +429,11 @@ int main(){
     // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
     // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
     {
-        static int poll=1;static unsigned holds=0,forgets=0;
+        static int poll=1;static unsigned holds=0,forgets=0,scene_ends=0;
         story_scenes::DemoBackend fake;
         fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){poll=1;return true;};
         fake.poll=[](Cpu*,std::string&){return poll;};
-        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};
+        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};fake.scene_ended=[]{++scene_ends;};
         story_scenes::register_demo_backend(fake);
         SceneStep look;look.kind=SceneStep::Kind::Demo;look.frames=400;look.demo=demo_scene::Demo{};look.demo->frames=20;
         auto ask=choice;ask.successors={2,4};
@@ -438,12 +443,14 @@ int main(){
         for(unsigned selected=0;selected<2;++selected){
             message_status=0;choice_answer=selected;reward_flags.clear();
             assert(story_scenes::request("ferry","up"));test_tick(&cpu);assert(story_scenes::active()&&!story_scene_choice::active());
+            const unsigned ends_at_start=scene_ends;  // (the new event told the demo backend: nothing hidden from before)
             test_tick(&cpu);poll=2;test_tick(&cpu);  // the demo plays to its end
             for(unsigned i=0;i<3&&!story_scene_choice::active();++i)test_tick(&cpu);
-            assert(story_scene_choice::active());
+            assert(story_scene_choice::active()&&scene_ends==ends_at_start);  // between the demo and what follows: still the scene's
             Cpu frame{};frame.r[3]=kCamera;trim_hook(&frame);  // a camera frame with the demo's last shot held
             for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
             assert(!story_scenes::active()&&reward_flags.size()==1&&reward_flags[0]==(selected?"ferry-no":"ferry-yes"));
+            assert(scene_ends>ends_at_start);  // the scenes ended: a room actor the demo hid is drawn again
         }
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
@@ -698,6 +705,31 @@ int main(){
         assert(story_scenes::request("voices","opened"));test_tick(&cpu);test_tick(&cpu);
         assert(!last_said.empty()&&last_said[0]!=0x0E&&story_mail::last_opening==95);
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+    }
+    // A room scene whose demo failed is armed again for its next trigger, twice a room visit at most; a skipped one never
+    {
+        static int starts=0,poll_result=3;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){++starts;return true;};
+        fake.poll=[](Cpu*,std::string& why){why="the game did not start the demo";return poll_result;};
+        fake.frame=[]{return 0xFFFFFFFFu;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep shown;shown.kind=SceneStep::Kind::Demo;shown.frames=100;shown.demo=demo_scene::Demo{};shown.demo->frames=60;
+        SceneStep fin;fin.kind=SceneStep::Kind::End;
+        ManifestScene meet;meet.id="meet";meet.trigger="room";meet.stage="sea";meet.room=7;meet.steps={shown,fin};
+        assert(story_scenes::declare("rearm",{meet},why));
+        std::memset(mem::ptr(kPlay+0x5134),0,8);std::memcpy(mem::ptr(kPlay+0x5134),"sea",3);st8(kPlay+0x5292,0);
+        st8(kActor+0x326,7);
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==3&&!story_scenes::active());  // the first try and two more, then left for the next room visit
+        st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);  // a new room visit: armed again
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==6&&!story_scenes::active());
+        // skipped: never armed again
+        poll_result=1;st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);test_tick(&cpu);test_tick(&cpu);assert(story_scenes::active()&&starts==7);
+        test_tick(&cpu,true);for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==7&&!story_scenes::active());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;

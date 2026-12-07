@@ -35,5 +35,22 @@ int main(){
     // what is refused
     assert(valid({})&&valid(put)&&valid(rotate({0,0,0,2},0)));
     for(const Bone& b:{Bone{Replace,1},Bone{64|Rotate,1},rotate({0,0,0,0},0),rotate({NAN,0,0,1},0),rotate(about(0,1),0,1.5f),rotate(about(0,1),0,-1),Bone{Move,1,{0,0,0,1},{20000,0,0},1},Bone{Scale,1,{0,0,0,1},{},9},Bone{Scale,1,{0,0,0,1},{},-1}})assert(!valid(b));
+    {   // a 16-step morph into a clip that moves fast (a wing's down-stroke, 6 degrees a frame) from a pose far away: the
+        // game's chase trails the moving clip and hands over in one big step at the end (Nine's snap); the crossfade from the
+        // held pose ends on the clip with a step no bigger than the clip's own
+        auto angle=[](const Quaternion&a,const Quaternion&b){float d=0,na=0,nb=0;for(int k=0;k<4;++k){d+=a[k]*b[k];na+=a[k]*a[k];nb+=b[k]*b[k];}
+            return 2*std::acos(std::min(1.f,std::fabs(d)/std::sqrt(na*nb)))*180/3.14159265f;};
+        const Quaternion from=about(2,40);auto clip=[](int f){return about(2,-6.f*f);};
+        Quaternion chase=from,shown_chase=from,shown_cross=from;float prev=0,last_chase=0,last_cross=0,most_chase=0,most_cross=0;
+        for(int k=1;k<=18;++k){const float cur=std::min(1.f,k/16.f);
+            Quaternion now_chase,now_cross;
+            if(cur<1){chase=game_morph_step(chase,clip(k),(cur-prev)/(1-prev));now_chase=chase;now_cross=game_morph_step(from,clip(k),cur);}
+            else now_chase=now_cross=clip(k);  // past the morph: the clip's own pose
+            if(k==16){last_chase=angle(shown_chase,now_chase);last_cross=angle(shown_cross,now_cross);}
+            else if(k<16){most_chase=std::max(most_chase,angle(shown_chase,now_chase));most_cross=std::max(most_cross,angle(shown_cross,now_cross));}
+            shown_chase=now_chase;shown_cross=now_cross;prev=cur;}
+        assert(last_chase>most_chase*1.25f&&last_chase>last_cross*1.5f);  // the game's hand-over: its biggest step, half again the crossfade's
+        assert(last_cross<=most_cross*1.05f);  // the crossfade: its last step no bigger than its others
+    }
     std::puts("mod_actor_pose: ok");return 0;
 }

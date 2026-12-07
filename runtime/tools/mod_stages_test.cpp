@@ -10,7 +10,9 @@
 #include <set>
 #include <string>
 
+#include "mods/mod_stages_scenes.h"
 #include "mods/mod_stages_check.h"
+#include "mods/mod_stages_lights.h"
 #include "mods/mod_stages_manifest.h"
 
 using mods::json::Value;
@@ -150,6 +152,19 @@ int main() {
     assert(parse(parse_json(kValid), stages, why) && why.empty());
     assert(stages.size() == 2);
     const Stage s = stages[0];  // a copy: stages is parsed into again below
+    {   // a room's "materials" map takes up to 64 model material names (Nintendo's fullest room has 57 materials)
+        auto mapped = [&](unsigned n) {
+            std::string m;
+            for (unsigned i = 0; i < n; ++i) m += std::string(i ? ", " : "") + "\"part" + std::to_string(i) + "\": \"wall_v\"";
+            std::string t = kValid;
+            t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), std::strlen("\"materials\": {\"wall\": \"wall_v\"}"), "\"materials\": {" + m + "}");
+            std::vector<Stage> out;
+            return parse(parse_json(t), out, why) && out[0].rooms[0].materials.size() == n;
+        };
+        assert(mapped(kMaxMappedMaterials) && kMaxMappedMaterials == 64);
+        assert(!mapped(kMaxMappedMaterials + 1) && why.find("materials maps up to 64 model materials") != std::string::npos);
+        why.clear();
+    }
     assert(s.id == "chamber" && s.template_stage == "Cave01" && s.kind == "cave" && s.music_like == "Cave01");
     assert(s.entrance.stage == "sea" && !s.entrance.own && s.entrance.room == 34 && s.entrance.point == 1);
     assert(s.rooms.size() == 2 && s.rooms[1].kit == 1);  // kit: the room's own number when left out
@@ -181,7 +196,11 @@ int main() {
     bad += !fails("\"template\": \"Cave01\", \"kind\"", "\"template\": \"Cave0123\", \"kind\"", "template");
     bad += !fails("\"to\": {\"room\": 0, \"point\": 0}}]", "\"to\": {\"room\": 0, \"point\": 7}}]", "entry passage leads to a spawn");
     bad += !fails("\"size\": {\"x\": 200", "\"size\": {\"x\": 2", "size");
-    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand or fall");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fly\"", "stand, fall or door");
+    // a door spawn: names the door, a plain door of its room
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\"", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"fall\", \"door\": 0", "names the stage's door");
+    bad += !fails("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 1", "has no door 1");
     bad += !fails("\"id\": \"other\"", "\"id\": \"chamber\"", "duplicate stage id");
     bad += !fails("\"min\": {\"x\": 900", "\"min\": {\"x\": 1300", "min below max");
     bad += !fails("\"music_like\"", "\"musik\"", "unknown stage field");
@@ -214,6 +233,28 @@ int main() {
     assert(rooms[1].get("spawns").array[0].get("start").string() == "fall");
     assert(r.get("doors").array.size() == 1 && r.get("doors").array[0].get("rooms").array[1].number == 1);
     assert(r.get("entries").type == Value::Null);  // the entries are the runtime's, not the builder's
+
+    // a door spawn (gap: the game's door arrival, SHUTTER_START): in its door's doorway, facing the room on the
+    // door's other side, which he comes into
+    {
+        auto with = [](const std::string& from, const std::string& to) { std::string t = kValid; const size_t at = t.find(from); assert(at != std::string::npos); t.replace(at, from.size(), to); return t; };
+        std::vector<Stage> o;
+        std::string w;
+        // from room 1 (the door's back) into room 0: he faces the door's way (270, written -90)
+        assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
+        const Spawn& d1 = o[0].rooms[1].spawns[0];
+        assert(d1.start == "door" && d1.door == 0 && d1.position.x == -1000 && d1.position.z == 0 && std::fabs(d1.angle - -90) < 1e-9);
+        // from room 0 (its front) into room 1: he faces its back (90)
+        assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
+        assert(std::fabs(o[0].rooms[0].spawns[0].angle - 90) < 1e-9 && o[0].rooms[0].spawns[0].position.x == -1000);
+        const Value rr = recipe(o[0], "Zaaaaaa", names, [](const std::string& p) { return "/pkg/" + p; });
+        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number == -1000);
+        // a locked door stays shut: refused
+        std::string locked = with("\"angle\": 270, \"rooms\": [0, 1]}", "\"angle\": 270, \"rooms\": [0, 1], \"lock\": \"small_key\"}");
+        const size_t at = locked.find("\"start\": \"fall\"");
+        locked.replace(at, 15, "\"start\": \"door\", \"door\": 0");
+        assert(!parse(parse_json(locked), o, w) && w.find("plain door") != std::string::npos);
+    }
 
     // phase 2: kits from any stage, a kit room as it is, actors, locked doors, joins, warps, save groups
     {
@@ -357,12 +398,70 @@ int main() {
         assert(lr.get("lights").get("warm").get("light_colour").string() == "#ffc080" && lr.get("lights").get("warm").get("fog_far").number == 40);
         assert(lr.get("lights").get("dark").get("stage").string() == "M_NewD2" && lr.get("lights").get("dark").get("room").number == 4);
         assert(lr.get("rooms").array[0].get("light").string() == "warm");
+        {   // "point_lights": coloured lights of the room, parsed with their defaults; refusals
+            std::string pl = kValid;
+            pl.replace(pl.find("\"spawns\""), 0, "\"point_lights\": [{\"id\": \"lantern\", \"position\": {\"x\": 100, \"y\": 200, \"z\": -50}, \"colour\": \"#ff8020\", "
+                                                  "\"intensity\": 1.5, \"radius_m\": 8, \"flicker\": 0.6, \"night_only\": true}, {\"id\": \"plain\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}], ");
+            assert(parse(parse_json(pl), m, why));
+            const auto& ls = m[0].rooms[0].point_lights;
+            assert(ls.size() == 2 && ls[0].colour == (std::array<uint8_t, 3>{255, 0x80, 0x20}) && ls[0].intensity == 1.5 && ls[0].radius_m == 8 && ls[0].flicker == .6 &&
+                   ls[0].night_only && ls[0].position.y == 200 && ls[1].radius_m == 6 && !ls[1].night_only && ls[1].colour[0] == 255);
+            const Room::PointLight lantern = ls[0];  // (later parses replace the stage)
+            for (const char* wrong : {"[{\"id\": \"a\"}]", "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"colour\": \"red\"}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"radius_m\": 60}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"intensity\": 0}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"night_only\": 1}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"glow\": 1}]",
+                                      "[{\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}, {\"id\": \"a\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}]"}) {
+                std::string t = kValid;
+                t.replace(t.find("\"spawns\""), 0, std::string("\"point_lights\": ") + wrong + ", ");
+                assert(!parse(parse_json(t), m, why) && why.find("point") != std::string::npos);
+            }
+            // the light's record: the HD game's 0x30 bytes, 1.0 at +0x20 (its dKy_setLight reads it; every game light has it),
+            // the game's table index at +0x1C left alone; off: no colour, no power
+            static_assert(lights::kBytes == 0x30 && lights::kHdField == 0x20);
+            std::array<uint8_t, lights::kBytes> rec;
+            rec.fill(0xAB);
+            lights::write(rec.data(), lantern, true);
+            auto be32 = [&](size_t at) { return uint32_t(rec[at]) << 24 | uint32_t(rec[at + 1]) << 16 | uint32_t(rec[at + 2]) << 8 | rec[at + 3]; };
+            auto bef = [&](size_t at) { const uint32_t v = be32(at); float f; std::memcpy(&f, &v, 4); return f; };
+            assert(bef(0x00) == 100 && bef(0x04) == 200 && bef(0x08) == -50);
+            assert((rec[0x0C] << 8 | rec[0x0D]) == 900 && (rec[0x0E] << 8 | rec[0x0F]) == 452 && (rec[0x10] << 8 | rec[0x11]) == 113);  // #ff8020 x 1.5 x 600/255
+            assert(bef(0x14) == 800 && std::fabs(bef(0x18) - 150) < 1e-3 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
+            lights::write(rec.data(), lantern, false);
+            assert(rec[0x0C] == 0 && rec[0x0D] == 0 && bef(0x14) == 0 && bef(0x18) == 0 && bef(lights::kHdField) == 1.0f && be32(lights::kIndex) == 0xABABABABu);
+            std::string many = "[";
+            for (unsigned i = 0; i <= kMaxPointLights; ++i) many += std::string(i ? ", " : "") + "{\"id\": \"l" + std::to_string(i) + "\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}}";
+            std::string t = kValid;
+            t.replace(t.find("\"spawns\""), 0, "\"point_lights\": " + many + "], ");
+            assert(!parse(parse_json(t), m, why) && why.find("up to 16") != std::string::npos);
+        }
         // a room's own light, inline
         std::string own = kValid;
         own.replace(own.find("\"spawns\""), 0, "\"light\": {\"fog_colour\": \"#0a1830\", \"water_colour\": \"#123c8c\", \"fog_far\": 25}, ");
         assert(parse(parse_json(own), m, why) && m[0].rooms[0].light.colours["fog_colour"] == "#0a1830" && light_value(m[0].rooms[0].light).get("water_colour").string() == "#123c8c" && m[0].rooms[0].light_name.empty());
         lr = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; });
         assert(lr.get("rooms").array[0].get("light").get("fog_far").number == 25 && lr.get("lights").type == Value::Null);
+        // a room's light vector (LGTV): where its light comes from, its power, the two HD floats, a tint and a flicker
+        {
+            std::string vec = kValid;
+            vec.replace(vec.find("\"spawns\""), 0, "\"light\": {\"light_from\": {\"x\": -6000, \"y\": 300, \"z\": 0}, \"light_power\": 3, \"light_hd\": [2, 0.5], "
+                                                    "\"light_tint\": \"#ff3000\", \"light_flicker\": 200}, ");
+            assert(parse(parse_json(vec), m, why) && m[0].rooms[0].light.vector() && !m[0].rooms[0].light.fields() && (*m[0].rooms[0].light.from)[0] == -6000);
+            const Value lv = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; }).get("rooms").array[0].get("light");
+            assert(lv.get("light_from").get("y").number == 300 && lv.get("light_power").number == 3 && lv.get("light_hd").array[1].number == .5 &&
+                   lv.get("light_tint").string() == "#ff3000" && lv.get("light_flicker").number == 200);
+            for (const char* wrong : {"\"light_power\": 11", "\"light_power\": -1", "\"light_from\": {\"x\": 1}", "\"light_hd\": [1]", "\"light_hd\": [1, 11]",
+                                      "\"light_tint\": \"red\"", "\"light_flicker\": 256", "\"light_flicker\": 1.5"}) {
+                std::string t = kValid;
+                t.replace(t.find("\"spawns\""), 0, std::string("\"light\": {") + wrong + "}, ");
+                assert(!parse(parse_json(t), m, why) && why.find("light_") != std::string::npos);
+            }
+            std::string sv = kValid;  // a stage light of only light_* fields
+            sv.replace(sv.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"light_power\": 0.5}, ");
+            assert(parse(parse_json(sv), m, why) && recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return p; })
+                                                            .get("light").get("light_power").number == .5);
+        }
         // the stage light's colour fields, with or without a stage
         std::string st = kValid;
         st.replace(st.find("\"music_like\": \"Cave01\","), 0, "\"light\": {\"ambient\": \"#101010\"}, ");
@@ -512,7 +611,7 @@ int main() {
             t.replace(t.find(from), from.size(), to);
             assert(!parse(parse_json(t), m, why) && why.find("extra") != std::string::npos);
         }
-        // up to 8 extra materials and 8 different pictures a room (each texture here a picture of its own)
+        // up to 64 extra materials and 64 different pictures a room (each texture here a picture of its own)
         auto many = [&](unsigned materials, unsigned each) {
             std::string x = "\"extra_materials\": {";
             for (unsigned k = 0; k < materials; ++k) {
@@ -524,7 +623,38 @@ int main() {
             t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
             return parse(parse_json(t), m, why);
         };
-        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(2, kMaxExtraTextures) && !many(3, 3));
+        assert(many(kMaxExtraMaterials, 1) && !many(kMaxExtraMaterials + 1, 1) && many(kMaxExtraPictures / kMaxExtraTextures, kMaxExtraTextures) && !many(kMaxExtraPictures / kMaxExtraTextures + 1, kMaxExtraTextures));
+        static_assert(kMaxExtraMaterials == 64 && kMaxExtraPictures == 64 && kMaxBlended == 30 && kMaxMoving == 8, "Nintendo's most: 57 materials, 30 blended, 8 moving");
+        {   // "blend" ("alpha" or "add") and "moves_like" (a kit material): parsed, in the recipe, counted
+            auto with = [&](const std::string& fields, unsigned copies = 1) {
+                std::string x = "\"extra_materials\": {";
+                for (unsigned k = 0; k < copies; ++k)
+                    x += std::string(k ? ", " : "") + "\"m" + std::to_string(k) + "\": {\"from\": \"wall_v\", \"textures\": {\"T\": \"p/a.png\"}" + fields + "}";
+                std::string t = kValid;
+                t.replace(t.find("\"materials\": {\"wall\": \"wall_v\"}"), 0, x + "}, ");
+                return parse(parse_json(t), m, why);
+            };
+            assert(with(", \"blend\": \"add\", \"moves_like\": \"lava_v\"") && m[0].rooms[0].extra_materials.at("m0").blend == "add" &&
+                   m[0].rooms[0].extra_materials.at("m0").moves_like == "lava_v");
+            const Value x0 = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0");
+            assert(x0.get("blend").string() == "add" && x0.get("moves_like").string() == "lava_v");
+            assert(with(", \"blend\": \"alpha\"") && !with(", \"blend\": \"glow\"") && why.find("\"alpha\" or \"add\"") != std::string::npos);
+            assert(!with(", \"moves_like\": \"\"") && !with(", \"moves_like\": 3"));
+            assert(with(", \"blend\": \"add\"", kMaxBlended) && !with(", \"blend\": \"add\"", kMaxBlended + 1) && why.find("30 extra materials") != std::string::npos);
+            assert(with(", \"moves_like\": \"lava_v\"", kMaxMoving) && !with(", \"moves_like\": \"lava_v\"", kMaxMoving + 1) && why.find("move like") != std::string::npos);
+            assert(with(", \"scroll\": {\"u\": 0.5, \"wobble\": {\"v\": 0.05, \"seconds\": 2}}"));
+            const auto& x = m[0].rooms[0].extra_materials.at("m0");
+            assert(x.scroll && x.scroll_u == .5 && x.scroll_v == 0 && x.wobble_v == .05 && x.wobble_seconds == 2);
+            const Value sc = recipe(m[0], "Zaaaaaa", {{"chamber", "Zaaaaaa"}, {"other", "Zbbbbbb"}}, [](const std::string& p) { return "/pkg/" + p; })
+                                 .get("rooms").array[0].get("extra_materials").get("m0").get("scroll");
+            assert(sc.get("u").number == .5 && sc.get("v").type == Value::Null && sc.get("wobble").get("seconds").number == 2 && sc.get("wobble").get("v").number == .05);
+            for (const char* wrong : {"{}", "{\"u\": 0}", "{\"u\": 11}", "{\"w\": 1}", "{\"u\": 1, \"wobble\": {\"u\": 0.1}}", "{\"wobble\": {\"seconds\": 2}}",
+                                      "{\"u\": 1, \"wobble\": {\"u\": 2, \"seconds\": 2}}", "{\"u\": 1, \"wobble\": {\"u\": 0.1, \"seconds\": 30}}"})
+                assert(!with(std::string(", \"scroll\": ") + wrong) && why.find("scroll") != std::string::npos);
+            assert(with(", \"scroll\": {\"v\": -1}", std::min(kMaxScrolling, kMaxExtraMaterials)));
+            if constexpr (kMaxExtraMaterials > kMaxScrolling) assert(!with(", \"scroll\": {\"v\": -1}", kMaxScrolling + 1) && why.find("scroll") != std::string::npos);
+        }
         // check: a missing picture and a size the builder refuses are errors at the extra material's field
         auto png = [](uint32_t w, uint32_t h) {
             std::vector<uint8_t> b = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
@@ -533,7 +663,8 @@ int main() {
             b.insert(b.end(), {8, 6, 0, 0, 0, 0, 0, 0, 0});
             return b;
         };
-        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""}}) {
+        for (const auto& [lower, expect] : std::vector<std::pair<std::vector<uint8_t>, std::string>>{{{}, "missing"}, {png(100, 64), "100 x 64"}, {png(512, 512), ""},
+                                                                                                {png(2048, 2048), "a packed picture (packed_textures) may be up to 4096"}}) {
             const auto probs = check(parse_json(text), [&](const std::string& p) { return p == "stage-tex/lower.png" ? lower : p == "stage-tex/brass.png" ? png(256, 256) : std::vector<uint8_t>{}; });
             unsigned found = 0;
             for (const auto& pr : probs)
@@ -608,6 +739,15 @@ int main() {
         const auto one = glb(R"({"meshes":[{"name":"room","primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"nodes":[{"mesh":0}],"materials":[{"name":"Graybox"}]})");
         const auto one_probs = check(parse_json(fixed), [&](const std::string&) { return one; });
         assert(one_probs.size() == 2 && one_probs[0].message.find("one material (Graybox)") != std::string::npos);
+        // the package's actors in this stage: one in a room the stage doesn't have (renumbered) is a warning naming
+        // the actor, the room and the stage; one in a room it has and one in a game stage are fine
+        Value placed = parse_json(fixed);
+        placed["actors"] = parse_json(R"([{"id": "eel", "stage": "stage:k", "room": 2}, {"id": "crab", "stage": "stage:k", "room": 1},
+                                          {"id": "gull", "stage": "sea", "room": 2}, {"id": "moth", "stage": "stage:other", "room": 2}])");
+        const auto room_probs = check(placed, [&](const std::string&) { return good; });
+        assert(room_probs.size() == 1 && room_probs[0].severity == "warning" && room_probs[0].stage == "k" && room_probs[0].field == "actors/0");
+        assert(room_probs[0].message == "actor eel is in room 2 of stage k, which has no room 2 (its rooms: 0, 1): the actor never appears");
+        assert(check(placed, [&](const std::string&) { return good; }, "other").empty());  // only the stage asked for
     }
 
     // phase 5: a sky stage's updraft entry, its boss room (the heart container chest, a warp that waits for it)
@@ -651,7 +791,7 @@ int main() {
         bad += !refuse("\"style\": \"updraft\", \"height\": 1500", "\"height\": 1500", "only an updraft has a height");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"../sky.wwht\"", "is a .wwht file in the package");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"assets/sky.bin\"", "is a .wwht file in the package");
-        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_piece\"", "heart_container");
+        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_crystal\"", "heart_container");  // (heart_piece is a game item: gap 7)
         assert(!bad);
         // the warp's chest must be one of the stage: "after" naming a pot is refused too
         std::string pot = sky;
@@ -711,7 +851,7 @@ int main() {
         };
         int bad = 0;
         bad += !bad_then("\"step\": 2}]", "\"step\": 9}]", "undeclared quest step");
-        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut");
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\"", "\"id\": \"guard\", \"actor\": \"pot\"", "a chest (when it is opened) or a darknut or bokoblin");
         bad += !bad_then("{\"action\": \"quest_done\", \"id\": \"sky\"}", "{\"action\": \"quest_done\", \"id\": \"other\"}", "undeclared");
         assert(!bad);
         // the darknut's defeat switch is in the recipe (its angle z, the game's own defeat switch)
@@ -720,6 +860,39 @@ int main() {
         for (const auto& a : r.get("rooms").array[0].get("actors").array)
             if (a.get("name").string() == "Tn") z = uint32_t(a.get("angle_z").number);
         assert((z & 0xFF) == kFirstDoorSwitch - 1);
+        // a bokoblin that sets a switch of the stage when it is defeated (d_a_bk's death switch, angle z): a lamp's
+        // operator whose fall puts the lamp out; "then" on a bokoblin too, not both with "sets"
+        std::string op = sky;
+        const std::string guard = R"({"id": "guard", "actor": "darknut", "position": {"x": 0, "y": 0, "z": 0}, "then": [{"action": "quest_step", "id": "sky", "step": 3}]})";
+        op.replace(op.find(guard), guard.size(), R"({"id": "guard", "actor": "bokoblin", "position": {"x": 0, "y": 0, "z": 0}, "sets": 7})");
+        std::vector<Stage> o2;
+        std::string w2;
+        if (!parse(parse_json(op), o2, w2)) fprintf(stderr, "%s\n", w2.c_str());
+        assert(parse(parse_json(op), o2, w2) && o2[0].rooms[0].actors[1].defeat_switch == 0);
+        uint32_t bz = 0xFFFF;
+        const Value r2 = recipe(o2[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+        for (const auto& a : r2.get("rooms").array[0].get("actors").array)
+            if (a.get("name").string() == "Bk") bz = uint32_t(a.get("angle_z").number);
+        assert((bz & 0xFF) == o2[0].rooms[0].actors[1].puzzle.sets.value && o2[0].rooms[0].actors[1].puzzle.sets.value < 0xFF);
+        bad += !bad_then("\"id\": \"guard\", \"actor\": \"darknut\", \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"",
+                         "\"id\": \"guard\", \"actor\": \"bokoblin\", \"sets\": 7, \"position\": {\"x\": 0, \"y\": 0, \"z\": 0}, \"then\"", "not both");
+        assert(!bad);
+        // "search_events": the fortress's three searchlight catch events in the stage's list (wwhd_search_find), as a
+        // caught searchlight gets them; refused when not a boolean
+        {
+            std::string with = sky;
+            with.replace(with.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": true");
+            std::vector<Stage> o;
+            std::string w;
+            assert(parse(parse_json(with), o, w) && o[0].search_events);
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            unsigned searches = 0;
+            for (const auto& e : rr.get("events").array) searches += e.get("search").type == Value::String;
+            assert(searches == 3);
+            std::string bad = sky;
+            bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
+            assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
+        }
     }
 
 
@@ -1134,7 +1307,10 @@ int main() {
             bad += !refused(five + at("h", "heat_shimmer", ""), "up to 4 ambient effects");
             for (int i = 0; i < 25; ++i) many += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
             bad += !refused(many, "up to 24 decorations");
-            for (unsigned i = 0; i < room_budget::kRoomPoints; ++i) full += at("p" + std::to_string(i), "pot", "") + ",";
+            // a room of 474 points whose actors fit the game's tables (200 pots, 190 lights, 84 trees)
+            for (unsigned i = 0; i < 200; ++i) full += at("p" + std::to_string(i), "pot", "") + ",";
+            for (unsigned i = 0; i < 190; ++i) full += at("l" + std::to_string(i), "light", "") + ",";
+            for (unsigned i = 0; i < 84; ++i) full += at("t" + std::to_string(i), "tree", "\"variant\": \"bushy\"") + ",";
             for (int i = 0; i < 24; ++i) full += (i ? "," : "") + at("d" + std::to_string(i), "decoration", "\"variant\": \"skull\"");
             std::vector<Stage> o;
             assert(parse(parse_json(room(full)), o, w));
@@ -1145,13 +1321,21 @@ int main() {
                 return t;
             };
             auto takes = [&](const std::string& list) { return parse(parse_json(room(list)), o, w); };
-            static_assert(room_budget::kRoomPoints == 16 * room_budget::kHeaviest, "a room of 16 of any kind (the limit before the points) must stay valid");
+            static_assert(room_budget::kRoomPoints == 474, "Nintendo's fullest room places 474 actors");
+            static_assert(room_budget::kRoomPoints >= 16 * room_budget::kHeaviest, "a room of 16 of any kind (the limit before the points) must stay valid");
             assert(takes(many_of(64, "pot")) && takes(many_of(32, "chuchu")) && takes(many_of(16, "darknut")) && takes(many_of(16, "bokoblin")));
-            bad += !refused(many_of(65, "pot"), "take 65 points of the 64 a room holds (65 pot x 1)");
-            bad += !refused(many_of(33, "chuchu"), "take 66 points of the 64 a room holds (33 chuchu x 2)");
-            bad += !refused(many_of(17, "darknut"), "take 68 points of the 64 a room holds (17 darknut x 4)");
-            bad += !refused(many_of(12, "bokoblin") + "," + many_of(8, "keese") + "," + many_of(1, "pot"), "take 65 points of the 64 a room holds (12 bokoblin x 4, 8 keese x 2, 1 pot x 1)");
-            // the rooms loaded together: a warning above kLoadedPoints, with each room's points
+            assert(takes(many_of(240, "pot")) && takes(many_of(48, "wizzrobe")) && takes(many_of(57, "darknut")));
+            // one point more than a room holds; then the game's tables and heaps (room_actor_budget.h Shared), one room alone
+            std::string over;
+            for (unsigned i = 0; i < 191; ++i) over += at("l" + std::to_string(i), "light", "") + ",";
+            bad += !refused(over + many_of(142, "bokoblin"), "take 759 points of the 474 a room holds");
+            bad += !refused(many_of(119, "bokoblin"), "take 476 points of the 474 a room holds (119 bokoblin x 4)");
+            bad += !refused(many_of(241, "pot"), "bodies 241 of 240");
+            bad += !refused(many_of(49, "wizzrobe"), "actor heap 8.6 of 8.5 MiB");
+            bad += !refused(many_of(58, "darknut"), "targets 754 of 752");
+            assert(takes(over + many_of(2, "pot")));  // 191 lights fit
+            bad += !refused(over + at("l191", "light", "") + "," + at("l192", "light", ""), "lights 193 of 192");
+            // the rooms loaded together: refused when they need more of the game's tables or heaps than it has
             auto joined = [&](unsigned pots) {
                 auto m = parse_json(room(many_of(pots, "pot")));
                 auto& s = m["stages"].array[0];
@@ -1163,15 +1347,14 @@ int main() {
                     s["rooms"].array.push_back(copy);
                 }
                 s["joins"] = parse_json("[[0, 1], [0, 2], [0, 3]]");
+                std::vector<Stage> stages;
                 std::string said;
-                for (const auto& p : check(m, [](const std::string&) { return std::vector<uint8_t>(); }))
-                    if (p.message.find("points of actors") != std::string::npos) said += p.severity + " " + p.field + ": " + p.message + "\n";
-                return said;
+                return parse(m, stages, said) ? std::string() : said;
             };
-            assert(parse(parse_json(room(many_of(1, "pot"))), o, w) && joined(56).empty());
-            const std::string said = joined(57);
-            assert(said.find("warning rooms/0: ") == 0 && said.find("0 (57), 1 (57), 2 (57), 3 (57) have 228 points") != std::string::npos && said.find("more than the 224") != std::string::npos);
-            assert(said.find("rooms/1") == std::string::npos);  // a neighbour loads the hub and itself only
+            assert(joined(60).empty());  // 240 pots in the four rooms the hub loads
+            const std::string said = joined(61);
+            assert(said.find("room 0: ") != std::string::npos && said.find("(rooms 0, 1, 2, 3)") != std::string::npos && said.find("bodies 244 of 240") != std::string::npos);
+            // a neighbour loads the hub and itself only (122 pots): the hub's is the refusal
             RoomActor stairs, flies, cloth;
             stairs.actor = "rising_stairs", flies.actor = "ambient", flies.variant = "fireflies", flies.decor.count = 12, cloth.actor = "decoration", cloth.variant = "tapestry";
             assert(shared_points(stairs) == 15 && shared_points(flies) == 12 && shared_points(cloth) == 4);
@@ -1355,6 +1538,32 @@ int main() {
         assert(native_actor("bokoblin", "shield", "", 0, n, w, 0, 0, &bk) && n.name == "Bk" && n.params == 0xFFFF3720u && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
         bk.path_closed = false, bk.sight = 0;
         assert(native_actor("bokoblin", "", "", 0, n, w, 0, 0, &bk) && n.params == 0xFFFFFF00u && !n.path_loop);
+        // its patrol notices Link at its own sight only with "sight_m" (the game's patrols keep l_bkHIO's 10 m); the byte
+        // gives tens of units: 15 m is byte 150, 1500 units
+        RoomActor guard;
+        guard.actor = "bokoblin", guard.puzzle.path = {{0, 0, 0}, {600, 0, 0}};
+        assert(!patrol_sight(guard));
+        guard.puzzle.sight = 15;
+        assert(patrol_sight(guard) && native_actor("bokoblin", "", "", 0, n, w, 0, 0, &guard.puzzle) && sight_distance(uint8_t(n.params >> 8)) == 1500.f);
+        RoomActor standing = guard;
+        standing.puzzle.path.clear();  // a standing one: the game uses its sight byte itself
+        RoomActor other = guard;
+        other.actor = "darknut";
+        assert(!patrol_sight(standing) && !patrol_sight(other) && sight_distance(0xFF) == 0.f && sight_distance(55) == 550.f);
+        // the Forsaken Fortress's searchlight: the switch it sets when it finds Link in angle x's high byte (required: without
+        // it the actor would order the fortress's events), kind a switch never set (or the one that stops it), its room path
+        PuzzleFields sl;
+        assert(!native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && w.find("\"sets\"") != std::string::npos);
+        sl.sets.name = "seen", sl.sets.value = 5;
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.name == "Search" && n.params == 0xBFFFFFFFu && n.angle_x == 0x05FF && n.path.empty());
+        sl.path = {{0, 0, 0}, {800, 0, 0}, {800, 0, 800}}, sl.path_closed = true, sl.stops_on.name = "lights-out", sl.stops_on.value = 7;
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.params == 0x07FFFFFFu && n.path.size() == 3 && n.path_byte == 2 && n.path_loop);
+        assert(!native_actor("searchlight", "wide", "", 0, n, w, 0, 0, &sl));
+        // with "caught" instead it catches Link as in the fortress: no switch in angle x (0xFFFF, the game's catch); one of the two
+        sl.caught = true;
+        assert(!native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && w.find("one of") != std::string::npos);
+        sl.sets = SwitchRef{};
+        assert(native_actor("searchlight", "", "", 0, n, w, 0, 0, &sl) && n.angle_x == 0xFFFF && n.params == 0x07FFFFFFu);
         assert(variant_tag("chuchu", "") == "green" && variant_tag("chuchu", "rime") == "rime" && variant_tag("armos", "") == "armos" && variant_tag("wizzrobe", "") == "red");
         assert(stage_enemy("armos") && stage_enemy("peahat") && stage_enemy("wizzrobe") && !stage_enemy("pot"));
 
@@ -1370,7 +1579,9 @@ int main() {
               {"id": "c1", "actor": "crystal_switch", "sets": "rime-awake", "position": {"x": 0, "y": 0, "z": 900}},
               {"id": "c2", "actor": "crystal_switch", "sets": "r8-wake", "position": {"x": 0, "y": 0, "z": 990}},
               {"id": "bk1", "actor": "bokoblin", "variant": "machete", "position": {"x": 0, "y": 0, "z": 300}, "sight_m": 8, "path_closed": true,
-               "path": [{"x": 0, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 900}]}]}],
+               "path": [{"x": 0, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 300}, {"x": 700, "y": 0, "z": 900}]},
+              {"id": "sl1", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 0}, "sets": "r8-wake", "path_closed": true,
+               "path": [{"x": 1000, "y": 0, "z": 0}, {"x": 0, "y": 0, "z": 1000}, {"x": -1000, "y": 0, "z": 0}]}]}],
           "doors": [{"position": {"x": 0, "y": 0, "z": 1500}, "rooms": [0], "lock": "sealed"}],
           "warps": [{"id": "w1", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 100, "y": 100, "z": 100}}]}]})";
         std::vector<Stage> st;
@@ -1387,6 +1598,8 @@ int main() {
         assert(acts[6].get("name").string() == "Bk" && uint32_t(acts[6].get("params").number) == 0xFFFF5040u && acts[6].get("path_byte").number == 2 &&
                acts[6].get("path_loop").boolean && acts[6].get("path").array.size() == 3 && acts[6].get("path").array[1].array[0].number == 700);
         assert(acts[2].get("path_loop").type == Value::Null);  // the Wizzrobe's path stays open
+        assert(acts[7].get("name").string() == "Search" && uint32_t(acts[7].get("params").number) == 0xBFFFFFFFu && acts[7].get("path_byte").number == 2 &&
+               acts[7].get("path_loop").boolean && uint32_t(acts[7].get("angle_x").number) == (wake << 8 | 0xFFu));  // finding Link sets r8-wake
         // the guest mods' tag finds a placed actor by its room and place
         const RoomActor* found = placed_actor(s, 0, 0.5, 400, 499.2);
         assert(found && found->id == "gy1" && found->puzzle.leash == 6 && found->puzzle.appears_on.value == awake);
@@ -1424,6 +1637,32 @@ int main() {
         assert(refused("\"leash_m\": 6", "\"leash\": 6", "actor gy1: unknown field \"leash\""));
         assert(refused("\"wakes_on_switch\": \"r8-wake\"", "\"wakes_on_switch\": \"R8\"", "\"wakes_on_switch\" is a switch"));
         assert(refused("\"sight_m\": 8, \"path_closed\": true,", "\"sight_m\": 30,", "\"sight_m\" is 1 to 25"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"path_closed\"", "a searchlight needs one of \"sets\""));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"sets\": \"r8-wake\", \"caught\": {\"room\": 0, \"point\": 0}, \"path_closed\"",
+                       "a searchlight needs one of"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"caught\": {\"room\": 0, \"point\": 3}, \"path_closed\"", "searchlight sl1 sends Link to a spawn"));
+        assert(refused("\"sets\": \"r8-wake\", \"path_closed\"", "\"caught\": {\"room\": 0}, \"path_closed\"", "\"caught\" is a place"));
+        assert(refused("\"wake_radius\": 8,", "\"wake_radius\": 8, \"caught\": {\"room\": 0, \"point\": 0},", "\"caught\" is a searchlight's"));
+        {  // a catching searchlight: the fortress's three catch events go into the stage's event list (the builder writes Nintendo's shape)
+            std::string t = m;
+            const std::string from = "\"sets\": \"r8-wake\", \"path_closed\"";
+            t.replace(t.find(from), from.size(), "\"caught\": {\"room\": 0, \"point\": 0}, \"path_closed\"");
+            std::vector<Stage> o;
+            std::string why;
+            assert(parse(parse_json(t), o, why));
+            const RoomActor& lamp = o[0].rooms[0].actors[7];
+            assert(lamp.puzzle.caught && lamp.caught.own && lamp.caught.stage.empty() && lamp.caught.room == 0 && lamp.caught.point == 0);
+            const Value rc = recipe(o[0], "Zabcdef", {}, [](const std::string& p) { return "/x/" + p; });
+            assert(uint32_t(rc.get("rooms").array[0].get("actors").array[7].get("angle_x").number) == 0xFFFFu);
+            std::vector<std::string> names;
+            for (const auto& e : rc.get("events").array)
+                if (e.get("search").type == Value::String) names.push_back(e.get("name").string() + "/" + e.get("search").string());
+            assert((names == std::vector<std::string>{"Search_Light_Find/find", "Search_Light_Find_With_Barrel/barrel", "Search_Light_Find_Wall/wall"}));
+            // a lamp that sets a switch orders none of them
+            const Value rs = recipe(s, "Zabcdef", {}, [](const std::string& p) { return "/x/" + p; });
+            for (const auto& e : rs.get("events").array) assert(e.get("search").type == Value::Null);
+        }
+        assert(refused("\"id\": \"sl1\", \"actor\": \"searchlight\",", "\"id\": \"sl1\", \"actor\": \"searchlight\", \"sight_m\": 4,", "\"sight_m\" is not a field of a searchlight"));
         assert(refused("\"variant\": \"rime\", \"position\"", "\"variant\": \"rime\", \"sight_m\": 4, \"position\"", "\"sight_m\" is not a field of a chuchu"));
         {  // a closed path needs the path
             std::string t = m;
@@ -1683,6 +1922,26 @@ int main() {
         const auto& e = ev["MODGATE00"].get("eye").array;
         assert(c[0].number == 0 && c[1].number == -100 && c[2].number == 0 && e[0].number == -1200 && e[1].number == 200 && e[2].number == 0);
         assert(ev["MODGATE00"].get("hold").number == 75 && ev["MODGATE00"].get("move").number == kCameraFrames);
+        // the editor's view of them (mod_stages_scenes.h, gap 9): one stage scene per event, its camera back in the world,
+        // previewed through the switch that makes the gate order it
+        {
+            const auto scenes = stage_scenes(g);
+            assert(scenes.size() == 8);
+            const StageScene* ladder = nullptr;
+            const StageScene* tower = nullptr;
+            for (const auto& sc : scenes) {
+                if (sc.event == "MODGATE00") ladder = &sc;
+                if (sc.event == "HYSDOOROPEN") tower = &sc;
+            }
+            assert(ladder && ladder->id == "stage:gates/MODGATE00" && ladder->kind == "gate" && ladder->actor_id == "ladder" && ladder->preview_switch == int(drop));
+            assert(std::fabs(ladder->eye[0] - 300) < 1e-6 && std::fabs(ladder->eye[1] - 600) < 1e-6 && std::fabs(ladder->eye[2] - 1200) < 1e-6);  // as given
+            assert(std::fabs(ladder->hold_seconds - 2.5) < 1e-9 && ladder->cuts.size() == 2);
+            assert(tower && tower->actor_id == "door" && tower->preview_switch == int(open) && tower->cuts.size() == 3 && tower->cuts[1].find("OPEN") != std::string::npos);
+            const Value v = stage_scene_value(*tower, true);
+            assert(v.get("source").string() == "stage_event" && v.get("read_only").boolean && v.get("cuts").array.size() == 3 &&
+                   v.get("preview").string().find("switch " + std::to_string(open)) != std::string::npos);
+            assert(stage_scene_value(*tower, false).get("camera").type == Value::Null);
+        }
         // the frame both ways
         const auto lp = to_gate_frame({300, 600, 1200}, {300, 400, 0}, 90);
         const auto wp = from_gate_frame(lp, {300, 400, 0}, 90);
@@ -1720,6 +1979,35 @@ int main() {
         assert(refused(R"("length_m": 9)", R"("length_m": 7)", "4.5, 6, 9, 12 or 15"));
         assert(refused(R"("length_m": 9)", R"("length_m": 9, "speed": 2)", "moving platforms"));
         assert(refused(R"("variant": "earth")", R"("variant": "fire")", "tower (default), wind or earth"));
+        // the earth shutter's own enemies mode (d_a_shutter2, switch 0xFF): no switch; only that shutter; true only
+        assert(refused(R"("variant": "earth", "switch": "open-shutter",)", R"("variant": "earth", "opens_when_enemies_dead": true, "switch": "open-shutter",)",
+                       "has no \"switch\""));
+        assert(refused(R"("id": "door2", "actor": "shutter", "switch": 9,)", R"("id": "door2", "actor": "shutter", "opens_when_enemies_dead": true,)",
+                       "the earth shutter's"));
+        assert(refused(R"("variant": "earth", "switch": "open-shutter",)", R"("variant": "earth", "opens_when_enemies_dead": false,)", "is true"));
+        assert(refused(R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter",)",
+                       R"("id": "plate", "actor": "floor_switch", "sets": "open-shutter", "opens_when_enemies_dead": true,)", "field of a gate"));
+        {
+            std::string t = gates;
+            const std::string from = R"("variant": "earth", "switch": "open-shutter",)";
+            t.replace(t.find(from), from.size(), R"("variant": "earth", "opens_when_enemies_dead": true,)");
+            std::vector<Stage> o;
+            std::string why;
+            assert(parse(parse_json(t), o, why));
+            const Value re = recipe(o[0], "Zgate000", {{"gates", "Zgate000"}}, [](const std::string& p) { return p; });
+            const auto& ea = re.get("rooms").array[0].get("actors").array[4];
+            assert(ea.get("name").string() == "Htobi3" && uint32_t(ea.get("params").number) == 0xFFu);
+            bool open_ev = false, close_ev = false;  // its shots: the game's R04DOOROPEN and R04DOORCLOSE
+            for (const auto& e : re.get("events").array) open_ev |= e.get("name").string() == "R04DOOROPEN", close_ev |= e.get("name").string() == "R04DOORCLOSE";
+            assert(open_ev && close_ev);
+            // before a door it has no switch the door could take as bars
+            Stage barred = o[0];
+            Door d;
+            d.a = d.b = 0, d.lock = "none", d.position = {0, 0, 2100}, d.angle = 180;
+            barred.doors.push_back(d);
+            const GateBars gb = gate_bars(barred, barred.doors.back());
+            assert(gb.conflict.find("opens when the enemies are dead") != std::string::npos);
+        }
         assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"seconds": 40})", "0.5 to 20"));
         assert(refused(R"("camera": {"seconds": 4})", R"("camera": {"position": {"x": 0, "y": 0, "z": 0}})", "both position and target"));
         assert(refused(R"("cutscene": false,)", R"("cutscene": false, "camera": {"seconds": 1},)", "takes no \"camera\""));

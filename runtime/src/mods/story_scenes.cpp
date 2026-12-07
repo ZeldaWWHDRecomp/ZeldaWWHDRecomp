@@ -1,4 +1,5 @@
 #include "text_size.h"
+#include "../fade_hold.h"
 #include "story_scenes.h"
 #include "story_mail.h"
 #include "story_scene_choice.h"
@@ -27,6 +28,7 @@ namespace story_scenes {
 namespace {
 DemoBackend& demo_backend(){static DemoBackend backend;return backend;}
 void forget_shot(){if(demo_backend().forget)demo_backend().forget();}  // a camera step or the end: the demo's held last shot goes
+void scene_ended(){if(demo_backend().scene_ended)demo_backend().scene_ended();}  // the end (not a chain): hidden actors back
 using namespace story_notebook;
 const uint32_t kPlay=GC(0x025200D4),kOrder=GC(0x0253EC0C),kCheckStart=GC(0x0253FD1C),kEnd=GC(0x0253EFA8);
 const uint32_t kCamera=GC(0x024F8044),kStopCamera=GC(0x02514F2C),kStartCamera=GC(0x02514F38),kSetCamera=GC(0x02514F50),kResetCamera=GC(0x02515048),kTrim=GC(0x02515280);
@@ -77,10 +79,24 @@ struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,sci
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
+StageSwitchHook g_stage_switch;  // set_stage_switch_hook: mod_stages (the mod stage Link is in)
 RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
 std::set<size_t> g_fired;
+// A room or area scene that failed (StopReason::Failed: a demo the game wouldn't start or play, an actor not ready) is
+// armed again for its next trigger, at most kMaxRearms times a room visit, so a broken scene can't loop; a skipped or
+// aborted scene, a loaded state or an interruption never re-arms it.
+inline constexpr unsigned kMaxRearms=2;
+std::map<size_t,unsigned> g_rearms;
+void rearm_failed(size_t index){
+    if(index>=g_entries.size())return;const auto& s=g_entries[index].scene;
+    if(s.trigger!="room"&&s.trigger!="area")return;
+    unsigned& count=g_rearms[index];
+    if(count>=kMaxRearms){LOG("[scenes] %s:%s failed again: not armed again this room visit (%u tries)",g_entries[index].mod.c_str(),s.id.c_str(),count+1);return;}
+    ++count;g_fired.erase(index);
+    LOG("[scenes] %s:%s failed: armed again for its next trigger (%u of %u)",g_entries[index].mod.c_str(),s.id.c_str(),count,kMaxRearms);
+}
 size_t g_current=0;
 Player g_player;
 story_native_scene_playback::Player g_native_player;
@@ -102,12 +118,21 @@ bool same_room(uint32_t play) {
     return same_stage(play)&&ld8(ld32(play+kPlayer)+kRoom)==ld8(g_scratch+24);
 }
 bool owns(uint32_t play) {
-    return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&ld32(play+kControl+0xC4)==0xFFFFFFFF&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
+    return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&(ld32(play+kControl+0xC4)==0xFFFFFFFF||(demo_backend().look_pt1&&ld32(play+kControl+0xC4)==demo_backend().look_pt1()))&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
 }
 
 constexpr uint32_t ChoiceScratch=256,ActorLeases=768,ActorLeaseStride=12,MusicMask=200,LeaseID=224,SceneIndex=168;
 bool scene_lease(Cpu* cpu){if(!cpu||!g_scratch||ld32(g_scratch)!=kMarker)return false;Cpu copy=*cpu;return owns(g_call(&copy,kPlay,{}));}
 mod_actor::Identity identity(uint32_t actor){mod_actor::Identity value;if(!actor||!mod_actor::identify(g_cpu,actor,value)||value.mod!=g_entries[g_current].mod)return {};return value;}
+// where a camera aims at or follows an actor: a bone of its model when one is named (the bone's world matrix, its
+// translation, as the game's cameras aim at a joint), else the actor's position
+WorldPoint aim(uint32_t actor,const std::string& joint){
+    if(!joint.empty()){const auto value=identity(actor);
+        if(value.token){const unsigned bone=mod_actor::bone_index(g_cpu,value,joint);std::array<float,12> m{};
+            if(bone&&mod_actor::bone_matrix(g_cpu,value,bone-1,m))return {m[3],m[7],m[11]};}
+        static std::string told;if(told!=joint){told=joint;LOG("[scenes] bone %s not found on the actor: its position instead",joint.c_str());}}
+    return position(actor);
+}
 bool lease_actor(const mod_actor::Identity& value,uint32_t actor){
     if(!value.token||!ld32(g_scratch+LeaseID))return false;
     for(unsigned i=0;i<16;++i){const uint32_t slot=g_scratch+ActorLeases+i*ActorLeaseStride;
@@ -182,7 +207,7 @@ constexpr unsigned kCurtainMinBlack=30,kCurtainSettle=12,kCurtainOpen=demo_scene
 // before his first steps count (the sky island's reunion: actor at +8, the quest step at +22 steps from the new stage)
 constexpr unsigned kCurtainLink=18;
 const uint32_t kGraphics=GD(0x101F4808);
-struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;
+struct Curtain{unsigned phase=0,ticks=0,close=0,open=0,since=0,black=0,link=0;uint32_t color=0;bool changed=false,hud=true,freeze=false;char stage[8]{};} g_curtain;  // color: 0xRRGGBB00 (demo_scene::fade_color)
 struct DemoFades{bool in=false,out=false;} g_demo_fades;  // the running demo step's fades done
 // A demo's shakes (demo_scene.h Shake): the game's camera shake and rumble (dVibration_c in the play's game info), a
 // jolt (StartShock) or a quake (StartQuake) the scene stops at its end frame, when the demo ends and in restore.
@@ -210,24 +235,44 @@ void shake(const demo_scene::Shake& s){
     if(!s.frames){call(kShock,{vibration,s.strength,flags,axis});return;}
     stop_quake();call(kQuake,{vibration,s.strength,flags,axis});g_demo_shakes.quaking=true;g_demo_shakes.until=s.frame+s.frames;
 }
-void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));st32(kGraphics+0x14,ld32(kGraphics+0x14)&0xFFu);st8(kGraphics+0x1F,1);}
-void curtain_close(uint32_t play,unsigned frames,bool hud){
+// the curtain's colour on the game's fade (its alpha byte stays the game's); black unless a demo's fade gave one
+void curtain_paint(){st32(kGraphics+0x14,(ld32(kGraphics+0x14)&0xFFu)|g_curtain.color);}
+void curtain_black(){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));curtain_paint();st8(kGraphics+0x1F,1);}
+// A coloured curtain held each drawn frame, before the game's fade (fade_hold.h), also through the loading when no
+// play step runs. The stage change dims the picture with the display's own fader (HD: l_display's fader, black unless
+// dScnPlyAPI_setWipeColor gives it another colour), out to full and in again over the new stage, under which the
+// curtain's colour went grey, black, grey (a cloud pass: white, grey, black, grey, the new stage). The fader takes the
+// curtain's colour, and the game's fade stays on, full while closed, in that colour. WWHD_FADE_TRACE=1 logs both.
+const uint32_t kDisplay=GD(0x101F86B4);  // l_display (mDoGph_DisplayHD*): its fader at +0x440, the fader's colour at +8
+void curtain_frame(){
+    static const bool trace=std::getenv("WWHD_FADE_TRACE")!=nullptr;
+    if(trace){static uint32_t n=0;if(g_curtain.phase||n%60==0){LOG("[fade] frame %u curtain %u ticks %u rate %.3f speed %.3f color %08X fade %u fader %08X",n,g_curtain.phase,g_curtain.ticks,u32_as_f32(ld32(kGraphics+8)),u32_as_f32(ld32(kGraphics+0xC)),ld32(kGraphics+0x14),ld8(kGraphics+0x1F),ld32(kDisplay)?ld32(ld32(ld32(kDisplay)+0x440)+8):0u);}++n;}
+    if(!g_curtain.phase||!g_curtain.color)return;
+    // the display's own fader (the stage change's dim to black and back; dScnPlyAPI_setWipeColor sets its colour): ours
+    if(const uint32_t display=ld32(kDisplay);display>=0x10000000u&&display<0x50000000u)
+        if(const uint32_t fader=ld32(display+0x440);fader>=0x10000000u&&fader<0x50000000u)st32(fader+8,(ld32(fader+8)&0xFFu)|g_curtain.color);
+    if(g_curtain.phase==1&&!g_curtain.freeze&&g_curtain.ticks>=g_curtain.close){st32(kGraphics+8,f32_as_u32(1.f));st32(kGraphics+0xC,f32_as_u32(0.f));}
+    st8(kGraphics+0x1F,1);curtain_paint();
+}
+void curtain_close(uint32_t play,unsigned frames,bool hud,uint32_t color=0){
     if(g_curtain.phase==1)return;
     // opening when a demo with fade_in starts: the picture stays at the level it reached (no dip back, no blink) until
     // that demo opens it from there; the stage and the black so far stay
     if(g_curtain.phase==2&&!frames){g_curtain.phase=1;g_curtain.freeze=true;g_curtain.ticks=0;g_curtain.close=0;g_curtain.black=kCurtainMinBlack;
         st32(kGraphics+0xC,f32_as_u32(0.f));LOG("[scenes] curtain held where it is for the next demo's fade_in");return;}
-    g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;
+    g_curtain=Curtain{};g_curtain.phase=1;g_curtain.close=frames;g_curtain.hud=hud;g_curtain.color=color;
     if(play)std::memcpy(g_curtain.stage,mem::ptr(play+kStage),8);
-    if(frames)scalar_call(kFade,1.f/float(frames));else curtain_black();
+    if(frames){scalar_call(kFade,1.f/float(frames));curtain_paint();}else curtain_black();
     LOG("[scenes] curtain closes over %u frames",frames);
 }
-void curtain_open(unsigned frames){
+void curtain_open(unsigned frames,std::optional<uint32_t> color={}){
     if(g_curtain.phase!=1)return;
+    if(color)g_curtain.color=*color;
     g_curtain.phase=2;g_curtain.ticks=0;g_curtain.open=std::max(1u,frames);
     // from a held level: on from there (the game's fade-in would start again from black)
     if(g_curtain.freeze){g_curtain.freeze=false;st32(kGraphics+0xC,f32_as_u32(-1.f/float(g_curtain.open)));st8(kGraphics+0x1F,1);}
     else scalar_call(kFade,-1.f/float(g_curtain.open));
+    curtain_paint();
     LOG("[scenes] curtain opens over %u frames",g_curtain.open);
 }
 // black long enough (a curtain a fade_out closed: kCurtainMinBlack steps) and the new stage's light settled
@@ -244,6 +289,7 @@ void curtain_step(uint32_t play){
     ++g_curtain.ticks;
     if(!g_curtain.changed&&std::memcmp(g_curtain.stage,mem::ptr(play+kStage),8)!=0){g_curtain.changed=true;g_curtain.since=0;LOG("[scenes] curtain: the stage changed behind it");}
     if(g_curtain.changed){++g_curtain.since;g_curtain.link=ld32(play+kPlayer)?g_curtain.link+1:0;}
+    curtain_paint();  // its colour over the game's own stage fades too
     if(g_curtain.phase==1){
         if(g_curtain.freeze)st32(kGraphics+0xC,f32_as_u32(0.f));  // held at its level
         else if(g_curtain.ticks>=g_curtain.close){curtain_black();++g_curtain.black;}
@@ -316,7 +362,7 @@ void restore(bool loaded,bool immediate=false) {
         // scene took (the view from before the scene is not put back: Link may stand elsewhere now, and the camera would
         // travel from there through walls). Near the last shot it starts from it and chases Link itself; far from it, or
         // with a wall between, the way back goes through black (g_back, tick()).
-        forget_shot();
+        forget_shot();scene_ended();
         bool through_black=false;
         if(mem::in_mem2(camera)&&camera==ld32(g_scratch+8)&&same_stage(play)) {
             if(const uint32_t link=ld32(play+kPlayer)) {
@@ -418,7 +464,7 @@ public:
         }
         const uint32_t play=call(kPlay),camera=call(kCamera);
         if(!play||!mem::in_mem2(camera)||!ld32(play+kPlayer)||ld8(play+kMode)||ld8(play+kOrderCount))return false;
-        forget_shot();  // a new event: no last shot from an earlier one
+        forget_shot();scene_ended();  // a new event: no last shot or hidden actor from an earlier one
         // Native compulsory admission with no event resource/partners: no stage flags, no
         // event-list pointer replacement and no saved game event bits are involved.
         std::array<uint8_t,0xF4> previous;
@@ -447,7 +493,7 @@ public:
             return g_camera_path.set(std::move(keys),step.easing=="smoothstep"?motion::Easing::Smoothstep:motion::Easing::Linear);
         }else if(step.kind==SceneStep::Kind::CameraFollow){
             const uint32_t actor=resolve(step.actor);if(!actor)return false;st32(g_scratch+176,actor);st32(g_scratch+180,ld32(actor+4));
-            return g_camera_follow.start((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),motion_point(step.eye_offset),motion_point(step.target_offset),step.half_life);
+            return g_camera_follow.start((uint64_t(ld32(actor+4))<<32)|actor,motion_point(aim(actor,step.target_joint)),motion_point(step.eye_offset),motion_point(step.target_offset),step.half_life);
         }else if(step.kind==SceneStep::Kind::Animation){
             const uint32_t actor=resolve(step.actor);const auto value=identity(actor);return lease_actor(value,actor)&&mod_actor::scene_animation(g_cpu,value,ld32(g_scratch+LeaseID),step.clip,step.blend_seconds*30,step.loop);
         }else if(step.kind==SceneStep::Kind::Walk){
@@ -466,10 +512,17 @@ public:
             // the game's demo system plays the tracks; this scene's compulsory event stays ours
             // a demo with fade_in starts black (the curtain, if a demo before it has not closed it already)
             g_demo_fades={};g_demo_music_next=0;stop_quake();g_demo_shakes={};
-            if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0);
+            if(step.demo&&step.demo->fade_in&&g_curtain.phase!=1)curtain_close(call(kPlay),0,g_curtain.phase?g_curtain.hud:ld8(g_scratch+156)!=0,step.demo->fade_in->color.value_or(g_curtain.phase?g_curtain.color:0u));
             std::string why;
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}
+            return true;
+        }else if(step.kind==SceneStep::Kind::Switch){
+            // a switch of the mod stage Link is in; the actors that watch it react as in play (a gate orders its own
+            // event, which the game plays once this scene has ended)
+            std::string why;
+            if(!g_stage_switch||!g_stage_switch(g_entries[g_current].mod,step.switch_name,step.switch_no,step.switch_on,why))
+                LOG("[scenes] %s:%s switch step not done: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),g_stage_switch?why.c_str():"no mod stages in this session");
             return true;
         }else if(step.kind==SceneStep::Kind::Particle){
             if(!g_cpu||!owns(call(kPlay))||!same_room(call(kPlay)))return false;
@@ -513,15 +566,22 @@ public:
         return true;
     }
     StepResult update(size_t index,unsigned elapsed) override {
+        const StepResult r=update_step(index,elapsed);
+        // once per step: its box is up and the scene waits for the player (no deadline runs meanwhile)
+        static size_t told=~size_t(0);static uint64_t told_scene=0;
+        if(r==StepResult::Waiting&&(told!=index||told_scene!=g_lease_serial)){told=index;told_scene=g_lease_serial;LOG("[scenes] step %zu waits for the player's box",index);}
+        return r;
+    }
+    StepResult update_step(size_t index,unsigned elapsed) {
         const SceneStep& step=g_entries[g_current].scene.steps[index];
         if(step.kind==SceneStep::Kind::CameraPath){motion::Camera view;if(!g_camera_path.sample(elapsed,view)||!submit_camera(view))return StepResult::Failed;
-        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(position(actor)),1./60,view)||!submit_camera(view))return StepResult::Failed;
+        }else if(step.kind==SceneStep::Kind::CameraFollow){const uint32_t actor=resolve(step.actor);if(!actor||actor!=ld32(g_scratch+176)||ld32(actor+4)!=ld32(g_scratch+180))return StepResult::Failed;motion::Camera view;if(!g_camera_follow.update((uint64_t(ld32(actor+4))<<32)|actor,motion_point(aim(actor,step.target_joint)),1./60,view)||!submit_camera(view))return StepResult::Failed;
         }else if(step.kind==SceneStep::Kind::Demo){
             // its fades on the demo's own frames: fade_in opens the curtain after its hold, fade_out closes it
             if(const uint32_t frame=demo_backend().frame?demo_backend().frame():kNoDemoFrame;frame!=kNoDemoFrame&&step.demo){
                 const auto& d=*step.demo;
-                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames);}
-                if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0);}
+                if(d.fade_in&&!g_demo_fades.in&&frame>=d.fade_in->hold&&(g_curtain.phase!=1||curtain_ready())){g_demo_fades.in=true;curtain_open(d.fade_in->frames,d.fade_in->color);}
+                if(d.fade_out&&!g_demo_fades.out&&frame>=d.fade_out->frame){g_demo_fades.out=true;curtain_close(call(kPlay),d.fade_out->frames,ld8(g_scratch+156)!=0,d.fade_out->color);}
                 // its music cues, through the package's music hook (as music steps; restored at the scene's end)
                 for(;g_demo_music_next<d.music.size()&&frame>=d.music[g_demo_music_next].frame;++g_demo_music_next){
                     const auto& m=d.music[g_demo_music_next];const auto found=g_music.find(g_entries[g_current].mod);if(found==g_music.end())break;
@@ -539,11 +599,12 @@ public:
             if(poll==2)return StepResult::Complete;
             if(poll==3){LOG("[scenes] demo failed: %s",why.c_str());return StepResult::Failed;}
             if(poll==0)return StepResult::Failed;
+            if(poll==4)return StepResult::Waiting;  // a demo message waits for the press (the demo stands still too)
             return StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Choice){
             if(!g_message_phase){const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;const uint32_t status=call(kMessageStatus,{manager});if(status!=0&&status!=15)return StepResult::Running;story_mail::choice_carrier(kCarrier);if(!story_scene_choice::begin(g_cpu,g_choice_labels,step.default_choice)){story_mail::choice_carrier(0);return StepResult::Failed;}g_message_phase=1;return StepResult::Running;}
             unsigned selected=0;const auto result=story_scene_choice::poll(g_cpu,selected);if(result==story_scene_choice::Result::Failed){story_mail::choice_carrier(0);return StepResult::Failed;}
-            if(result==story_scene_choice::Result::Complete){story_mail::choice_carrier(0);if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Running;
+            if(result==story_scene_choice::Result::Complete){story_mail::choice_carrier(0);if(selected>=step.choices.size())return StepResult::Failed;st32(g_scratch+184,uint32_t(step.choices[selected].next_step));story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}return StepResult::Waiting;  // the choice is open
         }else if(step.kind==SceneStep::Kind::Walk||(step.kind==SceneStep::Kind::Move&&identity(resolve(step.actor)).token)){
             const uint32_t actor=resolve(step.actor);const auto value=identity(actor);if(!value.token||actor!=ld32(g_scratch+176)||value.process_id!=ld32(g_scratch+180))return StepResult::Failed;mod_actor::MotionState state;if(!mod_actor::get_motion(g_cpu,value,state))return StepResult::Failed;return state.finished?StepResult::Complete:StepResult::Running;
         }else if(step.kind==SceneStep::Kind::Move) {
@@ -567,7 +628,7 @@ public:
         } else if(step.kind==SceneStep::Kind::Camera) {
             WorldPoint eye=step.eye,target=step.target;
             if(step.pan){const float t=float(elapsed)/float(step.frames);eye=mix(eye,step.eye_to,t);target=mix(target,step.target_to,t);}
-            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=position(actor);}
+            if(!step.target_actor.empty()){uint32_t actor=resolve(step.target_actor);if(!actor)return StepResult::Failed;target=aim(actor,step.target_joint);}
             forget_shot();point(g_scratch+80,target);point(g_scratch+92,eye);call(kSetCamera,{ld32(g_scratch+8),g_scratch+80,g_scratch+92});
         } else if(step.kind==SceneStep::Kind::Say) {
             const uint32_t manager=ld32(kMessageManager);if(!manager)return StepResult::Failed;
@@ -575,7 +636,7 @@ public:
             const uint32_t status=call(kMessageStatus,{manager});
             if(g_message_phase==1&&status==14){call(kSetMessageStatus,{manager,16});g_message_phase=2;}
             else if(g_message_phase==2&&(status==18)){call(kSetMessageStatus,{manager,19});story_mail::unsay();st8(g_scratch+12,0);return StepResult::Complete;}
-            return StepResult::Running;
+            return g_message_phase==2?StepResult::Waiting:StepResult::Running;  // shown: the player reads it
         }
         return elapsed>=std::max(1u,step.frames)?StepResult::Complete:StepResult::Running;
     }
@@ -588,7 +649,7 @@ public:
         g_chain_wanted=ok&&g_queue.size()>queued;  // its actions queued the next scene
         return ok;
     }
-    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));}
+    void release(StopReason reason) override {g_restore_reason=reason;restore(reason==StopReason::StateLoaded,reason!=StopReason::Finished);LOG("[scenes] ended (%u)",unsigned(reason));if(reason==StopReason::Failed)rearm_failed(g_current);}
 } g_driver;
 }
 void set_game_calls(uint32_t (*fn)(Cpu*,uint32_t,std::initializer_list<uint32_t>)){g_call=fn;}
@@ -611,7 +672,7 @@ bool validate(const std::vector<ManifestScene>& scenes,std::string& why) {
         if(scene.steps.empty()||scene.steps.size()>kMaxSceneSteps||scene.steps.back().kind!=SceneStep::Kind::End)return why="scene "+scene.id+": invalid step list",false;
         std::vector<Timing> timing;const bool graph=std::any_of(scene.steps.begin(),scene.steps.end(),[](const auto& step){return !step.successors.empty();});
         for(size_t i=0;i<scene.steps.size();++i){const auto& step=scene.steps[i];
-            if(unsigned(step.kind)>unsigned(SceneStep::Kind::Demo))return why="unsupported scene step",false;
+            if(unsigned(step.kind)>unsigned(SceneStep::Kind::Switch))return why="unsupported scene step",false;
             if(step.kind==SceneStep::Kind::Demo&&!step.demo)return why="scene "+scene.id+": demo step without tracks",false;
             if(step.kind!=SceneStep::Kind::Choice&&step.successors.size()>1)return why="only choices have two successors",false;
             if(!graph&&step.kind==SceneStep::Kind::End&&i+1!=scene.steps.size())return why="scene "+scene.id+": end must be last",false;
@@ -660,6 +721,15 @@ bool request(const std::string& mod,const std::string& id){
         if(!g_queue.push(i,active))return false;g_pending.insert(i);return true;
     }return false;
 }
+void set_stage_switch_hook(StageSwitchHook hook){g_stage_switch=std::move(hook);}
+bool playing(const std::string& mod,const std::string& id){
+    const bool running=g_player.active()||g_native_player.active()||g_cleanup_pending||g_starting;
+    for(size_t i=0;i<g_entries.size();++i){
+        if(g_entries[i].mod!=mod||(!id.empty()&&g_entries[i].scene.id!=id))continue;
+        if(g_pending.count(i)||(running&&g_current==i))return true;
+    }
+    return false;
+}
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step){
     for(const auto& e:g_entries){const auto& s=e.scene;
         if(e.mod!=mod||s.trigger!=kind)continue;
@@ -672,6 +742,7 @@ void install(void (*original_fn)(Cpu*,uint32_t),const std::function<std::string(
     if((has_demo_steps()||g_editor_previews)&&demo_backend().configured&&demo_backend().configured())demo_backend().install(replaced_by,replace);
     const bool needs_choice=g_editor_previews||std::any_of(g_entries.begin(),g_entries.end(),[](const Entry& entry){return std::any_of(entry.scene.steps.begin(),entry.scene.steps.end(),[](const SceneStep& step){return step.kind==SceneStep::Kind::Choice;});});
     if(needs_choice&&!g_choice_installed){story_scene_choice::configure(original_fn,g_call,g_scratch+ChoiceScratch,scene_lease);g_choice_installed=story_scene_choice::install(replaced_by,replace);}
+    fade_hold::before_calc=curtain_frame;
     if(g_trim_installed)return;
     const auto other=replaced_by(kCalcTrim);
     if(!other.empty()){LOG("[scenes] %s owns camera trim; scenes disabled this session",other.c_str());return;}
@@ -714,7 +785,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const auto reason=g_native_player.stop_reason();
         if(reason&&(*reason==StopReason::StateLoaded||*reason==StopReason::Interrupted)){g_queue.clear();g_pending.clear();}
         g_active_input.store(g_native_player.active(),std::memory_order_relaxed);
-        if(result!=story_native_scene_playback::TickResult::Active)LOG("[scenes] native alternative ended (%u)",unsigned(result));
+        if(result!=story_native_scene_playback::TickResult::Active){LOG("[scenes] native alternative ended (%u)",unsigned(result));if(reason&&*reason==StopReason::Failed)rearm_failed(g_current);}
         g_cpu=nullptr;return;
     }
     if(g_abort_pending){g_abort_pending=false;g_restore_reason=StopReason::Aborted;if(g_player.active())g_player.stop(StopReason::Aborted);else restore(false,true);g_cpu=nullptr;return;}
@@ -750,7 +821,7 @@ void tick(Cpu* cpu,bool skip,unsigned frames){
         const unsigned room=ld8(link+kRoom);const std::string room_key=stage+":"+std::to_string(room);
         if(room_key!=g_room){
             clear_native_deferral();
-            g_room=room_key;g_fired.clear();
+            g_room=room_key;g_fired.clear();g_rearms.clear();
             g_queue.discard([&](size_t i){const auto& s=g_entries[i].scene;const bool remove=(s.trigger=="room"||s.trigger=="area")&&(s.stage!=stage||s.room!=room);if(remove)g_pending.erase(i);return remove;});
         }
         if(g_suppress_loaded_room) {
@@ -810,7 +881,7 @@ void mute(input::PadState& pad) {
     if(g_active_input.load(std::memory_order_relaxed)){pad.buttons&=~input::kPlus;if(!story_scene_choice::active())pad.lx=pad.ly=pad.rx=pad.ry=0;}
     else if(g_swallow_plus.load(std::memory_order_relaxed))pad.buttons&=~input::kPlus;
 }
-void state_loaded(){g_back.phase=0;forget_shot();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
+void state_loaded(){g_back.phase=0;forget_shot();scene_ended();g_curtain.phase=0;if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_load.store(true,std::memory_order_release);return;}clear_native_deferral();g_native_player.state_loaded(g_generation+1);g_abort_pending=false;story_scene_choice::state_loaded();g_camera_follow.reset();g_restore_reason=StopReason::StateLoaded;++g_generation;g_loaded=true;g_suppress_loaded_room=true;g_queue.clear();g_pending.clear();g_fired.clear();g_room.clear();}
 void abort(){if(g_native_restore_reserved.load(std::memory_order_acquire)){g_reserved_abort.store(true,std::memory_order_release);return;}clear_native_deferral();g_queue.clear();g_pending.clear();if(g_starting){g_abort_pending=true;return;}if(g_native_player.active()){g_native_player.request_stop(StopReason::Aborted);return;}if(g_cpu)g_player.stop();else g_abort_pending=true;}
 bool active(){return g_native_player.active()||g_player.active()||g_cleanup_pending;}
 bool native_owner(const story_native_scene_playback::Activation&a)noexcept{return g_native_player.owns(a);}

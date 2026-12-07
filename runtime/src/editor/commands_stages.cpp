@@ -4,6 +4,8 @@
 // can't be reached with the keys the stage gives, ground models without UVs or named materials), and rebuild
 // them from the package's files (the stage Link is in loads again where he stands). Each change is one undo step;
 // a change takes effect in the game with the next rebuild.
+#include <array>
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,11 +41,12 @@ std::vector<uint8_t> read_bytes(const fs::path& p, size_t limit) {
     std::ifstream f(p, std::ios::binary);
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
 }
-// A ground model's bounds (game units), from its POSITION accessors' min and max (node transforms are not
-// applied: a default spawn's guess, which add_stage and add_room report).
+// A ground model's bounds (game units: the model's metres x 100), with its nodes' transforms (translation, rotation,
+// scale or matrix, parents first) and from the positions themselves when an accessor has no min / max (editor gap 3).
 bool glb_bounds(const std::vector<uint8_t>& b, double lo[3], double hi[3]) {
+    auto le32 = [&](size_t o) { return uint32_t(b[o]) | uint32_t(b[o + 1]) << 8 | uint32_t(b[o + 2]) << 16 | uint32_t(b[o + 3]) << 24; };
     if (b.size() < 20 || std::memcmp(b.data(), "glTF", 4) != 0) return false;
-    const uint32_t length = uint32_t(b[12]) | uint32_t(b[13]) << 8 | uint32_t(b[14]) << 16 | uint32_t(b[15]) << 24;
+    const uint32_t length = le32(12);
     if (20 + uint64_t(length) > b.size()) return false;
     Value doc;
     try {
@@ -51,20 +54,89 @@ bool glb_bounds(const std::vector<uint8_t>& b, double lo[3], double hi[3]) {
     } catch (...) {
         return false;
     }
+    size_t bin = 0, bin_size = 0;  // the BIN chunk
+    if (20 + uint64_t(length) + 8 <= b.size() && le32(24 + length) == 0x004E4942) {
+        bin = 28 + length;
+        bin_size = std::min<size_t>(le32(20 + length), b.size() - bin);
+    }
+    using M = std::array<double, 16>;  // column-major, as glTF
+    const M identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    auto mul = [](const M& x, const M& y) {
+        M r{};
+        for (int c = 0; c < 4; ++c)
+            for (int rr = 0; rr < 4; ++rr)
+                for (int k = 0; k < 4; ++k) r[c * 4 + rr] += x[k * 4 + rr] * y[c * 4 + k];
+        return r;
+    };
+    auto local = [&](const Value& n) {
+        if (n.get("matrix").array.size() == 16) {
+            M m;
+            for (int i = 0; i < 16; ++i) m[i] = n.get("matrix").array[i].number;
+            return m;
+        }
+        double t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, sc[3] = {1, 1, 1};
+        if (n.get("translation").array.size() == 3) for (int i = 0; i < 3; ++i) t[i] = n.get("translation").array[i].number;
+        if (n.get("rotation").array.size() == 4) for (int i = 0; i < 4; ++i) q[i] = n.get("rotation").array[i].number;
+        if (n.get("scale").array.size() == 3) for (int i = 0; i < 3; ++i) sc[i] = n.get("scale").array[i].number;
+        const double x = q[0], y = q[1], z = q[2], w = q[3];
+        const double r[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+                             2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+                             2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+        M m = {r[0] * sc[0], r[1] * sc[0], r[2] * sc[0], 0, r[3] * sc[1], r[4] * sc[1], r[5] * sc[1], 0,
+               r[6] * sc[2], r[7] * sc[2], r[8] * sc[2], 0, t[0], t[1], t[2], 1};
+        return m;
+    };
+    const auto& nodes = doc.get("nodes").array;
+    std::vector<int> parent(nodes.size(), -1);
+    for (size_t i = 0; i < nodes.size(); ++i)
+        for (const auto& c : nodes[i].get("children").array)
+            if (c.type == Value::Number && size_t(c.number) < nodes.size()) parent[size_t(c.number)] = int(i);
+    std::function<M(size_t, int)> world = [&](size_t i, int depth) -> M {
+        if (depth > 64) return identity;
+        const M l = local(nodes[i]);
+        return parent[i] < 0 ? l : mul(world(size_t(parent[i]), depth + 1), l);
+    };
     bool any = false;
     for (int k = 0; k < 3; ++k) lo[k] = 1e30, hi[k] = -1e30;
-    for (const auto& m : doc.get("meshes").array)
-        for (const auto& p : m.get("primitives").array) {
-            const Value& at = p.get("attributes").get("POSITION");
-            if (at.type != Value::Number || size_t(at.number) >= doc.get("accessors").array.size()) continue;
-            const Value& acc = doc.get("accessors").array[size_t(at.number)];
-            if (acc.get("min").array.size() != 3 || acc.get("max").array.size() != 3) continue;
-            for (int k = 0; k < 3; ++k) {
-                lo[k] = std::min(lo[k], acc.get("min").array[k].number * 100);
-                hi[k] = std::max(hi[k], acc.get("max").array[k].number * 100);
-            }
-            any = true;
+    auto add = [&](const M& m, double x, double y, double z) {
+        const double v[3] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+        for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v[k] * 100), hi[k] = std::max(hi[k], v[k] * 100);
+        any = true;
+    };
+    const auto& accessors = doc.get("accessors").array;
+    const auto& views = doc.get("bufferViews").array;
+    auto positions = [&](const M& m, const Value& acc) {
+        if (acc.get("min").array.size() == 3 && acc.get("max").array.size() == 3) {
+            double mn[3], mx[3];
+            for (int k = 0; k < 3; ++k) mn[k] = acc.get("min").array[k].number, mx[k] = acc.get("max").array[k].number;
+            for (int c = 0; c < 8; ++c) add(m, c & 1 ? mx[0] : mn[0], c & 2 ? mx[1] : mn[1], c & 4 ? mx[2] : mn[2]);
+            return;
         }
+        // no min / max: the positions themselves (float VEC3 in the BIN chunk)
+        if (!bin || acc.get("componentType").number != 5126 || acc.get("type").string() != "VEC3") return;
+        const Value& bv = acc.get("bufferView");
+        if (bv.type != Value::Number || size_t(bv.number) >= views.size()) return;
+        const Value& view = views[size_t(bv.number)];
+        const size_t stride = view.get("byteStride").type == Value::Number ? size_t(view.get("byteStride").number) : 12;
+        const size_t start = size_t(view.get("byteOffset").number) + size_t(acc.get("byteOffset").number);
+        const size_t count = size_t(acc.get("count").number);
+        if (stride < 12 || count == 0 || start + (count - 1) * stride + 12 > bin_size) return;
+        for (size_t i = 0; i < count; ++i) {
+            float f[3];
+            std::memcpy(f, b.data() + bin + start + i * stride, 12);
+            add(m, f[0], f[1], f[2]);
+        }
+    };
+    const auto& meshes = doc.get("meshes").array;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const Value& mi = nodes[i].get("mesh");
+        if (mi.type != Value::Number || size_t(mi.number) >= meshes.size()) continue;
+        const M m = world(i, 0);
+        for (const auto& pr : meshes[size_t(mi.number)].get("primitives").array) {
+            const Value& at = pr.get("attributes").get("POSITION");
+            if (at.type == Value::Number && size_t(at.number) < accessors.size()) positions(m, accessors[size_t(at.number)]);
+        }
+    }
     return any;
 }
 // a ground path in the package: relative, "/"-separated, a .glb
@@ -125,7 +197,12 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (what != "entry" && here_stage != id)
             return why = "go into stage " + id + " first (warp with \"stage\": \"stage:" + pkg->mod + "/" + id + "\"), or give at = position with \"room\"", r;
         if (what == "entry" && !here_stage.empty()) return why = "an entry is in a room of the game (the way in): stand there first", r;
-        const double yaw = place.angle * 360.0 / 65536.0;
+        // editor MCP gap 5: at = position puts a thing exactly there (no "1.5 m / 3 m ahead"); "angle" (degrees) is the
+        // way it faces (a door, a spawn, a chest's front, an enemy...), else as before from Link's or the camera's facing
+        const bool exact = p.get("at").string() == "position";
+        const bool given_angle = p.get("angle").type == Value::Number;
+        const double yaw = given_angle ? p.get("angle").number : place.angle * 360.0 / 65536.0;
+        auto face = [&](double turn) { return given_angle ? std::round(std::fmod(std::fmod(p.get("angle").number, 360) + 360, 360)) : std::round(std::fmod(yaw + turn, 360)); };
         auto box = [&](double sx, double sy, double sz) {
             Value b;
             const double w = p.get("size").get("x").type == Value::Number ? p.get("size").get("x").number : sx;
@@ -148,24 +225,79 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             if (what != "entry" && !rv) return w = "the stage has no room " + room, false;
             const std::string item_id = p.get("id").type == Value::String ? p.get("id").text : what + "-" + std::to_string(int(std::fabs(place.position.x)) % 10000);
             if (what == "spawn") {
+                // how Link arrives: stand (default), fall (from above) or door: he comes through a door of this room into
+                // it (the nearest, or "door" its index), as in the game's dungeons. The game starts him in the room on the
+                // door's other side, in its doorway: the spawn is that room's (an exit or warp to it names that room).
+                const std::string start = p.get("start").string();
+                if (!start.empty() && start != "stand" && start != "fall" && start != "door") return w = "start is stand, fall or door", false;
+                int door = -1;
+                Value* home = rv;  // the room whose spawns list holds it
+                unsigned from = place.room;
+                if (start == "door") {
+                    const auto& ds = s.get("doors").array;
+                    auto joins = [&](size_t i) {  // a door between this room and another
+                        const auto& rr = ds[i].get("rooms").array;
+                        return rr.size() == 2 && rr[0].number != rr[1].number && (rr[0].number == place.room || rr[1].number == place.room);
+                    };
+                    if (p.get("door").type == Value::Number) {
+                        door = int(p.get("door").number);
+                        if (door < 0 || size_t(door) >= ds.size() || !joins(size_t(door))) return w = "door " + std::to_string(door) + " is not a door between room " + room + " and another room", false;
+                    } else {
+                        double best = 0;
+                        for (size_t i = 0; i < ds.size(); i++) {
+                            if (!joins(i)) continue;
+                            const double dx = ds[i].get("position").get("x").number - place.position.x, dz = ds[i].get("position").get("z").number - place.position.z;
+                            if (door < 0 || dx * dx + dz * dz < best) door = int(i), best = dx * dx + dz * dz;
+                        }
+                        if (door < 0) return w = "room " + room + " has no door to another room for Link to come in through (place one first)", false;
+                    }
+                    const auto& rr = ds[size_t(door)].get("rooms").array;
+                    from = unsigned(rr[0].number == place.room ? rr[1].number : rr[0].number);
+                    home = nullptr;
+                    for (auto& v : s["rooms"].array)
+                        if (v.get("room").number == from) home = &v;
+                    if (!home) return w = "the stage has no room " + std::to_string(from), false;
+                } else if (p.get("door").type != Value::Null)
+                    return w = "\"door\" is for a door spawn (start door)", false;
+                auto arrival = [&](Value& q) {
+                    if (start.empty()) return;
+                    if (start == "stand") q.object.erase("start");
+                    else q["start"] = start;
+                    if (door >= 0) q["door"] = double(door);
+                    else q.object.erase("door");
+                };
                 Value sp;
                 unsigned point = 0;
                 for (const auto& v : s["rooms"].array)
                     for (const auto& q : v.get("spawns").array) point = std::max(point, unsigned(q.get("point").number) + 1);
                 if (p.get("point").type == Value::Number) {
-                    for (auto& q : list(*rv, "spawns").array)
-                        if (q.get("point").number == p.get("point").number) {
-                            q["position"] = point_value(place.position.x, place.position.y, place.position.z), q["angle"] = std::round(yaw);
-                            r["moved"] = q;
-                            return true;
-                        }
+                    for (auto& v : s["rooms"].array) {
+                        auto& qs = list(v, "spawns").array;
+                        for (size_t k = 0; k < qs.size(); k++)
+                            if (qs[k].get("point").number == p.get("point").number) {
+                                Value q = qs[k];
+                                q["position"] = point_value(place.position.x, place.position.y, place.position.z), q["angle"] = std::round(yaw);
+                                arrival(q);
+                                if (&v != home && (start == "door" || &v != rv)) {  // a door spawn is its from-room's
+                                    if (qs.size() == 1) return w = "room " + std::to_string(int(v.get("room").number)) + " keeps at least one spawn", false;
+                                    qs.erase(qs.begin() + long(k));
+                                    list(*home, "spawns").array.push_back(q);
+                                } else
+                                    qs[k] = q;
+                                r["moved"] = q;
+                                if (door >= 0) r["note"] = "Link comes through door " + std::to_string(door) + " from room " + std::to_string(from) + " into room " + room + ": the spawn is room " + std::to_string(from) + "'s (an exit or warp to it names room " + std::to_string(from) + ", point " + std::to_string(int(q.get("point").number)) + ")";
+                                return true;
+                            }
+                    }
                     point = unsigned(p.get("point").number);
                 }
                 sp["point"] = double(point);
                 sp["position"] = point_value(place.position.x, place.position.y, place.position.z);
                 sp["angle"] = std::round(yaw);
-                list(*rv, "spawns").array.push_back(sp);
+                arrival(sp);
+                list(*home, "spawns").array.push_back(sp);
                 r["added"] = sp;
+                if (door >= 0) r["note"] = "Link comes through door " + std::to_string(door) + " from room " + std::to_string(from) + " into room " + room + ": he appears in its doorway, the door opens and he dashes in; the spawn is room " + std::to_string(from) + "'s (an exit or warp to it names room " + std::to_string(from) + ", point " + std::to_string(point) + ")";
             } else if (what == "exit") {
                 if (p.get("to").type != Value::Object) return w = "an exit needs \"to\": a place of the game {stage, room, point}, or {room, point} of this stage", false;
                 Value e;
@@ -190,6 +322,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 }
                 list(s, "doors").array.push_back(d);
                 r["added"] = d;
+                if (exact && !given_angle) r["angle_note"] = "no \"angle\" given: it faces the way Link (or the camera) faces; give \"angle\" (degrees) for the door's own";
                 r["note"] = "the door stands where Link stands, facing the way he faces: leave a 3 m wide, 3 m high opening in both rooms there";
             } else if (what == "warp") {
                 Value wv;
@@ -219,10 +352,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             } else if (what == "chest" || what == "enemy" || what == "pot" || what == "big_pot") {
                 Value a;
                 a["id"] = item_id;
+                for (const auto& v : rv->get("actors").array)  // one placed at the same spot before keeps its id
+                    if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
                 a["actor"] = what == "enemy" ? (p.get("actor").type == Value::String ? p.get("actor").text : std::string("bokoblin")) : what;
                 if (p.get("variant").type == Value::String) a["variant"] = p.get("variant").text;
                 if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
-                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch"})
+                    for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
+                                          "path_closed", "sight_m",               // a patrolling Bokoblin's
+                                          "caught", "sets", "stops_on"})         // a searchlight's (mod_stages_actors.h)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
                 }
@@ -234,9 +371,13 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if ((what == "pot" || what == "big_pot") && p.get("drops").type != Value::Null) a["drops"] = p.get("drops");
                 // a chest or pot 1.5 m in front of Link, facing him (he opens a chest from its front); an enemy 3 m
                 const double ahead = what == "enemy" ? 300 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                a["angle"] = face(180);
+                if (a.get("actor").string() == "searchlight") {  // the lamp 25 m above where Link stands; its spot sweeps the path
+                    a["position"] = point_value(place.position.x, place.position.y + 2500, place.position.z);
+                    r["note"] = "the lamp is 25 m above Link: move it onto a tower; its spot sweeps path_points at night (16:00 to 4:00)";
+                }
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
             } else if (what == "lava" || what == "heat_shimmer") {
@@ -275,9 +416,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["variant"] = variant;
                 const bool here = what == "ambient";
                 const double ahead = here ? 0 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                if (!here) a["angle"] = face(180);
                 for (const char* k : {"scale", "radius_m", "height_m", "width_m", "count", "drops"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
@@ -295,10 +436,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["actor"] = what;
                 const double rad = yaw * 3.14159265358979 / 180, sx = std::sin(rad), cz = std::cos(rad);
                 const bool ahead = what == "blade_trap" || what == "beamos";
-                const double d = ahead ? 300 : 0;
+                const double d = ahead && !exact ? 300 : 0;
                 const double x = place.position.x + sx * d, y = place.position.y, z = place.position.z + cz * d;
                 a["position"] = point_value(x, y, z);
-                if (what != "moving_platform") a["angle"] = std::round(std::fmod(yaw + (ahead ? 180 : 0), 360));
+                if (what != "moving_platform") a["angle"] = face(ahead ? 180 : 0);
                 if (what == "moving_platform") {
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");
                     else {
@@ -329,9 +470,9 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["actor"] = what;
                 const bool here = what == "and_switch" || what == "area_switch" || what == "light";
                 const double ahead = here ? 0 : 150;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                if (!here) a["angle"] = std::round(std::fmod(yaw + 180, 360));
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                if (!here) a["angle"] = face(180);
                 for (const char* k : {"sets", "seconds", "hold", "camera", "weight", "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "brightness"})
                     if (p.get(k).type != Value::Null) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
@@ -340,18 +481,19 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             } else if (mod_stages::gate_kind(what)) {
                 // a gate that opens on a switch with the game's camera shot (docs/mod-stages.md "Gates and camera shots"):
                 // 3 m ahead of Link, its front (the side the shot looks from) towards him; its fields as given
-                if (p.get("switch").type == Value::Null) return w = "a " + what + " needs \"switch\": the switch that opens it", false;
+                const bool enemies = p.get("opens_when_enemies_dead").boolean;  // an earth shutter's own mode: no switch
+                if (p.get("switch").type == Value::Null && !enemies) return w = "a " + what + " needs \"switch\": the switch that opens it (an earth shutter can open when the room's enemies are dead instead: \"opens_when_enemies_dead\")", false;
                 Value a;
                 a["id"] = item_id;
                 for (const auto& v : rv->get("actors").array)
                     if (v.get("id").string() == item_id) a["id"] = item_id + "-" + std::to_string(rv->get("actors").array.size() + 1);
                 a["actor"] = what;
                 const double ahead = 300;
-                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * ahead, place.position.y,
-                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * ahead);
-                a["angle"] = std::round(std::fmod(yaw + 180, 360));
-                for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall"})
-                    if (p.get(k).type != Value::Null) a[k] = p.get(k);
+                a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
+                                            place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
+                a["angle"] = face(180);
+                for (const char* k : {"variant", "switch", "camera", "cutscene", "length_m", "tall", "opens_when_enemies_dead"})
+                    if (p.get(k).type != Value::Null && !(enemies && std::string(k) == "switch")) a[k] = p.get(k);
                 list(*rv, "actors").array.push_back(a);
                 r["added"] = a;
                 if (what == "light_bridge") r["note"] = "the bridge's camera shot plays once per save file, as the game's (it shares the Tower of the Gods' bridge flag)";
@@ -409,16 +551,17 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!pkg) return r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         const fs::path from = fs::u8path(text(p, "file"));
-        const auto bytes = read_bytes(from, 8u << 20);
+        const auto bytes = read_bytes(from, guestmods::hud::kMaxRoomPictureFile);
         static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
         if (bytes.size() < 33 || std::memcmp(bytes.data(), sig, 8) != 0 || std::memcmp(bytes.data() + 12, "IHDR", 4) != 0)
-            return why = "\"file\" is a .png file of up to 8 MiB", r;
+            return why = "\"file\" is a .png file of up to 32 MiB", r;
         auto be32 = [&](size_t o) { return (uint32_t(bytes[o]) << 24) | (uint32_t(bytes[o + 1]) << 16) | (uint32_t(bytes[o + 2]) << 8) | bytes[o + 3]; };
         const uint32_t width = be32(16), height = be32(20);
         const uint8_t depth = bytes[24], colour = bytes[25], interlace = bytes[28];
         if (depth != 8 || (colour != 2 && colour != 6) || interlace) return why = "the picture must be an 8-bit RGB or RGBA PNG without interlacing", r;
-        if (width < 64 || width > 1024 || width % 64 || height < 8 || height > 1024 || height % 8)
-            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..1024 wide (a multiple of 64) and 8..1024 high (a multiple of 8)", r;
+        // up to 1024 a side as it is, 4096 packed (packed_textures): the room's check says which
+        if (width < 64 || width > picture_packer::kMaxSide || width % 64 || height < 8 || height > picture_packer::kMaxSide || height % 8)
+            return why = "the picture is " + std::to_string(width) + " x " + std::to_string(height) + ": it must be 64..4096 wide (a multiple of 64) and 8..4096 high (a multiple of 8; above 1024 only packed)", r;
         std::string as = text(p, "as");
         if (as.empty()) {
             std::string stem;
@@ -429,7 +572,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         const fs::path to = fs::u8path(pkg->dir) / fs::u8path(as);
         std::error_code ec;
         if (fs::exists(to, ec)) {
-            const auto old = read_bytes(to, 8u << 20);
+            const auto old = read_bytes(to, guestmods::hud::kMaxRoomPictureFile);
             if (old != bytes && !p.get("confirm").boolean) return why = "the package has a different " + as + ": \"confirm\": true replaces it", r;
         }
         fs::create_directories(to.parent_path(), ec);
@@ -572,18 +715,105 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         ok = true;
         return r;
     }
+    if (command == "get_stage") {
+        // editor gap 3: one stage as the manifest declares it, every element with the path set_stage_field takes
+        // (rooms/0/actors/2, doors/1, ...), each room's ground bounds, and whether the stage passes its checks now
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        const std::string id = text(p, "stage");
+        Value* sv = stage_by_id(pkg->manifest, id);
+        if (!sv) return why = "no stage \"" + id + "\" in " + pkg->mod + " (list_stages)", r;
+        r["stage"] = *sv;
+        Value& items = r["elements"];
+        items.type = Value::Array;
+        auto item = [&](const std::string& path, const std::string& kind, const Value& v) {
+            Value e;
+            e["path"] = path;
+            e["kind"] = kind;
+            for (const char* k : {"id", "actor", "variant", "item", "lock", "position", "angle", "rooms", "room", "point", "to", "switch", "sets"})
+                if (v.get(k).type != Value::Null) e[k] = v.get(k);
+            items.array.push_back(e);
+        };
+        Value& rooms = r["rooms"];
+        rooms.type = Value::Array;
+        for (size_t ri = 0; ri < sv->get("rooms").array.size(); ++ri) {
+            const Value& room = sv->get("rooms").array[ri];
+            const std::string base = "rooms/" + std::to_string(ri);
+            Value rv;
+            rv["index"] = double(ri);
+            rv["room"] = room.get("room");
+            rv["ground"] = room.get("ground");
+            const std::string ground = room.get("ground").string();
+            double lo[3], hi[3];
+            if (ground == "kit") rv["bounds_note"] = "a game room as it is (kit): its bounds are the game's";
+            else if (!pkg->dir.empty() && ground_path(ground)) {
+                const auto bytes = read_bytes(fs::path(pkg->dir) / ground, 16u << 20);
+                if (!bytes.empty() && glb_bounds(bytes, lo, hi)) {
+                    rv["bounds"]["min"] = point_value(lo[0], lo[1], lo[2]);
+                    rv["bounds"]["max"] = point_value(hi[0], hi[1], hi[2]);
+                } else rv["bounds_note"] = "the ground model can't be read (" + ground + ")";
+            }
+            rooms.array.push_back(rv);
+            for (const char* list : {"spawns", "actors", "exits", "cameras"})
+                for (size_t i = 0; i < room.get(list).array.size(); ++i) {
+                    std::string kind = list;
+                    kind.pop_back();
+                    item(base + "/" + list + "/" + std::to_string(i), kind, room.get(list).array[i]);
+                }
+        }
+        for (const char* list : {"doors", "joins", "entries", "warps"})
+            for (size_t i = 0; i < sv->get(list).array.size(); ++i) {
+                std::string kind = list;
+                kind.pop_back();
+                if (kind == "entrie") kind = "entry";
+                item(std::string(list) + "/" + std::to_string(i), kind, sv->get(list).array[i]);
+            }
+        std::vector<mod_stages::Stage> parsed;
+        std::string w;
+        r["valid"] = mod_stages::parse(pkg->manifest, parsed, w);
+        if (!w.empty()) r["problem"] = w;
+        ok = true;
+        return r;
+    }
     if (command == "list_stages") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
         std::vector<mod_stages::Stage> stages;
-        if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+        // editor gap 3: a stage mid-build (a room nothing leads to yet, say) doesn't hide the others: each stage is
+        // read on its own when the whole fails, and the one that fails is listed with its problem
+        std::vector<Value> broken;
+        std::string whole;
+        if (!mod_stages::parse(pkg->manifest, stages, whole)) {
+            stages.clear();
+            for (const auto& one : pkg->manifest.get("stages").array) {
+                Value m = pkg->manifest;
+                m["stages"].array = {one};
+                std::vector<mod_stages::Stage> st;
+                std::string w;
+                if (mod_stages::parse(m, st, w) && st.size() == 1) {
+                    stages.push_back(st[0]);
+                    continue;
+                }
+                Value b;
+                b["id"] = one.get("id");
+                b["valid"] = false;
+                b["problem"] = w.empty() ? whole : w;
+                b["rooms"] = double(one.get("rooms").array.size());
+                b["doors"] = double(one.get("doors").array.size());
+                b["note"] = "get_stage shows it with every element's path";
+                broken.push_back(b);
+            }
+            r["problem"] = whole;
+        }
         std::vector<Host::ModStage> built;
         if (host_) built = host_->mod_stages();
         Value& list = r["stages"];
         list.type = Value::Array;
+        for (const auto& b : broken) list.array.push_back(b);
         for (const auto& s : stages) {
             Value v;
             v["id"] = s.id;
+            v["valid"] = true;
             v["template"] = s.template_stage;
             v["kind"] = s.kind;
             v["map"] = s.map;
@@ -659,6 +889,12 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
             s["kind"] = p.get("kind").type == Value::String ? p.get("kind").text : std::string("dungeon");
             if (p.get("music_like").type == Value::String) s["music_like"] = p.get("music_like").text;
             if (p.get("title").type == Value::String) s["map"]["title"] = p.get("title").text;
+            // editor MCP gap 7 (a sky island's black sky at night): the light of a place of the game, through the day
+            if (p.get("light").type == Value::Object) s["light"] = p.get("light");
+            else
+                r["light_note"] = "the stage is lit as its template is (" + s.get("template").string() +
+                                  ": its own colour sets and sky colours, often dark at night or inside); for a place in the open lit as the "
+                                  "sea is through the day, give \"light\": {\"stage\": \"sea\", \"room\": 44} (or set_stage_field light)";
             if (p.get("entrance").type == Value::Object) s["entrance"] = p.get("entrance");
             else {
                 s["entrance"]["stage"] = "sea";
@@ -797,10 +1033,10 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         Package* pkg = package(p, why);
         if (!pkg) return r;
         const std::string only = text(p, "stage");
-        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 16u << 20); }, only,
+        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 32u << 20); }, only,
                                                 [](const std::vector<uint8_t>& png) {
                                                     try {
-                                                        return picture_packer::has_alpha(guestmods::hud::decode_png(png).rgba);
+                                                        return picture_packer::has_alpha(guestmods::hud::decode_room_png(png).rgba);
                                                     } catch (const std::exception&) {
                                                         return true;  // unreadable: the build says so
                                                     }
@@ -827,11 +1063,20 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (!only.empty() && s.id != only) continue;
                 for (const auto& room : s.rooms) {
                     room_budget::Room use;
+                    use.limit = room_budget::kRoomPoints;
                     unsigned decorations = 0, loaded = 0;
+                    room_budget::Shared shared;  // what the rooms loaded with it take of the game's heaps and tables
                     for (const auto& a : room.actors) mod_stages::decor_kind(a.actor) ? void(++decorations) : use.add(a.actor);
                     for (const unsigned n : mod_stages::loaded_rooms(s, room.room))
                         for (const auto& o : s.rooms)
-                            if (o.room == n) loaded += mod_stages::shared_points(o);
+                            if (o.room == n) {
+                                loaded += mod_stages::shared_points(o);
+                                for (const auto& a : o.actors) {
+                                    unsigned times = 1;
+                                    const auto c = mod_stages::shared_cost(a, times);
+                                    shared.add(c, times);
+                                }
+                            }
                     Value v;
                     v["stage"] = s.id;
                     v["room"] = double(room.room);
@@ -840,7 +1085,16 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     v["decorations"] = double(decorations);
                     v["decorations_max"] = double(mod_stages::kMaxRoomDecorations);
                     v["loaded_points"] = double(loaded);
-                    v["loaded_points_max"] = double(room_budget::kLoadedPoints);
+                    // the rooms loaded together, against the limits the stage is refused above (room_actor_budget.h Shared)
+                    Value& l = v["loaded_use"];
+                    l["actor_heap_kib"] = std::round(shared.use.heap), l["actor_heap_max_kib"] = room_budget::kHeapKiB;
+                    l["object_heap_kib"] = std::round(shared.use.object), l["object_heap_max_kib"] = room_budget::kObjectKiB;
+                    l["attack_shapes"] = double(shared.use.attack), l["attack_shapes_max"] = double(room_budget::kAttack);
+                    l["targets"] = double(shared.use.target), l["targets_max"] = double(room_budget::kTarget);
+                    l["bodies"] = double(shared.use.body), l["bodies_max"] = double(room_budget::kBody);
+                    l["colliders"] = double(shared.use.colliders), l["colliders_max"] = double(room_budget::kColliders);
+                    l["collision_models"] = double(shared.use.collision), l["collision_models_max"] = double(room_budget::kCollision);
+                    l["lights"] = double(shared.use.lights), l["lights_max"] = double(room_budget::kLights);
                     rooms.array.push_back(v);
                 }
             }

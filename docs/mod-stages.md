@@ -152,9 +152,14 @@ optional:
 | `fog_colour` | `"#rrggbb"`: the fog's colour, which far surfaces fade into. |
 | `water_colour` | `"#rrggbb"`: the colour of the room's water layer where it is solid (see [A colour for the water](#a-colour-for-the-water)), and of its splashes. |
 | `fog_near`, `fog_far` | Metres from the camera where the fog starts (-500 to 5000) and where it is full (1 to 10000; above `fog_near`). |
+| `light_from` | `{"x", "y", "z"}` (game units, in the room): where the room's main light comes from. Link, the actors and the room are lit from there (the game's light vector, `LGTV`; Nintendo's caves put it high above, Abesso's at (-1000, 20000, 0)). Without it a room has its kit room's, or the sun's and moon's when the kit room has none. |
+| `light_power` | How strong that light is, 0 to 10 (Nintendo's rooms: 0.8 to 1). |
+| `light_hd` | `[a, b]`, 0 to 10: two more numbers of the light vector the HD game reads; Nintendo's rooms set both to the power. In the test, 3 instead of 1 gave Link a longer, darker shadow. |
+| `light_tint` | `"#rrggbb"`: the light vector's colour (white in all of Nintendo's rooms); a red one darkens a green tunic. |
+| `light_flicker` | 0 to 255: how much the light wavers (0 in Nintendo's rooms). |
 
 The fields replace those of every palette of the row it starts from (each time of day and weather); the rest of the
-palette stays as the row has it. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
+palette stays as the row has it. The `light_*` fields are the room's own whatever its palettes: a named or stage light gives them to each of its rooms. Dragon Roost's lower rooms, for comparison: actor ambient `#782900`, fog `#35481a`
 from 0 to 55 m; its dark room is black with fog from 8 to 30 m; the outside face has 360 m of fog.
 
 How much a room's colours show depends on the kit material: most take the light colour fully, but some glow by
@@ -163,6 +168,37 @@ floor's `lambert2_v` takes it). Try the light on the materials the room uses. Th
 from below): a room on a lava kit stays lit orange from below even with Dragon Roost's black dark-room light, while
 Link and the actors go dark. The game's palette has more fields than
 these (the lit side of the water, the room's third and fourth model, and the sky colours): they stay the row's.
+
+### Point lights
+
+A lantern by a door, a fire in a hearth, a glowing crystal: `"point_lights"` in a room places coloured lights that light
+the room's model and the actors near them, as the game's lanterns and torches do (the game's own point lights; it holds 200
+in all).
+
+```json
+{"room": 0, "point_lights": [
+  {"id": "ledge-lantern", "position": {"x": 1200, "y": 180, "z": -400}, "colour": "#ffa040", "intensity": 1.5,
+   "radius_m": 8, "flicker": 0.6, "night_only": true}
+]}
+```
+
+| Field | |
+|---|---|
+| `id` | A name of your own (letters, digits, `_`, `-`). |
+| `position` | Where the light is, in the room (game units). |
+| `colour` | `"#rrggbb"`, default `#ffc878` (a warm lamp). |
+| `intensity` | 0.1 to 4, default 1: how bright the colour shines (at 1 a full red is as bright as the red of the game's lanterns). |
+| `radius_m` | 1 to 50 metres, default 6: how far it reaches. |
+| `flicker` | 0 to 1, default 0: how much it wavers (a lantern's flame is 1). |
+| `night_only` | `true`: lit from 18:00 to 6:00 only, as the game's town lamps. |
+
+- A light shines while Link is in its room or a room loaded with it, as an actor there would.
+- The HD game draws every point light in a pass of its own over the whole picture (the game's lanterns too), with a soft
+  falloff of its own: there is no limit of lights per wall or floor piece, and no need to split the ground round them.
+  Measured: 16 lights in one room at intensity 0.45 to 0.65 all draw as soft glows, on the floor and on a wall beside
+  them. How far a glow shows is mostly its intensity's doing; `radius_m` 3 and 12 gave glows of about the same size.
+- Up to 16 a room. The lights are the port's: no actor and no model. Put a lantern, a torch or a lamp (a decoration) at
+  the same place for something to see; a `light` actor's own glow stays its own colour.
 
 ### Light per room
 
@@ -210,13 +246,13 @@ A mod stage does the same with `lights` and the rooms' `light`:
 | `kit` | A room of the game whose materials, textures and light the room uses: a room number of the template, or `{"stage": "M_NewD2", "room": 3}` for a room of any stage. Default: the template's room of the room's own number. |
 | `ground` | The room's model: a `.glb` file of the package (see [The ground model](#the-ground-model)), or `"kit"`: the kit room itself, its models and its collision, as the game has it. |
 | `material` | Optional: the kit room's material the model is drawn with. Default: the kit room's main material, the one most of its triangles use. |
-| `materials` | Optional: the model's material names mapped to kit materials, for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
+| `materials` | Optional: the model's material names mapped to kit materials (up to 64), for a model with several materials. A model material that is also a kit material's name is drawn with that one. |
 | `textures` | Optional: up to 8 kit textures whose pictures this room replaces with the package's own PNGs, `{"<kit texture>": "assets/<name>.png"}` (see [New pictures for kit textures](#new-pictures-for-kit-textures)). |
-| `extra_materials` | Optional: up to 8 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
+| `extra_materials` | Optional: up to 64 new materials of the room's own, each a copy of a kit material with new pictures, `{"<new material>": {"from": "<kit material>", "textures": {"<kit texture>": "stage-tex/<name>.png"}}}`, for more surfaces than the kit room has texture slots (see [Extra materials](#extra-materials)). |
 | `packed_textures` | Optional: `true` stores all the room's own pictures the way the game stores its own, in about an eighth of the memory; a list (`["stage-tex/wall.png"]`) only those (see [Packed pictures](#packed-pictures)). Without it they are stored exactly. |
-| `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default) or `fall` (Link drops in from above). |
+| `spawns` | 1 to 8 spawn points: `point` (0 to 99, unique in the stage), `position`, `angle` in degrees (0 faces +z, 90 faces +x) and `start`: `stand` (the default), `fall` (Link drops in from above) or `door` with `door`, the index of a door between the spawn's room and another room in the stage's `doors` (0 = the first): Link comes through that door out of the spawn's room into the room on its other side, as the game's dungeon rooms are entered (its `SHUTTER_START`): he appears in the doorway, the door opens, he dashes a step through and it closes behind him. So list a door spawn in the room he comes from; an exit or warp to it names that room and its point (`place_in_stage` does this for you: standing in the room he comes into). The port puts a door spawn in the doorway itself, facing the other room (the game looks for the door within 10 units of the spawn). The door must be plain (`lock` `none`, no `back_switch`): a lock or bars would stay shut. |
 | `exits` | Up to 8 exits: an `id`, a `box` (`min` and `max` corners) and the place it leads `to`. |
-| `actors` | The game's actors (see [Actors](#actors)), up to 64 points of them: 64 pots, 32 ChuChus or 16 Darknuts, or a mix ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
+| `actors` | The game's actors (see [Actors](#actors)), up to 474 points of them, as long as the rooms loaded together fit the game's heaps and tables ([How many actors a room holds](#how-many-actors-a-room-holds)), and on top of them up to 24 decorations and ambient effects (see [Decorations and ambient effects](#decorations-and-ambient-effects)). A chest or darknut can have `then` (see [A quest through the stage](#a-quest-through-the-stage)). |
 | `floor` | Optional: the dungeon map's floor the room is on: 1 (1F, the default) to 5, or -1 (B1) to -5. |
 | `map_image` | Optional: a PNG of the package drawn as the room on the dungeon map in place of the picture made from its floor (see [The dungeon map](#the-dungeon-map)). |
 | `light` | Optional: the room's light: the name of one of the stage's `lights`, or a light of its own (see [Light per room](#light-per-room)). Default: the stage's light. |
@@ -292,6 +328,7 @@ A room's `actors` are the game's own actors, created by the game when the room l
 | `chest` | `item`: `small_key` (in a small chest), `map` or `compass` (in a larger one), `boss_key` or `heart_container` (in the big chest), or one of [the game's items](#chest-items). Link opens it from its front (the side `angle` faces). Each chest opens once per save. With `appears_on_switch`, `appears_when_enemies_dead` or `locked_until_switch` it waits (see [Switches and puzzles](#switches-and-puzzles)). |
 | `chuchu` | `variant` `green` (default), `red`, `blue`, `yellow` or `black`; `rime` is a green ChuChu for a guest mod (see [Enemy variants for guest mods](#enemy-variants-for-guest-mods)). |
 | `bokoblin` | `variant` `stick` (default), `shield` or `machete`. With a `path` it patrols (see [Patrolling Bokoblins](#patrolling-bokoblins)). |
+| `searchlight` | The Forsaken Fortress's searchlight: see [Searchlights](#searchlights). |
 | `keese` | `variant` `normal` (default) or `fire`. |
 | `darknut` | `variant` `darknut` (default), `shield`, `helmet` or `mighty`. |
 | `armos` | The stone Armos (`amos2`): it wakes when Link comes within `wake_radius` metres (1 to 25, default 6) and in its line of sight, hops after him, and is beaten from behind. `wakes_on_switch`: it sleeps until that switch is on (see [Enemies](#enemies)). |
@@ -353,26 +390,51 @@ run out of something a puzzle needs, put in a fixed one.
 
 ### How many actors a room holds
 
-A room has **64 points** for its actors, and up to 24 decorations and ambient effects on top (those have no points).
+A room has **474 points** for its actors, as many actors as Nintendo's fullest room places (Outset; most of them grass and
+flowers), and up to 24 decorations and ambient effects on top (those have no points). What really limits a room is what the
+game can hold: the rooms it loads together (see below) must fit its actor heap and its tables, or the stage is refused.
 
-| Points | Actors | So a room of nothing else holds |
-|---|---|---|
-| 1 | `pot`, `big_pot`, `tree`, `chest`, `light`, `heat_shimmer`, `crystal_switch`, `floor_switch`, `area_switch`, `and_switch`, `moving_platform`, `elevator`, `rotating_platform`, `spike_wall`, `blade_trap`, `big_gate`, `drop_ladder`, `light_bridge` | 64 |
-| 2 | `chuchu`, `keese`, `peahat`, `armos`, `torch`, `fire`, `lava_flame`, `floor_spikes`, `shutter`, `beamos` | 32 |
-| 4 | `bokoblin`, `darknut`, `wizzrobe`, `rising_stairs`, `lava` | 16 |
+| Points | Actors |
+|---|---|
+| 1 | `pot`, `big_pot`, `tree`, `chest`, `light`, `heat_shimmer`, `crystal_switch`, `floor_switch`, `area_switch`, `and_switch`, `moving_platform`, `elevator`, `rotating_platform`, `spike_wall`, `blade_trap`, `big_gate`, `drop_ladder`, `light_bridge` |
+| 2 | `chuchu`, `keese`, `peahat`, `armos`, `torch`, `fire`, `lava_flame`, `floor_spikes`, `shutter`, `beamos` |
+| 4 | `bokoblin`, `darknut`, `wizzrobe`, `rising_stairs`, `lava` |
 
-For example 20 pots and switches, 6 torches, 4 Keese and 6 Bokoblins are 20 + 12 + 8 + 24 = 64. One point more is
-refused, with what the points went on: `room 3: the room's actors (its decorations aside) take 65 points of the 64 a room
-holds (12 bokoblin x 4, 8 keese x 2, 1 pot x 1)`. `check_stage` gives each room's points (`room_actors`). A stage made for
-the former limit of 16 actors always fits: 16 of the heaviest are 64 points.
+One point more is refused, with what the points went on: `room 3: the room's actors (its decorations aside) take 476 points
+of the 474 a room holds (119 bokoblin x 4)`. `check_stage` gives each room's points (`room_actors`). A stage made for an
+earlier limit (16 actors, then 64 points) keeps fitting.
 
 **Rooms loaded together.** The game loads the rooms behind a room's doors and joins with it, and runs all their actors,
-seen or not. `check_stage` warns when a room and its neighbours have more than **224 points** together. There a decoration
-counts 1 (pennant, knight statue, pillar and tall barricade 2, tapestry 4), fireflies 1 each and rising stairs one a step
-(15, or 31). A hub with nine neighbours has room for about 22 points a room.
+seen or not. They share the game's actor heap (10 MiB: when it is full the game **crashes** while it makes the next actor),
+its object heap and its fixed tables, which leave out what they can't hold without a word. A stage is refused when the
+actors of a room and its neighbours together would need more than:
 
-Your own SDK v3 actors in a stage's room have the same budget of 64 points of their own, all enabled packages together, and
-are not in the 224 ([mod SDK v3](mod-sdk-v3.md)).
+| What | The game has | A stage may use | A pot | A light | A ChuChu | A Bokoblin | A Darknut | A Wizzrobe |
+|---|---|---|---|---|---|---|---|---|
+| actor heap | 10 MiB | 8.5 MiB | 11 KiB | 1 | 61 | 66 | 133 | 180 |
+| bodies (what Link bumps into, cuts, lifts) | 256 | 240 | 1 | | | 1 | 1 | |
+| attack shapes | 256 | 240 | | 1 | | | 1 | 3 |
+| targets (what Link can lock on to, hit) | 768 | 752 | 1 | 1 | | 4 | 13 | 4 |
+| colliders | 1280 | 1264 | 1 | 1 | 1 | 5 | 14 | 4 |
+| collision models (platforms, chests, gates) | 256 | 240 | | | | | | |
+| lights | 200 | 192 | | 1 | | 1 | | 3 |
+
+and half of the object heap (20 MiB). The rest stays for Link, his items, bombs and drops. Every kind's share is in
+`runtime/src/mods/room_actor_budget.h` (a moving platform or chest takes a collision model, a torch an attack shape, a
+light and two targets; a Bokoblin and a Darknut count their weapon and armour; a rising staircase one collision model a
+step); a kind nobody has measured counts as the worst of each. The refusal says what is over: `room 0: the game runs the
+actors of every room loaded with it (rooms 0, 1, 2, 3) and they would need more than it has: bodies 244 of 240`.
+`check_stage` gives what each room's neighbourhood uses (`room_actors[].loaded_use`). So a room alone holds, for example,
+240 pots, 48 Wizzrobes or 57 Darknuts; 200 pots, 190 lights and 84 trees make a room of 474 points that fits.
+
+Measured in such rooms (2026-12-05, a ground of 39,210 visible triangles, M3 Max, uncapped): 200 pots, 190 lights and 84 trees
+take 11 ms more of the game thread than the empty room (17.3 ms a logic step; the lights most of it); 240 pots 4 ms more; 52
+Wizzrobes used 9.2 of the actor heap's 10 MiB (so they count 180 KiB each and 48 is the most), 57 Darknuts 7.4. None of these
+rooms crashed. A full room of real actors is much heavier than Nintendo's 474, which are mostly grass: expect a Steam Deck or
+a phone to slow down in it.
+
+Your own SDK v3 actors in a stage's room have 64 points of their own, all enabled packages together, as in the game's own
+rooms, which already hold Nintendo's actors ([mod SDK v3](mod-sdk-v3.md)).
 
 Where the numbers come from (measured 2026-12-02 in the port, US game, 30 fps, uncapped, Apple M3 Max; the code is
 `runtime/src/mods/room_actor_budget.h`):
@@ -536,13 +598,21 @@ manifest names only the kind, the variant and these fields:
 | `wizzrobe` | `path` | byte 3: a room path the port writes from the points; it blinks to them at random |
 | `bokoblin` | `path`, `path_closed` | byte 2: a room path the port writes from the points, and type 0: it walks the path (`d_a_bk`'s patrol) |
 | `bokoblin` | `sight_m` | byte 1: how far it sees Link, in 10 units (1 to 25 m; default the game's own) |
+| `searchlight` | `path`, `path_closed` | byte 2: a room path the port writes from the points; the spot sweeps it |
+| `searchlight` | `sets` | angle x's high byte: the switch it turns on when it finds Link (instead of the fortress's catch and jail) |
+| `searchlight` | `caught` | angle x 0xFFFF: the fortress's catch; the stage's event list gets the fortress's catch events (`Search_Light_Find`, `_With_Barrel`, `_Wall`) and its stage change goes to the place instead of the jail (`majroom`) |
+| `searchlight` | `stops_on` | byte 3: a switch that keeps it still and dark (otherwise one never set) |
 
 ### Patrolling Bokoblins
 
 A Bokoblin with a `path` (2 to 16 points `{x, y, z}` in the room, where it stands on the room's floor) patrols it with
 the game's own patrol, as the guards of the Forsaken Fortress do: it walks from point to point and turns round at the
 ends, or goes round when `path_closed` is true. When it sees Link it comes after him and fights, and when he is gone it
-walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m.
+walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortress's guards see 5.5 m. The game's own
+patrol ignores that distance while it walks its path: it notices Link at a fixed 10 m, and only a standing Bokoblin
+uses its own. On a mod stage, a patrol that gives `sight_m` notices him at that distance while it patrols, too (the
+port gives it its own distance for its turn; with `WWHD_PATROL_TRACE=1` the log tells the distance each patrol
+noticed Link at). A patrol without `sight_m` and the game's own Bokoblins keep the game's 10 m.
 
 ```json
 {"id": "wall-guard", "actor": "bokoblin", "variant": "machete", "position": {"x": -800, "y": 700, "z": 0}, "sight_m": 5.5,
@@ -551,6 +621,36 @@ walks back to its path. `sight_m` sets how far it sees him; the Forsaken Fortres
 
 Put the points on the floor the Bokoblin walks, and keep its legs in mind on a narrow wall walk: it walks straight from
 point to point, so a corner needs a point of its own.
+
+### Searchlights
+
+`searchlight` places the Forsaken Fortress's own searchlight (`Search`): its lamp, the beam and the lit spot, with
+the game's sound, from the game's own files. Its `position` is the lamp: put it on a tower or a wall, high above the
+ground it sweeps.
+
+```json
+{"id": "tower-light", "actor": "searchlight", "position": {"x": 0, "y": 2600, "z": 3000}, "caught": {"room": 0, "point": 7},
+ "path_closed": true,
+ "path": [{"x": 1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 4200}, {"x": -1500, "y": 0, "z": 2200}, {"x": 1500, "y": 0, "z": 2200}]}
+```
+
+- `path`: 2 to 16 points on the ground; the spot moves from point to point at the game's pace (about 6 m a
+  second), round and round with `"path_closed": true`, as the fortress's lights do. Without a path it stands still.
+- What it does when it finds Link, one of these two:
+  - `caught`: it catches him as in the fortress. The game's own catch plays (the alarm music, the camera above
+    Link while he looks round and gives up, the same three shots as the fortress's: one for a barrel, one with his
+    back to a wall), and then he is sent to this place instead of the fortress's jail: `{"room": n, "point": n}`, a
+    spawn point of the stage, or with `"stage"` another stage (`"stage:<id>"` one of the package's, or a game stage).
+    Put him somewhere out of the light's reach, as the fortress's jail is.
+  - `sets`: the switch it turns on when it finds Link, instead of catching him. Anything that reads a switch can
+    react (a gate, a chest that appears, a scene). It keeps following Link for a while, then goes back to its path.
+- `stops_on`: a switch that, when it is on as the room is entered, keeps the light still and dark.
+- The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
+  (the fortress's lights that come on in a cutscene), which a mod stage's light has none of.
+- The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is
+  never caught (he is too close to be seen); walls between him and the lamp hide him; standing still inside a barrel
+  hides him too.
 
 An Armos standing on a light floor switch presses it, as Link does (the game's Armos counts as something riding the
 switch): a sleeping Armos placed on one (`wakes_on_switch`) holds it down from the start. An awake Armos chasing
@@ -604,8 +704,10 @@ When the package loads, the port changes `stage:<id>` to the stage's game name, 
 one on a game stage: it is made when Link enters its room, walks its path against the room's collision (your
 ground model's, as the stage was built: it stops at your walls), and a code mod finds it with `wwhd_actor_find`.
 Only the declaring package's own stages can be named; a stage that is not built (the player's game files can't make
-it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. The
-editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
+it) leaves the package's world content out, with "actor X: the package has no built stage Y" in the log. An
+actor's `room` must be one of the stage's rooms: in a room the stage doesn't have (renumbered or removed) the actor
+never appears, and the log and Check (`check_stage`) warn with "actor X is in room N of stage Y, which has no room
+N". The editor's actor commands (`add_actor`, `place_actor`) still place actors on game stages only.
 
 ### Chest items
 
@@ -613,7 +715,8 @@ Besides `small_key`, `map`, `compass`, `boss_key` and `heart_container`, a chest
 (the chest fits the item: rupees and small things in the small chest, equipment in the big one):
 
 - rupees: `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee`, `purple_rupee`, `orange_rupee`, `silver_rupee`;
-  `piece_of_heart`, `three_hearts`, `fairy`, `small_magic`, `large_magic`;
+  `heart_piece` (`piece_of_heart` is read too), `three_hearts`, `fairy`, `small_magic`, `large_magic` (the rupees'
+  `rupee_green`-style spelling of world chests is read as well);
 - ammunition: `bombs_5`, `bombs_10`, `bombs_20`, `bombs_30`, `arrows_10`, `arrows_20`, `arrows_30`;
 - spoils and bait: `joy_pendant`, `skull_necklace`, `boko_baba_seed`, `golden_feather`, `knights_crest`,
   `red_chu_jelly`, `green_chu_jelly`, `blue_chu_jelly`, `all_purpose_bait`, `hyoi_pear`;
@@ -725,7 +828,7 @@ opens, and play goes on. These gates do the same in a mod stage:
 |---|---|---|
 | `shutter` | `variant` `tower` (default; the Tower of the Gods' double shutter, `Htobi1`) | Its two halves (2.2 m wide together) slide 2 m apart, once: it stays open. |
 | `shutter` | `variant` `wind` (the Wind Temple's small shutter, `Htobi2`) | Opens; closes again (with its shot) when the switch goes off. |
-| `shutter` | `variant` `earth` (the Earth Temple's shutter, `Htobi3`) | Rises 3.5 m; closes again (with its shot) when the switch goes off. |
+| `shutter` | `variant` `earth` (the Earth Temple's shutter, `Htobi3`) | Rises 3.5 m; closes again (with its shot) when the switch goes off. Or, with `"opens_when_enemies_dead": true` instead of a `switch`: shut while its room has enemies, rising when the last is defeated (see below). |
 | `big_gate` | The Tower of the Gods' iron gate (`Htetu1`, 19 m wide, 23 m high) | Shakes, then sinks 23 m into the floor. Only the camera shot holds Link; the gate goes on sinking after it. |
 | `drop_ladder` | The Earth Temple's ladder (`Mhsg`) | Placed up on a ledge, it shakes and drops to the floor below. `length_m`: 4.5, 6 (default), 9, 12 or 15. |
 | `rising_stairs` | The Earth Temple's stairs (`Msdan`) | 15 steps rise out of the floor in a row along the side its `angle` faces (7.5 m, up 4 m). `"tall": true`: 31 steps up 8 m, without a shot (as the game's). |
@@ -738,6 +841,16 @@ opens, and play goes on. These gates do the same in a mod stage:
   {"id": "ledge", "actor": "drop_ladder", "switch": 12, "length_m": 9, "position": {"x": 1500, "y": 900, "z": 1480}, "angle": 180,
    "camera": {"position": {"x": 1500, "y": 1100, "z": 300}, "target": {"x": 1500, "y": 500, "z": 1400}, "seconds": 2.5}}
 ]
+```
+
+An earth shutter can also guard a fight the way the Earth Temple's do: `"opens_when_enemies_dead": true` and no
+`switch`. It stands shut while any enemy of its room is there (sleeping Armos count too), rises with its shot when the
+last one is defeated, and shuts again with its shot if an enemy appears in the room later. Only its own room's enemies
+count: put the fight's enemies in the gate's room and other enemies elsewhere. It can't stand before a door (it has no
+switch the door could take as bars): an enemies door (`"lock": "enemies"`) does that job.
+
+```json
+{"id": "court-gate", "actor": "shutter", "variant": "earth", "opens_when_enemies_dead": true, "position": {"x": 0, "y": 1800, "z": 720}, "angle": 180}
 ```
 
 `switch` is a switch name or number, as everywhere in the puzzle kit (a floor switch, a crystal, an AND, ...).
@@ -830,7 +943,8 @@ platform's move (`daHmlif_c::lift_normal_move`) brings it onto the point at its 
 the game's move start it again from a standstill. The rest counts 30 Hz frames, so it is the same at every frame rate.
 
 None of them takes `scale` (the game sizes their collision without it). A `floor_spikes` tile, a blade trap and a
-Beamos count as actors like any other: a room of spikes uses two of its 64 points per 1.5 m tile.
+Beamos count as actors like any other: a room of spikes uses two of its 474 points per 1.5 m tile (and an attack shape,
+a body and two collision models of the rooms loaded together).
 
 - A piece that moves takes room to move: leave the ground model open where a platform travels, an elevator rises or
   a spike wall comes up (the spike wall is under the floor while hidden: model no floor of your own there, or a thin
@@ -1059,13 +1173,13 @@ to the other (a small floor far below) so Link never leaves the first room there
 
 ### A quest through the stage
 
-A stage's chests, darknuts, entries and warps can move a quest of the package on, with `then`: the same
+A stage's chests, darknuts, bokoblins, entries and warps can move a quest of the package on, with `then`: the same
 story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `scene`):
 
 | On | `then` runs when |
 |---|---|
 | a chest (`"actor": "chest"`) | Link opens it |
-| a darknut (`"actor": "darknut"`) | it is defeated (by the sword, or falling off the stage) |
+| a darknut or bokoblin (`"actor": "darknut"`, `"bokoblin"`) | it is defeated (by the sword, or falling off the stage) |
 | an entry | Link takes it (an updraft: when the wind starts to lift him) |
 | a return warp | Link steps into it, as the warp light takes him |
 
@@ -1076,8 +1190,13 @@ story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `sce
 
 Quest steps only go forward, so a chest opened before the step it belongs to (the heart container before
 the guardian falls) moves the quest past the steps in between, and a step reached twice changes nothing.
-A defeated darknut stays defeated: the port gives it one of the save group's switches, which the game sets
-when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+A defeated darknut or bokoblin stays defeated: the port gives it one of the save group's switches, which the
+game sets when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+
+A darknut or bokoblin can instead set a switch of the stage when it is defeated, with `"sets"` (a name or a number,
+as a puzzle piece's): the enemy's own death switch (d_a_bk's and d_a_tn's, their home angle z), which the game turns
+on when it falls, and the enemy stays defeated. A lamp worked by a bokoblin operator goes out for good when its
+operator falls, for example. `sets` and `then` are not used together.
 
 A quest step's `place` can be inside one of the package's own stages: `{"stage": "stage:sky", "room": 1,
 "sea": {"x": -194790, "z": 314530}, "x": 0, "y": 200, "z": 3600}`. The sea chart's ring goes to the `sea`
@@ -1106,13 +1225,14 @@ want it around the origin, and make the spawns, exits and doors fit it.
 - **Visible meshes** are drawn with the kit room's materials and textures; your model's texture coordinates
   (and vertex colours, when it has them) are used, its own textures are not (a room can give kit textures new
   pictures: [New pictures for kit textures](#new-pictures-for-kit-textures), and have materials of its own:
-  [Extra materials](#extra-materials)). Up to 20000 visible triangles per
-  room, with materials from up to four of the kit room's models.
+  [Extra materials](#extra-materials)). Up to 40000 visible triangles per
+  room (Nintendo's fullest room, Hyrule Castle's, has 34,584), with materials from up to four of the kit room's models.
 - **Collision**: meshes or nodes whose name ends in `_col` are the room's collision and are not drawn. Their
   material names choose the surface, as for world objects: `col_stone`, `col_grass`, `col_wood`, `col_sand`,
   `col_metal`, `col_wall`, `col_objects`, `col_climb`, `col_hookshot`, `col_water` (swimmable), `col_shallow`,
   `col_waterfall`, `col_ice`, `col_void`, `col_lava` (see [Lava](#lava)). Without a `_col` mesh, the visible triangles are the collision, on
-  stone (or on the surface a `col_` material name gives). Up to 20000 collision triangles per room.
+  stone (or on the surface a `col_` material name gives). Up to 20000 collision triangles per room (Nintendo's most is
+  Windfall's 5,159): a room with more visible triangles than that needs a `_col` mesh of its own.
 - Faces are seen from the side their normal points to; for a room seen from inside, the walls and ceiling
   face inwards.
 - **Give each kind of surface its own named material** (`floor`, `wall`, `ceiling`, ...) and map the names to
@@ -1322,9 +1442,29 @@ textures.
 - The copy's pictures are textures of their own: the room's `textures` overrides don't change them, and they don't
   change the kit material or its other copies. In the example the walls show `frost_wall.png`, the plinth
   `wall_lower.png` and the pillars `pillar.png`, all three with the kit's wall shader.
-- Up to 8 extra materials per room, with up to 8 different pictures among them (a picture several of them use counts
-  once), on top of the 8 `textures` overrides. A copy the ground model doesn't use is left out (the build's metadata
+- Up to 64 extra materials per room, with up to 64 different pictures among them (a picture several of them use counts
+  once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
+- `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
+  light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
+  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
+  Up to 30 blended extra materials a room (Windfall has 30 blended materials).
+- `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling
+  water, a scrolling glow) instead of its own kit material's. It must be a material of the same kit model with a texture
+  animation (the builder says when it isn't). Up to 8 a room (Nintendo's most: 8 scrolling materials). A copy the ground model doesn't use is left out (the build's metadata
   lists it under `unused_extra_materials`).
+- `"scroll"` moves the copy's picture on its own: `{"u": 0, "v": 0.4}` is 0.4 repeats of the picture a second along its
+  V (flowing water, drifting fog, a conveyor), -10 to 10 on each axis. `"wobble": {"u": 0.06, "seconds": 3}` adds a sway
+  of up to one repeat on each axis (`u`, `v`, 0 to 1; `v` a quarter turn behind `u`) with that period (0.5 to 20 s): the
+  slow shimmer of water. The port writes the copy a texture animation of its own, as the game's lava and waterfalls have
+  (a translation of its first picture): into the kit model's animation when it has one, so the speed is rounded to a
+  whole number of repeats over its length (Dragon Roost's cavern rooms: 14 s, steps of 0.07 a second), else into one of
+  20 s (steps of 0.05). The kit material's shader must apply the texture matrix, and not all do: Dragon Roost Cavern's
+  floor (`M_NewD2` room 12, `E3mR00jimen1_v`) flows, the Earth Temple's (`M_Dai` room 3, `GDR03yuka_v`) stays still with
+  the same scroll. Try the `from` material in the game; a kit material the game itself scrolls (its lava, its waterfalls)
+  always moves.
+  Up to 8 a room (Nintendo's most). Example:
+  `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
@@ -1350,6 +1490,13 @@ also for a picture that several rooms use. Without the field a room is the same 
 | 1024 x 1024 | 5.4 MiB | 0.67 MiB | 1.34 MiB |
 | 512 x 512 | 1.4 MiB | 0.17 MiB | 0.34 MiB |
 | 256 x 256 | 0.36 MiB | 0.04 MiB | 0.09 MiB |
+| 2048 x 2048 | — | 2.7 MiB | 5.3 MiB |
+| 4096 x 4096 | — | 10.7 MiB | 21.3 MiB |
+
+- **Sizes.** A packed picture may be up to 4096 x 4096 (the game's own room pictures reach 4096, at Windfall and in Ganon's
+  Tower), one stored exactly up to 1024. The packed pictures of a room may take 16 MiB together (Windfall's take 14.2 MB):
+  one 4096 x 4096 picture and some smaller ones. A picture's PNG may be up to 32 MiB. Packing a 4096 x 4096 picture takes the
+  port a while once, when the stage is first built.
 
 - **What it costs.** A block has two colours of its own and two between them. Walls, stone, wood, soft shades and single lines
   on one colour come out very close to the picture. A block with three different colours (a two-coloured gold line on
@@ -1363,7 +1510,8 @@ also for a picture that several rooms use. Without the field a room is the same 
   a hint where to look; judge it in the game.
 - `check_stage` counts packed pictures with their packed size.
 - The format is the game's own (BC1, or BC3 for a picture with transparent parts, in its tiling), so it looks the same on every
-  graphics card. A phone without support for it unpacks the pictures as it does the game's.
+  graphics card. A phone without support for it unpacks the pictures as it does the game's: a 4096 x 4096 one becomes 85 MiB
+  of texture memory there.
 - Versions of the port from before this field refuse a package that has it.
 
 ### Memory
@@ -1562,7 +1710,7 @@ prepared yet.
   main model, the actors and the fog; the sky colours and the colours of the kit's water, lava and sea models stay
   the row's.
 - A stage has at most 16 rooms, 16 doors, 32 joins, 8 spawns, 8 exits and 8 camera zones (32 eyes) per room, 4 entries and 4 warps; a room at
-  most 64 points of actors ([How many actors a room holds](#how-many-actors-a-room-holds)) and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
+  most 474 points of actors, within what the rooms loaded together may take ([How many actors a room holds](#how-many-actors-a-room-holds)) and 24 decorations and ambient effects (4 of them ambient effects), and a save group 32 chests and 64 game-set switches (doors and enemies, from 127 down to 64).
 - A return warp has no light of its own; mark its spot in the ground model.
 - The rooms loaded together (a room and its doors' and joins' rooms) share about 96 MiB of room archives with
   the stage archive; see [Memory](#memory).

@@ -14,7 +14,12 @@
 #include <map>
 #include <set>
 namespace static_models {
-inline constexpr size_t kMaxSourceBytes=8*1024*1024;
+// A model's GLB file: big enough for a detailed model's pictures as PNG (eight 2048 x 2048 photographs take about 50 MiB); only
+// the host reads it, the game gets the converted archive.
+inline constexpr size_t kMaxSourceBytes=64*1024*1024;
+// The converted archive (tools/story_mods/actor_model.py, skinned_actor_model.py: stored, not packed): a detailed model's
+// 23 MiB of pictures, its vertices and the template's shaders
+inline constexpr size_t kMaxArchiveBytes=32*1024*1024;
 inline constexpr unsigned kMaxVertices=4096,kMaxTriangles=8192,kMaxTextureDimension=512;
 // a collision mesh (story_world_collision_mesh.h MaxVertices/MaxTriangles)
 inline constexpr unsigned kMaxCollisionVertices=8192,kMaxCollisionTriangles=8192;
@@ -25,14 +30,15 @@ inline constexpr double kMaxCollisionExtent=100000;
 // take at most 1 MiB decoded (one 512 x 512 RGBA8 texture, the single-material maximum).
 inline constexpr unsigned kMaxMaterials=16,kMaxPrimitives=32;
 inline constexpr size_t kMaxTextureBytes=1024*1024;
-// What a model may have. A skinned model with "detail": "high" (docs/mod-sdk-v3.md "Detailed models") has its pictures
-// compressed with smaller copies on the player's machine (actor_textures_bc.h), so they are counted as they are stored: half
-// a byte a texel for an opaque one, one byte for one a cut-out uses, and a third more for the smaller copies. The 5 MiB
-// are between Ganondorf's (3.5 MiB, the whole archive) and Molgera's; a graphics chip without the format
-// (many phones) unpacks them to four to eight times as much.
+// What a model may have. A model with "detail": "high" (static or skinned, docs/mod-sdk-v3.md "Detailed models") has its
+// pictures compressed with smaller copies on the player's machine (actor_textures_bc.h), so they are counted as they are
+// stored: half a byte a texel for an opaque one, one byte for one a cut-out uses, and a third more for the smaller copies.
+// The high limits are Nintendo's own largest (measured in the game's 242 object archives): 23,662 vertices (Forest Haven's
+// room), 11,856 triangles (a figurine), 2,048 pixels a side and 23 MB of textures in one archive (the figurine archives;
+// bosses take 6.8 to 8.8 MB). A graphics chip without the format (many phones) unpacks them to four to eight times as much.
 struct Limits {unsigned vertices=kMaxVertices,triangles=kMaxTriangles,texture_side=kMaxTextureDimension;size_t stored_textures=0;};
 inline constexpr Limits kStandard{};
-inline constexpr Limits kHigh{8192,12288,1024,5*1024*1024};
+inline constexpr Limits kHigh{24576,16384,2048,23*1024*1024};
 inline constexpr const Limits& limits(bool high){return high?kHigh:kStandard;}
 struct Image {size_t offset=0,size=0;unsigned width=0,height=0;bool cutout=false;};
 // texture_width/height and image_offset/size describe the first image; images lists them all.
@@ -198,9 +204,11 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         if(image.get("uri").type!=Value::Null||image.get("mimeType").string()!="image/png")return fail("model needs embedded base colour PNG on UV0");
         size_t off,len,stride;if(!view(image.get("bufferView"),off,len,stride)||stride||len<33)return fail("invalid embedded image");const auto* png=b.data()+base+off;
         if(std::memcmp(png,"\x89PNG\r\n\x1a\n",8)||be32(png+8)!=13||std::memcmp(png+12,"IHDR",4)||png[24]!=8||(png[25]!=2&&png[25]!=6)||png[26]||png[27]||png[28])return fail("texture needs noninterlaced RGB/RGBA8 PNG");
-        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>limit.texture_side||h>limit.texture_side||w%64||h%8)return fail("model texture exceeds "+std::to_string(limit.texture_side)+" pixels");
+        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>limit.texture_side||h>limit.texture_side||w%64||h%8){const std::string name=image.get("name").type==Value::String&&!image.get("name").text.empty()?image.get("name").text:"texture "+std::to_string(found.size()+1);
+            return fail(name+" is "+std::to_string(w)+" x "+std::to_string(h)+": its width must be a multiple of 64 and its height a multiple of 8, each at most "+
+                        std::to_string(limit.texture_side)+(limit.texture_side<kHigh.texture_side?" (or "+std::to_string(kHigh.texture_side)+" with \"detail\": \"high\")":std::string()));}
         const bool cutout=cutout_image[found.size()];stored+=compressed_bytes(w,h,cutout);
-        if(limit.stored_textures&&stored>limit.stored_textures)return fail("the compressed textures of one model take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 1024 x 1024 texture takes 0.7 MiB, one a cut-out uses 1.3 MiB)");
+        if(limit.stored_textures&&stored>limit.stored_textures)return fail("the compressed textures of one model take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 2048 x 2048 texture takes 2.7 MiB, one a cut-out uses 5.3 MiB)");
         texture_bytes+=size_t(w)*h*4;if(!limit.stored_textures&&texture_bytes>kMaxTextureBytes)return fail("the textures of one model take more than 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)");
         bool image_data=false,ended=false;size_t cursor=8;
         while(cursor<len){if(len-cursor<12)return fail("truncated PNG chunk");const size_t count=be32(png+cursor);if(count>len-cursor-12)return fail("PNG chunk outside image");const auto* kind=png+cursor+4;

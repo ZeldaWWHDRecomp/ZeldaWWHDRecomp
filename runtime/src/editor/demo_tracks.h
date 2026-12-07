@@ -23,8 +23,11 @@ inline constexpr double kDemoFps = 30;  // demo frames are the game's 30 Hz cuts
 //  "warnings"?: what the demo can't show (demo_warnings)
 Value demo_lanes(const Value& manifest, const Value& step);
 // What the step can't show although the game plays it: an actor whose position keys never come into
-// the demo camera's view, Link without a position key (he stays where he stands). One line each.
-std::vector<std::string> demo_warnings(const Value& step);
+// the demo camera's view, Link without a position key (he stays where he stands); and at each spoken line with a
+// "speaker" (a demo actor): the speaker out of the camera's view or turned away from it, Link not facing them. One line each.
+// `standing`: Link's place when the demo starts, if known (the scene preview has the game's): Link without position
+// keys stands there, his keys with "position_relative" are offsets from it; without it Link isn't judged.
+std::vector<std::string> demo_warnings(const Value& step, const WorldPoint* standing = nullptr);
 
 // The demo at `frame`: {"camera"?: {"eye", "target", "fovy", "roll"}, "actors": [{"id", "position"?,
 // "rotation"?, "scale"?}]} in world coordinates (`origin` and `angle` place an "origin": "link" demo:

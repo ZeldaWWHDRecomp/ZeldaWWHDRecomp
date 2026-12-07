@@ -1632,6 +1632,27 @@ static void test_virtual_actions() {
 }
 
 // issue #626: the slow walk, a third virtual action that scales the left stick while held
+static void test_stick_readout() {
+    // issue #854: a receiver that delivers 0.91 up: the preview says so, and the length after the 15% dead zone
+    Mapping m = Mapping::defaults();
+    float v[kPadCount] = {};
+    CHECK(stick_readout(v, false, 0, 0).empty());  // at rest: nothing
+    v[kPadLSUp] = 0.9072f;
+    v[kPadLSRight] = 0.01f;  // drift below 0.02: left out
+    input::PadState s = controller_state(m, v);
+    CHECK(std::fabs(s.ly - 0.8908f) < 1e-3f);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 0.89");
+    v[kPadLSRight] = 0.42f;  // two directions: both raw, then the length
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly).rfind("\u21910.91 \u21920.42 \u00B7 ", 0) == 0);
+    CHECK(stick_readout(v, true, 0, 0).empty());  // the right stick rests
+    // with Left stick range 112% the same stick reaches full
+    m.left_range = 1.12f;
+    v[kPadLSRight] = 0;
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 1.00");
+}
+
 static void test_slow_walk() {
     auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
     Mapping m = Mapping::defaults();
@@ -1729,11 +1750,240 @@ static void test_slow_walk() {
     apply_gamecube(g);
     std::string saved = to_json(g);
     const std::string tail = ", \"" + std::string(pad_id(kPadNone)) + "\"]";
-    const size_t at = saved.find(tail, saved.find("\"previous\""));
-    CHECK(at != std::string::npos);
-    saved.replace(at, tail.size(), "]");
+    // (three actions less: the slow walk and the two menu bindings of issue #858 came later)
+    for (int i = 0; i < 3; i++) {
+        const size_t at = saved.find(tail, saved.find("\"previous\""));
+        CHECK(at != std::string::npos);
+        saved.replace(at, tail.size(), "]");
+    }
     CHECK(from_json(saved, r, &err) && r.preset.saved);
     CHECK(restore_pad_preset(r) && r.pad == Mapping::defaults().pad);
+}
+
+// issue #858: Menu confirm / Menu back, the menus' A and B on inputs of their own
+static void test_menu_bindings() {
+    const uint32_t A = input::kA, B = input::kB, X = input::kX, Y = input::kY;
+    CHECK(is_menu(kMenuConfirm) && is_menu(kMenuBack) && !is_menu(kA) && !is_virtual(kMenuConfirm));
+    CHECK(menu_target(kMenuConfirm) == kA && menu_target(kMenuBack) == kB);
+    CHECK(action_bit(kMenuConfirm) == 0 && action_virtual(kMenuBack) == 0);
+    CHECK(action_from_id("MenuConfirm") == kMenuConfirm && action_from_id("MenuBack") == kMenuBack);
+    CHECK(std::string(action_label(kMenuConfirm)) == "Menu confirm" && std::string(action_label(kMenuBack)) == "Menu back");
+    // defaults: unbound, and every input gives the menus exactly what it gives play (no change)
+    const Mapping d = Mapping::defaults();
+    CHECK(d.pad[kMenuConfirm] == kPadNone && d.pad[kMenuBack] == kPadNone);
+    CHECK(d.keys[kMenuConfirm][0] == kNoKey && d.keys[kMenuBack][1] == kNoKey);
+    CHECK(conflict_count(d) == 0);
+    for (int p = 1; p < kPadCount; p++) {
+        float v[kPadCount] = {};
+        v[p] = 1;
+        const auto s = controller_state(d, v);
+        CHECK(s.menu_on == 0 && s.menu_off == 0 && menu_buttons(s) == s.buttons);
+    }
+    for (int k = 0; k < 256; k++) {
+        const auto s = press(d, {k});
+        CHECK(s.menu_on == 0 && s.menu_off == 0);
+    }
+    // the issue's set-up on an Xbox pad by position (south = Wii U B, east = A, west = Y, north = X): the sword
+    // (B) on north instead, X on south; menus confirm on south and go back on east
+    Mapping m = d;
+    m.pad[kB] = kPadY;   // north: the sword in play
+    m.pad[kX] = kPadA;   // south: an item in play
+    m.pad[kMenuConfirm] = kPadA;
+    m.pad[kMenuBack] = kPadB;
+    CHECK(!has_conflict(m, kMenuConfirm) && !has_conflict(m, kMenuBack) && conflict_count(m) == 0);
+    auto pad = [&](const Mapping& mm, std::initializer_list<int> held) {
+        float v[kPadCount] = {};
+        for (int p : held) v[p] = 1;
+        return controller_state(mm, v);
+    };
+    auto south = pad(m, {kPadA}), east = pad(m, {kPadB}), north = pad(m, {kPadY});
+    CHECK(south.buttons == X && menu_buttons(south) == A);   // play: the item; menus: confirm only
+    CHECK(east.buttons == A && menu_buttons(east) == B);     // play: A (action); menus: back
+    CHECK(north.buttons == B && menu_buttons(north) == X);   // play: the sword; menus: X, moved off south (item menu)
+    {
+        const auto v = menu_view(m.pad);
+        CHECK(v[kA] == kPadA && v[kB] == kPadB && v[kX] == kPadY && v[kY] == kPadX);
+        CHECK(v[kMenuConfirm] == kPadNone && v[kMenuBack] == kPadNone);
+        for (int a = kL; a < kScreenshot; a++) CHECK(v[a] == m.pad[a]);  // the rest unchanged
+        CHECK(menu_view(d.pad) == ([&] { auto x = d.pad; return x; })());  // no menu bindings: unchanged
+    }
+    CHECK(menu_buttons(pad(m, {kPadX})) == Y);               // west stays Y in both
+    CHECK(menu_buttons(pad(m, {kPadA, kPadB})) == (A | B));
+    // a confirm on a button no game action uses: only the menus read it
+    Mapping p = d;
+    p.pad[kMenuConfirm] = kPadRightPaddle1;
+    auto paddle = pad(p, {kPadRightPaddle1});
+    CHECK(paddle.buttons == 0 && menu_buttons(paddle) == A);
+    CHECK(menu_buttons(pad(p, {kPadB})) == 0 && pad(p, {kPadB}).buttons == A);  // A's own input: play only
+    CHECK(menu_buttons(pad(p, {kPadA})) == B);  // Menu back unbound: B's input still goes back
+    // keyboard: the same per key; an unbound key slot leaves A's keys confirming
+    Mapping k = d;
+    k.keys[kMenuConfirm] = {kVK_ANSI_I, kNoKey};  // I: the Wii U's Y in play
+    auto i = press(k, {kVK_ANSI_I});
+    CHECK(i.buttons == Y && menu_buttons(i) == A);
+    auto kk = press(k, {kVK_ANSI_K});
+    CHECK(kk.buttons == A && menu_buttons(kk) == Y);  // A's freed key carries Y (moved off I) in menus
+    CHECK(menu_key_view(k)[kY][0] == kVK_ANSI_K && menu_key_view(k)[kA][0] == kVK_ANSI_I);
+    CHECK(menu_buttons(press(k, {kVK_ANSI_J})) == B);
+    // the keyboard's binding does not change a controller's (and the other way round)
+    CHECK(menu_buttons(pad(k, {kPadB})) == A && menu_buttons(press(m, {kVK_ANSI_K})) == A);
+    // combine / merge_buttons: each device's own menu buttons add up
+    {
+        const auto both = combine(south, pad(d, {kPadY}));  // a second pad (default) holds its X (north)
+        CHECK(both.buttons == X && menu_buttons(both) == (A | X));
+        input::PadState s = pad(m, {kPadA});
+        merge_buttons(s, press(d, {kVK_ANSI_L}));  // the keyboard's X
+        CHECK(s.buttons == X && menu_buttons(s) == (A | X));
+        input::PadState t = press(d, {kVK_ANSI_K});
+        merge_buttons(t, east);
+        CHECK(t.buttons == A && menu_buttons(t) == (A | B));
+    }
+    // Start as a modifier (GameCube chords) holds the menu buttons back alike
+    {
+        Mapping g = d;
+        g.pad[kMenuConfirm] = kPadMenu;
+        g.pad[kHome] = kPadStartRight;
+        StartGate gate;
+        float v[kPadCount] = {};
+        v[kPadMenu] = 1;
+        auto s = gate.read(g, v, 1.0);
+        CHECK(s.buttons == 0 && menu_buttons(s) == 0);  // held: a modifier
+        v[kPadMenu] = 0;
+        s = gate.read(g, v, 1.05);
+        CHECK(s.buttons == input::kPlus && menu_buttons(s) == A);  // the tap: Plus in play, confirm in menus
+    }
+    // MenuGate: menus read the menu buttons, play the buttons
+    {
+        MenuGate g;
+        CHECK(g.apply(south, false) == A);
+        // the message closes with south still held: play does not get its item until it is let go
+        CHECK(g.apply(south, true) == 0);
+        CHECK(g.apply(south, true) == 0);
+        input::PadState none;
+        CHECK(g.apply(none, true) == 0);
+        CHECK(g.apply(south, true) == X);  // pressed again: the item
+        // an item held when a menu opens does not confirm in it until let go
+        CHECK(g.apply(south, false) == 0);
+        CHECK(g.apply(none, false) == 0 && g.apply(south, false) == A);
+        // a button the bindings do not change is never held back
+        MenuGate h;
+        auto west = pad(m, {kPadX});
+        CHECK(h.apply(west, true) == Y && h.apply(west, false) == Y && h.apply(west, true) == Y);
+        // defaults: nothing held back at any change
+        MenuGate z;
+        auto a = pad(d, {kPadB});
+        CHECK(z.apply(a, false) == A && z.apply(a, true) == A && z.apply(a, false) == A);
+        // a fresh press on the very poll of a change counts when the bindings do not move it
+        MenuGate f;
+        CHECK(f.apply(none, false) == 0 && f.apply(a, true) == A);
+    }
+    // the overlay's confirm / back / X / Y inputs
+    CHECK(menu_faces(d.pad) == (std::array<int, 4>{kPadB, kPadA, kPadY, kPadX}));
+    CHECK(menu_faces(m.pad) == (std::array<int, 4>{kPadA, kPadB, kPadY, kPadX}));  // X's south moves to the freed north
+    {
+        // only confirm bound, on B's input (south by position): back takes A's input (east), the two swap
+        Mapping o = d;
+        o.pad[kMenuConfirm] = kPadA;
+        CHECK(menu_pads(o.pad) == (std::array<int, 2>{kPadA, kPadB}));
+        CHECK(menu_faces(o.pad) == (std::array<int, 4>{kPadA, kPadB, kPadY, kPadX}));
+        CHECK(menu_buttons(pad(o, {kPadA})) == A && menu_buttons(pad(o, {kPadB})) == B);
+        CHECK(pad(o, {kPadA}).buttons == B && pad(o, {kPadB}).buttons == A);  // play unchanged
+        Mapping ob = d;  // the same from the other side: back on A's input
+        ob.pad[kMenuBack] = kPadB;
+        CHECK(menu_pads(ob.pad) == (std::array<int, 2>{kPadA, kPadB}));
+        CHECK(menu_buttons(pad(ob, {kPadA})) == A && menu_buttons(pad(ob, {kPadB})) == B);
+        // keyboard: confirm on J (B's key) gives back K and Space (A's keys)
+        Mapping ok = d;
+        ok.keys[kMenuConfirm] = {kVK_ANSI_J, kNoKey};
+        CHECK(menu_keys(ok)[1] == ok.keys[kA]);
+        CHECK(menu_buttons(press(ok, {kVK_ANSI_J})) == A && menu_buttons(press(ok, {kVK_Space})) == B);
+        CHECK(menu_buttons(press(ok, {kVK_ANSI_K})) == B && press(ok, {kVK_ANSI_K}).buttons == A);
+        // confirm elsewhere: no swap, back stays B's
+        CHECK(menu_pads(p.pad) == (std::array<int, 2>{kPadRightPaddle1, kPadNone}));
+        Mapping q = d;
+        q.pad[kMenuConfirm] = kPadY;  // confirm on north, X's input: X moves to the freed east (A's input)
+        CHECK(menu_faces(q.pad) == (std::array<int, 4>{kPadY, kPadA, kPadB, kPadX}));
+        Mapping n;
+        n.pad.fill(kPadNone);
+        CHECK(menu_faces(n.pad) == (std::array<int, 4>{kPadB, kPadA, kPadY, kPadX}));  // unbound: by position
+    }
+    // conflicts: a menu binding shares with play's buttons, not with the other menu binding or the screenshot
+    {
+        Mapping c = d;
+        c.pad[kMenuConfirm] = c.pad[kMenuBack] = kPadRB;
+        CHECK(has_conflict(c, kMenuConfirm) && has_conflict(c, kMenuBack));
+        c.pad[kMenuBack] = kPadNone;
+        CHECK(!has_conflict(c, kMenuConfirm));
+        c.keys[kMenuConfirm] = c.keys[kScreenshot];
+        CHECK(has_conflict(c, kMenuConfirm));
+        c.keys[kMenuConfirm] = {kVK_Return, kNoKey};  // Plus's key: fine (only the menus read it as confirm)
+        CHECK(!has_conflict(c, kMenuConfirm));
+    }
+    // JSON: saved and read back; older files (no entries) keep them unbound; GameCube's preset clears them
+    {
+        std::string err;
+        Mapping r, w = m;
+        w.keys[kMenuBack] = {kVK_ANSI_G, kVK_Escape};
+        const std::string text = to_json(w);
+        CHECK(text.find("\"MenuConfirm\": \"" + std::string(pad_id(kPadA)) + "\"") != std::string::npos);
+        CHECK(from_json(text, r, &err) && err.empty() && r == w);
+        CHECK(from_json(R"({"version":2,"options":{"format":2}})", r, &err) && r.pad[kMenuConfirm] == kPadNone &&
+              r.keys[kMenuBack][0] == kNoKey);
+        Mapping g = w;
+        apply_gamecube(g);
+        CHECK(g.pad[kMenuConfirm] == kPadNone && g.pad[kMenuBack] == kPadNone);
+        CHECK(restore_pad_preset(g) && g.pad == w.pad);
+        // a GameCube preset saved before the menu bindings (two actions less) restores, menus unbound
+        Mapping h = d;
+        apply_gamecube(h);
+        std::string saved = to_json(h);
+        const std::string tail = ", \"" + std::string(pad_id(kPadNone)) + "\"]";
+        for (int i = 0; i < 2; i++) {
+            const size_t at = saved.find(tail, saved.find("\"previous\""));
+            CHECK(at != std::string::npos);
+            saved.replace(at, tail.size(), "]");
+        }
+        CHECK(from_json(saved, r, &err) && r.preset.saved && restore_pad_preset(r) && r.pad == d.pad);
+        // a controller's own bindings carry them too
+        Mapping pr = d;
+        Mapping::Controller c;
+        c.guid = "03000000de280000ff11000001000000";
+        c.name = "Pad";
+        c.pad = m.pad;
+        pr.controllers.push_back(c);
+        CHECK(from_json(to_json(pr), r, &err) && r.controllers.size() == 1 && r.controllers[0].pad[kMenuConfirm] == kPadA);
+    }
+    // the button pictures: in play the menu bindings change nothing; in menus (menu_prompt_view) the A picture is
+    // Menu confirm's button
+    {
+        Mapping q = d;
+        q.pad[kMenuConfirm] = kPadA;
+        q.pad[kMenuBack] = kPadB;
+        for (PadFamily fam : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo})
+            CHECK(prompt_style(q, fam) == prompt_style(d, fam));
+        const auto play = prompt_style(d, PadFamily::kXbox), menus = prompt_style(menu_prompt_view(q), PadFamily::kXbox);
+        CHECK(play.buttons[0] == 1 && play.buttons[1] == 0);    // play: A is the right button, B the bottom one
+        CHECK(menus.buttons[0] == 0 && menus.buttons[1] == 1);  // menus: A (confirm) bottom, B (back) right
+        CHECK(prompt_style(menu_prompt_view(d), PadFamily::kXbox) == play);  // no menu bindings: the same
+        Mapping kq = d;
+        kq.keys[kMenuConfirm] = {kVK_ANSI_G, kNoKey};
+        CHECK(prompt_key_label(menu_prompt_view(kq), kA) == "G" && prompt_key_label(kq, kA) == "K");
+        // the hosts report the context; only a set with menu bindings rebuilds the prompts
+        set_current(d, false);
+        uint32_t g0 = generation();
+        set_menu_context(true);
+        CHECK(menu_context() && generation() == g0);
+        set_menu_context(false);
+        set_current(q, false);
+        g0 = generation();
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);  // no change: no rebuild
+        set_menu_context(false);
+        CHECK(generation() == g0 + 2 && !menu_context());
+        set_current(Mapping::defaults(), false);
+    }
 }
 
 static void test_play_buttons() {
@@ -2624,6 +2874,8 @@ int main() {
     test_files();
     test_virtual_actions();
     test_slow_walk();
+    test_menu_bindings();
+    test_stick_readout();
     test_play_buttons();
     test_displace_rules();
     test_prompt_after_jump_remap();

@@ -29,6 +29,8 @@ inline bool enabled() { return launch_mode(); }
 
 // While each mod's manifest loads (guest_mods.cpp load_world): packages with actors, models, scenes or quests.
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest);
+// guest memory of the editor's own game objects (defeat_enemies' light-arrow colliders), reserved at the start
+void reserve_guest_memory();
 
 // The command layer (any thread but the game thread inside a pass; serialised).
 Value run(const std::string& command, const Value& params = Value());

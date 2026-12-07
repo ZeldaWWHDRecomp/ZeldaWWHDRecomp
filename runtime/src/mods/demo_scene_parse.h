@@ -55,7 +55,7 @@ inline bool hexbytes(const Value& v, std::vector<uint8_t>& out, size_t max) {
 // demo itself always plays from the port's virtual archive, so the game's checks of the running
 // demo's archive name (Demo04, Demo08, Demo29, Demo37, Demo45, Demo46) never see these names.
 inline bool resource(const Value& v, const char* ext, Resource& out, std::string& why) {
-    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop"})) return fail(why, "resource needs archive and file");
+    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop", "blend"})) return fail(why, "resource needs archive and file");
     out.archive = v.get("archive").string();
     out.file = v.get("file").string();
     if (!plain(out.archive, 11)) return fail(why, "invalid archive name \"" + out.archive + "\"");
@@ -174,21 +174,34 @@ inline bool light(const Value& st, Demo& d, std::string& why) {
     if (light_points(d).size() > kMaxLightPoints) return fail(why, "a demo changes time and weather at most at 8 frames");
     return true;
 }
-// "fade_out": {"frame", "frames"}, "fade_in": {"frames", "hold"} ({} for the game's own lengths)
+// "fade_out": {"frame", "frames", "color"}, "fade_in": {"frames", "hold", "color"} ({} for the game's own lengths, black)
+inline bool fade_color_field(const Value& f, uint32_t& out) {
+    const auto& c = f.get("color");
+    if (c.type != Value::Array || c.array.size() != 3) return false;
+    float v[3];
+    for (size_t i = 0; i < 3; ++i) {
+        if (c.array[i].type != Value::Number || !std::isfinite(c.array[i].number) || c.array[i].number < 0 || c.array[i].number > 1) return false;
+        v[i] = float(c.array[i].number);
+    }
+    out = fade_color(v[0], v[1], v[2]);
+    return true;
+}
 inline bool fades(const Value& st, Demo& d, std::string& why) {
     const auto& out = st.get("fade_out");
     if (out.type != Value::Null) {
         FadeOut f;
-        if (out.type != Value::Object || !keys_only(out, {"frame", "frames"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
+        if (out.type != Value::Object || !keys_only(out, {"frame", "frames", "color"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
         if (out.object.contains("frames") && !integer(out.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_out frames must be 1..300");
+        if (out.object.contains("color") && !fade_color_field(out, f.color)) return fail(why, "fade_out color is [red, green, blue], each 0..1");
         d.fade_out = f;
     }
     const auto& in = st.get("fade_in");
     if (in.type != Value::Null) {
         FadeIn f;
-        if (in.type != Value::Object || !keys_only(in, {"frames", "hold"})) return fail(why, "unknown fade_in field");
+        if (in.type != Value::Object || !keys_only(in, {"frames", "hold", "color"})) return fail(why, "unknown fade_in field");
         if (in.object.contains("frames") && !integer(in.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_in frames must be 1..300");
         if (in.object.contains("hold") && !integer(in.get("hold"), 0, d.frames, f.hold)) return fail(why, "fade_in hold must be a frame inside the demo");
+        if (in.object.contains("color")) { uint32_t c = 0; if (!fade_color_field(in, c)) return fail(why, "fade_in color is [red, green, blue], each 0..1"); f.color = c; }
         d.fade_in = f;
     }
     if (d.fade_in && d.fade_out && d.fade_out->frame < d.fade_in->hold) return fail(why, "fade_out must come after fade_in's hold");
@@ -292,7 +305,7 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
             if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
@@ -334,19 +347,21 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 if (x.kind == Actor::Kind::Character) {
                     for (const auto& c : clips.array) {
                         NamedClip clip;
-                        if (!keys_only(c, {"frame", "clip", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
+                        if (!keys_only(c, {"frame", "clip", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
                         clip.clip = c.get("clip").string();
                         if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                        if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                         x.named_clips.push_back(clip);
                     }
                     if (!frame_order(x.named_clips)) return fail(why, "demo clips must be in frame order");
                 }
                 for (const auto& c : x.kind == Actor::Kind::Character ? std::vector<Value>{} : clips.array) {
                     Clip clip;
-                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
+                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
                     if (!resource(c, ".bck", clip.resource, why)) return fail(why, "demo actor " + x.id + ": " + why);
                     if (c.object.contains("speed") && !real(c.get("speed"), 0, 8, clip.speed)) return fail(why, "clip speed must be 0..8");
                     if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                    if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                     x.clips.push_back(clip);
                 }
                 if (!frame_order(x.clips)) return fail(why, "demo clips must be in frame order");
@@ -382,6 +397,28 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 }
                 if (!frame_order(x.modes)) return fail(why, "Link modes must be in frame order");
             }
+            if (a.object.contains("look_at") || a.object.contains("position_relative")) {
+                if (x.kind != Actor::Kind::Link) return fail(why, "demo actor " + x.id + ": look_at and position_relative are Link's");
+                if (a.object.contains("position_relative")) {
+                    if (a.get("position_relative").type != Value::Bool) return fail(why, "Link's position_relative must be true or false");
+                    x.position_relative = a.get("position_relative").boolean;
+                    if (x.position_relative && x.position.keys.empty()) return fail(why, "Link's position_relative needs his position keys");
+                }
+                const auto& look = a.get("look_at");
+                if (look.type == Value::String) x.look_at.push_back({0, look.text});  // from the start
+                else if (look.type == Value::Array && !look.array.empty() && look.array.size() <= kMaxEvents) {
+                    for (const auto& l : look.array) {
+                        LookAt at;
+                        if (!keys_only(l, {"frame", "actor"}) || !integer(l.get("frame"), 0, d.frames, at.frame) ||
+                            (l.get("actor").type != Value::String && l.get("actor").type != Value::Null))
+                            return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+                        at.actor = l.get("actor").type == Value::String ? l.get("actor").text : "";
+                        x.look_at.push_back(at);
+                    }
+                    if (!frame_order(x.look_at)) return fail(why, "Link's look_at must be in frame order");
+                } else if (look.type != Value::Null)
+                    return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+            }
             const auto& data = a.get("data");
             if (data.type != Value::Null) {
                 if (data.type != Value::Array || data.array.size() > kMaxEvents) return fail(why, "demo actor data must be a list");
@@ -391,6 +428,10 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                         return fail(why, "demo actor data needs frame, id and hex bytes");
                     x.data.push_back(item);
                 }
+            }
+            if (a.object.contains("ground")) {
+                if (x.kind != Actor::Kind::Character || a.get("ground").type != Value::Bool) return fail(why, "demo actor " + x.id + ": ground (true or false) is for a character (one of the mod's placed actors)");
+                x.ground = a.get("ground").boolean;
             }
             if (a.object.contains("hidden") || a.object.contains("show")) {
                 if (x.kind != Actor::Kind::Game || x.spawn != !a.object.contains("spawn") || x.own || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors (no params; \"spawn\" may only be false)");
@@ -406,6 +447,13 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         }
     }
     auto find_actor = [&](const std::string& id) { return std::any_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == id; }); };
+    for (const auto& a : d.actors)  // Link looks at another of the demo's actors
+        for (const auto& l : a.look_at)
+            if (!l.actor.empty()) {
+                const auto it = std::find_if(d.actors.begin(), d.actors.end(), [&](const Actor& o) { return o.id == l.actor; });
+                if (it == d.actors.end()) return fail(why, "Link's look_at: unknown demo actor " + l.actor);
+                if (it->kind == Actor::Kind::Link) return fail(why, "Link's look_at names another demo actor, not Link");
+            }
     const auto& sounds = st.get("sounds");
     if (sounds.type != Value::Null) {
         if (sounds.type != Value::Array || sounds.array.size() > kMaxEvents) return fail(why, "demo sounds must be a list");
@@ -426,8 +474,25 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (particles.type != Value::Array || particles.array.size() > kMaxEvents) return fail(why, "demo particles must be a list");
         for (const auto& p : particles.array) {
             Particle x;
-            if (!keys_only(p, {"frame", "id", "actor", "joint", "position"}) || !integer(p.get("frame"), 0, d.frames, x.frame) || !integer(p.get("id"), 0, 0xFFFF, x.id))
+            if (!keys_only(p, {"frame", "id", "actor", "joint", "position", "frames", "life", "rate", "fade_out"}) || !integer(p.get("frame"), 0, d.frames, x.frame) ||
+                !integer(p.get("id"), 0, 0xFFFF, x.id))
                 return fail(why, "demo particle needs frame and id");
+            // its emitter the game's way (demo_scene.h Particle): how long it emits, each particle's life, its rate
+            if (p.object.contains("frames") && !integer(p.get("frames"), 1, kMaxParticleFrames, x.frames)) return fail(why, "demo particle frames (how long it emits) is 1..600");
+            if (p.object.contains("life") && !integer(p.get("life"), 1, kMaxParticleLife, x.life)) return fail(why, "demo particle life (each particle's, in frames) is 1..600");
+            if (p.object.contains("rate")) {
+                const auto& r = p.get("rate");
+                if (r.type != Value::Number || !(r.number > 0 && r.number <= kMaxParticleRate)) return fail(why, "demo particle rate (particles a frame) is more than 0, up to 100");
+                x.rate = float(r.number);
+            }
+            if (p.object.contains("fade_out")) {
+                const auto& f = p.get("fade_out");
+                ParticleFade pf;
+                if (f.type != Value::Object || !keys_only(f, {"frame", "frames"}) || !integer(f.get("frame"), x.frame + 1, d.frames, pf.frame) ||
+                    !integer(f.get("frames"), 1, kMaxParticleFade, pf.frames))
+                    return fail(why, "demo particle fade_out is {frame (after the particle's, inside the demo), frames 1..300}");
+                x.fade_out = pf;
+            }
             if (p.object.contains("actor") == p.object.contains("position")) return fail(why, "demo particle: actor or position, exclusively");
             if (p.object.contains("actor")) {
                 x.actor = p.get("actor").string();
@@ -447,9 +512,14 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (messages.type != Value::Array || messages.array.size() > 16) return fail(why, "demo messages must be a list of up to 16");
         for (const auto& m : messages.array) {
             Message x;
-            if (!keys_only(m, {"frame", "text", "voice"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
+            if (!keys_only(m, {"frame", "text", "voice", "speaker"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
                 return fail(why, "demo message needs a frame before the end and text");
             x.text = m.get("text").text;
+            if (m.object.contains("speaker")) {  // one of the demo's actors (checked by the world editor's demo_lanes)
+                x.speaker = m.get("speaker").string();
+                if (std::none_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == x.speaker; }))
+                    return fail(why, "demo message: unknown speaker " + x.speaker + " (one of the demo's actors)");
+            }
             if (m.object.contains("voice") && !text_voice::parse(m.get("voice"), x.voice, why)) return fail(why, "demo message: " + why);
             {
                 std::u16string checked;

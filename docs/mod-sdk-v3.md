@@ -19,7 +19,7 @@ read at startup; enabling or changing a package requires a restart.
 `actors` is an array. Each native actor has an `id`, `actor`, `stage`, `room`, and
 `position` with numeric `x`, `y`, `z`. Optional `rotation` uses **degrees** on each
 axis, limited to ±360. Optional `scale` has three positive components, each at
-most 10; the default is one on each axis. Positions must be finite and within
+most 25.5 (the game's own largest placement scale); the default is one on each axis. Positions must be finite and within
 ±350000 game units. Room numbers are 0–63 and stage names are at most eight
 ASCII letters, digits or underscores. An actor or room path in one of the package's
 own [mod stages](mod-stages.md#your-own-models-in-your-stage) names it as
@@ -176,9 +176,12 @@ own chests.
 
 | Value | Link gets |
 | --- | --- |
-| `rupee_green`, `rupee_blue`, `rupee_yellow`, `rupee_red` | a green (1), blue (5), yellow (10) or red (20) rupee |
-| `rupee_purple`, `rupee_orange`, `rupee_silver` | a purple (50), orange (100) or silver (200) rupee |
+| `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee` | a green (1), blue (5), yellow (10) or red (20) rupee |
+| `purple_rupee`, `orange_rupee`, `silver_rupee` | a purple (50), orange (100) or silver (200) rupee |
 | `heart_piece`, `heart_container` | a piece of heart or a heart container |
+
+The same names as a stage's chests ([mod stages](mod-stages.md#chest-items)); the older `rupee_green` ... `rupee_silver`
+and `piece_of_heart` are read as the same items.
 | `item:<id>` | one of your mod's items (declared in `items`); with `hold_up` and a `held_model`, Link holds your model up |
 | (none) | an orange rupee |
 
@@ -1334,9 +1337,10 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to eight
-models may be declared per package. Source files are limited to 8 MiB, 4096
-vertices and 8192 triangles per model. A model contains one mesh with up to 32
+`source` is a package-relative `.glb` path with no parent components. Up to 16
+models may be declared per package. Source files are limited to 64 MiB, 4096
+vertices and 8192 triangles per model (24,576 and 16,384 with `"detail": "high"`, see
+[Detailed models](#detailed-models)). A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
 embedded RGB/RGBA PNG base colour texture and is opaque or a cut-out
 (`alphaMode` `MASK`); several primitives may share a material. Texture width and
@@ -1386,6 +1390,25 @@ package's local data cache; do not ship them in packages. Editing the model or
 changing the player template invalidates its cache key. Packages and this
 repository must never include game-derived material or shader templates.
 
+### Draw distance (`cull_far`)
+
+A mod model (a mod actor or a world object) is drawn up to the game's own cull
+distance. Big things seen from far can ask for more with `"cull_far"`, in the
+game's cull units of about 50 m each (1..64). The game raises the same value,
+fopAcM_setCullSizeFar, for its own big actors: its windmill 3, its ferris wheel
+and pirate ship 10.
+
+```json
+{"id": "cloud_bank", "kind": "mod", "model": "isle_cloud", "cull_far": 10, ...}
+```
+
+Without it, an island ground or kit model is drawn across its square (16), an
+animated (skinned) mod actor such as a creature in a demo up to 4 units (about
+200 m), and any other mod model at the game's default 1. The cull box follows
+the model's scaled bounds, so a large model is not culled early near the edge
+of the view. In the world editor and through MCP it is the actor's `cull_far`
+property (`set_actor`).
+
 ### Game materials by name
 
 A static world object's model can use the game's own materials instead of, or next to, its own textures: declare
@@ -1422,9 +1445,10 @@ or `"pushable"`. `attention.prompt` chooses `"check"` (the default) or `"talk"`.
 Dialogue uses the existing message and action system; static actors face Link by
 turning their whole body. Skinned models add the bounded features described below. Model counts and geometry caps bound input
 size. The runtime also measures native game heap allocations and enforces
-2 MiB per model (8 MiB with `"detail": "high"`), 16 MiB per mod and 32 MiB per room (island buildings count toward the room's
-32 MiB and have their own 24 MiB within it, not the mod's 16 MiB). The mod's 16 MiB are for everything of it that is loaded at
-the same time, also in the rooms next door: a boss of 8 MiB with its effects and a second big creature of 6 fit. Shared model resources count
+2 MiB per model (32 MiB with `"detail": "high"`), 48 MiB per mod and 64 MiB per room (island buildings count toward the room's
+64 MiB and have their own 24 MiB within it, not the mod's 48 MiB). The mod's 48 MiB are for everything of it that is loaded at
+the same time, also in the rooms next door: the largest detailed model (24.5 MiB) and eight standard models or a boss of 14 MiB
+beside it fit, two of the largest don't. Shared model resources count
 once; actor instances count separately. Cached model resources remain charged
 until the game unloads them. Loading preserves at least 8 MiB in the backing
 archive heap and 1 MiB in the actor heap's parent. A model that cannot fit fails
@@ -1449,7 +1473,7 @@ them are lit alike. The example in
 bark and cut-out leaf materials that walks a route and plays its clips in a demo
 step; see [Several materials](world-objects.md#several-materials).
 Export one identity mesh node with one skin, and a connected, parent-first skeleton
-of at most 64 uniquely named bones (the matrix table of the game's own skinning shaders). Bone names use ASCII letters followed by
+of at most 80 uniquely named bones (Nintendo's largest skeleton, Gohdan's, has 73). Bone names use ASCII letters followed by
 letters, digits or underscores, at most 31 characters. Bones use translation and
 rotation with unit scale; bone matrices, multiple roots, morph targets and glTF
 extensions are unsupported. Include inverse bind matrices. Each vertex has at
@@ -1515,9 +1539,11 @@ actor's height; it does not teleport between stages or rooms.
 
 ### Detailed models
 
-A creature that fills the screen needs more than the limits above: they let a whole model have one 512 × 512 texture,
-stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"` on a
-skinned model raises them:
+A creature or set piece that fills the screen needs more than the limits above: they let a whole model have one 512 × 512
+texture, stored uncompressed and without smaller copies, so it is soft up close and flickers from afar. `"detail": "high"`
+on a skinned or a static model raises them to the largest of Nintendo's own object models (measured in the game's 242 object
+archives: 23,662 vertices in Forest Haven's room model, 11,856 triangles in a figurine, textures up to 2,048 pixels a side and
+up to 23 MB of them in one archive):
 
 ```json
 "models": [
@@ -1529,26 +1555,33 @@ skinned model raises them:
 
 | | standard | high |
 | --- | --- | --- |
-| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 8192, 12288 |
-| A texture's sides | up to 512 | up to 1024 (width a multiple of 64, height of 8) |
+| Vertices, triangles (double-sided faces twice) | 4096, 8192 | 24,576, 16,384 |
+| A texture's sides | up to 512 | up to 2048 (width a multiple of 64, height of 8) |
 | How textures are stored | RGBA8, one size | the game's own compressed format, with smaller copies |
-| All textures of a model | 1 MiB decoded | 5 MiB stored |
-| The model in the game's archive heap | 2 MiB | 8 MiB |
+| All textures of a model | 1 MiB decoded | 23 MiB stored |
+| The model in the game's archive heap | 2 MiB | 32 MiB |
 
 - The port compresses the textures on the player's machine: BC1 for an opaque one (0.7 MiB for 1024 × 1024 with its smaller
-  copies), BC3 for one that a cut-out material uses (1.3 MiB). A cut-out's smaller copies keep the share that is drawn, so fins
+  copies, 2.7 MiB for 2048 × 2048), BC3 for one that a cut-out or blended material uses (1.3 MiB, 5.3 MiB). The 23 MiB hold
+  eight opaque 2048 × 2048 textures and a cut-out 1024 × 1024 one. A cut-out's smaller copies keep the share that is drawn, so fins
   and leaves don't thin out with distance. Both formats hold few colours per 4 × 4 texels: keep strongly coloured noise and
   text out of the textures.
 - All renderers draw the game's own textures in these formats, and a mod's take the same way. A graphics chip without them
-  (many phones) has them unpacked when they are first used, four to eight times as large: 5 MiB become at most 40 MiB of
-  texture memory.
+  (many phones) has them unpacked when they are first used, four to eight times as large: 23 MiB become up to 180 MiB of
+  texture memory, a lot for a phone; two such models need twice that.
 - **For phones:** what counts there is the size of the pictures, not of the files. Unpacked, a 1024 × 1024 texture takes about
   5.6 MiB with its smaller copies, a 512 × 512 one 1.4 MiB. A texture is unpacked when it is first drawn, so one that a fight
   changes to can cause a short hitch at that moment. Keep the full size for what fills the screen (face, body), give small parts
   small textures, and put a change to a large one where a hitch doesn't show: behind a flash, or drawn once while the creature
-  appears. These are calculated sizes; a creature with the full 5 MiB has not been measured on a phone.
+  appears. These are calculated sizes; a model with the full 23 MiB has not been measured on a phone. On a Mac with the
+  decoding forced (Vulkan, `WWHD_VK_FORCE_BC_DECODE=1`) two such models draw as with the format, and the CPU side of decoding a
+  2048 × 2048 texture took 0.16 to 0.23 ms (the graphics chip's share was not measured).
 - The model's archive lies in the heap the game loads its own archives into (its bosses take 2.6 to 13 MiB there), not in the
-  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why.
+  actors' 10 MiB. When that heap has less than the archive and 8 MiB left, the actor isn't created and the log says why. A
+  model at all the limits makes an archive of 24.5 MiB. Measured free before it loads: 48 MB at Outset (one fits, a second is
+  refused), 70 MB at Windfall and 102 MB in a room of Dragon Roost Cavern (two fit); the actors' heap doesn't change.
+- A static model's `"detail": "high"` works like a skinned one's; `textures` and `materials` (looks) stay for skinned models.
+  The editor's model check says when a file needs it.
 - Without `detail`, or with `"standard"`, a model is converted exactly as before.
 
 **Materials from code.** A code mod changes the materials of one actor, by their names in the GLB. Other actors of the same
@@ -1567,7 +1600,7 @@ u32 wwhd_actor_material_show(wwhd_actor_handle actor, const char* material, u32 
 - `glow` takes the room's light out: 0 is lit as usual, 1 shows the texture's own colours whatever the light, up to 4 is
   brighter still. It works in the shade too, there in 16 steps between 0 and 1. From 1 on the material has no shading left.
   Give everything that glows (a gem, a lamp, an eye) a material of its own.
-- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 5 MiB) instead of the
+- `texture` shows one of the `textures` in the manifest (up to 16 PNG files; they count toward the 23 MiB) instead of the
   material's own; `0` gives it back. It is laid on the same UVs: closed eyes, a cracked gem, a scarred hide.
 - `show` with 0 hides everything the material draws, with its shadow. Pieces that break off need their own material, or a bone
   that code scales to 0 ("Bones from code").
@@ -1610,6 +1643,72 @@ must lie in the owning module's region or its live actor userdata; stack and
 foreign buffers are unsupported. Walk accepts 2–16 points, speed in (0,1500],
 and loop 0/1. Collision flags are `WWHD_ACTOR_COLLISION_ENABLED` and
 `WWHD_ACTOR_PUSHABLE`; animation blend is 0–2 seconds and loop 0/1.
+
+### A lamp's catch (`wwhd_search_find`)
+
+A mod lamp can catch Link as the Forsaken Fortress's searchlight does (d_a_obj_search `modeFind`):
+
+```c
+u32 wwhd_search_find(wwhd_actor_handle lamp, f32 lens_x, f32 lens_y, f32 lens_z,
+                     const char* stage, u32 room, u32 point);
+```
+
+The lamp (one of the mod's actors) orders the fortress's catch event: `Search_Light_Find`, or `_With_Barrel`
+with Link in a barrel, or `_Wall` with his back to a wall, with its camera. Link turns to face the lens. When the
+event ends, the alarm (SE 0x834, which the mod starts when its light finds him) stops and Link goes to `stage`
+(`"stage:<id>"` of the mod's own stages, or a game stage name) at `room` and `point`. The stage needs the catch
+events in its list: `"search_events": true` on a mod stage (a stage with a searchlight that has `caught` gets them
+too). It returns 0 and logs why when a catch or another event runs, Link isn't in the world, the lamp isn't the
+mod's, or the stage has no catch events.
+
+### Light spots
+
+A lamp of your own can light the ground the way the Forsaken Fortress's searchlights do: a lit disc where its beam
+meets the ground, with the ground, the walls and Link inside it lit and shaded by the game's own light. Call
+`wwhd_light_spot` once a step for each lamp (from an actor's execute, for example):
+
+```c
+/* the lens, the spot on the ground, the lit disc's radius (game units), the colour 0xRRGGBB */
+wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8);
+```
+
+- A spot shows until your mod's next step, so a lamp that sweeps just gives its new spot each step; one you stop
+  calling for goes out.
+- `radius`: 20 to 5000 units (0.2 to 50 m) at the spot. The light is a narrow cone from far behind the lens along the
+  beam, as the game's searchlights are, so the disc keeps nearly the same size a little before and past the spot.
+- `wwhd_light_spot_strength(lens..., spot..., radius, strength, rgb)` is the same with a strength from 0.1 to 4 (1 is
+  `wwhd_light_spot`'s): how bright the pool is. The game's light takes its colour in floats, so 2 lights about twice
+  as much, in one call.
+- Up to 8 spots a step for each mod; the lens and the spot must be 1 to 30000 units apart. Refused calls return 0 and
+  the log says why once.
+- It is light, not a model: your lamp and its beam are your own models.
+
+A lamp can also light its spot from data, with no code: give the mod actor a `light_spot`. Its `spot` (and `lens`,
+default the actor's origin) are in the actor's own frame, turned with it (its pitch, then its yaw, as the game turns its
+actors), so a lamp that turns (`wwhd_actor_set_rotation`, its path) sweeps its spot along:
+
+```json
+{"id": "lamp-1", "kind": "mod", "model": "lamp", "position": {"x": -4400, "y": 2850, "z": 3000},
+ "light_spot": {"spot": {"x": 0, "y": -2500, "z": 1500}, "radius": 460, "strength": 2, "color": "#fff2d0"}}
+```
+
+`radius` 20 to 5000 (default 300), `strength` 0.1 to 4 (default 1), `color` `"#rrggbb"` (default a warm white). The
+world editor sets it as the actor's `light_spot` property (`set_actor`); the game draws it live while you edit. It is
+a mod actor's (not a world object's).
+
+### Scale from code
+
+`wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
+limit as the manifest's `scale`), which stays until it is set again. Set it in `execute` every step it changes:
+a searchlight's beam, for example, is a unit cone along +z from its tip that the code places at the lamp's lens,
+turns to the spot on the ground and stretches to the spot's distance each step (`z` the distance, `x` and `y` the
+cone's width there). The model's view bounds follow the scale, so a stretched beam is not culled early.
+
+The scale is refused (0, with one line in the log naming the actor and why) for an actor whose bodies follow its
+declared size: a world object (its collision mesh is built at the declared scale), an original mod enemy, a
+carried prop, and an actor with grapple points; and while a scene or a carry has the actor, like the other
+services. The actor's collision cylinder is not scaled: it stays as declared or as `wwhd_actor_set_collision` set
+it, so give a stretched model no collision or set the cylinder too.
 
 ### Clips from code
 
@@ -1831,9 +1930,16 @@ A talk's `lines` remains linear. Scene `choice` steps provide two explicit forwa
 advances two units per service. Validation caps the longest possible path at 18000 units (five
 minutes). Fast-forward intentionally follows the game clock.
 
+A step's duration is its deadline, but the time a box waits for the player isn't counted: while a `say`
+message is shown, a `choice` is up or a `demo` stands at one of its messages, neither the step's
+clock nor the scene's five minutes run, so a player can read as long as they like (the log says
+"step N waits for the player's box" once per step). A package that depends on this can say so with
+`"requires": {"scene_waits_for_boxes": 1}`; an older port, whose scenes end after a box stays open
+too long, refuses the package as an unknown requirement.
+
 | Step | Fields |
 | --- | --- |
-| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to` |
+| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to`; optional `target_joint`: a bone of `target_actor` (a mod actor with a skinned model) to aim at, as the game's cameras aim at a joint, instead of its origin |
 | `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
@@ -1841,13 +1947,22 @@ minutes). Fast-forward intentionally follows the game clock.
 | `sound` | A validated game UI sound name |
 | `fade` | `direction: "in"` or `"out"`, duration |
 | `camera_path` | 2–16 `points` with `eye`, `target`, and outgoing `frames`; final point omits `frames`; optional `easing: "linear"` or `"smoothstep"` |
-| `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2) |
+| `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2); optional `joint`: a bone of the actor's skinned model to follow instead of its origin |
 | `animation` | Owned skinned `actor`, named `clip`; optional `blend_seconds`, `loop` (default true); starts immediately |
-| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place` |
+| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place`; or a placed villager with a walk of its own (`uo1`–`uo3`, `um1`, `um2`) and 2–16 `points`: see below |
 | `choice` | `text`, exactly two `options: [{"text": "…", "next": "step-id"}, …]`, deadline; optional `default: 0` or `1` |
 | `music` | Textual `cue`, `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
 | `particle` | `effect: "auction-sparkle"` or `"beacon-sparkle"`; exactly one `actor` or world XYZ `position`; optional `scale` and `alpha`; emits once |
+| `switch` | `switch`: a switch name of the mod's stages or a number 0–127; optional `on` (default true). A switch of the mod stage Link is in, as the game's actors set one: the game's actors watching it react as in play. A gate orders its own camera shot and opens in it, and the game plays that event as soon as the scene has ended (events wait for each other). Outside a stage of the mod the step does nothing and the log says why |
 | `end` | Optional `then` actions |
+
+A villager's walk is played the way the game plays villagers in its cutscenes: as a demo with a position track along the points and a turning track, while the villager walks on its own walk clip and stands on its wait clip.
+- The first point is where it starts. It is put there if it stands elsewhere.
+- `speed` is in units a second: 0.5 to 2 times the villager's own pace (`uo2`: 15 to 60). The default is its pace.
+- The step lasts as long as its points take at that speed. `frames` and `seconds` aren't used.
+- Between the points it keeps to the floor (a slope, stairs), as a demo character with `"ground": true`.
+- At each corner it turns around the point over a few frames.
+- Villagers that borrow another's walk (`ub`, `uw`, `sa`) walk only on their routes (`path`); in a scene they `move`.
 
 Character references name a placed actor ID or `link` where supported. Movement
 and facing support placed residents and mod actors; they cannot move or turn Link, signs
@@ -1875,6 +1990,10 @@ pier each time he walks out to the lookout after falling into the sea.
 "trigger": {"type": "area", "stage": "sea", "room": 44, "position": {"x": -194790, "y": 136, "z": 314530},
             "radius": 120, "again": true}
 ```
+
+A room or area scene that fails (a demo the game wouldn't start or play, an actor not ready in time) is armed again
+for its next trigger, twice a room visit at most, with a line in the log; a new room visit gives it two more tries.
+A scene the player skipped is never armed again.
 
 A room or area trigger in one of the package's own [mod stages](mod-stages.md#your-own-models-in-your-stage)
 names it as `"stage": "stage:<stage id>"`, as its actors do. The port changes it to the stage's game name when the
@@ -1986,6 +2105,14 @@ there is no third cancel branch. `default` selects the initial cursor, rather th
 automatically choosing an answer at the deadline. A choice deadline aborts the scene.
 Camera path eye and target must remain distinct throughout interpolation.
 
+A mod's code can play one of its own scenes with `wwhd_scene_play("scene-id")`, as the
+game's actors order an event (`fopAcM_orderOtherEvent`): the scene waits for a talk, an
+event or another scene to end, then plays. It returns 1 when queued, 0 for an unknown id,
+a full queue or while a state loads. `wwhd_scene_playing("scene-id")` (or `NULL` for any
+of the mod's scenes) is 1 while it waits or plays. A scene played from code needs no
+`trigger`; `"trigger": {"type": "code"}` says so (the editor lists it as played by code). Code can
+also play a scene that has another trigger.
+
 A `music` step requires that code from the same mod registered a real
 `wwhd_scene_music_register` callback before scene preflight. There is no implicit
 retail BGM service or successful no-op. The callback receives cue, START/STOP/
@@ -2042,8 +2169,8 @@ the demo and ends it.
   - a game actor by its stage name, with `"actor": "Dk"`, for example. When the room has none, the port creates one for the demo at the first key of its position track (or beside Link), moves it along its tracks also where its own code doesn't know cutscenes (a pig, an enemy), and removes it afterwards; `"params"` (a number or `"0x..."`) are its creation parameters. `"spawn": false` requires the room's own actor instead; without it the step fails with a reason in the log and the scene ends cleanly.
   - When the room has one, the demo uses the room's own actor, and that actor's own code decides whether it shows: an actor that waits for an event of the game stays hidden (Outset's Helmaroc King waits for its story event). `"spawn": "always"` gives the demo its own one even then, created with `params` and removed afterwards; the room's stays as it is. The game's log names the room's actor when the demo uses it.
   - Link, with `"actor": "Link"`.
-  - a model from the player's game, with `"model": {"archive", "file"}`.
-  - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`.
+  - a model from the player's game, with `"model": {"archive", "file"}`. The demo waits on its first frame until its models are loaded (at most a second), so they are there from its first picture. When the scene's next demo has an actor again under the same id (the same model, mod character, or game actor the demo created, with the same params), that actor stays as the demo left it, drawn, through the steps between the two demos, and the next demo takes the same actor over: no empty place at the seam. What the next demo doesn't have goes when it starts, and everything at the end of the scenes. To check a scene's seams, start the game with `WWHD_DEMO_DRAW_TRACE=1`: the log gets a line each step, `[demo] drawn f<frame>: <ids>`, with the ids of the demo's actors that are drawn (`f-` while a finished demo is cleared), so an actor that vanishes before a cut shows as a missing id.
+  - an actor this mod placed (a resident villager, a mod actor, an enemy), with `"character": "<its id>"`. It follows the tracks even where its own code doesn't know cutscenes; a mod actor plays its own clips by name, as `"clips": [{"frame": 0, "clip": "walk", "loop": true}]`. `"ground": true` keeps it on the floor under its position track: between two keys it follows a slope or stairs (the game's own ground check each frame), not the straight line.
 - **Actor tracks.** Every actor can have `position`, `rotation` (degrees) and `scale` tracks.
 - **Doors.** `"doors": [{"frame": 120, "actor": "door10", "params": "0x0FFFF009", "action": "open"}, {"frame": 300,
   "actor": "door10", "action": "close"}]` raises or lowers a room's stone shutter door (door10) at a demo frame, as the
@@ -2054,18 +2181,28 @@ the demo and ends it.
   shown and hidden at frames with a `show` track of 0 and 1 keys (`{"curve": "step", "keys": [{"frame": 0, "value": 0},
   {"frame": 120, "value": 1}]}`): `{"id": "hoho", "actor": "Ah", "hidden": true}`. It isn't drawn, and nothing else
   of it changes. It is always the room's own actor (no `params`; `"spawn": false` may be given). An actor with nothing else to do in the demo isn't part of it: the scene's event holds it where it
-  is, and it is drawn again when the demo shows it or ends (also on skip or a loaded state). So a model actor can
-  stand in for a character that ignores the demo's tracks.
-- **Clips.** `clips` play a `.bck` from any archive at `speed` (default 1) on game actors whose code supports cutscenes (story characters, the Helmaroc King and other cutscene actors). A clip repeats until the next clip; `"loop": false` plays it once and holds its last pose, the way the game's own cutscenes play a grab, a landing or a turn before the next loop: `[{"frame": 50, "archive": "Demo04", "file": "04_dk_cut08_hokaku.bck", "loop": false}, {"frame": 81, "archive": "Demo04", "file": "04_dk_cut08_esc.bck"}]`.
+  is, and it is drawn again when the demo shows it, or when the scene ends (also on skip or a loaded state). An actor
+  hidden at a demo's end stays hidden for the scene's steps after it, until its next demo plays (which shows or hides it
+  again) or the scenes end, so it doesn't flash up between two demos that both hide it. So a model actor can stand in
+  for a character that ignores the demo's tracks.
+- **Clips.** `clips` play a `.bck` from any archive at `speed` (default 1) on game actors whose code supports cutscenes (story characters, the Helmaroc King and other cutscene actors). A clip repeats until the next clip; `"loop": false` plays it once and holds its last pose, the way the game's own cutscenes play a grab, a landing or a turn before the next loop: `[{"frame": 50, "archive": "Demo04", "file": "04_dk_cut08_hokaku.bck", "loop": false}, {"frame": 81, "archive": "Demo04", "file": "04_dk_cut08_esc.bck"}]`. `"blend"` (0 to 60 frames) morphs from the pose shown before into the clip instead of jumping to it: every clip after an actor's first takes 6 frames unless it says otherwise (`"blend": 0` cuts), and the first keeps the game's own start. A mod character's clips (`{"frame": 0, "clip": "hug", "loop": false, "blend": 10}`) take the same field and the same default, and each starts from its beginning at its frame, also a clip the character plays already. A large change of pose (the head from one side to the other, wings from a beat to a glide) looks smoother with a longer blend, 12 to 20 frames.
 - **Link.** With a `position` track, Link stands at its first key when the demo starts (facing its first `rotation` key, if any); without one he stays where he is. He takes demo `modes` instead of clips:
   - `{"frame": 0, "mode": "walk"}` makes him walk along his position track. The names are `wait`, `walk`, `dash`, `turn`, `talk`, `holdup`, `keep`, `look_around`, `salute`, `surprised`, `lookup`, `nod`, `present` and `smile`; the game's own mode numbers work too.
   - `{"frame": 60, "clip": "udeage_onetime.bck"}` plays one of his own cutscene animations (from the game's Link demo animation archive that is loaded at the time: LkD00 in the early game, which has his Outset and Forsaken Fortress cutscenes). A clip repeats; `"loop": false` plays it once and holds its last pose.
   - `"btp"` and `"btk"` (both) give him the cutscene's face, his eyes and mouth: `{"frame": 30, "clip": "04_cl_cut7_odoroki.bck", "btp": "04_cl_cut7_odoroki.btp", "btk": "04_cl_cut7_odoroki.btk", "loop": false}`. A clip's `.btk` often covers several cuts (`07b_cl_cut4_5_6_7_10.btk`); the editor's file list shows them.
   - `"blend"` (0–60 frames) blends from his previous pose into the clip instead of the game's default.
   - `"data"` (hex) passes a raw cutscene data block, for modes the list doesn't cover.
+  - `"look_at"`: whom his head and eyes follow, another of the demo's actors (a mod character or a game actor):
+    `"look_at": "roc"` for the whole demo, or a list `[{"frame": 0, "actor": null}, {"frame": 40, "actor": "roc"}]`
+    (`null`: he looks where he will). It is the game's own head turning, as when he follows a speaker in its cutscenes:
+    it works while he is in his `wait`, `walk` or `dash` mode, and within the game's limits (his head turns so far,
+    then he looks straight ahead); during one of his clips the clip moves his head.
+  - `"position_relative": true`: his position keys are offsets from where he stands when the demo starts, in the
+    demo's frame (turned by its `angle`), so `"z": 300` at frame 30 is "three steps ahead" from wherever the player left
+    him, whatever the demo's origin. With `"origin": "link"` the keys are that already.
 - **Archives.** Archive and file names refer to the player's own game. The port looks up their ids and loads the archives before the demo starts. The game's cutscene archives (`Demo02`, `Demo04`, `Demo07`, ...) lend their animations too: the Helmaroc King's Outset grab is in `Demo04`, its Forsaken Fortress beak grab and throw in `Demo07`. The demo itself always plays from the port's own data, so the game's special cases for its cutscenes by name don't apply.
 - **Sounds.** `sounds` play a game sound id at a `position` or following an actor, with `volume` and `pan` (0–1).
-- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`).
+- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`). An effect that would emit to the demo's end can be set the game's way: `frames` (how long its emitter emits, 1..600; after that its particles live out their lives: a one-shot puff), `life` (each particle's life in frames), `rate` (particles a frame), and `fade_out` (`{frame, frames}`: it fades out over `frames` from `frame` and ends, the game's END_FADE_OUT). The game's landing smoke is `"id": 8231` (0x2027) with `"life": 40`, `"rate": 10` and a few `frames`.
 - **Skip and save states.**
   - Plus skips the scene; the demo stops where it is. An open message window closes first (a short out animation).
   - Loading a state saved during a demo ends the demo and gives control back. It is never resumed.
@@ -2074,7 +2211,7 @@ A demo step can follow another demo step directly: it starts as soon as the
 previous demo has been cleared (about a third of a second, longer while a message
 window closes). The step's deadline is its length plus a margin. A demo that the game does not
 start within a few seconds fails the scene instead of keeping control.
-`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16)
+`messages` (`{"frame", "text"}`, at least two frames before the end, up to 16; `"speaker"`: the demo actor who says it, for the world editor's checks: out of the camera's view, turned away from it, Link not facing them)
 show their text in the game's message window at their frame. The demo then
 waits there until the player closes the message with A, and continues. The
 window is silent, as every mod text box is (a demo's messages, `say` lines,
@@ -2209,6 +2346,61 @@ size as the game's own shouts do ("Big Brother!!", "Ah! Stop! Desist!"):
 - Other braces stay as they are. A size outside 50..250 is refused.
 - The game has no shaking text; pair a shout with a demo's `shakes`.
 
+#### A game character's skeleton
+
+To author your own clips for a character from the game, export its skeleton
+from your own game files:
+
+```
+python3 tools/story_mods/game_skeleton.py --game GAME --archive Ah --pose ah_wait01 -o PRIVATE_ah.glb
+```
+
+- The `.glb` holds the model's joints (names, hierarchy and bind pose) as glTF
+  nodes, in metres as mod models are authored, with no mesh. Each `--pose` adds
+  that clip's first frame as a one-key animation (`ah_wait01` is Ho Ho's rest).
+- The file holds the game's data. Its name must contain `PRIVATE`, and it is
+  never written into a mod package (a folder with a `manifest.json`). Keep it
+  on your computer: a package ships only the clips you author against it.
+- `--model` names the model when an archive has several. An unknown model or
+  clip is refused with the names the archive has.
+
+#### Own clips on a game character
+
+A package can give a game character clips of its own (Ho Ho raising his arms,
+pointing, laughing) and play them in a demo on the game's own model:
+
+```json
+"models": [{"id": "hoho_moves", "kind": "game_clips", "source": "assets/hoho_anims.glb",
+            "archive": "Ah", "game_model": "ah"}]
+```
+
+```json
+{"id": "hoho", "model": {"archive": "AhM", "file": "ah.bdl"},
+ "clips": [{"frame": 0, "archive": "AhM", "file": "startle.bck", "loop": false},
+           {"frame": 70, "archive": "AhM", "file": "arms_out.bck", "loop": false}]}
+```
+
+- `source` is a `.glb` of animations only, on joints named as the character's
+  (export its skeleton with `game_skeleton.py`, see above). Each glTF animation is
+  a clip by its name; a joint the clips don't move keeps the model's bind pose.
+- When the package starts, the port makes a renamed copy of the game's archive
+  from your own game files, `<archive>M` (`AhM`): the same model, materials and
+  textures, with your clips after the game's own (`ah_wait01.bck` stays there).
+  A demo's model actor plays them from that archive. The copy is in your mod data
+  on this computer, never in the package, and the game's own `Ah` isn't touched:
+  the resident Ho Ho stays as he is.
+- Refused, with the reason in the log: a clip on a joint the model doesn't have
+  (the message names the model's joints), a clip with the name of one of the
+  game's own clips, a game archive named like the copy, an archive name over 10
+  letters, and a second package making the same copy.
+- The copy is for demos; a placed mod actor can't use a `game_clips` model.
+- The editor checks it on its own path (`check_package`, `check_model` with
+  `archive`): the file holds animations only (no meshes, skins or pictures),
+  1 to 64 uniquely named clips, up to 8 MB; then the clips' joints and names
+  against the game's model, as the port does when it makes the copy. Where the
+  game's files or the mod tools aren't available, check_package says so as an
+  `info` note and the game checks the joints when it prepares the copy.
+
 #### Fades and stage changes
 
 `fade_out` fades the picture to black at a frame while the demo's actors play
@@ -2234,6 +2426,10 @@ next stage while the demo carries him.
   arrives) is waited for.
   A `fade_in` waits for the same. A scene that a mod's code starts later than
   that isn't waited for.
+- `"color": [red, green, blue]` (each 0 to 1) fades to a colour instead of black, for example a cloud pass
+  between two flights (`"fade_out": {"frame": 190, "frames": 12, "color": [0.92, 0.95, 1.0]}`). The colour stays
+  through the stage change, and the next demo's `fade_in` opens from it. A `fade_in` with a `color` of its own
+  opens from that colour; it matters for a demo that starts the curtain itself (no `fade_out` before it).
 - From the frame `fade_out` is black, the picture stays black until it opens
   again. Whatever happens in between happens unseen: the demo's end, the scene's
   end, a stage change, the game's own fade-in on the new stage, and its light
@@ -2330,6 +2526,43 @@ rooms; an absent effect returns failure without replacing or loading a bank.
 These calls create a one-shot at a copied position: the effect does not follow
 an actor, expose a cancellation handle, or retain a guest pointer. The native
 particle system owns its expiry.
+
+## Particle emitters
+
+A mod actor or world object can keep one of the game's own particle effects
+going, the way the game keeps its lamp flames and smoke going: `"emitter"`.
+
+```json
+{"id": "forge_chimney", "kind": "mod", "model": "chimney", ...,
+ "emitter": {"effect": "smoke", "offset": {"x": 0, "y": 420, "z": 0},
+             "rate": 0.6, "scale": 1.5, "direction": {"x": 1, "y": 3, "z": 0}}}
+```
+
+| effect | the game's effect | its own users |
+|---|---|---|
+| `smoke` | toon smoke (`0x2027`, with the game's smoke callback) | the smoke of a broken barrel or stool |
+| `torch-flame` | the lamp and torch flame (`0x01EA`) | lamps, torches, stand lanterns |
+| `fire` | a burning fire (`0x0461`) | the ring of fire |
+| `sparks` | a fuse's sparks and embers (`0x0011`) | a lit bomb's fuse |
+
+- `offset`: where it comes out, in the actor's own frame (it turns with the
+  actor), within 300 m. Default: the actor's position.
+- `rate`: times the effect's own emission rate, 0.1..4 (default 1).
+- `scale`: 0.1..8 (default 1), its particles and their spread.
+- `direction`: where it blows (any length, not zero; it turns with the
+  actor). Default: the effect's own, upward.
+- `alpha`: 0..255 (default 255).
+
+The actor sets the effect once with a follow callback of its own: the game's
+`dPa_followEcallBack`, or `dPa_smokeEcallBack` for the smoke. The callback
+makes the emitter continuous, moves it with the actor every frame, and lets it
+die out when the actor is deleted, for example when its room unloads or its
+`when` stops holding. Only effects of the always-loaded common bank are offered,
+so each one works on every stage. An emitter follows its actor's stage, room
+and `when`, so a forge can smoke only while its quest step holds.
+
+In the world editor and through MCP it is the actor's `emitter` property
+(`set_actor`).
 
 ## Textures on owned native props (preview)
 

@@ -1,3 +1,4 @@
+#include "game_clips_source.h"
 #include "../exception_report.h"
 #include "packages.h"
 #include "build_constraint.h"
@@ -65,6 +66,7 @@ struct Manifest {
     std::vector<std::pair<std::string,std::string>> content_hashes;
     std::shared_ptr<cemu::Pack> graphics;
     uint32_t heap_size=256*1024;
+    int guest_api=0;  // guest.api_version
     std::vector<catalogue::Step> setup;
     std::vector<std::string> setup_tools;
     bool experimental=false;
@@ -243,10 +245,12 @@ Manifest manifest(const fs::path& path){
         require(fs::is_regular_file(checked)&&fs::file_size(checked)<=static_models::kMaxSourceBytes,"Missing or oversized model source");
         std::ifstream input(checked,std::ios::binary);std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
         static_models::ModelInfo info;
+        if(model.kind=="game_clips"){require(game_clips_source::check(bytes,model_error),"Model "+model.id+": "+model_error);continue;}  // the model is the game's (game_clips.py)
         if(model.kind=="skinned"){skinned_models::ModelInfo skin;require(skinned_models::validate_glb(bytes,skin,model_error,static_models::limits(model.high)),"Model "+model.id+": "+model_error);info=skin;
             for(const auto&[texture,file]:model.textures){auto picture=path;for(const auto& part:fs::path(file)){picture/=part;require(!fs::is_symlink(picture),"Model texture paths may not use symlinks");}m.world_pictures.insert(file);}
             require(skinned_models::textures(model,path,bytes,skin,nullptr,model_error),"Model "+model.id+": "+model_error);}
-        else require(static_models::validate_glb(bytes,info,model_error,std::any_of(v.get("actors").array.begin(),v.get("actors").array.end(),[&](const auto& actor){return actor.get("collision").get("mesh").string()==model.id;})),"Model "+model.id+": "+model_error);
+        else{require(static_models::validate_glb(bytes,info,model_error,std::any_of(v.get("actors").array.begin(),v.get("actors").array.end(),[&](const auto& actor){return actor.get("collision").get("mesh").string()==model.id;}),static_models::limits(model.high)),"Model "+model.id+": "+model_error);
+            if(model.high)require(skinned_models::textures(model,path,bytes,info,nullptr,model_error),"Model "+model.id+": "+model_error);}
         // every colour texture (a model may have up to 16 materials, one PNG each)
         auto images=info.images;if(images.empty())images.push_back({info.image_offset,info.image_size,info.texture_width,info.texture_height});
         for(const auto& image:images){const auto pixels=guestmods::hud::decode_png(std::span<const uint8_t>(bytes).subspan(image.offset,image.size));
@@ -264,6 +268,7 @@ Manifest manifest(const fs::path& path){
         const auto& guest=v.get("guest");
         require(guest.type==Value::Object&&guest.get("api_version").type==Value::Number&&
                 guest.get("api_version").number==1,"Unsupported guest mod API");
+        m.guest_api=int(guest.get("api_version").number);
         const auto& heap=guest.get("heap_size");
         if(heap.type!=Value::Null){require(heap.type==Value::Number&&heap.number>=0&&heap.number<=8*1024*1024&&std::floor(heap.number)==heap.number,"Invalid guest heap size");m.heap_size=(uint32_t(heap.number)+15)&~15u;}
         m.binary=guest.get("elf").type==Value::Null?"mod.elf":string_field(guest,"elf",false,512);
@@ -438,7 +443,21 @@ bool test_trusted(const std::string& id){
 }
 // Settings presets never ask; native code runs only after the player confirmed this exact library.
 const std::string& trust_fingerprint(const Manifest& m){return m.trust_fingerprint.empty()?m.fingerprint:m.trust_fingerprint;}
-bool confirmed(const Record& r){const auto& m=r.manifest;const auto& fingerprint=trust_fingerprint(m);return (m.kind!="native"&&m.kind!="guest"&&m.setup_tools.empty())||test_trusted(m.id)||(!fingerprint.empty()&&database.get("native_trust").get(m.id).string()==fingerprint);}
+// Trust rebuilds (developer mode, per mod): a guest package installed locally, without setup tools, that the
+// player confirmed once keeps that confirmation when its files change, while its dependencies stay those it had
+// when the switch was turned on (or last confirmed). Catalogue installs never qualify.
+// what the package may do beyond its files: its dependencies, guest API, heap, save profile claim and permissions;
+// a change of any of them asks again
+std::string capability_key(const Manifest& m){
+    std::string key="deps=";for(const auto& d:m.dependencies)key+=d.id+">="+d.version+",";
+    key+=";api="+std::to_string(m.guest_api)+";heap="+std::to_string(m.heap_size)+";save=";
+    if(m.save_profile.present)key+=m.save_profile.provider+"/"+m.save_profile.identity;
+    key+=";permissions=";for(const auto& o:m.options)if(!o.permission.empty())key+=o.id+"="+o.permission+",";
+    return key;}
+bool from_catalogue(const std::string& id){return database.get("catalogue_installed").get(id).type==Value::Bool;}
+bool rebuild_trust_possible(const Manifest& m){return m.kind=="guest"&&m.setup_tools.empty()&&!from_catalogue(m.id)&&database.get("native_trust").get(m.id).type==Value::String;}
+bool rebuild_trusted(const Manifest& m){const auto& t=database.get("trust_rebuilds").get(m.id);return t.type==Value::Object&&rebuild_trust_possible(m)&&t.get("capabilities").string()==capability_key(m);}
+bool confirmed(const Record& r){const auto& m=r.manifest;const auto& fingerprint=trust_fingerprint(m);return (m.kind!="native"&&m.kind!="guest"&&m.setup_tools.empty())||test_trusted(m.id)||(!fingerprint.empty()&&database.get("native_trust").get(m.id).string()==fingerprint)||rebuild_trusted(m);}
 // Experimental: the package's manifest says so, or the catalogue entry it was installed from did.
 bool experimental(const Record& r){const auto& flag=database.get("catalogue_experimental").get(r.manifest.id);return r.manifest.experimental||(flag.type==Value::Bool&&flag.boolean);}
 // Enabling an experimental package needs the player's confirmation, which backs up the saves first
@@ -611,6 +630,18 @@ void load_traversal_options(const Value& options) {
     }
 }
 void defaults(){database=Value{};database["format_version"]=1;database["active"]="Default";auto& p=profile();save_letterbox_options(p["builtin_options"]);save_fast_forward_options(p["builtin_options"]);save_move_speed_options(p["builtin_options"]);save_traversal_options(p["builtin_options"]);save_lock_on_options(p["builtin_options"]);p["builtin_options"]["quick-use.speed"]=double(quick_use_speed());p["enabled"].type=Value::Object;for(const auto& e:manager::entries())p["builtins"][e.id]=e.enabled();p["builtin_options"]["direct-camera.speed"]=double(camera_speed());p["builtin_options"]["mouse-camera.sensitivity"]=double(mouse_sensitivity());p["builtin_options"]["mouse-camera.first-person"]=double(mouse_first_person_scale());}
+// A package folder deleted by hand (not with Remove): its trust records go with it, so another package dropped in
+// later under the same ID is asked about again. True when something was forgotten (the caller saves).
+bool forget_missing_trust(){
+    if(!fs::exists(root/"Mods"))return false; // no folder read: nothing known to be gone
+    bool changed=false;
+    for(const char* key:{"native_trust","trust_rebuilds","catalogue_installed"}){
+        if(database.get(key).type!=Value::Object)continue;
+        auto& entries=database[key].object;
+        for(auto it=entries.begin();it!=entries.end();)if(records.contains(it->first))++it;else it=entries.erase(it),changed=true;
+    }
+    return changed;
+}
 void scan(bool create=true){records.clear();if(!ready)return;if(create)fs::create_directories(root/"Mods");else if(!fs::exists(root/"Mods"))return;for(const auto& e:fs::directory_iterator(root/"Mods")){if(!e.is_directory()||e.is_symlink()||!id_ok(e.path().filename().string()))continue;Record r;r.path=e.path();try{r.manifest=manifest(e.path());require(r.manifest.id==e.path().filename(),"Folder and manifest IDs differ");}catch(const std::exception& ex){r.manifest.id=e.path().filename().string();r.manifest.name=r.manifest.id;r.manifest.problem=ex.what();}auto id=r.manifest.id;records.emplace(id,std::move(r));}}
 std::string source_warning(const std::vector<catalogue::Step>& steps) {
     catalogue::Sources sources(database.get("game_sources"));
@@ -937,7 +968,7 @@ void prepare_metadata_unlocked() {
     auto messages = repair_graphics();
     for(const auto& message:messages)
         if(std::find(notices.begin(),notices.end(),message)==notices.end())notices.push_back(message);
-    metadata_needs_save=!messages.empty();
+    metadata_needs_save=forget_missing_trust()||!messages.empty();
     // A rebuild offer queues an enable for this profile. Apply it only in a
     // new process whose generated code registered the actual hook marker.
     if (code_mod_support && !profile().get("code_mod_pending").object.empty()) {
@@ -1401,7 +1432,7 @@ bool run_setup_tool(const std::string& id,const std::string& step_id,std::string
         return false;
     }
 }
-std::vector<View> list(){std::lock_guard guard(mutex);std::vector<View> out;for(const auto& [id,r]:records){const auto& m=r.manifest;View v;v.id=id;v.name=m.name;v.version=m.version;v.author=m.author;v.description=m.description;v.kind=m.kind;v.restart_required=m.kind=="content"||m.kind=="cemu"||m.kind=="guest"||!frozen_save_profile.empty();v.enabled=wanted(id);v.active=r.active;v.compatible=m.problem.empty();v.native_confirmed=confirmed(r);v.experimental=experimental(r);v.isolated_save_profile=m.kind=="guest"&&m.save_profile.present&&m.save_profile.error.empty();v.reason=!m.save_profile.error.empty()?m.save_profile.error:(m.problem.empty()?r.error:m.problem);if(!m.save_profile.error.empty())v.compatible=false;v.status=r.status;v.game_source_warning=source_warning(m);if(m.graphics){auto diagnostics=cemu::runtime_status(id);if(!diagnostics.empty())v.status+=". "+diagnostics;}if(m.kind=="guest"){auto hud_error=guestmods::hud::store().error(id);if(!hud_error.empty())v.status+=". "+hud_error;}v.options=m.options;v.setup_tools=m.setup_tools;v.content_hashes=m.content_hashes;auto cfg=config(m);v.pending_restart=v.restart_required&&(v.enabled!=v.active||((m.graphics||m.kind=="guest")&&v.active&&!(r.startup_config==cfg)));if(m.graphics&&!m.graphics->shaders.empty()&&!cemu::vulkan()){v.active=false;v.compatible=false;v.reason="GLSL shader packs require Vulkan; choose it in Graphics and restart";}for(auto& o:v.options)o.value=cfg.get(o.id);for(const auto& dep:m.dependencies)v.dependencies.push_back(dep.id+">="+dep.version);v.conflicts=m.conflicts;if(m.graphics)for(const auto& other:enabled_set())if(other!=id){try{auto reason=graphics_conflict(id,other);if(!reason.empty())v.graphics_conflicts.push_back({other,records.at(other).manifest.name,reason});}catch(const std::exception& e){v.reason=e.what();}}if(is_player_model(r)){v.restart_required=v.pending_restart=v.active=false;v.enabled=false;for(int f=1;f<=3;f++)if(chosen_player_model(f)==id)v.enabled=true;if(!r.loading&&r.error.empty()){std::error_code ec;if(fs::is_regular_file(r.path/pmp::kModel,ec))v.status="Converted for HD Link";else if(fs::is_regular_file(r.path/pmp::kFailed,ec)){v.status="Conversion failed";v.reason=read_text(r.path/pmp::kFailed);}else v.status="Not converted yet";}}
+std::vector<View> list(){std::lock_guard guard(mutex);std::vector<View> out;for(const auto& [id,r]:records){const auto& m=r.manifest;View v;v.id=id;v.name=m.name;v.version=m.version;v.author=m.author;v.description=m.description;v.kind=m.kind;v.restart_required=m.kind=="content"||m.kind=="cemu"||m.kind=="guest"||!frozen_save_profile.empty();v.enabled=wanted(id);v.active=r.active;v.compatible=m.problem.empty();v.native_confirmed=confirmed(r);v.experimental=experimental(r);v.trust_rebuilds=database.get("trust_rebuilds").get(id).type==Value::Object;v.can_trust_rebuilds=rebuild_trust_possible(m)&&database.get("native_trust").get(id).string()==trust_fingerprint(m);v.isolated_save_profile=m.kind=="guest"&&m.save_profile.present&&m.save_profile.error.empty();v.reason=!m.save_profile.error.empty()?m.save_profile.error:(m.problem.empty()?r.error:m.problem);if(!m.save_profile.error.empty())v.compatible=false;v.status=r.status;v.game_source_warning=source_warning(m);if(m.graphics){auto diagnostics=cemu::runtime_status(id);if(!diagnostics.empty())v.status+=". "+diagnostics;}if(m.kind=="guest"){auto hud_error=guestmods::hud::store().error(id);if(!hud_error.empty())v.status+=". "+hud_error;}v.options=m.options;v.setup_tools=m.setup_tools;v.content_hashes=m.content_hashes;auto cfg=config(m);v.pending_restart=v.restart_required&&(v.enabled!=v.active||((m.graphics||m.kind=="guest")&&v.active&&!(r.startup_config==cfg)));if(m.graphics&&!m.graphics->shaders.empty()&&!cemu::vulkan()){v.active=false;v.compatible=false;v.reason="GLSL shader packs require Vulkan; choose it in Graphics and restart";}for(auto& o:v.options)o.value=cfg.get(o.id);for(const auto& dep:m.dependencies)v.dependencies.push_back(dep.id+">="+dep.version);v.conflicts=m.conflicts;if(m.graphics)for(const auto& other:enabled_set())if(other!=id){try{auto reason=graphics_conflict(id,other);if(!reason.empty())v.graphics_conflicts.push_back({other,records.at(other).manifest.name,reason});}catch(const std::exception& e){v.reason=e.what();}}if(is_player_model(r)){v.restart_required=v.pending_restart=v.active=false;v.enabled=false;for(int f=1;f<=3;f++)if(chosen_player_model(f)==id)v.enabled=true;if(!r.loading&&r.error.empty()){std::error_code ec;if(fs::is_regular_file(r.path/pmp::kModel,ec))v.status="Converted for HD Link";else if(fs::is_regular_file(r.path/pmp::kFailed,ec)){v.status="Conversion failed";v.reason=read_text(r.path/pmp::kFailed);}else v.status="Not converted yet";}}
 out.push_back(std::move(v));}return out;}
 static bool content_name(std::string n){for(char& c:n)if(c>='A'&&c<='Z')c+='a'-'A';return n=="content";}
 // fresh: a new package only (install_new): refused when the ID is installed or its folder exists
@@ -1470,7 +1501,7 @@ void player_model_new_game(int file){
     push_player_models();
 }
 bool install_new(const std::string& source,std::string& error,std::string* installed_id_out){return install_package(source,error,installed_id_out,true);}
-static bool remove_package(const std::string& id,std::string& error){return operation(error,[&]{require_session_mutable(id);auto it=records.find(id);require(it!=records.end(),"Mod not found");require(!(id==story_notebook::kNotebookPackage&&story_system()),"The Story Notebook is part of the story system: turn off the story system to remove it");require(!wanted(id)&&!it->second.active&&!it->second.loading,(it->second.manifest.kind=="content"||it->second.manifest.kind=="cemu"||it->second.manifest.kind=="guest")?"Disable this content mod and restart before removing":"Disable this mod and wait for it to unload before removing");for(const auto& [other,r]:records)if(wanted(other))for(const auto& d:r.manifest.dependencies)require(d.id!=id,r.manifest.name+" depends on this mod");auto previous=database;for(auto& [name,p]:database["profiles"].object){p["enabled"].object.erase(id);if(p.get("player_models").type==Value::Object)for(auto& [file,c]:p["player_models"].object)if(c.string()==id)c=Value();p["config"].object.erase(id);p["setup_pending"].object.erase(id);}database["native_trust"].object.erase(id);database["experimental_ack"].object.erase(id);database["catalogue_experimental"].object.erase(id);database["guest_regions"].object.erase(id);database["guest_prepared"].object.erase(id);database["setup_receipts"].object.erase(id);try{save();}catch(...){database=previous;throw;}fs::remove_all(it->second.path);std::error_code ignored;fs::remove_all(root/"Data"/id,ignored);records.erase(it);dirty=true;});}
+static bool remove_package(const std::string& id,std::string& error){return operation(error,[&]{require_session_mutable(id);auto it=records.find(id);require(it!=records.end(),"Mod not found");require(!(id==story_notebook::kNotebookPackage&&story_system()),"The Story Notebook is part of the story system: turn off the story system to remove it");require(!wanted(id)&&!it->second.active&&!it->second.loading,(it->second.manifest.kind=="content"||it->second.manifest.kind=="cemu"||it->second.manifest.kind=="guest")?"Disable this content mod and restart before removing":"Disable this mod and wait for it to unload before removing");for(const auto& [other,r]:records)if(wanted(other))for(const auto& d:r.manifest.dependencies)require(d.id!=id,r.manifest.name+" depends on this mod");auto previous=database;for(auto& [name,p]:database["profiles"].object){p["enabled"].object.erase(id);if(p.get("player_models").type==Value::Object)for(auto& [file,c]:p["player_models"].object)if(c.string()==id)c=Value();p["config"].object.erase(id);p["setup_pending"].object.erase(id);}database["native_trust"].object.erase(id);database["experimental_ack"].object.erase(id);database["catalogue_experimental"].object.erase(id);database["catalogue_installed"].object.erase(id);database["trust_rebuilds"].object.erase(id);database["guest_regions"].object.erase(id);database["guest_prepared"].object.erase(id);database["setup_receipts"].object.erase(id);try{save();}catch(...){database=previous;throw;}fs::remove_all(it->second.path);std::error_code ignored;fs::remove_all(root/"Data"/id,ignored);records.erase(it);dirty=true;});}
 uint64_t disk_use(const std::string& id){
     // the package files and the files its setup prepared (Data/<id>); Remove deletes both
     fs::path package,data;{std::lock_guard guard(mutex);auto it=records.find(id);if(!ready||it==records.end())return 0;package=it->second.path;data=root/"Data"/id;}
@@ -1572,6 +1603,21 @@ void mark_experimental(const std::string& id,bool on){std::string ignored;operat
     if(on)database["catalogue_experimental"][id]=true;else database["catalogue_experimental"].object.erase(id);
     try{save();}catch(...){database=previous;throw;}
 });}
+void mark_from_catalogue(const std::string& id){std::string ignored;operation(ignored,[&]{
+    require(records.contains(id),"Mod not found");
+    if(from_catalogue(id))return; // already known: nothing to save
+    auto previous=database;database["catalogue_installed"][id]=true;database["trust_rebuilds"].object.erase(id);
+    try{save();}catch(...){database=previous;throw;}
+});}
+bool trust_rebuilds(const std::string& id,bool on,std::string& error){return operation(error,[&]{
+    auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;
+    require(!on||(rebuild_trust_possible(m)&&database.get("native_trust").get(id).string()==trust_fingerprint(m)),"Only a guest mod installed locally, without setup tools, whose current files you confirmed can trust its rebuilds");
+    auto previous=database;
+    if(on){Value t;t.type=Value::Object;t.object["capabilities"]=capability_key(m);database["trust_rebuilds"][id]=t;}
+    else database["trust_rebuilds"].object.erase(id);
+    try{save();}catch(...){database=previous;throw;}
+    fprintf(stderr,"[mod-manager] trust rebuilds %s for %s\n",on?"on":"off",id.c_str());
+});}
 std::vector<std::pair<std::string,std::string>> unconfirmed_native(const std::string& id){
     std::lock_guard guard(mutex);std::vector<std::pair<std::string,std::string>> result;if(!ready)return result;
     auto enabled=enabled_set();std::set<std::string> seen;
@@ -1579,15 +1625,16 @@ std::vector<std::pair<std::string,std::string>> unconfirmed_native(const std::st
     std::function<void(const std::string&)> visit=[&](const std::string& current){auto it=records.find(current);if(it==records.end()||enabled.contains(current)||!seen.insert(current).second)return;for(const auto& d:it->second.manifest.dependencies)if(!d.id.starts_with("builtin:"))visit(d.id);if(!confirmed(it->second)){auto name=it->second.manifest.name;if(!it->second.manifest.setup_tools.empty()){name+=" (setup tools:";for(const auto& tool:it->second.manifest.setup_tools)name+=" "+tool;name+=")";}result.emplace_back(current,std::move(name));}};
     visit(id);return result;
 }
-bool confirm_native(const std::string& id,std::string& error){return operation(error,[&]{auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;require((m.kind=="native"||m.kind=="guest"||!m.setup_tools.empty())&&m.problem.empty()&&!trust_fingerprint(m).empty(),"This package has no loadable native code");auto previous=database;database["native_trust"][id]=trust_fingerprint(m);try{save();}catch(...){database=previous;throw;}});}
+bool confirm_native(const std::string& id,std::string& error){return operation(error,[&]{auto it=records.find(id);require(it!=records.end(),"Mod not found");const auto& m=it->second.manifest;require((m.kind=="native"||m.kind=="guest"||!m.setup_tools.empty())&&m.problem.empty()&&!trust_fingerprint(m).empty(),"This package has no loadable native code");auto previous=database;database["native_trust"][id]=trust_fingerprint(m);if(database.get("trust_rebuilds").get(id).type==Value::Object)database["trust_rebuilds"][id]["capabilities"]=capability_key(m);try{save();}catch(...){database=previous;throw;}});}
 OptionObserver g_option_observer;
 void set_option_observer(OptionObserver observer){g_option_observer=std::move(observer);}
 bool configure(const std::string& id,const std::string& option_id,const Value& value,std::string& error){bool live=false;const bool ok=configure_option(id,option_id,value,error,live);if(ok&&g_option_observer)g_option_observer(id,option_id,value,live);return ok;}
 bool configure_option(const std::string& id,const std::string& option_id,const Value& value,std::string& error,bool& live){return operation(error,[&]{require_session_mutable(id);require(records.contains(id),"Mod not found");require(!records.at(id).loading,"Wait for mod preparation to finish before changing options");auto& opts=records.at(id).manifest.options;auto it=std::find_if(opts.begin(),opts.end(),[&](const Option& o){return o.id==option_id;});require(it!=opts.end()&&valid_option(*it,value),"Invalid configuration value");live=it->live;auto previous=database;profile()["config"][id][option_id]=value;try{if(records.at(id).manifest.graphics)cemu::validate({{id,*records.at(id).manifest.graphics,config(records.at(id).manifest)}});bool was_enabled=wanted(id);auto messages=was_enabled?repair_graphics():std::vector<std::string>{};if(was_enabled){order(enabled_set());validate_conflicts(enabled_set());}save();notices.insert(notices.end(),messages.begin(),messages.end());}catch(...){database=previous;throw;}dirty=true;});}
 std::vector<std::string> startup_problems(){std::lock_guard guard(mutex);std::vector<std::string> out;for(const auto& [id,why]:skip_reasons)out.push_back(why);return out;}
-namespace {std::mutex g_toast_mutex;std::vector<std::string> g_toasts;}
-void post_toast(const std::string& text){std::lock_guard guard(g_toast_mutex);if(g_toasts.size()<8)g_toasts.push_back(text);}
-std::vector<std::string> take_toasts(){std::lock_guard guard(g_toast_mutex);auto result=std::move(g_toasts);g_toasts.clear();return result;}
+namespace {std::mutex g_toast_mutex;std::vector<Toast> g_toasts;}
+void post_toast(const std::string& text,bool centre,bool album){std::lock_guard guard(g_toast_mutex);if(g_toasts.size()<8)g_toasts.push_back({text,centre,album});}
+bool toasts_waiting(){std::lock_guard guard(g_toast_mutex);return !g_toasts.empty();}
+std::vector<Toast> take_toasts(){std::lock_guard guard(g_toast_mutex);auto result=std::move(g_toasts);g_toasts.clear();return result;}
 std::vector<std::string> take_notices(){std::lock_guard guard(mutex);auto result=std::move(notices);notices.clear();return result;}
 void disable_all(){
     std::string error;bool deferred=false;
@@ -1623,7 +1670,7 @@ bool builtin_change_allowed(const std::string& id,bool on,std::string& error) {
 void remember_builtin(const std::string& id,bool on){std::string error;operation(error,[&]{profile()["builtins"][id]=on;save();dirty=true;});}
 void remember_option(const std::string& id,double value){std::string error;operation(error,[&]{profile()["builtin_options"][id]=value;save();});}
 void remember_option(const std::string& id,const std::string& value){std::string error;operation(error,[&]{profile()["builtin_options"][id]=value;save();});}
-bool refresh(std::string& error){return operation(error,[&]{for(const auto& [id,r]:records)require(!r.active&&!r.loading&&!wanted(id),(r.manifest.kind=="content"||r.manifest.kind=="cemu"||r.manifest.kind=="guest")?"Disable content mods and restart before rescanning":"Disable installed mods before rescanning");scan();dirty=true;});}
+bool refresh(std::string& error){return operation(error,[&]{for(const auto& [id,r]:records)require(!r.active&&!r.loading&&!wanted(id),(r.manifest.kind=="content"||r.manifest.kind=="cemu"||r.manifest.kind=="guest")?"Disable content mods and restart before rescanning":"Disable installed mods before rescanning");scan();auto previous=database;if(forget_missing_trust())try{save();}catch(...){database=previous;throw;}dirty=true;});}
 void set_guest_builder(GuestInspect inspect,GuestBuild build,GuestCacheCheck check) {
     Value requests;requests.type=Value::Array;
     {
@@ -1702,6 +1749,11 @@ void start_guests(const GuestInspect& inspect,const GuestLoad& load) {
             if(auto problem=source_problem(r.manifest);!problem.empty())exception_report::raise(problem);
             require(code_mod_support,"Guest mods are disabled: enable code mods, rebuild and restart first");
             require(confirmed(r),kUnconfirmed);
+            if(rebuild_trusted(r.manifest)&&database.get("native_trust").get(id).string()!=trust_fingerprint(r.manifest)) {
+                fprintf(stderr,"[mod-manager] %s was rebuilt: not asked again (Trust rebuilds is on)\n",id.c_str());
+                auto previous=database;database["native_trust"][id]=trust_fingerprint(r.manifest);
+                try{save();}catch(const std::exception& e){database=previous;fprintf(stderr,"[mod-manager] %s\n",e.what());}
+            }
             if(r.manifest.trust_fingerprint!=r.manifest.fingerprint)require(package_fingerprint(r.path)==r.manifest.trust_fingerprint,"Package changed; reinstall and confirm it again");
             for(const auto& dep:r.manifest.dependencies)if(!dep.id.starts_with("builtin:")) {
                 const auto& dependency=records.at(dep.id);

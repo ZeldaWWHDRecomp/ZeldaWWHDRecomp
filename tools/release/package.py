@@ -64,6 +64,8 @@ TOOL_FILES = [
     "tools/story_mods/actor_model.py",  # original static GLB models using the player's own materials
     "tools/story_mods/multi_material.py",  # several materials and cut-outs for original static GLB models
     "tools/story_mods/game_piece_model.py",  # island buildings from the player's own room archives (material copier)
+    "tools/story_mods/game_skeleton.py",  # a game character's skeleton from the player's own files, as a local PRIVATE glTF for authoring clips
+    "tools/story_mods/game_clips.py",  # a game character's archive copied with a mod's own clips (model kind game_clips), from the player's own files
     "tools/story_mods/island_texture.py",  # a water body's banks painted with the island's own ground texture
     "tools/story_mods/kit_materials.py",  # kit materials (a game room's materials by name) for mod stages and world objects
     "tools/story_mods/kit_model.py",  # kit models: own GLBs drawn with a game room's materials (the editor's import_model with kit)

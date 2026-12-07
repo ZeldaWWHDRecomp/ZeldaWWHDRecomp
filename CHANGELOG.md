@@ -19,16 +19,95 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
+  the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
+  rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
+  that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
+- **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
+  when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
+  quest's `then` like a darknut.
+- **World editor: a scene preview can be answered over MCP.** `answer_scene` presses on where a previewed scene waits
+  for the player (a line, a demo's message) and answers a choice by its option, and `scene_state` says the step's
+  kind and a choice's options.
+- **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
+  game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
+  point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
+  death, with their drops and death switches, so an enemies-dead shutter opens). `read_state` reports the walk and
+  the defeat.
+- **Mods: a mod lamp catches Link as the Forsaken Fortress's searchlight does.** `wwhd_search_find` plays the
+  fortress's own catch (its event and camera, Link turning to the light, the alarm stopping) and sends Link to the
+  mod's place; a mod stage gets the catch events with `"search_events": true`.
+- **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
+  `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
+  and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
+  cutscene, are now drawn farther by default. It is in the world editor and MCP (`set_actor` `cull_far`).
+
+- **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
+  buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
+  and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
+- **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
+  flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
+  the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
+- **Mods: scale from code.** `wwhd_actor_set_scale(handle, x, y, z)` stretches a mod model each step, up to 25.5 on
+  each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
+  follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
+  (`docs/mod-sdk-v3.md`, "Scale from code".)
 
 - **Mod demos: doors.** A demo can open and close a room's stone shutter door at a frame (`doors`), its bars too, as
   the game moves them; the door's lock and the player's way through are as they were when the demo ends.
   (`docs/mod-sdk-v3.md`, "Doors".)
 - **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
-  it only from or until a frame (`show` track), without changing it; it is back when the demo ends. (`docs/mod-sdk-v3.md`,
+  it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
+  back when the scene ends. (`docs/mod-sdk-v3.md`,
   "Hiding a room actor".)
 - **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
   smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
   normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
+  switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
+  at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
+  profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
+  the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
+- **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
+  12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
+  set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
+  smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
+  (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
+  doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
+- **Mod stages: rooms as full as Nintendo's.** A room's ground model may draw 40,000 triangles (was 20,000; Hyrule Castle
+  has 34,584); collision stays at 20,000, so a room with more visible triangles has a `_col` mesh of its own. A room holds
+  474 points of actors (was 64; Outset places 474 actors). What a room can really hold is now checked against what the
+  game has: the actors of the rooms loaded together must fit its actor heap (8.5 of its 10 MiB) and its tables of bodies,
+  attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
+  is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
+  SDK v3 actors keep their 64 points a room.
+- **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
+  table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
+  skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
+- **Mod stages: rooms with Nintendo's number of materials.** A room may have 64 extra materials (was 8) with 64 pictures
+  of their own (was 8); the Earth Temple has 57. An extra material can be drawn blended (`"blend": "alpha"`, a veil or a
+  window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
+  texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
+  4096 x 4096 (was 1024), 16 MiB of them a room.
+- **Mod stages: a light direction for each room.** A room's light (its own, a named one or the stage's) can say where
+  the room's main light comes from (`light_from`), how strong it is (`light_power`), the two numbers the HD game reads
+  beside it (`light_hd`), its colour (`light_tint`) and how much it wavers (`light_flicker`): the room file's light vector,
+  which a mod room took from its kit room until now. 239 of Nintendo's 414 rooms have one.
+- **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
+  `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
+  port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
+  becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: coloured lights.** A room's `"point_lights"` light the room and the actors near them in a colour of
+  their own, with a reach, a flicker and, if wanted, only at night, as the game's lanterns do. Up to 16 a room.
+- **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
+  (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
+  the port writes the material a texture animation of its own. Up to 8 a room.
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
 - **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
   demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
   after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
@@ -397,9 +476,61 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
+- **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
+  (`docs/mod-sdk-v3.md`, "Light spots".)
+
+- **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
+  its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
+  game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
+  or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
 
 ### Improved
 
+- **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
+  checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
+  the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
+  says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
+  (`docs/mod-editor.md`.)
+- **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
+  when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
+  scene preview, MCP).
+- **Mod demos: a particle effect can be a short puff.** A demo particle used to emit until its demo ended, so landing
+  dust stayed far too long. Its emitter can now be set the game's way: `frames` (how long it emits; its particles then
+  live out their lives), `life` and `rate` (the game's landing smoke: life 40, rate 10), and `fade_out` (it fades out
+  and ends at a frame, the game's END_FADE_OUT). In the world editor and MCP (`add_demo_event`).
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
+- **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
+  frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
+  `edit_scene_step`.
+- **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
+  materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
+- **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
+  stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
+  editor's `check_stage` now warn, naming the actor, the room and the stage.
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
+- **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
+  fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
+  him at that distance while it walks its path; the game's own Bokoblins are unchanged.
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
 - **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
   8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
   (`docs/mod-sdk-v3.md`.)
@@ -512,6 +643,89 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
+  every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
+  but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end
+  stays on its last frame.
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **World editor: an MCP request during the game's start no longer crashes it.** A tool call (`read_state`) that came
+  before the game was in memory read Link's place and crashed the game; the editor's commands now wait for the game.
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+- **Editor: placing at a position is exact; doors and the rest take an angle; actors in a mod stage are stored by the
+  stage's id.** `place_in_stage` with `"at": "position"` put enemies, chests, gates and traps 1.5 or 3 m "ahead" of
+  the given place; it now puts them there. Its new `"angle"` (degrees) sets the way a door, spawn, chest or enemy
+  faces (before, always Link's facing, even from another stage). `add_actor` takes an own stage as
+  `"stage:<mod>/<id>"`, `"stage:<id>"` or its id, and an actor, a room path or a scene's room / area trigger placed in
+  one of the mod's stages is stored as `"stage:<id>"`, not by the stage's game name (a hash another installed mod's
+  stage can push aside, so not the same on every computer).
+- **Editor: small things an MCP client tripped over.**
+  - Chests read one set of item names: `green_rupee` ... `silver_rupee` and `heart_piece`, in stage chests, world
+    chests and charts alike; the older `rupee_green` ... and `piece_of_heart` are read as the same items.
+  - The scene commands take the scene as `scene` (as the step commands do) or `id`, and `set_scene_choice` takes `text`
+    for `label`.
+  - `export_package` over MCP without a path writes a new `<mod>-<date>` folder in the editor's export folder; a relative
+    path is inside it.
+  - `focus` in Play stops Play and brings the editor's view back looking there, instead of "not while playing".
+  - `add_stage` takes `light` (a place of the game's light through the day) and otherwise says the stage follows its
+    template's light, which is why an open-air stage on some templates is dark at night.
+- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+  active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
+  applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
+  command that would change it says the editor can't edit a code-only package and what to do instead.
+  (`docs/mod-editor.md`.)
+- **Linux: the decomp version no longer crashes when it is rebuilt while it runs.** An in-game rebuild of the code
+  mods (turning code-mod support on or off, or a code mod that needs it) wrote the new `libSDL3.so.0` into the one the
+  running game had loaded, and the game died with SIGBUS (signal 7) right after "Built the decomp version". It died
+  before the mod profile recorded the rebuild, so every launch started the same rebuild and crashed again. The file
+  is now written beside it and renamed over it, as the game binary already was.
+- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+  "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
+  export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
+  the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`
+  does the same for a file. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+  Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
+  Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
+  bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
+- **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
+  A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
+  0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
+  the demo went on under the box: the camera moved and cut to the next shots, the actors' tracks ran on, and the
+  port's own timing (held clips, hidden actors, doors, fades) came late after it. Now the whole demo waits for the
+  press, as the game's own cutscenes do.
+- **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
+  actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
+  so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
+  takes the same actor over. `WWHD_DEMO_DRAW_TRACE=1` logs which demo actors are drawn each step, to check seams.
+- **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
+  the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
+  in (at most a second), so its clips start at their first pose when they appear.
+- **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
+  restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
+  changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
+  `"blend"` (0 to 60 frames) sets it per clip, on game models and on mod characters. A mod character's demo clip
+  starts from its beginning at its frame even when the character plays that clip already.
+- **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
+  from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
+  sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
+- **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
+  actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
+  trigger, up to twice a room visit; a skipped scene is never armed again.
+- **Randomizer: Beedle's Rock Spire shop sells out the right item.** When the shop ship at Rock Spire Isle sold the
+  same item twice (two Pieces of Heart, for example), buying the second one marked the first slot as sold: the item
+  stayed for sale and the tracker never saw it bought. Each slot now sets its own sold-out flag (TWWHD Randomizer's
+  fix, SuperDude88/TWWHD-Randomizer#180, taken into the built-in randomizer for the USA, European and Japanese
+  games). Randomized games made before this keep the old behaviour: make the game again to get the fix.
 - **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
   archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
   the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
@@ -946,6 +1160,8 @@ what is on `devel` and not released yet (also in the
 
 ### Build and testing
 
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
 - **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
   run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
   platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
@@ -963,6 +1179,26 @@ A fix release for setup on Windows; the game itself is unchanged from v0.5.2.
 
 ### Fixed
 
+- **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature's clip blend trailed a clip that moves
+  fast (a bird's wingbeat after its glide) and caught up in one frame at the blend's end. The blend is now a crossfade
+  from the pose it started from to the clip's pose of each frame, so it ends on the clip without a jump.
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
+- **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
+  black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
+  The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.
+- **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
+  its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
+  vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
+  layer; afterwards it goes back to its room, or, when the room is gone, comes again when the room loads.
+- **Mods: a model texture of the wrong size says what is wrong.** A static model whose texture is, for example,
+  16 x 64 pixels was refused with "model texture exceeds 512 pixels". The message now names the texture, its size and
+  the rule: the width a multiple of 64 and the height of 8, each at most 512, or 2048 with `"detail": "high"`.
+- **Mod demos: Link without a position track stays where he stands.** A demo that played one of Link's clips or
+  modes without a position track for him put him at the world's origin; on the sea that unloaded the room he stood in.
+  He now stays where he was when the demo started, as the docs promised.
 - **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
   mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
   kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name

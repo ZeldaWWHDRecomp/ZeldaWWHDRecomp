@@ -187,10 +187,20 @@ def main():
         raise
     doc = {'catalogue_local': 1, 'npcs': npcs}
     if args.out:
-        tmp = args.out + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as fh:
+        import tempfile
+        folder = os.path.dirname(os.path.abspath(args.out))
+        handle, tmp = tempfile.mkstemp(prefix=os.path.basename(args.out) + '.', suffix='.tmp', dir=folder)  # this process's own
+        with os.fdopen(handle, 'w', encoding='utf-8') as fh:
             json.dump(doc, fh, indent=1, ensure_ascii=False)
-        os.replace(tmp, args.out)
+        import time
+        for attempt in range(100):  # as notebook_model.replace_file: Windows refuses a rename over a file in use for a moment
+            try:
+                os.replace(tmp, args.out)
+                break
+            except PermissionError:
+                if attempt == 99:
+                    raise
+                time.sleep(0.01)
     if args.list:
         for r in recipes:
             for e in r['npcs']:

@@ -252,7 +252,29 @@ u32 wwhd_actor_get(wwhd_actor_handle,wwhd_actor_state_v1* state);
 void* wwhd_actor_userdata(wwhd_actor_handle); /* valid only while the handle is live */
 u32 wwhd_actor_set_position(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_rotation(wwhd_actor_handle,f32 x,f32 y,f32 z);
+/* The model's scale from code, each axis 0.01..25.5, until it is set again (each step if it changes: a beam stretched to a
+ * moving spot). 0 for an actor whose bodies follow its declared size (a world object, a fighter, a carried prop, one with
+ * grapple points; the log says why) and while a scene or a carry has it. Its collision cylinder stays as set
+ * (wwhd_actor_set_collision). docs/mod-sdk-v3.md "Scale from code". */
+u32 wwhd_actor_set_scale(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_collision(wwhd_actor_handle,f32 radius,f32 height,u32 flags);
+/* A lamp's lit spot, as the Forsaken Fortress's searchlights light the ground (the game's own directed light: the ground,
+ * walls and Link inside the beam are lit, with their shading). The beam goes from the lens (x, y, z) to the spot on the
+ * ground; `radius` (20..5000 units) is the lit disc's radius there; `rgb` 0xRRGGBB. Call it each step for each lamp: a
+ * spot shows until the mod's next step. Up to 8 a step. 0 when refused (the log says why once).
+ * docs/mod-sdk-v3.md "Light spots". */
+u32 wwhd_light_spot(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,u32 rgb);
+/* The same with a strength (0.1..4, 1 as wwhd_light_spot): how bright the pool is; the game's light takes its colour in
+ * floats, so 2 lights twice as much. One call a lamp instead of two for a brighter pool. */
+u32 wwhd_light_spot_strength(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,f32 strength,u32 rgb);
+/* A lamp's catch, as the Forsaken Fortress's searchlight catches Link (d_a_obj_search modeFind): the lamp (one of
+ * this mod's actors) orders the fortress's catch event (Search_Light_Find; _With_Barrel with Link in a barrel, _Wall
+ * with his back to a wall) with its camera; Link turns to face the lens; when the event ends the alarm SE 0x834 stops
+ * (start it yourself when the light finds him) and Link goes to `stage` ("stage:<id>" of this mod's own stages, or a
+ * game stage name) room / point. The stage needs the catch events: "search_events": true on a mod stage (or a caught
+ * searchlight in it). Returns 0 (and logs why) when a catch or event already runs, Link isn't in the world, the lamp
+ * isn't this mod's, or the stage has no catch events; 1 when the catch starts. */
+u32 wwhd_search_find(wwhd_actor_handle lamp,f32 lens_x,f32 lens_y,f32 lens_z,const char* stage,u32 room,u32 point);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
 /* Clips from code (docs/mod-sdk-v3.md "Clips from code"). Frames count from 0, 30 to a second at speed 1, as authored.
  * wwhd_actor_play starts a clip at start_frame, blending from the pose shown now over blend_seconds (0..2); speed 0 holds,
@@ -420,6 +442,12 @@ u32 wwhd_actor_attack_cancel(wwhd_actor_handle);
  * or authored game bindings; return nonzero only after handling the event. */
 enum { WWHD_SCENE_MUSIC_START=0, WWHD_SCENE_MUSIC_STOP=1, WWHD_SCENE_MUSIC_RESTORE=2 };
 u32 wwhd_scene_music_register(u32 (*callback)(const char* cue,u32 phase,u32 fade_frames,u32 stop_reason));
+/* Plays one of this mod's data scenes (manifest "scenes", by id) from code, as the game's actors order an event
+ * (fopAcM_orderOtherEvent): it waits for a talk, an event or another scene to end, then plays. 1 when it is queued;
+ * 0 for an unknown id, a full queue or while a state loads. wwhd_scene_playing: 1 while one of this mod's scenes plays
+ * or waits (id NULL: any of them; else that one). */
+u32 wwhd_scene_play(const char* scene_id);
+u32 wwhd_scene_playing(const char* scene_id);
 void* memcpy(void* dst, const void* src, unsigned long n);
 void* memmove(void* dst, const void* src, unsigned long n);
 void* memset(void* dst, int v, unsigned long n);

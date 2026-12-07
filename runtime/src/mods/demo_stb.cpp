@@ -189,7 +189,7 @@ Bytes write(const File& f) {
 namespace {
 const char* code_name(uint32_t object, uint32_t code) {
     static const std::map<uint32_t, const char*> act = {{9, "TX"}, {10, "TY"}, {11, "TZ"}, {12, "TXYZ"}, {13, "RX"}, {14, "RY"}, {15, "RZ"}, {16, "RXYZ"}, {17, "SX"}, {18, "SY"}, {19, "SZ"}, {20, "SXYZ"},
-        {48, "PARENT"}, {49, "PARENT_NODE"}, {50, "PARENT_ENABLE"}, {51, "RELATION"}, {52, "RELATION_NODE"}, {53, "RELATION_ENABLE"}, {57, "SHAPE"}, {58, "ANIMATION"}, {59, "ANIM_FRAME"},
+        {48, "PARENT"}, {49, "PARENT_NODE"}, {50, "PARENT_ENABLE"}, {51, "RELATION"}, {52, "RELATION_NODE"}, {53, "RELATION_ENABLE"}, {57, "SHAPE"}, {58, "ANIMATION"}, {59, "ANIM_FRAME"}, {60, "ANIM_TRANSITION"},
         {67, "ANIM_MODE"}, {75, "TEXANIM_FRAME"}, {76, "TEXANIM"}, {78, "TEXANIM_MODE"}};
     static const std::map<uint32_t, const char*> cam = {{21, "EYE_X"}, {22, "EYE_Y"}, {23, "EYE_Z"}, {24, "EYE_XYZ"}, {25, "TGT_X"}, {26, "TGT_Y"}, {27, "TGT_Z"}, {28, "TGT_XYZ"},
         {38, "ROLL"}, {39, "FOVY"}, {40, "NEAR"}, {41, "FAR"}, {42, "NEARFAR"}, {48, "PARENT"}, {49, "PARENT_NODE"}, {50, "PARENT_ENABLE"}};

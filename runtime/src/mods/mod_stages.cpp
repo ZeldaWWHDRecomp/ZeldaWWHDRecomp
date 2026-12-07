@@ -30,6 +30,8 @@
 #include "guest_hud.h"
 #include "guest_png.h"
 #include "mod_stages_pictures.h"
+#include "mod_stages_check.h"
+#include "mod_stages_lights.h"
 #include "picture_packer.h"
 #include "../input.h"
 #include "story_world_placement.h"
@@ -252,8 +254,8 @@ bool pack_pictures(const fs::path& dir, const Value& list, const std::string& pr
             write_file(progress, mods::json::dump(p));
         }
         try {
-            const std::string png = read_file(picture, 8u << 20);
-            const auto pixels = guestmods::hud::decode_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
+            const std::string png = read_file(picture, guestmods::hud::kMaxRoomPictureFile);
+            const auto pixels = guestmods::hud::decode_room_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
             const auto packed = picture_packer::pack(pixels.rgba, pixels.width, pixels.height, v.get("srgb").boolean);
             if (!packed.levels) return why = picture.filename().string() + " can't be packed: its size", false;
             const auto bytes = picture_packer::file(packed, picture_packer::loss(pixels.rgba, packed));
@@ -927,9 +929,49 @@ void watch_stage_events();
 void water_tick(Cpu* c);
 void camera_zone_tick();
 void crystal_tick();
+// A room's point lights ("point_lights", docs/mod-stages.md "Point lights"): the game's own point lights, as a lantern's
+// (daEp: a LIGHT_INFLUENCE registered with dKy_plight_set, which the room model's and the actors' lighting take the
+// nearest of; position, colour (s16, a lantern 600/400/120), power, fluctuation, the table index the game writes). The
+// port keeps one in guest memory per declared light and registers it each step it is on (the call returns when it is in
+// the table already); a light that is off (another stage or a room not loaded with Link's, daytime for a night_only one) stays
+// in the table with no power and no colour, so no slot is ever freed by an index that might be stale.
+constexpr uint32_t kLightBytes = lights::kBytes;  // the HD game's light record (mod_stages_lights.h)
+struct PointLightSlot { uint32_t at = 0; bool registered = false; };
+std::map<std::string, PointLightSlot> g_point_lights;  // "<game stage>/<room>/<id>"
+void point_light_tick(Cpu* c) {
+    const auto p = ss::link_place();
+    const uint32_t save = ld32(GD(0x101F84DC));
+    const float hour = save ? u32_as_f32(ld32(save + 0x44)) / 15.0f : 12.0f;
+    const bool night = hour < 6.0f || hour >= 18.0f;
+    for (const auto& b : g_stages) {
+        const bool here_stage = p.valid && p.stage == b.info.name;
+        const auto loaded = here_stage ? loaded_rooms(b.stage, unsigned(p.room)) : std::vector<unsigned>{};
+        for (const auto& r : b.stage.rooms)
+            for (const auto& l : r.point_lights) {
+                const std::string key = b.info.name + "/" + std::to_string(r.room) + "/" + l.id;
+                auto& slot = g_point_lights[key];
+                const bool on = here_stage && std::find(loaded.begin(), loaded.end(), r.room) != loaded.end() && (!l.night_only || night);
+                if (!slot.at) {
+                    if (!on) continue;
+                    slot.at = mem::host_alloc(kLightBytes, 16);
+                    std::memset(mem::ptr(slot.at), 0, kLightBytes);
+                }
+                lights::write(static_cast<uint8_t*>(mem::ptr(slot.at)), l, on);
+                // every step it is on, as the game's lanterns do in their execute (the call returns at once when it is in the
+                // table; a stage change empties the table)
+                if (on) guest_call(c, GC(0x025564B4), {slot.at});  // dKy_plight_set
+                if (on && !slot.registered) {
+                    slot.registered = true;
+                    LOG("[mod-stages] point light %s on (#%02x%02x%02x x %.2f, %.1f m%s)", key.c_str(), l.colour[0], l.colour[1], l.colour[2], l.intensity,
+                        l.radius_m, l.night_only ? ", at night" : "");
+                }
+            }
+    }
+}
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
+    point_light_tick(c);
     draw_map(c);
     watch_stage_events();
     water_tick(c);
@@ -1399,16 +1441,22 @@ bool current(std::string& mod, std::string& id) {
     mod = b->info.mod, id = b->info.id;
     return true;
 }
-bool actor_tag(uint32_t actor, ActorTag& out) {
-    out = ActorTag{};
-    const Built* b = by_name(current_stage());
-    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return false;
+// the manifest's actor of the mod stage Link is in that the game's actor at `actor` is (by its home room and place)
+const RoomActor* placed_of(uint32_t actor, const Built*& b) {
+    b = by_name(current_stage());
+    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return nullptr;
     // fopAc_ac_c::home (runtime/guest/include/wwhd/actor.h): pos (3 f32) at 0x2EC, roomNo (s8) at 0x2EC + 0x12
     const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
     const float x = ldf32(actor + 0x2EC), y = ldf32(actor + 0x2F0), z = ldf32(actor + 0x2F4);
-    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
-    const RoomActor* a = placed_actor(b->stage, unsigned(room), x, y, z);
+    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return nullptr;
+    return placed_actor(b->stage, unsigned(room), x, y, z);
+}
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(actor, b);
     if (!a) return false;
+    const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
     out.mod = b->info.mod, out.stage = b->info.id, out.id = a->id, out.kind = a->actor;
     out.variant = variant_tag(a->actor, a->variant);
     out.room = unsigned(room);
@@ -1416,6 +1464,58 @@ bool actor_tag(uint32_t actor, ActorTag& out) {
     out.wakes_on_switch = a->puzzle.wakes_on.given() ? a->puzzle.wakes_on.value : 0xFF;
     out.leash_m = a->puzzle.leash;
     return true;
+}
+// d_a_bk: daBk_Execute, l_bkHIO's mNoticeDist (the patrol's notice distance, 1000) and the actor's sight byte
+// (mSightRangePrm, from its params' byte 1)
+const uint32_t kBkExecute = GC(0x0209BD1C), kBkNoticeDistance = GD(0x10462368 + 0x24);
+constexpr uint32_t kBkSightByte = 0x3D1;
+constexpr uint32_t kBkPlayerDistance = 0x434, kBkAction = 0x49C + 6;  // mPlayerDistance, dr.mAction (0 jyunkai, 3 path_run, 4 fight_run)
+PatrolSight::PatrolSight(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kBkExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "bokoblin" || a->puzzle.path.empty()) return;
+    // WWHD_PATROL_TRACE: the distance a mod stage's patrol notices Link at (with "sight_m" or the game's 10 m)
+    static const bool trace = std::getenv("WWHD_PATROL_TRACE") != nullptr;
+    if (trace) proc_ = proc, action_ = int16_t(ld16(proc + kBkAction)), id_ = a->id;
+    const float distance = patrol_sight(*a) ? sight_distance(ld8(proc + kBkSightByte)) : 0.f;
+    if (distance <= 0) return;
+    saved_ = ld32(kBkNoticeDistance), active_ = true;
+    stf32(kBkNoticeDistance, distance);
+}
+PatrolSight::~PatrolSight() {
+    if (proc_ && (action_ == 0 || action_ == 3) && int16_t(ld16(proc_ + kBkAction)) == 4)
+        LOG("[mod-stages] patrol %s notices Link %.0f units away (its notice distance %.0f)", id_.c_str(), ldf32(proc_ + kBkPlayerDistance),
+            ldf32(kBkNoticeDistance));
+    if (active_) st32(kBkNoticeDistance, saved_);
+}
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point) { write_next_stage(name, room, point); }
+// d_a_obj_search: its execute (the method table's entry), and the stage its catch sends Link to (modeFind, when the
+// catch event ends: dComIfGp_setNextStage("majroom", 0, 0, -1, ...), the fortress's jail)
+const uint32_t kSearchExecute = GC(0x0238DB44);
+constexpr const char* kSearchJail = "majroom";
+SearchCatch::SearchCatch(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kSearchExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "searchlight" || !a->puzzle.caught) return;
+    if (a->caught.own) {  // one of the package's stages: its name in the game
+        const std::string want = a->caught.stage.empty() ? b->info.id : a->caught.stage;
+        const Built* to = nullptr;
+        for (const auto& o : g_stages)
+            if (o.info.mod == b->info.mod && o.info.id == want) to = &o;
+        if (!to) return;
+        stage_ = to->info.name;
+    } else
+        stage_ = a->caught.stage;
+    room_ = a->caught.room, point_ = a->caught.point, id_ = a->id;
+    // only a request this execute makes (one already there is someone else's)
+    active_ = !(ld8(next_stage() + 12) && guest_text(next_stage(), 8) == kSearchJail);
+}
+SearchCatch::~SearchCatch() {
+    if (!active_ || !ld8(next_stage() + 12) || guest_text(next_stage(), 8) != kSearchJail) return;
+    write_next_stage(stage_, room_, point_);  // the layer, the wipe and the request stay the game's
+    LOG("[mod-stages] searchlight %s caught Link: he goes to %s room %u point %u (not the fortress's jail)", id_.c_str(), stage_.c_str(), room_, point_);
 }
 // The stage's chests with a "then" (opened) and its darknuts with one (their defeat switch set): a change of the
 // working record while Link is in the stage runs the actions. The record the game takes on entering (or from
@@ -1750,6 +1850,21 @@ bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) 
     const uint32_t bit = 1u << (no & 31);
     st32(at, on ? (ld32(at) | bit) : (ld32(at) & ~bit));
     LOG("[mod-stages] %s/%s: switch %u turned %s by the editor", mod.c_str(), here->info.id.c_str(), no, on ? "on" : "off");
+    return true;
+}
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    if (!here || here->info.mod != mod)
+        return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + (here ? ", " + here->info.mod + "'s" : std::string(", no mod stage")) + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (!set_switch(mod, no, on, why)) return false;
+    LOG("[mod-stages] %s/%s: (that was a scene's switch step: %s)", mod.c_str(), here->info.id.c_str(), name.empty() ? std::to_string(no).c_str() : name.c_str());
     return true;
 }
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {

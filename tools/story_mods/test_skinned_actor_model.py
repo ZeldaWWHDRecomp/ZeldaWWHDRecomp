@@ -51,6 +51,20 @@ class SkinTests(unittest.TestCase):
                     self.assertEqual(sum(a!=changed['converter_sources'][name] for name,a in baseline['converter_sources'].items()),1)
 
 
+    def test_same_name_new_content_rebuilds(self):
+        # an updated package keeps its id and model names, so the identity and the cache path stay; only the
+        # model's content says that the archive is another: the cache must build it again, never serve the old one
+        with tempfile.TemporaryDirectory() as directory:
+            game=pathlib.Path(directory); archive=game/skin.ARCHIVE; archive.parent.mkdir(parents=True)
+            archive.write_bytes(skin.base.yaz0_stored(skin.base.sarc({'Fobj00.bfres':template(),'fobj00.sharcfb':b'original synthetic shader'})))
+            glb=game/'model.glb';glb.write_bytes(asset.make());out=str(game/'model.szs')
+            old=skin.build(str(game),str(glb),'original',out)
+            glb.write_bytes(static_fixture.mutate(asset.make(),lambda doc:doc['animations'][3].update(name='wave_new')))
+            new=skin.build(str(game),str(glb),'original',out)
+            self.assertNotEqual(old['cache_key'],new['cache_key'])
+            self.assertNotEqual(old['archive_sha256'],new['archive_sha256'])
+            self.assertIn(b'wave_new',pathlib.Path(out).read_bytes())
+
     def parse(self,data):
         # a closed file: Windows can't open a NamedTemporaryFile a second time while it is open
         with tempfile.TemporaryDirectory() as d:
