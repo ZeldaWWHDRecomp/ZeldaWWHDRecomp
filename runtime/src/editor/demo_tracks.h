@@ -46,6 +46,11 @@ bool demo_set_curve(Value& step, const std::string& lane, const std::string& cur
 // lane's keys go first. All or nothing (the caller edits a copy). `count`: the keys set. Up to kDemoKeysMax.
 inline constexpr unsigned kDemoKeysMax = 5000;
 bool demo_set_keys(Value& step, const Value& lanes, bool replace, unsigned& count, std::string& why);
+// Many events at once: `events` [{list, actor?, event}, ...] as demo_add_event's (clips, modes, data with their actor;
+// messages, sounds, particles, attach, detach, time, weather, doors); with `replace` each (list, actor) named loses its
+// old events first. All or nothing (the caller edits a copy). `count`: the events added. Up to kDemoEventsMax.
+inline constexpr unsigned kDemoEventsMax = 2000;
+bool demo_add_events(Value& step, const Value& events, bool replace, unsigned& count, std::string& why);
 
 // Events of a list ("clips", "modes", "data" need `actor`): added in frame order; edit sets fields
 // (null removes one) and keeps the order; remove by index (0-based, as demo_lanes lists them).

@@ -429,12 +429,20 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             if (ok) { r["lane"] = lane; r["frame"] = int(frame); r["value"] = value; }
             return r;
         }
-        if (command == "set_demo_keys") {
-            // many keys of many lanes in one change (one undo step): a camera move from a script, a track from another tool
+        if (command == "set_demo_keys" || command == "set_demo_events") {
+            // many keys of many lanes, and many events, in one change (one undo step): a scene from a script or another tool
             const bool replace = p.get("replace").boolean;
-            unsigned count = 0;
-            demo_change("Demo keys", [&](Value& st, std::string& w) { return demo_set_keys(st, p.get("lanes"), replace, count, w); });
-            if (ok) r["keys"] = int(count);
+            const bool keys = command == "set_demo_keys" && p.get("lanes").type != Value::Null, events = p.get("events").type != Value::Null;
+            if (command == "set_demo_events" && !events) return why = "\"events\": [{list, actor?, event}, ...]", r;
+            if (!keys && !events) return why = "\"lanes\" (and/or \"events\")", r;
+            unsigned count = 0, added = 0;
+            demo_change(events && !keys ? "Demo events" : "Demo keys", [&](Value& st, std::string& w) {
+                return (!keys || demo_set_keys(st, p.get("lanes"), replace, count, w)) && (!events || demo_add_events(st, p.get("events"), replace, added, w));
+            });
+            if (ok) {
+                if (keys) r["keys"] = int(count);
+                if (events) r["events"] = int(added);
+            }
             return r;
         }
         if (command == "import_demo_camera") {
