@@ -725,6 +725,9 @@ bool begin(Cpu* c, std::string& why) {
         const demo_scene::Vec origin = g_demo.origin_link ? here : g_demo.origin ? demo_scene::Vec{g_demo.origin->x, g_demo.origin->y, g_demo.origin->z} : demo_scene::Vec{};
         if (demo_scene::pin_link(g_demo, here, origin, g_demo.origin_link || g_demo.origin ? g_demo.angle : 0.f))
             LOG("[demo] Link has no position track: he stays where he stands (%.0f %.0f %.0f) through his modes", here.x, here.y, here.z);
+        // "position_relative": his keys are offsets from here
+        if (demo_scene::relative_link(g_demo, here, origin, g_demo.origin_link || g_demo.origin ? g_demo.angle : 0.f))
+            LOG("[demo] Link's position keys are offsets from where he stands (%.0f %.0f %.0f)", here.x, here.y, here.z);
     }
     demo_scene::Compiled compiled;
     if (!demo_scene::compile(g_demo, resolver(c), compiled, why, first_code)) return false;
@@ -1370,7 +1373,9 @@ bool hold_last_shot(uint32_t camera) {
 // an actor gone meanwhile (a stage change) is left alone.
 struct Hidden { uint32_t actor = 0, process = 0; };
 std::vector<Hidden> g_hidden_now, g_hidden_after;
+namespace { void give_pt1_back(Cpu* c); }
 void release(Cpu* c, const char* reason) {
+    give_pt1_back(c);  // a look_at's Pt1 back to the event
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     g_shot.valid = false;  // held again below only after a demo that played to its end
@@ -1575,6 +1580,56 @@ void tick(Cpu* c) {
     st32(g_arena + Marker, 0);
     st32(g_arena + Phase, 0);
 }
+// Link's look_at (demo_scene::Actor::look_at): the game's own head code turns his head and eyes to an actor's eyePos
+// (daPy_lk_c::setNeckAngle, in his wait, init-wait, walk, dash and look-wait modes) when getDemoLookActor names one:
+// his demo's param0 (daPy_demo_c, Link +0x420; param0 +8) 1 is the event's Pt1 (dEvt_control_c +0xC4, play +0x51D0:
+// a process id). In a demo from data (his tool demo) setDemoData sets param0 to 0 each step, so it is set again after.
+namespace {
+constexpr uint32_t kLinkDemoParam0 = 0x420 + 0x08, kEventPt1 = 0x51D0 + 0xC4;
+bool g_pt1_saved = false;
+uint32_t g_pt1 = 0;
+std::string g_looking;  // the actor Link looks at now (for the log)
+uint32_t g_looked_pid = 0xFFFFFFFFu;  // the process id written to Pt1
+void give_pt1_back(Cpu* c) {
+    if (!g_pt1_saved) return;
+    if (const uint32_t play = call(c, kPlay, {})) st32(play + kEventPt1, g_pt1);
+    g_pt1_saved = false;
+    if (!g_looking.empty()) LOG("[demo] Link looks where he will again");
+    g_looking.clear();
+}
+uint32_t demo_actor_address(Cpu* c, const std::string& id) {  // a Character or Game actor of the demo (0: none)
+    uint32_t characters = 0;
+    for (const auto& d : g_demo.actors) {
+        const bool is_character = d.kind == demo_scene::Actor::Kind::Character;
+        if (d.id == id) {
+            if (is_character) return character(characters);
+            if (d.kind == demo_scene::Actor::Kind::Game) { const uint32_t a = find_actor(c, d.actor); return a == ~0u ? 0 : a; }
+            return 0;
+        }
+        characters += is_character ? 1 : 0;
+    }
+    return 0;
+}
+}  // namespace
+uint32_t look_pt1() { return g_pt1_saved ? g_looked_pid : 0xFFFFFFFFu; }
+void link_demo_data(Cpu* c, uint32_t link) {
+    if (!g_arena || !g_call) return;
+    const uint32_t frame = playing_frame();
+    const demo_scene::Actor* me = nullptr;
+    if (frame != kNoFrame)
+        for (const auto& a : g_demo.actors)
+            if (a.kind == demo_scene::Actor::Kind::Link && !a.look_at.empty()) me = &a;
+    const std::string target = me ? demo_scene::look_target(*me, frame) : std::string();
+    const uint32_t actor = target.empty() ? 0 : demo_actor_address(c, target);
+    const uint32_t play = actor ? call(c, kPlay, {}) : 0;
+    if (!actor || !play || !link || !alive(actor, ld32(actor + 4))) { give_pt1_back(c); return; }
+    if (!g_pt1_saved) g_pt1 = ld32(play + kEventPt1), g_pt1_saved = true;
+    g_looked_pid = ld32(actor + 4);
+    st32(play + kEventPt1, g_looked_pid);
+    st32(link + kLinkDemoParam0, 1);
+    if (g_looking != target) LOG("[demo] Link looks at %s from demo frame %u", target.c_str(), frame);
+    g_looking = target;
+}
 bool active() { return recorded() && ld32(g_arena + Phase) != kDraining; }
 // a demo message is up and the demo waits for the player's press (JStudio's control suspended at its point)
 bool waiting_at_message() {
@@ -1606,6 +1661,7 @@ const bool g_registered = [] {
     b.forget = story_demo::forget_last_shot;
     b.scene_ended = story_demo::scene_ended;
     b.frame = story_demo::playing_frame;
+    b.look_pt1 = story_demo::look_pt1;
     story_scenes::register_demo_backend(b);
     return true;
 }();

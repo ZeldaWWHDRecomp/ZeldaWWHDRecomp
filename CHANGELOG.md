@@ -458,6 +458,11 @@ what is on `devel` and not released yet (also in the
   its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
   game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
   or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
+
 ### Improved
 
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
@@ -595,6 +600,12 @@ what is on `devel` and not released yet (also in the
   and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
   demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
 - **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+-- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+  "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
+  export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
+  the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`
+  does the same for a file. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
   Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
   Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
   bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
@@ -1069,6 +1080,8 @@ what is on `devel` and not released yet (also in the
 
 ### Build and testing
 
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
 - **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
   run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
   platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
