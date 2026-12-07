@@ -1033,6 +1033,29 @@ void play_testing() {
     CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
+// a camera's field of view over the editor's commands
+void camera_fov() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "wide"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "wide", "type": "camera", "at": 1, "fields": {"fovy": 50}})"))));
+    CHECK(step_at(s, "wide", 1).get("fovy").number == 50 && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "wide", "step": 1, "fields": {"fovy": 200}})"))));
+    CHECK(ok(s.run("edit_scene_step", params(R"({"scene": "wide", "step": 1, "fields": {"fovy": null}})"))) && !step_at(s, "wide", 1).object.contains("fovy"));
+}
+
+// a camera target that eases toward its actor, over the editor's commands
+void camera_ease() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "ease"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "ease", "type": "camera", "at": 1, "fields": {"target": null, "target_actor": "sprite", "target_ease": 0.12}})"))));
+    CHECK(near(step_at(s, "ease", 1).get("target_ease").number, 0.12) && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "ease", "step": 1, "fields": {"target_ease": 2}})"))));
+}
+
 // a camera aims at a bone of a skinned mod actor (target_joint) and camera_follow follows one (joint), set over the
 // editor's commands; a static model's actor or no actor: refused
 void joint_targets() {
@@ -1051,6 +1074,8 @@ void joint_targets() {
 int main(int argc, char** argv) {
     stage_event_scenes();
     joint_targets();
+    camera_fov();
+    camera_ease();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();

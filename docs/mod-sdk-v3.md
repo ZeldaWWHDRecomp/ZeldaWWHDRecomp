@@ -1939,7 +1939,7 @@ too long, refuses the package as an unknown requirement.
 
 | Step | Fields |
 | --- | --- |
-| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to`; optional `target_joint`: a bone of `target_actor` (a mod actor with a skinned model) to aim at, as the game's cameras aim at a joint, instead of its origin |
+| `camera` | `eye`, `target` or `target_actor`, duration; optional `pan: true`, `eye_to`, `target_to`; with `target_actor` optional `target_ease` (0.01–1): the target eases toward the moving actor, that fraction of the way each game step, from where the camera last looked (the game's `cLib_addCalc`), instead of being on it; optional `target_joint`: a bone of `target_actor` (a mod actor with a skinned model) to aim at, as the game's cameras aim at a joint, instead of its origin (with `target_ease`, the target eases toward that bone) |
 | `say` | `actor`, `text`, duration as a completion deadline; optional `voice` (see "A line's voice") |
 | `move` | A placed resident or mod `actor`, `position`, duration |
 | `face` | A placed resident or mod `actor`, `position` or `target_actor` |
@@ -2104,6 +2104,9 @@ limit is not a guarantee of rendered width. The native choice pane disables canc
 there is no third cancel branch. `default` selects the initial cursor, rather than
 automatically choosing an answer at the deadline. A choice deadline aborts the scene.
 Camera path eye and target must remain distinct throughout interpolation.
+A `camera`, `camera_path` or `camera_follow` step may set the camera's field of view with `fovy`
+(5–120 degrees), as the game's demo cameras do (`dCamera_c::Set` with a field of view). Without it
+the game's own view angle stays.
 
 A mod's code can play one of its own scenes with `wwhd_scene_play("scene-id")`, as the
 game's actors order an event (`fopAcM_orderOtherEvent`): the scene waits for a talk, an
