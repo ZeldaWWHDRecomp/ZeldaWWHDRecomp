@@ -1852,8 +1852,10 @@ bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) 
     return true;
 }
 bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why) {
-    const Built* here = by_name(current_stage());
-    if (!here || here->info.mod != mod) return why = "Link is not in a stage of " + mod, false;
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    if (!here || here->info.mod != mod)
+        return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + (here ? ", " + here->info.mod + "'s" : std::string(", no mod stage")) + ")", false;
     unsigned no = number < 0 ? 0xFFu : unsigned(number);
     if (!name.empty()) {
         const auto found = here->stage.switches.find(name);
