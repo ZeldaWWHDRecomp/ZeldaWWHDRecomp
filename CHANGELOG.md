@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mod stages: enemies by day and by night.** An enemy, a pot, a piece of the puzzle kit or a decoration can be in a
+  stage only by day or only by night (`"time": "day"` or `"night"`), through the game's own day and night layers, as
+  its islands have their night guards. In the world editor and MCP (`place_in_stage` `time`); Check warns about a
+  switch that waits for enemies that aren't there half the day. (`docs/mod-stages.md`, "Day and night".)
 - **Mod stages: defeated enemies set a switch, alone or as a group.** Every enemy of a stage can set a switch when
   it is defeated (`"sets"`): an Armos, ChuChu, Keese or Peahat too, which have no defeat switch in the game, through
   the game's own "all enemies defeated" actor waiting for that one enemy. The new `enemies_dead_switch` is that actor:

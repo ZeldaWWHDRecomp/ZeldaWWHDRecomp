@@ -607,6 +607,23 @@ manifest names only the kind, the variant and these fields:
 | every enemy | `sets` | the switch its defeat turns on, and it stays defeated: a bokoblin's and a darknut's own death switch (`d_a_bk`, `d_a_tn`: home angle z's low byte), a wizzrobe's (byte 1); an Armos, ChuChu, Keese or Peahat has none in the game, so the port places the game's `ALLdie` beside it that waits for it alone (see [Defeated enemies set a switch](#defeated-enemies-set-a-switch)) |
 | every enemy | `group` | the group an `enemies_dead_switch` or an earth shutter waits for |
 
+### Day and night
+
+An enemy, a pot, a piece of the puzzle kit or a decoration can be there only by day or only by night: `"time": "day"`
+(6:00 to 18:00) or `"time": "night"`. These are the game's own layers: as a stage loads, the game picks layer 0 by day
+and layer 1 by night (`dComIfG_play_c::getLayerNo`) and creates the room's actors of that layer (its `ACT0` / `ACT1`
+lists) beside the ones that are always there, as its islands do with their night guards. The time counts as the stage
+is entered: a fight goes on through the evening once Link is in it.
+
+```json
+{"id": "day-guard", "actor": "bokoblin", "time": "day", "position": {"x": -600, "y": 600, "z": 3700}},
+{"id": "night-guard", "actor": "bokoblin", "variant": "machete", "time": "night", "sight_m": 6, "position": {"x": 450, "y": 600, "z": 5050}}
+```
+
+A gate, a moving piece and a chest are there day and night (their shots and paths are the stage's). An
+`enemies_dead_switch` that waits for night-only enemies finds none by day and sets its switch at once: give it the same
+`time` (Check warns).
+
 ### Patrolling Bokoblins
 
 A Bokoblin with a `path` (2 to 16 points `{x, y, z}` in the room, where it stands on the room's floor) patrols it with
