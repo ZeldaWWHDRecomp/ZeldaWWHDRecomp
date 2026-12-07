@@ -19,11 +19,24 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
+  the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
+  rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
+  that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
+- **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
+  when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
+  quest's `then` like a darknut.
+- **World editor: a scene preview can be answered over MCP.** `answer_scene` presses on where a previewed scene waits
+  for the player (a line, a demo's message) and answers a choice by its option, and `scene_state` says the step's
+  kind and a choice's options.
 - **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
   game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
   point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
   death, with their drops and death switches, so an enemies-dead shutter opens). `read_state` reports the walk and
   the defeat.
+- **Mods: a mod lamp catches Link as the Forsaken Fortress's searchlight does.** `wwhd_search_find` plays the
+  fortress's own catch (its event and camera, Link turning to the light, the alarm stopping) and sends Link to the
+  mod's place; a mod stage gets the catch events with `"search_events": true`.
 - **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
   `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
   and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
@@ -483,6 +496,13 @@ what is on `devel` and not released yet (also in the
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
   says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
   (`docs/mod-editor.md`.)
+- **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
+  when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
+  scene preview, MCP).
+- **Mod demos: a particle effect can be a short puff.** A demo particle used to emit until its demo ended, so landing
+  dust stayed far too long. Its emitter can now be set the game's way: `frames` (how long it emits; its particles then
+  live out their lives), `life` and `rate` (the game's landing smoke: life 40, rate 10), and `fade_out` (it fades out
+  and ends at a frame, the game's END_FADE_OUT). In the world editor and MCP (`add_demo_event`).
 - **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
   every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
   `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
@@ -619,16 +639,39 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
+  every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
+  but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end
+  stays on its last frame.
 - **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
   and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
   demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **World editor: an MCP request during the game's start no longer crashes it.** A tool call (`read_state`) that came
+  before the game was in memory read Link's place and crashed the game; the editor's commands now wait for the game.
 - **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
--- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+- **Editor: placing at a position is exact; doors and the rest take an angle; actors in a mod stage are stored by the
+  stage's id.** `place_in_stage` with `"at": "position"` put enemies, chests, gates and traps 1.5 or 3 m "ahead" of
+  the given place; it now puts them there. Its new `"angle"` (degrees) sets the way a door, spawn, chest or enemy
+  faces (before, always Link's facing, even from another stage). `add_actor` takes an own stage as
+  `"stage:<mod>/<id>"`, `"stage:<id>"` or its id, and an actor, a room path or a scene's room / area trigger placed in
+  one of the mod's stages is stored as `"stage:<id>"`, not by the stage's game name (a hash another installed mod's
+  stage can push aside, so not the same on every computer).
+- **Editor: small things an MCP client tripped over.**
+  - Chests read one set of item names: `green_rupee` ... `silver_rupee` and `heart_piece`, in stage chests, world
+    chests and charts alike; the older `rupee_green` ... and `piece_of_heart` are read as the same items.
+  - The scene commands take the scene as `scene` (as the step commands do) or `id`, and `set_scene_choice` takes `text`
+    for `label`.
+  - `export_package` over MCP without a path writes a new `<mod>-<date>` folder in the editor's export folder; a relative
+    path is inside it.
+  - `focus` in Play stops Play and brings the editor's view back looking there, instead of "not while playing".
+  - `add_stage` takes `light` (a place of the game's light through the day) and otherwise says the stage follows its
+    template's light, which is why an open-air stage on some templates is dark at night.
+- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
   active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
   applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
   command that would change it says the editor can't edit a code-only package and what to do instead.
   (`docs/mod-editor.md`.)
--- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
   "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
   export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
   the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`

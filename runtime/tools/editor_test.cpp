@@ -986,6 +986,10 @@ void building(const fs::path& examples) {
     CHECK(ok(s.run("focus", json(R"({"position": {"x": 10, "y": 20, "z": 30}, "distance": 900})"))) && host.focused == 2);  // a place
     CHECK(!ok(s.run("focus", json(R"({"id": "nobody"})"))));
     CHECK(ok(s.run("play", json(R"({"from": "link", "restore": false})"))) && host.is_playing && !host.last_from_camera && !host.last_restore);
+    {  // editor MCP gap 7: focus in Play works (the host stops Play) and says so
+        const Value f = s.run("focus", json(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
+        CHECK(ok(f) && f.get("result").get("note").string().find("Play stopped") != std::string::npos);
+    }
     CHECK(ok(s.run("stop")) && !host.is_playing && !ok(s.run("stop")));
     CHECK(ok(s.run("play")) && host.last_from_camera && host.last_restore);
     CHECK(!ok(s.run("play", json(R"({"from": "moon"})"))));

@@ -1195,7 +1195,13 @@ bool editor_kind_live(const std::string& type,bool fallback){
     return fallback&&g_installed;
 }
 bool editor_update(const std::string& mod,const std::vector<ManifestActor>& declared,const std::vector<std::string>& changed_declared,std::string& why,std::vector<std::string>* pending,Cpu* cpu){
-    const std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    // "stage": "stage:<id>" (the editor stores an own mod stage so, editor MCP gap 5): its game name, as load() does
+    for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
+        const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
+        if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        a.stage=name;
+    }
     for(const auto& a:actors)if(!a.hole.empty()&&std::find(changed.begin(),changed.end(),a.hole)!=changed.end())changed.push_back(a.id);  // a changed hole: its rats too
     for(const auto& a:actors)if(!a.rider_of.empty()&&std::find(changed.begin(),changed.end(),a.rider_of)!=changed.end())changed.push_back(a.id);  // a changed Kargaroc: its rider too
     for(const auto& a:actors)if(!a.summon_of.empty()&&std::find(changed.begin(),changed.end(),a.summon_of)!=changed.end())changed.push_back(a.id);  // a changed summoner: its pool too

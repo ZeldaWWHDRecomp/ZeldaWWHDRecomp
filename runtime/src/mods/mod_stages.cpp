@@ -1489,6 +1489,7 @@ PatrolSight::~PatrolSight() {
             ldf32(kBkNoticeDistance));
     if (active_) st32(kBkNoticeDistance, saved_);
 }
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point) { write_next_stage(name, room, point); }
 // d_a_obj_search: its execute (the method table's entry), and the stage its catch sends Link to (modeFind, when the
 // catch event ends: dComIfGp_setNextStage("majroom", 0, 0, -1, ...), the fortress's jail)
 const uint32_t kSearchExecute = GC(0x0238DB44);

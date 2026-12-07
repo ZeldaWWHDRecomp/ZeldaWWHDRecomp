@@ -88,6 +88,8 @@ void set_stage_switch_hook(StageSwitchHook hook);
 // empty) of the mod stage Link is in is on. False with why when it can't be read (the branch goes "off").
 using ConditionHook=std::function<bool(const std::string& mod,const std::string& flag,const std::string& name,int number,bool& on,std::string& why)>;
 void set_condition_hook(ConditionHook hook);
+// one of `mod`'s scenes plays or waits (scene empty: any of them)
+bool playing(const std::string& mod,const std::string& scene);
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step=0);
 void install(void (*original)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 // frames: 60 Hz timeline units; full 30 Hz base logic services pass 2.

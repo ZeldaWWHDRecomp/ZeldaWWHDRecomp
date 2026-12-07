@@ -9,6 +9,7 @@
 #include "game_archive_copies.h"
 #include "mod_actor_scene_room.h"
 #include "mod_actor.h"
+#include "particle_emitter.h"
 #include "light_spot.h"
 #include "story_world_collision_proof.h"
 #include "story_world_collision_native.h"
@@ -50,7 +51,7 @@
 #include <set>
 namespace mod_actor { namespace {
 // The extension is guest memory: model, resource phase and collision survive full states.
-constexpr uint32_t Phase=0x3AC,Model=0x3B4,Stts=0x3B8,Cyl=0x3F4,Name=0x524,Safe=0x564,Matrix=0x56C,Source=0x59C,Talk=0x5E0,TalkStatus=0x5E4,HeapBaseline=0x630,HeapStarted=0x650,Morf=0x654,LookObject=0x658,LookVtable=0x660,LookAngles=0x670,Motion=0x67C,SavedMotion=0x74C,SceneLease=0x81C,SavedClip=0x820,SavedFrame=0x824,SavedLoop=0x828,ClipIndex=0x82C,ClipLoop=0x830,Radius=0x834,Height=0x838,CollisionFlags=0x83C,BehaviorHandle=0x840,Userdata=0x850,HitSequence=0x950,Ground=0x954,GroundReady=0x9A8,BehaviorCreated=0x9AC,HitPacket=0x9B0,PostObject=0x9F0,PostVtable=0x9F8,HeadAnchor=0xA08,UpperAnchor=0xA14,Combat=0xA20,AttackStts=0xA48,AttackCyl=0xA84,AttackSource=0xBB4,Heart=0xBF8,Knockback=0xC18,KnockbackLeft=0xC24,Quarantined=0xC28,CombatIdentity=0xC40,Acch=0xC80,AcchCircles=0xE44,AcchOld=0xF04,AcchSpeed=0xF10,AcchReady=0xF1C,Carry=0xF40,PieceSecond=0xF60,PieceAnimation=0xF64,CarryMotion=0xF70,Size=kInstanceBytes; // PieceSecond: a game piece's second model, PieceAnimation: its texture animation (pieces never carry)
+constexpr uint32_t Phase=0x3AC,Model=0x3B4,Stts=0x3B8,Cyl=0x3F4,Name=0x524,Safe=0x564,Matrix=0x56C,Source=0x59C,Talk=0x5E0,TalkStatus=0x5E4,HeapBaseline=0x630,HeapStarted=0x650,Morf=0x654,LookObject=0x658,LookVtable=0x660,LookAngles=0x670,Motion=0x67C,SavedMotion=0x74C,SceneLease=0x81C,SavedClip=0x820,SavedFrame=0x824,SavedLoop=0x828,ClipIndex=0x82C,ClipLoop=0x830,Radius=0x834,Height=0x838,CollisionFlags=0x83C,BehaviorHandle=0x840,Userdata=0x850,HitSequence=0x950,Ground=0x954,GroundReady=0x9A8,BehaviorCreated=0x9AC,HitPacket=0x9B0,PostObject=0x9F0,PostVtable=0x9F8,HeadAnchor=0xA08,UpperAnchor=0xA14,Combat=0xA20,AttackStts=0xA48,AttackCyl=0xA84,AttackSource=0xBB4,Heart=0xBF8,Knockback=0xC18,KnockbackLeft=0xC24,Quarantined=0xC28,CombatIdentity=0xC40,Acch=0xC80,AcchCircles=0xE44,AcchOld=0xF04,AcchSpeed=0xF10,AcchReady=0xF1C,Carry=0xF40,PieceSecond=0xF60,PieceAnimation=0xF64,CarryMotion=0xF70,Emitter=0x1040,Size=kInstanceBytes; // PieceSecond: a game piece's second model, PieceAnimation: its texture animation (pieces never carry)
 // The rig block: what code does with a skinned model (the last step of its clip, the speed a scene or a freeze gives back),
 // in the actor's own solid heap, so full states keep it. Its address is in the instance's last words (the body block's
 // address is before them, mod_actor_body.h BlockSlot).
@@ -622,7 +623,7 @@ call(c,GC(0x02515F14),{a+Stts,d->spec.pushable?100u:255u,0,a});for(unsigned i=0;
     call(c,GC(0x02515FB8),{a+AttackCyl});st32(a+AttackCyl+0x114,GD(0x100015A8));st32(a+AttackCyl+0x110,GD(0x1001251C));call(c,GC(0x02018590),{a+AttackCyl+0x118});st32(a+AttackCyl+0x3C,GD(0x1004B108));st32(a+AttackCyl+0x114,GD(0x1004B160));st32(a+AttackCyl+0x12C,GD(0x1004B150));
     const auto&at=d->spec.combat.attack;if(!mod_actor_native_combat::write_attack_source(a+AttackSource,{at.radius,at.height,at.forward_offset,at.y_offset,at.damage})){fail_create(a);result(c,5);return;}call(c,GC(0x02516518),{a+AttackCyl,a+AttackSource});st32(a+AttackCyl+0x44,a+AttackStts);st32(a+0x39C,4);st8(a+0x38A,3);
 }if(d->spec.world_object()&&!story_world_collision::native::created(c,a,world_identity(a,*d),call)){retire_world(c,a);fail_create(a);result(c,5);return;}if(d->spec.world_object()&&!grapple_update(c,a,*d)){retire_world(c,a);fail_create(a);result(c,5);return;}if(d->mod=="world-objects-w0"&&!story_world_collision::proof::created(c,a,call)){fail_create(a);result(c,5);return;}if(d->spec.carry_enabled){st32(a+0x39C,0x10);st8(a+0x38C,8);}if(d->visual_role)st32(a+0x39C,0);if(d->body.active&&!mod_actor_body::create(c,body_context(a,*d))){fail_create(a);result(c,5);return;}if(!ld32(a+BehaviorCreated)){st32(a+BehaviorCreated,1);emit(c,a,BehaviorEvent::CreateNew);}result(c,4);}
-void destroy(Cpu*c){uint32_t a=c->r[3];if(camera::stop(camera_frame_state,a,ld32(a+4))==camera::Step::Release)camera_release(call(c,GC(0x025200D4),{}),ld32(a+4));if(own_profile(ld16(a+0xE)))retire_world(c,a);if(auto*d=declaration(a);d&&d->mod=="world-objects-w0")story_world_collision::proof::destroy(c,a,call);if(!valid_actor(a)){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;if(clear_invalid_carry_keep(c,link,a)){Cpu reset=*c;reset.r[3]=link;original(&reset,GC(0x023DCF8C));}}if(valid_actor(a)&&declaration(a)->spec.carry_enabled){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;if(carry_link(c,link,a))call(c,GC(0x023DCF8C),{link});if(ld32(a+AcchReady)){mod_actor_knockback::destroy(c,knockback_context(a));st32(a+AcchReady,0);}}for(auto&entry:heading_proofs)if(entry.actor==a)entry={};restored.erase({a,ld32(a+4)});emit(c,a,BehaviorEvent::Destroy);if(ld32(a+GroundReady)){call(c,GC(0x0237A940),{a+Ground,0});st32(a+GroundReady,0);}if(auto*d=declaration(a);d&&d->spec.combat_enabled){if(ld32(a+AcchReady)){mod_actor_knockback::destroy(c,knockback_context(a));st32(a+AcchReady,0);}call(c,GC(0x02515A70),{a+AttackCyl,2});call(c,GC(0x02515860),{a+AttackStts,2});}mod_actor_shadow_proof::forget_model(ld32(a+Model));const uint32_t token=ld32(a+0xB0);if(token&&token<=declarations.size()&&ld32(record(token-1))==a)st32(record(token-1),0);const auto before=heap_trace()?heaps(c):HeapSnapshot{};if(talk_actor==a){story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}call(c,GC(0x02515A70),{a+Cyl,2});call(c,GC(0x02515860),{a+Stts,2});call(c,GC(0x025204C8),{a+Phase,a+Name});if(heap_trace())report_heaps(a,"resource_delete",before,heaps(c));result(c,1);}
+void destroy(Cpu*c){uint32_t a=c->r[3];if(const auto*d=declaration(a);d&&d->spec.emitter.enabled&&!d->visual_role)particle_emitter::stop(c,call,a+Emitter,d->spec.emitter);if(camera::stop(camera_frame_state,a,ld32(a+4))==camera::Step::Release)camera_release(call(c,GC(0x025200D4),{}),ld32(a+4));if(own_profile(ld16(a+0xE)))retire_world(c,a);if(auto*d=declaration(a);d&&d->mod=="world-objects-w0")story_world_collision::proof::destroy(c,a,call);if(!valid_actor(a)){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;if(clear_invalid_carry_keep(c,link,a)){Cpu reset=*c;reset.r[3]=link;original(&reset,GC(0x023DCF8C));}}if(valid_actor(a)&&declaration(a)->spec.carry_enabled){const uint32_t play=call(c,GC(0x025200D4),{}),link=play?ld32(play+GI(0x5B34)):0;if(carry_link(c,link,a))call(c,GC(0x023DCF8C),{link});if(ld32(a+AcchReady)){mod_actor_knockback::destroy(c,knockback_context(a));st32(a+AcchReady,0);}}for(auto&entry:heading_proofs)if(entry.actor==a)entry={};restored.erase({a,ld32(a+4)});emit(c,a,BehaviorEvent::Destroy);if(ld32(a+GroundReady)){call(c,GC(0x0237A940),{a+Ground,0});st32(a+GroundReady,0);}if(auto*d=declaration(a);d&&d->spec.combat_enabled){if(ld32(a+AcchReady)){mod_actor_knockback::destroy(c,knockback_context(a));st32(a+AcchReady,0);}call(c,GC(0x02515A70),{a+AttackCyl,2});call(c,GC(0x02515860),{a+AttackStts,2});}mod_actor_shadow_proof::forget_model(ld32(a+Model));const uint32_t token=ld32(a+0xB0);if(token&&token<=declarations.size()&&ld32(record(token-1))==a)st32(record(token-1),0);const auto before=heap_trace()?heaps(c):HeapSnapshot{};if(talk_actor==a){story_mail::unsay();talk_actor=0;text.clear();talk_completed={};custom_talk=false;}call(c,GC(0x02515A70),{a+Cyl,2});call(c,GC(0x02515860),{a+Stts,2});call(c,GC(0x025204C8),{a+Phase,a+Name});if(heap_trace())report_heaps(a,"resource_delete",before,heaps(c));result(c,1);}
 void is_delete(Cpu*c){result(c,1);}
 motion::Blocker link_blocker(uint32_t player){
     motion::Blocker blocker;const uint32_t shape=player+0x765C+0x118;
@@ -802,6 +803,21 @@ void scene_layer_end(Cpu*c,uint32_t a){  // its execute while no scene holds it
     if(back==mod_actor_scene_room::Back::Room)call(c,GC(0x025D5418),{a,uint32_t(room)});
     else if(back==mod_actor_scene_room::Back::Delete){const auto*d=declaration(a);LOG("[mod-actor] %s:%s: its room %d was unloaded while a scene held it; it goes (made again when the room loads)",d?d->mod.c_str():"",d?d->spec.id.c_str():"",room);call(c,GC(0x025D57E0),{a});}
 }
+// A continuous game effect ("emitter", particle_emitter.h): set once with the actor's own callback (its block at
+// Emitter), moved with the actor each step; a refused set (its bank's effect missing, the particle system busy) is
+// tried again a second later. The callback's end at the actor's delete lets it die out.
+static_assert(0x1040+particle_emitter::kBlockBytes+4<=kInstanceBytes,"the emitter's block fits the actor");
+void emitter_step(Cpu*c,uint32_t a,const Decl&d){
+    const auto& e=d.spec.emitter;const uint32_t block=a+Emitter;
+    const particle_emitter::Vec at{number(a+0x314),number(a+0x318),number(a+0x31C)};const int16_t yaw=int16_t(ld16(a+0x32A));
+    if(!particle_emitter::emitter_of(block)){
+        const uint32_t wait=ld32(block+particle_emitter::kBlockBytes);if(wait){st32(block+particle_emitter::kBlockBytes,wait-1);return;}
+        const bool was=ld32(block+particle_emitter::kRunning)!=0;
+        if(!particle_emitter::start(c,call,block,e,at,yaw,int(int8_t(ld8(a+0x326))))){st32(block+particle_emitter::kBlockBytes,30);if(!was)LOG("[mod_actor] %s:%s emitter %s refused (tried again in a second)",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str());return;}
+        LOG("[mod_actor] %s:%s emitter %s runs (emitter %08X)",d.mod.c_str(),d.spec.id.c_str(),std::string(e.effect->name).c_str(),particle_emitter::emitter_of(block));
+    }
+    particle_emitter::step(block,e,at,yaw);
+}
 // a lamp's lit spot ("light_spot", light_spot.h): its spot and lens from the actor's frame into the world, each step
 void queue_light_spot(uint32_t a,const story_notebook::ManifestLightSpot& ls){
     if(!ls.enabled||light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
@@ -811,7 +827,7 @@ void queue_light_spot(uint32_t a,const story_notebook::ManifestLightSpot& ls){
     if(light_spot::make(light_spot::from_actor(at,pitch,yaw,{ls.lens.x,ls.lens.y,ls.lens.z}),light_spot::from_actor(at,pitch,yaw,{ls.spot.x,ls.spot.y,ls.spot.z}),ls.radius,ls.rgb,s,ls.strength))
         light_spot::queue().next.push_back(s);
 }
-void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(valid_actor(a))queue_light_spot(a,d->spec.light_spot);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
+void execute(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,1);return;}if(d->spec.emitter.enabled&&!d->visual_role)emitter_step(c,a,*d);if(valid_actor(a))queue_light_spot(a,d->spec.light_spot);if(!ld32(a+SceneLease)&&scene_rooms.holds(ld32(a+4)))scene_layer_end(c,a);if(d->visual_role){if(valid_actor(a)){st32(a+CollisionFlags,0);st32(a+0x39C,0);if(d->visual_role==2&&ld32(a+0x854))call(c,GC(0x025E742C),{ld32(a+0x854)});transform(a);}result(c,1);return;}if(d->spec.world_object()){
     bool unchanged=true;auto expected=d->spec.position;auto rotation=d->spec.rotation;
     if(d->spec.water_object()){const auto state=water_state(a);unchanged=state.initialized;expected={state.position.x,state.position.y,state.position.z};rotation={state.rotation.x,state.rotation.y,state.rotation.z};}
     const float position[]={expected.x,expected.y,expected.z},angles[]={rotation.x,rotation.y,rotation.z},scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};
@@ -1049,6 +1065,9 @@ bool set_piece_draw(const std::string&archive,int index,PieceDraw draw){
     if(draw.light[0]<0||draw.light[0]>4||draw.light[1]<1||draw.light[1]>4)return false;
     piece_draws[{archive,index}]=draw;return true;
 }
+bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock){  // game thread
+    if(!camera_frame_state.active)return false;const Decl*d=valid_actor(camera_frame_state.actor)?declaration(camera_frame_state.actor):nullptr;
+    mod=d?d->mod:std::string();actor=d?d->spec.id:std::string();type=camera_frame_state.type;lock=camera_frame_state.lock;return true;}
 bool has_collision(const std::string&mod,const std::string&model){std::lock_guard guard(world_mutex);return collision_models.contains({mod,model});}
 bool register_collision(const std::string&mod,const std::string&model,std::shared_ptr<const story_world_collision::mesh::Mesh> collision){
     std::lock_guard guard(world_mutex);std::string why;if(!collision||!story_world_collision::mesh::validate(*collision,why))return false;collision_models[{mod,model}]=std::move(collision);return true;

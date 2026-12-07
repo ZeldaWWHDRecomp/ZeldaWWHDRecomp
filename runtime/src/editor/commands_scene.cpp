@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../mods/mod_stages_scenes.h"
 #include "../mods/story_world_manifest.h"
 #include "commands.h"
 #include "scenes.h"
@@ -602,9 +603,50 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         Package* pkg = package(p, why);
         if (!pkg) return r;
         if (!host_) return why = "the game is not running", r;
+        if (scene.rfind("stage:", 0) == 0) {
+            // a stage's own shot: the game's actor orders it when its switch comes on, as in play (the game's event
+            // manager plays it, not the scene runner): test mode, Link in the stage
+            std::vector<mod_stages::Stage> stages;
+            if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+            for (const auto& st : stages)
+                for (const auto& sc : mod_stages::stage_scenes(st)) {
+                    if (sc.id != scene) continue;
+                    if (sc.preview_switch < 0) return why = "it can't be previewed from the editor: " + sc.why_not, r;
+                    if (!host_->test_mode()) return why = "only in test mode (test_mode on): it turns the stage switch that orders it on", r;
+                    if (!host_->set_stage_switch(pkg->mod, unsigned(sc.preview_switch), true, why)) return r;
+                    r["scene"] = scene;
+                    r["source"] = "stage_event";
+                    r["switch"] = double(sc.preview_switch);
+                    r["note"] = "stage switch " + std::to_string(sc.preview_switch) + " is on: the " + sc.actor_kind +
+                                " orders " + sc.event + " and the game plays it (scene_state: game.event); set_stage_switch on false closes it again";
+                    if (!why.empty()) r["queued"] = true, why.clear();
+                    ok = true;
+                    return r;
+                }
+            return why = "no stage scene \"" + scene + "\" (list_scenes lists them)", r;
+        }
         if (host_->playing()) return why = "Stop first: a scene preview starts from the editor's view", r;
         const Value* s = by_id(pkg->manifest.get("scenes"), scene);
         if (!s) return why = "no scene \"" + scene + "\"", r;
+        {  // it plays where Link is: a scene whose trigger names its place (its characters are there) needs him there
+            const Value& trig = s->get("trigger");
+            if (trig.get("stage").type == Value::String) {
+                Location want;
+                want.stage = trig.get("stage").text;
+                want.room = trig.get("room").type == Value::Number ? int(trig.get("room").number) : 0;
+                std::string w;
+                const Place here = host_->link();
+                const bool room_given = trig.get("room").type == Value::Number;
+                if (here.valid && resolve_warp_stage(want, host_->mod_stages(), w) &&
+                    (here.stage != want.stage || (room_given && here.room != want.room))) {
+                    std::string place = "{\"stage\": \"" + trig.get("stage").text + "\"";
+                    if (room_given) place += ", \"room\": " + std::to_string(want.room);
+                    place += "}";
+                    return why = "scene " + scene + " plays at its trigger's place (" + trig.get("stage").text + (room_given ? " room " + std::to_string(want.room) : "") +
+                                 "), where its characters are; Link is in " + here.stage + " room " + std::to_string(here.room) + ": warp there first (warp with " + place + ")", r;
+                }
+            }
+        }
         Value play = *s;
         bool declared = false;
         if (p.get("from").type != Value::Null || p.get("to").type != Value::Null) {
@@ -731,6 +773,27 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         if (!host_) return why = "the game is not running", r;
         if (!host_->scene_control(command == "stop_scene", why)) return r;
         r["requested"] = true;
+        ok = true;
+        return r;
+    }
+    if (command == "answer_scene") {
+        // the preview waits at a message or a choice for the player: this is the player's press
+        if (!host_) return why = "the game is not running", r;
+        const Value st = host_->scene_state();
+        if (!st.get("playing").boolean) return why = "no scene is playing (preview_scene first)", r;
+        unsigned option = 0;
+        if (p.get("option").type != Value::Null) {
+            const Value& o = p.get("option");
+            if (o.type != Value::Number || o.number < 1 || o.number > 8 || o.number != std::floor(o.number)) return why = "option is 1..8 (the choice's options, 1 the first)", r;
+            option = unsigned(o.number);
+            const size_t count = st.get("options").array.size();
+            if (st.get("step_kind").string() != "choice") return why = "the scene is not at a choice (scene_state's step_kind is " + st.get("step_kind").string("none") + "): answer_scene without option goes on", r;
+            if (count && option > count) return why = "this choice has " + std::to_string(count) + " option(s)", r;
+        }
+        if (!host_->answer_scene(option, why)) return r;
+        r["requested"] = true;
+        if (option) r["option"] = int(option);
+        r["next"] = "scene_state: the step it goes on to";
         ok = true;
         return r;
     }

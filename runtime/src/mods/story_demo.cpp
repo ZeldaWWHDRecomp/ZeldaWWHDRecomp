@@ -24,6 +24,7 @@
 #include <cstring>
 
 namespace story_demo {
+void hide_actors(Cpu* c);  // below: the residents a demo hides
 namespace {
 // game functions (HD US addresses; see docs/decomp-notes.md "Events, demos")
 const uint32_t kPlay = GC(0x025200D4), kCamera = GC(0x024F8044), kStartCamera = GC(0x02514F38), kStopCamera = GC(0x02514F2C);
@@ -58,6 +59,12 @@ const uint32_t kMessageResources = GD(0x101F4AE8), kLabelVtable = GD(0x100E0A68)
 const uint32_t kDemoMessageFlag = GD(0x101F3480);  // fopMsgM_demoMsgFlagCheck's byte
 constexpr uint32_t kManager = 0x52C4, kFlagBytes = 1280;
 const uint32_t kPlayer = GI(0x5B34);
+// the HUD on a demo's first drawn frame (manager_create): the meter hides itself for an event only from its next
+// execute (d_meter: dComIfGp_event_runCheck), a frame after the demo is created, so the hearts showed on frame 0. The
+// game's own off switch (dMeter_mtrHide / mtrShow: dComIfGp_2dShowOff / On, play+0x5C22 the 2D shown) hides it at
+// create; release shows it again if the demo hid it
+const uint32_t kHideHud = GC(0x025916C4), kShowHud = GC(0x0259169C), kHudShown = GI(0x5C22);
+bool g_hud_hidden = false;
 constexpr uint32_t kActorVtable = 0xB4, kSetPlayerPosAndAngle = 0x114;  // daPy_lk_c: its vtable; setPlayerPosAndAngle(cXyz*, s16) in it
 // guest record (arena)
 constexpr uint32_t kMarker = 0x444D4F31;  // 'DMO1'
@@ -95,8 +102,9 @@ enum : uint32_t {
     CarryMethods = Carry,                                           // 0x20: daDemo00's process methods with a do-nothing execute
     CarryArchives = Carry + 0x20,                                   // 8 x the Archives entry of an archive a carried model draws from
     MessageCodeFirst = 0x5D8,  // the demo's message code alternation starts at kDemoMessageCodes[this]
+    FloorCheck = Carry + 0x100,                                     // 0xA0: +0 'GND1' once built, +0x20 a dBgS_ObjGndChk (floor_under)
 };
-static_assert(Carry + 0x100 == kArenaBytes, "story_demo.h kArenaBytes");
+static_assert(FloorCheck + 0xA0 == kArenaBytes, "story_demo.h kArenaBytes");
 uint32_t g_arena = 0;
 Call g_call = nullptr;
 void (*g_original)(Cpu*, uint32_t) = nullptr;
@@ -236,6 +244,10 @@ void search_name(Cpu* c) {
 void apply_characters(Cpu* c);
 void apply_spawned(Cpu* c);
 void hold_clips(Cpu* c);
+// the actors' clips under a message hold (demo_scene::clips_through_hold)
+const uint32_t kUpdateTime = GC(0x02839DB4);  // JStudio::TVariableValue::update_time_
+void clips_through_hold(Cpu* c, uint32_t control);
+void particle_settings(uint32_t control);
 // The demo message window's idle execute: the window is noted for a release with a message open.
 void demo_window_wait(Cpu* c) {
     if (recorded()) st32(g_arena + WindowAt, c->r[3]);
@@ -294,7 +306,7 @@ void manager_update(Cpu* c) {
         // ours at a message point: the whole update waits for the press (the camera, the tracks, the frame counter)
         const uint32_t control = ld32(kDemoControl);
         if (recorded() && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1 && control && demo_scene::demo_update_held(int32_t(ld32(control + 0x38))))
-            c->r[3] = 1;  // what the game's update returns with a demo file
+            c->r[3] = 1, clips_through_hold(c, control);  // what the game's update returns with a demo file
         else
             g_original(c, kManagerUpdate);
         result = c->r[3];
@@ -312,6 +324,7 @@ void manager_update(Cpu* c) {
         if (ld32(g_arena + CharacterCount)) apply_characters(c);
         if (ld32(g_arena + SpawnCount)) apply_spawned(c);
         hold_clips(c);
+        if (const uint32_t demo_control = ld32(kDemoControl); demo_control && ld32(kDemoFile) == g_arena + Stb) particle_settings(demo_control);
         *c = saved;
     }
     c->r[3] = result;
@@ -368,6 +381,15 @@ void install(const std::function<std::string(uint32_t)>& replaced_by, const std:
 
 namespace {
 demo_scene::Demo g_demo;  // host copy of the requested demo (the record says where it is)
+std::vector<uint32_t> g_particle_emitters;  // each demo particle's emitter its settings went to (demo_scene::particle_settings)
+// a demo particle's emitter settings (frames, life, rate), once on each emitter its object makes, as the game sets its own
+void particle_settings(uint32_t control) {
+    if (std::none_of(g_demo.particles.begin(), g_demo.particles.end(), [](const demo_scene::Particle& p) { return p.emitter_settings(); })) return;
+    const demo_scene::ParticleMemory m{[](uint32_t a) { return ld32(a); }, [](uint32_t a) { return ld8(a); }, [](uint32_t a, uint32_t v) { st32(a, v); },
+                                       [](uint32_t a, uint16_t v) { st16(a, v); }};
+    if (const unsigned n = demo_scene::particle_settings(m, control, g_demo.particles, g_particle_emitters))
+        LOG("[demo] %u particle emitter(s) set at frame %u (how long they emit, their particles' life, their rate)", n, demo_frame());
+}
 bool g_camera_stopped = false;
 CharacterResolver g_characters;                        // mod-placed actors by id (the scene's characters)
 std::vector<demo_scene::CharacterRef> g_character_refs; // their clips (host side; the record keeps the actors)
@@ -886,6 +908,7 @@ bool start(Cpu* c, const demo_scene::Demo& demo, bool camera_stopped, CharacterR
     for (size_t i = 0; i < archives.size(); ++i) text(g_arena + Archives + uint32_t(i) * 24, archives[i]);
     st32(g_arena + ArchiveCount, uint32_t(archives.size()));
     g_demo = demo;
+    g_particle_emitters.clear();
     g_carry_captured = false;
     g_taken_models.clear();
     carry_adopt(c, demo);
@@ -1036,6 +1059,27 @@ uint32_t demo00_of(uint32_t index) {
     }
     return 0;
 }
+void clips_through_hold(Cpu* c, uint32_t control) {
+    demo_scene::HoldMemory m;
+    m.ld32 = [](uint32_t a) { return ld32(a); };
+    m.ld8 = [](uint32_t a) { return ld8(a); };
+    m.st32 = [](uint32_t a, uint32_t v) { st32(a, v); };
+    m.output = [c](uint32_t output, uint32_t adaptor, float value) {
+        const uint32_t fn = ld32(ld32(output) + 0xC);
+        if (!fn || fn >= 0x10000000u) return;
+        Cpu saved = *c;
+        c->f[1].ps0 = c->f[1].ps1 = value;
+        g_call(c, fn, {output, adaptor});
+        *c = saved;
+    };
+    m.update = [c](uint32_t adaptor, uint32_t object) {
+        const uint32_t fn = ld32(ld32(adaptor + 8) + 0x2C);  // the adaptor's do_update
+        if (fn && fn < 0x10000000u) call(c, fn, {adaptor, object, 0});
+    };
+    static uint32_t logged = 0;
+    const unsigned aged = demo_scene::clips_through_hold(m, control, kUpdateTime);
+    if (aged && logged != control) logged = control, LOG("[demo] message hold: the tracks wait, %u actors' clips play on", aged);
+}
 void hold_clips(Cpu* c) {
     const uint32_t pool = ld32(kDemoPool);
     if (!pool || g_clip_spans.empty()) return;
@@ -1093,6 +1137,31 @@ void hold_clips(Cpu* c) {
         st8(morf + kMorfAttribute, 0);
     }
 }
+// The floor under a character that keeps to it ("ground": a villager's walk over a slope or stairs): the game's own
+// ground check (dBgS::GroundCross with a dBgS_ObjGndChk, what its actors' collision does each frame), from a little
+// above the track's height; a floor too far below it (a pit, the sea) leaves the track's height.
+const uint32_t kGndChkCtor = GC(0x0237AABC), kGroundCross = GC(0x02008974);
+constexpr float kFloorAbove = 100.f, kFloorBelow = 300.f;  // the probe's start over the track (a step, not a wall top); the deepest floor taken
+bool floor_under(Cpu* c, float x, float y, float z, float& floor) {
+    const uint32_t play = call(c, kPlay, {});
+    if (!play || !g_arena) return false;
+    const uint32_t g_floor_chk = g_arena + FloorCheck + 0x20;
+    if (ld32(g_arena + FloorCheck) != 0x474E4431u) {  // 'GND1': built once (the arena outlives demos)
+        std::memset(mem::ptr(g_floor_chk), 0, 0x80);
+        call(c, kGndChkCtor, {g_floor_chk});
+        st32(g_arena + FloorCheck, 0x474E4431u);
+    }
+    st32(g_floor_chk + 0x24, f32_as_u32(x));
+    st32(g_floor_chk + 0x28, f32_as_u32(y + kFloorAbove));
+    st32(g_floor_chk + 0x2C, f32_as_u32(z));
+    st32(g_floor_chk + 8, 0xFFFFFFFFu);
+    Cpu k = *c;
+    g_call(&k, kGroundCross, {play + 0x12A0, g_floor_chk});
+    const double h = k.f[1].ps0;
+    if (!std::isfinite(h) || h < double(y) - kFloorBelow || h > double(y) + kFloorAbove) return false;
+    floor = float(h);
+    return true;
+}
 // A demo slot's values (dDemo_actor_c: flags +4, translation +8, scale +0x14, rotation s16 +0x20) go to an
 // actor whose code doesn't read its slot: mod actors through their scene lease, resident villagers with
 // their own matrix update, any other actor (enemies, objects) by its position, angles and scale.
@@ -1109,13 +1178,21 @@ void apply_characters(Cpu* c) {
         if (!(flags & 0x0E)) continue;
         const uint32_t position = (flags & 2) ? demo + 8 : actor + 0x314;
         const int16_t rx = int16_t(ld16((flags & 8) ? demo + 0x20 : actor + 0x328)), ry = int16_t(ld16((flags & 8) ? demo + 0x22 : actor + 0x32A)), rz = int16_t(ld16((flags & 8) ? demo + 0x24 : actor + 0x32C));
+        const bool ground = (flags & 2) && i < g_character_refs.size() && g_character_refs[i].ground;
         mod_actor::Identity id;
         if (mod_actor::identify(c, actor, id)) {
-            const story_notebook::WorldPoint p{u32_as_f32(ld32(position)), u32_as_f32(ld32(position + 4)), u32_as_f32(ld32(position + 8))};
+            story_notebook::WorldPoint p{u32_as_f32(ld32(position)), u32_as_f32(ld32(position + 4)), u32_as_f32(ld32(position + 8))};
+            if (float h = 0; ground && floor_under(c, p.x, p.y, p.z, h)) p.y = h;
             mod_actor::scene_pose(c, id, ld32(g_arena + Lease), p, {rx * 180.f / 32768.f, ry * 180.f / 32768.f, rz * 180.f / 32768.f});
             continue;
         }
         if (flags & 2) for (uint32_t off : {0x314u, 0x300u}) for (unsigned k = 0; k < 12; k += 4) st32(actor + off + k, ld32(demo + 8 + k));
+        if (float h = 0; ground && floor_under(c, u32_as_f32(ld32(demo + 8)), u32_as_f32(ld32(demo + 12)), u32_as_f32(ld32(demo + 16)), h))
+        {
+            for (uint32_t off : {0x318u, 0x304u}) st32(actor + off, f32_as_u32(h));  // on the floor (current and old y)
+            if (std::getenv("WWHD_DEMO_TRACE") && ld32(kDemoFrame) % 30 == 0)
+                LOG("[demo-ground] f%u %s: track y %.1f, floor %.1f at %.0f %.0f", ld32(kDemoFrame), g_character_refs[i].character.c_str(), u32_as_f32(ld32(demo + 12)), h, u32_as_f32(ld32(demo + 8)), u32_as_f32(ld32(demo + 16)));
+        }
         if (flags & 8) for (uint32_t off : {0x320u, 0x328u}) { st16(actor + off, uint16_t(rx)); st16(actor + off + 2, uint16_t(ry)); st16(actor + off + 4, uint16_t(rz)); }
         if (flags & 4) for (unsigned k = 0; k < 12; k += 4) st32(actor + 0x330 + k, ld32(demo + 0x14 + k));
         if (ld16(actor + 8) == 0x175) {
@@ -1219,6 +1296,10 @@ void manager_create(Cpu* c) {
     if (ld32(g_arena + SpawnCount)) apply_spawned(c);
     hold_clips(c);
     place_link(c);
+    // the residents it hides and the HUD, not shown on its first frame either
+    hide_actors(c);
+    if (play && ld8(play + kHudShown)) call(c, kHideHud, {}), g_hud_hidden = true;
+    LOG("[demo] created: its hidden actors and the HUD hidden before its first drawn frame");
     *c = saved;
 }
 // Phases 3 and 5: carried actors and the demo's time/weather changes, each demo frame
@@ -1439,6 +1520,7 @@ void release(Cpu* c, const char* reason) {
     g_clip_spans.clear();
     if (ld32(g_arena + DemoFlagSet) && ld8(kDemoMessageFlag)) { call(c, kDemoMessageOff, {}); LOG("[demo] demo message flag off (was on at release; now %u)", ld8(kDemoMessageFlag)); }
     st32(g_arena + DemoFlagSet, 0);
+    if (g_hud_hidden) call(c, kShowHud, {}), g_hud_hidden = false;
     LOG("[demo] released (%s)%s", reason, ours ? (ld32(g_arena + WindowClosing) ? ": demo data removed after the message window" : ": demo data removed") : "");
     // the demo's model actors delete themselves on their next execute; the archives they draw from
     // are given back a few frames later (tick())
