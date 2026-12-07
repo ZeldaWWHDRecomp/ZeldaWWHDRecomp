@@ -499,6 +499,10 @@ what is on `devel` and not released yet (also in the
 - **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
   when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
   scene preview, MCP).
+- **Mod demos: a particle effect can be a short puff.** A demo particle used to emit until its demo ended, so landing
+  dust stayed far too long. Its emitter can now be set the game's way: `frames` (how long it emits; its particles then
+  live out their lives), `life` and `rate` (the game's landing smoke: life 40, rate 10), and `fade_out` (it fades out
+  and ends at a frame, the game's END_FADE_OUT). In the world editor and MCP (`add_demo_event`).
 - **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
   every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
   `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground

@@ -10,6 +10,8 @@
 #include "mods/story_scene_needs.h"
 
 #include <cmath>
+#include <map>
+#include <vector>
 
 #include <cassert>
 #include <cstdio>
@@ -91,6 +93,65 @@ void test_clips_through_hold() {
     assert(D::clips_through_hold(m, control, update_time) == 0 && mem[v + 4] == 0xFFFFFFFFu);
     assert(D::clips_through_hold(m, 0, update_time) == 0);
 }
+
+// a demo particle's emitter the game's way: frames (how long it emits), life, rate set once on the emitter its object
+// makes; fade_out keyed as END_FADE_OUT; refusals name the ranges
+static void particle_emitters() {
+    const D::Demo d = parsed(R"({"type":"demo","frames":200,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]},"target":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":1}}]}},
+      "particles":[{"frame":10,"id":8231,"position":{"x":0,"y":0,"z":0},"frames":6,"life":40,"rate":10},
+                   {"frame":20,"id":8226,"position":{"x":1,"y":0,"z":0},"fade_out":{"frame":60,"frames":15}},
+                   {"frame":30,"id":503,"position":{"x":2,"y":0,"z":0}}]})");
+    assert(d.particles[0].frames == 6 && d.particles[0].life == 40 && *d.particles[0].rate == 10.f && d.particles[0].emitter_settings());
+    assert(d.particles[1].fade_out->frame == 60 && d.particles[1].fade_out->frames == 15 && !d.particles[1].emitter_settings() && !d.particles[2].emitter_settings());
+    D::Compiled c;
+    std::string why;
+    assert(D::compile(d, [](const D::Resource&) { return int32_t(-1); }, c, why));
+    demo_stb::File f;
+    assert(demo_stb::parse(c.stb, f, why));
+    const std::string t = demo_stb::dump(f);
+    assert(has(t, "== JPTC \"efx1\"\n  f20 TXYZ = 1,0,0\n  f20 PARTICLE = u32 33562658\n  f20 code46 = 0\n  f60 code47 = 15\n  f200 end\n"));
+    assert(has(t, "== JPTC \"efx0\"\n  f10 TXYZ = 0,0,0\n  f10 PARTICLE = u32 33562663\n  f10 code46 = 0\n  f200 end\n"));  // its settings go to the emitter
+    const char* base = R"({"type":"demo","frames":100,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]},"target":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":1}}]}},"particles":[{"frame":10,"id":1,"position":{"x":0,"y":0,"z":0},)";
+    assert(has(refused(std::string(base) + R"("frames":0}]})"), "frames (how long it emits) is 1..600"));
+    assert(has(refused(std::string(base) + R"("life":601}]})"), "life (each particle's, in frames) is 1..600"));
+    assert(has(refused(std::string(base) + R"("rate":0}]})"), "rate (particles a frame)"));
+    assert(has(refused(std::string(base) + R"("fade_out":{"frame":10,"frames":5}}]})"), "fade_out is {frame (after the particle's"));
+    assert(has(refused(std::string(base) + R"("fade_out":{"frame":50,"frames":400}}]})"), "frames 1..300"));
+    // the settings on the emitter (simulated memory: a control with the three objects; an adaptor whose emitter's
+    // callback is the word after it)
+    std::map<uint32_t, uint32_t> mem32;
+    std::map<uint32_t, uint8_t> mem8;
+    auto w32 = [&](uint32_t a, uint32_t v) { mem32[a] = v; };
+    auto r32 = [&](uint32_t a) { auto i = mem32.find(a); return i == mem32.end() ? 0u : i->second; };
+    uint16_t life = 0;
+    const D::ParticleMemory m{r32, [&](uint32_t a) { auto i = mem8.find(a); return i == mem8.end() ? uint8_t(0) : i->second; }, w32,
+                              [&](uint32_t a, uint16_t v) { if (a == 0x30000000 + D::kEmitterLifeTime) life = v; }};
+    const uint32_t control = 0x20000000;
+    uint32_t prev = control + 0x10;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t object = 0x21000000 + i * 0x100, id = 0x6003D96C + i * 0x44, adaptor = 0x22000000 + i * 0x1000;  // the id in the STB
+        const std::string name = "efx" + std::to_string(i);
+        for (size_t k = 0; k < name.size(); ++k) mem8[id + uint32_t(k)] = uint8_t(name[k]);
+        w32(object, id), w32(object + 4, uint32_t(name.size() + 1)), w32(object + 0x34, adaptor);
+        w32(prev, object + 8), prev = object + 8;
+    }
+    w32(prev, control + 0x10);
+    std::vector<uint32_t> applied;
+    assert(D::particle_settings(m, control, d.particles, applied) == 0);  // no emitter yet (before its BEGIN_FADE_IN)
+    const uint32_t emitter = 0x30000000, slot = 0x22000000 + 0x1A0;
+    w32(slot, emitter), w32(emitter + D::kEmitterCallback, slot + 4);
+    assert(D::particle_emitter_of(m, 0x22000000) == emitter);
+    assert(D::particle_settings(m, control, d.particles, applied) == 1 && r32(emitter + D::kEmitterMaxFrame) == 6 && life == 40 &&
+           r32(emitter + D::kEmitterRate) == 0x41200000u && applied[0] == emitter);
+    w32(emitter + D::kEmitterMaxFrame, 0);
+    assert(D::particle_settings(m, control, d.particles, applied) == 0 && r32(emitter + D::kEmitterMaxFrame) == 0);  // once per emitter
+    w32(0x22001000 + 0x1A0, 0x30001000), w32(0x30001000 + D::kEmitterCallback, 0x22001000 + 0x1A4);
+    assert(D::particle_settings(m, control, d.particles, applied) == 0);  // efx1 has no emitter settings (only its fade)
+    // efx0's emitter ends (its adaptor's word cleared): its neighbour's emitter is never taken for it
+    w32(slot, 0);
+    assert(D::particle_emitter_of(m, 0x22000000) == 0 && D::particle_settings(m, control, d.particles, applied) == 0);
+}
+
 int main() {
     test_clips_through_hold();
     const D::Demo d = parsed(kBird);
@@ -683,6 +744,7 @@ int main() {
         D::Demo plain_keys = parsed(R"({"type":"demo","frames":60,"actors":[{"id":"link","actor":"Link","position":{"keys":[{"frame":0,"value":{"x":1,"y":2,"z":3}}]}}]})");
         assert(!D::relative_link(plain_keys, here, origin, 0) && plain_keys.actors[0].position.keys[0].value == (D::Vec{1, 2, 3}));  // without it: unchanged
     }
+    particle_emitters();
     std::puts("demo_scene: ok");
     return 0;
 }

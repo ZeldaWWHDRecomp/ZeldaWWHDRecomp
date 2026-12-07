@@ -678,6 +678,12 @@ void demo_steps() {
     CHECK(ok(run("add_demo_event", R"("list": "detach", "event": {"frame": 100, "actor": "guide"})")));
     CHECK(!ok(run("add_demo_event", R"("list": "clips", "event": {"frame": 0, "archive": "Dk", "file": "fly1.bck"})")));  // whose clip?
     CHECK(!ok(run("add_demo_event", R"("list": "weather", "event": {"frame": 30, "rain": 5})")));  // the game's check: rain is 0..1
+    // a one-shot puff on the bird (the game's landing smoke: emits 6 frames, each particle lives 40, rate 10) and its fade;
+    // the demo's own check refuses a life of 0 and a fade before the particle
+    CHECK(ok(run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "frames": 6, "life": 40, "rate": 10, "fade_out": {"frame": 90, "frames": 20}})")));
+    CHECK(ok(run("edit_demo_event", R"("list": "particles", "index": 0, "fields": {"frames": 8})")));
+    { const Value bad = run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "life": 0})"); CHECK(!ok(bad) && err(bad).find("life") != std::string::npos); }
+    CHECK(!ok(run("add_demo_event", R"("list": "particles", "event": {"frame": 30, "id": 8231, "actor": "bird", "fade_out": {"frame": 20, "frames": 5}})")));
     CHECK(ok(run("edit_demo_event", R"("list": "messages", "index": 0, "fields": {"text": "Look up!"})")));
     CHECK(valid(s));
     // the lanes as the timeline draws them

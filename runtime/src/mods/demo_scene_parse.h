@@ -448,8 +448,25 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (particles.type != Value::Array || particles.array.size() > kMaxEvents) return fail(why, "demo particles must be a list");
         for (const auto& p : particles.array) {
             Particle x;
-            if (!keys_only(p, {"frame", "id", "actor", "joint", "position"}) || !integer(p.get("frame"), 0, d.frames, x.frame) || !integer(p.get("id"), 0, 0xFFFF, x.id))
+            if (!keys_only(p, {"frame", "id", "actor", "joint", "position", "frames", "life", "rate", "fade_out"}) || !integer(p.get("frame"), 0, d.frames, x.frame) ||
+                !integer(p.get("id"), 0, 0xFFFF, x.id))
                 return fail(why, "demo particle needs frame and id");
+            // its emitter the game's way (demo_scene.h Particle): how long it emits, each particle's life, its rate
+            if (p.object.contains("frames") && !integer(p.get("frames"), 1, kMaxParticleFrames, x.frames)) return fail(why, "demo particle frames (how long it emits) is 1..600");
+            if (p.object.contains("life") && !integer(p.get("life"), 1, kMaxParticleLife, x.life)) return fail(why, "demo particle life (each particle's, in frames) is 1..600");
+            if (p.object.contains("rate")) {
+                const auto& r = p.get("rate");
+                if (r.type != Value::Number || !(r.number > 0 && r.number <= kMaxParticleRate)) return fail(why, "demo particle rate (particles a frame) is more than 0, up to 100");
+                x.rate = float(r.number);
+            }
+            if (p.object.contains("fade_out")) {
+                const auto& f = p.get("fade_out");
+                ParticleFade pf;
+                if (f.type != Value::Object || !keys_only(f, {"frame", "frames"}) || !integer(f.get("frame"), x.frame + 1, d.frames, pf.frame) ||
+                    !integer(f.get("frames"), 1, kMaxParticleFade, pf.frames))
+                    return fail(why, "demo particle fade_out is {frame (after the particle's, inside the demo), frames 1..300}");
+                x.fade_out = pf;
+            }
             if (p.object.contains("actor") == p.object.contains("position")) return fail(why, "demo particle: actor or position, exclusively");
             if (p.object.contains("actor")) {
                 x.actor = p.get("actor").string();

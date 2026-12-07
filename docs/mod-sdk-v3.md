@@ -2189,7 +2189,7 @@ the demo and ends it.
     him, whatever the demo's origin. With `"origin": "link"` the keys are that already.
 - **Archives.** Archive and file names refer to the player's own game. The port looks up their ids and loads the archives before the demo starts. The game's cutscene archives (`Demo02`, `Demo04`, `Demo07`, ...) lend their animations too: the Helmaroc King's Outset grab is in `Demo04`, its Forsaken Fortress beak grab and throw in `Demo07`. The demo itself always plays from the port's own data, so the game's special cases for its cutscenes by name don't apply.
 - **Sounds.** `sounds` play a game sound id at a `position` or following an actor, with `volume` and `pan` (0–1).
-- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`).
+- **Particles.** `particles` start a game particle id at a `position`, or on an actor, optionally on one of its joints (`joint`). An effect that would emit to the demo's end can be set the game's way: `frames` (how long its emitter emits, 1..600; after that its particles live out their lives: a one-shot puff), `life` (each particle's life in frames), `rate` (particles a frame), and `fade_out` (`{frame, frames}`: it fades out over `frames` from `frame` and ends, the game's END_FADE_OUT). The game's landing smoke is `"id": 8231` (0x2027) with `"life": 40`, `"rate": 10` and a few `frames`.
 - **Skip and save states.**
   - Plus skips the scene; the demo stops where it is. An open message window closes first (a short out animation).
   - Loading a state saved during a demo ends the demo and gives control back. It is never resumed.
