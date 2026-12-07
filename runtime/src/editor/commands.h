@@ -190,6 +190,16 @@ public:
     }
     // The fly camera's place: its position, heading and the room under it (invalid while it is off).
     virtual Place camera() { return {}; }
+    // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
+    // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
+    virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
+    virtual Value walk_state() { return Value(); }  // {"to", "within", "status": walking | arrived | stopped, "why"}
+    // the enemies (actor group 2) in Link's room within `radius` of him (0: the whole room): the game's light-arrow death
+    // each (editor_game strike), or with `remove` only fopAcM_delete (no drop, no death switch); the count found
+    virtual bool defeat_enemies(float radius, bool remove, unsigned& count, std::string& why) { (void)radius, (void)remove, count = 0; return why = "the game is not running", false; }
+    virtual Value defeat_state() { return Value(); }  // {"status": striking | done | stopped, "enemies", "hit", "defeated", "why"}
+    virtual bool give_item(uint8_t item, std::string& why) { (void)item; return why = "the game is not running", false; }
     // A placed actor's route in the game: {"declared", "live", "status"} for a walking resident (its copy
     // follows its route; walking, skipped a blocked point, stopped, finished); null when the game has none.
     virtual Value route_state(const std::string& mod, const std::string& id) { (void)mod, (void)id; return Value(); }
@@ -228,6 +238,14 @@ public:
         (void)mod, (void)model;
         return {};
     }
+    // What the mod manager says about a package (check_package on a code-only package): {"kind", "status", "reason",
+    // "enabled", "active", "compatible", "native_confirmed", "dependencies": [{"id", "version", "installed",
+    // "installed_version", "active"}]}. Null: the host has no mod manager (tests, tools).
+    virtual Value package_state(const std::string& mod) {
+        (void)mod;
+        return Value();
+    }
+
     // A "game_clips" model (its clips .glb `glb`, the game's archive and model) against the game's model: each clip's
     // joints are the model's, no clip is named like one of the game's (game_clips.py --check). 0 fine (`info`: joints,
     // clips), 1 a problem (`why`), -1 not checked on this host (`why`: no game files or mod tools).
@@ -397,6 +415,10 @@ struct LogEntry {
     std::string source;  // "" the editor's own UI or a script; "MCP" a tool client (editor/mcp.h)
 };
 
+// A guest or native mod without world content (actors, models, scenes, quests, letters, charts, items, paths, stages):
+// the editor opens it for check_package only (Session::code_only_refusal)
+bool code_only_manifest(const Value& manifest);
+
 class Session {
 public:
     explicit Session(Host* host = nullptr) : host_(host) {}
@@ -448,7 +470,11 @@ private:
         Value manifest, saved;
         Value started;  // the manifest the game started with (its scenes are the ones the game declared)
         Value layout, layout_saved;  // the editor's own sidecar (editor/quest-layout.json): graph node places
+        // a code-only package (a guest or native mod without world content, e.g. a test bot): openable for check_package
+        // (its manifest, its code module's state, its dependencies); the editor can't edit it (Session::run refuses)
+        bool code_only = false;
     };
+    std::string code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const;
     struct Step {
         std::string mod, label;
         Value before, after;

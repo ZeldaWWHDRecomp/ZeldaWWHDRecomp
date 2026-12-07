@@ -345,6 +345,13 @@ struct Compiled {
 // start without text codes (no size or colour carried over); the port resolves their message
 // numbers at run time and gives them the mod's text.
 inline constexpr uint32_t kDemoMessageCodes[2] = {889, 891};
+// A demo particle's PARTICLE word (JStudio_JParticle::TAdaptor_particle, createSimpleEmitterID): the id, its resource
+// manager (1 for a stage bank's id, 0x8000, as dPa_control_c::getRM_ID) and its draw group as the game sets each kind
+// (dPa_control_c's set / setToon / setProjection: 0 normal, 2 toon for a toon id 0x2000, 4 projection for 0x4000)
+inline constexpr uint32_t demo_particle_word(uint32_t id) {
+    const uint32_t group = (id & 0x4000) ? 4 : (id & 0x2000) ? 2 : 0;
+    return group << 24 | ((id >> 15) & 1) << 16 | (id & 0xFFFF);
+}
 inline constexpr uint32_t demo_message_code(size_t index, uint32_t first = 0) { return kDemoMessageCodes[(index + first) % 2]; }
 // The alternation continues across demos: the window still holds the code it took last (a demo right
 // after another one starts where that left off), so a demo's first message never repeats it.
