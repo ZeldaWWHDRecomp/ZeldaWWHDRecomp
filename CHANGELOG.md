@@ -472,6 +472,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
   frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
   `edit_scene_step`.

@@ -4,6 +4,8 @@
 // can't be reached with the keys the stage gives, ground models without UVs or named materials), and rebuild
 // them from the package's files (the stage Link is in loads again where he stands). Each change is one undo step;
 // a change takes effect in the game with the next rebuild.
+#include <array>
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,11 +41,12 @@ std::vector<uint8_t> read_bytes(const fs::path& p, size_t limit) {
     std::ifstream f(p, std::ios::binary);
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
 }
-// A ground model's bounds (game units), from its POSITION accessors' min and max (node transforms are not
-// applied: a default spawn's guess, which add_stage and add_room report).
+// A ground model's bounds (game units: the model's metres x 100), with its nodes' transforms (translation, rotation,
+// scale or matrix, parents first) and from the positions themselves when an accessor has no min / max (editor gap 3).
 bool glb_bounds(const std::vector<uint8_t>& b, double lo[3], double hi[3]) {
+    auto le32 = [&](size_t o) { return uint32_t(b[o]) | uint32_t(b[o + 1]) << 8 | uint32_t(b[o + 2]) << 16 | uint32_t(b[o + 3]) << 24; };
     if (b.size() < 20 || std::memcmp(b.data(), "glTF", 4) != 0) return false;
-    const uint32_t length = uint32_t(b[12]) | uint32_t(b[13]) << 8 | uint32_t(b[14]) << 16 | uint32_t(b[15]) << 24;
+    const uint32_t length = le32(12);
     if (20 + uint64_t(length) > b.size()) return false;
     Value doc;
     try {
@@ -51,20 +54,89 @@ bool glb_bounds(const std::vector<uint8_t>& b, double lo[3], double hi[3]) {
     } catch (...) {
         return false;
     }
+    size_t bin = 0, bin_size = 0;  // the BIN chunk
+    if (20 + uint64_t(length) + 8 <= b.size() && le32(24 + length) == 0x004E4942) {
+        bin = 28 + length;
+        bin_size = std::min<size_t>(le32(20 + length), b.size() - bin);
+    }
+    using M = std::array<double, 16>;  // column-major, as glTF
+    const M identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    auto mul = [](const M& x, const M& y) {
+        M r{};
+        for (int c = 0; c < 4; ++c)
+            for (int rr = 0; rr < 4; ++rr)
+                for (int k = 0; k < 4; ++k) r[c * 4 + rr] += x[k * 4 + rr] * y[c * 4 + k];
+        return r;
+    };
+    auto local = [&](const Value& n) {
+        if (n.get("matrix").array.size() == 16) {
+            M m;
+            for (int i = 0; i < 16; ++i) m[i] = n.get("matrix").array[i].number;
+            return m;
+        }
+        double t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, sc[3] = {1, 1, 1};
+        if (n.get("translation").array.size() == 3) for (int i = 0; i < 3; ++i) t[i] = n.get("translation").array[i].number;
+        if (n.get("rotation").array.size() == 4) for (int i = 0; i < 4; ++i) q[i] = n.get("rotation").array[i].number;
+        if (n.get("scale").array.size() == 3) for (int i = 0; i < 3; ++i) sc[i] = n.get("scale").array[i].number;
+        const double x = q[0], y = q[1], z = q[2], w = q[3];
+        const double r[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+                             2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+                             2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+        M m = {r[0] * sc[0], r[1] * sc[0], r[2] * sc[0], 0, r[3] * sc[1], r[4] * sc[1], r[5] * sc[1], 0,
+               r[6] * sc[2], r[7] * sc[2], r[8] * sc[2], 0, t[0], t[1], t[2], 1};
+        return m;
+    };
+    const auto& nodes = doc.get("nodes").array;
+    std::vector<int> parent(nodes.size(), -1);
+    for (size_t i = 0; i < nodes.size(); ++i)
+        for (const auto& c : nodes[i].get("children").array)
+            if (c.type == Value::Number && size_t(c.number) < nodes.size()) parent[size_t(c.number)] = int(i);
+    std::function<M(size_t, int)> world = [&](size_t i, int depth) -> M {
+        if (depth > 64) return identity;
+        const M l = local(nodes[i]);
+        return parent[i] < 0 ? l : mul(world(size_t(parent[i]), depth + 1), l);
+    };
     bool any = false;
     for (int k = 0; k < 3; ++k) lo[k] = 1e30, hi[k] = -1e30;
-    for (const auto& m : doc.get("meshes").array)
-        for (const auto& p : m.get("primitives").array) {
-            const Value& at = p.get("attributes").get("POSITION");
-            if (at.type != Value::Number || size_t(at.number) >= doc.get("accessors").array.size()) continue;
-            const Value& acc = doc.get("accessors").array[size_t(at.number)];
-            if (acc.get("min").array.size() != 3 || acc.get("max").array.size() != 3) continue;
-            for (int k = 0; k < 3; ++k) {
-                lo[k] = std::min(lo[k], acc.get("min").array[k].number * 100);
-                hi[k] = std::max(hi[k], acc.get("max").array[k].number * 100);
-            }
-            any = true;
+    auto add = [&](const M& m, double x, double y, double z) {
+        const double v[3] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+        for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v[k] * 100), hi[k] = std::max(hi[k], v[k] * 100);
+        any = true;
+    };
+    const auto& accessors = doc.get("accessors").array;
+    const auto& views = doc.get("bufferViews").array;
+    auto positions = [&](const M& m, const Value& acc) {
+        if (acc.get("min").array.size() == 3 && acc.get("max").array.size() == 3) {
+            double mn[3], mx[3];
+            for (int k = 0; k < 3; ++k) mn[k] = acc.get("min").array[k].number, mx[k] = acc.get("max").array[k].number;
+            for (int c = 0; c < 8; ++c) add(m, c & 1 ? mx[0] : mn[0], c & 2 ? mx[1] : mn[1], c & 4 ? mx[2] : mn[2]);
+            return;
         }
+        // no min / max: the positions themselves (float VEC3 in the BIN chunk)
+        if (!bin || acc.get("componentType").number != 5126 || acc.get("type").string() != "VEC3") return;
+        const Value& bv = acc.get("bufferView");
+        if (bv.type != Value::Number || size_t(bv.number) >= views.size()) return;
+        const Value& view = views[size_t(bv.number)];
+        const size_t stride = view.get("byteStride").type == Value::Number ? size_t(view.get("byteStride").number) : 12;
+        const size_t start = size_t(view.get("byteOffset").number) + size_t(acc.get("byteOffset").number);
+        const size_t count = size_t(acc.get("count").number);
+        if (stride < 12 || count == 0 || start + (count - 1) * stride + 12 > bin_size) return;
+        for (size_t i = 0; i < count; ++i) {
+            float f[3];
+            std::memcpy(f, b.data() + bin + start + i * stride, 12);
+            add(m, f[0], f[1], f[2]);
+        }
+    };
+    const auto& meshes = doc.get("meshes").array;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const Value& mi = nodes[i].get("mesh");
+        if (mi.type != Value::Number || size_t(mi.number) >= meshes.size()) continue;
+        const M m = world(i, 0);
+        for (const auto& pr : meshes[size_t(mi.number)].get("primitives").array) {
+            const Value& at = pr.get("attributes").get("POSITION");
+            if (at.type == Value::Number && size_t(at.number) < accessors.size()) positions(m, accessors[size_t(at.number)]);
+        }
+    }
     return any;
 }
 // a ground path in the package: relative, "/"-separated, a .glb
@@ -582,18 +654,105 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         ok = true;
         return r;
     }
+    if (command == "get_stage") {
+        // editor gap 3: one stage as the manifest declares it, every element with the path set_stage_field takes
+        // (rooms/0/actors/2, doors/1, ...), each room's ground bounds, and whether the stage passes its checks now
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        const std::string id = text(p, "stage");
+        Value* sv = stage_by_id(pkg->manifest, id);
+        if (!sv) return why = "no stage \"" + id + "\" in " + pkg->mod + " (list_stages)", r;
+        r["stage"] = *sv;
+        Value& items = r["elements"];
+        items.type = Value::Array;
+        auto item = [&](const std::string& path, const std::string& kind, const Value& v) {
+            Value e;
+            e["path"] = path;
+            e["kind"] = kind;
+            for (const char* k : {"id", "actor", "variant", "item", "lock", "position", "angle", "rooms", "room", "point", "to", "switch", "sets"})
+                if (v.get(k).type != Value::Null) e[k] = v.get(k);
+            items.array.push_back(e);
+        };
+        Value& rooms = r["rooms"];
+        rooms.type = Value::Array;
+        for (size_t ri = 0; ri < sv->get("rooms").array.size(); ++ri) {
+            const Value& room = sv->get("rooms").array[ri];
+            const std::string base = "rooms/" + std::to_string(ri);
+            Value rv;
+            rv["index"] = double(ri);
+            rv["room"] = room.get("room");
+            rv["ground"] = room.get("ground");
+            const std::string ground = room.get("ground").string();
+            double lo[3], hi[3];
+            if (ground == "kit") rv["bounds_note"] = "a game room as it is (kit): its bounds are the game's";
+            else if (!pkg->dir.empty() && ground_path(ground)) {
+                const auto bytes = read_bytes(fs::path(pkg->dir) / ground, 16u << 20);
+                if (!bytes.empty() && glb_bounds(bytes, lo, hi)) {
+                    rv["bounds"]["min"] = point_value(lo[0], lo[1], lo[2]);
+                    rv["bounds"]["max"] = point_value(hi[0], hi[1], hi[2]);
+                } else rv["bounds_note"] = "the ground model can't be read (" + ground + ")";
+            }
+            rooms.array.push_back(rv);
+            for (const char* list : {"spawns", "actors", "exits", "cameras"})
+                for (size_t i = 0; i < room.get(list).array.size(); ++i) {
+                    std::string kind = list;
+                    kind.pop_back();
+                    item(base + "/" + list + "/" + std::to_string(i), kind, room.get(list).array[i]);
+                }
+        }
+        for (const char* list : {"doors", "joins", "entries", "warps"})
+            for (size_t i = 0; i < sv->get(list).array.size(); ++i) {
+                std::string kind = list;
+                kind.pop_back();
+                if (kind == "entrie") kind = "entry";
+                item(std::string(list) + "/" + std::to_string(i), kind, sv->get(list).array[i]);
+            }
+        std::vector<mod_stages::Stage> parsed;
+        std::string w;
+        r["valid"] = mod_stages::parse(pkg->manifest, parsed, w);
+        if (!w.empty()) r["problem"] = w;
+        ok = true;
+        return r;
+    }
     if (command == "list_stages") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
         std::vector<mod_stages::Stage> stages;
-        if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+        // editor gap 3: a stage mid-build (a room nothing leads to yet, say) doesn't hide the others: each stage is
+        // read on its own when the whole fails, and the one that fails is listed with its problem
+        std::vector<Value> broken;
+        std::string whole;
+        if (!mod_stages::parse(pkg->manifest, stages, whole)) {
+            stages.clear();
+            for (const auto& one : pkg->manifest.get("stages").array) {
+                Value m = pkg->manifest;
+                m["stages"].array = {one};
+                std::vector<mod_stages::Stage> st;
+                std::string w;
+                if (mod_stages::parse(m, st, w) && st.size() == 1) {
+                    stages.push_back(st[0]);
+                    continue;
+                }
+                Value b;
+                b["id"] = one.get("id");
+                b["valid"] = false;
+                b["problem"] = w.empty() ? whole : w;
+                b["rooms"] = double(one.get("rooms").array.size());
+                b["doors"] = double(one.get("doors").array.size());
+                b["note"] = "get_stage shows it with every element's path";
+                broken.push_back(b);
+            }
+            r["problem"] = whole;
+        }
         std::vector<Host::ModStage> built;
         if (host_) built = host_->mod_stages();
         Value& list = r["stages"];
         list.type = Value::Array;
+        for (const auto& b : broken) list.array.push_back(b);
         for (const auto& s : stages) {
             Value v;
             v["id"] = s.id;
+            v["valid"] = true;
             v["template"] = s.template_stage;
             v["kind"] = s.kind;
             v["map"] = s.map;
