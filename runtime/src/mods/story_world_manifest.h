@@ -1,5 +1,6 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
+#include "light_spot.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -51,6 +52,12 @@ struct ManifestModel { std::string id,source,kind="static"; std::string kit_stag
     // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
     // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
     std::string game_archive,game_model; };
+// A mod actor's lit spot ("light_spot", wwhd_light_spot's light from data, light_spot.h): the spot and the lens in the
+// actor's own frame (turned by its pitch and yaw, so a lamp that turns sweeps its spot), the lit disc's radius, the
+// strength (the light's colour times it) and the colour 0xRRGGBB
+struct ManifestLightSpot {
+    bool enabled=false;WorldPoint lens{},spot{0,-1000,0};float radius=300,strength=1;uint32_t rgb=0xFFF0C8;
+};
 inline constexpr double kMinCullFar=1,kMaxCullFar=64;
 // The cull distance a mod model is created with (cullSizeFar; 0: the profile's, the game's default 1): its own
 // "cull_far", as the game raises fopAcM_setCullSizeFar for its big actors (its windmill 3, its ferris wheel and pirate
@@ -107,6 +114,7 @@ struct ManifestActor {
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
     bool water_body()const{return behaviour=="static"&&water_surface_material(shoreline.material);}
     ManifestLookAt look_at;ManifestPath path;
+    ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
     // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
     // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
     float cull_far=0;
@@ -597,7 +605,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","cull_far"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
@@ -654,6 +662,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                     }else if(v.object.contains("drift")||v.object.contains("anchor"))return why="drift and anchor require drifting behaviour",false;
                 }
                 if(skinned_model||v.object.contains("carry")||v.object.contains("combat")||v.object.contains("path")||v.object.contains("animation")||v.object.contains("attention")||v.object.contains("talks")||v.object.contains("lines")||v.object.contains("then"))return why="world objects require a rigid model without actor interaction, animation or paths",false;
+                if(v.object.contains("light_spot"))return why="light_spot is a mod actor's (a lamp: \"kind\": \"mod\"), not a world object's",false;
                 if(collision.get("mesh").type!=Value::Null){
                     if(!keys(collision,{"mesh"})||!id(collision.get("mesh")))return why="invalid collision mesh reference",false;
                     a.collision_mesh=collision.get("mesh").text;
@@ -679,6 +688,17 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             if(radius.type!=Value::Number||height.type!=Value::Number||!std::isfinite(radius.number)||!std::isfinite(height.number)||radius.number<=0||radius.number>1000||height.number<=0||height.number>2000)return why="collision radius must be 0..1000 and height 0..2000 (exclusive zero)",false;
             const auto mode=collision.get("mode").string();if(mode!="solid"&&mode!="pushable")return why="collision mode must be solid or pushable",false;
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
+            }
+            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null){  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+                auto vec=[](const Value& p,WorldPoint& out){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>30000)return false;c[k++]=n.number;}out={float(c[0]),float(c[1]),float(c[2])};return true;};
+                if(!keys(ls,{"spot","lens","radius","strength","color"})||!vec(ls.get("spot"),a.light_spot.spot)||(ls.get("lens").type!=Value::Null&&!vec(ls.get("lens"),a.light_spot.lens)))
+                    return why="light_spot is {spot: {x, y, z} in the actor's frame (the lit spot's centre), lens (where the light leaves, default its origin), radius, strength, color}",false;
+                if(ls.get("radius").type!=Value::Null){const Value& r=ls.get("radius");if(r.type!=Value::Number||!(r.number>=light_spot::kMinRadius&&r.number<=light_spot::kMaxRadius))return why="light_spot radius is 20..5000",false;a.light_spot.radius=float(r.number);}
+                if(ls.get("strength").type!=Value::Null){const Value& r=ls.get("strength");if(r.type!=Value::Number||!(r.number>=light_spot::kMinStrength&&r.number<=light_spot::kMaxStrength))return why="light_spot strength is 0.1..4",false;a.light_spot.strength=float(r.number);}
+                if(ls.get("color").type!=Value::Null){const std::string c=ls.get("color").string();if(c.size()!=7||c[0]!='#'||c.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos)return why="light_spot color is \"#rrggbb\"",false;a.light_spot.rgb=uint32_t(std::stoul(c.substr(1),nullptr,16));}
+                light_spot::Spot probe;const WorldPoint& L=a.light_spot.lens,&S=a.light_spot.spot;
+                if(!light_spot::make({L.x,L.y,L.z},{S.x,S.y,S.z},a.light_spot.radius,a.light_spot.rgb,probe,a.light_spot.strength))return why="light_spot: the lens on the spot, or more than 300 m from it",false;
+                a.light_spot.enabled=true;
             }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}
@@ -913,6 +933,75 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     }
     return game_object_budget(out,why)&&game_piece_budget(out,why);
 }
+// A scene walk of a placed resident (a Windfall villager): played as the game plays its villagers in a demo, a
+// position track along the points at the walk's speed and a turning track, the villager on its own walk while
+// the track moves it and its wait when it stands (story_demo.cpp: a demo's character of the people class). The
+// villagers with a walk of their own walk (uo1-uo3, um1-um2; story_resident_types.h kWalkers); speed (units a
+// second) 0.5 to 2 times the villager's own pace (default: its pace). The first point is where it starts (it
+// is put there), the last where it stands after. `demo`: the walk as a demo step ("type": "demo").
+namespace world_manifest {
+inline constexpr unsigned kResidentTurnFrames=4;  // demo frames (30 a second) a corner's turn takes on each side of it
+inline const char* resident_code(const Value& m,const std::string& name){
+    for(const auto& a:m.get("actors").array)if(a.get("id").string()==name&&a.get("parameters").get("resident").type==Value::String)return a.get("parameters").get("resident").text.c_str();
+    return nullptr;
+}
+// `eye`/`target`: the view the scene shows before it (its camera holds through the walk); none: a view of the whole walk
+inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::string& why,const WorldPoint* eye=nullptr,const WorldPoint* target=nullptr){
+    const std::string who=st.get("actor").string();
+    const char* code=resident_code(m,who);const auto* type=code?story_resident_types::find(code):nullptr;
+    const auto* walker=type?story_resident_types::walker(type->subtype):nullptr;
+    if(!walker||walker->borrowed>=0)return why="walk: resident "+who+" ("+(code?code:"?")+") has no walk of its own; a walk step moves uo1, uo2, uo3, um1 and um2 (others: move)",false;
+    if(st.object.contains("quest_place"))return why="walk: a resident walks along points, not to a quest_place",false;
+    const auto& points=st.get("points");
+    if(points.type!=Value::Array||points.array.size()<2||points.array.size()>16)return why="walk needs 2..16 points",false;
+    std::vector<WorldPoint> at;
+    for(const auto& v:points.array){WorldPoint q;if(!keys(v,{"x","y","z"})||!point(v,q))return why="invalid walk point",false;if(!at.empty()&&std::hypot(double(q.x)-at.back().x,double(q.z)-at.back().z)<=1)return why="walk points need horizontal separation",false;at.push_back(q);}
+    double speed=walker->pace;
+    if(st.object.contains("speed")){const auto& v=st.get("speed");if(v.type!=Value::Number||!std::isfinite(v.number))return why="walk speed must be a number",false;speed=v.number;}
+    const double lo=walker->pace*story_resident_types::kMinPaceFactor,hi=walker->pace*story_resident_types::kMaxPaceFactor;
+    if(speed<lo-0.001||speed>hi+0.001){char text[160];std::snprintf(text,sizeof text,"walk speed for %s must be %.0f to %.0f units a second (its own pace %.0f)",walker->code,lo,hi,walker->pace);return why=text,false;}
+    // the frames each point is reached at (30 a second), the direction of each stretch (degrees, unwrapped)
+    std::vector<unsigned> frame{0};std::vector<double> yaw;
+    for(size_t i=1;i<at.size();++i){
+        const double dx=double(at[i].x)-at[i-1].x,dy=double(at[i].y)-at[i-1].y,dz=double(at[i].z)-at[i-1].z;
+        frame.push_back(frame.back()+std::max(1u,unsigned(std::ceil(std::sqrt(dx*dx+dy*dy+dz*dz)/speed*30.0))));
+        double a=std::atan2(dx,dz)*180.0/3.14159265358979323846;
+        if(!yaw.empty()){while(a-yaw.back()>180)a-=360;while(a-yaw.back()<-180)a+=360;}
+        yaw.push_back(a);
+    }
+    const unsigned frames=frame.back()+8;  // a few still frames: the villager is on its wait when the demo ends
+    if(frames>demo_scene::kMaxFrames)return why="walk: too long for one walk at this speed (over five minutes)",false;
+    auto vec=[](double x,double y,double z){Value v;v["x"]=x;v["y"]=y;v["z"]=z;return v;};
+    auto key=[](unsigned f,Value v){Value k;k["frame"]=double(f);k["value"]=std::move(v);return k;};
+    Value position,rotation;position["curve"]="linear";rotation["curve"]="linear";
+    position["keys"].type=Value::Array;rotation["keys"].type=Value::Array;
+    for(size_t i=0;i<at.size();++i)position["keys"].array.push_back(key(frame[i],vec(at[i].x,at[i].y,at[i].z)));
+    rotation["keys"].array.push_back(key(0,vec(0,yaw[0],0)));
+    for(size_t i=1;i+1<at.size();++i){  // a corner: turning from the stretch before to the one after around the point
+        const unsigned last=unsigned(rotation["keys"].array.back().get("frame").number);
+        const unsigned before=frame[i]>kResidentTurnFrames?frame[i]-kResidentTurnFrames:0,after=std::min(frame[i]+kResidentTurnFrames,frame[i+1]);
+        if(before>last)rotation["keys"].array.push_back(key(before,vec(0,yaw[i-1],0)));
+        if(after>unsigned(rotation["keys"].array.back().get("frame").number))rotation["keys"].array.push_back(key(after,vec(0,yaw[i],0)));
+    }
+    Value actor;actor["id"]="walker";actor["character"]=who;actor["position"]=std::move(position);actor["rotation"]=std::move(rotation);
+    demo=Value();demo["type"]="demo";demo["frames"]=double(frames);demo["actors"].type=Value::Array;demo["actors"].array.push_back(std::move(actor));
+    // the camera: a demo without one would take the game's own view behind Link
+    WorldPoint e{},t{};
+    if(eye&&target){e=*eye;t=*target;}
+    else{
+        double lo[3]={1e30,1e30,1e30},hi[3]={-1e30,-1e30,-1e30};
+        for(const auto& q:at){const double c[3]={q.x,q.y,q.z};for(int k=0;k<3;++k){lo[k]=std::min(lo[k],c[k]);hi[k]=std::max(hi[k],c[k]);}}
+        const double cx=(lo[0]+hi[0])/2,cy=(lo[1]+hi[1])/2,cz=(lo[2]+hi[2])/2,r=std::max(100.0,std::hypot(hi[0]-lo[0],hi[2]-lo[2])/2);
+        double dx=double(at.back().x)-at.front().x,dz=double(at.back().z)-at.front().z;const double len=std::hypot(dx,dz);
+        if(len<1){dx=1;dz=0;}else{dx/=len;dz/=len;}
+        t={float(cx),float(cy+80),float(cz)};
+        e={float(cx+dz*(r*2+400)),float(cy+r*0.8+250),float(cz-dx*(r*2+400))};  // beside the way it walks, a little above
+    }
+    auto held=[&](const WorldPoint& q){Value tr;tr["curve"]="linear";tr["keys"].type=Value::Array;tr["keys"].array.push_back(key(0,vec(q.x,q.y,q.z)));return tr;};
+    demo["camera"]["eye"]=held(e);demo["camera"]["target"]=held(t);
+    return true;
+}
+}  // namespace world_manifest
 inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestScene>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("scenes");
     if(list.type==Value::Null)return true;
@@ -997,6 +1086,22 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 if(st.object.contains("blend_seconds")&&!number(st.get("blend_seconds"),0,10,p.blend_seconds))return why="invalid animation blend_seconds",false;
                 if(st.object.contains("loop")){if(st.get("loop").type!=Value::Bool)return why="animation loop must be boolean",false;p.loop=st.get("loop").boolean;}
             }
+            else if(type=="walk"&&resident_character(m,st.get("actor").string())){
+                // a villager's walk: a demo of it (resident_walk_demo); it lasts as its points and speed say
+                // the view before it holds (a camera step's, a camera path's last, a demo's last), else one of the whole walk
+                const WorldPoint* eye=nullptr;const WorldPoint* target=nullptr;WorldPoint e{},t{};
+                for(auto it=s.steps.rbegin();it!=s.steps.rend()&&!eye;++it){
+                    if(it->kind==SceneStep::Kind::Camera&&it->target_actor.empty()){e=it->pan?it->eye_to:it->eye;t=it->pan?it->target_to:it->target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::CameraPath&&!it->camera_keys.empty()){e=it->camera_keys.back().eye;t=it->camera_keys.back().target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Demo&&it->demo&&!it->demo->eye.keys.empty()&&!it->demo->target.keys.empty()){const auto& a=it->demo->eye.keys.back().value;const auto& b=it->demo->target.keys.back().value;e={a.x,a.y,a.z};t={b.x,b.y,b.z};eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Camera||it->kind==SceneStep::Kind::CameraFollow)break;  // a view that follows someone: the walk's own
+                }
+                Value walk;if(!resident_walk_demo(m,st,walk,why,eye,target))return false;
+                p.kind=SceneStep::Kind::Demo;p.actor=st.get("actor").string();demo_scene::Demo demo;
+                if(!demo_scene::parse(walk,demo,why))return why="walk: "+why,false;
+                p.frames=std::min<unsigned>(kMaxSceneFrames,demo.frames*2+120+2*demo_start_gate::kLimitTicks);
+                p.demo=std::move(demo);
+            }
             else if(type=="walk"){
                 p.kind=SceneStep::Kind::Walk;timed=true;p.actor=st.get("actor").string();if(!mod_character(m,p.actor,true)||!number(st.get("speed"),0,1500,p.speed,true))return why="walk needs an owned skinned actor and bounded speed",false;
                 if(st.object.contains("points")==st.object.contains("quest_place"))return why="walk needs points or quest_place, exclusively",false;
@@ -1045,7 +1150,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             for(auto&choice:step.choices){if(!resolve_next(choice.next,choice.next_step))return why="choice must name a forward step",false;step.successors.push_back(choice.next_step);}
             graph.push_back({step.frames,step.kind==SceneStep::Kind::End,step.successors});
         }
-        if(!story_scenes::valid_graph(graph))return why="scene graph must be reachable, forward, bounded and end on every path",false;
+        if(!story_scenes::valid_graph(graph)){std::vector<std::string> names;for(const auto& st:s.steps)names.push_back(st.id);why="scene "+s.id+": "+story_scenes::graph_problem(graph,names);return false;}
         out.push_back(std::move(s));
     }return true;
 }

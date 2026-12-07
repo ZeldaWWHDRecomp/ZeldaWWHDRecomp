@@ -100,6 +100,12 @@ std::vector<size_t> default_path(const Value& scene) {
     return out;
 }
 // the first actor of the manifest that fits a step
+// a placed villager's own walking pace (units a second; 0: it has no walk of its own, story_resident_types.h)
+double own_walk_pace(const Value& actor) {
+    const auto* type = story_resident_types::find(actor.get("parameters").get("resident").string());
+    const auto* w = type ? story_resident_types::walker(type->subtype) : nullptr;
+    return w && w->borrowed < 0 ? w->pace : 0;
+}
 std::string first_actor(const Value& m, const char* what) {
     for (const auto& a : m.get("actors").array) {
         const std::string id = a.get("id").string(), actor = a.get("actor").string(), kind = a.get("kind").string();
@@ -109,7 +115,8 @@ std::string first_actor(const Value& m, const char* what) {
             for (const auto& md : m.get("models").array)
                 if (md.get("id").string() == a.get("model").string()) skinned = md.get("kind").string() == "skinned";
         const std::string w = what;
-        if (w == "any" || (w == "mover" && (resident || kind == "mod")) || (w == "skinned" && skinned) || (w == "uo2" && resident && a.get("parameters").get("resident").string() == "uo2"))
+        if (w == "any" || (w == "mover" && (resident || kind == "mod")) || (w == "skinned" && skinned) || (w == "uo2" && resident && a.get("parameters").get("resident").string() == "uo2") ||
+            (w == "walker" && (skinned || (resident && own_walk_pace(a) > 0))))
             return id;
     }
     return {};
@@ -139,6 +146,15 @@ unsigned scene_step_frames(const Value& step) {
     if (!scene_step_timed(t)) return 0;
     if (step.get("seconds").type == Value::Number && step.get("seconds").number > 0) return unsigned(std::ceil(step.get("seconds").number * 60));
     if (step.get("frames").type == Value::Number && step.get("frames").number > 0) return unsigned(step.get("frames").number);
+    // a villager's walk (no frames): as long as its points take at its speed
+    if (t == "walk" && step.get("speed").type == Value::Number && step.get("speed").number > 0 && step.get("points").type == Value::Array) {
+        double d = 0;
+        WorldPoint a{}, b{};
+        for (size_t i = 1; i < step.get("points").array.size(); i++)
+            if (pos(step.get("points").array[i - 1], a) && pos(step.get("points").array[i], b))
+                d += std::sqrt(double(b.x - a.x) * (b.x - a.x) + double(b.y - a.y) * (b.y - a.y) + double(b.z - a.z) * (b.z - a.z));
+        return clampf(d / step.get("speed").number * 60);
+    }
     return 0;
 }
 
@@ -379,7 +395,11 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
         s["actor"] = who;
         s["clip"] = "idle";
     } else if (type == "walk") {
-        const std::string who = mover("skinned", "actor with a skinned model");
+        // an actor with a skinned model, or a villager with a walk of its own (uo1-uo3, um1-um2: played as a demo of
+        // it, at its own pace, as long as its points take)
+        // (a skinned actor first: the walk of an actor of the mod's own)
+        const std::string who = first_actor(m, "skinned").empty() ? mover("walker", "actor with a skinned model or villager that walks (uo1-uo3, um1-um2)")
+                                                                     : first_actor(m, "skinned");
         if (who.empty()) return false;
         WorldPoint a = ahead;
         actor_position(m, who, a);
@@ -387,8 +407,15 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
         s["points"] = arr();
         s["points"].array.push_back(pt(a));
         s["points"].array.push_back(pt({a.x + 200, a.y, a.z}));
-        s["speed"] = 60;
-        s["frames"] = 300;
+        double pace = 0;
+        for (const auto& x : m.get("actors").array)
+            if (x.get("id").string() == who && x.get("kind").string() != "mod") pace = own_walk_pace(x);
+        if (pace > 0) {
+            s["speed"] = pace;
+        } else {
+            s["speed"] = 60;
+            s["frames"] = 300;
+        }
     } else if (type == "music") {
         s["cue"] = "theme";
         s["action"] = "start";

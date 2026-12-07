@@ -190,6 +190,16 @@ public:
     }
     // The fly camera's place: its position, heading and the room under it (invalid while it is off).
     virtual Place camera() { return {}; }
+    // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
+    // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
+    virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
+    virtual Value walk_state() { return Value(); }  // {"to", "within", "status": walking | arrived | stopped, "why"}
+    // the enemies (actor group 2) in Link's room within `radius` of him (0: the whole room): the game's light-arrow death
+    // each (editor_game strike), or with `remove` only fopAcM_delete (no drop, no death switch); the count found
+    virtual bool defeat_enemies(float radius, bool remove, unsigned& count, std::string& why) { (void)radius, (void)remove, count = 0; return why = "the game is not running", false; }
+    virtual Value defeat_state() { return Value(); }  // {"status": striking | done | stopped, "enemies", "hit", "defeated", "why"}
+    virtual bool give_item(uint8_t item, std::string& why) { (void)item; return why = "the game is not running", false; }
     // A placed actor's route in the game: {"declared", "live", "status"} for a walking resident (its copy
     // follows its route; walking, skipped a blocked point, stopped, finished); null when the game has none.
     virtual Value route_state(const std::string& mod, const std::string& id) { (void)mod, (void)id; return Value(); }
@@ -495,6 +505,11 @@ private:
     Package* package(const Value& params, std::string& why);
     const Package* find(const std::string& mod) const;
     Value dispatch(const std::string& command, const Value& params, std::string& why, bool& ok);
+    // a batch (editor MCP gap 4): its commands' changes go into this mod's manifest unchecked; batch_command
+    // validates the result once at the end, as one undo step (or puts everything back)
+    std::string batch_mod_;
+    bool batching_ = false;
+    Value batch_command(const Value& params, std::string& why, bool& ok);
     // Applies `edit` to a copy of the mod's manifest; kept only when the copy validates.
     bool change(Package& p, const std::string& label, const std::function<bool(Value&, std::string&)>& edit, Value& result,
                 std::string& why);
