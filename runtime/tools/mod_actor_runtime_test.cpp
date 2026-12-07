@@ -116,7 +116,19 @@ void look_projection_tests(){
     for(Euler source:{Euler{.2,.3,Pi-.01},Euler{.2,.3,-Pi+.01},Euler{.1,Pi/2,.2},Euler{.1,Pi/2-1e-7,.2},Euler{.1,Pi/2+1e-7,.2},Euler{-.1,-Pi/2,-.2},Euler{.1,2.8,-.2}}){auto q=quaternion(source);assert(nearest(q,source,e));auto reconstructed=quaternion(e);double agreement=0;for(unsigned k=0;k<4;++k)agreement+=q[k]*reconstructed[k];assert(std::fabs(std::fabs(agreement)-1)<1e-8);assert(project(q,source,Pi,Pi/2,true,bounded)&&bounded==q);}
     assert(!project({0,0,0,0},{0,0,0},1,.5,true,bounded));assert(!project({NAN,0,0,1},{0,0,0},1,.5,true,bounded));
 }
-int main(int argc,char**argv){look_projection_tests();const bool visual_mode=argc==2&&std::strcmp(argv[1],"--world-visual")==0;if(visual_mode)map(0x10480000,0x10000);const bool rig_memory=argc==2&&(std::strcmp(argv[1],"--skinned")==0||std::strcmp(argv[1],"--combat")==0);if(rig_memory)map(Arena+0x20000,0x20000);carry_mode=argc==2&&std::strcmp(argv[1],"--carry")==0;combat_mode=argc==2&&std::strcmp(argv[1],"--combat")==0;skinned=combat_mode||(argc==2&&std::strcmp(argv[1],"--skinned")==0);map(Arena,0x20000);map(0x60000000,0x20000);map(0x104B0000,0x10000);map(0x101F0000,0x10000);map(0x10180000,0x10000);st32(0x1018CA3C,Arena+0x9000);st32(Arena+0x9000+0xC,Arena+0xA000);st32(Arena+0x7000+0xC,Arena+0xA000);st32(Arena+0x7000+0x24,Arena+0x9000);st32(Arena+0xA000+0x74,0xF2000000);st32(Arena+0xA000+0x6C,0xF2000004);st32(0x101F3EE0+0xB6*4,Native);st32(Native+4,0x0007FFFD);st16(Native+0x20,700);const uint32_t raft_native=Native+0x100;st32(0x101F3EE0+0x44*4,raft_native);st32(raft_native+4,0x0003FFFD);st16(raft_native+0x20,432);st32(Native+0xC,0x123456);st32(Native+0x1C,0xabcdef);st32(0x101F4F28,Control);st32(0x101F4F54,Task);st32(ReferenceNode+0x18,1);mod_actor::configure(original,call,Scratch);
+// sets (or, with nullptr, removes) an environment variable on every platform (Windows has no setenv/unsetenv)
+static void test_env(const char* name,const char* value){
+#ifdef _WIN32
+    _putenv_s(name,value?value:"");
+#else
+    if(value)setenv(name,value,1);else unsetenv(name);
+#endif
+}
+int main(int argc,char**argv){look_projection_tests();const bool visual_mode=argc==2&&std::strcmp(argv[1],"--world-visual")==0;if(visual_mode)map(0x10480000,0x10000);const bool rig_memory=argc==2&&(std::strcmp(argv[1],"--skinned")==0||std::strcmp(argv[1],"--combat")==0);if(rig_memory)map(Arena+0x20000,0x20000);carry_mode=argc==2&&std::strcmp(argv[1],"--carry")==0;combat_mode=argc==2&&std::strcmp(argv[1],"--combat")==0;skinned=combat_mode||(argc==2&&std::strcmp(argv[1],"--skinned")==0);map(Arena,0x20000);map(0x60000000,0x20000);mod_actor::set_room_scene_check([](Cpu*,int){return false;});/* no room scenes here (mod_actor_scene_room.h) */map(0x104B0000,0x10000);map(0x101F0000,0x10000);map(0x10180000,0x10000);st32(0x1018CA3C,Arena+0x9000);st32(Arena+0x9000+0xC,Arena+0xA000);st32(Arena+0x7000+0xC,Arena+0xA000);st32(Arena+0x7000+0x24,Arena+0x9000);st32(Arena+0xA000+0x74,0xF2000000);st32(Arena+0xA000+0x6C,0xF2000004);st32(0x101F3EE0+0xB6*4,Native);st32(Native+4,0x0007FFFD);st16(Native+0x20,700);const uint32_t raft_native=Native+0x100;st32(0x101F3EE0+0x44*4,raft_native);st32(raft_native+4,0x0003FFFD);st16(raft_native+0x20,432);st32(Native+0xC,0x123456);st32(Native+0x1C,0xabcdef);st32(0x101F4F28,Control);st32(0x101F4F54,Task);st32(ReferenceNode+0x18,1);
+    /* WWHD_MOD_ACTOR_HEAPS=1 before the mod actors are set up (a build without code-mod support never sets them up): the heap
+       sample does nothing instead of calling the game through a null pointer (the crash the limits run found) */
+    test_env("WWHD_MOD_ACTOR_HEAPS","1");{Cpu idle{};for(int k=0;k<31;++k)mod_actor::heap_sample(&idle);}test_env("WWHD_MOD_ACTOR_HEAPS",nullptr);
+    mod_actor::configure(original,call,Scratch);
 if(argc==2&&(std::strcmp(argv[1],"--world-proof")==0||std::strcmp(argv[1],"--world-proof-mixed")==0)){
 #ifdef _WIN32
     _putenv_s("WWHD_WORLD_OBJECT_PROOF","1");

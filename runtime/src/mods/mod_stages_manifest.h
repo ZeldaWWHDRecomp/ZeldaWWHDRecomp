@@ -10,6 +10,7 @@
 // template's, and the game's save file only ever stores the stage's entrance, a place of the game.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -37,10 +38,15 @@ namespace mod_stages {
 
 using mods::json::Value;
 
+inline constexpr unsigned kMaxPointLights = 16;  // a room's point_lights (the game holds 200 point lights; a lantern takes one)
 inline constexpr unsigned kMaxTextures = 8;  // texture overrides per room (stage_builder.py MAX_TEXTURES)
-inline constexpr unsigned kMaxExtraMaterials = 8;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS)
-inline constexpr unsigned kMaxExtraPictures = 8;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
+inline constexpr unsigned kMaxExtraMaterials = 64;  // extra materials per room (stage_builder.py MAX_EXTRA_MATERIALS; Nintendo's most: 57)
+inline constexpr unsigned kMaxMappedMaterials = 64;  // a room's "materials" map (stage_builder.py takes any number; Nintendo's fullest room: 57 materials)
+inline constexpr unsigned kMaxExtraPictures = 64;   // distinct pictures of a room's extra materials (MAX_EXTRA_PICTURES)
+inline constexpr unsigned kMaxBlended = 30;         // extra materials drawn blended (MAX_BLENDED; Windfall's 30)
+inline constexpr unsigned kMaxMoving = 8;           // extra materials moving like another kit material (MAX_MOVING; Nintendo's most: 8)
 inline constexpr unsigned kMaxExtraTextures = 4;   // textures one extra material gives pictures (MAX_EXTRA_TEXTURES)
+inline constexpr unsigned kMaxScrolling = 8;       // extra materials with a scroll of their own (MAX_SCROLLING; Nintendo's most: 8)
 inline constexpr unsigned kMaxStagesPerMod = 4, kMaxRooms = 16, kMaxSpawns = 8, kMaxExits = 8, kMaxDoors = 16, kMaxEntries = 4, kMaxWarps = 4,
                           kMaxChests = 32;
 // the dungeon switches doors are given, from the top down (a package's own switch numbers stay below)
@@ -64,7 +70,12 @@ struct Spawn {
     unsigned point = 0;
     Point position;
     double angle = 0;          // degrees about the vertical axis (0: towards +z, 90: towards +x)
-    std::string start = "stand";  // or "fall"
+    // "stand", "fall" (he drops in from above) or "door": he comes through door `door` of the stage (its index) out
+    // of this room into the room on its other side, as the game's dungeon rooms are entered (spawn mode 6, the stage
+    // event SHUTTER_START: the door opens, he dashes a step through, it closes behind him). The game finds the door
+    // within 10 units of the spawn, so parse puts a door spawn in the doorway, facing the other room.
+    std::string start = "stand";
+    int door = -1;
     bool operator==(const Spawn&) const = default;
 };
 struct Exit {
@@ -89,6 +100,7 @@ struct RoomActor {
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     MovingFields moving;         // a moving platform's or trap's fields (mod_stages_moving.h)
     DecorFields decor;           // a decoration's or ambient effect's fields (mod_stages_decor.h)
+    Place caught;                // a searchlight's "caught": where its catch sends Link (puzzle.caught says it has one)
     bool operator==(const RoomActor&) const = default;
 };
 // A light (docs/mod-stages.md "Light"): a row of a game stage's light ("stage", "room") and/or palette fields
@@ -98,7 +110,15 @@ struct Light {
     int room = -1;      // that light's room (-1: the stage light's room, or the room's own row)
     std::map<std::string, std::string> colours;  // actor_ambient, actor_light, ambient, light_colour, fog_colour, water_colour -> "#rrggbb"
     std::optional<double> fog_near, fog_far;     // metres
-    bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far; }
+    // the room's light vector (the room file's LGTV, stage_builder.py light_vector): where its main light comes from (game
+    // units), its power (0..10; Nintendo's 0.8 to 1), two more floats (0..10), a tint and a flicker (0..255)
+    std::optional<std::array<double, 3>> from;
+    std::optional<double> power;
+    std::optional<std::array<double, 2>> hd;
+    std::string tint;
+    std::optional<unsigned> flicker;
+    bool vector() const { return from || power || hd || !tint.empty() || flicker; }
+    bool empty() const { return stage.empty() && room < 0 && colours.empty() && !fog_near && !fog_far && !vector(); }
     bool fields() const { return !colours.empty() || fog_near || fog_far; }
     bool operator==(const Light&) const = default;
 };
@@ -118,12 +138,29 @@ struct Room {
     struct ExtraMaterial {
         std::string from;
         std::map<std::string, std::string> textures;  // kit texture the copy samples -> the package's PNG
+        // "scroll": its picture moves on its own (stage_builder.py check_scroll): u, v repeats a second (-10..10), and a
+        // wobble of up to one repeat on each axis with a period in seconds (0.5..20); scrolls() when it is given
+        double scroll_u = 0, scroll_v = 0, wobble_u = 0, wobble_v = 0, wobble_seconds = 0;
+        bool scroll = false;
+        std::string blend;       // "alpha" or "add": drawn blended over what is behind ("" as its kit material)
+        std::string moves_like;  // a kit material whose texture animation the copy plays ("" its own kit material's)
         bool operator==(const ExtraMaterial&) const = default;
     };
     std::map<std::string, ExtraMaterial> extra_materials;
     // the room's pictures stored packed, as the game's own (docs/mod-stages.md, "Packed pictures"): all of them, or these files
     bool pack_all = false;
     std::set<std::string> packed;
+    // "point_lights": coloured lights the port places in the room (mod_stages_lights.h): the game's point lights, as a
+    // lantern's or a torch's, lighting the room's model and the actors near them
+    struct PointLight {
+        std::string id;
+        Point position;
+        std::array<uint8_t, 3> colour{255, 200, 120};
+        double intensity = 1, radius_m = 6, flicker = 0;
+        bool night_only = false;
+        bool operator==(const PointLight&) const = default;
+    };
+    std::vector<PointLight> point_lights;
     bool packs(const std::string& png) const { return pack_all || packed.count(png) > 0; }
     std::vector<Spawn> spawns;
     std::vector<Exit> exits;
@@ -173,6 +210,7 @@ struct Warp {
 };
 struct Stage {
     std::string id, template_stage, kind = "cave", music_like;
+    bool search_events = false;  // "search_events": the fortress's searchlight catch events in its list (wwhd_search_find)
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
     Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
@@ -192,6 +230,52 @@ struct Stage {
     std::map<std::string, unsigned> switches;         // every switch name of its save group and its number (given by parse)
     bool operator==(const Stage&) const = default;
 };
+
+// The rooms the game loads with `room`: it, and those behind its doors and joins (their actors all run)
+inline std::vector<unsigned> loaded_rooms(const Stage& s, unsigned room) {
+    std::set<unsigned> out{room};
+    for (const auto& d : s.doors) {
+        if (d.a == room) out.insert(d.b);
+        if (d.b == room) out.insert(d.a);
+    }
+    for (const auto& [a, b] : s.joins) {
+        if (a == room) out.insert(b);
+        if (b == room) out.insert(a);
+    }
+    return {out.begin(), out.end()};
+}
+// What one placed actor takes of the game's shared heaps and tables (room_actor_budget.h Cost): its kind's, a decoration's
+// by its variant, the rising stairs' by their steps, fireflies' by their count
+inline room_budget::Cost shared_cost(const RoomActor& a, unsigned& times) {
+    times = 1;
+    if (a.actor == "rising_stairs") return times = a.gate.tall ? 31 : 15, room_budget::kStairStep;
+    if (a.actor == "ambient" && a.variant == "fireflies") times = std::max(1u, a.decor.count);
+    return decor_kind(a.actor) ? room_budget::decoration_cost(a.variant) : room_budget::cost(a.actor);
+}
+// The rooms loaded together with each room, against the game's shared heaps and tables: the first that is over, as a
+// refusal ("" when all fit). SDK v3 actors of the stage's rooms are kept by the runtime's own budget (mod_actor_budget.h).
+inline std::string loaded_actor_problem(const Stage& s) {
+    for (const auto& here : s.rooms) {
+        room_budget::Shared shared;
+        std::string list;
+        for (const unsigned number : loaded_rooms(s, here.room))
+            for (const auto& r : s.rooms)
+                if (r.room == number) {
+                    for (const auto& a : r.actors) {
+                        unsigned times = 1;
+                        const auto c = shared_cost(a, times);
+                        shared.add(c, times);
+                    }
+                    list += (list.empty() ? "" : ", ") + std::to_string(number);
+                }
+        if (const auto over = shared.over(); !over.empty())
+            return "room " + std::to_string(here.room) + ": the game runs the actors of every room loaded with it (rooms " + list +
+                   ") and they would need more than it has: " + over +
+                   ". The game crashes when its actor heap is full and leaves out what its tables can't hold. Give the room fewer doors and "
+                   "joins, or it and its neighbours fewer actors (docs/mod-stages.md \"How many actors a room holds\")";
+    }
+    return {};
+}
 
 namespace detail {
 inline bool keys(const Value& v, std::initializer_list<const char*> allowed) {
@@ -248,8 +332,8 @@ inline bool parse_light(const Value& v, Light& l, std::string& why) {
     const std::string rule = "a light has \"stage\" (a stage of the game), \"room\" (0..63), colours \"#rrggbb\" (actor_ambient, actor_light, ambient, "
                              "light_colour, fog_colour, water_colour) and fog_near (-500..5000 m) below fog_far (1..10000 m)";
     l = Light{};
-    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far"}))
-        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far"}) + ")", false;
+    if (!keys(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far", "light_from", "light_power", "light_hd", "light_tint", "light_flicker"}))
+        return why = rule + " (" + unknown_key(v, {"stage", "room", "actor_ambient", "actor_light", "ambient", "light_colour", "fog_colour", "water_colour", "fog_near", "fog_far", "light_from", "light_power", "light_hd", "light_tint", "light_flicker"}) + ")", false;
     if (v.get("stage").type != Value::Null) {
         if (v.get("stage").type != Value::String || !game_stage_name(v.get("stage").text)) return why = rule, false;
         l.stage = v.get("stage").text;
@@ -277,6 +361,33 @@ inline bool parse_light(const Value& v, Light& l, std::string& why) {
         l.fog_far = d;
     }
     if (l.fog_near && l.fog_far && *l.fog_near >= *l.fog_far) return why = "fog_near must be below fog_far", false;
+    if (const Value& f = v.get("light_from"); f.type != Value::Null) {
+        std::array<double, 3> p{};
+        if (!keys(f, {"x", "y", "z"}) || !number(f.get("x"), -1e6, 1e6, p[0]) || !number(f.get("y"), -1e6, 1e6, p[1]) || !number(f.get("z"), -1e6, 1e6, p[2]))
+            return why = "light_from is {\"x\", \"y\", \"z\"}: where the room's light comes from (game units)", false;
+        l.from = p;
+    }
+    if (v.get("light_power").type != Value::Null) {
+        if (!number(v.get("light_power"), 0, 10, d)) return why = "light_power is 0..10 (Nintendo's rooms: 0.8 to 1)", false;
+        l.power = d;
+    }
+    if (const Value& h = v.get("light_hd"); h.type != Value::Null) {
+        std::array<double, 2> p{};
+        if (h.type != Value::Array || h.array.size() != 2 || !number(h.array[0], 0, 10, p[0]) || !number(h.array[1], 0, 10, p[1]))
+            return why = "light_hd is two numbers 0..10", false;
+        l.hd = p;
+    }
+    if (const Value& c = v.get("light_tint"); c.type != Value::Null) {
+        if (c.type != Value::String || c.text.size() != 7 || c.text[0] != '#' ||
+            !std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; }))
+            return why = "light_tint is a colour \"#rrggbb\"", false;
+        l.tint = c.text;
+    }
+    unsigned flicker = 0;
+    if (v.get("light_flicker").type != Value::Null) {
+        if (!integer(v.get("light_flicker"), 0, 255, flicker)) return why = "light_flicker is 0..255", false;
+        l.flicker = flicker;
+    }
     return true;
 }
 inline Value light_value(const Light& l) {
@@ -287,6 +398,18 @@ inline Value light_value(const Light& l) {
     for (const auto& [k, c] : l.colours) v[k] = c;
     if (l.fog_near) v["fog_near"] = Value(*l.fog_near);
     if (l.fog_far) v["fog_far"] = Value(*l.fog_far);
+    if (l.from) {
+        Value& f = v["light_from"];
+        f["x"] = Value((*l.from)[0]), f["y"] = Value((*l.from)[1]), f["z"] = Value((*l.from)[2]);
+    }
+    if (l.power) v["light_power"] = Value(*l.power);
+    if (l.hd) {
+        Value& h = v["light_hd"];
+        h.type = Value::Array;
+        h.array = {Value((*l.hd)[0]), Value((*l.hd)[1])};
+    }
+    if (!l.tint.empty()) v["light_tint"] = l.tint;
+    if (l.flicker) v["light_flicker"] = Value(double(*l.flicker));
     return v;
 }
 // A path in the package: relative, "/"-separated, no "." or ".." parts, ending in `ext` (".glb").
@@ -371,7 +494,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
     if (list.type != Value::Array || list.array.size() > kMaxStagesPerMod) return why = "stages must be a list of up to " + std::to_string(kMaxStagesPerMod), false;
     for (const auto& v : list.array) {
         Stage s;
-        if (!keys(v, {"id", "template", "kind", "music_like", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
+        if (!keys(v, {"id", "template", "kind", "music_like", "search_events", "light", "lights", "save_group", "entrance", "rooms", "doors", "joins", "entries", "warps", "map", "shaders",
                       "switches"}))
             return why = "unknown stage field", false;
         if (!id(v.get("id"))) return why = id_problem("a stage", v.get("id")), false;
@@ -423,8 +546,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             Light l;
             std::string w;
             if (!parse_light(v.get("light"), l, w)) return why = at + "light: " + w, false;
-            if (l.stage.empty() && (l.room >= 0 || !l.fields()))
-                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)} and/or colour and fog fields", false;
+            if (l.stage.empty() && (l.room >= 0 || !(l.fields() || l.vector())))
+                return why = at + "light is {\"stage\": a stage of the game, \"room\": its room (default 0)} and/or colour, fog and light_* fields", false;
             s.light_stage = l.stage;
             s.light_room = l.room < 0 ? 0 : unsigned(l.room);
             s.light_fields = l;
@@ -440,6 +563,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (!parse_light(l, s.lights[k], w)) return why = at + "light \"" + k + "\": " + w, false;
             }
         }
+        if (v.get("search_events").type != Value::Null) {
+            if (v.get("search_events").type != Value::Bool) return why = at + "search_events is true or false", false;
+            s.search_events = v.get("search_events").boolean;
+        }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
             if (!music_allowed(s.music_like)) return why = at + "music_like names a stage whose music has no story state (a cave, a house, ...)", false;
@@ -451,7 +578,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
         std::set<unsigned> points;
         for (const auto& rv : rooms.array) {
             Room r;
-            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras"}))
+            if (!keys(rv, {"room", "kit", "ground", "material", "materials", "textures", "extra_materials", "packed_textures", "spawns", "exits", "actors", "floor", "light", "map_image", "water", "cameras", "point_lights"}))
                 return why = at + "unknown room field", false;
             if (!integer(rv.get("room"), 0, 63, r.room) || r.room != s.rooms.size()) return why = at + "rooms are numbered 0, 1, ... in order", false;
             const std::string rat = at + "room " + std::to_string(r.room) + ": ";
@@ -492,10 +619,41 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 r.material = rv.get("material").text;
             }
             if (rv.get("materials").type != Value::Null) {
-                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > 16) return why = rat + "materials maps up to 16 model materials to kit materials", false;
+                if (rv.get("materials").type != Value::Object || rv.get("materials").object.size() > kMaxMappedMaterials)
+                    return why = rat + "materials maps up to " + std::to_string(kMaxMappedMaterials) + " model materials to kit materials", false;
                 for (const auto& [k, mv] : rv.get("materials").object) {
                     if (k.empty() || k.size() > 64 || mv.type != Value::String || mv.text.empty() || mv.text.size() > 64) return why = rat + "invalid materials entry", false;
                     r.materials[k] = mv.text;
+                }
+            }
+            if (const Value& pl = rv.get("point_lights"); pl.type != Value::Null) {
+                const std::string rule = "point_lights is a list of up to " + std::to_string(kMaxPointLights) +
+                                         " lights: {\"id\", \"position\", and optionally \"colour\" (\"#rrggbb\"), \"intensity\" (0.1..4), \"radius_m\" (1..50), "
+                                         "\"flicker\" (0..1), \"night_only\" (true: lit from 18:00 to 6:00)}";
+                if (pl.type != Value::Array || pl.array.size() > kMaxPointLights) return why = rat + rule, false;
+                for (const auto& lv : pl.array) {
+                    Room::PointLight l;
+                    if (!keys(lv, {"id", "position", "colour", "intensity", "radius_m", "flicker", "night_only"}) || !id(lv.get("id")) ||
+                        !point(lv.get("position"), kMaxCoordinate, l.position))
+                        return why = rat + rule, false;
+                    l.id = lv.get("id").text;
+                    for (const auto& o : r.point_lights)
+                        if (o.id == l.id) return why = rat + "point light " + l.id + " twice", false;
+                    if (const Value& c = lv.get("colour"); c.type != Value::Null) {
+                        if (c.type != Value::String || c.text.size() != 7 || c.text[0] != '#' ||
+                            !std::all_of(c.text.begin() + 1, c.text.end(), [](char x) { return std::isxdigit(static_cast<unsigned char>(x)) != 0; }))
+                            return why = rat + "point light " + l.id + ": colour is \"#rrggbb\"", false;
+                        for (int k = 0; k < 3; ++k) l.colour[k] = uint8_t(std::stoul(c.text.substr(1 + 2 * k, 2), nullptr, 16));
+                    }
+                    if ((lv.get("intensity").type != Value::Null && !number(lv.get("intensity"), 0.1, 4, l.intensity)) ||
+                        (lv.get("radius_m").type != Value::Null && !number(lv.get("radius_m"), 1, 50, l.radius_m)) ||
+                        (lv.get("flicker").type != Value::Null && !number(lv.get("flicker"), 0, 1, l.flicker)))
+                        return why = rat + "point light " + l.id + ": " + rule, false;
+                    if (const Value& n = lv.get("night_only"); n.type != Value::Null) {
+                        if (n.type != Value::Bool) return why = rat + "point light " + l.id + ": night_only is true or false", false;
+                        l.night_only = n.boolean;
+                    }
+                    r.point_lights.push_back(l);
                 }
             }
             if (rv.get("map_image").type != Value::Null) {  // the dungeon map's picture of the room, drawn over its floor's area
@@ -516,17 +674,41 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 const Value& xs = rv.get("extra_materials");
                 const std::string shape = "extra_materials maps up to " + std::to_string(kMaxExtraMaterials) +
                                           " new material names to {\"from\": \"<kit material>\", \"textures\": {\"<kit texture>\": \"<.png of the package>\"}} (1 to " +
-                                          std::to_string(kMaxExtraTextures) + " textures)";
+                                          std::to_string(kMaxExtraTextures) + " textures; optional \"blend\": \"alpha\" or \"add\", \"moves_like\": \"<kit material>\")";
                 if (xs.type != Value::Object || xs.object.size() > kMaxExtraMaterials) return why = rat + shape, false;
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no extra materials", false;
                 std::set<std::string> pictures;
                 for (const auto& [name, xv] : xs.object) {
                     Room::ExtraMaterial x;
-                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures"}) || xv.get("from").type != Value::String ||
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like", "scroll"}) || xv.get("from").type != Value::String ||
                         xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
                         xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
                         return why = rat + shape, false;
                     x.from = xv.get("from").text;
+                    if (const Value& b = xv.get("blend"); b.type != Value::Null) {
+                        if (b.type != Value::String || (b.text != "alpha" && b.text != "add")) return why = rat + "extra material " + name + ": blend is \"alpha\" or \"add\"", false;
+                        x.blend = b.text;
+                    }
+                    if (const Value& m = xv.get("moves_like"); m.type != Value::Null) {
+                        if (m.type != Value::String || m.text.empty() || m.text.size() > 64) return why = rat + "extra material " + name + ": moves_like names a kit material", false;
+                        x.moves_like = m.text;
+                    }
+                    if (const Value& sv = xv.get("scroll"); sv.type != Value::Null) {
+                        const std::string rule = "extra material " + name + ": scroll is {\"u\", \"v\"} (repeats of its picture a second, -10..10) and "
+                                                 "optionally \"wobble\": {\"u\", \"v\" (0..1 repeats), \"seconds\" (0.5..20)}; something has to move";
+                        if (!keys(sv, {"u", "v", "wobble"})) return why = rat + rule, false;
+                        if ((sv.get("u").type != Value::Null && !number(sv.get("u"), -10, 10, x.scroll_u)) ||
+                            (sv.get("v").type != Value::Null && !number(sv.get("v"), -10, 10, x.scroll_v)))
+                            return why = rat + rule, false;
+                        if (const Value& wv = sv.get("wobble"); wv.type != Value::Null) {
+                            if (!keys(wv, {"u", "v", "seconds"}) || !number(wv.get("seconds"), 0.5, 20, x.wobble_seconds) ||
+                                (wv.get("u").type != Value::Null && !number(wv.get("u"), 0, 1, x.wobble_u)) ||
+                                (wv.get("v").type != Value::Null && !number(wv.get("v"), 0, 1, x.wobble_v)) || (!x.wobble_u && !x.wobble_v))
+                                return why = rat + rule, false;
+                        }
+                        if (!x.scroll_u && !x.scroll_v && !x.wobble_seconds) return why = rat + rule, false;
+                        x.scroll = true;
+                    }
                     for (const auto& [k, tv] : xv.get("textures").object) {
                         if (!texture_name(k) || tv.type != Value::String || !package_png(tv.text))
                             return why = rat + "extra material " + name + ": textures maps a texture of its kit material (as list_kit_materials shows it) to a .png file of the package", false;
@@ -537,6 +719,12 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (pictures.size() > kMaxExtraPictures)
                     return why = rat + "the extra materials use up to " + std::to_string(kMaxExtraPictures) + " different pictures", false;
+                if (std::count_if(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.scroll; }) > long(kMaxScrolling))
+                    return why = rat + "up to " + std::to_string(kMaxScrolling) + " extra materials of a room scroll", false;
+                unsigned blended = 0, moving = 0;
+                for (const auto& [k, x] : r.extra_materials) blended += !x.blend.empty(), moving += !x.moves_like.empty();
+                if (blended > kMaxBlended) return why = rat + "up to " + std::to_string(kMaxBlended) + " extra materials of a room are blended", false;
+                if (moving > kMaxMoving) return why = rat + "up to " + std::to_string(kMaxMoving) + " extra materials of a room move like another", false;
             }
             if (const Value& pv = rv.get("packed_textures"); pv.type != Value::Null) {
                 std::set<std::string> used;
@@ -556,13 +744,17 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (spawns.type != Value::Array || spawns.array.empty() || spawns.array.size() > kMaxSpawns) return why = rat + "spawns must be a list of 1 to " + std::to_string(kMaxSpawns), false;
             for (const auto& sv : spawns.array) {
                 Spawn sp;
-                if (!keys(sv, {"point", "position", "angle", "start"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
+                if (!keys(sv, {"point", "position", "angle", "start", "door"}) || !integer(sv.get("point"), 0, 99, sp.point) || !point(sv.get("position"), kMaxCoordinate, sp.position))
                     return why = rat + "a spawn has a point (0..99) and a position", false;
                 if (sv.get("angle").type != Value::Null && !number(sv.get("angle"), -360, 360, sp.angle)) return why = rat + "invalid spawn angle", false;
                 if (sv.get("start").type != Value::Null) {
                     sp.start = sv.get("start").string();
-                    if (sp.start != "stand" && sp.start != "fall") return why = rat + "a spawn's start is stand or fall", false;
+                    if (sp.start != "stand" && sp.start != "fall" && sp.start != "door") return why = rat + "a spawn's start is stand, fall or door", false;
                 }
+                unsigned door_index = 0;
+                if ((sp.start == "door") != (sv.get("door").type != Value::Null) || (sp.start == "door" && !integer(sv.get("door"), 0, 63, door_index)))
+                    return why = rat + "a door spawn (\"start\": \"door\") names the stage's door it comes in through: \"door\" its index in doors (0 = the first)", false;
+                if (sp.start == "door") sp.door = int(door_index);
                 if (!points.insert(sp.point).second) return why = rat + "spawn point " + std::to_string(sp.point) + " is used twice in the stage", false;
                 r.spawns.push_back(sp);
             }
@@ -587,15 +779,18 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = rat + "actors must be a list of up to " + std::to_string(room_budget::kRoomPoints) + " actors (the room's points) and " +
                              std::to_string(kMaxRoomDecorations) + " decorations and ambient effects", false;
             room_budget::Room points;  // the room's actors besides its decorations (room_actor_budget.h)
+            points.limit = room_budget::kRoomPoints;
             unsigned n_decor = 0, n_ambient = 0, n_weather = 0;
             for (const auto& av : actors.array) {
                 RoomActor a;
                 const auto actor_keys = {"camera", "cutscene", "length_m", "tall", "stops_on",  // a gate's (mod_stages_events.h), a fire's
+                                         "opens_when_enemies_dead",  // an earth shutter's
                                          "id", "actor", "variant", "item", "drops", "position", "angle", "scale", "then", "size", "sets", "seconds", "hold", "weight",
                                          "stays_down", "style", "lit", "inputs", "mode", "radius", "height", "once", "timing", "appears_on_switch",
                                          "appears_when_enemies_dead", "locked_until_switch", "wake_radius", "wakes_on_switch", "notice_m", "notice_height_m",
                                          "leash_m", "path", "switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound", "radius_m", "height_m", "width_m", "count", "brightness",
-                                         "path_closed", "sight_m"};  // a patrolling Bokoblin's
+                                         "path_closed", "sight_m",   // a patrolling Bokoblin's
+                                         "caught"};                  // a searchlight's
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -629,11 +824,14 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "actor " + a.id + ": lava's size is {\"x\", \"z\"}, " + std::to_string(int(kLavaStep)) + " to " + std::to_string(int(255 * kLavaStep)) + " game units each", false;
                 }
                 if (av.get("then").type != Value::Null) {
-                    if (a.actor != "chest" && a.actor != "darknut")
-                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut (when it is defeated)", false;
+                    if (a.actor != "chest" && a.actor != "darknut" && a.actor != "bokoblin")
+                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut or bokoblin (when it is defeated)", false;
+                    if (av.get("sets").type != Value::Null && a.actor != "chest")
+                        return why = rat + "actor " + a.id + ": a defeated enemy sets its own switch (\"sets\") or runs \"then\", not both", false;
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
+                if (av.get("caught").type != Value::Null && a.actor != "searchlight") return why = rat + "actor " + a.id + ": \"caught\" is a searchlight's", false;
                 if (std::string w; !parse_gate(a.actor, av, a.gate, w)) return why = rat + "actor " + a.id + ": " + w, false;
                 if (gate_kind(a.actor)) {  // the gates with their camera shots (mod_stages_events.h)
                     if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
@@ -656,6 +854,11 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")" +
                                      (std::string(k) == "switch" ? " and the gates (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" : ""), false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                if (av.get("caught").type != Value::Null) {  // a searchlight's catch: the place it sends Link (mod_stages_actors.h)
+                    if (!parse_place(av.get("caught"), true, a.caught))
+                        return why = rat + "actor " + a.id + ": \"caught\" is a place {\"room\", \"point\"} of the stage, or with \"stage\" (a game stage, or \"stage:<id>\")", false;
+                    a.puzzle.caught = true;
+                }
                 for (const char* k : {"radius_m", "height_m", "count"})
                     if (av.get(k).type != Value::Null && a.actor != "ambient" && !(std::strcmp(k, "height_m") == 0 && a.actor == "decoration"))
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of an ambient effect", false;
@@ -785,6 +988,25 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             }
             s.doors.push_back(d);
         }
+        // door spawns: Link starts in the doorway of a plain door of the spawn's room and comes through it into the
+        // room on its other side. Measured in the game: the door's event takes him to the room on the door's other side
+        // from the spawn's room (facing the other way he dashed into the spawn's own room, which then was no longer his,
+        // and fell through it); in the doorway itself, as Nintendo's spawns stand (on the seam 8 units off he slipped).
+        for (auto& r : s.rooms)
+            for (auto& sp : r.spawns) {
+                if (sp.start != "door") continue;
+                const std::string sat = at + "spawn " + std::to_string(sp.point) + ": ";
+                if (sp.door < 0 || size_t(sp.door) >= s.doors.size()) return why = sat + "the stage has no door " + std::to_string(sp.door) + " (doors 0.." + std::to_string(int(s.doors.size()) - 1) + ")", false;
+                const Door& d = s.doors[size_t(sp.door)];
+                if ((d.a != r.room && d.b != r.room) || d.a == d.b)
+                    return why = sat + "door " + std::to_string(sp.door) + " is not a door between room " + std::to_string(r.room) + " and another room", false;
+                if (d.lock != "none" || d.back.given())
+                    return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
+                // he faces the other room: from room a (the door's front, the side `angle` faces) he faces its back
+                sp.angle = std::fmod(d.angle + (d.a == r.room ? 180.0 : 0.0) + 360.0, 360.0);
+                if (sp.angle > 180) sp.angle -= 360;
+                sp.position = d.position;
+            }
         const Value& entries = v.get("entries");
         if (entries.type != Value::Null && (entries.type != Value::Array || entries.array.size() > kMaxEntries)) return why = at + "entries must be a list of up to " + std::to_string(kMaxEntries), false;
         for (const auto& nv : entries.array) {
@@ -825,6 +1047,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 return why = at + "a join is two different rooms of the stage", false;
             s.joins.push_back({a, b});
         }
+        if (const auto problem = loaded_actor_problem(s); !problem.empty()) return why = at + problem, false;
         const Value& warps = v.get("warps");
         if (warps.type != Value::Null && (warps.type != Value::Array || warps.array.size() > kMaxWarps)) return why = at + "warps must be a list of up to " + std::to_string(kMaxWarps), false;
         for (const auto& wv : warps.array) {
@@ -1016,6 +1239,18 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 }
                 if (!spawn_of(*target, e.to.room, e.to.point)) return why = "stage " + s.id + ": exit " + e.id + " leads to a spawn its stage does not have", false;
             }
+        for (const auto& r : s.rooms)  // a searchlight's catch: where it sends Link
+            for (const auto& a : r.actors) {
+                if (!a.puzzle.caught || !a.caught.own) continue;
+                const Stage* target = &s;
+                if (!a.caught.stage.empty()) {
+                    auto it = std::find_if(out.begin(), out.end(), [&](const Stage& o) { return o.id == a.caught.stage; });
+                    if (it == out.end()) return why = "stage " + s.id + ": searchlight " + a.id + " sends Link to a stage the package does not declare", false;
+                    target = &*it;
+                }
+                if (!spawn_of(*target, a.caught.room, a.caught.point))
+                    return why = "stage " + s.id + ": searchlight " + a.id + " sends Link to a spawn its stage does not have", false;
+            }
         for (const auto& n : s.entries) {
             if (!spawn_of(s, n.to_room, n.to_point)) return why = "stage " + s.id + ": entry " + n.id + " leads to a spawn the stage does not have", false;
             // a hole: Link falls in, so he arrives falling from above, as from the game's own holes
@@ -1104,6 +1339,14 @@ inline std::vector<GameSwitch> game_switches(const Stage& s) {
 // it, so an actor of the manifest is found by its room and that place (within 2 units: the table stores floats). The
 // guest mods' tag (mod_stages.h actor_tag). An enemy wins over another actor at the same place (an Armos standing on a
 // floor switch: the hooks that ask are an enemy's). nullptr when none is there.
+// A patrolling Bokoblin of a mod stage that gives "sight_m": its patrol notices Link at its own sight distance. The
+// game's patrol (d_a_bk jyunkai / path_run, in Bk_move) reads the shared l_bkHIO notice distance (10 m) and not the
+// actor's sight byte, which only a standing one uses; the port puts the byte's distance there for this actor's
+// execute (mod_stages::PatrolSight). A patrol without "sight_m" and the game's own Bokoblins keep the game's 10 m.
+inline bool patrol_sight(const RoomActor& a) { return a.actor == "bokoblin" && !a.puzzle.path.empty() && a.puzzle.sight > 0; }
+// the notice distance (game units) a Bokoblin's sight byte gives (tens of units), 0 for 0xFF (the game's own)
+inline float sight_distance(uint8_t byte) { return byte == 0xFF ? 0.f : float(byte) * 10.f; }
+
 inline const RoomActor* placed_actor(const Stage& s, unsigned room, double x, double y, double z) {
     if (room >= s.rooms.size()) return nullptr;
     const RoomActor* best = nullptr;
@@ -1169,7 +1412,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
     r["format"] = Value(1);
     r["name"] = name;
     r["template"] = s.template_stage;
-    if (!s.light_stage.empty() || s.light_fields.fields()) {
+    if (!s.light_stage.empty() || s.light_fields.fields() || s.light_fields.vector()) {
         r["light"] = light_value(s.light_fields);
         if (!s.light_stage.empty()) {
             r["light"]["stage"] = s.light_stage;
@@ -1192,6 +1435,19 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
         const WaterFields& w = room.water;
         if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
         r["events"].array.push_back(shot_event_value(water_event_name(room.room), w.camera_target, 0, w.camera_position, w.camera_target, w.seconds));
+    }
+    // a searchlight that catches Link orders the fortress's catch events by name (stage_events.search_event)
+    // (or the stage asks for them: a mod's own lamp plays the catch through wwhd_search_find)
+    if (s.search_events || std::any_of(s.rooms.begin(), s.rooms.end(), [](const auto& room) {
+            return std::any_of(room.actors.begin(), room.actors.end(), [](const RoomActor& a) { return a.actor == "searchlight" && a.puzzle.caught; });
+        })) {
+        if (r.get("events").type != Value::Array) r["events"].type = Value::Array;
+        for (const auto& [kind, name] : kSearchCatchEvents) {
+            Value e;
+            e["name"] = name;
+            e["search"] = kind;
+            r["events"].array.push_back(e);
+        }
     }
     std::map<const RoomActor*, std::string> crystal_events;  // the crystal switches' shots (mod_stages_puzzle.h): a map event each
     for (const auto& room : s.rooms)
@@ -1240,6 +1496,20 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 Value& tex = e["textures"];
                 tex.type = Value::Object;
                 for (const auto& [k, png] : x.textures) tex[k] = ground(png);
+                if (x.scroll) {
+                    Value& sc = e["scroll"];
+                    sc.type = Value::Object;
+                    if (x.scroll_u) sc["u"] = Value(x.scroll_u);
+                    if (x.scroll_v) sc["v"] = Value(x.scroll_v);
+                    if (x.wobble_seconds) {
+                        Value& wb = sc["wobble"];
+                        wb["seconds"] = Value(x.wobble_seconds);
+                        if (x.wobble_u) wb["u"] = Value(x.wobble_u);
+                        if (x.wobble_v) wb["v"] = Value(x.wobble_v);
+                    }
+                }
+                if (!x.blend.empty()) e["blend"] = x.blend;
+                if (!x.moves_like.empty()) e["moves_like"] = x.moves_like;
                 xs[name] = e;
             }
         }
@@ -1342,7 +1612,10 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
             n.params = with_drop(n.params, a.drops);
-            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);  // the darknut's defeat switch
+            // the enemy's own death switch (d_a_bk / d_a_tn: home angle z's low byte): its "then"'s, or the switch it "sets"
+            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);
+            else if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF)
+                n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.puzzle.sets.value);
             Value e;
             e["tag"] = n.tag;
             e["name"] = n.name;

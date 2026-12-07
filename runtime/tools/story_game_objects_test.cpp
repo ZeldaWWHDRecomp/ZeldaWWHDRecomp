@@ -115,6 +115,9 @@ int main() {
     assert(!parses(manifest(palm("p"), R"({"game_objects": 99})"), why) && why.find("update the port") != std::string::npos);
     assert(!parses(manifest(palm("p"), R"({"game_objects": "1"})"), why));
     assert(!parses(manifest(palm("p"), R"({"game_objects": 1, "other": 1})"), why) && why.find("unknown requirement") != std::string::npos);
+    // a package whose scenes need steps that wait on an open message or choice (story_scenes_core.h Waiting)
+    assert(parses(manifest(palm("p"), R"({"game_objects": 1, "scene_waits_for_boxes": 1})"), why));
+    assert(!parses(manifest(palm("p"), R"({"game_objects": 1, "scene_waits_for_boxes": 2})"), why) && why.find("scene_waits_for_boxes must be 1") != std::string::npos);
     // only catalogued ids, and nothing but a placement
     assert(!parses(manifest(R"({"id": "x", "actor": "game:castle", "stage": "sea", "room": 1, "position": {"x": 0, "y": 0, "z": 0}})"), why) &&
            why.find("not in the game objects catalogue") != std::string::npos);

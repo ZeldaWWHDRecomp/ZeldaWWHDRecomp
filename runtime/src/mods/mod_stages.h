@@ -78,11 +78,16 @@ std::vector<Info> stages();
 bool find(const std::string& name, Info& out);
 // "stage:<mod>/<id>" or a game name -> the game name ("" when unknown)
 std::string resolve(const std::string& reference);
+// the game's stage request (dComIfGp_setNextStage's, made this step) sent to `name` (a game name) room / point instead;
+// the layer, the wipe and the request stay the game's (as a stage searchlight's catch: SearchCatch)
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point);
 // Test mode (game thread): what the loaded Quest Log keeps of the package's save group (its stage record) is
 // erased, and the working record too when Link is in one of the group's stages.
 bool reset_save(const std::string& mod, const std::string& group, std::string& why);
 // a switch (0..127) of the stage Link is in, which must be one of `mod`'s, on or off (the editor's set_stage_switch)
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why);
+// A scene's switch step (story_scenes): a switch of the mod stage Link is in, by its manifest name or number.
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why);
 // A stage name a save state names that can't be loaded now: a mod stage's name (by its form) that no
 // installed package makes and the game files don't have.
 bool missing(const std::string& stage);
@@ -148,5 +153,35 @@ struct ActorTag {
     double leash_m = 0;                 // a Star Gyre's "leash_m" (0 none)
 };
 bool actor_tag(uint32_t actor, ActorTag& out);
+// For an execute of the process `proc` (its execute function `execute_fn`): when it is a patrolling Bokoblin of the mod
+// stage Link is in with "sight_m" (mod_stages_actors.h patrol_sight), the game's shared patrol notice distance is
+// its own sight for that execute and back to the game's when this goes. Game thread.
+class PatrolSight {
+public:
+    PatrolSight(uint32_t proc, uint32_t execute_fn);
+    ~PatrolSight();
+    PatrolSight(const PatrolSight&) = delete;
+    PatrolSight& operator=(const PatrolSight&) = delete;
+private:
+    uint32_t saved_ = 0, proc_ = 0;  // proc_: traced (WWHD_PATROL_TRACE)
+    int16_t action_ = -1;
+    bool active_ = false;
+    std::string id_;
+};
+
+// For an execute of the process `proc` (its execute function `execute_fn`): when it is a searchlight of a mod stage
+// with "caught" (mod_stages_actors.h), the stage change its catch asks for at the end of the fortress's catch event (the
+// jail, majroom: d_a_obj_search modeFind) goes to its "caught" place instead, when this goes. Game thread.
+class SearchCatch {
+public:
+    SearchCatch(uint32_t proc, uint32_t execute_fn);
+    ~SearchCatch();
+    SearchCatch(const SearchCatch&) = delete;
+    SearchCatch& operator=(const SearchCatch&) = delete;
+private:
+    std::string stage_, id_;
+    unsigned room_ = 0, point_ = 0;
+    bool active_ = false;
+};
 
 }  // namespace mod_stages

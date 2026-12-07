@@ -4,6 +4,7 @@
 levels and exits, the ground model reader and the recipe checks, on generated data. With WWHD_TEST_GAME=<game
 folder> it also builds a one-room and a two-room stage from the player's files and reads the archives back."""
 import json
+import math
 import os
 import struct
 import sys
@@ -230,6 +231,41 @@ class ChunkFiles(unittest.TestCase):
         self.assertEqual(got['Virt'][1][sb.VIRT_SIZE * p[0x21]:sb.VIRT_SIZE * (p[0x21] + 1)], b'b' * sb.VIRT_SIZE)
         self.assertEqual(struct.unpack_from('>f', got['Colo'][1], 12 * ci + 8)[0], struct.unpack('>f', struct.pack('>f', 0.7))[0])
 
+    def test_scroll_curves(self):
+        """an extra material's own scroll: whole repeats over the loop, Hermite segments through the keys, a wobble on top"""
+        self.assertEqual([gp.scroll_shift(v, 600) for v in (0, 0.5, -0.25, 0.01, -0.01)], [0, 10, -5, 1, -1])
+        curves = gp.scroll_curves({'u': 0.5}, 600)
+        self.assertEqual(list(curves), [0x10])
+        frames, coeffs = curves[0x10]
+        self.assertEqual(frames, [0.0, 599.0])
+        self.assertAlmostEqual(sum(coeffs[0]), 10.0, places=5)  # the end of the segment: ten repeats on
+        curves = gp.scroll_curves({'v': -1, 'wobble': {'u': 0.1, 'seconds': 2}}, 600)
+        frames, coeffs = curves[0x10]
+        self.assertEqual(len(frames), 8 * 10 + 1)  # ten wobbles of 2 s, eight keys each
+        for (f0, c), f1 in zip(zip(frames, coeffs), frames[1:]):
+            here = lambda f: 0.1 * math.sin(2 * math.pi * 10 * f / 599)
+            self.assertAlmostEqual(c[0], here(f0), places=5)
+            self.assertAlmostEqual(sum(c), here(f1), places=5)  # each segment ends where the next begins
+        self.assertAlmostEqual(sum(curves[0x14][1][0]), -20.0, places=4)  # 1 repeat a second for 20 s
+        for good in ({'u': 1}, {'v': -0.2, 'wobble': {'u': 0.05, 'seconds': 3}}, {'wobble': {'v': 1, 'seconds': 0.5}}):
+            self.assertTrue(sb.check_scroll(good), good)
+        for bad in ({}, {'u': 0}, {'u': 11}, {'w': 1}, {'u': True}, {'u': 1, 'wobble': {'u': 0.1}}, {'wobble': {'seconds': 2}},
+                    {'u': 1, 'wobble': {'u': 2, 'seconds': 2}}, {'u': 1, 'wobble': {'u': 0.1, 'seconds': 30}}):
+            self.assertFalse(sb.check_scroll(bad), bad)
+    def test_room_light_vector(self):
+        """a light's light_* fields make the room's light vector (LGTV): the kit's entry with them changed, or the default"""
+        kit = struct.pack('>4f2f3BB', 1410.0, 1469.0, -823.0, 1.0, 1.0, 1.0, 255, 255, 255, 0)
+        self.assertEqual(sb.light_vector(kit, {}), kit)
+        got = struct.unpack('>4f2f3BB', sb.light_vector(kit, {'light_from': {'x': -6000, 'y': 300, 'z': 50}, 'light_power': 3, 'light_hd': [2, 0.5],
+                                                               'light_tint': '#ff3000', 'light_flicker': 200}))
+        self.assertEqual(got, (-6000.0, 300.0, 50.0, 3.0, 2.0, 0.5, 255, 0x30, 0, 200))
+        self.assertEqual(struct.unpack('>4f', sb.light_vector(None, {'light_power': 0.5})[:16]), (0.0, 20000.0, 0.0, 0.5))
+        for good in ({'light_from': {'x': 0, 'y': 1, 'z': 2}}, {'light_power': 0.8}, {'light_hd': [1, 1]}, {'light_tint': '#ffffff'}, {'light_flicker': 0}):
+            self.assertTrue(sb.check_light(good), good)
+        for bad in ({'light_from': {'x': 0, 'y': 1}}, {'light_power': 11}, {'light_power': True}, {'light_hd': [1]}, {'light_hd': [1, 20]},
+                    {'light_tint': 'red'}, {'light_flicker': 256}, {'light_flicker': 1.5}, {'fog_near': 10, 'fog_far': 5}):
+            self.assertFalse(sb.check_light(bad), bad)
+
     def test_room_light_checks(self):
         ok = recipe(2, doors=True)
         ok['lights'] = {'cold': {'light_colour': '#4060ff'}}
@@ -284,6 +320,16 @@ class ChunkFiles(unittest.TestCase):
         with self.assertRaises(sb.BuildError):
             sb.check_room_table(d, [{'rooms': [0, 1]}])
 
+    def test_room_triangle_limits(self):
+        """a room's visible model may have Nintendo's most (40,000; Hyrule Castle 34,584), its collision stays at 20,000;
+        a room past that with no _col mesh is told to give it one"""
+        self.assertEqual((sb.MAX_VISIBLE_TRIANGLES, sb.MAX_TRIANGLES), (40000, 20000))
+        n = 20001
+        verts = [(float(i % 200) * 10, 0.0, float(i // 200) * 10) for i in range(202 * 2)]
+        tris = [(i % 200, i % 200 + 1, i % 200 + 200, 0) for i in range(n)]
+        with self.assertRaisesRegex(sb.BuildError, 'collision exceeds 20000 triangles.*_col mesh'):
+            sb.build_dzb(verts, tris, 0)
+
     def test_room_file(self):
         r = recipe(1)['rooms'][0]
         r['spawns'].append({'point': 5, 'position': [1, 2, 3], 'angle': 180, 'start': 'fall'})
@@ -299,6 +345,18 @@ class ChunkFiles(unittest.TestCase):
         self.assertEqual(struct.unpack_from('>h', e, 0x1A)[0], -32768)
         scls = sb.chunk(chunks, 'SCLS')
         self.assertEqual(scls[2][:12], sb.scls_entry('sea', 1, 34))
+        # a door spawn: start mode 6, the game's SHUTTER_START (the door opens, Link dashes in from its doorway)
+        r['spawns'].append({'point': 6, 'position': [4, 5, 6], 'angle': -90, 'start': 'door', 'door': 0})
+        plyr = sb.chunk(sb.read_dz(sb.build_dzr(kit_dzr(), 0, r)), 'PLYR')
+        self.assertEqual(plyr[1], 3)
+        self.assertEqual(struct.unpack_from('>I', plyr[2][0x40:0x60], 8)[0], 0xFFFF6000)
+
+    def test_door_spawn_keeps_its_doorway(self):
+        """a door spawn with no floor under its doorway stays there (the game finds the door within 10 units)"""
+        room = {'room': 0, 'spawns': [{'point': 0, 'position': [5000, 0, 5000], 'start': 'door', 'door': 0}]}
+        notes = sb.snap_spawns(room, [((0, 0, 0), (100, 0, 0), (0, 0, 100))])
+        self.assertEqual(room['spawns'][0]['position'], [5000, 0, 5000])
+        self.assertIn('stays there', notes[0])
 
 
 class Phase2(unittest.TestCase):
@@ -526,6 +584,11 @@ class Map(unittest.TestCase):
         self.assertEqual(px(50, 25)[3], 0xFF)          # inside
         self.assertGreater(px(50, 25)[0], 0x60)
         self.assertEqual(sb.png(w, h, rows)[:8], b'\x89PNG\r\n\x1a\n')
+        # a room whose collision has only walls (or floor triangles edge-on from above, as stray walls classed as floor):
+        # no map, never a crash ("min() arg is an empty sequence")
+        edge_on = [((0, 0, 0), (0, 100, 0), (0, 0, 100)), ((50, 0, 0), (50, 80, 0), (50, 0, 200))]
+        self.assertIsNone(sb.room_map(edge_on, 20.0))
+        self.assertIsNone(sb.room_map([], 20.0))
 
 
 def depth_two(d):
@@ -687,10 +750,20 @@ class Recipe(unittest.TestCase):
                        {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}} for k in range(sb.MAX_EXTRA_MATERIALS + 1)},
                        {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w%d.png' % k}} for k in range(sb.MAX_EXTRA_PICTURES)} |
                        {'y': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w9.png'}}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'blend': 'glow'}},
+                       {'x': {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'moves_like': ''}},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'blend': 'add'} for k in range(sb.MAX_BLENDED + 1)},
+                       {'x%d' % k: {'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w.png'}, 'moves_like': 'lambert5_v'} for k in range(sb.MAX_MOVING + 1)},
                        ['wall_lower']):
             r = recipe(1)
             r['rooms'][0]['extra_materials'] = extras
             bad.append(r)
+        # Nintendo's most: 57 materials, 30 blended and 8 moving in a room
+        self.assertEqual((sb.MAX_EXTRA_MATERIALS, sb.MAX_EXTRA_PICTURES, sb.MAX_BLENDED, sb.MAX_MOVING), (64, 64, 30, 8))
+        r = recipe(1)
+        r['rooms'][0]['extra_materials'] = {'x%d' % k: dict({'from': 'lambert5_v', 'textures': {'Txy_koori6': '/w%d.png' % k}},
+                                                            **({'blend': 'alpha'} if k < 30 else {}), **({'moves_like': 'lambert5_v'} if k >= 56 else {})) for k in range(64)}
+        sb.check_recipe(r)
         r = recipe(2)
         r['rooms'][1]['kit_ground'] = True
         r['rooms'][1]['extra_materials'] = good
@@ -1295,6 +1368,34 @@ class FromGameFiles(unittest.TestCase):
             self.assertEqual(new.names().count(name), 1, name)
             self.assertEqual(new.describe(name), old.describe(name), name)
 
+    def test_searchlight_events_as_the_fortress(self):
+        """the searchlight's catch events added to a template's list are the fortress's own (MajyuE's event_list.dat):
+        the same staff, cuts in the same order and the same properties; only the event flags differ"""
+        game = os.environ['WWHD_TEST_GAME']
+
+        def lists(stage):
+            f = gp.room_files(game, '%s_Stage.szs' % stage)
+            return sb.embedded_files(base.Bfres(f[[n for n in f if n.endswith('.bfres')][0]]))
+
+        def shape(d):  # without the flags (each list numbers its own)
+            return [(s['name'], s['type'], [(c['name'], len(c['wait']), c['props']) for c in s['cuts']]) for s in d['staff']]
+        fortress = se.EventList(lists('MajyuE')['event_list.dat'])
+        siren = lists('Siren')['event_list.dat']
+        specs = [{'name': name, 'search': kind} for kind, (name, _, _) in se.SEARCH_EVENTS.items()]
+        merged, idx = se.merge_events(siren, specs)
+        new = se.EventList(merged)
+        for kind, (name, _, _) in se.SEARCH_EVENTS.items():
+            mine, theirs = new.describe(name), fortress.describe(name)
+            self.assertEqual(sorted(shape(mine)), sorted(shape(theirs)), name)
+            self.assertEqual((mine['priority'], mine['jingle']), (theirs['priority'], theirs['jingle']), name)
+            # the event ends with the TIMEKEEPER's last count, as the fortress's
+            keeper = [st for st in mine['staff'] if st['name'] == 'TIMEKEEPER'][0]
+            self.assertEqual(mine['end'][0], keeper['cuts'][-1]['set'], name)
+        self.assertEqual(sorted(idx), sorted(n for n, _, _ in se.SEARCH_EVENTS.values()))
+        self.assertEqual(new.names()[:len(se.EventList(siren).names())], se.EventList(siren).names())
+        with self.assertRaises(se.EventError):  # the light looks its events up by these names only
+            se.merge_events(siren, [{'name': 'Search_Light_Find', 'search': 'wall'}])
+
     def test_build(self):
         game = os.environ['WWHD_TEST_GAME']
         with tempfile.TemporaryDirectory() as d:
@@ -1518,6 +1619,48 @@ class FromGameFiles(unittest.TestCase):
             expect = sum(w * h * 4 + len(sb.pack_mips(w, h, sb.mip_chain(w, h, bytes(w * h * 4), True))[0]) for w, h in ((128, 64), (64, 64)))
             self.assertEqual(pictures, expect)
             self.assertGreater(m['archive_bytes'], pictures)
+            # "blend": the copy is drawn translucent, blending on, no depth write, no alpha test; the others keep their state
+            import multi_material as mm
+            room['extra_materials']['wall_lower']['blend'] = 'add'
+            room['extra_materials']['pillar']['blend'] = 'alpha'
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            sb.build(game, path, os.path.join(d, 'blend'))
+            blended = base.Bfres(archive(os.path.join(d, 'blend', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            bm = dict(blended.dict(blended.rel(dict(blended.dict(blended.rel(0x20)))['model'] + 0x18)))
+            state = lambda b, mat: struct.unpack_from('>12I', b.b, b.rel(mat + 0x20))
+            for name, value in (('wall_lower', mm.BLEND_ADD), ('pillar', mm.BLEND_ALPHA)):
+                words = state(blended, bm[name])
+                self.assertEqual((words[mm.RS_FLAGS] & 3, words[mm.RS_DEPTH] & mm.DEPTH_WRITE, words[mm.RS_ALPHA], words[mm.RS_BLEND]), (mm.MODE_TRANSLUCENT, 0, 3, value))
+            self.assertEqual(state(blended, bm['floor_border']), state(src, mats['floor_border']))
+            # "moves_like" a kit material without a texture animation is refused
+            room['extra_materials']['pillar']['moves_like'] = 'lambert5_v'
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            with self.assertRaisesRegex(sb.BuildError, 'no texture animation'):
+                sb.build(game, path, os.path.join(d, 'moving'))
+            del room['extra_materials']['pillar']['moves_like'], room['extra_materials']['pillar']['blend'], room['extra_materials']['wall_lower']['blend']
+            # "scroll": the copy gets a texture SRT row of its own (texmtx0, its translation curves), the kit's rows stay
+            room['extra_materials']['pillar']['scroll'] = {'u': 0.5, 'wobble': {'v': 0.05, 'seconds': 2}}
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            sb.build(game, path, os.path.join(d, 'scroll'))
+            moving = base.Bfres(archive(os.path.join(d, 'scroll', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            anims = dict(moving.dict(moving.rel(0x34)))
+            self.assertIn('model', anims)
+            an = anims['model']
+            rows = {moving.cstr(moving.rel(moving.rel(an + 0x2C) + 32 * i + 0x10)): moving.rel(an + 0x2C) + 32 * i for i in range(moving.u16(an + 0x14))}
+            row = rows['pillar']
+            self.assertEqual(struct.unpack_from('>HHH', moving.b, row), (1, 2, 4))
+            self.assertEqual(moving.cstr(moving.rel(moving.rel(row + 0x14) + 12)), 'texmtx0')
+            frames = moving.u32(an + 0x10)
+            curve = moving.rel(row + 0x18)
+            self.assertEqual(struct.unpack_from('>I', moving.b, curve + 4)[0], 0x10)
+            self.assertEqual(struct.unpack_from('>f', moving.b, curve + 12)[0], frames - 1)
+            self.assertEqual(moving.u32(an + 0x1C), sum(moving.u16(r + 2) for r in rows.values()))
+            del room['extra_materials']['pillar']['scroll']
+            with open(path, 'w') as f:
+                json.dump(r, f)
             # a changed extra picture changes the cache key
             self.assertTrue(sb.build(game, path, out)['cached'])
             picture(lower, 128, 64, 8)
@@ -1654,6 +1797,24 @@ class FromGameFiles(unittest.TestCase):
                 built.clear()
                 self.assertEqual(sb.build(game, path, os.path.join(d, 'many'))['files'], fresh['files'])
                 self.assertEqual(built, [[2]])
+                # an updated package keeps its file names: a picture and a room's ground with the same paths and new
+                # content build their rooms again, never the old archives from the cache
+                rows = b''.join(bytes([0]) + bytes(v for x in range(w) for v in (x & 255, 200, y & 255, 255)) for y in range(h))
+                with open(pics[0], 'wb') as f:
+                    f.write(sb.png(w, h, rows))
+                built.clear()
+                pictured = sb.build(game, path, os.path.join(d, 'many'))
+                self.assertFalse(pictured['cached'])
+                self.assertEqual(built, [[0, 2]])
+                for k in (0, 2):
+                    self.assertNotEqual(pictured['files']['Zabc123_Room%d.szs' % k], fresh['files']['Zabc123_Room%d.szs' % k])
+                pos, tris = box_room(-40, -10)
+                write_glb(r['rooms'][1]['ground'], [('room', 0, pos, tris)], ['ice'])
+                built.clear()
+                grounded = sb.build(game, path, os.path.join(d, 'many'))
+                self.assertEqual(built, [[1]])
+                self.assertNotEqual(grounded['files']['Zabc123_Room1.szs'], pictured['files']['Zabc123_Room1.szs'])
+                self.assertEqual(grounded['files'], sb.build(game, path, os.path.join(d, 'fresh2'))['files'])
             finally:
                 sb.build_rooms = original
                 if old is None:

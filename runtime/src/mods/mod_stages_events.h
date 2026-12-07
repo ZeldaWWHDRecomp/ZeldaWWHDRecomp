@@ -39,6 +39,7 @@ struct GateFields {
     double seconds = 0;       // the shot's length after the camera arrives, a shutter's after it has moved (0: the kind's)
     double length_m = 6;      // a drop ladder: 4.5, 6, 9, 12 or 15
     bool tall = false;        // the stairs: 31 steps up 8 m (the game plays no shot for them) instead of 15 up 4 m
+    bool enemies = false;     // "opens_when_enemies_dead": the earth shutter's own mode (no switch), shut while its room has enemies
     bool operator==(const GateFields&) const = default;
 };
 
@@ -87,7 +88,7 @@ inline bool parse_gate(const std::string& actor, const mods::json::Value& av, Ga
     g = GateFields{};
     auto has = [&](const char* k) { return av.get(k).type != Value::Null; };
     // ("switch" is also the moving platforms' field: the manifest refuses it on the other kinds)
-    static const char* const own[] = {"camera", "cutscene", "length_m", "tall"};
+    static const char* const own[] = {"camera", "cutscene", "length_m", "tall", "opens_when_enemies_dead"};
     if (!gate_kind(actor)) {
         for (const char* k : own)
             if (has(k) && !(actor == "crystal_switch" && std::string(k) == "camera"))  // a crystal switch's own shot: mod_stages_puzzle.h
@@ -98,8 +99,17 @@ inline bool parse_gate(const std::string& actor, const mods::json::Value& av, Ga
     const std::string variant = av.get("variant").type == Value::String ? av.get("variant").text : "";
     const GateKind* k = gate_info(actor, variant);
     if (!k) return why = actor == "shutter" ? "a shutter's variant is tower (default), wind or earth" : "a " + actor + " has no variants", false;
-    if (!has("switch") || !parse_switch(av.get("switch"), g.sw, why, "switch")) {
-        if (!has("switch")) why = "a " + actor + " needs \"switch\": the switch that opens it";
+    if (has("opens_when_enemies_dead")) {
+        // Htobi3 (d_a_shutter2) with switch 0xFF: shut while fopAcM_myRoomSearchEnemy finds an enemy in its room, opened
+        // (R04DOOROPEN) when none is left, shut again (R04DOORCLOSE) when one appears: the Earth Temple's way
+        if (actor != "shutter" || std::string(k->variant) != "earth")
+            return why = "\"opens_when_enemies_dead\" is the earth shutter's (variant \"earth\", the game's Htobi3)", false;
+        if (av.get("opens_when_enemies_dead").type != Value::Bool || !av.get("opens_when_enemies_dead").boolean)
+            return why = "\"opens_when_enemies_dead\" is true (or leave it out and give \"switch\")", false;
+        if (has("switch")) return why = "a shutter that opens when the enemies are dead has no \"switch\"", false;
+        g.enemies = true;
+    } else if (!has("switch") || !parse_switch(av.get("switch"), g.sw, why, "switch")) {
+        if (!has("switch")) why = "a " + actor + " needs \"switch\": the switch that opens it (an earth shutter can instead open when the room's enemies are dead: \"opens_when_enemies_dead\")";
         return false;
     }
     if (has("length_m") && actor != "drop_ladder") return why = "\"length_m\" is a drop ladder's", false;
@@ -166,7 +176,7 @@ struct GateNative {
 inline bool gate_native(const std::string& actor, const std::string& variant, const GateFields& g, GateNative& n, std::string& why) {
     const GateKind* k = gate_info(actor, variant);
     if (!k) return why = actor + ": unknown variant \"" + variant + "\"", false;
-    const uint32_t sw = g.sw.value & 0xFFu;
+    const uint32_t sw = g.enemies ? 0xFFu : g.sw.value & 0xFFu;
     n = GateNative{};
     n.name = k->name;
     const std::string v = k->variant;
@@ -383,6 +393,11 @@ inline GateBars gate_bars(const StageT& s, const DoorT& d) {
                 continue;
             // the side: the gate's room, or (a door within one room) where it stands
             const bool front = d.a != d.b ? ri == d.a : ahead >= 0;
+            if (act.gate.enemies) {  // no switch to give the door as bars
+                g.conflict = act.actor + " " + act.id + " opens when the enemies are dead and has no switch the door (rooms " + std::to_string(d.a) + ", " +
+                             std::to_string(d.b) + ") could take as bars: move it away from the door, or use an enemies door (\"lock\": \"enemies\")";
+                continue;
+            }
             const unsigned sw = act.gate.sw.value & 0xFFu;
             if (front) {
                 if (d.lock == "shutter" || d.lock == "sealed") continue;  // barred on its own switch already

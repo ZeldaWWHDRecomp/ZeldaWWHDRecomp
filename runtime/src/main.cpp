@@ -950,6 +950,7 @@ int main(int argc, char** argv) {
     LOG("[boot] loaded %s (%s build, title %s): entry %08X sda %08X sda2 %08X data end %08X", rpx.c_str(),
         g_guest_build_name, g_guest_build_title_id, m.entry, m.sda_base, m.sda2_base, m.data_end);
     if (m.relocated) LOG("[boot] relocations changed %u places of the loaded game code and data", m.relocated);
+    mem::set_game_loaded();  // other threads (the world editor's commands, MCP) may read the game's memory from here
 
     dispatch::init();
     // the story system's required package (mods/required.h): what is installed, no network at the start.
@@ -979,7 +980,7 @@ int main(int argc, char** argv) {
     if (mods::packages::has_code_mod_support() && mods::required::check_local()) mods::packages::refresh_guest_startup();
     // the world editor's inspector: only with --editor (or WWHD_EDITOR=1), so a normal start copies no manifest
     // into an editor session; set_launch_mode ran in the argument loop above, before any package loads
-    if (editor::enabled()) guestmods::set_package_observer(editor::register_package);
+    if (editor::enabled()) guestmods::set_package_observer(editor::register_package), editor::reserve_guest_memory();
     try { guestmods::init(); }  // trusted manager packages, before guest threads start
     catch(const std::exception& e) { fatal("Cannot load code mods: %s\n%s",e.what(),mod_recovery); }
     // MCP reads live game globals. Publish its listener only after the RPX is mapped

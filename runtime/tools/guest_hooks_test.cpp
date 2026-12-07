@@ -277,12 +277,17 @@ namespace editor { bool launch_mode(){return false;} }  // a start without --edi
 #endif
 namespace story_room_paths { bool declare(const std::string&,const std::vector<story_room_path::Path>&,std::string&){return true;} bool declared(){return false;} void set_memory(uint32_t){} }  // the mod paths' records (none here)
 // Island buildings: the loader asks for the pieces its actors use (none here) and builds nothing.
+// a lamp's catch (search_find.h): the request it gets, and its answer
+namespace search_find { Request fixture_last; bool fixture_ok=true; unsigned fixture_starts=0, fixture_ticks=0;
+    void configure(uint32_t) {} bool active() {return false;} void tick(Cpu*) {++fixture_ticks;}
+    bool start(Cpu*,const Request& r,std::string& why) {++fixture_starts;fixture_last=r;if(!fixture_ok)return why="fixture",false;return true;} }
 // mod stages (mod_stages.h): none in the loader tests
 namespace mod_stages {
 static bool fixture_has_corner_map = false;
 static CornerMap fixture_corner_map;
 bool corner_map(CornerMap& out) { if (!fixture_has_corner_map) return false; out = fixture_corner_map; return true; }
 std::string resolve(const std::string&) { return {}; }
+bool find(const std::string&, Info&) { return false; }
 static uint32_t fixture_tag_actor = 0;  // the one actor the fixture's stage has
 bool actor_tag(uint32_t actor, ActorTag& out) {
     out = ActorTag{};
@@ -295,6 +300,7 @@ void declare(const std::string&,const Value&,const std::string&,const std::strin
 bool declared(){return false;}
 void logic(Cpu*){}
 bool enter_stage(const std::string&,const std::string&,unsigned,unsigned){return false;}
+bool scene_switch(const std::string&,const std::string&,int,bool,std::string&){return false;}
 void set_story_actions(std::function<bool(const std::string&,const std::vector<story_notebook::StoryAction>&)>){}
 }
 namespace story_game_pieces {
@@ -325,6 +331,7 @@ void set_scratch_memory(uint32_t){}
 void set_scene_start(std::function<bool(const std::string&,const std::string&)>){}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)>){}
 void set_stage_names(std::function<std::string(const std::string&)>){}
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)>){}
 void set_appearance_open(std::function<bool(const std::string&)>){}
 // like the real install: claims a game function, which marks its byte in the hook-flag table
 static unsigned installs=0;
@@ -359,6 +366,8 @@ void set_callbacks(Resolve,Actions){}
 void set_particle_resolver(ResolveParticle){}
 bool declare(const std::string&,const std::vector<story_notebook::ManifestScene>&,std::string&){return true;}
 bool request(const std::string&,const std::string&){return false;}
+void set_stage_switch_hook(StageSwitchHook){}
+bool playing(const std::string&,const std::string&){return false;}
 void tick(Cpu*,bool,unsigned){}
 void install(void (*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){++scene_installs;}
 void state_loaded(){}
@@ -429,6 +438,8 @@ bool attack_cancel(Cpu*,const Identity&i){if(!live(i)||!combat_available)return 
 void quarantine_combat(Cpu*,const Identity&i){assert(live(i));++combat_quarantines;quarantined_token=i.token;(i.token==other.token?other_attack_live:attack_live)=false;}
 bool set_position(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.position=p;return true;}
 bool set_rotation(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.rotation=p;return true;}
+story_notebook::WorldPoint scale_set{1,1,1};
+bool set_scale(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;scale_set=p;return true;}
 story_notebook::WorldPoint camera_focus{};int camera_on=-1;std::string camera_type;
 bool camera_frame(Cpu*,const Identity&i,const std::string&type,story_notebook::WorldPoint p,bool lock){if(!live(i)||current.scene_owned||(!type.empty()&&type!="WindBoss"))return false;camera_type=type;camera_focus=p;camera_on=lock;return true;}
 bool set_collision(Cpu*,const Identity&i,float r,float h,bool e,bool p){if(!live(i)||current.scene_owned)return false;current.collision_radius=r;current.collision_height=h;current.collision_enabled=e;current.pushable=p;return true;}
@@ -1311,6 +1322,38 @@ int main() {
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_attack_begin(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     c.r[3]=first_handle;c.f[1].ps0=1;c.f[2].ps0=2;c.f[3].ps0=3;guestmods::svc_actor_set_position(&c);assert(c.r[3]==1&&mod_actor::current.position.x==1);
     c.r[3]=first_handle;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;guestmods::svc_actor_set_rotation(&c);assert(c.r[3]==1&&mod_actor::current.rotation.x==10&&mod_actor::current.rotation.z==30);
+    // wwhd_actor_set_scale: the three floats reach the actor; refused while a scene has it, and for kinds whose bodies follow
+    // the declared size (mod_actor::scale_refusal)
+    c.r[3]=first_handle;c.f[1].ps0=0.4;c.f[2].ps0=0.4;c.f[3].ps0=12.5;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==1&&mod_actor::scale_set.z==12.5f&&mod_actor::scale_set.x==0.4f);
+    mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
+    // wwhd_search_find: the lamp in r3, the lens in f1..f3, the stage in r4, room r5, point r6; a game stage goes to the
+    // catch as it is, the catch's refusal returns 0, and a bad handle or stage never reaches it
+    {
+        const bool identity=mod_actor::particle_identity;mod_actor::particle_identity=true;
+        const uint32_t stage=data_base+0x980;std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"majroom");
+        auto find=[&](uint32_t handle,uint32_t room){c.pc=data_base+0x100;c.r[3]=handle;c.r[4]=stage;c.r[5]=room;c.r[6]=2;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;
+            guestmods::svc_search_find(&c);return c.r[3];};
+        assert(find(first_handle,1)==1&&search_find::fixture_starts==1&&search_find::fixture_last.stage=="majroom"&&search_find::fixture_last.room==1&&
+               search_find::fixture_last.point==2&&search_find::fixture_last.lens[2]==30.f&&search_find::fixture_last.lamp==0x10008000);
+        search_find::fixture_ok=false;assert(find(first_handle,1)==0&&search_find::fixture_starts==2);search_find::fixture_ok=true;
+        assert(find(first_handle,64)==0&&find(0xDEAD,1)==0&&search_find::fixture_starts==2);
+        std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"toolongname");assert(find(first_handle,1)==0&&search_find::fixture_starts==2);
+        mod_actor::particle_identity=identity;
+    }
+    // wwhd_light_spot: lens and spot in f1..f6, the radius in f7, the colour in r3; up to 8 a step (light_spot.h); refused
+    // with the lens on the spot
+    for(int k=0;k<9;++k){c.f[1].ps0=0;c.f[2].ps0=3000;c.f[3].ps0=0;c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[7].ps0=400;c.r[3]=0xFFF0C8;
+        guestmods::svc_light_spot(&c);assert(c.r[3]==(k<8?1u:0u));}
+    c.f[4].ps0=0;c.f[5].ps0=3000;c.f[6].ps0=0;c.r[3]=0xFFFFFF;guestmods::svc_light_spot(&c);assert(c.r[3]==0);
+    // wwhd_light_spot_strength: the strength in f8 (0.1..4); its spots count with the others of the step (8 already)
+    c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[8].ps0=2;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
+    c.f[8].ps0=9;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
+    {story_notebook::ManifestActor beam;beam.kind="mod";beam.model="cone";
+     assert(!mod_actor::scale_refusal(beam,{0.4f,0.4f,12.5f})&&!mod_actor::scale_refusal(beam,{25.5f,0.01f,1}));
+     assert(mod_actor::scale_refusal(beam,{0,1,1})&&mod_actor::scale_refusal(beam,{1,26,1})&&mod_actor::scale_refusal(beam,{1,1,NAN}));
+     auto fighter=beam;fighter.combat_enabled=true;auto prop=beam;prop.carry_enabled=true;auto object=beam;object.behaviour="raft";
+     auto grapple=beam;grapple.grapple_points.push_back({});
+     for(const auto*a:{&fighter,&prop,&object,&grapple})assert(mod_actor::scale_refusal(*a,{2,2,2}));}
     // the boss camera: a camera type by name (or none) and/or the lock flag, a point in the actor's space
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"WindBoss");
     c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=5;c.f[2].ps0=400;c.f[3].ps0=70;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type=="WindBoss"&&mod_actor::camera_on==0&&mod_actor::camera_focus.y==400&&mod_actor::camera_focus.z==70);

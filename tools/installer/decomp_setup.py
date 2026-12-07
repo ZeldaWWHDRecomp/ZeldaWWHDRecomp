@@ -411,6 +411,19 @@ def build(s, ctx, tc, jobs, mode="fast", code_mods=False, step=None, before_prob
     return exe, rev, nunits, info
 
 
+def replace_file(src, dst, replace=os.replace):
+    """Copies src to dst through a new file renamed over it: a running game keeps the dst it has mapped (an in-game
+    rebuild; writing into it, as shutil.copyfile does, truncates the game's mapped libSDL3.so.0: SIGBUS)."""
+    tmp = dst + ".new"
+    try:
+        shutil.copyfile(src, tmp)
+        shutil.copymode(src, tmp)
+        replace(tmp, dst)
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+
+
 def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, again=False):
     """Builds the decomp version; `s` is the setup module (run_logged, Progress, compile_gamecode, link_game,
     say, LOG, SetupError, PKG). mode: "fast" (fast mode, cmake WWHD_DECOMP_FAST: the default) or "plain" (the plain
@@ -651,8 +664,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
         # (portable: bin/'s, from the recompiled version; when only the decomp version is installed, its own copy)
         dst = os.path.join(os.path.dirname(exe), rf)
         if not s.PORTABLE or not os.path.isfile(dst):
-            shutil.copyfile(os.path.join(s.PKG, "sdk", "runtime", rf), dst)
-            shutil.copymode(os.path.join(s.PKG, "sdk", "runtime", rf), dst)
+            replace_file(os.path.join(s.PKG, "sdk", "runtime", rf), dst, getattr(s, "replace_retrying", os.replace))
     getattr(s, "replace_retrying", os.replace)(new, exe)  # (Windows: retried while the old game is still locked)
     times["link"] = time.time() - t0
     times["total"] = time.time() - t_all

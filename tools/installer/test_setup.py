@@ -2431,6 +2431,41 @@ class DecompStaticTls(unittest.TestCase):
             self.assertGreater(size, setup.decomp_setup.decomp_platform.STATIC_TLS_LIMIT)
 
 
+class DecompRuntimeFiles(unittest.TestCase):
+    """An in-game rebuild puts the release's runtime files (libSDL3.so.0) into the folder of the running game."""
+
+    def files(self, d):
+        src, dst = os.path.join(d, "src.so"), os.path.join(d, "libSDL3.so.0")
+        with open(src, "wb") as f:
+            f.write(b"N" * 8192)
+        os.chmod(src, 0o755)
+        with open(dst, "wb") as f:
+            f.write(b"O" * 8192)
+        return src, dst
+
+    @unittest.skipIf(setup.IS_WIN, "Windows refuses to rename over a mapped file")
+    def test_running_game_keeps_its_mapped_copy(self):
+        import mmap
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = self.files(d)
+            with open(dst, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+                setup.decomp_setup.replace_file(src, dst)
+                self.assertEqual(mapped[:], b"O" * 8192)  # written in place, this is the new data (or SIGBUS)
+            with open(dst, "rb") as f:
+                self.assertEqual(f.read(), b"N" * 8192)
+            self.assertEqual(os.stat(dst).st_mode & 0o777, 0o755)
+            self.assertEqual(sorted(os.listdir(d)), ["libSDL3.so.0", "src.so"])
+
+    def test_failed_replace_leaves_the_old_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = self.files(d)
+            with self.assertRaises(PermissionError):
+                setup.decomp_setup.replace_file(src, dst, mock.Mock(side_effect=PermissionError("locked")))
+            with open(dst, "rb") as f:
+                self.assertEqual(f.read(), b"O" * 8192)
+            self.assertEqual(sorted(os.listdir(d)), ["libSDL3.so.0", "src.so"])
+
+
 class DecompOption(unittest.TestCase):
     """Setup's optional decomp version (decomp_setup.py): gates, the bundled source check, the remembered
     option, the link line."""

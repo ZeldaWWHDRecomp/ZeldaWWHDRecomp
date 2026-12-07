@@ -67,6 +67,8 @@ void set_scene_start(std::function<bool(const std::string&,const std::string&)> 
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter);
 // "stage": "stage:<id>" in an actor declaration: the package's own mod stage -> its game name ("" when not built)
 void set_stage_names(std::function<std::string(const std::string&)> resolve);
+// a built mod stage's rooms by its game name (false: not a mod stage): an actor in a room it lacks is logged
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)> rooms);
 // the "appearance" action: the port's colour page of Link's look (link_appearance::request_page)
 void set_appearance_open(std::function<bool(const std::string&)> open);
 void install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);

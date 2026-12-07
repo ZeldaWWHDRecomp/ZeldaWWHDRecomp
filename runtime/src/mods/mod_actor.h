@@ -34,6 +34,9 @@ bool room_height_range(const std::string& stage,int room,float& low,float& high,
 bool register_collision(const std::string& mod,const std::string& model,std::shared_ptr<const story_world_collision::mesh::Mesh>);
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
+// A code mod's actor holds the game's camera (wwhd_actor_camera_frame): its mod and actor id, the camera type index
+// (camera::NoType: the room's own) and the forced lock-on. False: none. Game thread.
+bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock);
 // What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
 // how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material), `ramps`: its look::kRamps light ramps.
 struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
@@ -84,6 +87,20 @@ bool snapshot(Cpu*,const Identity&,State&);
 bool set_position(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_rotation(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_collision(Cpu*,const Identity&,float radius,float height,bool enabled,bool pushable);
+// The model's scale from code, each axis 0.01..25.5 (world_manifest::kMaxActorScale), until it is set again (wwhd_actor_set_scale).
+// Refused (and logged once per actor) for an actor whose bodies follow its declared size: a world object (its collision
+// mesh is built at that scale), a fighter or a carried prop (their hit and carry bodies), one with grapple points; and
+// while a scene or a carry has it. The collision cylinder (radius, height) stays as set: wwhd_actor_set_collision.
+// scale_refusal: why `scale` can't be given to an actor declared as `spec` (nullptr: it can).
+inline const char* scale_refusal(const story_notebook::ManifestActor& spec,story_notebook::WorldPoint scale){
+    for(const float v:{scale.x,scale.y,scale.z})if(!(v>=0.01f&&v<=story_notebook::world_manifest::kMaxActorScale))return "each axis is 0.01 to 25.5";
+    if(spec.world_object())return "a world object's collision mesh is built at its declared scale";
+    if(spec.combat_enabled)return "a fighter's hit bodies follow its declared size";
+    if(spec.carry_enabled)return "a carried prop's body follows its declared size";
+    if(!spec.grapple_points.empty())return "its grapple points are placed at its declared scale";
+    return nullptr;
+}
+bool set_scale(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool has_animation(Cpu*,const Identity&,const std::string& clip);
 bool set_animation(Cpu*,const Identity&,const std::string& clip,float blend_frames=6,bool loop=true);
 // Clips from code (mod_actor_clip.h): blend, speed (frames a logic step, negative plays backwards), start frame; the same
@@ -151,7 +168,9 @@ bool begin_scene(Cpu*,const Identity&,uint32_t lease);
 bool end_scene(Cpu*,const Identity&,uint32_t lease);
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>&,float speed);
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint degrees);
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true);
+// restart: from the clip's start even when it plays now (a demo's clip at its frame); otherwise a clip already playing
+// in the same mode goes on
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true,bool restart=false);
 // a demo track's pose for this frame (position, rotation in degrees) under the scene lease
 bool scene_pose(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees);
 // the actor's J3D model (its joints carry other demo actors), or 0
@@ -191,6 +210,8 @@ void editor_enable();
 void heap_sample(Cpu*); // WWHD_MOD_ACTOR_HEAPS=1 only: logs the game heaps' free bytes per stage and room
 bool install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 void state_loaded();
+// tests: whether room `room`'s scene is there (the game's room status table and scene search otherwise); nullptr: the game's
+void set_room_scene_check(bool(*check)(Cpu*,int));
 bool talking(uint32_t actor);
 bool failed(uint32_t declaration_token);
 void retry(uint32_t declaration_token);

@@ -1,5 +1,9 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
+#include "particle_emitter.h"
+#include "game_item_names.h"
+#include "light_spot.h"
+#include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
 #include <algorithm>
@@ -42,14 +46,29 @@ struct StoryAction {
 // ground is; built on the player's machine (tools/story_mods/kit_model.py, story_kit_models.h) and drawn like a
 // game piece, with the background light of the room it stands in (docs/world-objects.md, "Kit models").
 struct ManifestModel { std::string id,source,kind="static"; std::string kit_stage; int kit_room=-1; std::string kit_material; std::vector<std::pair<std::string,std::string>> kit_materials;
-    // A skinned model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits), pictures
-    // code can show on its materials (id -> package file), and how its materials look from the start.
+    // A model's details (docs/mod-sdk-v3.md "Detailed models"): `high` (compressed textures, higher limits; static or skinned)
+    // and, for a skinned one, pictures code can show on its materials (id -> package file) and how its materials look from the start.
     struct Look {std::string material;float glow=0,red=1,green=1,blue=1;};
     bool high=false;std::vector<std::pair<std::string,std::string>> textures;std::vector<Look> looks;
     // kind "game_clips" (docs/mod-sdk-v3.md "Own clips on a game character"): the package's clips (`source`, a .glb of
     // animations only) on a game character's model (`game_archive`, its model `game_model`), played by a demo's model
     // actor from a renamed player-local copy of the archive (<archive>M, game_archive_copies.h)
     std::string game_archive,game_model; };
+// A mod actor's lit spot ("light_spot", wwhd_light_spot's light from data, light_spot.h): the spot and the lens in the
+// actor's own frame (turned by its pitch and yaw, so a lamp that turns sweeps its spot), the lit disc's radius, the
+// strength (the light's colour times it) and the colour 0xRRGGBB
+struct ManifestLightSpot {
+    bool enabled=false;WorldPoint lens{},spot{0,-1000,0};float radius=300,strength=1;uint32_t rgb=0xFFF0C8;
+};
+inline constexpr double kMinCullFar=1,kMaxCullFar=64;
+// The cull distance a mod model is created with (cullSizeFar; 0: the profile's, the game's default 1): its own
+// "cull_far", as the game raises fopAcM_setCullSizeFar for its big actors (its windmill 3, its ferris wheel and pirate
+// ship 10); else a ground or kit model the ground's distance; else a skinned mod actor (a creature, a character in a
+// demo) 4, about 200 m, where the default lost it in the middle distance. The cull box follows the model's scaled
+// bounds (mod_actor create), so a far one is not culled early either.
+inline constexpr float kCreatureCullFar=4.f;
+struct ManifestActor;
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground);
 struct ManifestLookAt {
     bool enabled=false;std::string head,upper_bone;
     float yaw_degrees=0,pitch_degrees=0,rate_degrees=0,radius=0,upper_yaw_degrees=0,upper_fraction=0;
@@ -97,6 +116,11 @@ struct ManifestActor {
     // water, river, waterfall or lava surface; it may reach into the island's ground and walls (its floor and banks meet them)
     bool water_body()const{return behaviour=="static"&&water_surface_material(shoreline.material);}
     ManifestLookAt look_at;ManifestPath path;
+    particle_emitter::Spec emitter;  // "emitter": a continuous game particle effect (particle_emitter.h)
+    ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
+    // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
+    // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
+    float cull_far=0;
     bool carry_enabled=false,carry_break_on_impact=false;
     bool combat_enabled=false,native_heart_drop=false;story_mod_combat::Config combat;
     mod_actor_body::Spec body;  // "body": ride mesh, hit zones and freeze of a code-driven mod actor (mod_actor_body_manifest.h)
@@ -142,16 +166,19 @@ inline bool condition_matches(const Condition&c,Quest quest,Item item,Flag flag,
 struct SceneCameraKey {WorldPoint eye,target;unsigned frames=0;bool operator==(const SceneCameraKey&)const=default;};
 struct SceneChoiceOption {std::string text,next;size_t next_step=0;bool operator==(const SceneChoiceOption&)const=default;};
 struct SceneStep {
-    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo };
+    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo,Switch };
     Kind kind=Kind::Wait; std::string actor,target_actor,text,sound;
     std::string id,next,clip,quest_place,cue,music_action,particle,easing="linear";
     std::vector<size_t> successors;std::vector<SceneCameraKey> camera_keys;
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
     std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
+    std::string target_joint;  // Camera: a bone of target_actor to aim at; CameraFollow: a bone of actor to follow
     std::vector<StoryAction> then;
     std::optional<demo_scene::Demo> demo;  // Kind::Demo: tracks played by the game's demo system (demo_scene.h)
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
+    // Kind::Switch: a switch of the mod stage Link is in, by its name (a manifest switch name) or number (-1: by name)
+    std::string switch_name;int switch_no=-1;bool switch_on=true;
     bool operator==(const SceneStep&)const=default;
 };
 struct ManifestScene {
@@ -169,9 +196,10 @@ struct ManifestScene {
 // chest marker (story_treasure_chest.h kChestMarker, a pool number no game data names) and is swapped for the
 // item-get stand-in when the chest opens.
 inline constexpr uint8_t kChestModItem=0x1B;
-inline uint8_t chest_game_item(const std::string& name){
-    static const std::pair<const char*,uint8_t> kItems[]={{"rupee_green",0x01},{"rupee_blue",0x02},{"rupee_yellow",0x03},{"rupee_red",0x04},
-        {"rupee_purple",0x05},{"rupee_orange",0x06},{"rupee_silver",0x0F},{"heart_piece",0x07},{"heart_container",0x08}};
+inline uint8_t chest_game_item(const std::string& given){
+    const std::string name=game_item_names::canonical(given);  // rupee_green, piece_of_heart: the same items
+    static const std::pair<const char*,uint8_t> kItems[]={{"green_rupee",0x01},{"blue_rupee",0x02},{"yellow_rupee",0x03},{"red_rupee",0x04},
+        {"purple_rupee",0x05},{"orange_rupee",0x06},{"silver_rupee",0x0F},{"heart_piece",0x07},{"heart_container",0x08}};
     for(const auto&[n,v]:kItems)if(name==n)return v;
     return 0;
 }
@@ -184,6 +212,7 @@ inline void add_to_room(room_budget::Room& room,const ManifestActor& a){
     if(a.actor=="rat_hole"&&a.kind.empty()&&a.hole.empty())room.add("rat",story_enemy_variants::kRatsPerHole);
     if(a.kind.empty())if(const std::string rider=story_enemy_variants::rider_kind(a.actor,a.variant);!rider.empty())room.add(rider);
 }
+inline constexpr unsigned kMaxModelsPerMod=16;  // declared; the memory of the loaded ones is budgeted per mod (mod_actor_budget.h)
 inline constexpr unsigned kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
 // rat holes in one room: each places 1 + 3 actors (the hole and its rats)
 inline constexpr unsigned kMaxRatHolesPerRoom=2;
@@ -240,6 +269,9 @@ inline bool read_flag(const Value&m,const Value&v,std::string&out,std::string&wh
     if(!flag_id(v)||!known_flag(m,v.text))return why="flag condition requires a same-manifest flag producer",false;
     out=v.text;return true;
 }
+// A placed actor's scale on each axis: up to the game's own largest placement scale (25.5: a stage file keeps an
+// actor's scale as a byte of tenths); a scaled collision body still has to fit 1 km each way
+inline constexpr float kMaxActorScale=25.5f;
 inline bool point(const Value& v,WorldPoint& p,float limit=350000) {
     if(v.type!=Value::Object) return false;
     for(auto key:{"x","y","z"}) if(v.get(key).type!=Value::Number||!std::isfinite(v.get(key).number)||std::fabs(v.get(key).number)>limit) return false;
@@ -328,6 +360,15 @@ inline bool own_stage_reference(const std::string& stage) {
     for(char c:sid)good=good&&((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.');
     return good;
 }
+// An actor placed in one of the package's own stages in a room the stage doesn't have (renumbered or removed):
+// the stage never loads that room, so the actor never appears. The warning for the log and check_stage, naming
+// the actor, the room and the stage; "" when `room` is one of the stage's `rooms`.
+inline std::string missing_room(const std::string& actor,unsigned room,const std::string& stage,const std::vector<unsigned>& rooms) {
+    if(std::find(rooms.begin(),rooms.end(),room)!=rooms.end())return {};
+    std::string list;for(unsigned r:rooms)list+=(list.empty()?"":", ")+std::to_string(r);
+    return "actor "+actor+" is in room "+std::to_string(room)+" of stage "+stage+", which has no room "+std::to_string(room)+
+        " (its rooms: "+(list.empty()?std::string("none"):list)+"): the actor never appears";
+}
 inline bool place(const Value& v,std::string& stage,unsigned& room) {
     if(v.get("stage").type==Value::String&&own_stage_reference(v.get("stage").text)&&integer(v.get("room"),0,63)){
         stage=v.get("stage").text;room=unsigned(v.get("room").number);return true;
@@ -352,7 +393,7 @@ inline bool game_object_fields(const Value& v,unsigned need,ManifestActor& a,std
     if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
     if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
     if(e->yaw_only&&(a.rotation.x!=0||a.rotation.z!=0))return why="actor "+a.id+": a game object turns about the vertical axis only (rotation x and z are 0)",false;
-    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,10))return why="invalid actor scale",false;
+    if(v.get("scale").type!=Value::Null&&!point(v.get("scale"),a.scale,kMaxActorScale))return why="invalid actor scale",false;
     if(a.scale.x!=a.scale.y||a.scale.x!=a.scale.z||a.scale.x<e->scale_min||a.scale.x>e->scale_max){
         char limits[64];if(e->scale_min==e->scale_max)std::snprintf(limits,sizeof limits,"scale %g only",double(e->scale_min));else std::snprintf(limits,sizeof limits,"a uniform scale from %g to %g",double(e->scale_min),double(e->scale_max));
         return why="actor "+a.id+": \""+a.actor+"\" takes "+limits,false;}
@@ -431,13 +472,13 @@ inline bool lines(const Value& v,std::string& text) {
     else if(v.type==Value::Array&&v.array.size()<=3) {for(const auto& l:v.array){if(l.type!=Value::String)return false;if(!text.empty())text+='\n';text+=l.text;}}
     else return false;
     unsigned breaks=0;for(char c:text)breaks+=c=='\n';
-    std::u16string ignored;return !text.empty()&&text.size()<=240&&breaks<=2&&story_mail::append_utf16(text,true,ignored);
+    std::u16string ignored;std::string why;return !text.empty()&&text.size()<=240&&breaks<=2&&text_size::append(text,true,ignored,why);  // ({big}, {small} ...: text_size.h)
 }
 }
 inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("models");
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>8)return why="models must be a list of up to 8",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxModelsPerMod)return why="models must be a list of up to 16",false;
     auto package_file=[](const std::string& s,const char* extension){
         if(s.size()<5||s.size()>240||s.front()=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.substr(s.size()-4)!=extension)return false;
         for(unsigned char c:s)if(c<32||c==127)return false;
@@ -466,9 +507,10 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
             if(v.object.contains("materials")){const auto& mm=v.get("materials");if(mm.type!=Value::Object||mm.object.size()>16)return why="model "+model.id+": materials maps up to 16 model materials to kit materials",false;
                 for(const auto&[name,kit_name]:mm.object){if(!material_name(Value(name))||!material_name(kit_name))return why="model "+model.id+": invalid material mapping",false;model.kit_materials.emplace_back(name,kit_name.text);}}
         }else if(v.object.contains("kit")||v.object.contains("material")||(kind!="skinned"&&v.object.contains("materials")))return why="model "+model.id+": kit and material are for kind kit, materials for the kinds kit and skinned",false;
-        if(kind!="skinned"&&(v.object.contains("detail")||v.object.contains("textures")))return why="model "+model.id+": detail and textures are for kind skinned",false;
+        if(kind=="kit"&&v.object.contains("detail"))return why="model "+model.id+": detail is for the kinds static and skinned",false;
+        if(kind!="skinned"&&v.object.contains("textures"))return why="model "+model.id+": textures are for kind skinned",false;
+        if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
         if(kind=="skinned"){
-            if(v.object.contains("detail")){const auto& d=v.get("detail");if(d.type!=Value::String||(d.text!="high"&&d.text!="standard"))return why="model "+model.id+": detail is \"standard\" or \"high\"",false;model.high=d.text=="high";}
             if(v.object.contains("textures")){const auto& t=v.get("textures");
                 if(!model.high)return why="model "+model.id+": textures (pictures code shows on its materials) need \"detail\": \"high\"",false;
                 if(t.type!=Value::Object||t.object.empty()||t.object.size()>16)return why="model "+model.id+": textures maps 1 to 16 ids to PNG files of the package",false;
@@ -492,7 +534,7 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
 // preparation options too ("replace", "collision", "generation", "shoreline"; issue #281): what parse_models reads.
 inline mods::json::Value model_declaration(const mods::json::Value& request){
     mods::json::Value out;out.type=mods::json::Value::Object;
-    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures"})if(request.object.contains(key))out[key]=request.get(key);
+    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures","archive","game_model"})if(request.object.contains(key))out[key]=request.get(key);
     return out;
 }
 // a "path" object (ManifestPath); `resident`: a placed resident's route (1..15 points after its
@@ -549,6 +591,26 @@ inline const story_room_path::Path* find_room_path(const std::vector<story_room_
     for(const auto& p:paths)if(p.id==id)return &p;
     return nullptr;
 }
+inline bool parse_emitter(const mods::json::Value& em,particle_emitter::Spec& out,std::string& why){
+    namespace pe=particle_emitter;using mods::json::Value;using world_manifest::keys;
+    auto vec=[](const Value& p,pe::Vec& o){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>pe::kMaxOffset)return false;c[k++]=n.number;}o={float(c[0]),float(c[1]),float(c[2])};return true;};
+    if(em.type!=Value::Object||!keys(em,{"effect","offset","rate","scale","direction","alpha"}))return why="emitter is {effect, offset: {x, y, z} in the actor's frame, rate, scale, direction: {x, y, z}, alpha}",false;
+    pe::Spec s;s.effect=pe::find(em.get("effect").string());
+    if(!s.effect)return why="emitter effect is one of "+pe::names(),false;
+    if(em.get("offset").type!=Value::Null&&!vec(em.get("offset"),s.offset))return why="emitter offset is {x, y, z} within 300 m",false;
+    if(em.get("direction").type!=Value::Null){if(!vec(em.get("direction"),s.direction)||!(std::fabs(s.direction.x)+std::fabs(s.direction.y)+std::fabs(s.direction.z)>0))return why="emitter direction is {x, y, z}, not zero",false;s.has_direction=true;}
+    auto num=[&](const char* k,float lo,float hi,float& o){const Value& n=em.get(k);if(n.type==Value::Null)return true;if(n.type!=Value::Number||!(n.number>=lo&&n.number<=hi))return false;o=float(n.number);return true;};
+    if(!num("rate",pe::kMinRate,pe::kMaxRate,s.rate))return why="emitter rate is 0.1..4 (times the effect's own)",false;
+    if(!num("scale",pe::kMinScale,pe::kMaxScale,s.scale))return why="emitter scale is 0.1..8",false;
+    float alpha=255;if(!num("alpha",0,255,alpha))return why="emitter alpha is 0..255",false;s.alpha=uint8_t(alpha);
+    s.enabled=true;out=s;return true;
+}
+inline float cull_far_of(const ManifestActor& a,bool skinned,float ground){
+    if(a.cull_far>0)return a.cull_far;
+    if(a.background_drawn())return ground;
+    if(skinned&&!a.world_object())return kCreatureCullFar;
+    return 0;
+}
 inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestActor>& out,std::string& why) {
     using namespace world_manifest;out.clear();std::vector<ManifestModel> models;if(!parse_models(m,models,why))return false;const auto& list=m.get("actors");
     std::vector<story_room_path::Path> room_paths;if(!parse_room_paths(m,room_paths,why))return false;
@@ -564,8 +626,18 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far","emitter"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
+        if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
+            if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
+            const Value& f=v.get("cull_far");
+            if(f.type!=Value::Number||!(f.number>=kMinCullFar&&f.number<=kMaxCullFar))return why="cull_far is 1..64 (the game's cull units, about 50 m each)",false;
+            a.cull_far=float(f.number);
+        }
+        if(const auto& em=v.get("emitter");em.type!=Value::Null){  // a continuous game effect (docs/mod-sdk-v3.md "Particle emitters")
+            if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="emitter is a mod model's (a mod actor or world object), not a game actor's",false;
+            if(!parse_emitter(em,a.emitter,why))return false;
+        }
         if(story_game_pieces::is_reference(a.actor)){
             if(!game_piece_fields(v,need,a,why))return false;
             if(!admit(a))return false;
@@ -615,6 +687,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                     }else if(v.object.contains("drift")||v.object.contains("anchor"))return why="drift and anchor require drifting behaviour",false;
                 }
                 if(skinned_model||v.object.contains("carry")||v.object.contains("combat")||v.object.contains("path")||v.object.contains("animation")||v.object.contains("attention")||v.object.contains("talks")||v.object.contains("lines")||v.object.contains("then"))return why="world objects require a rigid model without actor interaction, animation or paths",false;
+                if(v.object.contains("light_spot"))return why="light_spot is a mod actor's (a lamp: \"kind\": \"mod\"), not a world object's",false;
                 if(collision.get("mesh").type!=Value::Null){
                     if(!keys(collision,{"mesh"})||!id(collision.get("mesh")))return why="invalid collision mesh reference",false;
                     a.collision_mesh=collision.get("mesh").text;
@@ -640,6 +713,17 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             if(radius.type!=Value::Number||height.type!=Value::Number||!std::isfinite(radius.number)||!std::isfinite(height.number)||radius.number<=0||radius.number>1000||height.number<=0||height.number>2000)return why="collision radius must be 0..1000 and height 0..2000 (exclusive zero)",false;
             const auto mode=collision.get("mode").string();if(mode!="solid"&&mode!="pushable")return why="collision mode must be solid or pushable",false;
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
+            }
+            if(const auto& ls=v.get("light_spot");ls.type!=Value::Null){  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+                auto vec=[](const Value& p,WorldPoint& out){if(p.type!=Value::Object||p.object.size()!=3)return false;double c[3];int k=0;for(const char* ax:{"x","y","z"}){const Value& n=p.get(ax);if(n.type!=Value::Number||!std::isfinite(n.number)||std::fabs(n.number)>30000)return false;c[k++]=n.number;}out={float(c[0]),float(c[1]),float(c[2])};return true;};
+                if(!keys(ls,{"spot","lens","radius","strength","color"})||!vec(ls.get("spot"),a.light_spot.spot)||(ls.get("lens").type!=Value::Null&&!vec(ls.get("lens"),a.light_spot.lens)))
+                    return why="light_spot is {spot: {x, y, z} in the actor's frame (the lit spot's centre), lens (where the light leaves, default its origin), radius, strength, color}",false;
+                if(ls.get("radius").type!=Value::Null){const Value& r=ls.get("radius");if(r.type!=Value::Number||!(r.number>=light_spot::kMinRadius&&r.number<=light_spot::kMaxRadius))return why="light_spot radius is 20..5000",false;a.light_spot.radius=float(r.number);}
+                if(ls.get("strength").type!=Value::Null){const Value& r=ls.get("strength");if(r.type!=Value::Number||!(r.number>=light_spot::kMinStrength&&r.number<=light_spot::kMaxStrength))return why="light_spot strength is 0.1..4",false;a.light_spot.strength=float(r.number);}
+                if(ls.get("color").type!=Value::Null){const std::string c=ls.get("color").string();if(c.size()!=7||c[0]!='#'||c.find_first_not_of("0123456789abcdefABCDEF",1)!=std::string::npos)return why="light_spot color is \"#rrggbb\"",false;a.light_spot.rgb=uint32_t(std::stoul(c.substr(1),nullptr,16));}
+                light_spot::Spot probe;const WorldPoint& L=a.light_spot.lens,&S=a.light_spot.spot;
+                if(!light_spot::make({L.x,L.y,L.z},{S.x,S.y,S.z},a.light_spot.radius,a.light_spot.rgb,probe,a.light_spot.strength))return why="light_spot: the lens on the spot, or more than 300 m from it",false;
+                a.light_spot.enabled=true;
             }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}
@@ -680,7 +764,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         if(a.actor!="sign"&&a.actor!="resident"&&a.actor!="chest"&&!prop&&!switch_actor&&!door&&!enemy&&!(a.actor=="mod"&&a.kind=="mod"))return why="unknown or unsupported flag-setting actor: "+a.actor,false;
         if(!place(v,a.stage,a.room)||!point(v.get("position"),a.position))return why="actor "+a.id+": invalid stage, room or position",false;
         if(v.get("rotation").type!=Value::Null&&!point(v.get("rotation"),a.rotation,360))return why="invalid actor rotation",false;
-        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,10)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
+        if(v.get("scale").type!=Value::Null&&(!point(v.get("scale"),a.scale,kMaxActorScale)||a.scale.x<=0||a.scale.y<=0||a.scale.z<=0))return why="invalid actor scale",false;
         if(v.object.contains("group")){if(!id(v.get("group"))||!a.world_object()||a.behaviour!="static")return why="actor "+a.id+": group names the composition of static world objects it belongs to (an id)",false;a.group=v.get("group").text;}
         if((v.object.contains("buoyancy")||v.object.contains("drift")||v.object.contains("anchor"))&&!a.water_object())return why="motion settings require floating or drifting behaviour",false;
         // a kit model: a static world object turned about the vertical axis only, at its own size (as game pieces)
@@ -817,7 +901,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                     if(!declared(m,"items",value.text.substr(5)))return why="chest item names an undeclared mod item (item:<id> of \"items\")",false;
                     a.item_mod=value.text.substr(5);a.item_game=kChestModItem;
                 }else if(!(value.type==Value::String&&(a.item_game=chest_game_item(value.text))))
-                    return why="chest item must be rupee_green, rupee_blue, rupee_yellow, rupee_red, rupee_purple, rupee_orange, rupee_silver, heart_piece, heart_container or item:<id>",false;
+                    return why=std::string("chest item must be green_rupee, blue_rupee, yellow_rupee, red_rupee, purple_rupee, orange_rupee, silver_rupee, heart_piece, heart_container or item:<id> (")+game_item_names::kAliasNote+")",false;
             }
             else return why="unsupported named actor parameter: "+key,false;
         }
@@ -874,6 +958,76 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     }
     return game_object_budget(out,why)&&game_piece_budget(out,why);
 }
+// A scene walk of a placed resident (a Windfall villager): played as the game plays its villagers in a demo, a
+// position track along the points at the walk's speed and a turning track, the villager on its own walk while
+// the track moves it and its wait when it stands (story_demo.cpp: a demo's character of the people class). The
+// villagers with a walk of their own walk (uo1-uo3, um1-um2; story_resident_types.h kWalkers); speed (units a
+// second) 0.5 to 2 times the villager's own pace (default: its pace). The first point is where it starts (it
+// is put there), the last where it stands after; between them it keeps to the floor (a slope, stairs: the demo's
+// "ground"). `demo`: the walk as a demo step ("type": "demo").
+namespace world_manifest {
+inline constexpr unsigned kResidentTurnFrames=4;  // demo frames (30 a second) a corner's turn takes on each side of it
+inline const char* resident_code(const Value& m,const std::string& name){
+    for(const auto& a:m.get("actors").array)if(a.get("id").string()==name&&a.get("parameters").get("resident").type==Value::String)return a.get("parameters").get("resident").text.c_str();
+    return nullptr;
+}
+// `eye`/`target`: the view the scene shows before it (its camera holds through the walk); none: a view of the whole walk
+inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::string& why,const WorldPoint* eye=nullptr,const WorldPoint* target=nullptr){
+    const std::string who=st.get("actor").string();
+    const char* code=resident_code(m,who);const auto* type=code?story_resident_types::find(code):nullptr;
+    const auto* walker=type?story_resident_types::walker(type->subtype):nullptr;
+    if(!walker||walker->borrowed>=0)return why="walk: resident "+who+" ("+(code?code:"?")+") has no walk of its own; a walk step moves uo1, uo2, uo3, um1 and um2 (others: move)",false;
+    if(st.object.contains("quest_place"))return why="walk: a resident walks along points, not to a quest_place",false;
+    const auto& points=st.get("points");
+    if(points.type!=Value::Array||points.array.size()<2||points.array.size()>16)return why="walk needs 2..16 points",false;
+    std::vector<WorldPoint> at;
+    for(const auto& v:points.array){WorldPoint q;if(!keys(v,{"x","y","z"})||!point(v,q))return why="invalid walk point",false;if(!at.empty()&&std::hypot(double(q.x)-at.back().x,double(q.z)-at.back().z)<=1)return why="walk points need horizontal separation",false;at.push_back(q);}
+    double speed=walker->pace;
+    if(st.object.contains("speed")){const auto& v=st.get("speed");if(v.type!=Value::Number||!std::isfinite(v.number))return why="walk speed must be a number",false;speed=v.number;}
+    const double lo=walker->pace*story_resident_types::kMinPaceFactor,hi=walker->pace*story_resident_types::kMaxPaceFactor;
+    if(speed<lo-0.001||speed>hi+0.001){char text[160];std::snprintf(text,sizeof text,"walk speed for %s must be %.0f to %.0f units a second (its own pace %.0f)",walker->code,lo,hi,walker->pace);return why=text,false;}
+    // the frames each point is reached at (30 a second), the direction of each stretch (degrees, unwrapped)
+    std::vector<unsigned> frame{0};std::vector<double> yaw;
+    for(size_t i=1;i<at.size();++i){
+        const double dx=double(at[i].x)-at[i-1].x,dy=double(at[i].y)-at[i-1].y,dz=double(at[i].z)-at[i-1].z;
+        frame.push_back(frame.back()+std::max(1u,unsigned(std::ceil(std::sqrt(dx*dx+dy*dy+dz*dz)/speed*30.0))));
+        double a=std::atan2(dx,dz)*180.0/3.14159265358979323846;
+        if(!yaw.empty()){while(a-yaw.back()>180)a-=360;while(a-yaw.back()<-180)a+=360;}
+        yaw.push_back(a);
+    }
+    const unsigned frames=frame.back()+8;  // a few still frames: the villager is on its wait when the demo ends
+    if(frames>demo_scene::kMaxFrames)return why="walk: too long for one walk at this speed (over five minutes)",false;
+    auto vec=[](double x,double y,double z){Value v;v["x"]=x;v["y"]=y;v["z"]=z;return v;};
+    auto key=[](unsigned f,Value v){Value k;k["frame"]=double(f);k["value"]=std::move(v);return k;};
+    Value position,rotation;position["curve"]="linear";rotation["curve"]="linear";
+    position["keys"].type=Value::Array;rotation["keys"].type=Value::Array;
+    for(size_t i=0;i<at.size();++i)position["keys"].array.push_back(key(frame[i],vec(at[i].x,at[i].y,at[i].z)));
+    rotation["keys"].array.push_back(key(0,vec(0,yaw[0],0)));
+    for(size_t i=1;i+1<at.size();++i){  // a corner: turning from the stretch before to the one after around the point
+        const unsigned last=unsigned(rotation["keys"].array.back().get("frame").number);
+        const unsigned before=frame[i]>kResidentTurnFrames?frame[i]-kResidentTurnFrames:0,after=std::min(frame[i]+kResidentTurnFrames,frame[i+1]);
+        if(before>last)rotation["keys"].array.push_back(key(before,vec(0,yaw[i-1],0)));
+        if(after>unsigned(rotation["keys"].array.back().get("frame").number))rotation["keys"].array.push_back(key(after,vec(0,yaw[i],0)));
+    }
+    Value actor;actor["id"]="walker";actor["character"]=who;actor["position"]=std::move(position);actor["rotation"]=std::move(rotation);actor["ground"]=true;  // on the floor between its points (a slope, stairs)
+    demo=Value();demo["type"]="demo";demo["frames"]=double(frames);demo["actors"].type=Value::Array;demo["actors"].array.push_back(std::move(actor));
+    // the camera: a demo without one would take the game's own view behind Link
+    WorldPoint e{},t{};
+    if(eye&&target){e=*eye;t=*target;}
+    else{
+        double lo[3]={1e30,1e30,1e30},hi[3]={-1e30,-1e30,-1e30};
+        for(const auto& q:at){const double c[3]={q.x,q.y,q.z};for(int k=0;k<3;++k){lo[k]=std::min(lo[k],c[k]);hi[k]=std::max(hi[k],c[k]);}}
+        const double cx=(lo[0]+hi[0])/2,cy=(lo[1]+hi[1])/2,cz=(lo[2]+hi[2])/2,r=std::max(100.0,std::hypot(hi[0]-lo[0],hi[2]-lo[2])/2);
+        double dx=double(at.back().x)-at.front().x,dz=double(at.back().z)-at.front().z;const double len=std::hypot(dx,dz);
+        if(len<1){dx=1;dz=0;}else{dx/=len;dz/=len;}
+        t={float(cx),float(cy+80),float(cz)};
+        e={float(cx+dz*(r*2+400)),float(cy+r*0.8+250),float(cz-dx*(r*2+400))};  // beside the way it walks, a little above
+    }
+    auto held=[&](const WorldPoint& q){Value tr;tr["curve"]="linear";tr["keys"].type=Value::Array;tr["keys"].array.push_back(key(0,vec(q.x,q.y,q.z)));return tr;};
+    demo["camera"]["eye"]=held(e);demo["camera"]["target"]=held(t);
+    return true;
+}
+}  // namespace world_manifest
 inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestScene>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("scenes");
     if(list.type==Value::Null)return true;
@@ -887,12 +1041,14 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(s.trigger=="talk")trigger_keys=keys(trigger,{"type","actor"});
             else if(s.trigger=="quest_step")trigger_keys=keys(trigger,{"type","quest","step"});
             else if(s.trigger=="salvage")trigger_keys=keys(trigger,{"type","chart"});
+            else if(s.trigger=="code")trigger_keys=keys(trigger,{"type"});  // played by the mod's code (wwhd_scene_play), nothing else starts it
             if(!trigger_keys)return why="unknown scene trigger or field",false;
             if(s.trigger=="room"||s.trigger=="area"){if(!place(trigger,s.stage,s.room))return why="invalid scene room trigger",false;if(s.trigger=="area"){if(!point(trigger.get("position"),s.position)||trigger.get("radius").type!=Value::Number||!std::isfinite(trigger.get("radius").number)||trigger.get("radius").number<=0||trigger.get("radius").number>10000)return why="invalid scene area trigger",false;s.radius=float(trigger.get("radius").number);
                 if(trigger.object.contains("again")){if(trigger.get("again").type!=Value::Bool)return why="a scene area trigger's again is true or false",false;s.again=trigger.get("again").boolean;}}}
             else if(s.trigger=="talk"){s.actor=trigger.get("actor").string();if(!declared(m,"actors",s.actor))return why="unknown trigger actor",false;}
             else if(s.trigger=="quest_step"){s.quest=trigger.get("quest").string();if(!integer(trigger.get("step"),1,254)||!quest_step(m,s.quest,unsigned(trigger.get("step").number)))return why="unknown trigger quest step",false;s.quest_step=unsigned(trigger.get("step").number);}
             else if(s.trigger=="salvage"){s.chart=trigger.get("chart").string();if(!declared(m,"charts",s.chart))return why="unknown trigger chart",false;}
+            else if(s.trigger=="code"){}
             else return why="unknown scene trigger",false;
         }
         if(v.object.contains("native")){
@@ -914,7 +1070,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             if(st.object.contains("next")){if(!id(st.get("next")))return why="invalid scene successor id",false;p.next=st.get("next").text;explicit_graph=true;}
             auto fields=st;fields.object.erase("id");fields.object.erase("next");
             bool step_keys=false;
-            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","pan","eye_to","target_to","frames","seconds"});
+            if(type=="camera")step_keys=keys(fields,{"type","eye","target","target_actor","target_joint","pan","eye_to","target_to","frames","seconds"});
             else if(type=="say")step_keys=keys(fields,{"type","actor","text","frames","seconds","voice"});
             else if(type=="move")step_keys=keys(fields,{"type","actor","position","frames","seconds"});
             else if(type=="face")step_keys=keys(fields,{"type","actor","position","target_actor"});
@@ -923,15 +1079,19 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="fade")step_keys=keys(fields,{"type","direction","frames","seconds"});
             else if(type=="end")step_keys=keys(fields,{"type","then"});
             else if(type=="camera_path")step_keys=keys(fields,{"type","points","easing"});
-            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","eye_offset","target_offset","half_life","frames","seconds"});
+            else if(type=="camera_follow")step_keys=keys(fields,{"type","actor","joint","eye_offset","target_offset","half_life","frames","seconds"});
             else if(type=="animation")step_keys=keys(fields,{"type","actor","clip","blend_seconds","loop"});
             else if(type=="walk")step_keys=keys(fields,{"type","actor","points","quest_place","speed","frames","seconds"});
+            else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
             else if(type=="music")step_keys=keys(fields,{"type","cue","action","fade_frames"});
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
-            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
+            if(type=="camera"){p.kind=SceneStep::Kind::Camera;timed=true;if(!point(st.get("eye"),p.eye))return why="camera needs an eye",false;if(st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown camera character",false;}else if(!point(st.get("target"),p.target))return why="camera needs a target",false;
+                // target_joint: a bone of the character's model (a mod actor with a skinned model), as the game's cameras aim
+                // at a joint's matrix (its translation), not the actor's origin
+                if(st.object.contains("target_joint")){if(p.target_actor.empty()||!mod_character(m,p.target_actor,true)||!bone_name(st.get("target_joint")))return why="camera target_joint names a bone of target_actor, a mod actor with a skinned model",false;p.target_joint=st.get("target_joint").text;}if(st.get("pan").type!=Value::Null){if(st.get("pan").type!=Value::Bool)return why="pan must be boolean",false;p.pan=st.get("pan").boolean;if(p.pan&&(!point(st.get("eye_to"),p.eye_to)||!point(st.get("target_to"),p.target_to)))return why="pan needs eye_to and target_to",false;}}
             else if(type=="say"){p.kind=SceneStep::Kind::Say;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!lines(st.get("text"),p.text))return why="say needs a known character and text",false;
                 if(st.object.contains("voice")&&!text_voice::parse(st.get("voice"),p.voice,why))return why="say: "+why,false;}
             else if(type=="move"||type=="face"){p.kind=type=="move"?SceneStep::Kind::Move:SceneStep::Kind::Face;timed=type=="move";p.actor=st.get("actor").string();if(!character(m,p.actor))return why="unknown scene character",false;if(!resident_character(m,p.actor)&&!mod_character(m,p.actor))return why="move/face requires a placed resident or mod actor",false;if(type=="face"&&st.get("target_actor").type!=Value::Null){p.target_actor=st.get("target_actor").string();if(!character(m,p.target_actor))return why="unknown face target",false;}else if(!point(st.get("position"),p.position))return why="move/face needs a position",false;}
@@ -949,12 +1109,29 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 }
             }
             else if(type=="camera_follow"){
-                p.kind=SceneStep::Kind::CameraFollow;timed=true;p.actor=st.get("actor").string();if(!character(m,p.actor)||!scene_point(st.get("eye_offset"),p.eye_offset)||!scene_point(st.get("target_offset"),p.target_offset)||!camera_separated(p.eye_offset,p.target_offset))return why="invalid camera follow character or offsets",false;if(st.object.contains("half_life")&&!number(st.get("half_life"),0,10,p.half_life))return why="invalid camera follow half_life",false;
+                p.kind=SceneStep::Kind::CameraFollow;timed=true;p.actor=st.get("actor").string();
+                if(st.object.contains("joint")){if(!mod_character(m,p.actor,true)||!bone_name(st.get("joint")))return why="camera_follow joint names a bone of actor, a mod actor with a skinned model",false;p.target_joint=st.get("joint").text;}if(!character(m,p.actor)||!scene_point(st.get("eye_offset"),p.eye_offset)||!scene_point(st.get("target_offset"),p.target_offset)||!camera_separated(p.eye_offset,p.target_offset))return why="invalid camera follow character or offsets",false;if(st.object.contains("half_life")&&!number(st.get("half_life"),0,10,p.half_life))return why="invalid camera follow half_life",false;
             }
             else if(type=="animation"){
                 p.kind=SceneStep::Kind::Animation;p.actor=st.get("actor").string();if(!mod_character(m,p.actor,true)||!id(st.get("clip")))return why="animation needs an owned skinned actor and clip",false;p.clip=st.get("clip").text;
                 if(st.object.contains("blend_seconds")&&!number(st.get("blend_seconds"),0,10,p.blend_seconds))return why="invalid animation blend_seconds",false;
                 if(st.object.contains("loop")){if(st.get("loop").type!=Value::Bool)return why="animation loop must be boolean",false;p.loop=st.get("loop").boolean;}
+            }
+            else if(type=="walk"&&resident_character(m,st.get("actor").string())){
+                // a villager's walk: a demo of it (resident_walk_demo); it lasts as its points and speed say
+                // the view before it holds (a camera step's, a camera path's last, a demo's last), else one of the whole walk
+                const WorldPoint* eye=nullptr;const WorldPoint* target=nullptr;WorldPoint e{},t{};
+                for(auto it=s.steps.rbegin();it!=s.steps.rend()&&!eye;++it){
+                    if(it->kind==SceneStep::Kind::Camera&&it->target_actor.empty()){e=it->pan?it->eye_to:it->eye;t=it->pan?it->target_to:it->target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::CameraPath&&!it->camera_keys.empty()){e=it->camera_keys.back().eye;t=it->camera_keys.back().target;eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Demo&&it->demo&&!it->demo->eye.keys.empty()&&!it->demo->target.keys.empty()){const auto& a=it->demo->eye.keys.back().value;const auto& b=it->demo->target.keys.back().value;e={a.x,a.y,a.z};t={b.x,b.y,b.z};eye=&e;target=&t;}
+                    else if(it->kind==SceneStep::Kind::Camera||it->kind==SceneStep::Kind::CameraFollow)break;  // a view that follows someone: the walk's own
+                }
+                Value walk;if(!resident_walk_demo(m,st,walk,why,eye,target))return false;
+                p.kind=SceneStep::Kind::Demo;p.actor=st.get("actor").string();demo_scene::Demo demo;
+                if(!demo_scene::parse(walk,demo,why))return why="walk: "+why,false;
+                p.frames=std::min<unsigned>(kMaxSceneFrames,demo.frames*2+120+2*demo_start_gate::kLimitTicks);
+                p.demo=std::move(demo);
             }
             else if(type=="walk"){
                 p.kind=SceneStep::Kind::Walk;timed=true;p.actor=st.get("actor").string();if(!mod_character(m,p.actor,true)||!number(st.get("speed"),0,1500,p.speed,true))return why="walk needs an owned skinned actor and bounded speed",false;
@@ -983,6 +1160,15 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 if(st.object.contains("scale")&&!number(st.get("scale"),0.1,4,p.particle_scale))return why="particle scale must be 0.1..4",false;
                 if(st.object.contains("alpha")){if(!integer(st.get("alpha"),0,255))return why="particle alpha must be 0..255",false;p.particle_alpha=unsigned(st.get("alpha").number);}
             }
+            else if(type=="switch"){
+                // a switch of the mod stage Link is in (as the game's actors switch dSv_info's stage bits): the game's own
+                // actors watching it (a gate, the water) react as in play, ordering their own event when the scene ends
+                p.kind=SceneStep::Kind::Switch;const auto& sw=st.get("switch");
+                if(sw.type==Value::String){if(!id(sw))return why="switch step: switch is a switch name of the mod's stages or a number 0..127",false;p.switch_name=sw.text;}
+                else if(!integer(sw,0,127))return why="switch step: switch is a switch name of the mod's stages or a number 0..127",false;
+                else p.switch_no=int(sw.number);
+                if(st.object.contains("on")){if(st.get("on").type!=Value::Bool)return why="switch step: on is true or false",false;p.switch_on=st.get("on").boolean;}
+            }
             else if(type=="demo"){
                 p.kind=SceneStep::Kind::Demo;demo_scene::Demo demo;
                 if(!demo_scene::parse(fields,demo,why))return why="demo step: "+why,false;
@@ -1004,7 +1190,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             for(auto&choice:step.choices){if(!resolve_next(choice.next,choice.next_step))return why="choice must name a forward step",false;step.successors.push_back(choice.next_step);}
             graph.push_back({step.frames,step.kind==SceneStep::Kind::End,step.successors});
         }
-        if(!story_scenes::valid_graph(graph))return why="scene graph must be reachable, forward, bounded and end on every path",false;
+        if(!story_scenes::valid_graph(graph)){std::vector<std::string> names;for(const auto& st:s.steps)names.push_back(st.id);why="scene "+s.id+": "+story_scenes::graph_problem(graph,names);return false;}
         out.push_back(std::move(s));
     }return true;
 }

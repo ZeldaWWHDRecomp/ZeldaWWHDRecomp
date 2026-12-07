@@ -265,11 +265,15 @@ it breaks:
 
 | | static model | skinned model |
 | --- | --- | --- |
-| file | glTF 2.0 binary (`.glb`), up to 8 MB | the same |
+| file | glTF 2.0 binary (`.glb`), up to 64 MB | the same |
 | mesh | one mesh, plain triangles in up to 32 primitives, up to 8192 triangles and 4096 vertices | the same, every primitive skinned by one skin |
 | material | up to 16 materials, each with an embedded PNG base colour on UV0 (opaque or `MASK` cut-out), up to 512 × 512 pixels each and 1 MiB for all textures | the same |
 | bones | none | 1 to 32, unit scale, one connected hierarchy |
 | clips | none | up to 8, each up to 900 frames, distinct lower-case names |
+
+A file over the vertex, triangle or texture limits but within those of a detailed model (24,576 vertices, 16,384
+triangles, textures up to 2048 × 2048 and 23 MiB compressed) is accepted as one: the model gets `"detail": "high"`
+([Detailed models](mod-sdk-v3.md#detailed-models)).
 
 **Import into the package** copies the file into the mod's `models` folder and adds the model. The editor
 prepares it for the game while you work; when the status bar says it is ready, actors can use it without
@@ -298,7 +302,8 @@ check lists what the import will change, and the import changes it in the copy i
 - **Textures**: a JPEG, a 16-bit or palette PNG is converted to a plain PNG; a texture over 512 pixels, or
   of a size the game can't take (width a multiple of 64, height of 8), is scaled to the nearest size it
   takes; when all textures of the model together are over 1 MiB, the largest are halved until they fit.
-  A file of up to 64 MB can be imported this way; the model in the package is at most 8 MB.
+  A file of up to 64 MB can be imported this way. The import makes a standard model; to keep larger textures, copy a
+  file that fits a detailed model into the package as it is.
 - Normal, occlusion, emissive and metal/roughness textures and optional glTF extensions (specular, IOR)
   are left out.
 
@@ -448,7 +453,7 @@ water as soon as the game has prepared it (a few seconds).
 The window checks the drawing as it changes and lists what is wrong in red (warnings in yellow): an
 outline that crosses itself, too few or too many points, a pond whose water is above the highest ground of
 its sea square (the game doesn't find water there; see [Water](world-objects.md#water)), too many
-triangles for the water surface or the collision, a mod that would have more than 8 models (a body of water
+triangles for the water surface or the collision, a mod that would have more than 16 models (a body of water
 takes two), and what it would be in the way of: the island's people and their routes, doors, chests, event
 areas and other mods' objects (its floor and banks may meet the island's ground, and the ground of your mod's own
 objects it lies on, such as an island ground or a terrace: of those only what rises through the water counts). The outline turns red in
@@ -981,18 +986,28 @@ A script that plays as Link needs these:
   of a fall or a hit.
 - Commands that change the game (`set_stage_switch`, `reset_stage_save`) run at once from a script: the script runs
   on the game thread.
+- **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
+  stick for some frames (60 a second), as a player would, including on the title screen and in its file select
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
+  `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
+  (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
+  `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
+  `"how": "remove"` only deletes them (no drop, no death switch).
 
 | Command | Parameters | What it does |
 | --- | --- | --- |
 | `help` | `command`? | the commands and their parameters |
-| `list_mods` | | the active mods the editor can open |
-| `open_mod` | `mod` | open another mod |
+| `list_mods` | | the active mods the editor can open; a code-only package (a guest or native mod with no actors, models, scenes or quests, such as a test bot) is listed with `code_only` and `editable: false` |
+| `open_mod` | `mod` | open another mod; a code-only package opens for `check_package` only (the editor never opens one by itself) |
 | `new_mod` | `id`, `name`, `author`?, `description`?, `stages`?, `confirm` | create a new, empty mod, turn it on in the current mod profile and open it (needs `"confirm": true`; refused when the id is taken); `"stages": true` makes a mod of stages only, which needs no Story Notebook |
-| `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content |
-| `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it |
+| `list_actors`, `list_models`, `list_scenes`, `list_quests` | `mod`? | the open mod's content; `list_scenes` also lists the shots its stages play by their own code (`source` `stage_event`, id `stage:<stage>/<event>`: a gate's camera shot, a room's water shot, a crystal switch's), beside its data scenes (`source` `data`) |
+| `get_actor`, `get_scene` | `id`, `mod`? | one entry as the manifest declares it; a stage scene read-only: what orders it, its camera in the world, its hold, its cuts and how it previews. The scene commands (`get_scene`, `set_scene`, `remove_scene`, `duplicate_scene`, `add_scene`) also take the scene as `scene`, as the step commands do; `set_scene_choice` takes `text` for `label` |
 | `list_actor_types` | | what `add_actor` places, and what appears without a restart |
 | `list_game_objects` | `category`?, `query`? | the game's own objects `add_actor` places as `game:<id>`, with variants, limits and whether your game files have them, and island buildings it places as `piece:<id>` (`state`: preparing, ready or the reason it failed) |
-| `add_actor` | `type`, `id`?, `at`? (`link`, `camera`, `position`), `position`?, `stage`?, `room`?, `angle`?, `snap`?, `model`?, `options`?, `mod`? | place a new actor (on the ground unless `snap` is false); `type` `game:<id>` places a game object (`options.variant`), `piece:<id>` an island building (made from your game files first: `state`, `note`); a model made away from its origin goes to the room's origin ([Models made on an island export](#models-made-on-an-island-export)) |
+| `add_actor` | `type`, `id`?, `at`? (`link`, `camera`, `position`), `position`?, `stage`?, `room`?, `angle`?, `snap`?, `model`?, `options`?, `mod`? | place a new actor (on the ground unless `snap` is false); `type` `game:<id>` places a game object (`options.variant`), `piece:<id>` an island building (made from your game files first: `state`, `note`); a model made away from its origin goes to the room's origin ([Models made on an island export](#models-made-on-an-island-export)) An own mod stage is `"stage:<mod>/<id>"`, `"stage:<id>"` or the stage's id; an actor in one of the mod's stages is stored as `"stage:<id>"` (`list_actors` adds its `game_stage`), as are a room path's and a scene's room / area trigger's place: never the stage's game name, which can differ on another computer |
 | `remove_actor` | `id`, `confirm`, `mod`? | remove an actor (needs `"confirm": true`) |
 | `duplicate_actor` | `id`, `new_id`?, `offset`?, `mod`? | a copy next to it, with flags of its own |
 | `place_actor` | `id`, `at` (`link`, `camera`, `ground`, `position`), `position`?, `snap`?, `mod`? | move an actor to Link, the camera, the ground below it or a position |
@@ -1023,8 +1038,8 @@ A script that plays as Link needs these:
 | `preview_dialogue` | `id`?, `lines`?, `close`?, `mod`? | show lines in the game's message box (or hide it) |
 | `pick` | `origin`, `direction`, `range`? | the first ground a ray meets |
 | `ground` | `position` | the ground height below a point |
-| `focus` | `id` or `position`, `distance`?, `yaw`?, `eye`?, `mod`? | fly the camera to an actor (a world object: its whole extent in view) or a place; `distance` back, looking along `yaw` degrees, or from `eye` (any height, below an island say) |
-| `check_model` | `file`, `kit`?, `materials`?, `material`? | check a `.glb` file; `import_fixes` lists what the import would change ([What the import fixes](#what-the-import-fixes-for-you)); with `kit`, checked as a model with game materials and `kit_report` says which of its materials are the room's, which have their own texture and which are neither |
+| `focus` | `id` or `position`, `distance`?, `yaw`?, `eye`?, `mod`? | fly the camera to an actor (a world object: its whole extent in view) or a place; `distance` back, looking along `yaw` degrees, or from `eye` (any height, below an island say) In Play it stops Play first (the answer's `note` says so) and the editor's view comes back looking there; during a scene preview it is refused (`stop_scene` first). |
+| `check_model` | `file`, `kit`?, `materials`?, `material`?, `archive`?, `game_model`? | check a `.glb` file; `import_fixes` lists what the import would change ([What the import fixes](#what-the-import-fixes-for-you)); with `kit`, checked as a model with game materials and `kit_report` says which of its materials are the room's, which have their own texture and which are neither; with `archive`, checked as clips for that game character's model (kind `game_clips`: animations only, no meshes): `clips`, `joints` (the ones the clips move), and `joints_checked` with the game model's joints (`game_joints`), or `joints_note` when this computer can't read the game's model |
 | `import_model` | `file`, `id`?, `confirm`?, `kit`?, `materials`?, `material`?, `mod`? | copy a `.glb` into the mod and add the model, fixed where it can be (`fixes`); with `kit`, a model with game materials ([Game materials](world-objects.md#game-materials)) |
 | `set_model_kit` | `model`, `kit`?, `materials`?, `material`?, `mod`? | change a kit model's kit room and material names; built again, live |
 | `replace_model` | `model`, `file`?, `mod`? | a model's new version under the same id: its placements keep their places and show it, collision included, when it is prepared; the file before is kept as `models/.previous/<file>`; not an undo step ([Replacing, watching and removing a model](#replacing-watching-and-removing-a-model)) |
@@ -1044,26 +1059,28 @@ A script that plays as Link needs these:
 | `get_water` | `id`, `mod`? | a body of water's parameters in world units, a river's steps and levels |
 | `set_scene` | `id`, `property` (`trigger`, `steps`, `native`), `value`, `mod`? | (`null` removes a trigger or the native version) |
 | `set_quest_step` | `quest`, `step`, `property`, `value`, `mod`? | `place` is `{x, z}` at sea, or inside a building `{stage, room, sea: {x, z}, point}` (or `x`, `y`, `z` instead of `point`); `available` may use `flag` and `not_flag` (a flag id or a list) with its `text` |
+| `batch` | `commands`, `mod`? | several changes of the open mod as one: `commands` is `[{command, params}]` (1 to 64) in order; each runs as on its own (its error stops the batch and names it: `commands[1] (set_stage_field): ...`), the package rules are checked once on the result, one undo step, and on any error nothing is kept. For states that only exist as a whole: a small-key door with its key chest, a switch and the gate it opens renamed together (`sets` and `switch` at once), a scene step that branches are pointed to. Only changes that need no confirmation and no file (those run on their own) |
 | `undo`, `redo`, `history` | | |
 | `validate` | `mod`? | the checks, with the first problem |
-| `check_package` | `mod`? | every problem, each with what it is about |
+| `check_package` | `mod`? | every problem, each with what it is about; for a code-only package what applies to code: the manifest, the guest module (`mod.elf`) in the package, the mod manager's state (refused, build failed, not enabled, active after a restart, code not confirmed) and each dependency (installed, active); `cannot_edit` says why the editor can't change it. A note that only informs has `"severity"` `info` or `warning` and doesn't make it invalid |
 | `restart_and_return` | `confirm` | save every changed package, start the game again with the same arguments and put Link back where he is (after you choose the Quest Log), in Play or test mode as before (needs `"confirm": true`; not on Android) |
 | `save_package` | `confirm`, `mod`? | write `manifest.json` (needs `"confirm": true`) |
 | `revert_package` | `confirm`, `mod`? | forget unsaved changes (needs `"confirm": true`) |
-| `export_package` | `path`, `confirm`, `mod`? | check, then write the package into a new or empty folder |
+| `export_package` | `path`, `confirm`, `mod`? | check, then write the package into a new or empty folder Over MCP `path` may be left out (a new folder `<mod>-<date>` in the editor's export folder) or relative (inside that folder). |
 | `reload_room` | | enter the current room again |
 | `list_locations` | `group`? | warp destinations (`Islands`, `Rooms`, `Mod stages`, `Quest`) |
 | `warp` | `stage`, `room`, `point`?, `position`?, `angle`?, `play`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"`; `"play": true` hands Link the controls once he has arrived |
 | `import_ground` | `file`, `as`?, `confirm`?, `mod`? | copy a room's `.glb` into the package (`assets/<name>.glb`), with its parts, the parts without UVs and its material names |
 | `import_texture` | `file`, `as`?, `confirm`?, `mod`? | copy a picture (an 8-bit RGB or RGBA `.png`, 64..1024 wide in steps of 64, 8..1024 high in steps of 8) into the package (`assets/<name>.png`) for a room's `textures`, which replace kit textures' pictures in that room only ([mod-stages.md](mod-stages.md#new-pictures-for-kit-textures)) |
-| `place_in_stage` | `stage`, `what`, `at`?, `position`?, `room`?, `id`?, `point`?, `to`?, `to_room`?, `to_point`?, `lock`?, `switch`?, `back_switch`?, `item`?, `actor`?, `variant`?, `size`?, `style`?, `height`?, `after`?, `angle`?, the puzzle fields?, `mod`? | put a spawn, an exit box, a door (`lock` `none`, `small_key`, `boss`, `shutter` with a `switch` name or number, `enemies`, or `sealed` with `to_room` the room Link is in; `back_switch` its back bars), a return warp, a chest (`item`, `appears_on_switch`, `appears_when_enemies_dead`, `locked_until_switch`), an enemy (`actor`, `variant`, and an Armos's `wake_radius` and `wakes_on_switch`, a Peahat's `notice_m`, `notice_height_m` and a Star Gyre's `leash_m` and `appears_on_switch`, a Wizzrobe's `appears_on_switch` and `path_points`, its `path`; [mod stages](mod-stages.md#enemies)), a pot, the game's lava floor (`"what": "lava"`, `size` `{x, z}` in game units, default 1000 by 1000, its surface at Link's feet) or the heat haze over it (`heat_shimmer`) of a stage where Link stands; a piece of the puzzle kit or decoration: `crystal_switch`, `floor_switch`, `torch`, `fire` or `lava_flame` 1.5 m ahead facing Link, `and_switch`, `area_switch` or `light` at his feet, with the manifest's fields (`sets`, `inputs`, `seconds`, `hold`, a crystal switch's `camera`, `weight`, `stays_down`, `style`, `lit`, `mode`, `radius`, `height`, `once`, `timing`, a light's `brightness`, a fire's `stops_on`; [mod stages](mod-stages.md#switches-and-puzzles)); one of the game's props (`"what": "decoration"` with its `variant` and `scale`) 1.5 m ahead facing Link, or an ambient effect (`"what": "ambient"` with its `variant`, a snow or dust area's `radius_m` and `height_m`, the fireflies' `count`) at his feet ([mod stages](mod-stages.md#decorations-and-ambient-effects)); a moving platform or trap: `moving_platform` (at Link's feet; without `path_points` it goes 5 m ahead and back), `elevator`, `rotating_platform`, `floor_spikes` or `spike_wall` at his feet, `blade_trap` (across his way, 6 m to each side, or `to` its far end) or `beamos` 3 m ahead, with the manifest's fields (`switch`, `speed`, `loop`, `smooth`, `dwell_s`, `starts`, `axis`, `range_m`, `sound`; [mod stages](mod-stages.md#moving-platforms-and-traps)); a gate (`shutter` with its `variant`, `big_gate`, `drop_ladder`, `rising_stairs`, `light_bridge`) 3 m ahead with its front towards Link, with its `switch` and optional `camera`, `cutscene`, `length_m`, `tall` ([mod stages](mod-stages.md#gates-and-camera-shots)); standing in a game room, its entry. A lava floor's size changes with `set_stage_field` (`rooms/<n>/actors/<i>/size`) |
+| `place_in_stage` | `stage`, `what`, `at`?, `position`?, `room`?, `id`?, `point`?, `start`?, `door`?, `to`?, `to_room`?, `to_point`?, `lock`?, `switch`?, `back_switch`?, `item`?, `actor`?, `variant`?, `size`?, `style`?, `height`?, `after`?, `angle`?, the puzzle fields?, `mod`? | put a spawn (`start`: `stand`, `fall`, or `door` with `door` the door's index, default the room's nearest door: Link comes in through it into the room you stand in; the spawn goes to the room on the door's other side, which an exit or warp to it names, [mod stages](mod-stages.md)), an exit box, a door (`lock` `none`, `small_key`, `boss`, `shutter` with a `switch` name or number, `enemies`, or `sealed` with `to_room` the room Link is in; `back_switch` its back bars), a return warp, a chest (`item`, `appears_on_switch`, `appears_when_enemies_dead`, `locked_until_switch`), an enemy (`actor`, `variant`, and an Armos's `wake_radius` and `wakes_on_switch`, a Peahat's `notice_m`, `notice_height_m` and a Star Gyre's `leash_m` and `appears_on_switch`, a Wizzrobe's `appears_on_switch` and `path_points`, its `path`; [mod stages](mod-stages.md#enemies)), a pot, the game's lava floor (`"what": "lava"`, `size` `{x, z}` in game units, default 1000 by 1000, its surface at Link's feet) or the heat haze over it (`heat_shimmer`) of a stage where Link stands; a piece of the puzzle kit or decoration: `crystal_switch`, `floor_switch`, `torch`, `fire` or `lava_flame` 1.5 m ahead facing Link, `and_switch`, `area_switch` or `light` at his feet, with the manifest's fields (`sets`, `inputs`, `seconds`, `hold`, a crystal switch's `camera`, `weight`, `stays_down`, `style`, `lit`, `mode`, `radius`, `height`, `once`, `timing`, a light's `brightness`, a fire's `stops_on`; [mod stages](mod-stages.md#switches-and-puzzles)); one of the game's props (`"what": "decoration"` with its `variant` and `scale`) 1.5 m ahead facing Link, or an ambient effect (`"what": "ambient"` with its `variant`, a snow or dust area's `radius_m` and `height_m`, the fireflies' `count`) at his feet ([mod stages](mod-stages.md#decorations-and-ambient-effects)); a moving platform or trap: `moving_platform` (at Link's feet; without `path_points` it goes 5 m ahead and back), `elevator`, `rotating_platform`, `floor_spikes` or `spike_wall` at his feet, `blade_trap` (across his way, 6 m to each side, or `to` its far end) or `beamos` 3 m ahead, with the manifest's fields (`switch`, `speed`, `loop`, `smooth`, `dwell_s`, `starts`, `axis`, `range_m`, `sound`; [mod stages](mod-stages.md#moving-platforms-and-traps)); a gate (`shutter` with its `variant`, `big_gate`, `drop_ladder`, `rising_stairs`, `light_bridge`) 3 m ahead with its front towards Link, with its `switch` and optional `camera`, `cutscene`, `length_m`, `tall` ([mod stages](mod-stages.md#gates-and-camera-shots)); standing in a game room, its entry. A lava floor's size changes with `set_stage_field` (`rooms/<n>/actors/<i>/size`) With `"at": "position"` the thing stands exactly at `position` (not ahead of it); `angle` (degrees) is the way it faces, else as Link or the camera faces (a door without one says so in `angle_note`) |
 | `notebook_page` | `open`?, `give`? | open (or close with `false`) the Story Notebook's page over the game, as the player opens it; `screenshot` shows it. In test mode `"give": true` first puts the notebook into the loaded save, as its letter would |
 | `set_package_info` | `field` (`name`, `description`, `version`, `author`, `story_notebook`), `value`, `mod`? | the package's name, description, version or author; `story_notebook`: `required`, `optional` (the package plays without it, its story comes with it) or `none` |
 | `list_kit_materials` | `stage`, `room` | a kit room's materials for `materials`: their textures' names, how many of its triangles use each and the texture coordinates the room gives them (a range inside 0..1 marks an atlas); `main` is the default |
 | `export_glb` | `stage` and `room`, or `piece`; `name`?, `collision`?, `actors`?, `max_texture`? | a room of the game or a game piece as a `.glb` for Blender in your own exports folder: a reference only, never for sharing or for a mod ([Export the game's islands](world-objects.md#export-the-games-islands-for-reference)) |
 | `list_stage_templates` | `sky`?, `door`? | the stages of your game files a stage can take as its template: rooms, sky, door kinds, whether their music can be borrowed |
-| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)): rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number), its `game_switches` (the switches the game sets itself: each door's and enemy's number, `field` and `what`, [Switch numbers](mod-stages.md#switch-numbers-the-game-sets)) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
-| `add_stage` | `id`, `ground`, `template`?, `kind`?, `kit`?, `materials`?, `material`?, `spawn`?, `angle`?, `title`?, `music_like`?, `entrance`?, `entry`?, `mod`? | a new stage with one room whose ground is a `.glb` in the package; `kit` a room number of the template or `{"stage", "room"}` of any stage (as `add_room`) |
+| `get_stage` | `stage`, `mod`? | one stage as the manifest declares it, with `elements`: every spawn, actor, exit, camera zone, door, join, entry and warp with its `path` for `set_stage_field` (`rooms/0/actors/2`, `doors/1`) and its id, kind and position; each room's ground `bounds` (`min`, `max` in game units, the model's node transforms applied); `valid` and the `problem` while the stage doesn't pass its checks yet |
+| `list_stages` | `mod`? | the mod's stages ([mod stages](mod-stages.md)); a stage that doesn't pass its checks yet (a room nothing leads to, say) is listed with `valid: false` and its `problem`, and the others as usual: rooms, grounds, kits, floors, spawn points, doors, entries, whether the game has it built, its `switches` (each name and its number), its `game_switches` (the switches the game sets itself: each door's and enemy's number, `field` and `what`, [Switch numbers](mod-stages.md#switch-numbers-the-game-sets)) and its `puzzle` pieces by kind (crystal switches, torches, ANDs, switch chests, enemies and back-bar doors, ...) |
+| `add_stage` | `id`, `ground`, `template`?, `kind`?, `kit`?, `materials`?, `material`?, `spawn`?, `angle`?, `title`?, `music_like`?, `entrance`?, `entry`?, `mod`? | a new stage with one room whose ground is a `.glb` in the package; `kit` a room number of the template or `{"stage", "room"}` of any stage (as `add_room`) `light` `{stage, room}` lights it as that place of the game through the day (the sea's: `{"stage": "sea", "room": 44}`); without it the answer's `light_note` says it follows the template's light (often dark at night or inside). |
 | `add_room` | `stage`, `ground` (a `.glb` or `kit`), `kit`?, `floor`?, `materials`?, `material`?, `spawn`?, `angle`?, `mod`? | one more room |
 | `set_stage_field` | `stage`, `field`, `value`, `mod`? | one field of a stage by its path (`map`, `entrance`, `light`, `lights`, `doors`, `joins`, `entries`, `warps`, `rooms/1/exits`, `rooms/0/actors`, `rooms/2/light`, ...); an index one past a list's end adds, `null` removes. A room's light is the name of one of the stage's `lights` or a light of its own ([mod stages](mod-stages.md#light-per-room)); `list_stages` shows each room's (`"own"` for its own) and the stage's light names. A room's water that drains or fills on a switch is `rooms/<n>/water` (`{"switch", "level", "speed"?, "sound"?, "camera"?}`, [mod stages](mod-stages.md#water-that-drains-and-fills)). A room's camera zones are `rooms/<n>/cameras` (`[{"id", "box", "style", ...}]`, [mod stages](mod-stages.md#camera-zones)); `list_stages` shows each room's count |
 | `remove_stage` | `stage`, `confirm`, `mod`? | remove a stage |
@@ -1074,6 +1091,11 @@ A script that plays as Link needs these:
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
+| `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
+| `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
+| `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
+| `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |
@@ -1112,7 +1134,7 @@ A script that plays as Link needs these:
 | `add_scene` | `id`?, `mod`? | a new scene (with its end step) |
 | `remove_scene` | `id`, `confirm`, `mod`? | remove a scene (refused while an actor or another scene starts it) |
 | `duplicate_scene` | `id`, `new_id`?, `mod`? | a copy of a scene, without its trigger |
-| `set_scene_trigger` | `scene`, `type` (`none`, `talk`, `quest_step`, `room`, `area`, `salvage`), `actor`?, `quest`?, `step`?, `chart`?, `at`? (`link`, `camera`), `stage`?, `room`?, `position`?, `radius`?, `again`?, `mod`? | what starts the scene (`again`: an area scene plays again once Link has left the area) |
+| `set_scene_trigger` | `scene`, `type` (`none`, `talk`, `quest_step`, `room`, `area`, `salvage`, `code`: the mod's code plays it with `wwhd_scene_play`; `list_scenes` shows it `played_by` code), `actor`?, `quest`?, `step`?, `chart`?, `at`? (`link`, `camera`), `stage`?, `room`?, `position`?, `radius`?, `again`?, `mod`? | what starts the scene (`again`: an area scene plays again once Link has left the area) |
 | `add_scene_step` | `scene`, `type`, `at`?, `fields`?, `mod`? | a step with defaults that fit (a camera takes the fly camera's view; a choice comes with its two branches) |
 | `edit_scene_step` | `scene`, `step`, `fields`, `mod`? | several fields of a step at once (`null` removes one); a new id moves the links to it along |
 | `remove_scene_step` | `scene`, `step`, `mod`? | remove a step (refused while another step leads to it) |
@@ -1130,7 +1152,7 @@ A script that plays as Link needs these:
 | `move_demo_key` | `scene`, `step`, `lane`, `frame`, `to`, `mod`? | move a key to another frame |
 | `remove_demo_key` | `scene`, `step`, `lane`, `frame`, `mod`? | remove a key (the lane goes with its last key) |
 | `set_demo_curve` | `scene`, `step`, `lane`, `curve`, `mod`? | a lane's curve: `linear`, `smooth`, `bspline` or `step` |
-| `add_demo_event` | `scene`, `step`, `list`, `actor`?, `event`, `mod`? | an event in frame order: `clips`, `modes`, `data` (an actor's), `messages`, `sounds`, `particles`, `attach`, `detach`, `time`, `weather` |
+| `add_demo_event` | `scene`, `step`, `list`, `actor`?, `event`, `mod`? | an event in frame order: `clips`, `modes`, `data` (an actor's), `messages`, `sounds`, `particles` (with `frames`, `life`, `rate`, `fade_out`: the emitter the game's way), `attach`, `detach`, `time`, `weather` |
 | `edit_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `fields`, `mod`? | fields of an event (`null` removes one) |
 | `remove_demo_event` | `scene`, `step`, `list`, `actor`?, `index`, `mod`? | remove an event |
 | `add_demo_actor` | `scene`, `step`, `actor`, `mod`? | an actor of the demo: `{"id", and "actor" (a game actor or Link), "model" {archive, file} or "character" (one of the mod's placed actors)}` |
@@ -1141,9 +1163,9 @@ A script that plays as Link needs these:
 | `set_scene_choice` | `scene`, `step`, `option`?, `label`?, `next`?, `default`?, `mod`? | a choice's labels, where each option leads, the default answer |
 | `add_walk_point`, `set_walk_point`, `remove_walk_point` | `scene`, `step`, `at`? / `point`, `from`? (`camera`, `link`, `position`), `position`?, `mod`? | the points of a walk |
 | `native_scene` | `scene`, `from_steps`?, `value`?, `mod`? | the scene's native version: made from its steps, set or removed; whether it would play |
-| `preview_scene` | `scene`, `from`?, `to`?, `restore`?, `mod`? | test mode: play the scene (or some of its steps) in the game |
+| `preview_scene` | `scene`, `from`?, `to`?, `restore`?, `mod`? | test mode: play the scene (or some of its steps) in the game; a stage scene (`stage:<stage>/<event>`, see `list_scenes`) plays as in play: the switch that makes its gate order it comes on (Link in the stage) and the game's event manager plays it |
 | `skip_scene`, `stop_scene` | | skip the scene that plays; stop the preview and go back to the editor |
-| `scene_state` | | whether a preview plays, which scene and step |
+| `scene_state` | | whether a preview plays, which scene and step; `game`: whether the game runs an event of its own and its name (`event`: a stage scene, a door, a chest), and `camera` when a code mod holds the game's camera (`mod`, `call`: `dCamera_c::Stop` for a shot of its own, or `wwhd_actor_camera_frame` with its `actor`) |
 | `list_letters`, `list_charts`, `list_items` | `mod`? | the mod's letters on their own, charts or items, each with what uses it (`used_by`) |
 | `add_letter` | `sender`, `text`, `id`?, `encloses`?, `when`?, `after_days`?, `mod`? | a letter on its own; `encloses` lists `"chart:<id>"` and `"item:<id>"`; `when` waits for `{quest, step}`, `{quest, done: true}`, `quests`, `flag`, `not_flag`; `after_days` waits that many game days more |
 | `set_letter` | `id`, `fields`, `mod`? | its `sender`, `text`, `encloses`, `when` or `after_days` (`null` removes `encloses`, `when` or `after_days`) |

@@ -13,6 +13,7 @@
 namespace picture_packer {
 inline constexpr uint32_t kVersion = 1;  // the encoder's: a change of it packs every picture again (the recipe names it)
 inline constexpr uint32_t kBc1 = 0x31, kBc3 = 0x33, kSrgb = 0x400;
+inline constexpr uint32_t kMaxSide = 4096;  // a packed picture's side (stage_builder.py MAX_PACKED_SIDE; the game's own room pictures reach 4096)
 
 struct Packed {
     uint32_t width = 0, height = 0, format = 0, levels = 0, tile_mode = 0, swizzle = 0, alignment = 0, pitch = 0;
@@ -27,7 +28,7 @@ struct Loss {
     bool visible = false;
 };
 // srgb: the picture's colours are for the eye (a colour texture of the game); else its numbers count as they are.
-// Empty (levels 0) when the size isn't one a room picture may have (64..1024 wide by 64, 8..1024 high by 8).
+// Empty (levels 0) when the size isn't one a room picture may have (64..4096 wide by 64, 8..4096 high by 8).
 Packed pack(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, bool srgb, unsigned threads = 0);
 // a level of a packed picture as RGBA8 (0: the full size)
 std::vector<uint8_t> unpack(const Packed& p, uint32_t level = 0);

@@ -19,6 +19,8 @@
 #include "guest_addr.h"
 #include "runtime.h"
 #include "mods/mod_stages.h"
+#include "mods/story_demo.h"
+#include "mods/guest_mods.h"
 #include "mods/mods.h"
 #include "mods/native_actor_profiles.h"
 
@@ -230,6 +232,8 @@ extern "C" void hook_025DF940(Cpu* c) {
     uint32_t rx_s0 = ld32(kRndSeeds);
     uint32_t wv = watch_val();
     const uint32_t fn = actor_execute_fn(proc);
+    const mod_stages::PatrolSight patrol_sight{proc, fn};  // a mod stage's patrol with "sight_m": its own notice distance
+    const mod_stages::SearchCatch search_catch{proc, fn};  // a mod stage's searchlight with "caught": its catch's place
 #if WWHD_DECOMP
     // true 60: on the steps before the tick30 step only converted processes execute (the rate gate tells which:
     // wwhd_t60_ran); the step clock counts tick30 steps, the traces and dumps record every execute with its full / dt
@@ -306,6 +310,7 @@ extern "C" void hook_025DF904(Cpu* c) {
 #if WWHD_DECOMP
     t60::draw::draw_end(drawing);
 #endif
+    if (actor_execute_fn(proc) == kDaPyExecute) guestmods::light_spots_draw(c);  // the mods' light spots (wwhd_light_spot)
     interp::kankyo_draw(proc, false);
     if (keep_exec) interp::fx_actor_draw(proc, keep_exec, false);
     if (g_rx && ld32(kRndSeeds) != rx_s0)  // (WWHD_RND_EXEC: a draw that draws random numbers, marked 2)
@@ -398,7 +403,13 @@ SITE(023FCEB0) SITE(023FD338) SITE(023FD35C)                 // posMoveFromFootP
 SITE(0240D6D8) SITE(0240D6F8) SITE(0240D6FC)                 // daPy_lk_c::execute: procedure call
 PASS(023FB230)  // daPy_lk_c::checkItemAction
 PASS(023FBCEC)  // daPy_lk_c::playTextureAnime
-PASS(023F22FC)  // daPy_lk_c::setDemoData
+// daPy_lk_c::setDemoData; then a mod demo's look_at: whom Link's head follows (story_demo::link_demo_data)
+extern "C" void f_023F22FC_orig(Cpu*);
+extern "C" void hook_023F22FC(Cpu* c) {
+    const uint32_t link = c->r[3];
+    f_023F22FC_orig(c);
+    story_demo::link_demo_data(c, link);
+}
 PASS(023F695C) PASS(023F7820) PASS(023F81A4) PASS(023F8F80) PASS(023FA578) PASS(023FB020)  // daPy_lk_c::change*Proc
 PASS(023DBDD0)  // daPy_lk_c::setGetDemo
 PASS(023FD4E4)  // daPy_lk_c::startRestartRoom

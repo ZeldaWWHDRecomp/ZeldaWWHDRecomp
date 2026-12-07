@@ -51,10 +51,13 @@ return mmap(mem::ptr(at),bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MA
 #endif
 }
 void sound(Cpu*,const char*){++sounds;}
+struct VibrationCall{uint32_t fn,strength,flags;bool operator==(const VibrationCall&)const=default;};std::vector<VibrationCall> vibration_calls;  // the game's camera shake and rumble
 uint32_t game_call(Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){
     ++native_calls;std::vector<uint32_t> a(args);
     switch(fn){
     case 0x025200D4:return kPlay;
+    case 0x025CB610:assert(a.size()==2&&a[0]==kPlay+0x599C&&a[1]==0xFFFFFFFFu);vibration_calls.push_back({0x025CB610,0,0});return 1;  // dVibration_c::StopQuake
+    case 0x025CB374:case 0x025CB408:assert(a.size()==4&&a[0]==kPlay+0x599C&&u32_as_f32(ld32(a[3]+4))==1.f&&u32_as_f32(ld32(a[3]))==0.f);vibration_calls.push_back({fn,a[1],a[2]});return 1;  // dVibration_c::StartShock, StartQuake
     case 0x024F8044:return camera_body;
     case 0x0253EC0C:++order_calls;assert(a.size()==9&&a[0]==kPlay+0x51D0&&a[1]==3&&a[2]==1&&a[5]==0&&a[6]==0&&a[7]==0xFFFFFFFF&&a[8]==0xFF);st8(kPlay+0x5290,1);return 1;
     case 0x0253FD1C:if(!admit_ok)return 0;assert(ld8(kPlay+0x5290)==1);st8(kPlay+0x5290,0);st8(kPlay+0x5292,3);st16(kPlay+0x51D0+0xD8,0xFFFF);st32(kPlay+0x51D0+0xC4,0xFFFFFFFF);st32(kPlay+0x51D0+0xC8,0xFFFFFFFF);return 1;
@@ -104,12 +107,14 @@ bool burst_named(Cpu*,std::string_view effect,const Placement& placement,Options
 namespace mod_actor {
 bool identify(Cpu*,uint32_t actor,Identity& out){if(!fake_mod||actor!=kActor)return false;out={"mod","sprite",1,ld32(kActor+4)};return true;}
 bool has_animation(Cpu*,const Identity&,const std::string& clip){return clip=="walk"||clip=="talk"||clip=="idle";}
+unsigned bone_index(Cpu*,const Identity&,const std::string&){return 0;}
+bool bone_matrix(Cpu*,const Identity&,unsigned,std::array<float,12>&){return false;}
 bool snapshot(Cpu*,const Identity&,State& out){out.position={u32_as_f32(ld32(kActor+0x314)),u32_as_f32(ld32(kActor+0x318)),u32_as_f32(ld32(kActor+0x31C))};return true;}
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint point){assert(lease==actor_lease);st16(kActor+0x32A,uint16_t(point.y*65536.f/360.f));return true;}
 bool begin_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.mod=="mod"&&id.token==1&&id.process_id==ld32(kActor+4));if(actor_lease&&actor_lease!=lease)return false;actor_lease=lease;++actor_claims;return true;}
 bool end_scene(Cpu*,const Identity& id,uint32_t lease){assert(id.process_id==ld32(kActor+4)&&lease==actor_lease);actor_lease=0;++actor_releases;return true;}
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>& points,float speed){assert(lease==actor_lease&&points.size()>=2&&speed>0);++actor_paths;last_path=points;walk_finished=false;return true;}
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string& clip,float blend,bool loop,bool){assert(lease==actor_lease&&clip=="talk"&&std::fabs(blend-6)<1e-6&&!loop);++actor_animations;return true;}
 bool get_motion(Cpu*,const Identity&,MotionState& out){out.finished=walk_finished;return true;}
 }
 namespace input {PadState read(){PadState p;p.buttons=pad_buttons;return p;}}
@@ -378,11 +383,14 @@ int main(){
         assert(!story_scenes::active()&&message_status==0&&end_calls==prior_ends+1);
         assert(reset_calls==before_abort_resets+cycle+1&&ld8(kPlay+0x5292)==0);
     }
-    // A normal dialogue that receives no further confirm expires at its declared
-    // scene deadline, resets immediately and cannot apply end rewards.
+    // A dialogue the player hasn't confirmed yet waits: neither its step deadline
+    // nor the scene's total runs out while the box is open. Only an exit ends it,
+    // which resets the message core immediately and applies no end rewards.
     const unsigned before_deadline_resets=reset_calls,before_deadline_rewards=finished;
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);
-    for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
+    for(unsigned i=0;i<120;++i)test_tick(&cpu);
+    assert(story_scenes::active()&&message_status==16&&reset_calls==before_deadline_resets&&finished==before_deadline_rewards);
+    story_scenes::abort();test_tick(&cpu);
     assert(!story_scenes::active()&&reset_calls==before_deadline_resets+1&&message_status==0&&finished==before_deadline_rewards);
     // A full-state abort during an owned dialogue follows the same no-input path.
     assert(story_scenes::request("mod","intro"));test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);test_tick(&cpu);
@@ -421,11 +429,11 @@ int main(){
     // A demo that plays to its end, then a choice in the same scene (the sky island's ferry: "Fly up?"): the choice
     // opens after the demo, its answer is taken and its branch runs, with the demo's last shot held in between
     {
-        static int poll=1;static unsigned holds=0,forgets=0;
+        static int poll=1;static unsigned holds=0,forgets=0,scene_ends=0;
         story_scenes::DemoBackend fake;
         fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){poll=1;return true;};
         fake.poll=[](Cpu*,std::string&){return poll;};
-        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};
+        fake.hold=[](uint32_t){++holds;return true;};fake.forget=[]{++forgets;};fake.scene_ended=[]{++scene_ends;};
         story_scenes::register_demo_backend(fake);
         SceneStep look;look.kind=SceneStep::Kind::Demo;look.frames=400;look.demo=demo_scene::Demo{};look.demo->frames=20;
         auto ask=choice;ask.successors={2,4};
@@ -435,12 +443,14 @@ int main(){
         for(unsigned selected=0;selected<2;++selected){
             message_status=0;choice_answer=selected;reward_flags.clear();
             assert(story_scenes::request("ferry","up"));test_tick(&cpu);assert(story_scenes::active()&&!story_scene_choice::active());
+            const unsigned ends_at_start=scene_ends;  // (the new event told the demo backend: nothing hidden from before)
             test_tick(&cpu);poll=2;test_tick(&cpu);  // the demo plays to its end
             for(unsigned i=0;i<3&&!story_scene_choice::active();++i)test_tick(&cpu);
-            assert(story_scene_choice::active());
+            assert(story_scene_choice::active()&&scene_ends==ends_at_start);  // between the demo and what follows: still the scene's
             Cpu frame{};frame.r[3]=kCamera;trim_hook(&frame);  // a camera frame with the demo's last shot held
             for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
             assert(!story_scenes::active()&&reward_flags.size()==1&&reward_flags[0]==(selected?"ferry-no":"ferry-yes"));
+            assert(scene_ends>ends_at_start);  // the scenes ended: a room actor the demo hid is drawn again
         }
         story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
@@ -607,6 +617,81 @@ int main(){
         st32(graphics+8,f32_as_u32(0.5f));test_tick(&cpu);assert(u32_as_f32(ld32(graphics+8))==0.5f);  // no longer held
         stage("sea");story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
+    // A demo's music: cues started and stopped at their demo frames through the package's music hook; the cues it
+    // started or stopped are restored at the scene's end; a package without a music hook can't start such a scene
+    {
+        static uint32_t demo_frame=0xFFFFFFFFu;static int demo_poll=1;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){demo_frame=0xFFFFFFFFu;demo_poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return demo_poll;};
+        fake.frame=[]{return demo_frame;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep played;played.kind=SceneStep::Kind::Demo;played.frames=400;played.demo=demo_scene::Demo{};played.demo->frames=300;
+        played.demo->music={{100,"flight_up",true,0},{200,"flight_down",false,30}};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene arrival;arrival.id="arrival";arrival.steps={played,fin};
+        assert(story_scenes::declare("demo-music",{arrival},why));
+        assert(!story_scenes::request("demo-music","arrival")||(test_tick(&cpu),!story_scenes::active()));  // no music hook: refused
+        std::vector<std::pair<std::string,story_scenes::MusicPhase>> heard;
+        assert(story_scenes::register_music_hook("demo-music",[&](Cpu*,const std::string& cue,story_scenes::MusicPhase phase,unsigned fade,story_scenes::StopReason){assert(fade==(cue=="flight_down"?30u:0u));heard.push_back({cue,phase});return true;}));
+        using P=story_scenes::MusicPhase;
+        assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);assert(story_scenes::active());
+        demo_frame=99;test_tick(&cpu);assert(heard.empty());
+        demo_frame=100;test_tick(&cpu);assert(heard==(std::vector<std::pair<std::string,P>>{{"flight_up",P::Start}}));
+        demo_frame=150;test_tick(&cpu);assert(heard.size()==1);
+        demo_frame=210;test_tick(&cpu);assert(heard.size()==2&&heard[1]==std::make_pair(std::string("flight_down"),P::Stop));
+        demo_poll=2;for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.size()==4&&heard[2]==std::make_pair(std::string("flight_up"),P::Restore)&&heard[3]==std::make_pair(std::string("flight_down"),P::Restore));  // once per cue it started or stopped
+        // skipped before its first cue: nothing to restore
+        heard.clear();assert(story_scenes::request("demo-music","arrival"));test_tick(&cpu);demo_frame=50;test_tick(&cpu);
+        test_tick(&cpu,true);for(unsigned i=0;i<20&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&heard.empty());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
+    // a shouted say line: {big} becomes the game's size tag (150 %), back to 100 % at its end
+    {
+        SceneStep shout=say;shout.text="{big}WREN!!";SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene yell;yell.id="yell";yell.steps={shout,fin};
+        assert(story_scenes::declare("shout",{yell},why));message_status=0;last_said.clear();
+        assert(story_scenes::request("shout","yell"));test_tick(&cpu);test_tick(&cpu);
+        assert(last_said==(std::u16string{0x0E,0,2,2,150}+u"WREN!!"+std::u16string{0x0E,0,2,2,100}));
+        for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+    }
+    // A demo's shakes: a jolt at its frame (StartShock), a quake from its frame for its frames (StartQuake, then
+    // StopQuake), the game's own flags (-0x21: camera and rumble; without bit 0 with rumble off), up as the direction;
+    // a quake still running when the demo ends is stopped
+    {
+        static uint32_t demo_frame=0xFFFFFFFFu;static int demo_poll=1;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){demo_frame=0xFFFFFFFFu;demo_poll=1;return true;};
+        fake.poll=[](Cpu*,std::string&){return demo_poll;};
+        fake.frame=[]{return demo_frame;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep shaken;shaken.kind=SceneStep::Kind::Demo;shaken.frames=400;shaken.demo=demo_scene::Demo{};shaken.demo->frames=200;
+        shaken.demo->shakes={{5,0,6,true},{10,20,3,false},{100,90,8,true}};
+        shaken.demo->eye.keys={{0,{0,500,900}}};shaken.demo->target.keys={{0,{0,0,0}}};
+        SceneStep fin;fin.kind=SceneStep::Kind::End;ManifestScene quake;quake.id="quake";quake.steps={shaken,fin};
+        assert(story_scenes::declare("shakes",{quake},why));
+        using V=VibrationCall;vibration_calls.clear();
+        assert(story_scenes::request("shakes","quake"));test_tick(&cpu);assert(story_scenes::active()&&vibration_calls.empty());
+        demo_frame=4;test_tick(&cpu);assert(vibration_calls.empty());
+        demo_frame=5;test_tick(&cpu);assert(vibration_calls==std::vector<V>({{0x025CB374,6,0xFFFFFFDF}}));
+        demo_frame=10;test_tick(&cpu);assert(vibration_calls.size()==2&&vibration_calls[1]==(V{0x025CB408,3,0xFFFFFFDE}));
+        demo_frame=29;test_tick(&cpu);assert(vibration_calls.size()==2);
+        // the camera's shake offsets on the demo camera's view (a demo with camera tracks): eye, centre, fovy, bank
+        st32(kCamera+0x578+4,f32_as_u32(2.f));st32(kCamera+0x56C,f32_as_u32(-1.f));st32(kCamera+0x584,f32_as_u32(0.5f));st16(kCamera+0x588,100);
+        st32(kLookE+4,f32_as_u32(10.f));st32(kLookC,f32_as_u32(3.f));st32(kLookF,f32_as_u32(60.f));st16(kCamera-0x248+0x100,7);
+        test_tick(&cpu);assert(u32_as_f32(ld32(kLookE+4))==12.f&&u32_as_f32(ld32(kLookC))==2.f&&u32_as_f32(ld32(kLookF))==60.5f&&ld16(kCamera-0x248+0x100)==107);
+        for(uint32_t o:{0x56Cu,0x570u,0x574u,0x578u,0x57Cu,0x580u,0x584u})st32(kCamera+o,0);st16(kCamera+0x588,0);
+        demo_frame=30;test_tick(&cpu);assert(vibration_calls.size()==3&&vibration_calls[2]==(V{0x025CB610,0,0}));
+        demo_frame=120;test_tick(&cpu);assert(vibration_calls.size()==4&&vibration_calls[3]==(V{0x025CB408,8,0xFFFFFFDF}));  // a frame later than its own: started at once
+        demo_poll=2;test_tick(&cpu);assert(vibration_calls.size()==5&&vibration_calls[4].fn==0x025CB610);  // the demo ended: stopped
+        for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&vibration_calls.size()==5);  // stopped once
+        // skipped while a quake runs: restore stops it
+        vibration_calls.clear();assert(story_scenes::request("shakes","quake"));test_tick(&cpu);demo_frame=10;test_tick(&cpu);assert(vibration_calls.size()==2);
+        test_tick(&cpu,true);for(unsigned i=0;i<10&&story_scenes::active();++i)test_tick(&cpu);
+        assert(!story_scenes::active()&&vibration_calls.size()==3&&vibration_calls[2].fn==0x025CB610);
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
+    }
     // a say line's voice: a tag voice goes in front of its text, an opening sound with the line (story_mail)
     {
         SceneStep hoho=say;hoho.voice={text_voice::Voice::Kind::Tag,259};SceneStep hoy=say;hoy.voice={text_voice::Voice::Kind::Opening,95};
@@ -620,6 +705,31 @@ int main(){
         assert(story_scenes::request("voices","opened"));test_tick(&cpu);test_tick(&cpu);
         assert(!last_said.empty()&&last_said[0]!=0x0E&&story_mail::last_opening==95);
         for(unsigned i=0;i<40&&story_scenes::active();++i)test_tick(&cpu);
+    }
+    // A room scene whose demo failed is armed again for its next trigger, twice a room visit at most; a skipped one never
+    {
+        static int starts=0,poll_result=3;
+        story_scenes::DemoBackend fake;
+        fake.start=[](Cpu*,const demo_scene::Demo&,bool,std::function<uint32_t(const std::string&)>,std::string&){++starts;return true;};
+        fake.poll=[](Cpu*,std::string& why){why="the game did not start the demo";return poll_result;};
+        fake.frame=[]{return 0xFFFFFFFFu;};
+        story_scenes::register_demo_backend(fake);
+        SceneStep shown;shown.kind=SceneStep::Kind::Demo;shown.frames=100;shown.demo=demo_scene::Demo{};shown.demo->frames=60;
+        SceneStep fin;fin.kind=SceneStep::Kind::End;
+        ManifestScene meet;meet.id="meet";meet.trigger="room";meet.stage="sea";meet.room=7;meet.steps={shown,fin};
+        assert(story_scenes::declare("rearm",{meet},why));
+        std::memset(mem::ptr(kPlay+0x5134),0,8);std::memcpy(mem::ptr(kPlay+0x5134),"sea",3);st8(kPlay+0x5292,0);
+        st8(kActor+0x326,7);
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==3&&!story_scenes::active());  // the first try and two more, then left for the next room visit
+        st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);  // a new room visit: armed again
+        for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==6&&!story_scenes::active());
+        // skipped: never armed again
+        poll_result=1;st8(kActor+0x326,6);test_tick(&cpu);st8(kActor+0x326,7);test_tick(&cpu);test_tick(&cpu);assert(story_scenes::active()&&starts==7);
+        test_tick(&cpu,true);for(unsigned i=0;i<60;++i)test_tick(&cpu);
+        assert(starts==7&&!story_scenes::active());
+        story_scenes::register_demo_backend(story_scenes::DemoBackend{});
     }
     std::puts("story scene native contract tests passed (synthetic memory)");
     return 0;

@@ -73,6 +73,7 @@ uint32_t g_scratch=0; bool g_installed=false,g_resident_hooks=false,g_ym1_hooks=
 std::function<bool(const std::string&,const std::string&)> g_scene;
 std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> g_stage;  // mod_stages::enter_stage
 std::function<std::string(const std::string&)> g_stage_name;  // mod_stages::resolve ("stage:<mod>/<id>" -> game name)
+std::function<bool(const std::string&,std::vector<unsigned>&)> g_stage_rooms;  // a built mod stage's rooms (mod_stages::find)
 std::function<bool(const std::string&)> g_appearance;  // link_appearance::request_page
 const uint32_t kRoom=GC(0x025C2E8C),kCreate=GC(0x025D5834),kSearch=GC(0x025D54C4),kSearchName=GC(0x025C109C);
 const uint32_t kPlay=GC(0x025200D4),kDelete=GC(0x025D57E0),kCreateChild=GC(0x025D5A20);
@@ -619,6 +620,9 @@ bool load(const std::string& mod,const std::vector<ManifestActor>& declared,std:
     for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
         const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
         if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        if(std::vector<unsigned> rooms;g_stage_rooms&&g_stage_rooms(name,rooms))
+            if(const auto text=story_notebook::world_manifest::missing_room(a.id,a.room,a.stage.substr(6)+" ("+name+")",rooms);!text.empty())
+                LOG("[actors] warning: %s: %s",mod.c_str(),text.c_str());
         a.stage=name;
     }
     if(!check_specs(mod,actors,false,why))return false;
@@ -703,6 +707,7 @@ void set_scratch_memory(uint32_t guest){g_scratch=guest;story_mail::set_say_rest
 void set_scene_start(std::function<bool(const std::string&,const std::string&)> start){g_scene=std::move(start);}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter){g_stage=std::move(enter);}
 void set_stage_names(std::function<std::string(const std::string&)> resolve){g_stage_name=std::move(resolve);}
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)> rooms){g_stage_rooms=std::move(rooms);}
 void set_appearance_open(std::function<bool(const std::string&)> open){g_appearance=std::move(open);}
 void native_room_loaded(Cpu* c,int room){
     if(!g_scratch||room<0||room>63)return;
@@ -796,7 +801,7 @@ void room_loaded(Cpu* c,int room) {
         }
         if(a.game&&!a.game_batch&&a.game_planted){const uint32_t now=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
             if(a.game_planted==story_game_objects::planted_mark(now)&&a.game_room==now)continue;a.game_planted=0;}  // gone this visit; a new visit makes it again
-        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kRoomPoints)break;
+        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kSdkRoomPoints)break;
         std::string reserved_flag=a.spec.flag;
         if(a.switch_token){const Actor* source=nullptr;for(const auto& candidate:g_actors)if(candidate.spec.actor=="switch"&&candidate.switch_token==a.switch_source&&candidate.mod==a.mod)source=&candidate;if(!source)continue;reserved_flag=source->spec.switch_flag;}
         if(!reserved_flag.empty()){
@@ -1190,7 +1195,13 @@ bool editor_kind_live(const std::string& type,bool fallback){
     return fallback&&g_installed;
 }
 bool editor_update(const std::string& mod,const std::vector<ManifestActor>& declared,const std::vector<std::string>& changed_declared,std::string& why,std::vector<std::string>* pending,Cpu* cpu){
-    const std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    // "stage": "stage:<id>" (the editor stores an own mod stage so, editor MCP gap 5): its game name, as load() does
+    for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
+        const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
+        if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        a.stage=name;
+    }
     for(const auto& a:actors)if(!a.hole.empty()&&std::find(changed.begin(),changed.end(),a.hole)!=changed.end())changed.push_back(a.id);  // a changed hole: its rats too
     for(const auto& a:actors)if(!a.rider_of.empty()&&std::find(changed.begin(),changed.end(),a.rider_of)!=changed.end())changed.push_back(a.id);  // a changed Kargaroc: its rider too
     for(const auto& a:actors)if(!a.summon_of.empty()&&std::find(changed.begin(),changed.end(),a.summon_of)!=changed.end())changed.push_back(a.id);  // a changed summoner: its pool too
@@ -1695,7 +1706,9 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     if((g_resident_hooks||patrol)&&story_resident_routes::memory()){story_resident_routes::configure(g_original,g_call);if(!story_resident_routes::install(replaced_by,replace))LOG("[actors] resident routes unavailable: residents with a path stand");}
     if(patrol&&story_resident_routes::installed()&&true){
         story_enemies::set_route_provider([](story_enemies::Token t)->uint32_t{for(const auto&a:g_actors)if(a.enemy_token==t&&patrols(a.spec)&&a.route_slot>=0)return story_resident_routes::route_address(unsigned(a.route_slot));return 0;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
+        // (the editor asks for the hooks too, for enemies it may add: only a declared patrol makes it worth a line)
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);}))
+            LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
     }
     // Kargaroc riders: the Kargaroc's own request for its rider becomes the rider declaration ("<id>.rider"), bound
     // like a created actor (its process, identity row and ownership binding)
@@ -1743,7 +1756,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
                 return story_room_paths::answer(a.mod,a.spec.room_path,number,room,std::string(reinterpret_cast<const char*>(mem::ptr(kStage)),strnlen(reinterpret_cast<const char*>(mem::ptr(kStage)),8)));
             return 0;});
         story_enemies::set_next_path_provider([](uint32_t path,int room,uint32_t& out){if(!story_room_paths::is_record(path))return false;out=story_room_paths::next_record(path,room);return true;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.enemy_token&&!a.spec.room_path.empty();}))
+            LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
     }
     for(const auto& h:hooks)replace(h.first,h.second);g_installed=true;
 }
