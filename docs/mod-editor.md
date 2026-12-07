@@ -986,6 +986,16 @@ A script that plays as Link needs these:
   of a fall or a hit.
 - Commands that change the game (`set_stage_switch`, `reset_stage_save`) run at once from a script: the script runs
   on the game thread.
+- **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
+  stick for some frames (60 a second), as a player would, including on the title screen and in its file select
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
+  `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
+  (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
+  `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
+  `"how": "remove"` only deletes them (no drop, no death switch).
 
 | Command | Parameters | What it does |
 | --- | --- | --- |
@@ -1079,6 +1089,10 @@ A script that plays as Link needs these:
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
+| `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
+| `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
+| `defeat_enemies` | `radius`? (0: the room), `how`? (`defeat`, `remove`) | the room's enemies die the light arrow's death; `read_state.defeat` reports |
 | `fly_camera` | `on`, `place_link`? | the free camera on or off |
 | `play` | `from`? (`camera`, `link`), `restore`? | play as Link (test mode on) |
 | `stop` | | back to the editor view |
