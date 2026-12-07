@@ -462,8 +462,12 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
   Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
   when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
 - **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
-  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded.
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
   (`docs/mod-sdk-v3.md`, "Light spots".)
 
 - **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
@@ -477,6 +481,11 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
   frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
   `edit_scene_step`.
@@ -608,6 +617,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+-- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+  active mod" in the editor. It is now listed (`code_only`), `open_mod` opens it, and `check_package` checks what
+  applies to code: the manifest, the guest module in the package, the mod manager's state and each dependency. Every
+  command that would change it says the editor can't edit a code-only package and what to do instead.
+  (`docs/mod-editor.md`.)
 -- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
   "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
   export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and

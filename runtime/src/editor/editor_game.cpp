@@ -1563,6 +1563,19 @@ public:
     bool prepare_model(const std::string& mod, const std::string& dir, const Value& model, std::string& note, std::string& why) override {
         (void)why;
         // the model tool runs on a thread of its own; the game takes the result at its next pass
+        if (model.get("kind").string() == "game_clips") {
+            // a game character's clips: the renamed copy of its archive with them (game_clips.py), registered for the
+            // game's file reads; a demo's model actor naming <archive>M plays them (an archive the game holds already
+            // is read again when it next loads)
+            std::thread([mod, dir, model] {
+                std::string w;
+                if (!guestmods::editor_prepare_game_clips(mod, dir, mods::packages::package_data_directory(mod), model, w))
+                    return set_status("Model " + model.get("id").string() + " could not be prepared: " + w);
+                set_status("Model " + model.get("id").string() + " is ready: a demo's model actor with archive " + model.get("archive").string() + "M plays its clips");
+            }).detach();
+            note = "The clips are being added to a copy of " + model.get("archive").string() + " (" + model.get("archive").string() + "M); a demo's model actor with that archive plays them.";
+            return true;
+        }
         if (model.get("kind").string() == "kit") {
             // a kit model: built from the player's game files (kit_model.py), registered like a game piece; a changed
             // model is a new archive (its identity follows its content), so the live actors take it
@@ -1665,6 +1678,38 @@ public:
         return *ready;
     }
     std::string model_failure(const std::string& mod, const std::string& model) override { return actor_model_cache::failure_for(mod, model); }
+    Value package_state(const std::string& mod) override {
+        const auto all = mods::packages::list();
+        const auto by_id = [&](const std::string& id) -> const mods::packages::View* {
+            for (const auto& v : all)
+                if (v.id == id) return &v;
+            return nullptr;
+        };
+        const auto* v = by_id(mod);
+        Value out;
+        if (!v) return out["found"] = false, out;
+        out["found"] = true;
+        out["kind"] = v->kind;
+        out["status"] = v->status;
+        out["reason"] = v->reason;
+        out["enabled"] = v->enabled;
+        out["active"] = v->active;
+        out["compatible"] = v->compatible;
+        out["native_confirmed"] = v->native_confirmed;
+        out["dependencies"].type = Value::Array;
+        for (const auto& dep : v->dependencies) {  // "id>=version"
+            const auto at = dep.find(">=");
+            Value d;
+            d["id"] = dep.substr(0, at);
+            d["version"] = at == std::string::npos ? std::string() : dep.substr(at + 2);
+            const auto* w = by_id(d.get("id").string());
+            d["installed"] = w != nullptr;
+            if (w) d["installed_version"] = w->version, d["active"] = w->active;
+            out["dependencies"].array.push_back(d);
+        }
+        return out;
+    }
+
     int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
                          std::string& why) override {
         std::string result;
@@ -2331,7 +2376,8 @@ void reserve_guest_memory() { reserve_strike_memory(); }
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     bool content = false;  // world content, quests, letters, charts or items
     for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"}) content = content || manifest.get(k).type != Value::Null;
-    if (!content) return;
+    // a code-only package (a guest or native mod, e.g. a test bot) too: open_mod + check_package (editor gap 6)
+    if (!content && !code_only_manifest(manifest)) return;
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     g_session.add_package(mod, name, dir, manifest);
     LOG("[editor] package %s registered (%zu actors)", mod.c_str(), manifest.get("actors").array.size());

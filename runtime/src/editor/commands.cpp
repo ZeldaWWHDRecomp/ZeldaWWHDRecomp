@@ -37,7 +37,7 @@ using story_notebook::ManifestActor;
 // ---------------------------------------------------------------- the command list
 const std::vector<CommandInfo> kCommands = {
     {"help", "The command list with each command's parameters, or one command.", {{"command", "string", "a command name"}}},
-    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests).", {}},
+    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests); a code-only package (a guest or native mod without world content) is listed with code_only: it opens for check_package, the editor can't change it.", {}},
     {"open_mod", "Opens a mod: later commands without \"mod\" act on it.", {{"mod", "string", "the mod's id", true}}},
     {"new_mod", "Creates a new, empty mod (a package of its own in the mod manager's mods folder), turns it on in the current mod profile and opens it. Refused when a mod with that id exists; other mods are not touched. Not an undo step: remove a mod you don't want in Settings > Mods (turn it off, then Remove).",
      {{"id", "string", "the new mod's id: up to 64 of a-z, 0-9, '-', '_' and '.' (not starting with '.')", true}, {"name", "string", "the name players see (up to 128 characters)", true},
@@ -46,7 +46,7 @@ const std::vector<CommandInfo> kCommands = {
      false, true},
     {"list_actors", "The open mod's placed actors (game actors and mod models).", {{"mod", "string", "another mod than the open one"}}},
     {"get_actor", "One placed actor as the manifest declares it.", {{"id", "string", "the actor's id", true}, {"mod", "string", ""}}},
-    {"set_actor", "Sets one property of a placed actor (null removes it): cull_far (a mod model's draw distance, 1..64 in the game's cull units of about 50 m; the game's windmill 3, its ferris wheel 10; default 1, an animated mod actor 4), position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: rupee_green (1), rupee_blue (5), rupee_yellow (10), rupee_red (20), rupee_purple (50), rupee_orange (100, the default), rupee_silver (200), heart_piece, heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
+    {"set_actor", "Sets one property of a placed actor (null removes it): light_spot (a lamp's lit spot each step, the game's own light: {spot: {x,y,z} in the actor's frame, lens, radius 20..5000, strength 0.1..4, color \"#rrggbb\"}; a lamp that turns sweeps it), cull_far (a mod model's draw distance, 1..64 in the game's cull units of about 50 m; the game's windmill 3, its ferris wheel 10; default 1, an animated mod actor 4), position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: rupee_green (1), rupee_blue (5), rupee_yellow (10), rupee_red (20), rupee_purple (50), rupee_orange (100, the default), rupee_silver (200), heart_piece, heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
      {{"id", "string", "the actor's id", true}, {"property", "string", "the manifest field", true}, {"value", "any", "the new value; null removes the field", true}, {"mod", "string", ""}},
      true},
     {"move_actor", "Moves a placed actor.", {{"id", "string", "", true}, {"position", "point", "{x, y, z} in world units", true}, {"mod", "string", ""}}, true},
@@ -134,7 +134,7 @@ const std::vector<CommandInfo> kCommands = {
       {"to", "object", "an exit's or warp's place; a blade_trap's far end {x, y, z}"}, {"to_room", "integer", "a door's other room, an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
       {"lock", "string", "none, small_key, boss, shutter, enemies or sealed (to_room: this room)"}, {"switch", "any", "a shutter's switch, or the switch that drives an elevator, rotating_platform, floor_spikes or spike_wall (a name or 0..63); a gate's (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)"},
       {"camera", "object", "a gate's shot: {position, target} in the room and/or seconds; a crystal_switch's, when it is struck (once per save): {position, target, seconds}"}, {"cutscene", "boolean", "false: a ladder or the stairs without the shot"},
-      {"length_m", "number", "a drop ladder's: 4.5, 6, 9, 12 or 15"}, {"tall", "boolean", "the rising stairs: 31 steps up 8 m"}, {"caught", "object", "a searchlight's (enemy, actor searchlight): the place {room, point[, stage]} its catch sends Link (the game's catch shot first)"},
+      {"length_m", "number", "a drop ladder's: 4.5, 6, 9, 12 or 15"}, {"tall", "boolean", "the rising stairs: 31 steps up 8 m"}, {"opens_when_enemies_dead", "boolean", "an earth shutter (variant earth): shut while its room has enemies, open when they are defeated, without a switch"}, {"caught", "object", "a searchlight's (enemy, actor searchlight): the place {room, point[, stage]} its catch sends Link (the game's catch shot first)"},
       {"path_closed", "boolean", "an enemy's path_points go round (a patrol, a searchlight's sweep)"}, {"sight_m", "number", "a patrolling Bokoblin's sight (1 to 25 m)"}, {"stops_on", "any", "a fire's switch that puts it out; a searchlight's that keeps it still and dark"},
       {"speed", "any", "a moving_platform's (m/s, 0.5 to 4.5) or a blade_trap's (normal, fast, fastest)"}, {"loop", "boolean", "a moving_platform goes round its path"},
       {"smooth", "boolean", "a moving_platform glides through its points"}, {"dwell_s", "number", "a moving_platform's rest at each stop (seconds, 0 to 10)"}, {"starts", "string", "an elevator's: down or up"}, {"axis", "string", "a rotating_platform's: vertical or horizontal"},
@@ -164,6 +164,8 @@ const std::vector<CommandInfo> kCommands = {
       {"max_texture", "integer", "halve textures larger than this (128..2048; default: full size)"}}},
     {"list_stage_templates", "The stages of the player's game files a mod stage can take as its template: their rooms (kit rooms), whether they have a sky (an open-air stage), the kinds of door they have models of (knob, boss, small_key, shutter), and whether their music can be borrowed (music_like). Filter with sky and door.",
      {{"sky", "boolean", "only stages with (true) or without (false) a sky"}, {"door", "string", "only stages with this kind of door: knob, boss, small_key, shutter"}}},
+    {"get_stage", "One of the mod's stages as the manifest declares it, with every element (spawns, actors, exits, cameras, doors, joins, entries, warps) and its path for set_stage_field (rooms/0/actors/2, doors/1), each room's ground bounds (game units) and whether the stage passes its checks now (problem).",
+     {{"stage", "string", "the stage's id", true}, {"mod", "string", ""}}},
     {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, its switches by name, the switches the game sets itself (game_switches: doors and enemies, by number) and how to warp in.",
      {{"mod", "string", ""}}},
     {"add_stage", "Adds a stage with one room whose ground is a .glb in the package (named materials and UVs, see the docs). The spawn is the model's middle on its lowest point unless \"spawn\" is given. Then rebuild_stage and warp in.",
@@ -289,11 +291,14 @@ const std::vector<CommandInfo> kCommands = {
       {"game_model", "string", "with archive: the archive's model, when it has several"},
       {"materials", "object", "a kit model's material names -> the kit room's materials"},
       {"material", "string", "the kit room's material for a texture-free material that names none"}}},
-    {"import_model", "Copies a .glb file into the open mod's models folder (fixed where it breaks a rule the editor can repair; fixes says what changed), adds it to the package and prepares it for the game. A model made away from its origin (on an island export) is placed at the room's origin by add_actor. With kit, its texture-free materials are game materials of that room (docs/world-objects.md#game-materials), built from your game files.",
+    {"import_model", "Copies a .glb file into the open mod's models folder (fixed where it breaks a rule the editor can repair; fixes says what changed), adds it to the package and prepares it for the game. A model made away from its origin (on an island export) is placed at the room's origin by add_actor. With kit, its texture-free materials are game materials of that room (docs/world-objects.md#game-materials), built from your game files. With kind game_clips (and archive), the file is clips for a game character (a demo's model actor with archive <archive>M plays them), copied as it is.",
      {{"file", "string", "the .glb file", true}, {"id", "string", "the model's id (default: the file name)"}, {"confirm", "boolean", "replace a different file of the same name"},
       {"kit", "object", "{stage, room}: the room of the game whose materials the model's texture-free materials name (a kit model)"},
       {"materials", "object", "a kit model's material names -> the kit room's materials (default: a material's own name)"},
-      {"material", "string", "a kit model's kit material for its other texture-free materials"}, {"mod", "string", ""}},
+      {"material", "string", "a kit model's kit material for its other texture-free materials"},
+      {"kind", "string", "game_clips: clips (animations only) for a game character's model, which a demo's model actor with archive <archive>M plays; checked like check_model with archive"},
+      {"archive", "string", "kind game_clips: the game character's archive (\"Ah\")"},
+      {"game_model", "string", "kind game_clips: the archive's model when it has several (\"ah\")"}, {"mod", "string", ""}},
      true},
     {"set_model_kit", "Changes a kit model's kit room and material names, and builds it again from your game files; the actors drawing it take it while the game runs.",
      {{"model", "string", "the model's id", true}, {"kit", "object", "{stage, room}"}, {"materials", "object", "material names -> kit materials (null: none)"},
@@ -1010,9 +1015,18 @@ unsigned reset_records(story_mail::Book& book, const std::vector<Record>& own, c
 }
 
 // ---------------------------------------------------------------- session
+bool code_only_manifest(const Value& manifest) {
+    const std::string kind = manifest.get("kind").string();
+    if (kind != "guest" && kind != "native") return false;
+    for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"})
+        if (manifest.get(k).type != Value::Null) return false;
+    return true;
+}
+
 void Session::add_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     if (find(mod)) return;
     packages_.push_back({mod, name, dir, manifest, manifest, manifest});
+    packages_.back().code_only = code_only_manifest(manifest);
     // the editor's own sidecar in the package (quest graph places); the game never reads it
     if (!dir.empty()) {
         std::ifstream f(fs::path(dir) / "editor" / "quest-layout.json", std::ios::binary);
@@ -1026,8 +1040,11 @@ void Session::add_package(const std::string& mod, const std::string& name, const
         }
     }
     // open the first mod that places actors (a quest-only package like a shared notebook comes first otherwise)
+    // (never a code-only package on its own: open_mod opens one)
     const Package* current = find(open_);
-    if (open_.empty() || (current && current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())) open_ = mod;
+    if (!packages_.back().code_only &&
+        (open_.empty() || (current && (current->code_only || (current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())))))
+        open_ = mod;
 }
 const Session::Package* Session::find(const std::string& mod) const {
     for (const auto& p : packages_)
@@ -1068,6 +1085,21 @@ std::vector<std::pair<std::string, Value>> Session::all_manifests() const {
     return out;
 }
 
+// A code-only package (a guest or native mod with no world content: its game code is a module built from its source)
+// opens for check_package; the commands that would change it or its files are refused, saying what to do instead.
+std::string Session::code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const {
+    static const std::set<std::string> writes = {"import_model", "reload_model", "replace_model", "watch_model", "save_package",
+                                                 "revert_package", "export_package", "prepare_collision"};
+    if (!info.changes_package && !writes.contains(command)) return {};
+    const std::string mod = params.get("mod").type == Value::String ? params.get("mod").text : open_;
+    const Package* p = find(mod);
+    if (!p || !p->code_only) return {};
+    return mod + " is a code-only package (a " + p->manifest.get("kind").string() +
+           " mod: its game code is a module built from its source, no actors, models, scenes or quests): the editor checks it "
+           "(check_package: its manifest, its module and its dependencies) but can't change it. Edit its source and manifest "
+           "in its own folder and rebuild it; " + command + " works on a content mod (new_mod makes one).";
+}
+
 Value Session::run(const std::string& command, const Value& params, bool log, const std::string& source) {
     Value out;
     std::string why;
@@ -1077,6 +1109,7 @@ Value Session::run(const std::string& command, const Value& params, bool log, co
         if (!info) why = "unknown command \"" + command + "\"";
         else if (check_params(*info, params, why)) {
             if (info->destructive && !params.get("confirm").boolean) why = command + " needs \"confirm\": true";
+            else if (const std::string refused = code_only_refusal(command, *info, params); !refused.empty()) why = refused;
             else {
                 Value result = dispatch(command, params, why, ok);
                 if (ok) out["result"] = result;
@@ -1440,6 +1473,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             v["open"] = pk.mod == open_;
             v["dirty"] = !(pk.manifest == pk.saved);
             for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items"}) v[k] = int(pk.manifest.get(k).array.size());
+            if (pk.code_only) {
+                v["code_only"] = true;
+                v["editable"] = false;  // check_package only (code_only_refusal)
+            }
             r.array.push_back(v);
         }
         ok = true;
@@ -1449,6 +1486,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (!find(text(p, "mod"))) return why = "no active mod \"" + text(p, "mod") + "\"", r;
         open_ = text(p, "mod");
         r["mod"] = open_;
+        if (find(open_)->code_only) {
+            r["code_only"] = true;
+            r["note"] = "a code-only package: check_package checks its manifest, its module and its dependencies; the editor can't change it";
+        }
         ok = true;
         return r;
     }
@@ -1534,7 +1575,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         static const std::set<std::string> allowed = {"actor", "kind", "model", "animation", "look_at", "path", "collision", "attention",
                                                       "stage", "room", "position", "rotation", "scale", "params", "parameters", "flag",
                                                       "when", "lines", "then", "talks", "defeated_flag", "broken_flag", "drops",
-                                                      "native_drops", "combat", "carry", "switch_flag", "switch", "defeat_switch", "texture", "variant", "behaviour", "buoyancy", "drift", "anchor", "grapple_points", "distant", "shoreline", "chart_marker", "arrival", "calm_water", "cull_far"};
+                                                      "native_drops", "combat", "carry", "switch_flag", "switch", "defeat_switch", "texture", "variant", "behaviour", "buoyancy", "drift", "anchor", "grapple_points", "distant", "shoreline", "chart_marker", "arrival", "calm_water", "light_spot", "cull_far"};
         const std::string property = text(p, "property");
         if (!allowed.contains(property)) return why = "\"" + property + "\" is not an actor property the editor sets", r;
         if (property == "model" && p.get("value").type == Value::String) {

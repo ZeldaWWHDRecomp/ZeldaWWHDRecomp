@@ -1509,11 +1509,32 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         Value info;
         const bool kit = p.get("kit").type != Value::Null;
-        if (!kit && (p.get("materials").type != Value::Null || p.get("material").type != Value::Null)) return why = "materials and material need kit (a room of the game)", r;
+        // a game character's clips (kind game_clips, docs/mod-sdk-v3.md "Own clips on a game character"): animations
+        // only, for the game's archive (and model); checked as check_model with archive does, copied as they are
+        const std::string kind = text(p, "kind");
+        if (!kind.empty() && kind != "game_clips") return why = "kind is game_clips (a game character's clips) or left out (the file says static or skinned)", r;
+        const bool clips = kind == "game_clips";
+        if (!clips && (p.get("archive").type != Value::Null || p.get("game_model").type != Value::Null)) return why = "archive and game_model need kind game_clips", r;
+        if (clips && kit) return why = "a game_clips model has no kit room", r;
         std::vector<uint8_t> fixed;  // the model as the package keeps it (model_import.h; kit: its game materials' preview textures removed)
+        Value clips_check;  // the joints against the game's model (the host's game_clips.py --check)
+        if (clips) {
+            if (text(p, "archive").empty()) return why = "a game_clips model names the game's archive (\"Ah\")", r;
+            for (const auto& m : pkg->manifest.get("models").array)
+                if (m.get("kind").string() == "game_clips" && m.get("archive").string() == text(p, "archive"))
+                    return why = "the mod has clips for " + text(p, "archive") + " already (model " + m.get("id").string() + "): one game_clips model per archive; add the clips to its file", r;
+            if (!check_game_clips_file(text(p, "file"), info, why)) return r;
+            std::string w;
+            const int c = host_ ? host_->check_game_clips(text(p, "file"), text(p, "archive"), text(p, "game_model"), clips_check, w) : (w = "no game here", -1);
+            if (c == 1) return why = w, r;
+            if (c != 0) clips_check["joints_note"] = w;
+            std::ifstream in(utf8_path(text(p, "file")), std::ios::binary);
+            fixed.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        if (!kit && (p.get("materials").type != Value::Null || p.get("material").type != Value::Null)) return why = "materials and material need kit (a room of the game)", r;
         std::string unlisted;
         const Value listed = kit ? kit_room_materials(host_, p, unlisted) : Value();
-        if (kit ? !prepare_kit_model_file(text(p, "file"), p, listed, fixed, info, why) : !import_model_file(text(p, "file"), fixed, info, why)) return r;
+        if (!clips && (kit ? !prepare_kit_model_file(text(p, "file"), p, listed, fixed, info, why) : !import_model_file(text(p, "file"), fixed, info, why))) return r;
         const fs::path from = utf8_path(text(p, "file"));
         // a kit model: which of its materials are the room's (said after the import); one with no texture that the room
         // doesn't have would make the build fail later, so it is refused now with the names to choose from
@@ -1549,6 +1570,10 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         entry["source"] = source;
         entry["kind"] = info.get("kind");
         if (info.get("detail").type == Value::String) entry["detail"] = info.get("detail");
+        if (clips) {
+            entry["archive"] = text(p, "archive");
+            if (!text(p, "game_model").empty()) entry["game_model"] = text(p, "game_model");
+        }
         if (kit) {
             entry["kit"] = p.get("kit");
             if (p.get("materials").type != Value::Null) entry["materials"] = p.get("materials");
@@ -1565,6 +1590,12 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         }
         r["model"] = entry;
         r["info"] = info;
+        if (clips) {  // what the game's model said about the clips' joints (joints_checked false: no game to ask here)
+            r["joints_checked"] = clips_check.get("joints_note").type == Value::Null;
+            if (clips_check.get("game_model").type != Value::Null) r["game_model"] = clips_check.get("game_model");
+            if (clips_check.get("joints").type != Value::Null) r["game_joints"] = clips_check.get("joints");
+            if (clips_check.get("joints_note").type != Value::Null) r["joints_note"] = clips_check.get("joints_note");
+        }
         model_sources_[pkg->mod + "/" + id] = text(p, "file");  // Replace from file and Watch file start here
         if (kit_report.type == Value::Object) r["kit_report"] = kit_report;
         // what the import changed to make the file fit (model_import.h): said first, the file in the package is the fixed one
@@ -1877,6 +1908,63 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         Package* pkg = package(p, why);
         if (!pkg) return r;
         r["problems"] = array();
+        if (pkg->code_only) {
+            // editor gap 6: a code-only package (a guest or native mod without world content): what applies to code
+            r["code_only"] = true;
+            r["editable"] = false;
+            r["cannot_edit"] = "the editor can't change a code-only package: its game code is a module built from its source "
+                               "(edit the source and manifest in its folder and rebuild); it checks the manifest, the module and "
+                               "the dependencies";
+            std::vector<Problem> found = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
+            const std::string kind = pkg->manifest.get("kind").string();
+            if (kind == "guest" && !pkg->dir.empty()) {
+                const std::string elf = pkg->manifest.get("guest").get("elf").string("mod.elf");
+                std::error_code ec;
+                r["module"] = elf;
+                if (elf.find("..") != std::string::npos || !fs::is_regular_file(fs::path(utf8_path(pkg->dir)) / utf8_path(elf), ec))
+                    found.push_back({"the guest module " + elf + " is not in the package: build it from the source", "package", "", "guest"});
+            }
+            const Value state = host_ ? host_->package_state(pkg->mod) : Value();
+            if (state.type == Value::Object && state.get("found").boolean) {
+                r["status"] = state.get("status");
+                r["active"] = state.get("active");
+                const std::string status = state.get("status").string(), reason = state.get("reason").string();
+                if (!state.get("compatible").boolean)
+                    found.push_back({"the mod manager refuses it: " + (reason.empty() ? status : reason), "package", "", ""});
+                else if (status.find("failed") != std::string::npos)
+                    found.push_back({status + (reason.empty() ? std::string() : ": " + reason), "package", "", "guest"});
+                else if (!state.get("enabled").boolean)
+                    found.push_back({"not enabled (Mods tab): its code doesn't run", "package", "", "", "info"});
+                else if (!state.get("active").boolean)
+                    found.push_back({"enabled, active after a restart" + (status.empty() ? std::string() : " (" + status + ")"), "package", "", "", "warning"});
+                if (!state.get("native_confirmed").boolean)
+                    found.push_back({"its code isn't confirmed yet (the Mods tab asks before it runs)", "package", "", "", "warning"});
+                for (const auto& d : state.get("dependencies").array) {
+                    const std::string id = d.get("id").string(), want = d.get("version").string();
+                    if (!d.get("installed").boolean)
+                        found.push_back({"needs " + id + (want.empty() ? std::string() : " " + want + " or newer") + ", which isn't installed", "package", id, "dependencies"});
+                    else if (!d.get("active").boolean)
+                        found.push_back({"needs " + id + ", which is installed but not active (enable it and restart)", "package", id, "dependencies"});
+                }
+                r["dependencies"] = state.get("dependencies");
+            } else {
+                r["dependencies"] = pkg->manifest.get("dependencies");  // no mod manager here: listed, not checked
+            }
+            bool valid = true;
+            for (const auto& pr : found) {
+                Value v;
+                v["message"] = pr.message;
+                v["kind"] = pr.kind;
+                if (!pr.id.empty()) v["id"] = pr.id;
+                if (!pr.field.empty()) v["field"] = pr.field;
+                if (!pr.severity.empty()) v["severity"] = pr.severity;
+                else valid = false;
+                r["problems"].array.push_back(v);
+            }
+            r["valid"] = valid;
+            ok = true;
+            return r;
+        }
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
         for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems)) problems.push_back(std::move(pr));
