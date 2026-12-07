@@ -106,6 +106,18 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    // play-testing over MCP: what the tools asked of the game
+    uint32_t pressed = 0, press_frames = 0;
+    float press_lx = 0, press_ly = 0;
+    editor::WorldPoint walked{};
+    float walk_within = 0;
+    uint8_t given = 0;
+    float defeat_radius = -1;
+    bool press(uint32_t b, float lx, float ly, unsigned frames, std::string&) override { pressed = b, press_lx = lx, press_ly = ly, press_frames = frames; return true; }
+    bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
+    bool give_item(uint8_t item, std::string&) override { given = item; return true; }
+    bool defeat_remove = false;
+    bool defeat_enemies(float radius, bool remove, unsigned& count, std::string&) override { defeat_radius = radius, defeat_remove = remove, count = 3; return true; }
     bool look(const editor::WorldPoint& e, const editor::WorldPoint& t, std::string&) override {
         looks.push_back({e, t});
         return true;
@@ -863,6 +875,35 @@ void docs_table(const char* path) {
 
 }  // namespace
 
+// play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
+// both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
+void play_testing() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("press", params(R"({"buttons": ["A", "up"], "frames": 10})"))) && host.pressed == (0x8000u | 0x0200u) && host.press_frames == 10);
+    CHECK(ok(s.run("press", params(R"({"stick": {"x": 0, "y": 1}})"))) && host.press_ly == 1 && host.press_frames == 6);
+    Value bad = s.run("press", params(R"({"buttons": ["jump"]})"));
+    CHECK(!ok(bad) && err(bad).find("A, B, X, Y") != std::string::npos);
+    CHECK(!ok(s.run("press", params(R"({"buttons": "A", "frames": 0})"))) && !ok(s.run("press", params(R"({})"))));
+    CHECK(!ok(s.run("press", params(R"({"stick": {"x": 2, "y": 0}})"))));
+    host.playing_now = false;
+    bad = s.run("walk_to", params(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
+    CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
+    host.playing_now = true;
+    CHECK(ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 80})"))) && host.walked.z == -200 && host.walk_within == 80);
+    CHECK(!ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 5})"))));
+    host.playing_now = false;
+    CHECK(ok(s.run("give_item", params(R"({"item": "heart_piece"})"))) && host.given == 0x07);
+    CHECK(ok(s.run("give_item", params(R"({"item": "small_key"})"))) && host.given == 0x15);
+    CHECK(ok(s.run("give_item", params(R"({"item": "boomerang"})"))) && host.given == 0x2D);
+    bad = s.run("give_item", params(R"({"item": "master_sword"})"));
+    CHECK(!ok(bad) && err(bad).find("small_key, green_rupee") != std::string::npos);
+    const Value d = s.run("defeat_enemies", params(R"({"radius": 1500})"));
+    CHECK(ok(d) && host.defeat_radius == 1500 && !host.defeat_remove && d.get("result").get("enemies").number == 3);
+    CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
+    CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
+}
 int main(int argc, char** argv) {
     scenes_and_steps();
     choices();
@@ -875,6 +916,7 @@ int main(int argc, char** argv) {
     demo_steps();
     demo_actor_out_of_view();
     demo_pickers();
+    play_testing();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

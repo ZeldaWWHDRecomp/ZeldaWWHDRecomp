@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 #include "commands.h"
+#include "../test_input.h"
+#include "../mods/mod_stages_puzzle.h"
 #include "../mods/mod_stages_manifest.h"
 
 
@@ -75,6 +77,15 @@ const std::vector<CommandInfo> kCommands = {
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
     {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
+    {"press", "Play-testing: holds the game's controller buttons and/or the left stick for some TV frames (60 a second), as a player would: the title screen and its menus, a message's A, a choice (up/down then A), sword (B), items (X, Y, R). Answers at once; the presses run in the game's next frames.",
+     {{"buttons", "any", "a button or a list: A, B, X, Y, L, R, ZL, ZR, plus, minus, up, down, left, right"}, {"stick", "object", "the left stick {x, y}, each -1..1 (y 1: away from the camera)"},
+      {"frames", "integer", "how long it is held (1..600, default 6)"}}},
+    {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
+     {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
+    {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
+     {{"radius", "number", "around Link (0 or none: his whole room)"}, {"how", "string", "defeat (default) or remove"}}},
+    {"give_item", "Play-testing: gives Link an item the game's own way (execItemGet), as a chest or a shop would: rupees, hearts, a piece of heart, ammo, the small key of the stage he is in, an inventory item.",
+     {{"item", "string", "the item's name (small_key, green_rupee, piece_of_heart or heart_piece, boomerang, ...)", true}}},
     {"fly_camera", "The free camera: Link stays where he is and gets no input; fly with the mouse, WASD, Q/E, Shift (faster), or the controller's sticks and shoulder buttons.",
      {{"on", "boolean", "", true}, {"place_link", "boolean", "when turning it off: Link moves to the camera's position"}}},
     {"test_mode", "Test mode: in-game saves go to a separate test save, and the test commands are allowed.", {{"on", "boolean", "", true}}},
@@ -1836,8 +1847,91 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             if(loaded.type!=Value::Null)r["state_load"]=loaded;
             std::string busy;
             if (host_->busy(busy)) r["busy"] = busy;
+            if (const Value w = host_->walk_state(); w.type != Value::Null) r["walk"] = w;
+            if (const Value d = host_->defeat_state(); d.type != Value::Null) r["defeat"] = d;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
+        ok = true;
+        return r;
+    }
+    if (command == "press") {
+        // the game's controller from MCP: buttons and the left stick held for some frames (title screen, menus, play)
+        if (!host_) return why = "the game is not running", r;
+        uint32_t bits = 0;
+        const Value& b = p.get("buttons");
+        if (b.type == Value::String) {
+            uint32_t bit;
+            if (!test_input::button_bit(b.string(), bit)) return why = "unknown button \"" + b.string() + "\" (" + test_input::kButtonNames + ")", r;
+            bits |= bit;
+        } else if (b.type == Value::Array) {
+            for (const auto& n : b.array) {
+                uint32_t bit;
+                if (n.type != Value::String || !test_input::button_bit(n.string(), bit)) return why = "unknown button " + mods::json::dump(n) + " (" + test_input::kButtonNames + ")", r;
+                bits |= bit;
+            }
+        } else if (b.type != Value::Null)
+            return why = "buttons is a name or a list of names (" + std::string(test_input::kButtonNames) + ")", r;
+        float lx = 0, ly = 0;
+        if (const Value& st = p.get("stick"); st.type != Value::Null) {
+            const Value &x = st.get("x"), &y = st.get("y");
+            if (st.type != Value::Object || x.type != Value::Number || y.type != Value::Number || std::fabs(x.number) > 1 || std::fabs(y.number) > 1)
+                return why = "stick is {x, y}, each -1..1 (y 1: up, forward from the camera)", r;
+            lx = float(x.number), ly = float(y.number);
+        }
+        if (!bits && !lx && !ly) return why = "press needs buttons or a stick", r;
+        const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
+        if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
+        if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
+        r["requested"] = true;
+        r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "walk_to") {
+        if (!host_) return why = "the game is not running", r;
+        if (!host_->playing()) return why = "walk_to plays Link: start playing first (play, or warp with play: true)", r;
+        WorldPoint to;
+        {
+            const Value& v = p.get("position");
+            const Value &x = v.get("x"), &y = v.get("y"), &z = v.get("z");
+            if (v.type != Value::Object || x.type != Value::Number || y.type != Value::Number || z.type != Value::Number) return why = "position is {x, y, z}", r;
+            to = {float(x.number), float(y.number), float(z.number)};
+        }
+        const double within = p.get("within").type == Value::Number ? p.get("within").number : 60;
+        const double seconds = p.get("seconds").type == Value::Number ? p.get("seconds").number : 20;
+        if (!(within >= 20 && within <= 2000)) return why = "within is 20..2000 units", r;
+        if (!(seconds >= 1 && seconds <= 120)) return why = "seconds is 1..120", r;
+        if (!host_->walk_to(to, float(within), unsigned(seconds * 60), why)) return r;
+        r["requested"] = true;
+        r["next"] = "read_state: its \"walk\" says walking, arrived or stopped (and why)";
+        ok = true;
+        return r;
+    }
+    if (command == "defeat_enemies") {
+        if (!host_) return why = "the game is not running", r;
+        const double radius = p.get("radius").type == Value::Number ? p.get("radius").number : 0;
+        if (!(radius >= 0 && radius <= 100000)) return why = "radius is 0..100000 units (0: Link's whole room)", r;
+        const std::string how = p.get("how").string("defeat");
+        if (how != "defeat" && how != "remove") return why = "how is defeat (the game's own death: drops, death switch, the room's enemies-dead check) or remove (deleted only)", r;
+        unsigned count = 0;
+        if (!host_->defeat_enemies(float(radius), how == "remove", count, why)) return r;
+        r["enemies"] = int(count);
+        r["how"] = how;
+        if (!count) r["note"] = "no enemy in Link's room" + std::string(radius > 0 ? " within that radius" : "");
+        else if (how == "defeat") r["next"] = "read_state: its \"defeat\" says striking, done or stopped (each dies the light arrow's death, about 3 s)";
+        ok = true;
+        return r;
+    }
+    if (command == "give_item") {
+        if (!host_) return why = "the game is not running", r;
+        std::string name = text(p, "item");
+        if (name == "heart_piece") name = "piece_of_heart";
+        uint8_t number = 0;
+        if (name == "small_key") number = 0x15;
+        else if (const auto* g = ::mod_stages::game_item(name)) number = g->number;
+        if (!number) return why = "unknown item \"" + name + "\" (small_key, " + ::mod_stages::game_item_names() + ")", r;
+        if (!host_->give_item(number, why)) return r;
+        r["given"] = name;
         ok = true;
         return r;
     }
