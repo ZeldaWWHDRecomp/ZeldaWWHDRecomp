@@ -812,6 +812,17 @@ void demo_actor_out_of_view() {
     CHECK(ok(run("set_demo_key", R"("lane": "link.position", "frame": 41, "value": {"x": 6500, "y": 1040, "z": -201400})")));
     w = warnings();
     CHECK(w.size() == 1 && w[0].string().find("link is never in the demo camera's view") != std::string::npos);
+    // a scene that belongs elsewhere (its trigger in sea room 14, where its characters are): refused with the warp to
+    // use while Link is in room 11; with Link there it plays
+    {
+        CHECK(ok(s.run("set_scene", params(R"({"id": "intro", "property": "trigger", "value": {"type": "area", "stage": "sea", "room": 14, "position": {"x": 0, "y": 0, "z": 0}, "radius": 100}})"))));
+        const Value away = s.run("preview_scene", params(R"({"scene": "intro"})"));
+        CHECK(!ok(away) && err(away).find("plays at its trigger's place (sea room 14)") != std::string::npos && err(away).find("warp with {\"stage\": \"sea\", \"room\": 14}") != std::string::npos);
+        host.link_place.room = 14;
+        CHECK(ok(s.run("preview_scene", params(R"({"scene": "intro"})"))));
+        host.link_place.room = 11;
+        CHECK(ok(s.run("set_scene", params(R"({"id": "intro", "property": "trigger", "value": null})"))));
+    }
     // the preview plays it, and its status line says why Link isn't in the picture
     Value r = s.run("preview_scene", params(R"({"scene": "intro"})"));
     CHECK(ok(r) && r.get("result").get("note").string().find("not in the picture: link is never") != std::string::npos);

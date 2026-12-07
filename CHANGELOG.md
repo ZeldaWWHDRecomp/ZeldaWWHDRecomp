@@ -629,6 +629,8 @@ what is on `devel` and not released yet (also in the
 - **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
   and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
   demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **World editor: an MCP request during the game's start no longer crashes it.** A tool call (`read_state`) that came
+  before the game was in memory read Link's place and crashed the game; the editor's commands now wait for the game.
 - **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
 - **Editor: placing at a position is exact; doors and the rest take an angle; actors in a mod stage are stored by the
   stage's id.** `place_in_stage` with `"at": "position"` put enemies, chests, gates and traps 1.5 or 3 m "ahead" of

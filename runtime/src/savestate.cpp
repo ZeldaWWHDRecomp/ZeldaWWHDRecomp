@@ -2853,6 +2853,7 @@ std::string control_problem() {
 
 LinkPlace link_place() {
     LinkPlace p;
+    if (!mem::game_loaded()) return p;  // asked before the game is in memory (the editor's MCP during boot)
     const uint32_t link = ld32(kLinkPtr);
     const std::string st = stage_name();
     if (!in_mem2(link) || st.empty()) return p;

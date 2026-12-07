@@ -40,6 +40,10 @@ struct AllocRec { uint32_t addr, size; uint64_t tag; };
 std::vector<AllocRec> runtime_alloc_log();  // sorted by address
 inline uint8_t* ptr(uint32_t ea) { return PPC_MEM_BASE + ea; }
 inline uint32_t guest(const void* p) { return (uint32_t)((const uint8_t*)p - PPC_MEM_BASE); }
+// the game's image (cking.rpx) is in guest memory: before that, threads other than the game's (the world editor's
+// command thread, its MCP requests) must not read game addresses (main.cpp sets it right after loading it)
+bool game_loaded();
+void set_game_loaded();
 std::string read_cstr(uint32_t ea);
 void write_cstr(uint32_t ea, const std::string& s, uint32_t max);
 }  // namespace mem
