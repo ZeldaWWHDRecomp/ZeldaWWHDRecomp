@@ -519,7 +519,7 @@ inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& 
 // preparation options too ("replace", "collision", "generation", "shoreline"; issue #281): what parse_models reads.
 inline mods::json::Value model_declaration(const mods::json::Value& request){
     mods::json::Value out;out.type=mods::json::Value::Object;
-    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures"})if(request.object.contains(key))out[key]=request.get(key);
+    for(const char* key:{"id","source","kind","kit","material","materials","detail","textures","archive","game_model"})if(request.object.contains(key))out[key]=request.get(key);
     return out;
 }
 // a "path" object (ManifestPath); `resident`: a placed resident's route (1..15 points after its
