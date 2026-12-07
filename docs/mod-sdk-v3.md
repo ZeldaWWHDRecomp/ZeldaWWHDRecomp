@@ -176,9 +176,12 @@ own chests.
 
 | Value | Link gets |
 | --- | --- |
-| `rupee_green`, `rupee_blue`, `rupee_yellow`, `rupee_red` | a green (1), blue (5), yellow (10) or red (20) rupee |
-| `rupee_purple`, `rupee_orange`, `rupee_silver` | a purple (50), orange (100) or silver (200) rupee |
+| `green_rupee`, `blue_rupee`, `yellow_rupee`, `red_rupee` | a green (1), blue (5), yellow (10) or red (20) rupee |
+| `purple_rupee`, `orange_rupee`, `silver_rupee` | a purple (50), orange (100) or silver (200) rupee |
 | `heart_piece`, `heart_container` | a piece of heart or a heart container |
+
+The same names as a stage's chests ([mod stages](mod-stages.md#chest-items)); the older `rupee_green` ... `rupee_silver`
+and `piece_of_heart` are read as the same items.
 | `item:<id>` | one of your mod's items (declared in `items`); with `hold_up` and a `held_model`, Link holds your model up |
 | (none) | an orange rupee |
 

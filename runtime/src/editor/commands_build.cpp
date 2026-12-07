@@ -2024,6 +2024,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
     if (command == "export_package") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
+        if (text(p, "path").empty()) return why = "export_package needs \"path\": the folder to write (over MCP it defaults to the editor's export folder)", r;
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
         for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems))
@@ -2048,6 +2049,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         const bool place = p.get("id").type == Value::Null && read_point(p.get("position"), at);  // a place instead of an actor
         if (!place && (!a || !read_point(a->get("position"), at))) return why = "no placed actor \"" + text(p, "id") + "\"", r;
         if (!host_) return why = "the game is not running", r;
+        if (host_->playing()) r["note"] = "Play stopped: the editor's view comes back looking there";
         // a world object (a building, a pond, a river): its whole extent in the picture, from its middle
         float distance = 700;
         bool framed = false;

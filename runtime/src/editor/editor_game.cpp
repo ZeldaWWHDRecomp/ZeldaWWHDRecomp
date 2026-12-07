@@ -215,6 +215,7 @@ struct ResumeView {
     float speed = 1000;
 };
 ResumeView g_resume;                       // game thread
+ResumeView g_after_play;  // game thread: focus asked in Play (editor MCP gap 7): the view once the editor's view is back
 std::mutex g_focus_mu;
 bool g_focus_set = false;                  // under g_focus_mu
 struct Walk {
@@ -410,6 +411,11 @@ bool fly_start(Cpu* c, std::string& why) {
         for (int i = 0; i < 3; i++) g_fly.eye[i] = g_resume.eye[i];
         g_fly.yaw = g_resume.yaw, g_fly.pitch = g_resume.pitch, g_fly.speed = g_resume.speed;
         g_resume.set = false;
+    }
+    if (g_after_play.set) {  // a focus asked in Play wins over the view Play started from
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = g_after_play.eye[i];
+        g_fly.yaw = g_after_play.yaw, g_fly.pitch = g_after_play.pitch;
+        g_after_play.set = false;
     }
     g_flying = true;
     fly_submit(c);
@@ -1530,7 +1536,8 @@ public:
         return p;
     }
     bool focus(const WorldPoint& target, std::string& why) override {
-        (void)why;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        if (g_playing && !stop(why)) return false;  // in Play: Play stops and the editor's view comes back there
         {
             std::lock_guard<std::mutex> lk(g_focus_mu);
             g_focus_set = true;
@@ -1791,17 +1798,22 @@ public:
         return true;
     }
     bool look(const WorldPoint& eye, const WorldPoint& target, std::string& why) override {
-        if (g_playing || g_previewing) return why = "not while playing", false;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        // in Play (editor MCP gap 7): Play stops (as stop does) and the editor's view comes back looking there
+        const bool was_playing = g_playing;
+        if (g_playing && !stop(why)) return false;
         const double d[3] = {double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z};
         if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e-3) return why = "the eye and the target are one point", false;
-        post([eye, d](Cpu*) {
+        post([eye, d, was_playing](Cpu*) {
             ResumeView v;
             v.set = true;
             v.eye[0] = eye.x, v.eye[1] = eye.y, v.eye[2] = eye.z;
             v.yaw = std::atan2(d[0], d[2]);
             v.pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
             v.speed = g_fly.active ? g_fly.speed : 1000;
-            if (g_fly.active) {
+            if (was_playing) {
+                g_after_play = v;  // applied when the editor's view comes back (whatever view Play resumes)
+            } else if (g_fly.active) {
                 for (int i = 0; i < 3; i++) g_fly.eye[i] = v.eye[i];
                 g_fly.yaw = v.yaw, g_fly.pitch = v.pitch;
             } else {

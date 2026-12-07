@@ -1,6 +1,7 @@
 // SDK v3 preview: bounded declarative world content. No game save bits are accepted here.
 #pragma once
 #include "particle_emitter.h"
+#include "game_item_names.h"
 #include "light_spot.h"
 #include "text_size.h"
 #include "story_world_calm.h"
@@ -192,9 +193,10 @@ struct ManifestScene {
 // chest marker (story_treasure_chest.h kChestMarker, a pool number no game data names) and is swapped for the
 // item-get stand-in when the chest opens.
 inline constexpr uint8_t kChestModItem=0x1B;
-inline uint8_t chest_game_item(const std::string& name){
-    static const std::pair<const char*,uint8_t> kItems[]={{"rupee_green",0x01},{"rupee_blue",0x02},{"rupee_yellow",0x03},{"rupee_red",0x04},
-        {"rupee_purple",0x05},{"rupee_orange",0x06},{"rupee_silver",0x0F},{"heart_piece",0x07},{"heart_container",0x08}};
+inline uint8_t chest_game_item(const std::string& given){
+    const std::string name=game_item_names::canonical(given);  // rupee_green, piece_of_heart: the same items
+    static const std::pair<const char*,uint8_t> kItems[]={{"green_rupee",0x01},{"blue_rupee",0x02},{"yellow_rupee",0x03},{"red_rupee",0x04},
+        {"purple_rupee",0x05},{"orange_rupee",0x06},{"silver_rupee",0x0F},{"heart_piece",0x07},{"heart_container",0x08}};
     for(const auto&[n,v]:kItems)if(name==n)return v;
     return 0;
 }
@@ -896,7 +898,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                     if(!declared(m,"items",value.text.substr(5)))return why="chest item names an undeclared mod item (item:<id> of \"items\")",false;
                     a.item_mod=value.text.substr(5);a.item_game=kChestModItem;
                 }else if(!(value.type==Value::String&&(a.item_game=chest_game_item(value.text))))
-                    return why="chest item must be rupee_green, rupee_blue, rupee_yellow, rupee_red, rupee_purple, rupee_orange, rupee_silver, heart_piece, heart_container or item:<id>",false;
+                    return why=std::string("chest item must be green_rupee, blue_rupee, yellow_rupee, red_rupee, purple_rupee, orange_rupee, silver_rupee, heart_piece, heart_container or item:<id> (")+game_item_names::kAliasNote+")",false;
             }
             else return why="unsupported named actor parameter: "+key,false;
         }

@@ -764,7 +764,7 @@ int main() {
         bad += !refuse("\"style\": \"updraft\", \"height\": 1500", "\"height\": 1500", "only an updraft has a height");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"../sky.wwht\"", "is a .wwht file in the package");
         bad += !refuse("\"shaders\": \"assets/sky.wwht\"", "\"shaders\": \"assets/sky.bin\"", "is a .wwht file in the package");
-        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_piece\"", "heart_container");
+        bad += !refuse("\"item\": \"heart_container\"", "\"item\": \"heart_crystal\"", "heart_container");  // (heart_piece is a game item: gap 7)
         assert(!bad);
         // the warp's chest must be one of the stage: "after" naming a pot is refused too
         std::string pot = sky;

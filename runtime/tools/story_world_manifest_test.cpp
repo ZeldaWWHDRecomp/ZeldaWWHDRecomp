@@ -11,6 +11,8 @@
 #include <vector>
 #include "mods/story_world_manifest.h"
 #include "mods/story_actor_identity.h"
+#include "mods/mod_stages_puzzle.h"
+#include "mods/story_manifest.h"
 using namespace story_notebook;
 using mods::json::Value;
 static Value example() {
@@ -457,6 +459,10 @@ int main() {
      assert(holds(nullptr,0x06,""));  // as before: an orange rupee
      assert(holds("rupee_green",0x01,"")&&holds("rupee_red",0x04,"")&&holds("rupee_orange",0x06,""));
      assert(holds("rupee_silver",0x0F,"")&&holds("heart_piece",0x07,"")&&holds("heart_container",0x08,""));
+     // editor MCP gap 7: one name for both chests: green_rupee ... and piece_of_heart read as the same items
+     assert(holds("green_rupee",0x01,"")&&holds("silver_rupee",0x0F,"")&&holds("piece_of_heart",0x07,""));
+     assert(mod_stages::game_item("heart_piece")&&mod_stages::game_item("piece_of_heart")&&mod_stages::game_item("rupee_green")==mod_stages::game_item("green_rupee"));
+     assert(story_notebook::chart_game_item("piece_of_heart")==0x07&&story_notebook::chart_game_item("rupee_purple")==0x05);
      assert(holds("item:crystal",kChestModItem,"crystal"));
      for(const char* bad:{"item:nothing","triforce","game:heart_piece","rupee_gold","",})
          {assert(!parse_actors(with(bad),actors,why));}

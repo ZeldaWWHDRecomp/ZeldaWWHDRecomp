@@ -4,6 +4,7 @@
 // shows each step's texts and place, and runs the declared resident talks; the mod's code only reports
 // progress the port can't see. Pure code, unit-tested in runtime/tools/story_notebook_test.cpp.
 #pragma once
+#include "game_item_names.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -102,7 +103,8 @@ struct ManifestChart {
 };
 // The game items a mod chart's chest can hold ("game:<name>"): the rupees a salvage chest keeps as they
 // are (green to red become purple there) and the heart pieces; nothing that sets the game's own bits
-inline uint8_t chart_game_item(const std::string& name) {
+inline uint8_t chart_game_item(const std::string& given) {
+    const std::string name = game_item_names::canonical(given);  // piece_of_heart, rupee_purple: the same items
     static const std::pair<const char*, uint8_t> kItems[] = {
         {"purple_rupee", 0x05}, {"orange_rupee", 0x06}, {"silver_rupee", 0x0F}, {"heart_piece", 0x07}, {"heart_container", 0x08}};
     for (const auto& [n, v] : kItems)

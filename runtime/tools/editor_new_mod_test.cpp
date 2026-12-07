@@ -605,6 +605,31 @@ void placement(const fs::path& root) {
     for (const auto& v : s.manifest("pl")->get("actors").array) if (v.get("id").string() == "sign-sea") CHECK(v.get("stage").string() == "sea");
 }
 
+// editor MCP gap 7: the scene commands take "scene" as the step commands do ("id" still works); a choice's "text"
+void param_aliases(const fs::path& root) {
+    const fs::path mods = root / "Mods";
+    fs::create_directories(mods);
+    FakeHost host;
+    host.mods_dir = mods.string();
+    editor::Session s(&host);
+    CHECK(ok(s.run("new_mod", json(R"({"id": "al", "name": "Aliases", "confirm": true})"))));
+    CHECK(ok(s.run("add_scene", json(R"({"scene": "intro"})"))));
+    CHECK(ok(s.run("get_scene", json(R"({"scene": "intro"})"))) && ok(s.run("get_scene", json(R"({"id": "intro"})"))));
+    Value r = s.run("get_scene", json(R"({})"));
+    CHECK(!ok(r) && error_of(r).find("\"scene\"") != std::string::npos);
+    CHECK(ok(s.run("add_scene_step", json(R"({"scene": "intro", "type": "choice"})"))));
+    CHECK(ok(s.run("set_scene_choice", json(R"({"scene": "intro", "step": "choice", "option": 1, "text": "Yes please"})"))));
+    r = s.run("get_scene", json(R"({"scene": "intro"})"));
+    bool labelled = false;
+    for (const auto& st : r.get("result").get("steps").array)
+        if (st.get("id").string() == "choice") labelled = st.get("options").array[0].get("text").string() == "Yes please";
+    CHECK(labelled);
+    CHECK(ok(s.run("duplicate_scene", json(R"({"scene": "intro", "new_id": "intro-2"})"))));
+    CHECK(ok(s.run("set_scene", json(R"({"scene": "intro-2", "property": "trigger", "value": null})"))));
+    // the command's own name wins when both are given
+    CHECK(ok(s.run("get_scene", json(R"({"id": "intro", "scene": "nothing"})"))));
+}
+
 // editor MCP gap 4: a batch of changes checked together at the end
 void batches(const fs::path& root) {
     const fs::path mods = root / "Mods";
@@ -671,6 +696,7 @@ int main() {
     stage_commands(root / "stages");
     ground_bounds(root / "bounds");
     placement(root / "placement");
+    param_aliases(root / "aliases");
     batches(root / "batches");
     std::error_code ec;
     fs::remove_all(root, ec);  // this test's own temporary folder
