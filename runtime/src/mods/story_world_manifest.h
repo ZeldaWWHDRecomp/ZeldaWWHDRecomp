@@ -4,6 +4,7 @@
 #include "game_item_names.h"
 #include "light_spot.h"
 #include "mod_searchlight.h"
+#include "mod_game_bgm.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -173,7 +174,7 @@ struct SceneStep {
     std::string id,next,clip,quest_place,cue,music_action,particle,easing="linear";
     std::vector<size_t> successors;std::vector<SceneCameraKey> camera_keys;
     WorldPoint eye_offset,target_offset;float half_life=0.2f,blend_seconds=0,speed=100;bool loop=true;
-    std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;
+    std::vector<WorldPoint> walk_points;std::vector<SceneChoiceOption> choices;unsigned default_choice=0,fade_frames=0;uint32_t bgm=0;std::string bgm_name;  // bgm: a music step's game track (mod_game_bgm.h), 0 for a mod cue
     WorldPoint eye,target,position,eye_to,target_to; unsigned frames=0,particle_alpha=255; float particle_scale=1; bool pan=false,fade_in=false,particle_has_position=false;
     float fovy=0;  // Camera, CameraPath, CameraFollow: the field of view in degrees (dCamera_c::Set with fovY; 0: the game's)
     float target_ease=0;  // Camera with target_actor: the fraction of the way to the actor the target moves each game step (cLib_addCalc's scale; 0: it is on the actor)
@@ -1106,7 +1107,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
             else if(type=="branch")step_keys=keys(fields,{"type","switch","flag","on","off"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
-            else if(type=="music")step_keys=keys(fields,{"type","cue","action","fade_frames"});
+            else if(type=="music")step_keys=keys(fields,{"type","cue","bgm","action","fade_frames"});
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
             else if(type=="demo")step_keys=true;  // demo_scene::parse checks its own fields
             if(!step_keys)return why="unknown scene step or field",false;
@@ -1171,7 +1172,11 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 if(st.object.contains("default")){if(!integer(st.get("default"),0,1))return why="choice default must be 0 or 1",false;p.default_choice=unsigned(st.get("default").number);}
             }
             else if(type=="music"){
-                p.kind=SceneStep::Kind::Music;if(!id(st.get("cue")))return why="music cue must be a textual id",false;p.cue=st.get("cue").text;p.music_action=st.get("action").string();if(p.music_action!="start"&&p.music_action!="stop")return why="music action must be start or stop",false;
+                p.kind=SceneStep::Kind::Music;
+                if(st.object.contains("bgm")){  // the game's own track, as its events start one (d_event_data BGM_START)
+                    if(st.object.contains("cue"))return why="music takes a cue (the mod's music) or a bgm (the game's), not both",false;
+                    p.bgm_name=st.get("bgm").string();p.bgm=mod_game_bgm::find(p.bgm_name);if(!p.bgm)return why="music bgm \""+p.bgm_name+"\" is not a game track (list_game_music)",false;
+                }else{if(!id(st.get("cue")))return why="music cue must be a textual id",false;p.cue=st.get("cue").text;}p.music_action=st.get("action").string();if(p.music_action!="start"&&p.music_action!="stop")return why="music action must be start or stop",false;
                 if(st.object.contains("fade_frames")){if(!integer(st.get("fade_frames"),0,600))return why="music fade_frames must be 0..600",false;p.fade_frames=unsigned(st.get("fade_frames").number);}
             }
             else if(type=="particle"){

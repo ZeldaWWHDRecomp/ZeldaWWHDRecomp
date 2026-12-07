@@ -786,6 +786,11 @@ int main() {
     ]}])");
     assert(parse_scenes(extended,scenes,why)&&scenes[0].steps[0].frames==90&&scenes[0].steps[0].camera_keys.size()==3&&scenes[0].steps[4].successors==std::vector<size_t>({5,7})&&scenes[0].steps[4].choices[1].next_step==7&&scenes[0].steps[4].default_choice==1&&scenes[0].steps[5].successors==std::vector<size_t>({6}));
     auto bad_scene=[&](Value data){assert(!parse_scenes(data,scenes,why)&&scenes.empty()&&!why.empty());};
+    // a music step with the game's own track (bgm, mod_game_bgm.h): by name, not with a cue, and only a name the game has
+    v=extended;v["scenes"].array[0]["steps"].array[5]=mods::json::parse(R"({"id":"left","type":"music","bgm":"MBOSS","action":"start","next":"left-end"})");
+    assert(parse_scenes(v,scenes,why)&&scenes[0].steps[5].bgm==0x80000019u&&scenes[0].steps[5].cue.empty()&&mod_game_bgm::find("TETRA_MEET")==0x80000012u);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="BOSS_THEME";bad_scene(v);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="MBOSS";v["scenes"].array[0]["steps"].array[5]["cue"]="calm";bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.back()["frames"]=1;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array[0]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.resize(1);bad_scene(v);

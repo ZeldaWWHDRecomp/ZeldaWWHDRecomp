@@ -15,6 +15,7 @@
 
 #include "../mods/mod_stages_scenes.h"
 #include "../mods/story_world_manifest.h"
+#include "../mods/mod_game_bgm.h"
 #include "commands.h"
 #include "scenes.h"
 #include "demo_camera_import.h"
@@ -185,6 +186,21 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         if (ok) r["trigger"] = trigger;
         return r;
     }
+    if (command == "list_game_music") {  // the game's tracks a music step's bgm names (mod_game_bgm.h)
+        const std::string has = text(p, "has");
+        Value& list = r["tracks"];
+        list.type = Value::Array;
+        for (const auto& t : mod_game_bgm::kTracks)
+            if (has.empty() || std::string(t.name).find(has) != std::string::npos) {
+                Value e;
+                e["name"] = std::string(t.name);
+                e["id"] = double(t.id);
+                list.array.push_back(e);
+            }
+        r["note"] = "a scene's music step plays one: {\"type\": \"music\", \"bgm\": NAME, \"action\": \"start\"}; action stop with fade_frames fades the game's music out";
+        ok = true;
+        return r;
+    }
     if (command == "add_scene_step") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
@@ -210,6 +226,9 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             if (v.type == Value::Null) steps.front().object.erase(k);
             else steps.front()[k] = v;
         }
+        // a music step given a game track (bgm) plays that, not the default mod cue
+        if (text(p, "type") == "music" && p.get("fields").get("bgm").type == Value::String && p.get("fields").get("cue").type == Value::Null)
+            steps.front().object.erase("cue");
         const size_t count = sc->get("steps").array.size();
         size_t at = count ? count - 1 : 0;  // before the scene's last step (its end)
         if (p.get("at").type == Value::Number) {
