@@ -163,7 +163,7 @@ inline bool condition_matches(const Condition&c,Quest quest,Item item,Flag flag,
 struct SceneCameraKey {WorldPoint eye,target;unsigned frames=0;bool operator==(const SceneCameraKey&)const=default;};
 struct SceneChoiceOption {std::string text,next;size_t next_step=0;bool operator==(const SceneChoiceOption&)const=default;};
 struct SceneStep {
-    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo,Switch };
+    enum class Kind { Camera,Say,Move,Face,Wait,Sound,Fade,End,CameraPath,CameraFollow,Animation,Walk,Choice,Music,Particle,Demo,Switch,Branch };
     Kind kind=Kind::Wait; std::string actor,target_actor,text,sound;
     std::string id,next,clip,quest_place,cue,music_action,particle,easing="linear";
     std::vector<size_t> successors;std::vector<SceneCameraKey> camera_keys;
@@ -175,6 +175,8 @@ struct SceneStep {
     text_voice::Voice voice;               // Kind::Say: the line's voice (text_voice.h; none by default)
     // Kind::Switch: a switch of the mod stage Link is in, by its name (a manifest switch name) or number (-1: by name)
     std::string switch_name;int switch_no=-1;bool switch_on=true;
+    // Kind::Branch: goes to choices[0] ("on") when the stage switch (switch_name/switch_no) or the mod flag (branch_flag) is on, else to choices[1]
+    std::string branch_flag;
     bool operator==(const SceneStep&)const=default;
 };
 struct ManifestScene {
@@ -1057,6 +1059,7 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
             else if(type=="animation")step_keys=keys(fields,{"type","actor","clip","blend_seconds","loop"});
             else if(type=="walk")step_keys=keys(fields,{"type","actor","points","quest_place","speed","frames","seconds"});
             else if(type=="switch")step_keys=keys(fields,{"type","switch","on"});
+            else if(type=="branch")step_keys=keys(fields,{"type","switch","flag","on","off"});
             else if(type=="choice")step_keys=keys(fields,{"type","text","options","default","frames","seconds"});
             else if(type=="music")step_keys=keys(fields,{"type","cue","action","fade_frames"});
             else if(type=="particle")step_keys=keys(fields,{"type","effect","actor","position","scale","alpha"});
@@ -1129,6 +1132,16 @@ inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestSce
                 else p.particle_has_position=true;
                 if(st.object.contains("scale")&&!number(st.get("scale"),0.1,4,p.particle_scale))return why="particle scale must be 0.1..4",false;
                 if(st.object.contains("alpha")){if(!integer(st.get("alpha"),0,255))return why="particle alpha must be 0..255",false;p.particle_alpha=unsigned(st.get("alpha").number);}
+            }
+            else if(type=="branch"){
+                // a branch without a box (as the game's event lists branch on a flag or switch): to "on" while the stage
+                // switch or the mod flag is on, else to "off"
+                p.kind=SceneStep::Kind::Branch;explicit_graph=true;
+                if(st.object.contains("switch")==st.object.contains("flag"))return why="branch step: switch (a stage switch) or flag (a mod flag), one of them",false;
+                if(st.object.contains("flag")){if(!id(st.get("flag")))return why="branch step: flag is a mod flag id",false;p.branch_flag=st.get("flag").text;}
+                else{const auto& sw=st.get("switch");if(sw.type==Value::String){if(!id(sw))return why="branch step: switch is a switch name or a number 0..127",false;p.switch_name=sw.text;}else if(!integer(sw,0,127))return why="branch step: switch is a switch name or a number 0..127",false;else p.switch_no=int(sw.number);}
+                if(!p.next.empty()||!id(st.get("on"))||!id(st.get("off")))return why="branch step: on and off name the steps it goes to (no next)",false;
+                p.choices.push_back({"on",st.get("on").text,0});p.choices.push_back({"off",st.get("off").text,0});
             }
             else if(type=="switch"){
                 // a switch of the mod stage Link is in (as the game's actors switch dSv_info's stage bits): the game's own

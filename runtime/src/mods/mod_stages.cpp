@@ -1866,6 +1866,21 @@ bool scene_switch(const std::string& mod, const std::string& name, int number, b
     LOG("[mod-stages] %s/%s: (that was a scene's switch step: %s)", mod.c_str(), here->info.id.c_str(), name.empty() ? std::to_string(no).c_str() : name.c_str());
     return true;
 }
+bool switch_state(const std::string& mod, const std::string& name, int number, bool& on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    const uint32_t save = ld32(kSavePtr);
+    if (!here || here->info.mod != mod || !save) return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (no > 127) return why = "a stage's switches are 0..127", false;
+    on = (ld32(save + 0x20 + kWorkingRecord + 4 + (no >> 5) * 4) >> (no & 31)) & 1;  // dSv_memBit_c::mSwitch, as set_switch
+    return true;
+}
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {
     const uint16_t key = save_key(mod, "group:" + group);
     g_session_records.erase(key);

@@ -401,7 +401,7 @@ const std::vector<CommandInfo> kCommands = {
       {"position", "point", "area: its centre"}, {"radius", "number", "area: its radius (default 500)"}, {"again", "boolean", "area: plays again once Link has left the area"}, {"mod", "string", ""}},
      true},
     {"add_scene_step", "Adds a step to a scene, with defaults that fit (a camera takes the fly camera's view; a choice comes with its two branches).",
-     {{"scene", "string", "", true}, {"type", "string", "camera, say, move, face, wait, sound, fade, end, camera_path, camera_follow, animation, walk, choice, music, particle, demo or switch (a stage switch on or off: the game's actors watching it react, a gate orders its own shot when the scene ends)", true},
+     {{"scene", "string", "", true}, {"type", "string", "camera, say, move, face, wait, sound, fade, end, camera_path, camera_follow, animation, walk, choice, music, particle, demo or switch (a stage switch on or off: the game's actors watching it react, a gate orders its own shot when the scene ends); or branch (on to its \"on\" or \"off\" step by a stage switch or a mod flag, no box; it comes with its two steps)", true},
       {"at", "integer", "the place it takes (1 = first; default: before the scene's last step)"}, {"fields", "object", "fields to set over the defaults (null removes one)"}, {"mod", "string", ""}},
      true},
     {"edit_scene_step", "Sets several fields of a scene step at once (null removes one). A demo's fades: fade_in {frames, hold, color [r, g, b] 0..1} and fade_out {frame, frames, color}.",

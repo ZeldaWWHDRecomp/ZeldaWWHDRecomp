@@ -79,7 +79,7 @@ struct Back{unsigned phase=0,ticks=0,still=0;uint32_t camera=0,trim=0,bars=0,sci
 motion::Path g_camera_path;motion::Follow g_camera_follow;
 struct Entry {std::string mod;ManifestScene scene;};
 std::vector<Entry> g_entries;
-StageSwitchHook g_stage_switch;  // set_stage_switch_hook: mod_stages (the mod stage Link is in)
+StageSwitchHook g_stage_switch;ConditionHook g_condition;  // set_stage_switch_hook: mod_stages (the mod stage Link is in)
 RequestQueue g_queue;std::set<size_t> g_pending;
 std::optional<size_t>g_native_deferred;unsigned g_native_deferred_attempts=0;
 void clear_native_deferral(){g_native_deferred.reset();g_native_deferred_attempts=0;}
@@ -508,6 +508,16 @@ public:
             const std::string mod=g_entries[g_current].mod;
             if(!step.demo||!demo_backend().start||!demo_backend().start(g_cpu,*step.demo,true,[mod](const std::string& id)->uint32_t{return g_resolve&&g_cpu?g_resolve(g_cpu,mod,id):0;},why)){LOG("[scenes] %s:%s demo refused: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),why.c_str());return false;}
             return true;
+        }else if(step.kind==SceneStep::Kind::Branch){
+            // as the game's event lists branch on a flag or a switch: no box, the scene goes on at "on" or "off"
+            bool on=false;std::string why;
+            if(!g_condition||!g_condition(g_entries[g_current].mod,step.branch_flag,step.switch_name,step.switch_no,on,why))
+                LOG("[scenes] %s:%s branch: %s, so off",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),g_condition?why.c_str():"no conditions in this session");
+            if(step.choices.size()!=2)return false;
+            st32(g_scratch+184,uint32_t(step.choices[on?0:1].next_step));
+            LOG("[scenes] %s:%s branch %s %s: %s",g_entries[g_current].mod.c_str(),g_entries[g_current].scene.id.c_str(),step.branch_flag.empty()?"switch":"flag",
+                step.branch_flag.empty()?(step.switch_name.empty()?std::to_string(step.switch_no).c_str():step.switch_name.c_str()):step.branch_flag.c_str(),on?"on":"off");
+            return true;
         }else if(step.kind==SceneStep::Kind::Switch){
             // a switch of the mod stage Link is in; the actors that watch it react as in play (a gate orders its own
             // event, which the game plays once this scene has ended)
@@ -631,7 +641,7 @@ public:
         }
         return elapsed>=std::max(1u,step.frames)?StepResult::Complete:StepResult::Running;
     }
-    size_t successor(size_t index) override {const auto& step=g_entries[g_current].scene.steps[index];if(step.kind==SceneStep::Kind::Choice)return ld32(g_scratch+184);return step.successors.empty()?index+1:step.successors.front();}
+    size_t successor(size_t index) override {const auto& step=g_entries[g_current].scene.steps[index];if(step.kind==SceneStep::Kind::Choice||step.kind==SceneStep::Kind::Branch)return ld32(g_scratch+184);return step.successors.empty()?index+1:step.successors.front();}
     bool finish() override {
         g_restore_reason=StopReason::Finished;if(!restore_music())return false;
         const auto& end=g_entries[g_current].scene.steps[g_player.step()];
@@ -663,9 +673,9 @@ bool validate(const std::vector<ManifestScene>& scenes,std::string& why) {
         if(scene.steps.empty()||scene.steps.size()>kMaxSceneSteps||scene.steps.back().kind!=SceneStep::Kind::End)return why="scene "+scene.id+": invalid step list",false;
         std::vector<Timing> timing;const bool graph=std::any_of(scene.steps.begin(),scene.steps.end(),[](const auto& step){return !step.successors.empty();});
         for(size_t i=0;i<scene.steps.size();++i){const auto& step=scene.steps[i];
-            if(unsigned(step.kind)>unsigned(SceneStep::Kind::Switch))return why="unsupported scene step",false;
+            if(unsigned(step.kind)>unsigned(SceneStep::Kind::Branch))return why="unsupported scene step",false;
             if(step.kind==SceneStep::Kind::Demo&&!step.demo)return why="scene "+scene.id+": demo step without tracks",false;
-            if(step.kind!=SceneStep::Kind::Choice&&step.successors.size()>1)return why="only choices have two successors",false;
+            if(step.kind!=SceneStep::Kind::Choice&&step.kind!=SceneStep::Kind::Branch&&step.successors.size()>1)return why="only choices and branches have two successors",false;
             if(!graph&&step.kind==SceneStep::Kind::End&&i+1!=scene.steps.size())return why="scene "+scene.id+": end must be last",false;
             const bool placed=step.kind==SceneStep::Kind::Move||step.kind==SceneStep::Kind::Face||step.kind==SceneStep::Kind::Animation||step.kind==SceneStep::Kind::Walk;
             if(placed&&(step.actor.empty()||step.actor=="link"))return why="scene "+scene.id+": move/face requires a placed resident or mod actor",false;
@@ -713,6 +723,7 @@ bool request(const std::string& mod,const std::string& id){
     }return false;
 }
 void set_stage_switch_hook(StageSwitchHook hook){g_stage_switch=std::move(hook);}
+void set_condition_hook(ConditionHook hook){g_condition=std::move(hook);}
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step){
     for(const auto& e:g_entries){const auto& s=e.scene;
         if(e.mod!=mod||s.trigger!=kind)continue;

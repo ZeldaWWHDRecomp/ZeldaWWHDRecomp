@@ -85,6 +85,8 @@ bool reset_save(const std::string& mod, const std::string& group, std::string& w
 bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why);
 // A scene's switch step (story_scenes): a switch of the mod stage Link is in, by its manifest name or number.
 bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why);
+// A scene's branch step: whether that switch of the mod stage Link is in is on.
+bool switch_state(const std::string& mod, const std::string& name, int number, bool& on, std::string& why);
 // A stage name a save state names that can't be loaded now: a mod stage's name (by its form) that no
 // installed package makes and the game files don't have.
 bool missing(const std::string& stage);

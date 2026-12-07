@@ -755,6 +755,18 @@ int main() {
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"branch-duration","steps":[{"id":"choose","type":"choice","text":"Choose","frames":1,"options":[{"text":"A","next":"a"},{"text":"B","next":"b"}]},{"id":"a","type":"wait","frames":10000,"next":"a-end"},{"id":"a-end","type":"end"},{"id":"b","type":"wait","frames":10000,"next":"b-end"},{"id":"b-end","type":"end"}]}])");assert(parse_scenes(v,scenes,why));v["scenes"].array[0]["steps"].array[1]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[1]["actor"]="link";assert(parse_scenes(v,scenes,why));
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"mod-move","steps":[{"type":"move","actor":"post","position":{"x":100,"y":0,"z":0},"frames":60},{"type":"face","actor":"post","target_actor":"link"},{"type":"end"}]}])");assert(parse_scenes(v,scenes,why));
+    {   // a branch step: on to "on" or "off" by a stage switch or a mod flag (no box)
+        auto br=moving;br["scenes"]=mods::json::parse(R"([{"id":"fork","steps":[{"id":"which","type":"branch","switch":"gate-open","on":"yes","off":"no"},
+          {"id":"yes","type":"wait","frames":10,"next":"done"},{"id":"no","type":"wait","frames":20,"next":"done"},{"id":"done","type":"end"}]}])");
+        assert(parse_scenes(br,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Branch&&scenes[0].steps[0].switch_name=="gate-open");
+        assert(scenes[0].steps[0].successors==std::vector<size_t>({1,2})&&scenes[0].steps[0].choices[0].next_step==1&&scenes[0].steps[0].choices[1].next_step==2);
+        auto f=br;f["scenes"].array[0]["steps"].array[0].object.erase("switch");f["scenes"].array[0]["steps"].array[0]["flag"]="met-hoho";
+        assert(parse_scenes(f,scenes,why)&&scenes[0].steps[0].branch_flag=="met-hoho");
+        for(const char* bad:{R"({"id":"which","type":"branch","on":"yes","off":"no"})",R"({"id":"which","type":"branch","switch":1,"flag":"a","on":"yes","off":"no"})",
+                             R"({"id":"which","type":"branch","switch":1,"on":"yes"})",R"({"id":"which","type":"branch","switch":1,"on":"yes","off":"nowhere"})",
+                             R"({"id":"which","type":"branch","switch":1,"on":"yes","off":"no","next":"done"})"}){
+            auto b=br;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    }
     {   // a switch step: a stage switch by name or number, on (default) or off
         auto sw=moving;sw["scenes"]=mods::json::parse(R"([{"id":"open-up","steps":[{"type":"switch","switch":"gate-open"},{"type":"switch","switch":12,"on":false},{"type":"end"}]}])");
         assert(parse_scenes(sw,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Switch&&scenes[0].steps[0].switch_name=="gate-open"&&scenes[0].steps[0].switch_on);

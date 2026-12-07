@@ -90,7 +90,9 @@ std::vector<size_t> default_path(const Value& scene) {
             const int d = s.get("default").type == Value::Number ? int(s.get("default").number) : 0;
             const auto& options = s.get("options").array;
             if (d >= 0 && size_t(d) < options.size()) next = index_of_id(scene, options[size_t(d)].get("next").string(), i);
-        } else if (s.get("next").type == Value::String)
+        } else if (type_of(s) == "branch")
+            next = index_of_id(scene, s.get("on").string(), i);  // the timeline shows the "on" way
+        else if (s.get("next").type == Value::String)
             next = index_of_id(scene, s.get("next").text, i);
         else
             next = long(i + 1);
@@ -182,6 +184,11 @@ std::vector<long> scene_successors(const Value& scene, size_t i) {
     if (type_of(s) == "end") return out;
     if (type_of(s) == "choice") {
         for (const auto& o : s.get("options").array) out.push_back(index_of_id(scene, o.get("next").string(), i));
+        return out;
+    }
+    if (type_of(s) == "branch") {  // on, then off (a switch or a flag decides when it plays)
+        out.push_back(index_of_id(scene, s.get("on").string(), i));
+        out.push_back(index_of_id(scene, s.get("off").string(), i));
         return out;
     }
     if (s.get("next").type == Value::String) out.push_back(index_of_id(scene, s.get("next").text, i));
@@ -438,6 +445,29 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
     } else if (type == "particle") {
         s["effect"] = "auction-sparkle";
         s["position"] = pt(ahead);
+    } else if (type == "branch") {
+        // two ways on without a box, by a stage switch (the first the mod's stages name) or a flag: "on" and "off" steps
+        const std::string id = free_step_id(scene, "branch");
+        std::string name;
+        for (const auto& st : m.get("stages").array)
+            for (const auto& room : st.get("rooms").array)
+                for (const auto& a : room.get("actors").array)
+                    for (const char* k : {"switch", "sets"})
+                        if (name.empty() && a.get(k).type == Value::String) name = a.get(k).text;
+        Value a, b;
+        a["id"] = id + "-on";
+        a["type"] = "wait";
+        a["frames"] = 30;
+        b["id"] = id + "-off";
+        b["type"] = "wait";
+        b["frames"] = 30;
+        s["id"] = id;
+        if (name.empty()) s["switch"] = 0;
+        else s["switch"] = name;
+        s["on"] = id + "-on";
+        s["off"] = id + "-off";
+        out = {s, a, b};
+        return true;
     } else if (type == "choice") {
         const std::string id = free_step_id(scene, "choice");
         Value a, b;

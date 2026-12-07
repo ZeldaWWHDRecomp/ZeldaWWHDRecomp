@@ -297,6 +297,7 @@ bool declared(){return false;}
 void logic(Cpu*){}
 bool enter_stage(const std::string&,const std::string&,unsigned,unsigned){return false;}
 bool scene_switch(const std::string&,const std::string&,int,bool,std::string&){return false;}
+bool switch_state(const std::string&,const std::string&,int,bool&,std::string&){return false;}
 void set_story_actions(std::function<bool(const std::string&,const std::vector<story_notebook::StoryAction>&)>){}
 }
 namespace story_game_pieces {
@@ -363,6 +364,7 @@ void set_particle_resolver(ResolveParticle){}
 bool declare(const std::string&,const std::vector<story_notebook::ManifestScene>&,std::string&){return true;}
 bool request(const std::string&,const std::string&){return false;}
 void set_stage_switch_hook(StageSwitchHook){}
+void set_condition_hook(ConditionHook){}
 void tick(Cpu*,bool,unsigned){}
 void install(void (*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){++scene_installs;}
 void state_loaded(){}

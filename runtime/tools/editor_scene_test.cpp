@@ -929,7 +929,23 @@ void play_testing() {
     CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
     CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
 }
+// a branch step (gap 9 (4)): add_scene_step brings its "on" and "off" steps; the timeline follows "on"
+void branch_steps() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("add_scene", params(R"({"id": "fork"})"))));
+    CHECK(ok(s.run("add_scene_step", params(R"({"scene": "fork", "type": "branch", "at": 1, "fields": {"switch": 3}})"))));
+    CHECK(steps(s, "fork") == 4 && step_at(s, "fork", 1).get("type").string() == "branch" && step_at(s, "fork", 1).get("switch").number == 3 &&
+          step_at(s, "fork", 1).get("on").string() == "branch-on" && step_at(s, "fork", 3).get("id").string() == "branch-off" && valid(s));
+    CHECK(ok(s.run("edit_scene_step", params(R"({"scene": "fork", "step": 1, "fields": {"switch": null, "flag": "met-hoho"}})"))) && valid(s));
+    CHECK(!ok(s.run("edit_scene_step", params(R"({"scene": "fork", "step": 1, "fields": {"off": "nowhere"}})"))));
+    const Value t = s.run("scene_timeline", params(R"({"scene": "fork"})"));
+    CHECK(ok(t) && t.get("result").get("path").array.size() >= 2 && t.get("result").get("path").array[1].number == 2);
+}
+
 int main(int argc, char** argv) {
+    branch_steps();
     scenes_and_steps();
     choices();
     camera_keys_timeline_scrub();
