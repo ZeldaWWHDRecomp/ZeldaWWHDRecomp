@@ -24,6 +24,7 @@
 #include <cstring>
 
 namespace story_demo {
+void hide_actors(Cpu* c);  // below: the residents a demo hides
 namespace {
 // game functions (HD US addresses; see docs/decomp-notes.md "Events, demos")
 const uint32_t kPlay = GC(0x025200D4), kCamera = GC(0x024F8044), kStartCamera = GC(0x02514F38), kStopCamera = GC(0x02514F2C);
@@ -58,6 +59,12 @@ const uint32_t kMessageResources = GD(0x101F4AE8), kLabelVtable = GD(0x100E0A68)
 const uint32_t kDemoMessageFlag = GD(0x101F3480);  // fopMsgM_demoMsgFlagCheck's byte
 constexpr uint32_t kManager = 0x52C4, kFlagBytes = 1280;
 const uint32_t kPlayer = GI(0x5B34);
+// the HUD on a demo's first drawn frame (manager_create): the meter hides itself for an event only from its next
+// execute (d_meter: dComIfGp_event_runCheck), a frame after the demo is created, so the hearts showed on frame 0. The
+// game's own off switch (dMeter_mtrHide / mtrShow: dComIfGp_2dShowOff / On, play+0x5C22 the 2D shown) hides it at
+// create; release shows it again if the demo hid it
+const uint32_t kHideHud = GC(0x025916C4), kShowHud = GC(0x0259169C), kHudShown = GI(0x5C22);
+bool g_hud_hidden = false;
 constexpr uint32_t kActorVtable = 0xB4, kSetPlayerPosAndAngle = 0x114;  // daPy_lk_c: its vtable; setPlayerPosAndAngle(cXyz*, s16) in it
 // guest record (arena)
 constexpr uint32_t kMarker = 0x444D4F31;  // 'DMO1'
@@ -1219,6 +1226,10 @@ void manager_create(Cpu* c) {
     if (ld32(g_arena + SpawnCount)) apply_spawned(c);
     hold_clips(c);
     place_link(c);
+    // the residents it hides and the HUD, not shown on its first frame either
+    hide_actors(c);
+    if (play && ld8(play + kHudShown)) call(c, kHideHud, {}), g_hud_hidden = true;
+    LOG("[demo] created: its hidden actors and the HUD hidden before its first drawn frame");
     *c = saved;
 }
 // Phases 3 and 5: carried actors and the demo's time/weather changes, each demo frame
@@ -1439,6 +1450,7 @@ void release(Cpu* c, const char* reason) {
     g_clip_spans.clear();
     if (ld32(g_arena + DemoFlagSet) && ld8(kDemoMessageFlag)) { call(c, kDemoMessageOff, {}); LOG("[demo] demo message flag off (was on at release; now %u)", ld8(kDemoMessageFlag)); }
     st32(g_arena + DemoFlagSet, 0);
+    if (g_hud_hidden) call(c, kShowHud, {}), g_hud_hidden = false;
     LOG("[demo] released (%s)%s", reason, ours ? (ld32(g_arena + WindowClosing) ? ": demo data removed after the message window" : ": demo data removed") : "");
     // the demo's model actors delete themselves on their next execute; the archives they draw from
     // are given back a few frames later (tick())
