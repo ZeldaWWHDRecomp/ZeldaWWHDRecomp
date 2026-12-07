@@ -66,15 +66,14 @@ struct Place {
     unsigned room = 0, point = 0;
     bool operator==(const Place&) const = default;
 };
-inline constexpr double kDoorSpawnInside = 8;  // a door spawn's step into its room from the door (the game: within 10)
 struct Spawn {
     unsigned point = 0;
     Point position;
     double angle = 0;          // degrees about the vertical axis (0: towards +z, 90: towards +x)
-    // "stand", "fall" (he drops in from above) or "door": he comes in through door `door` of the stage (its index),
-    // as the game's dungeon rooms are entered (spawn mode 6, the stage event SHUTTER_START: the door opens, he dashes
-    // a step into the room, it closes behind him). The game finds the door within 10 units of the spawn, so a door
-    // spawn stands in the doorway (parse puts position and angle there: facing into the room, he dashes ahead).
+    // "stand", "fall" (he drops in from above) or "door": he comes through door `door` of the stage (its index) out
+    // of this room into the room on its other side, as the game's dungeon rooms are entered (spawn mode 6, the stage
+    // event SHUTTER_START: the door opens, he dashes a step through, it closes behind him). The game finds the door
+    // within 10 units of the spawn, so parse puts a door spawn in the doorway, facing the other room.
     std::string start = "stand";
     int door = -1;
     bool operator==(const Spawn&) const = default;
@@ -982,31 +981,24 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             }
             s.doors.push_back(d);
         }
-        // door spawns: in the doorway of a plain door of their room, facing into the room (the game's dash goes ahead)
+        // door spawns: Link starts in the doorway of a plain door of the spawn's room and comes through it into the
+        // room on its other side. Measured in the game: the door's event takes him to the room on the door's other side
+        // from the spawn's room (facing the other way he dashed into the spawn's own room, which then was no longer his,
+        // and fell through it); in the doorway itself, as Nintendo's spawns stand (on the seam 8 units off he slipped).
         for (auto& r : s.rooms)
             for (auto& sp : r.spawns) {
                 if (sp.start != "door") continue;
                 const std::string sat = at + "spawn " + std::to_string(sp.point) + ": ";
                 if (sp.door < 0 || size_t(sp.door) >= s.doors.size()) return why = sat + "the stage has no door " + std::to_string(sp.door) + " (doors 0.." + std::to_string(int(s.doors.size()) - 1) + ")", false;
                 const Door& d = s.doors[size_t(sp.door)];
-                if (d.a != r.room && d.b != r.room) return why = sat + "door " + std::to_string(sp.door) + " is not a door of room " + std::to_string(r.room), false;
+                if ((d.a != r.room && d.b != r.room) || d.a == d.b)
+                    return why = sat + "door " + std::to_string(sp.door) + " is not a door between room " + std::to_string(r.room) + " and another room", false;
                 if (d.lock != "none" || d.back.given())
                     return why = sat + "Link comes in through a plain door (lock none, no back bars): the game's door opens for him, a lock or bars would stay shut", false;
-                // the game's door brings him in on its front (the side `angle` faces, room a's): from its back the door
-                // takes him to its front room while he dashes into the back one, which then is no longer his and he
-                // falls through it (measured). So a door spawn is in the door's first room, facing the door's way.
-                if (d.a != r.room)
-                    return why = sat + "Link comes in through a door on its front, into the first of its rooms (" + std::to_string(d.a) +
-                                 "): to come into room " + std::to_string(r.room) + ", turn door " + std::to_string(sp.door) + " round (its rooms the other way, its angle + 180)", false;
-                sp.angle = std::fmod(d.angle + 360.0, 360.0);
+                // he faces the other room: from room a (the door's front, the side `angle` faces) he faces its back
+                sp.angle = std::fmod(d.angle + (d.a == r.room ? 180.0 : 0.0) + 360.0, 360.0);
                 if (sp.angle > 180) sp.angle -= 360;
-                // kDoorSpawnInside units into the room from the door's plane: on the room's own floor (the doorway's
-                // threshold is where the two rooms' floors meet: standing on the seam he slipped through and fell),
-                // still within the game's 10 units of the door
-                const double face = sp.angle * 3.14159265358979323846 / 180;
                 sp.position = d.position;
-                sp.position.x += std::sin(face) * kDoorSpawnInside;
-                sp.position.z += std::cos(face) * kDoorSpawnInside;
             }
         const Value& entries = v.get("entries");
         if (entries.type != Value::Null && (entries.type != Value::Array || entries.array.size() > kMaxEntries)) return why = at + "entries must be a list of up to " + std::to_string(kMaxEntries), false;

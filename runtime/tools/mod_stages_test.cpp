@@ -233,18 +233,21 @@ int main() {
     assert(r.get("doors").array.size() == 1 && r.get("doors").array[0].get("rooms").array[1].number == 1);
     assert(r.get("entries").type == Value::Null);  // the entries are the runtime's, not the builder's
 
-    // a door spawn (gap: the game's door arrival, SHUTTER_START): 8 units into its room from its door, facing the door's way
+    // a door spawn (gap: the game's door arrival, SHUTTER_START): in its door's doorway, facing the room on the
+    // door's other side, which he comes into
     {
         auto with = [](const std::string& from, const std::string& to) { std::string t = kValid; const size_t at = t.find(from); assert(at != std::string::npos); t.replace(at, from.size(), to); return t; };
         std::vector<Stage> o;
         std::string w;
-        // room 1 is the door's second room (its back): refused, the game brings him in on the door's front
-        assert(!parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w) && w.find("turn door 0 round") != std::string::npos);
-        // room 0 is its first room (its front): he faces the door's way (270, written -90)
+        // from room 1 (the door's back) into room 0: he faces the door's way (270, written -90)
+        assert(parse(parse_json(with("\"start\": \"fall\"", "\"start\": \"door\", \"door\": 0")), o, w));
+        const Spawn& d1 = o[0].rooms[1].spawns[0];
+        assert(d1.start == "door" && d1.door == 0 && d1.position.x == -1000 && d1.position.z == 0 && std::fabs(d1.angle - -90) < 1e-9);
+        // from room 0 (its front) into room 1: he faces its back (90)
         assert(parse(parse_json(with("\"angle\": 90}],", "\"angle\": 90, \"start\": \"door\", \"door\": 0}],")), o, w));
-        assert(std::fabs(o[0].rooms[0].spawns[0].angle - -90) < 1e-9 && std::fabs(o[0].rooms[0].spawns[0].position.x - -1008) < 1e-3);
+        assert(std::fabs(o[0].rooms[0].spawns[0].angle - 90) < 1e-9 && o[0].rooms[0].spawns[0].position.x == -1000);
         const Value rr = recipe(o[0], "Zaaaaaa", names, [](const std::string& p) { return "/pkg/" + p; });
-        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && std::fabs(rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number - -1008) < 1e-3);
+        assert(rr.get("rooms").array[0].get("spawns").array[0].get("start").string() == "door" && rr.get("rooms").array[0].get("spawns").array[0].get("position").array[0].number == -1000);
         // a locked door stays shut: refused
         std::string locked = with("\"angle\": 270, \"rooms\": [0, 1]}", "\"angle\": 270, \"rooms\": [0, 1], \"lock\": \"small_key\"}");
         const size_t at = locked.find("\"start\": \"fall\"");
