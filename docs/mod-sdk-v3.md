@@ -1387,6 +1387,25 @@ package's local data cache; do not ship them in packages. Editing the model or
 changing the player template invalidates its cache key. Packages and this
 repository must never include game-derived material or shader templates.
 
+### Draw distance (`cull_far`)
+
+A mod model (a mod actor or a world object) is drawn up to the game's own cull
+distance. Big things seen from far can ask for more with `"cull_far"`, in the
+game's cull units of about 50 m each (1..64). The game raises the same value,
+fopAcM_setCullSizeFar, for its own big actors: its windmill 3, its ferris wheel
+and pirate ship 10.
+
+```json
+{"id": "cloud_bank", "kind": "mod", "model": "isle_cloud", "cull_far": 10, ...}
+```
+
+Without it, an island ground or kit model is drawn across its square (16), an
+animated (skinned) mod actor such as a creature in a demo up to 4 units (about
+200 m), and any other mod model at the game's default 1. The cull box follows
+the model's scaled bounds, so a large model is not culled early near the edge
+of the view. In the world editor and through MCP it is the actor's `cull_far`
+property (`set_actor`).
+
 ### Game materials by name
 
 A static world object's model can use the game's own materials instead of, or next to, its own textures: declare
@@ -1644,6 +1663,19 @@ wwhd_light_spot(lens_x, lens_y, lens_z, spot_x, spot_y, spot_z, 300.0f, 0xFFF0C8
   the log says why once.
 - It is light, not a model: your lamp and its beam are your own models.
 
+A lamp can also light its spot from data, with no code: give the mod actor a `light_spot`. Its `spot` (and `lens`,
+default the actor's origin) are in the actor's own frame, turned with it (its pitch, then its yaw, as the game turns its
+actors), so a lamp that turns (`wwhd_actor_set_rotation`, its path) sweeps its spot along:
+
+```json
+{"id": "lamp-1", "kind": "mod", "model": "lamp", "position": {"x": -4400, "y": 2850, "z": 3000},
+ "light_spot": {"spot": {"x": 0, "y": -2500, "z": 1500}, "radius": 460, "strength": 2, "color": "#fff2d0"}}
+```
+
+`radius` 20 to 5000 (default 300), `strength` 0.1 to 4 (default 1), `color` `"#rrggbb"` (default a warm white). The
+world editor sets it as the actor's `light_spot` property (`set_actor`); the game draws it live while you edit. It is
+a mod actor's (not a world object's).
+
 ### Scale from code
 
 `wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same
@@ -1897,11 +1929,18 @@ too long, refuses the package as an unknown requirement.
 | `camera_path` | 2–16 `points` with `eye`, `target`, and outgoing `frames`; final point omits `frames`; optional `easing: "linear"` or `"smoothstep"` |
 | `camera_follow` | `actor`, `eye_offset`, `target_offset`, duration; optional `half_life` in seconds (0–10, default 0.2) |
 | `animation` | Owned skinned `actor`, named `clip`; optional `blend_seconds`, `loop` (default true); starts immediately |
-| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place` |
+| `walk` | Owned skinned `actor`, `speed`, deadline; either 2–16 `points` or owned quest ID `quest_place`; or a placed villager with a walk of its own (`uo1`–`uo3`, `um1`, `um2`) and 2–16 `points`: see below |
 | `choice` | `text`, exactly two `options: [{"text": "…", "next": "step-id"}, …]`, deadline; optional `default: 0` or `1` |
 | `music` | Textual `cue`, `action: "start"` or `"stop"`, optional `fade_frames` (0–600) |
 | `particle` | `effect: "auction-sparkle"` or `"beacon-sparkle"`; exactly one `actor` or world XYZ `position`; optional `scale` and `alpha`; emits once |
 | `end` | Optional `then` actions |
+
+A villager's walk is played the way the game plays villagers in its cutscenes: as a demo with a position track along the points and a turning track, while the villager walks on its own walk clip and stands on its wait clip.
+- The first point is where it starts. It is put there if it stands elsewhere.
+- `speed` is in units a second: 0.5 to 2 times the villager's own pace (`uo2`: 15 to 60). The default is its pace.
+- The step lasts as long as its points take at that speed. `frames` and `seconds` aren't used.
+- At each corner it turns around the point over a few frames.
+- Villagers that borrow another's walk (`ub`, `uw`, `sa`) walk only on their routes (`path`); in a scene they `move`.
 
 Character references name a placed actor ID or `link` where supported. Movement
 and facing support placed residents and mod actors; they cannot move or turn Link, signs

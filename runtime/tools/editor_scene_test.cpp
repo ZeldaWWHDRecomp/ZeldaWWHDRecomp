@@ -106,6 +106,18 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    // play-testing over MCP: what the tools asked of the game
+    uint32_t pressed = 0, press_frames = 0;
+    float press_lx = 0, press_ly = 0;
+    editor::WorldPoint walked{};
+    float walk_within = 0;
+    uint8_t given = 0;
+    float defeat_radius = -1;
+    bool press(uint32_t b, float lx, float ly, unsigned frames, std::string&) override { pressed = b, press_lx = lx, press_ly = ly, press_frames = frames; return true; }
+    bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
+    bool give_item(uint8_t item, std::string&) override { given = item; return true; }
+    bool defeat_remove = false;
+    bool defeat_enemies(float radius, bool remove, unsigned& count, std::string&) override { defeat_radius = radius, defeat_remove = remove, count = 3; return true; }
     bool look(const editor::WorldPoint& e, const editor::WorldPoint& t, std::string&) override {
         looks.push_back({e, t});
         return true;
@@ -406,6 +418,31 @@ void walking_paths_and_triggers() {
     CHECK(scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
     CHECK(ok(s.run("set_scene_trigger", params(R"({"scene": "harbor", "type": "none"})"))) && !scene_of(s, "harbor")->object.contains("trigger"));
     CHECK(ok(s.run("undo")) && scene_of(s, "harbor")->get("trigger").get("type").string() == "room");
+    // gap 6 (b): a villager's walk (uo2): from where it stands, at its own pace, as long as its points take
+    Value fields;
+    fields["scene"] = "harbor";
+    fields["type"] = "walk";
+    fields["fields"]["actor"] = "guide";
+    CHECK(ok(s.run("add_scene_step", fields)));
+    Value plain = json(kManifest);
+    plain["actors"].array.erase(plain["actors"].array.begin() + 2);  // without the skinned sprite
+    plain["models"].array.clear();
+    editor::Session v(&host);
+    v.add_package("scene-test", "Scene test", "", plain);
+    CHECK(ok(v.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
+    const size_t vw = steps(v, "harbor") - 1;
+    const Value& st = step_at(v, "harbor", vw);
+    CHECK(st.get("actor").string() == "guide" && st.get("speed").number == 30 && !st.object.contains("frames") && near(st.get("points").array[0].get("x").number, 100));
+    CHECK(valid(v));
+    Value tl = v.run("scene_timeline", params(R"({"scene": "harbor"})"));
+    CHECK(ok(tl));
+    for (const auto& e : tl.get("result").get("steps").array)
+        if (e.get("type").string() == "walk") CHECK(e.get("frames").number == 400);  // 200 units at 30 a second: 400 sixtieths
+    plain["actors"].array[0]["parameters"]["resident"] = "ub1";  // no walk of its own: not a walker
+    plain["actors"].array[1]["parameters"]["resident"] = "sa1";
+    editor::Session u(&host);
+    u.add_package("scene-test", "Scene test", "", plain);
+    CHECK(!ok(u.run("add_scene_step", params(R"({"scene": "harbor", "type": "walk"})"))));
 }
 
 void native_version() {
@@ -576,6 +613,15 @@ void demo_steps() {
     FakeHost host;
     editor::Session s(&host);
     s.add_package("scene-test", "Scene test", "", json(kManifest));
+    // a lamp's lit spot from data (set_actor light_spot on a mod actor): set, its ranges refused by the manifest's check
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot",
+        "value": {"spot": {"x": 0, "y": -2000, "z": 1200}, "radius": 460, "strength": 2, "color": "#fff2d0"}})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": {"spot": {"x": 0, "y": -2000, "z": 0}, "radius": 9000}})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "light_spot", "value": null})"))) && valid(s));
+    // a mod model's draw distance (set_actor cull_far): set, out of range refused, removed
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 10})"))) && valid(s));
+    CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 100})"))));
+    CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": null})"))) && valid(s));
     CHECK(ok(s.run("add_scene", params(R"({"id": "flight"})"))));
     // a new demo step: the fly camera's view as its first camera key, 120 frames (240 on the timeline)
     Value r = s.run("add_scene_step", params(R"({"scene": "flight", "type": "demo"})"));
@@ -854,6 +900,35 @@ void docs_table(const char* path) {
 
 }  // namespace
 
+// play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
+// both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
+void play_testing() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("press", params(R"({"buttons": ["A", "up"], "frames": 10})"))) && host.pressed == (0x8000u | 0x0200u) && host.press_frames == 10);
+    CHECK(ok(s.run("press", params(R"({"stick": {"x": 0, "y": 1}})"))) && host.press_ly == 1 && host.press_frames == 6);
+    Value bad = s.run("press", params(R"({"buttons": ["jump"]})"));
+    CHECK(!ok(bad) && err(bad).find("A, B, X, Y") != std::string::npos);
+    CHECK(!ok(s.run("press", params(R"({"buttons": "A", "frames": 0})"))) && !ok(s.run("press", params(R"({})"))));
+    CHECK(!ok(s.run("press", params(R"({"stick": {"x": 2, "y": 0}})"))));
+    host.playing_now = false;
+    bad = s.run("walk_to", params(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
+    CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
+    host.playing_now = true;
+    CHECK(ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 80})"))) && host.walked.z == -200 && host.walk_within == 80);
+    CHECK(!ok(s.run("walk_to", params(R"({"position": {"x": 100, "y": 0, "z": -200}, "within": 5})"))));
+    host.playing_now = false;
+    CHECK(ok(s.run("give_item", params(R"({"item": "heart_piece"})"))) && host.given == 0x07);
+    CHECK(ok(s.run("give_item", params(R"({"item": "small_key"})"))) && host.given == 0x15);
+    CHECK(ok(s.run("give_item", params(R"({"item": "boomerang"})"))) && host.given == 0x2D);
+    bad = s.run("give_item", params(R"({"item": "master_sword"})"));
+    CHECK(!ok(bad) && err(bad).find("small_key, green_rupee") != std::string::npos);
+    const Value d = s.run("defeat_enemies", params(R"({"radius": 1500})"));
+    CHECK(ok(d) && host.defeat_radius == 1500 && !host.defeat_remove && d.get("result").get("enemies").number == 3);
+    CHECK(ok(s.run("defeat_enemies", params(R"({"how": "remove"})"))) && host.defeat_remove && host.defeat_radius == 0);
+    CHECK(!ok(s.run("defeat_enemies", params(R"({"how": "explode"})"))));
+}
 int main(int argc, char** argv) {
     scenes_and_steps();
     choices();
@@ -866,6 +941,7 @@ int main(int argc, char** argv) {
     demo_steps();
     demo_actor_out_of_view();
     demo_pickers();
+    play_testing();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
