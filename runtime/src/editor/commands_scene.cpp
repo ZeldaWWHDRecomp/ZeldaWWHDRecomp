@@ -664,8 +664,10 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             r["note"] = "the edited steps play; the native version plays after the package is saved and the game starts again";
         // what its demo steps can't show (the status line says so while the scene plays)
         Value warnings = arr();
+        const Place at = host_->link();  // where Link stands now (the demo starts from there)
+        const WorldPoint standing{at.position.x, at.position.y, at.position.z};
         for (const auto& st : play.get("steps").array)
-            for (const auto& w : demo_warnings(st)) warnings.array.push_back(Value(w));
+            for (const auto& w : demo_warnings(st, at.valid ? &standing : nullptr)) warnings.array.push_back(Value(w));
         if (!warnings.array.empty()) {
             r["warnings"] = warnings;
             r["note"] = "Plays, but not in the picture: " + warnings.array.front().text + (warnings.array.size() > 1 ? " (and " + std::to_string(warnings.array.size() - 1) + " more)" : "");

@@ -295,6 +295,28 @@ void stage_commands(const fs::path& root) {
         return false;
     };
     CHECK(reach_problem());
+    // editor gap 3: list_stages lists the stage mid-build with its problem (not one error for all), and get_stage
+    // shows every element with its path and the ground's bounds
+    {
+        CHECK(ok(s.run("add_stage", json(R"({"id": "yard", "ground": "assets/room.glb"})"))));
+        const Value listed = s.run("list_stages");
+        CHECK(ok(listed) && listed.get("result").get("stages").array.size() == 2);
+        bool keep_broken = false, yard_ok = false;
+        for (const auto& st : listed.get("result").get("stages").array) {
+            if (st.get("id").string() == "keep") keep_broken = !st.get("valid").boolean && st.get("problem").string().find("can't be reached") != std::string::npos;
+            if (st.get("id").string() == "yard") yard_ok = st.get("valid").boolean && st.get("rooms").array.size() == 1;
+        }
+        CHECK(keep_broken && yard_ok);
+        const Value got = s.run("get_stage", json(R"({"stage": "keep"})"));
+        CHECK(ok(got) && !got.get("result").get("valid").boolean && got.get("result").get("stage").get("id").string() == "keep");
+        const auto& rooms = got.get("result").get("rooms").array;
+        CHECK(rooms.size() == 2 && rooms[0].get("bounds").get("min").get("x").number == -50000 && rooms[0].get("bounds").get("max").get("y").number == 40000);
+        bool spawn_path = false;
+        for (const auto& e : got.get("result").get("elements").array) spawn_path |= e.get("path").string() == "rooms/0/spawns/0" && e.get("kind").string() == "spawn";
+        CHECK(spawn_path);
+        CHECK(!ok(s.run("get_stage", json(R"({"stage": "nowhere"})"))));
+        CHECK(ok(s.run("undo")));
+    }
     r = s.run("export_package", json((R"({"confirm": true, "path": ")" + (root / "export").generic_string() + R"("})").c_str()));
     CHECK(!ok(r) && error_of(r).find("can't be reached") != std::string::npos && !fs::exists(root / "export"));
     CHECK(ok(s.run("save_package", json(R"({"confirm": true})"))));
@@ -346,6 +368,19 @@ void stage_commands(const fs::path& root) {
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "sets": "vault", "seconds": 6,
         "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}, "seconds": 2}})"));
     CHECK(ok(r) && r.get("result").get("added").get("camera").get("seconds").number == 2);
+    CHECK(ok(s.run("undo")));
+    // the Earth Temple's arena shutter: no switch, it opens when the room's enemies are defeated (the Bokoblin above);
+    // without either it is refused; undone again so the rest of the test sees the room as before
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "variant": "tower"})"));
+    CHECK(!ok(r) && error_of(r).find("opens_when_enemies_dead") != std::string::npos);
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "shutter", "variant": "earth", "opens_when_enemies_dead": true, "switch": "ignored",
+        "at": "position", "room": 0, "position": {"x": 1500, "y": 0, "z": -1500}})"));
+    CHECK(ok(r) && r.get("result").get("added").get("opens_when_enemies_dead").boolean && !r.get("result").get("added").object.contains("switch"));
+    {
+        const Value c = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
+        CHECK(c.get("errors").number == 0);
+    }
     CHECK(ok(s.run("undo")));
     // the Forsaken Fortress's searchlight: 25 m above Link, catching him as the fortress does ("caught": a spawn of the
     // stage), its spot sweeping a closed path; Check takes it; undone again
@@ -437,6 +472,46 @@ void stage_commands(const fs::path& root) {
     CHECK(s.manifest("dun")->get("stages").array.back().get("rooms").array[0].get("kit").number == 3);
     CHECK(!ok(s.run("add_stage", json(R"({"id": "ice3", "ground": "assets/room.glb", "kit": "MiniHyo"})"))));
 }
+
+// editor gap 3: a ground's bounds with its node's transform and positions read from the BIN chunk (no min / max)
+void ground_bounds(const fs::path& root) {
+    const fs::path mods = root / "Mods";
+    fs::create_directories(mods);
+    StagesHost host;
+    host.mods_dir = mods.string();
+    editor::Session s(&host);
+    CHECK(ok(s.run("new_mod", json(R"({"id": "isle", "name": "Isle", "stages": true, "confirm": true})"))));
+    // two triangles' corners (-2..3, 0..1, -4..5 m), the node moved by (10, 1, 0) m and scaled 2: x 6..16, y 1..3, z -8..10 m
+    std::string j = R"({"asset": {"version": "2.0"}, "materials": [{"name": "floor"}],
+        "buffers": [{"byteLength": 36}], "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "type": "VEC3", "componentType": 5126, "count": 3}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+        "nodes": [{"name": "ground", "mesh": 0, "translation": [10, 1, 0], "scale": [2, 2, 2]}], "scenes": [{"nodes": [0]}], "scene": 0})";
+    while (j.size() % 4) j += ' ';
+    const float pos[9] = {-2, 0, -4, 3, 1, 5, 0, 0, 0};
+    std::string b = "glTF";
+    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b += char(v >> (8 * i) & 0xFF); };
+    u32(2);
+    u32(uint32_t(20 + j.size() + 8 + 36));
+    u32(uint32_t(j.size()));
+    b += "JSON";
+    b += j;
+    u32(36);
+    b += std::string("BIN\0", 4);
+    b.append(reinterpret_cast<const char*>(pos), 36);
+    fs::create_directories(mods / "isle" / "assets");
+    std::ofstream(mods / "isle" / "assets" / "ground.glb", std::ios::binary) << b;
+    const Value added = s.run("add_stage", json(R"({"id": "isle", "ground": "assets/ground.glb"})"));
+    CHECK(ok(added) && added.get("result").get("spawn_note").string().find("unknown") == std::string::npos);
+    const Value got = s.run("get_stage", json(R"({"stage": "isle"})"));
+    const Value& bounds = got.get("result").get("rooms").array[0].get("bounds");
+    CHECK(ok(got) && bounds.get("min").get("x").number == 600 && bounds.get("max").get("x").number == 1600);
+    CHECK(bounds.get("min").get("y").number == 100 && bounds.get("max").get("y").number == 300);
+    CHECK(bounds.get("min").get("z").number == -800 && bounds.get("max").get("z").number == 1000);
+    // the default spawn: the middle of the bounds on its lowest point
+    const Value& spawn = s.manifest("isle")->get("stages").array[0].get("rooms").array[0].get("spawns").array[0].get("position");
+    CHECK(spawn.get("x").number == 1100 && spawn.get("y").number == 100 && spawn.get("z").number == 100);
+}
 }  // namespace
 
 int main() {
@@ -446,6 +521,7 @@ int main() {
     folders(root / "folders");
     command_layer(root / "manager");
     stage_commands(root / "stages");
+    ground_bounds(root / "bounds");
     std::error_code ec;
     fs::remove_all(root, ec);  // this test's own temporary folder
     if (g_failures) {
