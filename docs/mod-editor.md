@@ -993,7 +993,9 @@ A script that plays as Link needs these:
   `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
   (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
   `defeat_enemies` defeats the enemies of Link's room the game's own way: each takes a light arrow's hit from Link
-  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door);
+  and dies its light-arrow death (its drop, its death switch, the room's enemies-dead shutter or door). The hit
+  reaches up to where a player's arrow flies, the enemy's lock-on point, so an Armos is struck on its eye; an
+  Armos that sleeps until a switch takes no hit while that switch is off, as in the game;
   `read_state.defeat` says `striking`, `done` or `stopped` (bosses and enemies out of reach are left).
   `"how": "remove"` only deletes them (no drop, no death switch).
 
@@ -1086,7 +1088,7 @@ A script that plays as Link needs these:
 | `remove_stage` | `stage`, `confirm`, `mod`? | remove a stage |
 | `check_stage` | `stage`?, `mod`? | the stages' problems as a list (`severity`, `stage`, `field`, `message`) and each room's use of its [actor points](mod-stages.md#how-many-actors-a-room-holds) (`room_actors`): rules, rooms that can't be reached with the keys given before each locked door, missing ground files, ground models without UVs or named materials, one-sided collision walls with floor behind them ([Collision is one-sided](mod-stages.md#collision-is-one-sided)), rooms whose loaded rooms are estimated over the game's memory for room archives ([Memory](mod-stages.md#memory)) |
 | `rebuild_stage` | `stage`?, `mod`? | build the stages again from the open manifest and the package's files (only the rooms whose inputs changed, in parallel: [mod-stages.md](mod-stages.md#building)); the stage Link is in loads again where he stands |
-| `set_stage_switch` | `switch`, `on`?, `stage`?, `mod`? | test mode: turn one of the stage's switches on (default) or off, by its name (as `list_stages` shows) or number (a game-set one too: `game_switches`), in the stage Link is in: to try a puzzle's later part; the game's log names every switch of a mod stage that changes. From a script it is done at once; from MCP, when the game is busy (a scene, a load), the answer has `"queued": true` and the game sets it at its next step |
+| `set_stage_switch` | `switch`, `on`?, `stage`?, `mod`? | test mode: turn one of the stage's switches on (default) or off, by its name (as `list_stages` shows) or number (a game-set one too: `game_switches`), in the stage Link is in: to try a puzzle's later part; the game's log names every switch of a mod stage that changes. From a script it is done at once; from MCP, when the game is busy (a scene, a load), the answer has `"queued": true` and the game sets it at its next step. The editor's view holds the game still, so the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the answer's `"playing"` says which, with a note when it is held |
 | `reset_stage_save` | `stage`?, `confirm`, `mod`? | test mode: forget the stage flags of the loaded Quest Log (chests, doors, keys, map, compass) |
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |

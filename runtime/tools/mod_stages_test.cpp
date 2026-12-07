@@ -893,6 +893,61 @@ int main() {
             bad.replace(bad.find("\"kind\": \"dungeon\""), 17, "\"kind\": \"dungeon\", \"search_events\": 1");
             assert(!parse(parse_json(bad), o, w) && w.find("search_events") != std::string::npos);
         }
+        // a searchlight's operator: a bokoblin of its room within 600 units becomes the game's searchlight bokoblin (type 6,
+        // d_a_bk stand2), which the lamp's own link (s_s_sub, setChildId, setBkControl) ties to it; refused when it isn't a
+        // bokoblin of the room, is 6 m or more away, has no path (its way from its post), or works a second lamp
+        {
+            const std::string guard = "{\"id\": \"guard\", \"actor\": \"darknut\"";
+            auto with_lamp = [&](const std::string& lamp, const std::string& boko) {
+                std::string t = sky;
+                t.replace(t.find(guard), 1, "{\"id\": \"lamp\", \"actor\": \"searchlight\", \"position\": {\"x\": 1000, \"y\": 300, \"z\": 0}, \"sets\": 5" + lamp + "}, " + boko + "{");
+                return t;
+            };
+            const std::string boko = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1300, \"y\": 200, \"z\": 100}, \"path\": [{\"x\": 1300, \"y\": 200, \"z\": 100}, {\"x\": 1300, \"y\": 0, \"z\": 900}]}, ";
+            std::vector<Stage> o;
+            std::string w;
+            const std::string good = with_lamp(", \"operator\": \"keeper\"", boko);
+            if (!parse(parse_json(good), o, w)) fprintf(stderr, "%s\n", w.c_str());
+            assert(parse(parse_json(good), o, w));
+            assert(std::any_of(o[0].rooms[0].actors.begin(), o[0].rooms[0].actors.end(), [](const RoomActor& a) { return a.id == "lamp" && a.puzzle.operator_id == "keeper"; }));
+            const Value rr = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            uint32_t keeper = 0, guard_params = 0;
+            for (const auto& a : rr.get("rooms").array[0].get("actors").array) {
+                if (a.get("name").string() == "Bk") keeper = uint32_t(a.get("params").number);
+                if (a.get("name").string() == "Tn") guard_params = uint32_t(a.get("params").number);
+            }
+            assert((keeper & 0xF) == kOperatorType && guard_params != 0);
+            // without the operator field the same bokoblin keeps its own type
+            assert(parse(parse_json(with_lamp("", boko)), o, w));
+            const Value plain_recipe = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            for (const auto& a : plain_recipe.get("rooms").array[0].get("actors").array)
+                if (a.get("name").string() == "Bk") assert((uint32_t(a.get("params").number) & 0xF) != kOperatorType);
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"guard\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"nobody\"", boko)), o, w) && w.find("not a bokoblin") != std::string::npos);
+            const std::string far = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1700, \"y\": 300, \"z\": 0}, \"path\": [{\"x\": 1700, \"y\": 300, \"z\": 0}, {\"x\": 1700, \"y\": 0, \"z\": 900}]}, ";
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", far)), o, w) && w.find("600 units") != std::string::npos);
+            const std::string standing = "{\"id\": \"keeper\", \"actor\": \"bokoblin\", \"position\": {\"x\": 1300, \"y\": 200, \"z\": 100}}, ";
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", standing)), o, w) && w.find("needs a \"path\"") != std::string::npos);
+            const std::string two = "{\"id\": \"lamp2\", \"actor\": \"searchlight\", \"position\": {\"x\": 1200, \"y\": 300, \"z\": 300}, \"sets\": 6, \"operator\": \"keeper\"}, " + boko;
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", two)), o, w) && w.find("works one searchlight") != std::string::npos);
+            assert(!parse(parse_json(with_lamp(", \"operator\": 3", boko)), o, w) && w.find("operator") != std::string::npos);
+            // with an enemy group in the same room (the court: its earth shutter waits for the group's Armos): the operated lamp
+            // and the group stand together, the operator outside the group; an operator in a group is refused (the game moves
+            // a lookout's home to its post, and a group finds its enemies by their homes)
+            const std::string court = boko + "{\"id\": \"w1\", \"actor\": \"armos\", \"position\": {\"x\": -600, \"y\": 0, \"z\": -600}, \"group\": \"court\"}, "
+                                      "{\"id\": \"gate\", \"actor\": \"shutter\", \"variant\": \"earth\", \"position\": {\"x\": 0, \"y\": 0, \"z\": -1200}, \"opens_when_enemies_dead\": \"court\"}, ";
+            const std::string both = with_lamp(", \"operator\": \"keeper\"", court);
+            if (!parse(parse_json(both), o, w)) fprintf(stderr, "%s\n", w.c_str());
+            assert(parse(parse_json(both), o, w));
+            uint32_t keeper_with_court = 0;
+            const Value court_recipe = recipe(o[0], "Zsky0001", {}, [](const std::string& g) { return g; });
+            for (const auto& a : court_recipe.get("rooms").array[0].get("actors").array)
+                if (a.get("name").string() == "Bk") keeper_with_court = uint32_t(a.get("params").number);
+            assert((keeper_with_court & 0xF) == kOperatorType);
+            std::string grouped = court;
+            grouped.replace(grouped.find("\"path\""), 0, "\"group\": \"court\", ");
+            assert(!parse(parse_json(with_lamp(", \"operator\": \"keeper\"", grouped)), o, w) && w.find("can't be counted in a \"group\"") != std::string::npos);
+        }
     }
 
 
@@ -2527,6 +2582,32 @@ int main() {
         };
         assert(bad(R"("time": "day")", R"("time": "evening")", "\"day\" (6:00 to 18:00) or \"night\""));
         assert(bad(R"("id": "g1", "actor": "big_gate",)", R"("id": "g1", "actor": "big_gate", "time": "night",)", "is there day and night"));
+    // switch 0 and the searchlight: the game's searchlight without a lookout Bokoblin turns switch 0 on as it starts
+    // (d_a_obj_search _execute, mChildSwitch never set), so in a save group with one no name gets 0; without one the
+    // names start at 0 as before (a released package's numbers stay); a number 0 there is Check's error
+    {
+        auto stage_with = [](const std::string& extra, const std::string& sets) {
+            return R"({"stages": [{"id": "lamps", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/lamps.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                "actors": [)" + extra + R"({"id": "plate", "actor": "floor_switch", "sets": )" + sets + R"(, "position": {"x": 300, "y": 0, "z": 0}},
+                  {"id": "gate", "actor": "big_gate", "switch": )" + sets + R"(, "position": {"x": 900, "y": 0, "z": 0}}]}]}]})";
+        };
+        const std::string lamp = R"({"id": "lamp", "actor": "searchlight", "caught": {"room": 0, "point": 0}, "position": {"x": 0, "y": 2500, "z": 0},
+                                      "path": [{"x": 0, "y": 0, "z": 500}, {"x": 500, "y": 0, "z": 500}]},)";
+        std::vector<Stage> o;
+        std::string why;
+        assert(parse(parse_json(stage_with("", "\"gate-open\"")), o, why) && o[0].switches.at("gate-open") == 0);  // no searchlight: as before
+        if (!parse(parse_json(stage_with(lamp, "\"gate-open\"")), o, why)) fprintf(stderr, "lamps: %s\n", why.c_str());
+        assert(parse(parse_json(stage_with(lamp, "\"gate-open\"")), o, why) && o[0].switches.at("gate-open") == 1);
+        auto errors = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; }))
+                if (pr.severity == "error") all += pr.message + "\n";
+            return all;
+        };
+        assert(errors(stage_with(lamp, "\"gate-open\"")).find("switch 0") == std::string::npos);
+        assert(errors(stage_with(lamp, "0")).find("uses switch 0, which the stage's searchlight turns on") != std::string::npos);
+        assert(errors(stage_with("", "0")).find("switch 0") == std::string::npos);
     }
     printf("mod_stages_test: ok\n");
     return 0;

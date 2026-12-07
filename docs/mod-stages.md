@@ -303,6 +303,8 @@ is on (an area switch on the first room's side, say, so the shortcut opens once 
 the door (a short passage). With an exit box on that passage's floor it is a door out: Link opens it, walks
 through, steps on the exit and leaves the stage. With `"lock": "sealed"` it is a closed doorway (so a room's way
 out doesn't end in the black fade of a tunnel). Its model shows the template's door (M_NewD2's stone door, say).
+In the editor, `place_in_stage` with `"what": "door"` and `"to_room"` the room Link stands in places one (with its
+`lock` and `switch`, a keep's door with a grille, say).
 
 ```json
 "doors": [{"position": {"x": 0, "y": 0, "z": -500}, "angle": 270, "rooms": [1, 0], "lock": "enemies"},
@@ -664,9 +666,20 @@ ground it sweeps.
   - `sets`: the switch it turns on when it finds Link, instead of catching him. Anything that reads a switch can
     react (a gate, a chest that appears, a scene). It keeps following Link for a while, then goes back to its path.
 - `stops_on`: a switch that, when it is on as the room is entered, keeps the light still and dark.
+- `operator`: the id of a `bokoblin` of the room that works the light, as the fortress's lookouts do. It becomes the
+  game's searchlight Bokoblin: it stands at the lamp and turns it while it keeps its post; when it leaves its post (it
+  saw Link, it is fighting) or is defeated, the light stops sweeping at once, without a room reload (as the fortress's
+  lights do). Give the Bokoblin `"sets"` the lamp's `stops_on` switch and the light is also dark from the next time
+  the room loads. Its home must
+  be within 6 m (600 units) of the lamp, as the game links only a nearer one, it works one lamp, and it is in no
+  `group` (the game moves a lookout's home to its post, which a group can't follow). It needs a `path`:
+  its way from its post, which it runs along when it notices Link (as the fortress's lookouts climb down their ladders).
 - The light shines only at night, from 16:00 to 4:00, as in the fortress; by day it is dark.
+- It turns switch 0 of the save group on as it starts: the game's searchlight does, when no lookout Bokoblin works it
+  (`d_a_obj_search`: the switch of its missing lookout, which is 0). So in a save group with a searchlight the switch
+  names never get number 0, and Check reports anything else that uses switch 0 by number there.
 - The fortress's story flags stay as they are: its lights read and set them only with a lookout Bokoblin working them
-  (the fortress's lights that come on in a cutscene), which a mod stage's light has none of.
+  in the fortress's own events (its lights that come on in a cutscene); a mod stage's `operator` works its light without them.
 - The game's own rules for a catch: Link must stay in the beam for half a second; within 20 m of the lamp he is
   never caught (he is too close to be seen); walls between him and the lamp hide him; standing still inside a barrel
   hides him too.

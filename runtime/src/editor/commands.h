@@ -551,6 +551,8 @@ private:
     Value dispatch_water(const std::string& command, const Value& params, std::string& why, bool& ok, bool& handled);
     // the mod's stages: list, add, set, check, rebuild (commands_stages.cpp)
     Value dispatch_stages(const std::string& command, const Value& params, std::string& why, bool& ok, bool& handled);
+    // check_stage's problems of a package's stages (all, or `only`): {severity, stage, field, message} (commands_stages.cpp)
+    Value stage_problems(const Package& pkg, const std::string& only) const;
 };
 
 // One problem of a package, with what it is about (for the editor's problem list: a click selects it).

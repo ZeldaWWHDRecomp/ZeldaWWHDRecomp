@@ -392,6 +392,29 @@ void stage_commands(const fs::path& root) {
     CHECK(!ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "spawn", "door": 1})"))));  // door without start door
     CHECK(ok(s.run("undo")) && ok(s.run("undo")));  // the spawn and the plain door
     host.where.position = {100, 0, 200};
+    {   // the acceptance test's small gaps: a door of one room (a keep's way in with its grille) from place_in_stage; a
+        // searchlight at an exact position stays there; set_stage_field starts a list the stage hasn't got; check_package
+        // fails while check_stage has an error
+        r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "door", "to_room": 0, "lock": "shutter", "switch": "keep-open", "at": "position", "room": 0, "position": {"x": 800, "y": 0, "z": -900}})"));
+        CHECK(ok(r) && r.get("result").get("added").get("rooms").array.size() == 1 && r.get("result").get("added").get("rooms").array[0].number == 0);
+        CHECK(ok(s.run("undo")));
+        r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "id": "lamp", "caught": {"room": 0, "point": 0}, "at": "position", "room": 0, "position": {"x": 0, "y": 3100, "z": 0}})"));
+        CHECK(ok(r) && r.get("result").get("added").get("position").get("y").number == 3100);
+        CHECK(ok(s.run("undo")));
+        CHECK(!s.manifest("dun")->get("stages").array[0].object.contains("warps"));
+        r = s.run("set_stage_field", json(R"({"stage": "keep", "field": "warps/0", "value": {"id": "home", "room": 0, "position": {"x": 0, "y": 0, "z": 0}, "size": {"x": 200, "y": 200, "z": 200}, "to": {"stage": "sea", "room": 44, "point": 0}}})"));
+        if (!ok(r)) std::fprintf(stderr, "  warps/0: %s\n", error_of(r).c_str());
+        CHECK(ok(r) && s.manifest("dun")->get("stages").array[0].get("warps").array.size() == 1);
+        CHECK(ok(s.run("undo")) && !s.manifest("dun")->get("stages").array[0].object.contains("warps"));
+        CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "warps/1", "value": {"id": "home"}})"))));  // only from the first
+        CHECK(!ok(s.run("set_stage_field", json(R"({"stage": "keep", "field": "warps/0", "value": null})"))));          // nothing to remove
+        // an Armos that waits for a switch nothing sets: check_stage's error, and check_package is not valid
+        r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "armos", "wakes_on_switch": "nobody-sets-me"})"));
+        CHECK(ok(r));
+        const Value cs = s.run("check_stage", json(R"({"stage": "keep"})")).get("result"), cp = s.run("check_package").get("result");
+        CHECK(cs.get("errors").number >= 1 && !cp.get("valid").boolean && mods::json::dump(cp.get("problems")).find("nobody-sets-me") != std::string::npos);
+        CHECK(ok(s.run("undo")) && s.run("check_package").get("result").get("valid").boolean);
+    }
     // the game's lava floor at Link's feet, turned his way, with its size (default 10 m square), and the heat haze;
     // its size changes with set_stage_field (the picture's corner handle and the Stages panel use it); one undo step each
     host.where.angle = 0x4000;  // facing +x
@@ -440,6 +463,21 @@ void stage_commands(const fs::path& root) {
         if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
         CHECK(c.get("errors").number == 0);
     }
+    CHECK(ok(s.run("undo")));
+    // a searchlight (placed at the exact position) worked by a bokoblin of its room within 6 m ("operator": the game's searchlight Bokoblin); one too far
+    // or of another kind is refused with the reason
+    CHECK(ok(s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "bokoblin", "id": "keeper", "at": "position", "room": 0, "position": {"x": 300, "y": 0, "z": 0}, "path_points": [{"x": 300, "y": 0, "z": 0}, {"x": 300, "y": 0, "z": 600}]})"))));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "id": "lamp", "at": "position", "room": 0, "position": {"x": 0, "y": 300, "z": 0}, "sets": 5, "operator": "keeper"})"));
+    if (!ok(r)) std::fprintf(stderr, "  operator: %s\n", error_of(r).c_str());
+    CHECK(ok(r) && r.get("result").get("added").get("operator").string() == "keeper");
+    {
+        const Value c = s.run("check_stage", json(R"({"stage": "keep"})")).get("result");
+        if (c.get("errors").number != 0) std::fprintf(stderr, "  %s\n", mods::json::dump(c).c_str());
+        CHECK(c.get("errors").number == 0);
+    }
+    CHECK(ok(s.run("undo")));
+    r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "enemy", "actor": "searchlight", "id": "lamp", "at": "position", "room": 0, "position": {"x": 2000, "y": 300, "z": 0}, "sets": 5, "operator": "keeper"})"));
+    CHECK(!ok(r) && error_of(r).find("600 units") != std::string::npos);
     CHECK(ok(s.run("undo")));
     r = s.run("place_in_stage", json(R"({"stage": "keep", "what": "crystal_switch", "camera": {"position": {"x": 0, "y": 300, "z": 0}, "target": {"x": 500, "y": 0, "z": 500}}})"));
     CHECK(!ok(r) && error_of(r).find("needs \"sets\"") != std::string::npos);  // nothing to show

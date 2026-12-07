@@ -522,6 +522,13 @@ what is on `devel` and not released yet (also in the
 
 ### Improved
 
+- **Mod stages: a searchlight worked by a Bokoblin.** A searchlight's `"operator"` names a Bokoblin of its room within 6
+  m (with a `path`: its way from its post). It becomes the game's lookout and works the light as in the Forsaken
+  Fortress: when it leaves its post or is defeated, the light stops sweeping at once instead of on the next room load.
+  In the world editor and MCP (`place_in_stage` with `operator`).
+- **World editor: `set_stage_switch` says when the game is held.** In the editor's view the game stands still, so a
+  door's bars or a gate answer a switch only when Play resumes (a room reload made them from the switches instead,
+  which looked like the only way). The answer now has `"playing"` and, when the game is held, says so.
 - **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
   checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
   the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
@@ -670,6 +677,19 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mod stages: a switch that was on from the start next to a searchlight.** The game's searchlight turns switch 0
+  on as it starts (it does that without a lookout Bokoblin), so a puzzle switch that got number 0 in a stage with a
+  searchlight was on at once: its gate open, its chest there. In a save group with a searchlight the switch names now
+  start at 1, and Check reports a switch 0 given by number there. (`docs/mod-stages.md`, "Searchlights".)
+- **World editor: small fixes from rebuilding a quest over MCP only.** `place_in_stage` places a door of one room
+  (`to_room` the room Link is in: a keep's door with its grille), and a searchlight given an exact position stays
+  there instead of 25 m higher. `set_stage_field` can start a list the stage has none of yet (`doors/0`, `warps/0`).
+  `check_package` is no longer valid while `check_stage` reports an error, and lists the stages' problems. The
+  scene particle picker has the game's ground dust and water splash (search "dust").
+
+- **World editor: `defeat_enemies` defeats an Armos.** The Armos takes a light arrow only on its eye (high on its body),
+  which the hit never reached. The hit now reaches each enemy's lock-on point, where a player's arrow flies, and an
+  enemy killed by a neighbour's hit counts as defeated instead of making the command wait until it gives up.
 - **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
   every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
   but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end

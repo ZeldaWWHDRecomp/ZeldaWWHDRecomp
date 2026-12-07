@@ -143,6 +143,28 @@ bool glb_bounds(const std::vector<uint8_t>& b, double lo[3], double hi[3]) {
 bool ground_path(const std::string& g) { return mod_stages::package_glb(g); }
 }  // namespace
 
+Value Session::stage_problems(const Package& pkg, const std::string& only) const {
+    const auto problems = mod_stages::check(pkg.manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg.dir) / path, 32u << 20); }, only,
+                                            [](const std::vector<uint8_t>& png) {
+                                                try {
+                                                    return picture_packer::has_alpha(guestmods::hud::decode_room_png(png).rgba);
+                                                } catch (const std::exception&) {
+                                                    return true;  // unreadable: the build says so
+                                                }
+                                            });
+    Value list;
+    list.type = Value::Array;
+    for (const auto& pr : problems) {
+        Value v;
+        v["severity"] = pr.severity;
+        if (!pr.stage.empty()) v["stage"] = pr.stage;
+        if (!pr.field.empty()) v["field"] = pr.field;
+        v["message"] = pr.message;
+        list.array.push_back(v);
+    }
+    return list;
+}
+
 Value Session::dispatch_stages(const std::string& command, const Value& p, std::string& why, bool& ok, bool& handled) {
     Value r;
     ok = false;
@@ -317,7 +339,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (p.get("lock").type == Value::String) d["lock"] = p.get("lock").text;
                 if (p.get("switch").type == Value::Number || p.get("switch").type == Value::String) d["switch"] = p.get("switch");
                 if (p.get("back_switch").type == Value::Number || p.get("back_switch").type == Value::String) d["back_switch"] = p.get("back_switch");
-                if (d.get("lock").string() == "sealed" && p.get("to_room").number == place.room) {  // a sealed door in this room only
+                if (p.get("to_room").number == place.room) {  // a door of this room only (a sealed one, the keep's door with its grille)
                     d["rooms"].array = {Value(double(place.room))};
                 }
                 list(s, "doors").array.push_back(d);
@@ -359,7 +381,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 if (what == "enemy") {  // an Armos's, a Peahat's or a Wizzrobe's own fields, as the manifest has them
                     for (const char* k : {"wake_radius", "wakes_on_switch", "notice_m", "notice_height_m", "leash_m", "appears_on_switch",
                                           "path_closed", "sight_m",               // a patrolling Bokoblin's
-                                          "caught", "sets", "stops_on",          // a searchlight's (mod_stages_actors.h); an enemy's defeat switch
+                                          "caught", "sets", "stops_on", "operator",  // a searchlight's (mod_stages_actors.h); an enemy's defeat switch
                                           "group",                               // an enemy's group (an enemies_dead_switch or an earth shutter waits for it)
                                           "time"})                               // by day or by night only (the game's layers)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
@@ -377,7 +399,7 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                 a["position"] = point_value(place.position.x + std::sin(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead), place.position.y,
                                             place.position.z + std::cos(yaw * 3.14159265358979 / 180) * (exact ? 0 : ahead));
                 a["angle"] = face(180);
-                if (a.get("actor").string() == "searchlight") {  // the lamp 25 m above where Link stands; its spot sweeps the path
+                if (a.get("actor").string() == "searchlight" && !exact) {  // the lamp 25 m above where Link stands; its spot sweeps the path
                     a["position"] = point_value(place.position.x, place.position.y + 2500, place.position.z);
                     r["note"] = "the lamp is 25 m above Link: move it onto a tower; its spot sweeps path_points at night (16:00 to 4:00)";
                 }
@@ -992,7 +1014,14 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                     if (k.empty() || *end || n >= at->array.size()) return w = "\"" + field + "\": no item " + k, false;
                     at = &at->array[n];
                 } else if (at->type == Value::Object) {
-                    if (!at->object.count(k)) return w = "\"" + field + "\": no field " + k, false;
+                    if (!at->object.count(k)) {
+                        // a list or object the stage doesn't have yet: "doors/0" starts the stage's doors, "rooms/0/water/level"
+                        // its room's water (setting a value only; removing from nothing is an error)
+                        const std::string& next = parts[i + 1];
+                        const bool index = !next.empty() && std::all_of(next.begin(), next.end(), [](char c) { return c >= '0' && c <= '9'; });
+                        if (p.get("value").type == Value::Null || (index && next != "0")) return w = "\"" + field + "\": no field " + k, false;
+                        (*at)[k].type = index ? Value::Array : Value::Object;
+                    }
                     at = &(*at)[k];
                 } else
                     return w = "\"" + field + "\": " + k + " is not a list or an object", false;
@@ -1037,28 +1066,11 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         Package* pkg = package(p, why);
         if (!pkg) return r;
         const std::string only = text(p, "stage");
-        const auto problems = mod_stages::check(pkg->manifest, [&](const std::string& path) { return read_bytes(fs::path(pkg->dir) / path, 32u << 20); }, only,
-                                                [](const std::vector<uint8_t>& png) {
-                                                    try {
-                                                        return picture_packer::has_alpha(guestmods::hud::decode_room_png(png).rgba);
-                                                    } catch (const std::exception&) {
-                                                        return true;  // unreadable: the build says so
-                                                    }
-                                                });
-        Value& list = r["problems"];
-        list.type = Value::Array;
+        r["problems"] = stage_problems(*pkg, only);
         unsigned errors = 0;
-        for (const auto& pr : problems) {
-            Value v;
-            v["severity"] = pr.severity;
-            if (!pr.stage.empty()) v["stage"] = pr.stage;
-            if (!pr.field.empty()) v["field"] = pr.field;
-            v["message"] = pr.message;
-            errors += pr.severity == "error";
-            list.array.push_back(v);
-        }
+        for (const auto& v : r.get("problems").array) errors += v.get("severity").string() == "error";
         r["errors"] = double(errors);
-        r["warnings"] = double(problems.size() - errors);
+        r["warnings"] = double(r.get("problems").array.size() - errors);
         // what each room's actors take of its budget and of the budget of the rooms loaded with it (room_actor_budget.h)
         if (std::vector<mod_stages::Stage> stages; mod_stages::parse(pkg->manifest, stages, why)) {
             Value& rooms = r["room_actors"];
@@ -1141,11 +1153,19 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         if (!host_->set_stage_switch(pkg->mod, unsigned(no), on, why)) return r;
         r["switch"] = double(no);
         r["on"] = on;
+        std::string note;
         if (!why.empty()) {  // queued: the game thread was busy, it sets it at its next step
-            r["note"] = why;
+            note = why;
             r["queued"] = true;
             why.clear();
         }
+        // the editor's view holds the game still: its actors (a door's bars, a gate, a chest that appears) answer the
+        // switch when Play resumes, as the game's own do at their next step (a room reload or a stop with Restore at
+        // Stop makes them from the saved switches instead)
+        const bool playing = host_->playing();
+        r["playing"] = playing;
+        if (!playing) note += std::string(note.empty() ? "" : " ") + "The game is held in the editor's view: its doors, gates and chests answer the switch when Play resumes (play).";
+        if (!note.empty()) r["note"] = note;
         ok = true;
         return r;
     }

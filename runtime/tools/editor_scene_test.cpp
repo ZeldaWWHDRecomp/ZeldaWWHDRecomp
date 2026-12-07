@@ -4,6 +4,7 @@
 // that shows in the game every step but is one undo step. With the docs path: every command is in the
 // commands table of docs/mod-editor.md.
 // Usage: editor_scene_test [docs/mod-editor.md]
+#include "editor/strike_reach.h"
 #include "editor/commands.h"
 #include "editor/scenes.h"
 #include "editor/demo_tracks.h"
@@ -910,6 +911,10 @@ void demo_pickers() {
     const Value splash = items(R"({"what": "sounds", "query": "fall water"})");
     CHECK(!splash.array.empty() && splash.array[0].get("code").string().find("FALL_WATER") != std::string::npos && splash.array[0].get("id").number > 0);
     CHECK(items(R"({"what": "particles", "query": "smoke"})").array.size() >= 3);
+    {   // the ground's dust (Link's steps and landings, the game's own everywhere): "dust" finds it
+        const Value dust = items(R"({"what": "particles", "query": "dust"})");
+        CHECK(!dust.array.empty() && dust.array[0].get("id").number == 0x2022 && dust.array[0].get("label").string().find("everywhere") != std::string::npos);
+    }
     CHECK(editor::sound_label(0x6918).find("fall water") != std::string::npos && editor::sound_label(0x12345) == "0x12345");
     // actors: ours, the editor's catalogues, then the game's other names; a listed name the game lacks is dropped
     const Value actors = items(R"({"what": "actors"})");
@@ -1005,6 +1010,14 @@ void stage_event_scenes() {
     r = s.run("preview_scene", params(R"({"scene": "stage:keep/HYSDOOROPEN"})"));
     CHECK(ok(r) && r.get("result").get("source").string() == "stage_event" && host.switches.size() == 1 && host.switches[0].second &&
           r.get("result").get("switch").number == host.switches[0].first);
+    // set_stage_switch in the editor's view: the game is held, so the answer says the stage answers when Play resumes;
+    // while playing it says nothing more
+    host.playing_now = false;
+    r = s.run("set_stage_switch", params(R"({"mod": "gates", "switch": "open"})"));
+    CHECK(ok(r) && host.switches.size() == 2 && !r.get("result").get("playing").boolean && r.get("result").get("note").string().find("when Play resumes") != std::string::npos);
+    host.playing_now = true;
+    r = s.run("set_stage_switch", params(R"({"mod": "gates", "switch": "open", "on": false})"));
+    CHECK(ok(r) && host.switches.size() == 3 && !host.switches[2].second && r.get("result").get("playing").boolean && !r.get("result").object.contains("note"));
 }
 
 // play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
@@ -1025,6 +1038,12 @@ void answer_scenes() {
     CHECK(ok(s.run("answer_scene", params(R"({"option": 3})"))) && host.answered == 3);
     bad = s.run("answer_scene", params(R"({"option": 4})"));
     CHECK(!ok(bad) && err(bad).find("3 option") != std::string::npos);
+}
+// defeat_enemies' hit cylinder reaches an enemy's lock-on point (the Armos's eye, 330 up: d_a_am takes a light arrow only
+// there), at least the arrow's own 280, at most 1500
+void strike_reach_heights() {
+    CHECK(strike_reach::strike_height(380) == 460 && strike_reach::strike_height(100) == 280 && strike_reach::strike_height(9000) == 1500);
+    CHECK(strike_reach::strike_height(std::nanf("")) == 280);
 }
 void play_testing() {
     FakeHost host;
@@ -1124,6 +1143,7 @@ int main(int argc, char** argv) {
     demo_actor_out_of_view();
     demo_pickers();
     play_testing();
+    strike_reach_heights();
     answer_scenes();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
