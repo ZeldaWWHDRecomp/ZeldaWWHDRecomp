@@ -1696,6 +1696,46 @@ actors), so a lamp that turns (`wwhd_actor_set_rotation`, its path) sweeps its s
 world editor sets it as the actor's `light_spot` property (`set_actor`); the game draws it live while you edit. It is
 a mod actor's (not a world object's).
 
+### Searchlights of your own
+
+A mod lamp can work as the Forsaken Fortress's searchlight from data, with no code: give the mod actor a
+`"searchlight"`. The port runs the fortress's rules (`d_a_obj_search`) on it:
+
+- **The sweep.** Its spot moves along `path` (2 to 16 points on the ground) at the fortress's pace, about 6 m a
+  second (`speed_m` to change it), round and round (`"path_closed": false`: back and forth).
+- **The lamp.** It turns to the spot each step (its yaw and pitch, the game's order; `"turn": false` keeps it still).
+- **The light.** The game's own light lights the spot (as `light_spot`, from `lens` in the lamp's frame). `radius` is
+  460 by default (the fortress's catch capsule), `strength` 2, `color` `#ffe6b4`.
+- **The beam.** `"beam": "<id>"` names another mod actor of the package, the beam's model. The port puts it at the
+  lens, turns it to the spot and stretches it along its +z to reach it (`beam_length`: the model's own length at
+  scale 1, default 100).
+- **The hours.** It shines from 16:00 to 4:00, as the fortress's (`"hours": "always"` for day and night). By day there
+  is no spot, the beam is put away and nothing is caught.
+- **The catch.** With `"caught": {"room", "point", "stage"?}`, Link found in the spot for 15 steps (within 460 of
+  it, 250 up or down, more than 20 m from the lamp) is caught as in the fortress (`wwhd_search_find`'s catch: the
+  alarm, the camera, Link turning to the light) and sent to that spawn point. Its `stage` is `"stage:<id>"` (one of
+  the package's) or a game stage; without one, the stage the lamp is in. A package stage with such a lamp gets the
+  fortress's catch events by itself.
+- **Put out.** `"stops_on": {"switch": "<name>"}` (a switch of the mod stage it is in, an operator Bokoblin's
+  `"sets"`, say) or `{"flag": "<mod flag>"}`: dark while it is on.
+
+```json
+{"id": "lamp-1", "kind": "mod", "model": "beacon", "stage": "stage:isle", "room": 0, "position": {"x": -4600, "y": 3400, "z": 2800},
+ "searchlight": {"lens": {"x": 0, "y": 120, "z": 0}, "beam": "lamp-1-beam", "beam_length": 400,
+                 "path": [{"x": -3430, "y": 300, "z": 5135}, {"x": -2200, "y": 600, "z": 4600}, {"x": -200, "y": 600, "z": 4400}],
+                 "caught": {"room": 0, "point": 0}, "stops_on": {"switch": "lamp-1-off"}}},
+{"id": "lamp-1-beam", "kind": "mod", "model": "beam", "stage": "stage:isle", "room": 0, "position": {"x": -4600, "y": 3520, "z": 2800}}
+```
+
+**Stand the lamp clear above its walls.** The game's beam stops at the first face it meets, so a lamp whose lens
+sits inside its own tower ring or parapet lights only the ring: its spot never reaches the island. The fortress's
+lights stand on top of their towers. Check (`check_stage`) warns when a lamp's beam is cut on its way to its sweep,
+and says how far from the lens (within 6 m: its own ring or parapet). It checks the stage's own searchlights as
+well.
+
+Make the lamp's glass glow with its model's material looks (`"materials": {"glass": {"glow": 2}}` on a skinned
+model; `import_model` and `set_model_materials` set them).
+
 ### Scale from code
 
 `wwhd_actor_set_scale(handle, x, y, z)` gives an actor's model a new scale on each axis (0.01 to 25.5, the same

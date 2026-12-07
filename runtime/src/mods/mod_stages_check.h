@@ -878,6 +878,35 @@ inline void actor_room_problems(const Value& manifest, const Stage& s, std::vect
         if (!text.empty()) out.push_back({"warning", s.id, "actors/" + std::to_string(i), text});
     }
 }
+// A searchlight's beam (the game's Search in a stage, or a mod lamp's "searchlight", mod_searchlight.h) against the rooms'
+// collision: the nearest point along the line from the lens to `spot` where a face cuts it, as a distance from the lens
+// (-1: none before the spot; the last kBeamSpotSlack units are the ground the spot lies on). The game's beam stops at
+// the first face (d_a_obj_search: its beam is cut at the first wall), so its spot never reaches the path there.
+inline constexpr double kBeamSpotSlack = 120, kBeamLensClear = 600;
+inline double beam_cut(const std::map<size_t, GlbCollision>& rooms, const std::array<double, 3>& lens, const std::array<double, 3>& spot) {
+    const double dx = spot[0] - lens[0], dy = spot[1] - lens[1], dz = spot[2] - lens[2], len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1) return -1;
+    const std::array<double, 3> d = {dx / len, dy / len, dz / len};
+    double best = -1;
+    for (const auto& [i, c] : rooms)
+        for (const auto& t : c.triangles) {
+            const auto &a = c.vertices[t[0]], &b = c.vertices[t[1]], &v = c.vertices[t[2]];
+            const std::array<double, 3> e1 = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2 = {v[0] - a[0], v[1] - a[1], v[2] - a[2]};
+            const std::array<double, 3> p = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+            const double det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+            if (std::fabs(det) < 1e-9) continue;  // both sides: a one-sided wall stops the beam as well
+            const double inv = 1 / det;
+            const std::array<double, 3> s0 = {lens[0] - a[0], lens[1] - a[1], lens[2] - a[2]};
+            const double u = (s0[0] * p[0] + s0[1] * p[1] + s0[2] * p[2]) * inv;
+            if (u < 0 || u > 1) continue;
+            const std::array<double, 3> q = {s0[1] * e1[2] - s0[2] * e1[1], s0[2] * e1[0] - s0[0] * e1[2], s0[0] * e1[1] - s0[1] * e1[0]};
+            const double w = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) * inv;
+            if (w < 0 || u + w > 1) continue;
+            const double at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+            if (at > 1 && at < len - kBeamSpotSlack && (best < 0 || at < best)) best = at;
+        }
+    return best;
+}
 inline std::vector<Problem> check(const Value& manifest, const std::function<std::vector<uint8_t>(const std::string& path)>& ground,
                                   const std::string& only = {}, const std::function<bool(const std::vector<uint8_t>& png)>& has_alpha = {}) {
     std::vector<Problem> out;
@@ -990,6 +1019,63 @@ inline std::vector<Problem> check(const Value& manifest, const std::function<std
                                        "low one. Give every wall Link can reach from both sides two faces (Solidify in Blender), and a rail he must not cross "
                                        "about 1.8 m of collision"});
                 }
+            }
+        }
+        // the searchlights' beams (the stage's own and the package's mod lamps in it): a face between the lens and a point of
+        // its sweep cuts the beam there (d_a_obj_search stops its beam at the first wall), so the spot never reaches it;
+        // one right under the lens is the lamp's own ring or parapet: the fortress's lights stand clear above their walls
+        {
+            struct Lamp {
+                std::string field, what;
+                std::array<double, 3> lens;
+                std::vector<std::array<double, 3>> path;
+            };
+            std::vector<Lamp> lamps;
+            for (size_t ri = 0; ri < s.rooms.size(); ++ri)
+                for (size_t ai = 0; ai < s.rooms[ri].actors.size(); ++ai) {
+                    const RoomActor& a = s.rooms[ri].actors[ai];
+                    if (a.actor == "searchlight" && !a.puzzle.path.empty())
+                        lamps.push_back({"rooms/" + std::to_string(ri) + "/actors/" + std::to_string(ai), "searchlight " + a.id, {a.position.x, a.position.y, a.position.z}, a.puzzle.path});
+                }
+            for (const auto& av : manifest.get("actors").array) {  // a mod lamp's (its lens unturned: the lamp's place plus its "lens")
+                const Value& sl = av.get("searchlight");
+                if (sl.type != Value::Object || av.get("stage").string() != "stage:" + s.id || sl.get("path").type != Value::Array) continue;
+                Lamp l;
+                l.field = "actors: " + av.get("id").string();
+                l.what = "mod lamp " + av.get("id").string();
+                const Value& p = av.get("position");
+                const Value& lo = sl.get("lens");
+                l.lens = {p.get("x").number + lo.get("x").number, p.get("y").number + lo.get("y").number, p.get("z").number + lo.get("z").number};
+                for (const auto& q : sl.get("path").array) l.path.push_back({q.get("x").number, q.get("y").number, q.get("z").number});
+                lamps.push_back(l);
+            }
+            for (const auto& l : lamps) {
+                double nearest = -1;
+                size_t at_point = 0;
+                unsigned cut = 0, tried = 0;
+                for (size_t k = 0; k < l.path.size(); ++k) {
+                    const auto& p0 = l.path[k];
+                    const auto& p1 = l.path[(k + 1) % l.path.size()];
+                    for (const auto& q : {p0, std::array<double, 3>{(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2}}) {
+                        ++tried;
+                        const double hit = beam_cut(collisions, l.lens, q);
+                        if (hit < 0) continue;
+                        ++cut;
+                        if (nearest < 0 || hit < nearest) nearest = hit, at_point = k;
+                    }
+                }
+                if (!cut) continue;
+                char b[400];
+                if (nearest < kBeamLensClear)
+                    std::snprintf(b, sizeof b,
+                                  "%s: its beam is cut %.1f m from the lens (on %u of %u points of its sweep, first near point %zu): its own ring, parapet or "
+                                  "tower is in the way, so the spot never reaches the ground there. Stand the lamp clear above its walls, as the fortress's "
+                                  "lights stand on their towers",
+                                  l.what.c_str(), nearest / 100, cut, tried, at_point + 1);
+                else
+                    std::snprintf(b, sizeof b, "%s: its beam is cut %.1f m from the lens on %u of %u points of its sweep (first near point %zu): the spot doesn't reach the path there",
+                                  l.what.c_str(), nearest / 100, cut, tried, at_point + 1);
+                out.push_back({"warning", s.id, l.field, b});
             }
         }
         // the doors' passages: a wall of either room's collision in the path the door's scene walks Link along

@@ -2562,6 +2562,28 @@ int main() {
         assert(errors(stage_with(lamp, "0")).find("uses switch 0, which the stage's searchlight turns on") != std::string::npos);
         assert(errors(stage_with("", "0")).find("switch 0") == std::string::npos);
     }
+    // a searchlight's beam against the rooms' collision (beam_cut): a face right under the lens cuts it (the lamp's own
+    // parapet), the ground the spot lies on doesn't; a mod lamp that catches in a stage gives it the catch events
+    {
+        GlbCollision c;
+        // the ground: a big square at y 0; a parapet ring face: a vertical quad at x 150, from y 2800 to 3200
+        c.vertices = {{-5000, 0, -5000}, {5000, 0, -5000}, {5000, 0, 5000}, {-5000, 0, 5000}, {150, 2800, -500}, {150, 2800, 500}, {150, 3200, 500}, {150, 3200, -500}};
+        c.triangles = {{0, 1, 2}, {0, 2, 3}, {4, 5, 6}, {4, 6, 7}};
+        c.surfaces = {"x", "x", "x", "x"};
+        std::map<size_t, GlbCollision> rooms{{0, c}};
+        const double cut = beam_cut(rooms, {0, 3000, 0}, {3000, 0, 0});
+        assert(cut > 0 && cut < kBeamLensClear);  // about 2.1 m from the lens
+        assert(beam_cut(rooms, {0, 3600, 0}, {3000, 0, 0}) < 0);  // a lamp standing above its ring: clear to the ground
+        assert(beam_cut(rooms, {-200, 3000, 0}, {-3000, 0, 0}) < 0);  // the other way: nothing in the way
+        // a mod lamp of the package that catches in the stage: the stage gets the catch events (search_events)
+        std::string t = kValid;
+        t.insert(t.rfind('}'), R"(, "actors": [{"id": "lamp", "kind": "mod", "model": "lamp", "stage": "stage:chamber", "room": 0, "position": {"x": 0, "y": 0, "z": 0},
+            "searchlight": {"path": [{"x": 0, "y": 0, "z": 0}, {"x": 100, "y": 0, "z": 0}], "caught": {"room": 0, "point": 0}}}])");
+        std::vector<Stage> o;
+        std::string why;
+        if (!parse(parse_json(t), o, why)) fprintf(stderr, "lamp stage: %s\n", why.c_str());
+        assert(parse(parse_json(t), o, why) && o[0].id == "chamber" && o[0].search_events && !o[1].search_events);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

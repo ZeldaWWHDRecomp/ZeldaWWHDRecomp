@@ -517,6 +517,43 @@ int main() {
         const auto down=light_spot::from_actor({0,0,0},8192,0,{0,0,1000});  // pitched 45 degrees about x
         assert(std::fabs(down[1]+707.1f)<0.5f&&std::fabs(down[2]-707.1f)<0.5f);
     }
+    { // a mod lamp that works as the fortress's searchlight ("searchlight", mod_searchlight.h): its fields, its beam (another
+      // mod actor), the refusals; the sweep at the game's pace, the turn, the catch capsule, the hours
+        auto lamp=valid_mod;auto& acts=lamp["actors"].array;
+        mods::json::Value beam=acts[0];beam["id"]="lamp-beam";acts.push_back(beam);
+        auto& a=acts[0];
+        a["searchlight"]=mods::json::parse(R"({"path":[{"x":0,"y":0,"z":1000},{"x":1000,"y":0,"z":1000},{"x":1000,"y":0,"z":0}],"lens":{"x":0,"y":150,"z":0},
+            "caught":{"room":0,"point":7,"stage":"stage:isle"},"stops_on":{"switch":"lamp-off"},"beam":"lamp-beam","beam_length":400,"color":"#ffe6b4"})");
+        if(!parse_actors(lamp,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(lamp,actors,why));
+        const auto& sl=actors[0].searchlight;
+        assert(sl.enabled&&sl.path.size()==3&&sl.closed&&std::fabs(sl.speed-20)<1e-4f&&sl.lens[1]==150&&sl.catches&&sl.caught_point==7&&sl.caught_stage=="stage:isle"&&
+               sl.stops_switch=="lamp-off"&&sl.beam=="lamp-beam"&&sl.beam_length==400&&sl.night_only&&sl.radius==460);
+        for(const char* bad:{R"({"path":[{"x":0,"y":0,"z":0}]})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"speed_m":100})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"hours":"dusk"})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"caught":{"room":0}})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"stops_on":{"timer":3}})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"beam":"nobody"})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"sweep":1})"}){
+            a["searchlight"]=mods::json::parse(bad);if(parse_actors(lamp,actors,why))std::cerr<<"accepted: "<<bad<<"\n";assert(!parse_actors(lamp,actors,why));}
+        a["searchlight"]=mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}]})");
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":0}})");assert(!parse_actors(lamp,actors,why));  // not both
+        // the sweep: 20 units a step toward the next point, round the corner, back to the start on a closed path
+        mod_searchlight::Spec spec;std::string w;
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0},{"x":30,"y":0,"z":30}]})"),spec,w));
+        mod_searchlight::Sweep sw;mod_searchlight::step(sw,spec);assert(std::fabs(sw.at[0]-20)<1e-3f&&sw.next==1);
+        mod_searchlight::step(sw,spec);assert(std::fabs(sw.at[0]-30)<1e-3f&&std::fabs(sw.at[2]-10)<1e-3f&&sw.next==2);
+        for(int k=0;k<5;++k)mod_searchlight::step(sw,spec);  // 100 more: to (30,0,30), back to the start, along to (30,0,0), 7.6 on
+        assert(sw.next==2&&std::fabs(sw.at[0]-30)<1e-2f&&std::fabs(sw.at[2]-7.574f)<1e-2f);  // round again
+        spec.closed=false;sw={};for(int k=0;k<10;++k)mod_searchlight::step(sw,spec);assert(sw.dir==-1||sw.next<2);  // back and forth
+        // the turn: straight down is pitch 90, ahead (+z) yaw 0, to +x yaw 90
+        const auto down=mod_searchlight::aim({0,100,0},{0,0,0});assert(std::fabs(down[0]-90)<1e-3f);
+        const auto east=mod_searchlight::aim({0,0,0},{100,0,0});assert(std::fabs(east[1]-90)<1e-3f&&std::fabs(east[0])<1e-3f);
+        // the catch capsule: inside 460 and 250 up or down, not within 20 m of the lamp
+        spec.radius=460;
+        assert(mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3200,100,0})&&!mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3500,0,0})&&
+               !mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3000,400,0})&&!mod_searchlight::finds(spec,{500,0,0},{0,1000,0},{500,0,0}));
+        assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
+        spec.night_only=false;assert(mod_searchlight::shines(spec,12));
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());

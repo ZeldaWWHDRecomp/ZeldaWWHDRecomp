@@ -567,6 +567,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
             if (v.get("search_events").type != Value::Bool) return why = at + "search_events is true or false", false;
             s.search_events = v.get("search_events").boolean;
         }
+        // a mod lamp of the package that catches in this stage (an actor's "searchlight" with "caught", mod_searchlight.h):
+        // the stage gets the fortress's catch events, as with "search_events"
+        for (const auto& av : m.get("actors").array)
+            if (av.get("searchlight").get("caught").type == Value::Object && av.get("stage").string() == "stage:" + s.id) s.search_events = true;
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();
             if (!music_allowed(s.music_like)) return why = at + "music_like names a stage whose music has no story state (a cave, a house, ...)", false;

@@ -326,6 +326,7 @@ bool load(const std::string&,const std::vector<story_notebook::ManifestActor>&,s
 bool load(const std::string&,const std::vector<story_notebook::ManifestActor>&,std::string&,const std::vector<std::string>&){return true;}
 bool declared(){return false;}
 bool resident_routes_declared(){return false;}
+bool searchlights_declared(){return false;}
 unsigned live_kinds=0;void editor_live_kinds(){++live_kinds;}
 void set_game_calls(void (*)(Cpu*,uint32_t),uint32_t (*)(Cpu*,uint32_t,std::initializer_list<uint32_t>)){}
 void set_scratch_memory(uint32_t){}

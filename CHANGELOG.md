@@ -19,6 +19,12 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no
+  code (`"searchlight"`): its spot sweeps a path at the game's pace, the lamp turns to it, the game's light lights it,
+  a beam model of yours stretches from the lens to it, and Link found in it is caught as in the fortress and sent to
+  a place, by night only, put out by a switch (an operator's defeat) or a flag. Check warns when a lamp's beam is cut
+  by its own tower or parapet. A skinned model's materials can glow (`import_model` and the new
+  `set_model_materials`). (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
 - **Mod stages: defeated enemies set a switch, alone or as a group.** Every enemy of a stage can set a switch when
   it is defeated (`"sets"`): an Armos, ChuChu, Keese or Peahat too, which have no defeat switch in the game, through
   the game's own "all enemies defeated" actor waiting for that one enemy. The new `enemies_dead_switch` is that actor:

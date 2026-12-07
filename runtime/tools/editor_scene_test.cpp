@@ -649,6 +649,17 @@ void demo_steps() {
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 10})"))) && valid(s));
     CHECK(!ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": 100})"))));
     CHECK(ok(s.run("set_actor", params(R"({"mod": "scene-test", "id": "sprite", "property": "cull_far", "value": null})"))) && valid(s));
+    // a skinned model's look per material (set_model_materials): glow and color set, one removed, a static model refused
+    CHECK(ok(s.run("set_model_materials", params(R"({"mod": "scene-test", "model": "sprite-model", "materials": {"glass": {"glow": 2, "color": [1.5, 1.2, 0.8]}, "band": {"glow": 1}}})"))) && valid(s));
+    {
+        const Value* md = nullptr;
+        for (const auto& mv : s.manifest("scene-test")->get("models").array) if (mv.get("id").string() == "sprite-model") md = &mv;
+        CHECK(md && md->get("materials").get("glass").get("glow").number == 2 && md->get("materials").object.size() == 2);
+    }
+    CHECK(!ok(s.run("set_model_materials", params(R"({"mod": "scene-test", "model": "sprite-model", "materials": {"glass": {"glow": 9}}})"))));  // the manifest's range
+    CHECK(ok(s.run("set_model_materials", params(R"({"mod": "scene-test", "model": "sprite-model", "materials": {"glass": null, "band": null}})"))) &&
+          !s.manifest("scene-test")->get("models").array[0].object.contains("materials"));
+    CHECK(!ok(s.run("set_model_materials", params(R"({"mod": "scene-test", "model": "nobody", "materials": {}})"))));
     CHECK(ok(s.run("add_scene", params(R"({"id": "flight"})"))));
     // a new demo step: the fly camera's view as its first camera key, 120 frames (240 on the timeline)
     Value r = s.run("add_scene_step", params(R"({"scene": "flight", "type": "demo"})"));

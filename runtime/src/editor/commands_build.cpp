@@ -1546,7 +1546,10 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             std::ifstream in(utf8_path(text(p, "file")), std::ios::binary);
             fixed.assign(std::istreambuf_iterator<char>(in), {});
         }
-        if (!kit && (p.get("materials").type != Value::Null || p.get("material").type != Value::Null)) return why = "materials and material need kit (a room of the game)", r;
+        // without kit, "materials" is a skinned model's look per material ({glow, color}: a lamp's glass that glows, say)
+        const bool looks = !kit && p.get("materials").type == Value::Object;
+        if (!kit && ((p.get("materials").type != Value::Null && !looks) || p.get("material").type != Value::Null))
+            return why = "material and a materials map of names need kit (a room of the game); without kit, materials is a skinned model's {name: {glow, color}}", r;
         std::string unlisted;
         const Value listed = kit ? kit_room_materials(host_, p, unlisted) : Value();
         if (!clips && (kit ? !prepare_kit_model_file(text(p, "file"), p, listed, fixed, info, why) : !import_model_file(text(p, "file"), fixed, info, why))) return r;
@@ -1594,6 +1597,10 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (p.get("materials").type != Value::Null) entry["materials"] = p.get("materials");
             if (p.get("material").type != Value::Null) entry["material"] = p.get("material");
         }
+        if (looks) {
+            if (info.get("kind").string() != "skinned") return why = "a material's glow and color are a skinned model's (this one is " + info.get("kind").string() + ")", r;
+            entry["materials"] = p.get("materials");
+        }
         ok = change(*pkg, "Import model " + id, [&](Value& m, std::string&) {
             if (m.get("models").type != Value::Array) m["models"] = array();
             m["models"].array.push_back(entry);
@@ -1632,6 +1639,32 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             r["warnings"] = info.get("import_warnings");
             for (const auto& n : info.get("import_warnings").array) r["note"] = r.get("note").string() + (r.get("note").string().empty() ? "" : " ") + n.string();
         }
+        return r;
+    }
+    if (command == "set_model_materials") {
+        // a skinned model's look per material (the manifest's "materials": glow 0..4, color [r, g, b] 0..4): the lamp's
+        // glass that glows; null removes one, an empty map all. The manifest's check refuses what the game can't take
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        const std::string id = text(p, "model");
+        const Value* md = by_id(pkg->manifest.get("models"), id);
+        if (!md) return why = "no model \"" + id + "\"", r;
+        if (md->get("kind").string() != "skinned") return why = "a material's glow and color are a skinned model's (" + id + " is " + md->get("kind").string("static") + ")", r;
+        if (p.get("materials").type != Value::Object) return why = "\"materials\": {name: {glow, color} or null}", r;
+        ok = change(*pkg, "Materials of " + id, [&](Value& m, std::string&) {
+            for (auto& mv : m["models"].array) {
+                if (mv.get("id").string() != id) continue;
+                Value& looks = mv["materials"];
+                if (looks.type != Value::Object) looks.type = Value::Object;
+                for (const auto& [name, look] : p.get("materials").object) {
+                    if (look.type == Value::Null) looks.object.erase(name);
+                    else looks[name] = look;
+                }
+                if (looks.object.empty()) mv.object.erase("materials");
+            }
+            return true;
+        }, r, why);
+        if (ok) r["note"] = "the actors drawing it take the new look when they are created again (reload_room), or at the next start";
         return r;
     }
     if (command == "set_model_kit" || command == "reload_model") {

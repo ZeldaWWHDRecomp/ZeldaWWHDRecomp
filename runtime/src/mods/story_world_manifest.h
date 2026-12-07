@@ -3,6 +3,7 @@
 #include "particle_emitter.h"
 #include "game_item_names.h"
 #include "light_spot.h"
+#include "mod_searchlight.h"
 #include "text_size.h"
 #include "story_world_calm.h"
 #include "story_world_collision_mesh.h"
@@ -118,6 +119,7 @@ struct ManifestActor {
     ManifestLookAt look_at;ManifestPath path;
     particle_emitter::Spec emitter;  // "emitter": a continuous game particle effect (particle_emitter.h)
     ManifestLightSpot light_spot;  // "light_spot": a lamp's lit spot each step (light_spot.h)
+    mod_searchlight::Spec searchlight;  // "searchlight": a lamp that sweeps, lights and catches as the fortress's (mod_searchlight.h)
     // "cull_far": how far away the game still draws it, in the game's cull units (cullSizeFar, about 50 m each; the
     // game's own default 1, its windmill 3, its ferris wheel and pirate ship 10); 0: the port's default for its kind
     float cull_far=0;
@@ -643,7 +645,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","cull_far","emitter"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","cull_far","emitter"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
@@ -734,6 +736,11 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
             a.collision_radius=float(radius.number);a.collision_height=float(height.number);if(a.collision_radius<=0||a.collision_height<=0)return why="collision dimensions are too small",false;a.pushable=mode=="pushable";
             }
             if(const auto& ls=v.get("light_spot");ls.type!=Value::Null&&!light_spot_field(ls,a.light_spot,why))return false;  // a lamp's lit spot (docs/mod-sdk-v3.md "Light spots")
+            if(const auto& sl=v.get("searchlight");sl.type!=Value::Null){  // a lamp that sweeps and catches (docs/mod-sdk-v3.md "Searchlights of your own")
+                if(a.light_spot.enabled)return why="actor "+a.id+": a searchlight lights its own spot: not with light_spot",false;
+                if(!mod_searchlight::parse(sl,a.searchlight,why))return why="actor "+a.id+": "+why,false;
+                if(a.searchlight.beam==a.id)return why="actor "+a.id+": its searchlight beam is another mod actor (the beam's model)",false;
+            }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}
             if(v.object.contains("combat")){
@@ -965,6 +972,11 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         const auto source=std::find_if(out.begin(),out.end(),[&](const ManifestActor& candidate){return candidate.id==a.switch_actor;});
         if(source==out.end()||source->actor!="switch")return why="door source must name a same-mod switch actor",false;
     }
+    // a searchlight's beam: another mod actor of the package (its model), not a world object, beamed by one lamp only
+    for(const auto& l:out){if(!l.searchlight.enabled||l.searchlight.beam.empty())continue;
+        const auto b=std::find_if(out.begin(),out.end(),[&](const ManifestActor& x){return x.id==l.searchlight.beam;});
+        if(b==out.end()||b->kind!="mod"||b->world_object())return why="actor "+l.id+": its searchlight beam \""+l.searchlight.beam+"\" is not a mod actor of the package (the beam's model)",false;
+        for(const auto& o:out)if(&o!=&l&&o.searchlight.enabled&&o.searchlight.beam==l.searchlight.beam)return why="actors "+l.id+" and "+o.id+" both beam with "+l.searchlight.beam,false;}
     return game_object_budget(out,why)&&game_piece_budget(out,why);
 }
 // A scene walk of a placed resident (a Windfall villager): played as the game plays its villagers in a demo, a

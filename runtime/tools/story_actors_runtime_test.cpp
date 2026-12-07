@@ -33,6 +33,9 @@
 #include "mods/story_treasure.h"
 #include "mods/story_resident_routes.h"
 #include "mods/story_world_placement.h"
+#include "mods/search_find.h"
+#include "mods/mod_stages.h"
+#include "savestate.h"
 #include "runtime.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -207,6 +210,10 @@ int32_t count(const std::string&,const std::string&){return item_count;}
 }
 namespace story_treasure {bool installed(){return false;}}
 namespace story_scenes {bool scenes_active=false;void trigger(const std::string&,const std::string&,const std::string&,unsigned){++talk_finishes;}bool active(){return scenes_active;}}
+// a mod lamp's searchlight (story_actors.cpp mod_searchlights): its stage switch, catch and Link's place, unused here
+namespace mod_stages {bool switch_state(const std::string&,const std::string&,int,bool& on,std::string&){on=false;return false;}std::string resolve(const std::string&){return {};}}
+namespace search_find {bool start(Cpu*,const Request&,std::string& why){why="test";return false;}bool active(){return false;}}
+namespace ss {LinkPlace link_place(){return {};}}
 int main(int argc,char** argv){
     map_guest(0x101B0000,0x10000);map_guest(0x101F0000,0x10000);map_guest(0x10460000,0x30000);map_guest(kArena,0x100000);map_guest(0x60000000,0x20000);
     st32(0x101F84DC,kSave);st32(0x1046F0B0+0x5B34,kArena+0x7000);for(unsigned room=0;room<4;++room)st32(0x1047E8F0+room*0x22C,1000+room);std::memcpy(mem::ptr(0x1046F0B0+0x5134),"sea",4);

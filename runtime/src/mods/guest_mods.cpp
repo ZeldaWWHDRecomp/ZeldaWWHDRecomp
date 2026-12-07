@@ -2081,7 +2081,8 @@ void init() {
         if(!story_particles::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},particle_scratch,story_particles::kScratchBytes,particle_mask))
             exception_report::raise("Curated particle scratch unavailable");
     }
-    if(g_search_import)search_find::configure(mem::runtime_alloc(0x40,16));
+    // its scratch: a code mod's wwhd_search_find, or a mod lamp that catches from data ("searchlight"; the editor may add one)
+    if(g_search_import||(world_actors&&(story_actors::searchlights_declared()||editor::launch_mode())))search_find::configure(mem::runtime_alloc(0x40,16));
     story_scenes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(g_world_scenes)story_scenes::set_scratch_memory(mem::runtime_alloc(story_scenes::kScratchBytes,16));
     // Mod demos (story_demo.h): their guest record and data, only when a declared scene has a demo step.
