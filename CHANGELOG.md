@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: models that move on a switch.** A mod model in a mod stage can move while a switch of the stage is on and
+  back when it is off (`"switch_move"`: the court's bars that rise for a fight, a grate, a bridge), with its collision
+  and a game sound, as the game's gates move. In the world editor and MCP (`set_actor` `switch_move`).
+  (`docs/mod-sdk-v3.md`, "Models that move on a switch".)
 - **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no
   code (`"searchlight"`): its spot sweeps a path at the game's pace, the lamp turns to it, the game's light lights it,
   a beam model of yours stretches from the lens to it, and Link found in it is caught as in the fortress and sent to
