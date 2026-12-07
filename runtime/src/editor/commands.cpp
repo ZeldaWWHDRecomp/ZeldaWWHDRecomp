@@ -1231,6 +1231,8 @@ void Session::apply_paths(const Package& p, Value& result) {
         result["paths_live"] = false;
         return;
     }
+    for (auto& path : paths)  // an own mod stage ("stage:<id>"): the game knows it by its game name now
+        if (const std::string game = own_stage_game_name(p.mod, path.stage); !game.empty()) path.stage = game;
     const bool live = host_->apply_paths(p.mod, paths, why);
     result["paths_live"] = live;
     if (!live) add_note(result, "Path changes take effect when the game starts again (save the package first)" + (why.empty() ? std::string(".") : ": " + why + "."));
@@ -1284,10 +1286,24 @@ bool Session::change(Package& p, const std::string& label, const std::function<b
     }
     // an actor in one of the mod's own built stages is stored as "stage:<id>": its game name ("Z8xsp0m") comes from a
     // hash that another installed mod's stage can push aside, so it isn't the same on every computer
-    for (auto& a : next["actors"].array) {
-        const std::string ref = own_stage_reference_of(p.mod, a.get("stage").string());
-        if (!ref.empty()) a["stage"] = ref;
-    }
+    // (the same for room paths and a scene's room or area trigger: their readers take "stage:<id>" as the actors' do)
+    std::function<void(Value&)> stable = [&](Value& v) {
+        if (v.type == Value::Object) {
+            for (auto& [k, child] : v.object) {
+                if (k == "stage" && child.type == Value::String) {
+                    const std::string ref = own_stage_reference_of(p.mod, child.text);
+                    if (!ref.empty()) child = Value(ref);
+                } else
+                    stable(child);
+            }
+        } else if (v.type == Value::Array)
+            for (auto& child : v.array) stable(child);
+    };
+    for (const char* list : {"actors", "paths"})
+        if (next.get(list).type == Value::Array) stable(next[list]);
+    if (next.get("scenes").type == Value::Array)
+        for (auto& scene : next["scenes"].array)  // a room or area trigger's place
+            if (scene.get("trigger").type == Value::Object) stable(scene["trigger"]);
     auto all = all_manifests();
     std::vector<std::string> held;
     if (!validate_package(p.mod, next, all, why) || !model_files(p.dir, next, why) || !world_placements(host_, p.mod, p.manifest, next, false, why, &held)) return false;

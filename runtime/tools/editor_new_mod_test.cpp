@@ -485,6 +485,31 @@ void placement(const fs::path& root) {
     const Value list = s.run("list_actors");
     for (const auto& v : list.get("result").array) listed |= v.get("id").string() == "sign-at-link" && v.get("game_stage").string() == "Zabc123";
     CHECK(stored && listed);
+    // a room path and a scene's room trigger placed in the stage are stored the same way
+    CHECK(ok(s.run("add_path", json(R"({"id": "beat", "at": "position", "stage": "stage:pl/keep", "room": 0, "position": {"x": 0, "y": 0, "z": 0}})"))));
+    CHECK(ok(s.run("add_scene", json(R"({"id": "enter"})"))));
+    CHECK(ok(s.run("set_scene_trigger", json(R"({"scene": "enter", "type": "room", "stage": "Zabc123", "room": 0})"))));
+    {
+        const Value& m = *s.manifest("pl");
+        CHECK(m.get("paths").array[0].get("stage").string() == "stage:keep");
+        CHECK(m.get("scenes").array[0].get("trigger").get("stage").string() == "stage:keep");
+    }
+    // on another computer (or after another mod took "Zabc123") the stage is built as "Zdef456": what the package stores
+    // still names it, and the editor's game-side lists follow the new name
+    host.built = {{"other", "yard", "Zabc123", {0}}, {"pl", "keep", "Zdef456", {0, 1}}};
+    {
+        const Value list2 = s.run("list_actors");
+        bool follows = false;
+        for (const auto& v : list2.get("result").array) follows |= v.get("id").string() == "sign-at-link" && v.get("game_stage").string() == "Zdef456";
+        CHECK(follows);
+        const Value locs = s.run("list_locations");
+        bool warps = false;
+        for (const auto& l : locs.get("result").array) warps |= l.get("id").string() == "actor:pl:sign-at-link" && l.get("stage").string() == "Zdef456";
+        CHECK(warps);
+        // a change made there stores "stage:keep" again, never "Zdef456"
+        CHECK(ok(s.run("add_actor", json(R"({"type": "sign", "id": "sign-there", "at": "position", "stage": "Zdef456", "room": 0, "position": {"x": 0, "y": 0, "z": 0}})"))));
+        for (const auto& v : s.manifest("pl")->get("actors").array) if (v.get("id").string() == "sign-there") CHECK(v.get("stage").string() == "stage:keep");
+    }
     // a game stage stays as it is
     host.where.stage = "sea", host.where.room = 34;
     CHECK(ok(s.run("add_actor", json(R"({"type": "sign", "id": "sign-sea"})"))));
