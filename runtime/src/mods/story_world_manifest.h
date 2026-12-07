@@ -740,6 +740,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
                 if(a.light_spot.enabled)return why="actor "+a.id+": a searchlight lights its own spot: not with light_spot",false;
                 if(!mod_searchlight::parse(sl,a.searchlight,why))return why="actor "+a.id+": "+why,false;
                 if(a.searchlight.beam==a.id)return why="actor "+a.id+": its searchlight beam is another mod actor (the beam's model)",false;
+                if(!a.searchlight.head.empty()&&!skinned_model)return why="actor "+a.id+": its searchlight head is a bone: the lamp's model must be skinned",false;
             }
             const auto& attention=v.get("attention");if(attention.type!=Value::Null){if(!keys(attention,{"prompt"}))return why="invalid mod actor attention",false;a.prompt=attention.get("prompt").string();if(a.prompt!="talk"&&a.prompt!="check")return why="attention prompt must be talk or check",false;}
             if(v.object.contains("flag")){if(!flag_id(v.get("flag")))return why="mod actor flag must be a mod-owned id",false;a.flag=v.get("flag").text;}

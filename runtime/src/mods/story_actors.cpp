@@ -982,7 +982,25 @@ void mod_searchlights(Cpu* c){
         // the lamp turns to the spot from its lens (the game's searchlight turns its head to the path point)
         const std::array<float,3> lens0=light_spot::from_actor(o,int16_t(ld16(at+0x328)),int16_t(ld16(at+0x32A)),{sl.lens[0],sl.lens[1],sl.lens[2]});
         const auto turn=mod_searchlight::aim(lens0,sw.at);
-        if(sl.turn)mod_actor::set_rotation(c,lamp,{turn[0],turn[1],0});
+        if(sl.turn&&sl.head.empty())mod_actor::set_rotation(c,lamp,{turn[0],turn[1],0});
+        else if(!sl.head.empty()){  // only the head turns (as try-4's beacon): its pose in the lamp's own space, the body stays
+            const unsigned bone=mod_actor::bone_index(c,lamp,sl.head);
+            if(!bone){static std::set<std::pair<std::string,std::string>> told;if(told.insert({a.mod,a.spec.id}).second)LOG("[searchlight] %s:%s: its model has no bone \"%s\": the head stays still",a.mod.c_str(),a.spec.id.c_str(),sl.head.c_str());}
+            else{
+                const float own_yaw=float(int16_t(ld16(at+0x32A)))*180.f/32768;
+                const unsigned yoke=sl.yoke.empty()?0:mod_actor::bone_index(c,lamp,sl.yoke);
+                if(yoke){  // the yoke turns about its +y, the head tilts about its +x in it (each in its own bone's space, as try-4's lamps)
+                    mod_actor::pose::Bone y,h;y.flags=h.flags=mod_actor::pose::Rotate|mod_actor::pose::Replace;y.weight=h.weight=1;
+                    const auto qy=mod_searchlight::about_y(turn[1]-own_yaw),qh=mod_searchlight::about_x(turn[0]);
+                    y.rotation={qy[0],qy[1],qy[2],qy[3]};h.rotation={qh[0],qh[1],qh[2],qh[3]};
+                    mod_actor::set_pose(c,lamp,{{yoke-1,y},{bone-1,h}});
+                }else{
+                    mod_actor::pose::Bone b;b.flags=mod_actor::pose::Rotate|mod_actor::pose::Replace|mod_actor::pose::ActorSpace;b.weight=1;
+                    const auto q=mod_searchlight::head_turn(turn[1]-own_yaw,turn[0]);b.rotation={q[0],q[1],q[2],q[3]};
+                    mod_actor::set_pose(c,lamp,{{bone-1,b}});
+                }
+            }
+        }
         const int16_t pitch=int16_t(std::lround(turn[0]*32768/180)),yaw=int16_t(std::lround(turn[1]*32768/180));
         const std::array<float,3> lens=sl.turn?light_spot::from_actor(o,pitch,yaw,{sl.lens[0],sl.lens[1],sl.lens[2]}):lens0;
         light_spot::Spot spot;

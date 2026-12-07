@@ -1703,7 +1703,10 @@ A mod lamp can work as the Forsaken Fortress's searchlight from data, with no co
 
 - **The sweep.** Its spot moves along `path` (2 to 16 points on the ground) at the fortress's pace, about 6 m a
   second (`speed_m` to change it), round and round (`"path_closed": false`: back and forth).
-- **The lamp.** It turns to the spot each step (its yaw and pitch, the game's order; `"turn": false` keeps it still).
+- **The lamp.** It turns to the spot each step (its yaw and pitch, the game's order; `"turn": false` keeps it still). With
+  `"head": "<bone>"` only that bone of the lamp's skinned model turns and the body stays, as the fortress's searchlight
+  turns its head (the bone's rest pose looks along the model's +z). With `"yoke": "<bone>"` as well, the yoke turns about its
+  own +y (the post) and the head only tilts about its own +x in it.
 - **The light.** The game's own light lights the spot (as `light_spot`, from `lens` in the lamp's frame). `radius` is
   460 by default (the fortress's catch capsule), `strength` 2, `color` `#ffe6b4`.
 - **The beam.** `"beam": "<id>"` names another mod actor of the package, the beam's model. The port puts it at the

@@ -36,6 +36,8 @@ struct Spec {
     uint32_t rgb = 0xFFE6B4;
     bool night_only = true;                  // 16:00 to 4:00, as the fortress's (false: always)
     bool turn = true;                        // the lamp turns to the spot (its yaw and pitch)
+    std::string head;                        // a bone of its skinned model that turns instead (its rest pose looking along +z); the body stays
+    std::string yoke;                        // with head: a bone that takes the yaw (about its +y), the head then only the pitch (about its +x)
     bool catches = false;                    // "caught": Link is sent to the place
     std::string caught_stage;                // "" the stage the lamp is in; "stage:<id>" one of the mod's; a game stage
     unsigned caught_room = 0, caught_point = 0;
@@ -49,11 +51,11 @@ struct Spec {
 inline bool parse(const mods::json::Value& v, Spec& out, std::string& why) {
     using V = mods::json::Value;
     out = Spec{};
-    static const char* const keys[] = {"path", "path_closed", "speed_m", "lens", "radius", "strength", "color", "hours", "turn", "caught", "stops_on", "beam", "beam_length"};
+    static const char* const keys[] = {"path", "path_closed", "speed_m", "lens", "radius", "strength", "color", "hours", "turn", "head", "yoke", "caught", "stops_on", "beam", "beam_length"};
     if (v.type != V::Object) return why = "searchlight is {path: [points], caught?, stops_on?, beam?, ...}", false;
     for (const auto& [k, x] : v.object)
         if (std::none_of(std::begin(keys), std::end(keys), [&](const char* n) { return k == n; }))
-            return why = "searchlight takes path, path_closed, speed_m, lens, radius, strength, color, hours, turn, caught, stops_on, beam and beam_length (not \"" + k + "\")", false;
+            return why = "searchlight takes path, path_closed, speed_m, lens, radius, strength, color, hours, turn, head, yoke, caught, stops_on, beam and beam_length (not \"" + k + "\")", false;
     auto point = [](const V& p, std::array<float, 3>& to) {
         if (p.type != V::Object || p.object.size() != 3) return false;
         int i = 0;
@@ -104,6 +106,18 @@ inline bool parse(const mods::json::Value& v, Spec& out, std::string& why) {
     if (v.get("turn").type != V::Null) {
         if (v.get("turn").type != V::Bool) return why = "searchlight turn is true or false", false;
         out.turn = v.get("turn").boolean;
+    }
+    if (v.get("head").type != V::Null) {  // the bone that turns (the try-4 beacon's head), as the game's searchlight turns its head
+        const std::string& h = v.get("head").text;
+        if (v.get("head").type != V::String || h.empty() || h.size() > 32) return why = "searchlight head is the name of a bone of the lamp's skinned model", false;
+        if (!out.turn) return why = "searchlight head turns: not with \"turn\": false", false;
+        out.head = h;
+    }
+    if (v.get("yoke").type != V::Null) {  // the fortress's lamp: its yoke turns about the post, its head tilts in the yoke
+        const std::string& y = v.get("yoke").text;
+        if (v.get("yoke").type != V::String || y.empty() || y.size() > 32 || out.head.empty() || y == out.head)
+            return why = "searchlight yoke is a bone of the lamp's skinned model that takes the yaw, with a head (another bone) that tilts", false;
+        out.yoke = y;
     }
     if (const V& c = v.get("caught"); c.type != V::Null) {
         if (c.type != V::Object || c.get("room").type != V::Number || c.get("point").type != V::Number || c.get("room").number < 0 || c.get("room").number > 63 ||
@@ -161,6 +175,23 @@ inline void step(Sweep& s, const Spec& spec) {
             s.next = size_t(int(s.next) + s.dir);
         }
     }
+}
+// a head bone's turn in the lamp's own space (pose ActorSpace, rest pose along +z): `yaw` degrees about +y relative to the
+// lamp's own heading, then `pitch` degrees about +x (down positive): a quaternion x, y, z, w
+inline std::array<float, 4> head_turn(float yaw, float pitch) {
+    const double y = yaw * 3.14159265358979323846 / 360, p = pitch * 3.14159265358979323846 / 360;  // half angles
+    const double cy = std::cos(y), sy = std::sin(y), cp = std::cos(p), sp = std::sin(p);
+    // qY(yaw) * qX(pitch)
+    return {float(cy * sp), float(sy * cp), float(-sy * sp), float(cy * cp)};
+}
+// one bone's turn of `degrees` about its own +y (a yoke) or +x (a head tilting in it): a quaternion x, y, z, w
+inline std::array<float, 4> about_y(float degrees) {
+    const double h = degrees * 3.14159265358979323846 / 360;
+    return {0, float(std::sin(h)), 0, float(std::cos(h))};
+}
+inline std::array<float, 4> about_x(float degrees) {
+    const double h = degrees * 3.14159265358979323846 / 360;
+    return {float(std::sin(h)), 0, 0, float(std::cos(h))};
 }
 // the lamp's turn to look from `from` at `to`: degrees, pitch (down positive, as the game's angle x) and yaw
 inline std::array<float, 2> aim(const std::array<float, 3>& from, const std::array<float, 3>& to) {

@@ -554,6 +554,24 @@ int main() {
         assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
         spec.night_only=false;assert(mod_searchlight::shines(spec,12));
     }
+    { // a searchlight's head (try-4's beacon): a bone of a skinned lamp turns instead of the whole lamp; its turn in the lamp's
+      // own space: yaw about +y, then pitch about +x (down positive), from a rest pose along +z
+        auto m=mods::json::parse(R"({"models":[{"id":"beacon","source":"assets/beacon.glb","kind":"skinned"},{"id":"stack","source":"assets/stack.glb"}],
+          "actors":[{"id":"lamp","kind":"mod","model":"beacon","stage":"stage:isle","room":0,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"},
+          "searchlight":{"path":[{"x":0,"y":0,"z":0},{"x":100,"y":0,"z":0}],"head":"head"}}]})");
+        if(!parse_actors(m,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(m,actors,why)&&actors[0].searchlight.head=="head");
+        auto bad=m;bad["actors"].array[0]["searchlight"]["turn"]=false;assert(!parse_actors(bad,actors,why));
+        bad=m;bad["actors"].array[0]["model"]="stack";assert(!parse_actors(bad,actors,why)&&why.find("skinned")!=std::string::npos);
+        auto turn=[](const std::array<float,4>& q,std::array<float,3> v){  // v' = q v q*
+            const float x=q[0],y=q[1],z=q[2],w=q[3];
+            const float cx=y*v[2]-z*v[1],cy=z*v[0]-x*v[2],cz=x*v[1]-y*v[0];
+            return std::array<float,3>{v[0]+2*(w*cx+y*cz-z*cy),v[1]+2*(w*cy+z*cx-x*cz),v[2]+2*(w*cz+x*cy-y*cx)};
+        };
+        const auto east=turn(mod_searchlight::head_turn(90,0),{0,0,1});assert(std::fabs(east[0]-1)<1e-4f&&std::fabs(east[2])<1e-4f);
+        const auto down=turn(mod_searchlight::head_turn(0,90),{0,0,1});assert(std::fabs(down[1]+1)<1e-4f);
+        const auto both=turn(mod_searchlight::head_turn(90,45),{0,0,1});assert(std::fabs(both[0]-0.7071f)<1e-3f&&std::fabs(both[1]+0.7071f)<1e-3f);
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());
