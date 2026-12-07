@@ -194,6 +194,9 @@ public:
     // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
     virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
     virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
+    // a scene preview's message or choice answered as a player does (test_input.h): option 0 presses A (the message
+    // goes on), option n moves the choice cursor right n - 1 times (the window lays the options side by side), then A
+    virtual bool answer_scene(unsigned option, std::string& why) { (void)option; return why = "the game is not running", false; }
     virtual Value walk_state() { return Value(); }  // {"to", "within", "status": walking | arrived | stopped, "why"}
     // the enemies (actor group 2) in Link's room within `radius` of him (0: the whole room): the game's light-arrow death
     // each (editor_game strike), or with `remove` only fopAcM_delete (no drop, no death switch); the count found

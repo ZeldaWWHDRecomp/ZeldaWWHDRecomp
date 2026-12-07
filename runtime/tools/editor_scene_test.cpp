@@ -106,6 +106,9 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool playing() override { return playing_now; }
+    std::string kind_now;
+    unsigned options_now = 0, answered = 99;
+    bool answer_scene(unsigned option, std::string&) override { answered = option; return true; }
     // play-testing over MCP: what the tools asked of the game
     uint32_t pressed = 0, press_frames = 0;
     float press_lx = 0, press_ly = 0;
@@ -136,6 +139,11 @@ struct FakeHost : editor::Host {
         Value v;
         v["playing"] = previews > stops;
         v["scene"] = last_scene.id;
+        if (!kind_now.empty()) {
+            v["step_kind"] = kind_now;
+            v["options"].type = Value::Array;
+            for (unsigned k = 0; k < options_now; ++k) v["options"].array.push_back(Value("o" + std::to_string(k)));
+        }
         return v;
     }
 };
@@ -872,6 +880,23 @@ void docs_table(const char* path) {
 
 // play-testing over MCP: press (names, a stick, frames), walk_to (only while playing), give_item (the game's numbers,
 // both names of a piece of heart, the small key), defeat_enemies; their refusals name what is accepted
+// a previewed scene's message or choice answered over MCP (answer_scene): A at a line, the option at a choice, refused
+// when nothing plays, an option at a line, and an option the choice hasn't
+void answer_scenes() {
+    FakeHost host;
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    Value bad = s.run("answer_scene", params(R"({})"));
+    CHECK(!ok(bad) && err(bad).find("preview_scene first") != std::string::npos);
+    host.previews = 1, host.kind_now = "say";
+    CHECK(ok(s.run("answer_scene", params(R"({})"))) && host.answered == 0);
+    bad = s.run("answer_scene", params(R"({"option": 2})"));
+    CHECK(!ok(bad) && err(bad).find("not at a choice") != std::string::npos);
+    host.kind_now = "choice", host.options_now = 3;
+    CHECK(ok(s.run("answer_scene", params(R"({"option": 3})"))) && host.answered == 3);
+    bad = s.run("answer_scene", params(R"({"option": 4})"));
+    CHECK(!ok(bad) && err(bad).find("3 option") != std::string::npos);
+}
 void play_testing() {
     FakeHost host;
     editor::Session s(&host);
@@ -912,6 +937,7 @@ int main(int argc, char** argv) {
     demo_actor_out_of_view();
     demo_pickers();
     play_testing();
+    answer_scenes();
     if (argc > 1) docs_table(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

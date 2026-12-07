@@ -734,6 +734,27 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         ok = true;
         return r;
     }
+    if (command == "answer_scene") {
+        // the preview waits at a message or a choice for the player: this is the player's press
+        if (!host_) return why = "the game is not running", r;
+        const Value st = host_->scene_state();
+        if (!st.get("playing").boolean) return why = "no scene is playing (preview_scene first)", r;
+        unsigned option = 0;
+        if (p.get("option").type != Value::Null) {
+            const Value& o = p.get("option");
+            if (o.type != Value::Number || o.number < 1 || o.number > 8 || o.number != std::floor(o.number)) return why = "option is 1..8 (the choice's options, 1 the first)", r;
+            option = unsigned(o.number);
+            const size_t count = st.get("options").array.size();
+            if (st.get("step_kind").string() != "choice") return why = "the scene is not at a choice (scene_state's step_kind is " + st.get("step_kind").string("none") + "): answer_scene without option goes on", r;
+            if (count && option > count) return why = "this choice has " + std::to_string(count) + " option(s)", r;
+        }
+        if (!host_->answer_scene(option, why)) return r;
+        r["requested"] = true;
+        if (option) r["option"] = int(option);
+        r["next"] = "scene_state: the step it goes on to";
+        ok = true;
+        return r;
+    }
     if (command == "scene_state") {
         r = host_ ? host_->scene_state() : Value();
         if (r.type == Value::Null) r["playing"] = false;

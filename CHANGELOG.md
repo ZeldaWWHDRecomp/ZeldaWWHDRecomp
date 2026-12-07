@@ -19,6 +19,9 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **World editor: a scene preview can be answered over MCP.** `answer_scene` presses on where a previewed scene waits
+  for the player (a line, a demo's message) and answers a choice by its option, and `scene_state` says the step's
+  kind and a choice's options.
 - **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
   game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
   point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
