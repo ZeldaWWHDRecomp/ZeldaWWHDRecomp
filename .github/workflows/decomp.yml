@@ -16,9 +16,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One run per branch: a newer push replaces a run still waiting (the checks only need the latest commit)
+concurrency:
+  group: decomp-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  macos:
-    runs-on: macos-15
+  # The checks are Python only (the release variant's tests pick their platform themselves; the codesign ones are
+  # macOS-only skips). They ran on macos-15, whose arm64 runners GitHub often can't hand out: devel's runs sat queued
+  # 15 to 40 min and were cancelled ("The job was not acquired by Runner of type hosted even after multiple attempts").
+  # Linux runners are always there.
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
