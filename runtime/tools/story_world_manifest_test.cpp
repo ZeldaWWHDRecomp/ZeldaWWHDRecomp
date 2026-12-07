@@ -35,6 +35,17 @@ int main() {
         assert(std::fabs(p.x-100)<1e-3&&p.y==10&&std::fabs(p.z-150)<1e-3);
         particle_emitter::Vec d;assert(particle_emitter::direction(0,{0,2,0},d)&&std::fabs(d.y-1)<1e-6&&!particle_emitter::direction(0,{0,0,0},d));
     }
+    { // "cull_far": a mod model's draw distance (1..64), refused on a game actor; the create default by kind
+        auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[)"+actor+"]}");};
+        const std::string eel=R"({"id":"eel","kind":"mod","model":"creature","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
+        std::vector<ManifestActor> a;std::string w;
+        assert(parse_actors(with(eel+R"(,"cull_far":10})"),a,w)&&a.size()==1&&a[0].cull_far==10.f);
+        assert(cull_far_of(a[0],true,16.f)==10.f);
+        a.clear();assert(parse_actors(with(eel+"}"),a,w)&&a[0].cull_far==0);
+        assert(cull_far_of(a[0],true,16.f)==kCreatureCullFar&&cull_far_of(a[0],false,16.f)==0);
+        for(const char* bad:{R"(,"cull_far":0})",R"(,"cull_far":65})",R"(,"cull_far":"far"})"}){a.clear();assert(!parse_actors(with(eel+bad),a,w)&&w.find("cull_far is 1..64")!=std::string::npos);}
+        a.clear();assert(!parse_actors(with(R"({"id":"note","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"cull_far":3})"),a,w)&&w.find("not a game actor")!=std::string::npos);
+    }
     { // a scene's room trigger in the package's own mod stage keeps "stage:<id>" for the loader to resolve
         auto m=mods::json::parse(R"({"scenes":[{"id":"intro","trigger":{"type":"room","stage":"stage:rime","room":5},"steps":[{"type":"wait","frames":30},{"type":"end"}]}]})");
         std::vector<ManifestScene> sc;std::string w;

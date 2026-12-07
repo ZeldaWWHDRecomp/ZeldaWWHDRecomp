@@ -117,7 +117,7 @@ bool same_room(uint32_t play) {
     return same_stage(play)&&ld8(ld32(play+kPlayer)+kRoom)==ld8(g_scratch+24);
 }
 bool owns(uint32_t play) {
-    return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&ld32(play+kControl+0xC4)==0xFFFFFFFF&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
+    return play&&play==ld32(g_scratch+4)&&ld8(play+kMode)==3&&ld16(play+kControl+0xD8)==0xFFFF&&(ld32(play+kControl+0xC4)==0xFFFFFFFF||(demo_backend().look_pt1&&ld32(play+kControl+0xC4)==demo_backend().look_pt1()))&&ld32(play+kControl+0xC8)==0xFFFFFFFF;
 }
 
 constexpr uint32_t ChoiceScratch=256,ActorLeases=768,ActorLeaseStride=12,MusicMask=200,LeaseID=224,SceneIndex=168;

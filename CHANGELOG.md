@@ -23,6 +23,10 @@ what is on `devel` and not released yet (also in the
   the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
   rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
   that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
+- **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
+  `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
+  and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
+  cutscene, are now drawn farther by default. It is in the world editor and MCP (`set_actor` `cull_far`).
 
 - **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
   buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
@@ -462,6 +466,11 @@ what is on `devel` and not released yet (also in the
   its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
   game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
   or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
+
 ### Improved
 
 - **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
@@ -1075,6 +1084,8 @@ what is on `devel` and not released yet (also in the
 
 ### Build and testing
 
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
 - **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
   run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
   platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
