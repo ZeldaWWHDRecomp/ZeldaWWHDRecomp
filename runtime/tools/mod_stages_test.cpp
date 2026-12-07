@@ -2662,6 +2662,26 @@ int main() {
         assert(msgs(keep("\"lamp-off\"", "lamp-off")).find("which nothing reads") == std::string::npos);
         assert(msgs(keep("\"lamp-off\"", "lamp-out")).find("error: mod lamp lamp is put out by switch \"lamp-out\", but nothing in the stage sets it") != std::string::npos);
     }
+    // a moving model's switch_move switches are read (no "nothing reads it"), and one nothing sets is an error
+    {
+        auto keep = [](const std::string& on) {
+            return std::string(R"({"stages": [{"id": "court", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/court.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                "actors": [{"id": "dial", "actor": "area_switch", "sets": "dial", "position": {"x": 0, "y": 0, "z": 0}}]}]}],
+              "actors": [{"id": "bar", "kind": "mod", "model": "bars", "stage": "stage:court", "room": 0, "position": {"x": 0, "y": 0, "z": 500},
+                "switch_move": {"switch": ")") + on + R"(", "move": {"x": 0, "y": 700, "z": 0}}}]})";
+        };
+        auto msgs = [](const std::string& t) {
+            std::string all;
+            for (const auto& pr : check(parse_json(t), [](const std::string&) { return std::vector<uint8_t>{}; })) all += pr.severity + ": " + pr.message + "\n";
+            return all;
+        };
+        std::vector<Stage> o;
+        std::string why;
+        assert(parse(parse_json(keep("dial")), o, why) && o[0].model_switches.size() == 1);
+        assert(msgs(keep("dial")).find("which nothing reads") == std::string::npos);
+        assert(msgs(keep("gate")).find("error: model bar moves on switch \"gate\", but nothing in the stage sets it") != std::string::npos);
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

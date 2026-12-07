@@ -217,6 +217,9 @@ struct Stage {
     // the switches the package's mod lamps in this stage read ("searchlight" "stops_on": {"switch"}; mod_searchlight.h), with
     // the lamp's id: Check counts them as read, and as waiting for a setter
     std::vector<std::pair<std::string, std::string>> lamp_stops;
+    // the switches the package's moving models in this stage read ("switch_move": its switch and off_switch), with the
+    // model's id
+    std::vector<std::pair<std::string, std::string>> model_switches;
     std::string light_stage;  // "light": a stage of the game whose light, sky colours and clock the stage takes ("" the template's)
     unsigned light_room = 0;  // ... as that stage's room light_room has them
     Light light_fields;       // the stage light's colour and fog fields (every room without a light of its own)
@@ -580,6 +583,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (av.get("searchlight").get("caught").type == Value::Object) s.search_events = true;
                 if (av.get("searchlight").get("stops_on").get("switch").type == Value::String)
                     s.lamp_stops.push_back({av.get("id").string(), av.get("searchlight").get("stops_on").get("switch").text});
+                for (const char* k : {"switch", "off_switch"})
+                    if (av.get("switch_move").get(k).type == Value::String) s.model_switches.push_back({av.get("id").string(), av.get("switch_move").get(k).text});
             }
         if (v.get("music_like").type != Value::Null) {
             s.music_like = v.get("music_like").string();

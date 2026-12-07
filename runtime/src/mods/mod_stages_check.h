@@ -496,6 +496,16 @@ inline void switch_problems(const std::vector<Stage>& all, const Stage& s, std::
             } else if (o.id == s.id)
                 out.push_back({"error", s.id, field, "mod lamp " + lamp + " is put out by switch \"" + name + "\", but nothing in the stage sets it (an operator's \"sets\", say)"});
         }
+        // the package's moving models in the stage: their switch_move switches are read (story_actors switch_moves)
+        for (const auto& [model, name] : o.model_switches) {
+            const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "actors: " + model;
+            if (const auto it = o.switches.find(name); it != o.switches.end()) {
+                SwitchRef r;
+                r.name = name, r.value = it->second;
+                consumed[it->second].push_back({field, "model " + model + " (its switch_move)"}), note(r);
+            } else if (o.id == s.id)
+                out.push_back({"error", s.id, field, "model " + model + " moves on switch \"" + name + "\", but nothing in the stage sets it"});
+        }
         for (size_t di = 0; di < o.doors.size(); ++di) {
             const Door& d = o.doors[di];
             const std::string field = (o.id == s.id ? "" : "stage " + o.id + ": ") + "doors/" + std::to_string(di);
