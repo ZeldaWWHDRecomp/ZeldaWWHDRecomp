@@ -23,6 +23,9 @@ what is on `devel` and not released yet (also in the
   the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
   rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
   that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
+- **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
+  when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
+  quest's `then` like a darknut.
 - **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
   game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
   point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's

@@ -1173,13 +1173,13 @@ to the other (a small floor far below) so Link never leaves the first room there
 
 ### A quest through the stage
 
-A stage's chests, darknuts, entries and warps can move a quest of the package on, with `then`: the same
+A stage's chests, darknuts, bokoblins, entries and warps can move a quest of the package on, with `then`: the same
 story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `scene`):
 
 | On | `then` runs when |
 |---|---|
 | a chest (`"actor": "chest"`) | Link opens it |
-| a darknut (`"actor": "darknut"`) | it is defeated (by the sword, or falling off the stage) |
+| a darknut or bokoblin (`"actor": "darknut"`, `"bokoblin"`) | it is defeated (by the sword, or falling off the stage) |
 | an entry | Link takes it (an updraft: when the wind starts to lift him) |
 | a return warp | Link steps into it, as the warp light takes him |
 
@@ -1190,8 +1190,13 @@ story actions as a talk's or a scene's (`quest_step`, `quest_done`, `flag`, `sce
 
 Quest steps only go forward, so a chest opened before the step it belongs to (the heart container before
 the guardian falls) moves the quest past the steps in between, and a step reached twice changes nothing.
-A defeated darknut stays defeated: the port gives it one of the save group's switches, which the game sets
-when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+A defeated darknut or bokoblin stays defeated: the port gives it one of the save group's switches, which the
+game sets when it falls; the same numbers as the locked doors are used, up to 64 of both in a save group.
+
+A darknut or bokoblin can instead set a switch of the stage when it is defeated, with `"sets"` (a name or a number,
+as a puzzle piece's): the enemy's own death switch (d_a_bk's and d_a_tn's, their home angle z), which the game turns
+on when it falls, and the enemy stays defeated. A lamp worked by a bokoblin operator goes out for good when its
+operator falls, for example. `sets` and `then` are not used together.
 
 A quest step's `place` can be inside one of the package's own stages: `{"stage": "stage:sky", "room": 1,
 "sea": {"x": -194790, "z": 314530}, "x": 0, "y": 200, "z": 3600}`. The sea chart's ring goes to the `sea`

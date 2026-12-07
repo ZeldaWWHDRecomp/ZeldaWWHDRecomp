@@ -810,8 +810,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                         return why = rat + "actor " + a.id + ": lava's size is {\"x\", \"z\"}, " + std::to_string(int(kLavaStep)) + " to " + std::to_string(int(255 * kLavaStep)) + " game units each", false;
                 }
                 if (av.get("then").type != Value::Null) {
-                    if (a.actor != "chest" && a.actor != "darknut")
-                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut (when it is defeated)", false;
+                    if (a.actor != "chest" && a.actor != "darknut" && a.actor != "bokoblin")
+                        return why = rat + "actor " + a.id + ": \"then\" is for a chest (when it is opened) or a darknut or bokoblin (when it is defeated)", false;
+                    if (av.get("sets").type != Value::Null && a.actor != "chest")
+                        return why = rat + "actor " + a.id + ": a defeated enemy sets its own switch (\"sets\") or runs \"then\", not both", false;
                     std::string w;
                     if (!parse_then(m, av.get("then"), a.then, w)) return why = rat + "actor " + a.id + ": then: " + w, false;
                 }
@@ -1576,7 +1578,10 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                     n.params = (n.params & ~(15u << 20)) | 2u << 20, n.name = "takara3";
             }
             n.params = with_drop(n.params, a.drops);
-            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);  // the darknut's defeat switch
+            // the enemy's own death switch (d_a_bk / d_a_tn: home angle z's low byte): its "then"'s, or the switch it "sets"
+            if (a.defeat_switch) n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.defeat_switch);
+            else if ((a.actor == "bokoblin" || a.actor == "darknut") && a.puzzle.sets.given() && a.puzzle.sets.value < 0xFF)
+                n.angle_z = uint16_t((n.angle_z & 0xFF00u) | a.puzzle.sets.value);
             Value e;
             e["tag"] = n.tag;
             e["name"] = n.name;
