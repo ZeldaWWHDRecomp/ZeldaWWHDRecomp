@@ -80,6 +80,8 @@ size_t checkpoint();
 bool rollback(size_t checkpoint) noexcept;
 // Requests wait for the current talk/game event to finish; bounded FIFO, one scene at a time.
 bool request(const std::string& mod,const std::string& scene);
+// one of `mod`'s scenes plays or waits (scene empty: any of them)
+bool playing(const std::string& mod,const std::string& scene);
 void trigger(const std::string& kind,const std::string& mod,const std::string& id,unsigned step=0);
 void install(void (*original)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 // frames: 60 Hz timeline units; full 30 Hz base logic services pass 2.
