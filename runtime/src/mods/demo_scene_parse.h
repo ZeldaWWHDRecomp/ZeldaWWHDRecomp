@@ -277,9 +277,13 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
     using namespace parse_detail;
     using mods::json::Value;
     d = {};
-    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes", "doors"}) || st.get("type").string() != "demo")
+    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes", "doors", "searchlights"}) || st.get("type").string() != "demo")
         return fail(why, "unknown demo field");
     if (!integer(st.get("frames"), 1, kMaxFrames, d.frames)) return fail(why, "demo needs frames 1..9000");
+    if (st.object.contains("searchlights")) {  // the mods' data searchlights stay lit through it (else dark for a demo)
+        if (st.get("searchlights").type != Value::Bool) return fail(why, "demo searchlights must be true or false");
+        d.searchlights = st.get("searchlights").boolean;
+    }
     const auto& origin = st.get("origin");
     if (origin.type == Value::String) {
         if (origin.text != "link") return fail(why, "demo origin must be \"link\" or a position");

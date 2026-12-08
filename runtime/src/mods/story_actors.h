@@ -108,6 +108,10 @@ bool editor_restart_only(const story_notebook::ManifestActor&);
 bool resident_routes_declared();
 // a mod actor works as a searchlight from data ("searchlight": its catch needs wwhd_search_find's scratch)
 bool searchlights_declared();
+// a data searchlight's state now (wwhd_searchlight_state): its spot, what it does (mod_searchlight::Mode), its light 0..1
+struct SearchlightState{std::array<float,3> spot{};int mode=0;float light=0;bool eye_inside=false;};
+bool searchlight_state(const std::string& mod,const std::string& id,SearchlightState& out);
+std::vector<std::pair<std::string,SearchlightState>> searchlight_states(const std::string& mod);  // the mod's, by actor id
 // a walking resident needs borrowed walk `kind` (story_resident_types::kBorrowedWalks)
 bool borrowed_walk_declared(unsigned kind);
 struct ResidentRoute {bool declared=false,live=false;std::string status;};

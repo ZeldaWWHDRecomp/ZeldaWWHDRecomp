@@ -553,6 +553,25 @@ int main() {
                !mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3000,400,0})&&!mod_searchlight::finds(spec,{500,0,0},{0,1000,0},{500,0,0}));
         assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
         spec.night_only=false;assert(mod_searchlight::shines(spec,12));
+        // the game's hours at their edges (time >= 240 or <= 60 degrees: 16:00 and 4:00 included), a mod's own over midnight
+        // or by day, and the refusals
+        spec.night_only=true;assert(mod_searchlight::shines(spec,16)&&mod_searchlight::shines(spec,4)&&!mod_searchlight::shines(spec,15.9f)&&!mod_searchlight::shines(spec,4.1f));
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":{"from":18,"to":5}})"),spec,w)&&
+               mod_searchlight::shines(spec,23)&&mod_searchlight::shines(spec,2)&&!mod_searchlight::shines(spec,17)&&!mod_searchlight::shines(spec,12));
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":{"from":9,"to":15}})"),spec,w)&&
+               mod_searchlight::shines(spec,12)&&!mod_searchlight::shines(spec,20));
+        for(const char* bad:{R"({"from":5,"to":5})",R"({"from":5})",R"({"from":25,"to":5})",R"("noon")"})
+            assert(!mod_searchlight::parse(mods::json::parse(std::string(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":)")+bad+"}"),spec,w));
+        // its glass and its light: the fade of 13 steps (the game's 20 a step), and the camera in its beam
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":{"material":"glass","glow":2}})"),spec,w)&&spec.glass=="glass"&&spec.glass_glow==2);
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":{"material":"glass"}})"),spec,w)&&spec.glass_glow==1);
+        for(const char* bad:{R"({"glow":2})",R"({"material":"glass","glow":5})",R"({"material":"glass","shine":1})",R"("glass")"})
+            assert(!mod_searchlight::parse(mods::json::parse(std::string(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":)")+bad+"}"),spec,w));
+        int l=0,steps=0;while(l<255){l=mod_searchlight::light_step(l,true);++steps;}
+        assert(steps==13&&mod_searchlight::light_step(255,true)==255&&mod_searchlight::light_step(10,false)==0);
+        assert(mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,100})&&!mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,800})&&
+               !mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,1500,0})&&mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{400,20,0}));
+        assert(std::string(mod_searchlight::mode_name(mod_searchlight::Found))=="found");
     }
     { // a searchlight's head (try-4's beacon): a bone of a skinned lamp turns instead of the whole lamp; its turn in the lamp's
       // own space: yaw about +y, then pitch about +x (down positive), from a rest pose along +z

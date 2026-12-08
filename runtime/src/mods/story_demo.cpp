@@ -14,6 +14,7 @@
 #include "demo_start_gate.h"
 #include "text_size.h"
 #include "demo_model_joints.h"
+#include "mod_searchlight.h"
 
 #include <optional>
 
@@ -305,6 +306,7 @@ bool applies_now() {
     return phase == 2 || (phase == 1 && ld32(kDemoFile) == g_arena + Stb && ld32(kDemoMode) == 1);
 }
 void manager_update(Cpu* c) {
+    mod_searchlight::g_demo_keeps_lights = false;  // set again below while a demo that keeps them applies (apply_residents)
     uint32_t result = g_models_result;
     if (models_wait(c)) c->r[3] = result;
     else {
@@ -1492,6 +1494,7 @@ uint32_t morf_of(uint32_t actor) {
     return 0;
 }
 void apply_residents(Cpu* c) {
+    mod_searchlight::g_demo_keeps_lights = g_demo.searchlights;  // the mods' searchlights stay lit in it (runs each applied update)
     const uint32_t pool = ld32(kDemoPool);
     if (!pool) return;
     for (const auto& d : g_demo.actors) {
@@ -1738,6 +1741,7 @@ void release(Cpu* c, const char* reason) {
         }
     }
     release_residents(c);
+    mod_searchlight::g_demo_keeps_lights = false;
     st32(g_arena + CharacterCount, 0);
     g_character_refs.clear();
     g_clip_spans.clear();

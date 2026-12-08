@@ -40,6 +40,7 @@
 #include "../mods/actor_model_cache.h"
 #include "../mods/packages.h"
 #include "../mods/story_actors.h"
+#include "../mods/mod_searchlight.h"
 #include "../mods/story_game_pieces.h"
 #include "../mods/story_kit_models.h"
 #include "../mods/story_npc_catalogue.h"
@@ -1016,6 +1017,23 @@ public:
     }
     bool live_kind(const std::string& type, bool fallback) override { return story_actors::editor_kind_live(type, fallback); }
     // the game's residents the NPC catalogue knows, as the story notebook sees them in their process step
+    bool searchlights(const std::string& mod, Value& out, std::string& why) override {
+        (void)why;
+        out = Value();
+        out.type = Value::Array;
+        for (const auto& [id, st] : story_actors::searchlight_states(mod)) {
+            Value e;
+            e["id"] = id;
+            Value spot;
+            spot["x"] = double(std::lround(st.spot[0])), spot["y"] = double(std::lround(st.spot[1])), spot["z"] = double(std::lround(st.spot[2]));
+            e["spot"] = spot;
+            e["mode"] = std::string(mod_searchlight::mode_name(st.mode));
+            e["light"] = std::round(double(st.light) * 100) / 100;
+            e["eye_inside"] = st.eye_inside;
+            out.array.push_back(e);
+        }
+        return true;
+    }
     bool villagers(Value& out, std::string& why) override {
         if (!story_notebook::installed()) return why = "the story notebook is not loaded (the Story Notebook package is needed for quest talks)", false;
         out = Value();

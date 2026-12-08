@@ -1136,6 +1136,7 @@ A script that plays as Link needs these:
 | `set_quest_layout` | `quest`, `positions`, `mod`? | the graph's places (`start`, `end`, `step:N`: `{x, y}`) |
 | `start_at_step` | `quest`, `step`, `warp`? (`next`, `place`, `none`), `play`?, `mod`? | test mode: start the quest at a step |
 | `quest_state` | `mod`? | the step each quest is at in the game |
+| `searchlight_state` | `id`?, `mod`? | the open mod's data searchlights now (read-only): spot, mode (`dark`, `sweeping`, `found`), light 0..1, whether the camera is inside the beam |
 | `list_villagers` | | the game's own villagers loaded now that quest talks can name: catalogue id, name, place, position |
 | `pick_villager` | `origin`, `direction`, `range`? | the villager a ray meets first (clicking into the picture) |
 | `add_villager_talk` | `who`, `lines`, `quest`?, `step`?, `title`?, `id`?, `text`?, `mod`? | a villager's quest talk: a new quest with `title`, a new last step of `quest`, or the talk of `step` (one undo step; the villager itself is not changed) |
