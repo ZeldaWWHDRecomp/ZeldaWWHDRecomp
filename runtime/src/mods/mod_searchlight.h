@@ -26,7 +26,6 @@ inline constexpr unsigned kFindSteps = 15;   // steps in the spot before Link is
 inline constexpr float kNearLamp = 2000;     // within this of the lamp he isn't found (the fortress's rule)
 inline constexpr unsigned kRearmSteps = 150;  // after a catch, steps before the light finds again (5 s)
 inline constexpr int kFadeStep = 20;          // its light comes and goes 20 of 255 a step (d_a_obj_search: cLib_chaseS(mAlpha, 255 or 0, 20))
-inline constexpr unsigned kCalmSteps = 30;    // after an event or a demo, steps it stays dark before it fades in again (1 s)
 // how the lamp turns (d_a_obj_search: cLib_addCalcAngleS2 on its head's angles): toward its path point at a 30th of the
 // difference a step while it sweeps (modeSearchPath), toward Link + 1 m at a 10th once it has found him (modeFind), at most
 // 0x400 (5.6 degrees) a step either way
@@ -181,7 +180,6 @@ struct Sweep {
     int dir = 1;
     unsigned in_light = 0, rearm = 0;
     int light = -1;            // its light 0..255 (the game's mAlpha); -1: not yet (set at once, as the game's create does)
-    unsigned calm = 0;         // steps of calm left after an event or a demo
     int mode = -1;             // what it does now (Mode); -1 not yet
     float glass = -1;          // the glass's glow last set
     bool catching = false;     // its catch runs (search_find)
@@ -197,7 +195,8 @@ struct Sweep {
 // what a searchlight does (wwhd_searchlight_state): dark (its hours, stops_on, an event), sweeping, Link found in its spot
 enum Mode { Dark = 0, Sweeping = 1, Found = 2 };
 inline const char* mode_name(int m) { return m == Dark ? "dark" : m == Found ? "found" : "sweeping"; }
-// a demo plays that keeps the searchlights lit ("searchlights": true), set each step by the demo player (story_demo)
+// a demo step's "searchlights": true (story_demo); the lights now stay lit through every event and demo, as the
+// fortress's, so it changes nothing (kept for the manifests that have it)
 inline bool g_demo_keeps_lights = false;
 inline void step(Sweep& s, const Spec& spec) {
     const auto& p = spec.path;
@@ -301,6 +300,12 @@ inline bool shines(const Spec& spec, float hour) {
     if (!spec.night_only) return true;
     return spec.from > spec.to ? hour >= spec.from || hour <= spec.to : hour >= spec.from && hour <= spec.to;
 }
+// whether it shines this step: its hours and not stopped (d_a_obj_search _execute: the clock and its operator only; an
+// event or a demo leaves it lit, as the fortress's lamps sweep through its cutscenes)
+inline bool lit(const Spec& spec, float hour, bool stopped) { return shines(spec, hour) && !stopped; }
+// whether it looks for Link this step: not while an event or a demo runs (the fortress's find is an event of its own,
+// which can't start while another runs), except its own catch
+inline bool watches(bool event_runs, bool catching) { return !event_runs || catching; }
 // its light's strength 0..255 a step toward on or off (d_a_obj_search's mAlpha: cLib_chaseS by 20): a fade of 13 steps
 inline int light_step(int light, bool on) { return on ? std::min(255, light + kFadeStep) : std::max(0, light - kFadeStep); }
 // whether the camera's eye is inside the beam (a cone from the lens, `radius` wide at the spot, with a margin): the beam

@@ -596,6 +596,10 @@ int main() {
         assert(mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,100})&&!mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,800})&&
                !mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,1500,0})&&mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{400,20,0}));
         assert(std::string(mod_searchlight::mode_name(mod_searchlight::Found))=="found");
+        // events and demos: the light stays lit (its hours and stops_on only, as d_a_obj_search), its watch stops (its own catch aside)
+        spec.night_only=true;spec.from=16;spec.to=4;
+        assert(mod_searchlight::lit(spec,22,false)&&!mod_searchlight::lit(spec,22,true)&&!mod_searchlight::lit(spec,12,false));
+        assert(mod_searchlight::watches(false,false)&&!mod_searchlight::watches(true,false)&&mod_searchlight::watches(true,true));
         // the lamp's turn, the game's cLib_addCalcAngleS2: a 30th of the way a step while it sweeps, a 10th while it follows
         // Link, at most 0x400, the short way round, at least 1
         assert(mod_searchlight::ease_angle(0,3000,30,0x400)==100&&mod_searchlight::ease_angle(0,3000,10,0x400)==300&&mod_searchlight::ease_angle(0,30000,10,0x400)==0x400);

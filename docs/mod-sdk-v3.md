@@ -1745,9 +1745,9 @@ A mod lamp can work as the Forsaken Fortress's searchlight from data, with no co
   on: the spot's strength with it, the beam put away once it is out. `"glass": {"material": "<name>", "glow": 2}`
   makes that material of the lamp's model glow with it (`glow` 0 to 4, 1 by default, while it shines): lit with the
   light, dark by day and once it is stopped.
-- **Events and demos.** While an event or a demo runs (a talk, a scene, a cutscene) the light goes out, and stays out
-  for a calm second after it, so its beam doesn't cross a cutscene's camera; its own catch keeps it. A demo step with
-  `"searchlights": true` keeps the lights on while it plays.
+- **Events and demos.** As the fortress's lamps in its cutscenes, the light stays lit and keeps sweeping while an
+  event or a demo runs (a talk, a scene, a cutscene); it only stops looking for Link then (its own catch aside), so
+  nothing is caught in a cutscene. (A demo step's `"searchlights": true` is no longer needed; it is still read.)
 - **The camera in the beam.** While the camera's eye is inside the beam (within its cone from the lens to the spot,
   with a margin), the beam model is put away, as the game culls its beam against the view: no pale plane filling the
   screen. The spot still lights the ground.
