@@ -41,6 +41,11 @@ bool start(Cpu* c, const Request& r, std::string& why);
 // each logic step (after the actors' execute): the order, then the event, then the stage change
 void tick(Cpu* c);
 bool active();
-void configure(uint32_t scratch);  // 64 bytes of runtime guest memory (guest_mods: when a mod imports wwhd_search_find)
+// the game's own line check against the stage's collision (d_a_obj_search's recipe: a dBgS_LinChk on the background
+// group 3, the camera passing through, cBgS::LineCross): true with the first cross point in `hit` when a wall or floor
+// lies between a and b (b in `hit` otherwise); false too when not configured or out of the game's play
+bool line_cross(Cpu* c, const float a[3], const float b[3], float hit[3]);
+inline constexpr uint32_t kScratchBytes = 0x100;  // the names (0x40), the line check (0x70) and its two points
+void configure(uint32_t scratch);  // kScratchBytes of runtime guest memory (guest_mods: when a mod imports wwhd_search_find)
 
 }  // namespace search_find
