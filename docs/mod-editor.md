@@ -850,6 +850,28 @@ once `read_state` shows no `busy`.
     open mod's flags;
   - turning test mode off takes you back to your progress and place from before the test.
 
+### Marks: point at what should change
+
+While you play your mod in test mode (or in Play), press **F9** (**Mark a spot** in Settings > Controls, where it
+can also get a controller button), or on the GamePad hold a finger still for a second in the picture's top right
+corner. A one-line box asks what should change ("the wall has a gap here", "this rock floats"); **OK** saves a
+**mark**: your note, the stage and room, Link's place and heading, the camera's eye, target and field of view, the
+TV picture as it was when you pressed the key, the time, this build and the versions of the enabled mods. The game
+says "Mark 3 saved". Cancel keeps nothing. Outside test mode the key does nothing but say so.
+
+Marks belong to the open mod but stay out of its package: `Data/<mod>/editor-marks/` in the mod manager's folder,
+`marks.json` and one `mark-<id>.png` each. An AI client (MCP) works through them:
+
+- `list_marks` (`open: true` only those not done yet) and `get_mark {id}`: everything above, with the picture's full
+  path to look at;
+- `view_mark {id}` puts the editor's camera at the mark's exact view (eye, target, field of view) for a `screenshot`
+  before and after the fix (Link has to be on the mark's stage: warp there first);
+- `resolve_mark {id, note}` marks it done with what was changed (it stays in the list);
+- `wait_marks {after, seconds}` waits until someone adds a mark newer than `after` and returns the new ones: an AI
+  watching the session sees each mark as it is made. `add_mark {note}` makes a mark from MCP, of what the game shows.
+
+Marks have no undo; resolving one again replaces its note.
+
 Preview and Play report a completed restore only after the load finishes. If it is refused, the
 status line and log show **The world could not be restored: …**, followed by the reason.
 Test-state commands use portable states by default. Use `"kind":"full"` with `save_state` and
@@ -1110,6 +1132,12 @@ A script that plays as Link needs these:
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
 | `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
 | `touch` | `x` (0..854), `y` (0..480), `frames`? (1..600, 6) | a finger on the GamePad's screen at that point of the GamePad screenshot, as a player taps |
+| `add_mark` | `note`, `mod`? | marks the spot the game shows now (as F9 in test mode): note, stage, room, Link's place, the camera's eye, target and fovy, the TV picture, time, build and mods |
+| `list_marks` | `mod`?, `open`?, `after`? | the mod's marks: id, time, note, stage, room, resolved |
+| `get_mark` | `id`, `mod`? | one mark in full, with its picture's full path |
+| `resolve_mark` | `id`, `note`, `mod`? | marks it done with what was changed |
+| `view_mark` | `id`, `mod`? | the editor's camera at the mark's view (eye, target, field of view); Link on the mark's stage |
+| `wait_marks` | `after`? (0), `seconds`? (30, 1..120), `mod`? | waits for marks newer than `after` and returns them (over MCP; elsewhere at once) |
 | `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |

@@ -760,7 +760,7 @@ Settings → Shortcuts) works in every game window the same way; `WWHD_TEST_SCRE
 runs do not accept the shortcuts. State files remain in the configured state directory.
 
 The Shortcuts tab also offers picture-in-picture, the performance overlay, mute and volume,
-Switch first-person aiming and Show HUD, initially unbound. Bindings are stored with the game controls in `controls.json`; older Screenshot
+Switch first-person aiming and Show HUD, initially unbound, and Mark a spot (F9, the world editor's test mode only). Bindings are stored with the game controls in `controls.json`; older Screenshot
 bindings migrate automatically. Conflicts include game keys and duplicate combinations.
 Home is the default controller button shown under **Settings**, and is remappable there.
 Esc (or F1) opens Settings. With a captured mouse, the first Esc frees the mouse and a second

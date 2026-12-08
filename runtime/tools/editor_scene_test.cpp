@@ -10,6 +10,7 @@
 #include "editor/demo_tracks.h"
 #include "editor/demo_names.h"
 #include "editor/stage_files.h"
+#include "editor/marks.h"
 #include "mods/story_world_manifest.h"
 
 #include <algorithm>
@@ -128,6 +129,29 @@ struct FakeHost : editor::Host {
     float touch_x = -1, touch_y = -1;
     unsigned touch_frames = 0;
     bool touch(float x, float y, unsigned frames, std::string&) override { touch_x = x, touch_y = y, touch_frames = frames; return true; }
+    // marks: a folder of the test's own, the view the game "shows", the camera put at a view
+    std::string marks_folder;
+    bool pending_mark = false;
+    editor::WorldPoint viewed_eye{}, viewed_target{};
+    float viewed_fovy = -1;
+    std::string marks_dir(const std::string& mod) override { return marks_folder.empty() ? std::string() : marks_folder + "/" + mod; }
+    bool mark_snapshot(bool pending, editor::Value& snap, std::string& png, std::string& why) override {
+        if (pending && !pending_mark) return why = "no mark is waiting for its note", false;
+        pending_mark = false;
+        snap["stage"] = link_place.stage, snap["room"] = link_place.room;
+        snap["link"]["position"]["x"] = 200, snap["link"]["position"]["y"] = 1040, snap["link"]["position"]["z"] = -201400;
+        snap["link"]["angle"] = 16384;
+        snap["camera"]["eye"]["x"] = 100, snap["camera"]["eye"]["y"] = 1300, snap["camera"]["eye"]["z"] = -201000;
+        snap["camera"]["target"]["x"] = 200, snap["camera"]["target"]["y"] = 1100, snap["camera"]["target"]["z"] = -201400;
+        snap["camera"]["fovy"] = 48.5;
+        snap["build"] = "test";
+        png = pending ? "\x89PNG pending" : "\x89PNG fresh";
+        return true;
+    }
+    bool view(const editor::WorldPoint& e, const editor::WorldPoint& t, float fovy, std::string&) override {
+        viewed_eye = e, viewed_target = t, viewed_fovy = fovy;
+        return true;
+    }
     bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
     bool give_item(uint8_t item, std::string&) override { given = item; return true; }
     bool defeat_remove = false;
@@ -1211,6 +1235,63 @@ void strike_reach_heights() {
     CHECK(strike_reach::strike_height(380) == 460 && strike_reach::strike_height(100) == 280 && strike_reach::strike_height(9000) == 1500);
     CHECK(strike_reach::strike_height(std::nanf("")) == 280);
 }
+// marks (editor/marks.h): add (from MCP and the Mark shortcut's pending view), list, get (the picture's full path),
+// resolve, view (on the mark's stage only), wait (answers at once outside MCP); the notes as one clean line
+void marks_commands() {
+    FakeHost host;
+    host.marks_folder = (fs::temp_directory_path() / "wwhd_marks_test").string();
+    fs::remove_all(host.marks_folder);
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("open_mod", params(R"({"mod": "scene-test"})"))));
+    CHECK(!ok(s.run("add_mark", params(R"({"note": "  "})"))));
+    Value r = s.run("add_mark", params(R"({"note": "The wall\nhas a gap here"})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("id").number == 1 && r.get("result").get("mark").get("note").string() == "The wall has a gap here");
+    const std::string dir = host.marks_folder + "/scene-test";
+    CHECK(fs::exists(dir + "/marks.json") && fs::exists(dir + "/mark-1.png"));
+    CHECK(r.get("result").get("mark").get("picture").string() == (fs::path(dir) / "mark-1.png").string());
+    CHECK(!ok(s.run("add_mark", params(R"({"note": "x", "pending": true})"))));  // nothing pending
+    host.pending_mark = true;
+    r = s.run("add_mark", params(R"({"note": "floating rock", "pending": true})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("id").number == 2);
+    {
+        std::ifstream in(dir + "/mark-2.png", std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(data == "\x89PNG pending");
+    }
+    r = s.run("list_marks", params("{}"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 2 && r.get("result").get("marks").array[1].get("note").string() == "floating rock");
+    r = s.run("get_mark", params(R"({"id": 1})"));
+    const Value& m = r.get("result").get("mark");
+    CHECK(ok(r) && m.get("stage").string() == "sea" && m.get("room").number == 11 && m.get("camera").get("fovy").number == 48.5);
+    CHECK(m.get("link").get("angle").number == 16384 && m.get("time").string().size() == 20 && m.get("build").string() == "test");
+    CHECK(!ok(s.run("get_mark", params(R"({"id": 9})"))) && !ok(s.run("get_mark", params("{}"))));
+    r = s.run("resolve_mark", params(R"({"id": 1, "note": "closed the gap with a wall piece"})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("resolved").get("note").string() == "closed the gap with a wall piece");
+    r = s.run("list_marks", params(R"({"open": true})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 1 && r.get("result").get("marks").array[0].get("id").number == 2);
+    r = s.run("wait_marks", params(R"({"after": 1})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 1);
+    r = s.run("wait_marks", params(R"({"after": 2})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.empty());
+    // the view: only on the mark's stage
+    CHECK(ok(s.run("view_mark", params(R"({"id": 2})"))) && host.viewed_fovy == 48.5f && host.viewed_eye.y == 1300 && host.viewed_target.z == -201400);
+    host.link_place.stage = "M_NewD2";
+    Value bad = s.run("view_mark", params(R"({"id": 2})"));
+    CHECK(!ok(bad) && err(bad).find("warp there first") != std::string::npos);
+    host.link_place.stage = "sea";
+    // a fresh session reads the same file
+    editor::Session again(&host);
+    again.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(again.run("list_marks", params(R"({"mod": "scene-test"})"))));
+    CHECK(again.run("list_marks", params(R"({"mod": "scene-test"})")).get("result").get("marks").array.size() == 2);
+    // the pure parts
+    CHECK(editor::marks::clean_note("  a\tb\r\nc  ") == "a b  c");
+    CHECK(editor::marks::clean_note(std::string(600, 'x')).size() == editor::marks::kMaxNote);
+    CHECK(editor::marks::clean_note(std::string(499, 'x') + "\xC3\xA9").size() == 499);  // not inside a character
+    fs::remove_all(host.marks_folder);
+}
+
 void play_testing() {
     FakeHost host;
     editor::Session s(&host);
@@ -1329,6 +1410,7 @@ int main(int argc, char** argv) {
     demo_actor_out_of_view();
     demo_pickers();
     play_testing();
+    marks_commands();
     strike_reach_heights();
     answer_scenes();
     game_music();

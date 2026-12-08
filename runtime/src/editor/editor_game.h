@@ -26,6 +26,12 @@ namespace editor {
 bool launch_mode();               // started with --editor (any thread)
 void set_launch_mode(bool on);    // main(), from the command line, before the overlay starts
 inline bool enabled() { return launch_mode(); }
+// The Mark shortcut (marks.h; overlay::activate_shortcut, any thread): in test mode, takes what the game shows and asks
+// for a one-line note; confirmed, the mark is saved with the open mod's data (add_mark). False: not now.
+bool start_mark();
+// The GamePad's touch as the game reads it (hle VPADRead): a finger held still for a second in the picture's top right
+// corner starts a mark.
+void mark_touch(bool down, float x, float y);
 
 // While each mod's manifest loads (guest_mods.cpp load_world): packages with actors, models, scenes or quests.
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest);

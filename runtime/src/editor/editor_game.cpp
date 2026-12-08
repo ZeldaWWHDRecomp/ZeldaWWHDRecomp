@@ -27,6 +27,7 @@
 #include <vector>
 #include "strike_reach.h"
 #include "editor_game.h"
+#include "marks.h"
 #include "ray_ground.h"
 
 
@@ -59,6 +60,9 @@
 #include "../mods/story_treasure.h"
 #include "../mods/story_scenes.h"
 #include "../mods/story_store.h"
+#include "../build_info.h"
+#include "../screenshot.h"
+#include "../overlay/text_entry.h"
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
 #include "../runtime.h"
@@ -163,7 +167,7 @@ bool on_game(const std::function<void(Cpu*)>& f, std::string& why, int ms = 1500
 
 // ---------------------------------------------------------------- game addresses (as story_scenes.cpp uses them)
 const uint32_t kPlayFn = GC(0x025200D4), kCameraFn = GC(0x024F8044), kStopCamera = GC(0x02514F2C), kStartCamera = GC(0x02514F38),
-               kSetCamera = GC(0x02514F50), kResetCamera = GC(0x02515048), kOrder = GC(0x0253EC0C), kCheckStart = GC(0x0253FD1C),
+               kSetCamera = GC(0x02514F50), kSetCameraFovy = GC(0x02514F88), kResetCamera = GC(0x02515048), kOrder = GC(0x0253EC0C), kCheckStart = GC(0x0253FD1C),
                kEnd = GC(0x0253EFA8), kHideHud = GC(0x025916C4), kShowHud = GC(0x0259169C);
 const uint32_t kSearchName = GC(0x025C109C);      // dStage_searchName: the object name table entry of a stage actor name
 const uint32_t kSeStartSystem = GC(0x025E1988);   // mDoAud_seStartSystem(id): a sound effect without a place
@@ -210,6 +214,9 @@ struct Fly {
     float speed = 1000;                     // units per second
     uint32_t held = ~0u;                    // controller buttons held at the last step
 } g_fly;
+// view_mark: the fly camera's field of view in degrees (dCamera_c::Set(center, eye, fovy, bank), 02514F88); 0 keeps the
+// camera's own (dCamera_c::Set(center, eye)). Ends with the fly camera.
+std::atomic<float> g_fly_fovy{0};
 // A view the fly camera takes when it starts next (Stop, a resumed editor view) and a point to look at.
 struct ResumeView {
     bool set = false;
@@ -375,7 +382,12 @@ void fly_submit(Cpu* c) {
         stf32(g_fly.scratch + 4 * i, g_fly.eye[i] + f[i] * 500);  // center
         stf32(g_fly.scratch + 12 + 4 * i, g_fly.eye[i]);         // eye
     }
-    call(c, kSetCamera, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12});
+    if (const float fovy = g_fly_fovy.load(); fovy > 0) {
+        Cpu k = *c;
+        k.f[1].ps0 = fovy;
+        guest_call(&k, kSetCameraFovy, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12, 0});  // bank 0
+    } else
+        call(c, kSetCamera, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12});
 }
 
 bool fly_start(Cpu* c, std::string& why) {
@@ -465,6 +477,7 @@ void fly_stop(Cpu* c, bool place_link, bool still_ours) {
     }
     g_fly.active = false;
     g_flying = false;
+    g_fly_fovy = 0;
     LOG("[editor] fly camera off%s", still_ours ? "" : " (the stage changed or a state was loaded)");
 }
 
@@ -929,8 +942,103 @@ struct Held {
     Held(const Held&) = delete;
     Held& operator=(const Held&) = delete;
 };
+// ---- marks (marks.h): what the game shows now, and the one the Mark shortcut took before its note box
+Value mark_point(const float* p) {
+    Value v;
+    v["x"] = double(p[0]), v["y"] = double(p[1]), v["z"] = double(p[2]);
+    return v;
+}
+Value mark_snapshot_now() {
+    Value s;
+    const auto lp = ss::link_place();
+    const FlyView fv = fly_view();
+    s["stage"] = lp.valid ? lp.stage : fv.on ? fv.stage : std::string();
+    s["room"] = lp.valid ? lp.room : -1;
+    if (lp.valid) {
+        const float pos[3] = {lp.pos[0], lp.pos[1], lp.pos[2]};
+        s["link"]["position"] = mark_point(pos);
+        s["link"]["angle"] = lp.angle;
+    }
+    const CameraView c = camera_view();
+    if (c.valid) {
+        s["camera"]["eye"] = mark_point(c.eye);
+        s["camera"]["target"] = mark_point(c.center);
+        s["camera"]["fovy"] = std::round(double(c.fovy) * 1000) / 1000;
+    }
+    s["build"] = std::string(build::version()) + " (" + build::commit() + (*build::variant() ? std::string(", ") + build::variant() : std::string()) + ")";
+    Value& enabled = s["mods"];
+    enabled.type = Value::Array;
+    for (const auto& v : mods::packages::list())
+        if (v.enabled) {
+            Value m;
+            m["id"] = v.id, m["version"] = v.version;
+            enabled.array.push_back(m);
+        }
+    return s;
+}
+// the TV picture as PNG (up to 1280 wide), waiting for the next frame; "" (and why) if none came
+bool mark_picture(std::string& png, std::string& why) {
+    struct Wait {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::string png, why;
+    };
+    auto w = std::make_shared<Wait>();
+    if (!screenshot::capture(false, 1280, [w](const std::string& data, uint32_t, uint32_t, const std::string& reason) {
+            std::lock_guard<std::mutex> lk(w->mu);
+            w->png = data, w->why = reason, w->done = true;
+            w->cv.notify_all();
+        }))
+        return why = "another picture is being taken", false;
+    std::unique_lock<std::mutex> lk(w->mu);
+    if (!w->cv.wait_for(lk, std::chrono::seconds(5), [&] { return w->done; })) {
+        lk.unlock();
+        screenshot::cancel_capture();
+        return why = "no frame was shown in time", false;
+    }
+    png = w->png;
+    return !png.empty() || (why = w->why.empty() ? "no picture" : w->why, false);
+}
+std::mutex g_mark_mu;
+struct PendingMark {
+    bool set = false;
+    Value snap;
+    std::string png;
+    std::chrono::steady_clock::time_point at;
+} g_mark;  // under g_mark_mu
+std::atomic<bool> g_marking{false};  // the Mark shortcut's note box (or its picture) is up
+
 class GameHost final : public Host {
 public:
+    std::string marks_dir(const std::string& mod) override {
+        const std::string data = mods::packages::package_data_directory(mod);
+        return data.empty() ? std::string() : (std::filesystem::path(data) / marks::kFolder).string();
+    }
+    bool mark_snapshot(bool pending, Value& snap, std::string& png, std::string& why) override {
+        if (pending) {
+            std::lock_guard<std::mutex> lk(g_mark_mu);
+            if (!g_mark.set || std::chrono::steady_clock::now() - g_mark.at > std::chrono::minutes(30))
+                return why = "no mark is waiting for its note (the Mark shortcut takes one)", false;
+            snap = g_mark.snap, png = g_mark.png;
+            g_mark = {};
+            return true;
+        }
+        snap = mark_snapshot_now();
+        std::string pwhy;
+        if (!mark_picture(png, pwhy)) {
+            png.clear();
+            snap["picture_missing"] = pwhy;
+        }
+        return true;
+    }
+    bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) override {
+        if (!look(eye, target, why)) return false;
+        g_fly_fovy = fovy > 1 && fovy < 170 ? fovy : 0;
+        LOG("[editor] view_mark: eye %.1f %.1f %.1f target %.1f %.1f %.1f fovy %.2f", double(eye.x), double(eye.y), double(eye.z),
+            double(target.x), double(target.y), double(target.z), double(fovy));
+        return true;
+    }
     bool apply_actors(const std::string& mod, const std::vector<story_notebook::ManifestActor>& actors, const std::vector<std::string>& changed,
                       std::string& note, std::string& why) override {
         (void)why;
@@ -2489,6 +2597,94 @@ bool launch_mode() {
 }
 void set_launch_mode(bool on) {
     if (on) g_enabled = 1;
+}
+
+// ---- the Mark shortcut (overlay::activate_shortcut) and its GamePad touch: what the game shows now, then a note box
+namespace {
+std::string utf8_of(const std::u16string& t) {
+    std::string out;
+    for (size_t i = 0; i < t.size(); i++) {
+        uint32_t c = t[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < t.size() && t[i + 1] >= 0xDC00 && t[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (t[++i] - 0xDC00);
+        if (c < 0x80) out += char(c);
+        else if (c < 0x800) out += char(0xC0 | c >> 6), out += char(0x80 | (c & 63));
+        else if (c < 0x10000) out += char(0xE0 | c >> 12), out += char(0x80 | ((c >> 6) & 63)), out += char(0x80 | (c & 63));
+        else out += char(0xF0 | c >> 18), out += char(0x80 | ((c >> 12) & 63)), out += char(0x80 | ((c >> 6) & 63)), out += char(0x80 | (c & 63));
+    }
+    return out;
+}
+}  // namespace
+
+bool start_mark() {
+    if (!launch_mode()) return false;
+    if (!g_test) {
+        ss::notice("Mark: turn on test mode (or Play) to mark a spot");
+        LOG("[editor] mark: not in test mode");
+        return false;
+    }
+    if (g_marking.exchange(true)) return false;
+    LOG("[editor] mark: taking the view");
+    std::thread([] {
+        Value snap = mark_snapshot_now();
+        std::string png, why;
+        if (!mark_picture(png, why)) png.clear(), snap["picture_missing"] = why;
+        {
+            std::lock_guard<std::mutex> lk(g_mark_mu);
+            g_mark.set = true, g_mark.snap = snap, g_mark.png = png, g_mark.at = std::chrono::steady_clock::now();
+        }
+        text_entry::Request rq;
+        rq.hint = u"Mark: what should change here?";
+        rq.max_len = 200;
+        const bool shown = text_entry::start(rq, [](bool ok, std::u16string text) {
+            const std::string note = marks::clean_note(utf8_of(text));
+            if (!ok || note.empty()) {
+                std::lock_guard<std::mutex> lk(g_mark_mu);
+                g_mark = {};
+                g_marking = false;
+                LOG("[editor] mark: cancelled");
+                return;
+            }
+            Value p;
+            p["note"] = note;
+            p["pending"] = true;
+            run_async("add_mark", p, [](const Value& r) {
+                g_marking = false;
+                if (r.get("ok").boolean) {
+                    const Value& m = r.get("result").get("mark");
+                    ss::notice("Mark " + std::to_string(int(m.get("id").number)) + " saved");
+                    LOG("[editor] mark %d saved (%s)", int(m.get("id").number), m.get("note").string().c_str());
+                } else {
+                    ss::notice("Mark not saved: " + r.get("error").string());
+                    LOG("[editor] mark not saved: %s", r.get("error").string().c_str());
+                }
+            }, "Mark");
+        });
+        if (!shown) {
+            g_marking = false;
+            LOG("[editor] mark: the note box cannot show");
+        }
+    }).detach();
+    return true;
+}
+
+void mark_touch(bool down, float x, float y) {
+    // a finger held still for a second in the GamePad picture's top right corner (the last 10% of its width, 15% of
+    // its height): the Mark shortcut, for a player without a keyboard
+    static bool holding = false, fired = false;
+    static float x0 = 0, y0 = 0;
+    static std::chrono::steady_clock::time_point since;
+    if (!launch_mode() || !g_test || !down || x < 0.9f || y > 0.15f) {
+        holding = fired = false;
+        return;
+    }
+    if (!holding || std::fabs(x - x0) > 0.02f || std::fabs(y - y0) > 0.02f) {
+        holding = true, fired = false, x0 = x, y0 = y, since = std::chrono::steady_clock::now();
+        return;
+    }
+    if (!fired && std::chrono::steady_clock::now() - since >= std::chrono::seconds(1)) {
+        fired = true;  // once per touch
+        start_mark();
+    }
 }
 
 void reserve_guest_memory() { reserve_strike_memory(); }

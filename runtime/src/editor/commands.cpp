@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 #include "commands.h"
+#include "marks.h"
 #include "../mods/mod_stages_scenes.h"
 #include "../test_input.h"
 #include "../mods/mod_stages_puzzle.h"
@@ -93,6 +94,19 @@ const std::vector<CommandInfo> kCommands = {
       {"frames", "integer", "how long it is held (1..600, default 6)"}}},
     {"touch", "Play-testing: a finger on the GamePad's screen at a point of the GamePad picture (screenshot with screen gamepad: 854 x 480, the GamePad's own screen) for some TV frames, as a player taps: the GamePad's chart, the item buttons, a mod's GamePad page. Answers at once; the touch runs in the game's next frames.",
      {{"x", "number", "0..854 from the picture's left", true}, {"y", "number", "0..480 from its top", true}, {"frames", "integer", "how long the finger stays (1..600, default 6)"}}},
+    {"add_mark", "Marks the spot the game shows now for later work (as the Mark shortcut does while you play in test mode): a one-line note with the stage, room, Link's place, the camera's view (eye, target, field of view), the TV picture, the time, this build and the enabled mods' versions. Stored with the mod's data, not in its package.",
+     {{"note", "string", "what should change here (one line)", true}, {"mod", "string", "default: the open mod"},
+      {"pending", "boolean", "the view the Mark shortcut took before its note box (in the game), not a new one"}}},
+    {"list_marks", "The marks of a mod (newest last): id, time, note, stage, room, whether resolved. get_mark gives one in full.",
+     {{"mod", "string", "default: the open mod"}, {"open", "boolean", "true: only those not resolved yet"}, {"after", "integer", "only marks with a higher id"}}},
+    {"get_mark", "One mark in full: its note, stage and room, Link's place and heading, the camera's eye, target and fovy, the picture's full path, the time, build and mods, and its resolution.",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"resolve_mark", "Marks a mark done with a note on what was changed (again: the note is replaced). The mark stays in the list.",
+     {{"id", "integer", "", true}, {"note", "string", "what was done (one line)", true}, {"mod", "string", "default: the open mod"}}},
+    {"view_mark", "Puts the camera at a mark's view (its eye, target and field of view) in the editor's view, for a before/after screenshot. Link must be on the mark's stage (warp there first).",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"wait_marks", "Waits until a mark newer than `after` is added (the Mark shortcut while someone plays, or add_mark), up to `seconds`; returns the newer marks (none: the time ran out). Over MCP the call waits; elsewhere it answers at once.",
+     {{"after", "integer", "the highest mark id already seen (0: all)"}, {"seconds", "number", "how long to wait (1..120, default 30)"}, {"mod", "string", "default: the open mod"}}},
     {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
      {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
     {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
@@ -1187,6 +1201,8 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
     out["ok"] = ok;
     if (!ok) out["error"] = why.empty() ? std::string("failed") : why;
     if (!log) return out;
+    // wait_marks over MCP looks every quarter second: only an answer with marks (or a failure) goes into the log
+    if (command == "wait_marks" && ok && out.get("result").get("marks").array.empty()) return out;
     note(command, params, out, source);
     return out;
 }
@@ -2119,6 +2135,90 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
         r["requested"] = true;
         r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "add_mark" || command == "list_marks" || command == "get_mark" || command == "resolve_mark" ||
+        command == "view_mark" || command == "wait_marks") {
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        if (!host_) return why = "the game is not running", r;
+        const std::string dir = host_->marks_dir(mod);
+        if (dir.empty()) return why = "no data folder for mod " + mod + " (is it installed in the mod manager?)", r;
+        const Value& idv = p.get("id");
+        const int id = idv.type == Value::Number ? int(idv.number) : 0;
+        if ((command == "get_mark" || command == "resolve_mark" || command == "view_mark") && (idv.type != Value::Number || id < 1))
+            return why = "id is a mark's number (list_marks)", r;
+        r["mod"] = mod;
+        if (command == "add_mark") {
+            const std::string note = marks::clean_note(p.get("note").string());
+            if (note.empty()) return why = "note is what should change here, one line", r;
+            Value snap;
+            std::string png;
+            if (!host_->mark_snapshot(p.get("pending").boolean, snap, png, why)) return r;
+            snap["note"] = note;
+            Value stored;
+            if (!marks::add(dir, snap, png, marks::now_utc(), stored, why)) return r;
+            r["mark"] = stored;
+            if (stored.get("picture").type == Value::String) r["mark"]["picture"] = (fs::path(dir) / stored.get("picture").text).string();
+            ok = true;
+            return r;
+        }
+        Value list;
+        if (!marks::read(dir, list, why)) return r;
+        auto full = [&](Value m) {
+            if (m.get("picture").type == Value::String) m["picture"] = (fs::path(dir) / m.get("picture").text).string();
+            return m;
+        };
+        if (command == "list_marks" || command == "wait_marks") {
+            const int after = p.get("after").type == Value::Number ? int(p.get("after").number) : 0;
+            const bool open_only = p.get("open").boolean;
+            Value& out = r["marks"];
+            out.type = Value::Array;
+            for (const Value& m : list.get("marks").array) {
+                if (int(m.get("id").number) <= after || (open_only && m.get("resolved").type != Value::Null)) continue;
+                Value row;
+                for (const char* k : {"id", "time", "note", "stage", "room"}) row[k] = m.get(k);
+                row["resolved"] = m.get("resolved").type != Value::Null;
+                out.array.push_back(row);
+            }
+            r["folder"] = dir;
+            ok = true;
+            return r;
+        }
+        const Value* m = marks::find(list, id);
+        if (!m) return why = "mod " + mod + " has no mark " + std::to_string(id), r;
+        if (command == "get_mark") {
+            r["mark"] = full(*m);
+            ok = true;
+            return r;
+        }
+        if (command == "resolve_mark") {
+            const std::string note = marks::clean_note(p.get("note").string());
+            if (note.empty()) return why = "note says what was done, one line", r;
+            Value stored;
+            if (!marks::resolve(dir, id, note, marks::now_utc(), stored, why)) return r;
+            r["mark"] = full(stored);
+            ok = true;
+            return r;
+        }
+        // view_mark: the camera as it was, on the mark's stage
+        const Value& cam = m->get("camera");
+        auto point = [](const Value& v, WorldPoint& w) {
+            if (v.get("x").type != Value::Number || v.get("y").type != Value::Number || v.get("z").type != Value::Number) return false;
+            w = {float(v.get("x").number), float(v.get("y").number), float(v.get("z").number)};
+            return true;
+        };
+        WorldPoint eye, target;
+        if (!point(cam.get("eye"), eye) || !point(cam.get("target"), target)) return why = "mark " + std::to_string(id) + " has no camera view", r;
+        const Place here = host_->link();
+        const std::string stage = m->get("stage").string();
+        if (!here.valid || here.stage != stage)
+            return why = "the mark is on stage " + stage + " (room " + std::to_string(int(m->get("room").number)) + "); Link is on " +
+                         (here.valid ? here.stage : std::string("no stage")) + ": warp there first", r;
+        if (!host_->view(eye, target, float(cam.get("fovy").number), why)) return r;
+        r["mark"] = full(*m);
+        r["next"] = "screenshot shows the view; read_state's fly camera says where it is";
         ok = true;
         return r;
     }

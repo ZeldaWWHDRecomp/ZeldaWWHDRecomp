@@ -210,6 +210,19 @@ public:
     // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
     // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
     virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    // Marks (marks.h): the folder of a mod's marks (<Data>/<mod>/editor-marks; "" without a mod manager), what the game
+    // shows now for a new mark ({"stage", "room", "link"?, "camera"?, "build", "mods"} and the TV picture as PNG; with
+    // `pending` the one the Mark shortcut took before its note box, once), and the camera at a view (eye, target, field
+    // of view in degrees; 0 keeps the camera's own).
+    virtual std::string marks_dir(const std::string& mod) { (void)mod; return ""; }
+    virtual bool mark_snapshot(bool pending, Value& snap, std::string& png, std::string& why) {
+        (void)pending, (void)snap, (void)png;
+        return why = "the game is not running", false;
+    }
+    virtual bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) {
+        (void)eye, (void)target, (void)fovy;
+        return why = "the game is not running", false;
+    }
     // a finger on the GamePad's screen at (x, y), 0..1 from its top left, for some TV frames
     virtual bool touch(float x, float y, unsigned frames, std::string& why) { (void)x, (void)y, (void)frames; return why = "the game is not running", false; }
     virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }

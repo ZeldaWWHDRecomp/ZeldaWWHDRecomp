@@ -1370,6 +1370,7 @@ static void test_shortcuts() {
         for (int b = a + 1; b < kShortcutCount; ++b) CHECK(std::string(shortcut_info(a).id) != shortcut_info(b).id);
     }
     for (int a = kPiP; a < kShortcutCount; ++a) {
+        if (a == kMark) continue;  // the editor's Mark a spot: F9 (below)
         CHECK(m.shortcuts[a].keys[0].code == kNoKey);
         CHECK(m.shortcuts[a].keys[1].code == kNoKey);
         CHECK(!m.shortcuts[a].hold && !m.shortcuts[a].button);
@@ -1528,11 +1529,19 @@ static void test_shortcuts() {
         CHECK(shortcut_conflict(a, kAimStick) && shortcut_conflict(a, kMute));
     }
     {
+        // the world editor's Mark a spot (editor/marks.h): F9, last, no controller button, no conflict with any default
+        const Mapping d = Mapping::defaults();
+        CHECK(std::string(shortcut_info(kMark).id) == "Mark" && kMark == kShortcutCount - 1);
+        CHECK(d.shortcuts[kMark].keys[0].code == kVK_F9 && d.shortcuts[kMark].keys[0].mods == 0 && d.shortcuts[kMark].keys[1].code == kNoKey);
+        CHECK(!d.shortcuts[kMark].hold && !d.shortcuts[kMark].button && !shortcut_conflict(d, kMark));
+        CHECK(shortcut_for_key(d, kVK_F9, 0) == kMark && shortcut_for_key(d, kVK_F9, kModShift) == -1);
+    }
+    {
         // #453: Show HUD, unbound by default. The right-stick click the request suggested is not free (the game's R3
         // toggles first person, and a shortcut's button doesn't reach the game while held); D-pad down is (the game
         // doesn't use it while Link plays): bound there it keeps the game's own binding, no conflict
         const Mapping d = Mapping::defaults();
-        CHECK(std::string(shortcut_info(kShowHud).id) == "ShowHud" && kShowHud == kShortcutCount - 1);
+        CHECK(std::string(shortcut_info(kShowHud).id) == "ShowHud" && kShowHud == kMark - 1);
         CHECK(d.shortcuts[kShowHud] == ShortcutBinding{} && shortcut_defaults()[kShowHud] == ShortcutBinding{});
         CHECK(free_in_play(kDDown) && d.pad[kDDown] == kPadDDown);
         for (int other = 0; other < kShortcutCount; ++other) CHECK(d.shortcuts[other].button != kPadDDown && d.shortcuts[other].hold != kPadDDown);

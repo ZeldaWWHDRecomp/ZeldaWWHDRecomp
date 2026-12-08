@@ -582,3 +582,8 @@ a good choice: the game uses R3 for first person, and while a shortcut's button
 is held it does not reach the game. D-pad Down suits it, since the game does not
 use it while Link plays, as do Capture/Share, a rear paddle or a hold-and-press
 combination.
+
+**Mark a spot (editor test mode)** (group General, F9) is for mod makers: in the
+world editor's test mode it saves a mark of the spot the game shows, with a
+one-line note, for an AI client to fix (docs/mod-editor.md, Marks). Elsewhere it
+does nothing. It can get a controller button or combination here too.
