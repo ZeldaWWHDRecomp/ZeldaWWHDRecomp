@@ -198,7 +198,7 @@ save-bit number. Chest opening and sign reading use this namespace. The runtime
 rejects colliding flag keys across loaded actors and omits an actor if no story
 record can be reserved for its flag.
 
-There are at most 64 declarations per package and 128 across loaded packages.
+There are at most 128 declarations per package and 128 across loaded packages together.
 A stage room has **64 points** for the actors all loaded packages place in it,
 on top of the game's own:
 
@@ -882,7 +882,7 @@ game's pots, barrels, switches, enemies or anything else of the game, and Link c
 The hole is not blocked by objects set on it, as the game's own holes are, and it never calls the
 rat shop keeper. The hole's `id` and `defeated_flag` are at most 27 characters (the rats add `.rat1`
 to `.rat3`), and no other actor may use those rat names. A hole counts as four actors (itself and its
-rats) toward the 64 per mod, and 16 points toward the room's 64; a room has at most two rat holes. In the editor, a
+rats) toward the 128 per mod, and 16 points toward the room's 64; a room has at most two rat holes. In the editor, a
 placed hole's Inspector has **Variant**; removing the hole removes its rats too.
 
 ### What the other enemies do, and what they leave out
@@ -1356,8 +1356,8 @@ other placed actors. It must not specify `actor`, `params` or `parameters`.
 ]
 ```
 
-`source` is a package-relative `.glb` path with no parent components. Up to 16
-models may be declared per package. Source files are limited to 64 MiB, 4096
+`source` is a package-relative `.glb` path with no parent components. Up to 32
+models may be declared per package (their memory within the package's 48 MiB model budget). Source files are limited to 64 MiB, 4096
 vertices and 8192 triangles per model (24,576 and 16,384 with `"detail": "high"`, see
 [Detailed models](#detailed-models)). A model contains one mesh with up to 32
 indexed triangle primitives and up to 16 materials. Each material has one
@@ -2022,7 +2022,7 @@ A talk's `lines` remains linear. Scene `choice` steps provide two explicit forwa
 
 ## Scenes
 
-`scenes` contains up to 16 scenes per package. Each scene has an `id` and 1–64
+`scenes` contains up to 32 scenes per package. Each scene has an `id` and 1–64
 `steps`. Linear scenes have one final `end`; branching scenes may have branch-local `end` steps, and the final step must also be `end`. Timed steps require positive `frames` or
 `seconds` (not both). Frames are 60 Hz timeline units; the base 30 Hz game logic
 advances two units per service. Validation caps the longest possible path at 18000 units (five
