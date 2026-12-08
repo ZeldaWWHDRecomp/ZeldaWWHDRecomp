@@ -363,6 +363,11 @@ public:
         (void)out;
         return why = "the game is not running", false;
     }
+    // a mod's data searchlights now (optional): [{"id", "spot", "mode" (dark, sweeping, found), "light" 0..1, "eye_inside"}]
+    virtual bool searchlights(const std::string& mod, Value& out, std::string& why) {
+        (void)mod, (void)out;
+        return why = "the game is not running", false;
+    }
 
     // ---- new mods (optional) ----
     // A new, empty mod package (new_mod): the mod manager installs `manifest` as a new package in its

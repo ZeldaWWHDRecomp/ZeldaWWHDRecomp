@@ -1712,15 +1712,31 @@ A mod lamp can work as the Forsaken Fortress's searchlight from data, with no co
 - **The beam.** `"beam": "<id>"` names another mod actor of the package, the beam's model. The port puts it at the
   lens, turns it to the spot and stretches it along its +z to reach it (`beam_length`: the model's own length at
   scale 1, default 100).
-- **The hours.** It shines from 16:00 to 4:00, as the fortress's (`"hours": "always"` for day and night). By day there
-  is no spot, the beam is put away and nothing is caught.
+- **The hours.** It shines from 16:00 to 4:00, as the fortress's (the game's lamps: its time at 16:00 or later, or 4:00
+  or earlier). `"hours": "always"` shines day and night; `"hours": {"from": 18, "to": 5}` gives it its own hours (0 to
+  24; `from` after `to` goes over midnight). Out of its hours there is no spot, the beam is put away and nothing is
+  caught.
+- **Its light comes and goes.** As the fortress's lamps do (their light chases on or off, 20 of 255 a step), it fades
+  in over 13 steps (under half a second) at the start of its hours and out at their end, and when its `stops_on` comes
+  on: the spot's strength with it, the beam put away once it is out. `"glass": {"material": "<name>", "glow": 2}`
+  makes that material of the lamp's model glow with it (`glow` 0 to 4, 1 by default, while it shines): lit with the
+  light, dark by day and once it is stopped.
+- **Events and demos.** While an event or a demo runs (a talk, a scene, a cutscene) the light goes out, and stays out
+  for a calm second after it, so its beam doesn't cross a cutscene's camera; its own catch keeps it. A demo step with
+  `"searchlights": true` keeps the lights on while it plays.
+- **The camera in the beam.** While the camera's eye is inside the beam (within its cone from the lens to the spot,
+  with a margin), the beam model is put away, as the game culls its beam against the view: no pale plane filling the
+  screen. The spot still lights the ground.
 - **The catch.** With `"caught": {"room", "point", "stage"?}`, Link found in the spot for 15 steps (within 460 of
   it, 250 up or down, more than 20 m from the lamp) is caught as in the fortress (`wwhd_search_find`'s catch: the
   alarm, the camera, Link turning to the light) and sent to that spawn point. Its `stage` is `"stage:<id>"` (one of
   the package's) or a game stage; without one, the stage the lamp is in. A package stage with such a lamp gets the
   fortress's catch events by itself.
 - **Put out.** `"stops_on": {"switch": "<name>"}` (a switch of the mod stage it is in, an operator Bokoblin's
-  `"sets"`, say) or `{"flag": "<mod flag>"}`: dark while it is on.
+  `"sets"`, say) or `{"flag": "<mod flag>"}`: dark while it is on (a defeat switch stays on: dark for good).
+- **Its state.** `wwhd_searchlight_state(handle, &state)` (code, read-only) and the editor's `searchlight_state`
+  (MCP) give its spot, what it does (`dark`, `sweeping`, `found`: Link in its spot or its catch) and its light 0 to 1.
+  The log says each change (`[searchlight] mod:lamp-1: sweeping (spot x,y,z; lit)`) and the spot every 2 seconds.
 
 ```json
 {"id": "lamp-1", "kind": "mod", "model": "beacon", "stage": "stage:isle", "room": 0, "position": {"x": -4600, "y": 3400, "z": 2800},
@@ -1736,8 +1752,8 @@ lights stand on top of their towers. Check (`check_stage`) warns when a lamp's b
 and says how far from the lens (within 6 m: its own ring or parapet). It checks the stage's own searchlights as
 well.
 
-Make the lamp's glass glow with its model's material looks (`"materials": {"glass": {"glow": 2}}` on a skinned
-model; `import_model` and `set_model_materials` set them).
+Make the lamp's glass glow with its light with `"glass"` (above). A fixed glow (`"materials": {"glass": {"glow": 2}}` on a
+skinned model, `set_model_materials`) glows by day too.
 
 ### Models that move on a switch
 

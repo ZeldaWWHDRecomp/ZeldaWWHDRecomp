@@ -151,6 +151,15 @@ void svc_actor_pose(Cpu* c){
     c->r[3]=mod_actor::set_pose(c,*id,bones);
 }
 void svc_actor_pose_clear(Cpu* c){const auto id=actor_mutable(c);c->r[3]=id&&mod_actor::clear_pose(c,*id);}
+// a data searchlight's state (wwhd_searchlight_state): read-only
+void svc_searchlight_state(Cpu* c){
+    auto& mod=owner(c);const uint32_t handle=c->r[3],out=c->r[4];c->r[3]=0;
+    if(!actor_binding(c,handle,mod.id)||!actor_buffer(c,mod,out,32)||ld32(out)!=32||ld32(out+4)!=1)return;
+    const auto& id=g_actor_identities.at(handle);story_actors::SearchlightState st;
+    if(!story_actors::searchlight_state(id.mod,id.id,st))return;
+    for(unsigned k=0;k<3;++k)stf32(out+8+k*4,st.spot[k]);
+    st32(out+20,uint32_t(st.mode));stf32(out+24,st.light);st32(out+28,st.eye_inside?1u:0u);c->r[3]=1;
+}
 void svc_actor_bone_matrix(Cpu* c){
     auto& mod=owner(c);const uint32_t handle=c->r[3],bone=c->r[4],out=c->r[5];c->r[3]=0;std::array<float,12> m;
     if(!bone||out%4||!actor_binding(c,handle,mod.id)||!actor_buffer(c,mod,out,48)||!mod_actor::bone_matrix(c,g_actor_identities.at(handle),bone-1,m))return;

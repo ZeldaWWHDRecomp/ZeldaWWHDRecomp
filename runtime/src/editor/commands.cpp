@@ -368,6 +368,8 @@ const std::vector<CommandInfo> kCommands = {
     {"start_at_step", "Test mode (turned on first): starts the quest at a step. Sets this mod's quest step and the mod flags and items the earlier steps hand out, warps there and plays from Link. Never sets the game's own event or save bits.",
      {{"quest", "string", "", true}, {"step", "integer", "", true}, {"warp", "string", "next (in front of the actor that moves it on, the default), place or none"},
       {"play", "boolean", "play from Link afterwards (default true)"}, {"mod", "string", ""}}},
+    {"searchlight_state", "The open mod's data searchlights now (read-only): each one's spot, mode (dark: out of its hours, stopped, or an event or a demo runs; sweeping; found: Link in its spot or its catch), light 0..1 (it fades in and out) and whether the camera is inside its beam.",
+     {{"id", "string", "only this actor"}, {"mod", "string", ""}}},
     {"list_villagers", "The game's own villagers the NPC catalogue knows that are loaded now, each with its catalogue id (for a quest step's npc talk), name and place. Read-only.", {}},
     {"pick_villager", "The game villager a ray meets first (for clicking into the picture): its catalogue id, name and place.",
      {{"origin", "point", "where the ray starts", true}, {"direction", "point", "its direction", true}, {"range", "number", "default 20000"}}},

@@ -422,6 +422,12 @@ int main() {
         assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"w","character":"wren","clips":[{"frame":0,"clip":"wave","blend":-1}]}]})"), "clip blend must be 0..60"));
     }
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","character":"x","spawn":false}]})"), "spawn and params are for game actors"));
+    // a demo that keeps the mods' searchlights lit
+    {
+        const std::string cam = R"("camera":{"eye":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":0}}]},"target":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":1}}]}})";
+        assert(parsed(R"({"type":"demo","frames":30,"searchlights":true,)" + cam + "}").searchlights && !parsed(R"({"type":"demo","frames":30,)" + cam + "}").searchlights);
+    }
+    assert(has(refused(R"({"type":"demo","frames":30,"searchlights":1})"), "searchlights must be true or false"));
     assert(has(refused(R"({"type":"demo","frames":30,"actors":[{"id":"a","actor":"Dk","model":{"archive":"Dk","file":"dk.bdl"}}]})"), "one of actor, model, character or resident"));
     // moves_through_hold: parsed, named in the compiled demo by the actor's STB name; refused without a curve to move along
     {

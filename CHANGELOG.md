@@ -24,6 +24,11 @@ what is on `devel` and not released yet (also in the
   wall code 2), climbing and ladder walls, abysses, what passes through (the camera, arrows, bombs, ...), no
   shadows, and the special and material-sound codes. In the editor under a room's Surfaces, and with
   `set_stage_field rooms/<n>/surfaces/<material>`.
+- **Mods: data searchlights closer to the fortress's.** Their light fades in and out as the fortress's lamps do (13
+  steps), their glass can glow with it (`"glass"`), they go out while an event or a demo runs and for a calm second
+  after (`"searchlights": true` on a demo keeps them), the beam is put away while the camera is inside it, `"hours"`
+  takes a mod's own `{from, to}`, and code and the editor read their state (`wwhd_searchlight_state`,
+  `searchlight_state`). (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
 - **Demos: Link's face and gaze.** A demo changes Link's face while his clip plays on (`faces`: his cutscene face, one
   of his own player faces by number, or his own again), and his head and eyes turn to an actor or a place also during
   his clips (`look_at` with a `position`), with the game's own head code. In the editor and MCP (`add_demo_event`

@@ -25,6 +25,8 @@ inline constexpr unsigned kFindSteps = 15;   // steps in the spot before Link is
 inline constexpr float kFindHeight = 250;    // how far above or below the spot he still counts
 inline constexpr float kNearLamp = 2000;     // within this of the lamp he isn't found (the fortress's rule)
 inline constexpr unsigned kRearmSteps = 150;  // after a catch, steps before the light finds again (5 s)
+inline constexpr int kFadeStep = 20;          // its light comes and goes 20 of 255 a step (d_a_obj_search: cLib_chaseS(mAlpha, 255 or 0, 20))
+inline constexpr unsigned kCalmSteps = 30;    // after an event or a demo, steps it stays dark before it fades in again (1 s)
 
 struct Spec {
     bool enabled = false;
@@ -34,7 +36,10 @@ struct Spec {
     std::array<float, 3> lens{};             // where the light leaves, in the lamp's frame (turned with it)
     float radius = 460, strength = 2;
     uint32_t rgb = 0xFFE6B4;
-    bool night_only = true;                  // 16:00 to 4:00, as the fortress's (false: always)
+    bool night_only = true;                  // shines from `from` to `to` (false: always)
+    float from = 16, to = 4;                 // its hours: the fortress's 16:00 to 4:00 (the game: time >= 240 or <= 60 degrees)
+    std::string glass;                       // a material of the lamp's model that glows with its light (its glass)
+    float glass_glow = 1;                    // that material's glow while it shines (0..4), faded with the light
     bool turn = true;                        // the lamp turns to the spot (its yaw and pitch)
     std::string head;                        // a bone of its skinned model that turns instead (its rest pose looking along +z); the body stays
     std::string yoke;                        // with head: a bone that takes the yaw (about its +y), the head then only the pitch (about its +x)
@@ -51,11 +56,11 @@ struct Spec {
 inline bool parse(const mods::json::Value& v, Spec& out, std::string& why) {
     using V = mods::json::Value;
     out = Spec{};
-    static const char* const keys[] = {"path", "path_closed", "speed_m", "lens", "radius", "strength", "color", "hours", "turn", "head", "yoke", "caught", "stops_on", "beam", "beam_length"};
+    static const char* const keys[] = {"path", "path_closed", "speed_m", "lens", "radius", "strength", "color", "hours", "turn", "head", "yoke", "caught", "stops_on", "beam", "beam_length", "glass"};
     if (v.type != V::Object) return why = "searchlight is {path: [points], caught?, stops_on?, beam?, ...}", false;
     for (const auto& [k, x] : v.object)
         if (std::none_of(std::begin(keys), std::end(keys), [&](const char* n) { return k == n; }))
-            return why = "searchlight takes path, path_closed, speed_m, lens, radius, strength, color, hours, turn, head, yoke, caught, stops_on, beam and beam_length (not \"" + k + "\")", false;
+            return why = "searchlight takes path, path_closed, speed_m, lens, radius, strength, color, hours, turn, head, yoke, caught, stops_on, beam, beam_length and glass (not \"" + k + "\")", false;
     auto point = [](const V& p, std::array<float, 3>& to) {
         if (p.type != V::Object || p.object.size() != 3) return false;
         int i = 0;
@@ -98,10 +103,26 @@ inline bool parse(const mods::json::Value& v, Spec& out, std::string& why) {
         if (c.size() != 7 || c[0] != '#' || c.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) return why = "searchlight color is \"#rrggbb\"", false;
         out.rgb = uint32_t(std::stoul(c.substr(1), nullptr, 16));
     }
-    if (v.get("hours").type != V::Null) {
-        const std::string h = v.get("hours").string();
-        if (h != "night" && h != "always") return why = "searchlight hours is \"night\" (16:00 to 4:00, the fortress's) or \"always\"", false;
-        out.night_only = h == "night";
+    if (const V& h = v.get("hours"); h.type != V::Null) {
+        // "night" (the fortress's 16:00 to 4:00), "always", or its own {from, to} (hours 0..24; from > to goes over midnight)
+        if (h.type == V::Object) {
+            const V &f = h.get("from"), &t = h.get("to");
+            if (h.object.size() != 2 || f.type != V::Number || t.type != V::Number || !(f.number >= 0 && f.number <= 24) || !(t.number >= 0 && t.number <= 24) || f.number == t.number)
+                return why = "searchlight hours is \"night\" (16:00 to 4:00, the fortress's), \"always\" or {from, to} (hours 0..24, not the same)", false;
+            out.from = float(f.number), out.to = float(t.number);
+        } else {
+            const std::string s = h.string();
+            if (s != "night" && s != "always") return why = "searchlight hours is \"night\" (16:00 to 4:00, the fortress's), \"always\" or {from, to} (hours 0..24, not the same)", false;
+            out.night_only = s == "night";
+        }
+    }
+    if (const V& g = v.get("glass"); g.type != V::Null) {  // its glass glows with its light (a material of its model)
+        if (g.type != V::Object || g.get("material").type != V::String || g.get("material").text.empty() || g.get("material").text.size() > 64 ||
+            (g.get("glow").type != V::Null && (g.get("glow").type != V::Number || !(g.get("glow").number >= 0 && g.get("glow").number <= 4))) ||
+            g.object.size() > 2 || (g.object.size() == 2 && g.get("glow").type == V::Null))
+            return why = "searchlight glass is {material: <a material of the lamp's model>, glow?: 0..4 (1)}: it glows while the light shines", false;
+        out.glass = g.get("material").text;
+        if (g.get("glow").type == V::Number) out.glass_glow = float(g.get("glow").number);
     }
     if (v.get("turn").type != V::Null) {
         if (v.get("turn").type != V::Bool) return why = "searchlight turn is true or false", false;
@@ -154,7 +175,19 @@ struct Sweep {
     size_t next = 1;
     int dir = 1;
     unsigned in_light = 0, rearm = 0;
+    int light = -1;            // its light 0..255 (the game's mAlpha); -1: not yet (set at once, as the game's create does)
+    unsigned calm = 0;         // steps of calm left after an event or a demo
+    int mode = -1;             // what it does now (Mode); -1 not yet
+    float glass = -1;          // the glass's glow last set
+    bool catching = false;     // its catch runs (search_find)
+    bool eye_inside = false;   // the camera's eye is inside its beam
+    unsigned since_log = 0;
 };
+// what a searchlight does (wwhd_searchlight_state): dark (its hours, stops_on, an event), sweeping, Link found in its spot
+enum Mode { Dark = 0, Sweeping = 1, Found = 2 };
+inline const char* mode_name(int m) { return m == Dark ? "dark" : m == Found ? "found" : "sweeping"; }
+// a demo plays that keeps the searchlights lit ("searchlights": true), set each step by the demo player (story_demo)
+inline bool g_demo_keeps_lights = false;
 inline void step(Sweep& s, const Spec& spec) {
     const auto& p = spec.path;
     if (p.size() < 2) return;
@@ -205,7 +238,23 @@ inline bool finds(const Spec& spec, const std::array<float, 3>& spot, const std:
     const float lx = link[0] - lamp[0], ly = link[1] - lamp[1], lz = link[2] - lamp[2];
     return dx * dx + dz * dz < spec.radius * spec.radius && std::fabs(dy) < kFindHeight && lx * lx + ly * ly + lz * lz > kNearLamp * kNearLamp;
 }
-// the hours it shines (the game's searchlight: 16:00 to 4:00)
-inline bool shines(const Spec& spec, float hour) { return !spec.night_only || hour >= 16 || hour < 4; }
+// the hours it shines (the game's searchlight: 16:00 to 4:00, its time >= 240 or <= 60 degrees; a mod's own from..to)
+inline bool shines(const Spec& spec, float hour) {
+    if (!spec.night_only) return true;
+    return spec.from > spec.to ? hour >= spec.from || hour <= spec.to : hour >= spec.from && hour <= spec.to;
+}
+// its light's strength 0..255 a step toward on or off (d_a_obj_search's mAlpha: cLib_chaseS by 20): a fade of 13 steps
+inline int light_step(int light, bool on) { return on ? std::min(255, light + kFadeStep) : std::max(0, light - kFadeStep); }
+// whether the camera's eye is inside the beam (a cone from the lens, `radius` wide at the spot, with a margin): the beam
+// model then fills the view from inside, so it is put away while the eye is there
+inline bool eye_in_beam(const std::array<float, 3>& lens, const std::array<float, 3>& spot, float radius, const std::array<float, 3>& eye, float margin = 150) {
+    const float ax = spot[0] - lens[0], ay = spot[1] - lens[1], az = spot[2] - lens[2], len2 = ax * ax + ay * ay + az * az;
+    if (len2 < 1) return false;
+    const float ex = eye[0] - lens[0], ey = eye[1] - lens[1], ez = eye[2] - lens[2];
+    const float t = (ex * ax + ey * ay + ez * az) / len2;  // 0 at the lens, 1 at the spot
+    if (t < -0.05f || t > 1.05f) return false;
+    const float px = ex - ax * t, py = ey - ay * t, pz = ez - az * t, r = std::max(t, 0.f) * radius + margin;
+    return px * px + py * py + pz * pz < r * r;
+}
 
 }  // namespace mod_searchlight

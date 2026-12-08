@@ -386,6 +386,7 @@ struct Demo {
     std::vector<TimeKey> time;
     std::vector<WeatherKey> weather;
     bool keep_time = false, keep_weather = false;  // otherwise both come back when the demo ends
+    bool searchlights = false;  // the mods' data searchlights stay lit while it plays (else they go dark for a demo)
     std::optional<FadeOut> fade_out;
     std::optional<FadeIn> fade_in;
     std::vector<MusicCue> music;

@@ -267,6 +267,19 @@ u32 wwhd_light_spot(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 s
 /* The same with a strength (0.1..4, 1 as wwhd_light_spot): how bright the pool is; the game's light takes its colour in
  * floats, so 2 lights twice as much. One call a lamp instead of two for a brighter pool. */
 u32 wwhd_light_spot_strength(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,f32 strength,u32 rgb);
+/* A data searchlight's state now (one of this mod's actors with a "searchlight", docs/mod-sdk-v3.md "Searchlights of
+ * your own"): where its spot is, what it does (0 dark: out of its hours, stopped by its stops_on, or an event or demo runs;
+ * 1 sweeping; 2 found: Link in its spot, or its catch runs) and its light 0..1 (it fades in and out over 13 steps, as the
+ * fortress's lamps do). flags bit 0: the camera's eye is inside its beam (the beam is put away). Read-only, any time.
+ * Set size and version; 0 for an actor without a searchlight or one not lit yet. */
+typedef struct {
+    u32 size,version;
+    wwhd_actor_vec3 spot;
+    u32 mode;
+    f32 light;
+    u32 flags;
+} wwhd_searchlight_v1; /* size=32, version=1 */
+u32 wwhd_searchlight_state(wwhd_actor_handle,wwhd_searchlight_v1* state);
 /* A lamp's catch, as the Forsaken Fortress's searchlight catches Link (d_a_obj_search modeFind): the lamp (one of
  * this mod's actors) orders the fortress's catch event (Search_Light_Find; _With_Barrel with Link in a barrel, _Wall
  * with his back to a wall) with its camera; Link turns to face the lens; when the event ends the alarm SE 0x834 stops
