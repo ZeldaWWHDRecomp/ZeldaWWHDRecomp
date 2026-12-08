@@ -107,6 +107,14 @@ const std::vector<CommandInfo> kCommands = {
      {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
     {"wait_marks", "Waits until a mark newer than `after` is added (the Mark shortcut while someone plays, or add_mark), up to `seconds`; returns the newer marks (none: the time ran out). Over MCP the call waits; elsewhere it answers at once.",
      {{"after", "integer", "the highest mark id already seen (0: all)"}, {"seconds", "number", "how long to wait (1..120, default 30)"}, {"mod", "string", "default: the open mod"}}},
+    {"check_marks", "Checks marks again (all, or ids): each mark on the stage the game has loaded gets its world back (time of day, weather, the stage's switches and event bits as they were at the mark), the camera at its view, a picture, compared with its accepted picture (accept_mark_view) or the find; then the player's world and camera exactly as before. Marks of other stages go to a background game (hidden, muted, its own save and data; check_results reads them). Per mark: state (unchanged, changed, open: not resolved yet), score (0 the same .. 1), the picture and a sheet (find | accepted | now); and a summary line.",
+     {{"ids", "array", "mark ids (default: all)"}, {"mod", "string", "default: the open mod"}, {"background", "boolean", "false: no background game for other stages (default true)"}}},
+    {"check_results", "The background game's results of a check_marks job (its \"job\"): done or still running; done, the marks' states, scores and sheets and the summary.",
+     {{"job", "string", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"accept_mark_view", "Takes a mark's latest check picture as its accepted picture: later checks compare with it (a fix that was meant to change the view). Without one a check compares with the find.",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"set_mark_checks", "Whether check_marks runs by itself after each room reload and stage rebuild (its summary goes to the log), and how long the background game waits for more checks.",
+     {{"after_reload", "boolean", ""}, {"keep_minutes", "integer", "minutes the background game stays up after its last check (1..60, default 5)"}}},
     {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
      {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
     {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
@@ -1201,6 +1209,7 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
     out["ok"] = ok;
     if (!ok) out["error"] = why.empty() ? std::string("failed") : why;
     if (!log) return out;
+    if (ok && host_ && (command == "reload_room" || command == "rebuild_stages")) host_->after_reload(open_);
     // wait_marks over MCP looks every quarter second: only an answer with marks (or a failure) goes into the log
     if (command == "wait_marks" && ok && out.get("result").get("marks").array.empty()) return out;
     note(command, params, out, source);
@@ -2138,8 +2147,22 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         ok = true;
         return r;
     }
+    if (command == "set_mark_checks") {
+        if (!host_) return why = "the game is not running", r;
+        if (p.get("after_reload").type == Value::Bool) host_->set_auto_check(p.get("after_reload").boolean);
+        if (p.get("keep_minutes").type == Value::Number) {
+            const double k = p.get("keep_minutes").number;
+            if (!(k >= 1 && k <= 60)) return why = "keep_minutes is 1..60", r;
+            host_->set_check_keep(int(k));
+            mark_keep_ = int(k);
+        }
+        r["after_reload"] = host_->auto_check();
+        r["keep_minutes"] = mark_keep_;
+        ok = true;
+        return r;
+    }
     if (command == "add_mark" || command == "list_marks" || command == "get_mark" || command == "resolve_mark" ||
-        command == "view_mark" || command == "wait_marks") {
+        command == "view_mark" || command == "wait_marks" || command == "check_marks" || command == "check_results" || command == "accept_mark_view") {
         const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
         if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
         if (!host_) return why = "the game is not running", r;
@@ -2147,7 +2170,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (dir.empty()) return why = "no data folder for mod " + mod + " (is it installed in the mod manager?)", r;
         const Value& idv = p.get("id");
         const int id = idv.type == Value::Number ? int(idv.number) : 0;
-        if ((command == "get_mark" || command == "resolve_mark" || command == "view_mark") && (idv.type != Value::Number || id < 1))
+        if ((command == "get_mark" || command == "resolve_mark" || command == "view_mark" || command == "accept_mark_view") && (idv.type != Value::Number || id < 1))
             return why = "id is a mark's number (list_marks)", r;
         r["mod"] = mod;
         if (command == "add_mark") {
@@ -2166,6 +2189,93 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         }
         Value list;
         if (!marks::read(dir, list, why)) return r;
+        // a check's results into each mark (last_check) and the summary of them
+        auto merge = [&](const Value& results, int pending, int not_checked) {
+            int counts[3] = {0, 0, 0};
+            for (const Value& res : results.array) {
+                const int mid = int(res.get("id").number);
+                Value last = res;
+                last.object.erase("id");
+                last["time"] = marks::now_utc();
+                Value stored;
+                std::string fail;
+                marks::set_field(dir, mid, "last_check", last, stored, fail);
+                const std::string st = res.get("state").string();
+                if (st == "unchanged") counts[0]++;
+                else if (st == "changed") counts[1]++;
+                else if (st == "open") counts[2]++;
+            }
+            return marks::summary(counts[0], counts[1], counts[2], pending, not_checked);
+        };
+        if (command == "check_marks") {
+            std::vector<Value> here, elsewhere;
+            const Place link = host_->link();
+            std::set<int> want;
+            for (const Value& v : p.get("ids").array) want.insert(int(v.number));
+            int not_checked = 0;
+            const bool background = p.get("background").type != Value::Bool || p.get("background").boolean;
+            for (const Value& m : list.get("marks").array) {
+                if (!want.empty() && !want.count(int(m.get("id").number))) continue;
+                if (link.valid && m.get("stage").string() == link.stage) here.push_back(m);
+                else if (background) elsewhere.push_back(m);
+                else not_checked++;
+            }
+            if (here.empty() && elsewhere.empty() && !not_checked) return why = want.empty() ? "the mod has no marks" : "no such marks", r;
+            const std::string stamp = marks::now_utc();
+            std::string folder = stamp;
+            for (char& ch : folder)
+                if (ch == ':') ch = '-';
+            Value out;
+            if (!host_->check_marks(mod, dir, (fs::path(dir) / "checks" / folder).string(), here, elsewhere, out, why)) return r;
+            const int pending = out.get("job").type == Value::String ? int(elsewhere.size()) : 0;
+            if (!pending) not_checked += int(elsewhere.size());
+            r["results"] = out.get("results");
+            r["summary"] = merge(out.get("results"), 0, not_checked);
+            if (pending) {
+                r["job"] = out.get("job");
+                r["background"] = pending;
+                r["summary"] = r.get("summary").string() + "; " + std::to_string(pending) + " in the background game (check_results with this job)";
+            }
+            if (out.get("background_failed").type == Value::String) r["background_failed"] = out.get("background_failed");
+            ok = true;
+            return r;
+        }
+        if (command == "check_results") {
+            const std::string job = p.get("job").string();
+            if (job.empty()) return why = "job is check_marks's \"job\"", r;
+            Value out;
+            if (!host_->check_results(mod, job, out, why)) return r;
+            r["done"] = out.get("done");
+            if (!out.get("done").boolean) {
+                r["running"] = out.get("running");
+                if (out.get("note").type == Value::String) r["note"] = out.get("note");
+                ok = true;
+                return r;
+            }
+            r["results"] = out.get("results");
+            int failed = 0, checked = 0;
+            for (const Value& res : out.get("results").array) (res.get("state").string() == "failed" ? failed : checked)++;
+            r["summary"] = merge(out.get("results"), checked, failed);
+            ok = true;
+            return r;
+        }
+        if (command == "accept_mark_view") {
+            const Value* m = marks::find(list, id);
+            if (!m) return why = "mod " + mod + " has no mark " + std::to_string(id), r;
+            const std::string now = m->get("last_check").get("now").string();
+            std::error_code ec;
+            if (now.empty() || !fs::exists(now, ec)) return why = "mark " + std::to_string(id) + " has no check picture yet: check_marks first", r;
+            const std::string name = "mark-" + std::to_string(id) + "-accepted.png";
+            fs::copy_file(now, fs::path(dir) / name, fs::copy_options::overwrite_existing, ec);
+            if (ec) return why = "cannot copy " + now, r;
+            Value acc, stored;
+            acc["picture"] = name;
+            acc["time"] = marks::now_utc();
+            if (!marks::set_field(dir, id, "accepted", acc, stored, why)) return r;
+            r["mark"] = stored;
+            ok = true;
+            return r;
+        }
         auto full = [&](Value m) {
             if (m.get("picture").type == Value::String) m["picture"] = (fs::path(dir) / m.get("picture").text).string();
             return m;

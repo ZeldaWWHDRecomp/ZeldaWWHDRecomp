@@ -152,6 +152,38 @@ struct FakeHost : editor::Host {
         viewed_eye = e, viewed_target = t, viewed_fovy = fovy;
         return true;
     }
+    // check_marks: the marks it was given (here, elsewhere), a "now" picture per mark here, a job for the others
+    std::vector<int> checked_here, checked_elsewhere;
+    bool job_done = false, auto_on = false;
+    bool check_marks(const std::string&, const std::string&, const std::string& checks, const std::vector<editor::Value>& here,
+                     const std::vector<editor::Value>& elsewhere, editor::Value& out, std::string&) override {
+        out["results"].type = editor::Value::Array;
+        std::filesystem::create_directories(checks);
+        for (const auto& m : here) {
+            const int id = int(m.get("id").number);
+            checked_here.push_back(id);
+            const std::string now = checks + "/mark-" + std::to_string(id) + "-now.png";
+            std::ofstream(now) << "now " << id;
+            editor::Value r;
+            r["id"] = id, r["state"] = m.get("resolved").type != editor::Value::Null ? (id == 1 ? "unchanged" : "changed") : "open";
+            r["score"] = id == 1 ? 0.01 : 0.2, r["now"] = now;
+            out["results"].array.push_back(r);
+        }
+        for (const auto& m : elsewhere) checked_elsewhere.push_back(int(m.get("id").number));
+        if (!elsewhere.empty()) out["job"] = "job-1";
+        return true;
+    }
+    bool check_results(const std::string&, const std::string& job, editor::Value& out, std::string& why) override {
+        if (job != "job-1") return why = "no job " + job, false;
+        out["done"] = job_done;
+        if (!job_done) return out["running"] = true, true;
+        editor::Value r;
+        r["id"] = 3, r["state"] = "open", r["score"] = 0.3, r["background"] = true;
+        out["results"].array.push_back(r);
+        return true;
+    }
+    void set_auto_check(bool on) override { auto_on = on; }
+    bool auto_check() override { return auto_on; }
     bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
     bool give_item(uint8_t item, std::string&) override { given = item; return true; }
     bool defeat_remove = false;
@@ -1285,6 +1317,56 @@ void marks_commands() {
     again.add_package("scene-test", "Scene test", "", json(kManifest));
     CHECK(ok(again.run("list_marks", params(R"({"mod": "scene-test"})"))));
     CHECK(again.run("list_marks", params(R"({"mod": "scene-test"})")).get("result").get("marks").array.size() == 2);
+    // check_marks: mark 2 (sea, open) here; 3 on another stage to the background game; resolve 1 first
+    host.link_place.stage = "sea";
+    host.pending_mark = false;
+    CHECK(ok(s.run("add_mark", params(R"({"note": "dungeon door"})"))));  // mark 3, then moved to another stage below
+    {
+        editor::Value list, stored;
+        std::string why;
+        CHECK(editor::marks::read(dir, list, why) && list.get("marks").array.size() == 3);
+        CHECK(editor::marks::set_field(dir, 3, "stage", editor::Value("M_NewD2"), stored, why) && stored.get("stage").string() == "M_NewD2");
+    }
+    r = s.run("check_marks", params("{}"));
+    CHECK(ok(r) && host.checked_here == std::vector<int>({1, 2}) && host.checked_elsewhere == std::vector<int>({3}));
+    CHECK(r.get("result").get("job").string() == "job-1" && r.get("result").get("background").number == 1);
+    CHECK(r.get("result").get("summary").string().find("1 unchanged, 0 changed, 1 open, 0 checked in the background game, 0 on other stages (not checked)") == 0);
+    r = s.run("check_results", params(R"({"job": "job-1"})"));
+    CHECK(ok(r) && !r.get("result").get("done").boolean);
+    host.job_done = true;
+    r = s.run("check_results", params(R"({"job": "job-1"})"));
+    CHECK(ok(r) && r.get("result").get("summary").string() == "0 unchanged, 0 changed, 1 open, 1 checked in the background game, 0 on other stages (not checked)");
+    r = s.run("get_mark", params(R"({"id": 2})"));
+    CHECK(r.get("result").get("mark").get("last_check").get("state").string() == "open");
+    CHECK(!ok(s.run("check_results", params(R"({"job": "job-9"})"))));
+    // without the background game: the other stage's mark is not checked
+    host.checked_here.clear(), host.checked_elsewhere.clear();
+    r = s.run("check_marks", params(R"({"ids": [1, 3], "background": false})"));
+    CHECK(ok(r) && host.checked_here == std::vector<int>({1}) && host.checked_elsewhere.empty());
+    CHECK(r.get("result").get("summary").string().find("1 on other stages (not checked)") != std::string::npos);
+    // accept the latest picture of mark 2; a mark never checked has none
+    r = s.run("accept_mark_view", params(R"({"id": 2})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("accepted").get("picture").string() == "mark-2-accepted.png" && fs::exists(dir + "/mark-2-accepted.png"));
+    host.pending_mark = false;
+    CHECK(ok(s.run("add_mark", params(R"({"note": "never checked"})"))));
+    CHECK(!ok(s.run("accept_mark_view", params(R"({"id": 4})"))));
+    r = s.run("set_mark_checks", params(R"({"after_reload": true, "keep_minutes": 10})"));
+    CHECK(ok(r) && host.auto_on && r.get("result").get("keep_minutes").number == 10);
+    CHECK(!ok(s.run("set_mark_checks", params(R"({"keep_minutes": 0})"))));
+    // the pictures: the score, the sheet
+    {
+        using editor::marks::Image;
+        Image a, b, c;
+        a.w = b.w = 32, a.h = b.h = 18;
+        a.rgba.assign(32 * 18 * 4, 0), b.rgba.assign(32 * 18 * 4, 255);
+        CHECK(editor::marks::diff_score(a, a) == 0 && editor::marks::diff_score(a, b) > 0.99 && editor::marks::diff_score(a, c) == 1);
+        const Image sh = editor::marks::sheet({&a, nullptr, &b}, 64, 36);
+        CHECK(sh.w == 64 * 3 + 8 && sh.h == 36 && sh.rgba[0] == 0 && sh.rgba[(64 + 4) * 4] == 128 && sh.rgba[(2 * 68) * 4] == 255);
+        std::vector<uint8_t> back;
+        const uint8_t bytes[] = {0x00, 0xA7, 0xFF};
+        CHECK(editor::marks::hex(bytes, 3) == "00a7ff" && editor::marks::unhex("00a7ff", back) && back.size() == 3 && back[1] == 0xA7 && !editor::marks::unhex("0g", back));
+        CHECK(editor::marks::check_state(false, 0.5) == "open" && editor::marks::check_state(true, 0.01) == "unchanged" && editor::marks::check_state(true, 0.05) == "changed");
+    }
     // the pure parts
     CHECK(editor::marks::clean_note("  a\tb\r\nc  ") == "a b  c");
     CHECK(editor::marks::clean_note(std::string(600, 'x')).size() == editor::marks::kMaxNote);

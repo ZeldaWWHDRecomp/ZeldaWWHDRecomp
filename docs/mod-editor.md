@@ -870,6 +870,35 @@ Marks belong to the open mod but stay out of its package: `Data/<mod>/editor-mar
 - `wait_marks {after, seconds}` waits until someone adds a mark newer than `after` and returns the new ones: an AI
   watching the session sees each mark as it is made. `add_mark {note}` makes a mark from MCP, of what the game shows.
 
+Each mark also keeps the **world** it was made in: the time of day and date, the weather (the game's rain and
+its colour state), the stage's switches (the stage's memory, the dungeon bits and the rooms' zone switches) and the
+save's event bits, exactly as the game holds them.
+
+**Checking marks again** (`check_marks`, optionally `ids` and `background: false`): for each mark on the stage the
+game has loaded, the editor sets the mark's world (time, weather, switches, events), puts the camera at the mark's
+view (the fly camera, HUD hidden; Link waits), takes a picture and compares it with the mark's **accepted** picture,
+or with the find when it has none. Afterwards the player's world and camera are exactly as before. You see the camera
+visit each mark for a second or two. Per mark the result has:
+
+- `state`: `unchanged` or `changed` for a resolved mark (`score` above 0.04 is changed: 0 is the same picture, 1
+  the opposite), `open` for one not resolved yet;
+- `now` (the picture) and `sheet` (find | accepted | now side by side), under `editor-marks/checks/<time>/`.
+
+Its `summary` reads "2 unchanged, 1 changed, 1 open, … checked in the background game, … on other stages (not
+checked)". Marks of other stages go to a **background game**: the same build and mod files, hidden and muted, with
+its own save, data and settings in `editor-marks/background/` (the player's save is copied, never written). It
+warps to each mark, sets its world, takes the picture the same way and writes the results there; `check_results
+{job}` reads them (the job is in `check_marks`'s answer). The background game stays up 5 minutes after its last
+check for more (`set_mark_checks {keep_minutes}`), then quits.
+
+`accept_mark_view {id}` takes the mark's latest check picture as its accepted one: after a fix meant to change the
+view, later checks compare with it. `set_mark_checks {after_reload: true}` runs `check_marks` after each room reload
+and stage rebuild (its summary goes to the log).
+
+A mark's switches go back only on the stage they were made on, and actors already in the room keep what they did
+with the switches when they were made (reload the room to see a switch's effect). The world does not stop during a
+check: what moves (water, people) can make a picture differ a little, which the score allows for.
+
 Marks have no undo; resolving one again replaces its note.
 
 Preview and Play report a completed restore only after the load finishes. If it is refused, the
@@ -1138,6 +1167,10 @@ A script that plays as Link needs these:
 | `resolve_mark` | `id`, `note`, `mod`? | marks it done with what was changed |
 | `view_mark` | `id`, `mod`? | the editor's camera at the mark's view (eye, target, field of view); Link on the mark's stage |
 | `wait_marks` | `after`? (0), `seconds`? (30, 1..120), `mod`? | waits for marks newer than `after` and returns them (over MCP; elsewhere at once) |
+| `check_marks` | `ids`?, `background`? (true), `mod`? | each mark again in its world at its view: state, score, sheet; other stages in the background game (`job`) |
+| `check_results` | `job`, `mod`? | the background game's results of a check (`done` false while it runs) |
+| `accept_mark_view` | `id`, `mod`? | the mark's latest check picture becomes the one checks compare with |
+| `set_mark_checks` | `after_reload`?, `keep_minutes`? (5) | check_marks after each room reload / stage rebuild; how long the background game waits |
 | `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |

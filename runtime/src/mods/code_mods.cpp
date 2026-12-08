@@ -156,6 +156,7 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
         std::string error;if(!replace(exe.string(),error))fprintf(stderr,"[code mods] %s; retaining previous build\n",error.c_str());
     }catch(const std::exception& e){fprintf(stderr,"[code mods] %s; retaining previous build\n",e.what());}
 }
+const std::vector<std::string>& launch_arguments(){return launch_args;}
 bool relaunch(std::string& error){
 #ifdef __ANDROID__
     error="Close and reopen the app";return false;
