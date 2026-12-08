@@ -1334,6 +1334,33 @@ void test_framed() {
     for (const char* n : {"nb:dframe", "nb:sheet", "nb:uline", "nb:band0", "nb:band1", "nb:band2", "nb:card", "nb:uplate", "nb:header", "nb:linkface"})
         assert(has(detail, n));
     assert(says(detail, "Step 2 of 3") && says(detail, "Done: Read the letter.") && says(detail, "Bring it to the keeper."));
+    {   // the name has the wave line's width, the progress a line of its own under it (a long mod name ran into
+        // the step markers); a longer name is cut at the wave line's end; a step with no place says so
+        auto long_qs = qs;
+        for (auto& q : long_qs) q.mod_name = "The sky island and the Rime Observatory", q.has_place = false, q.where = "The frozen island";
+        auto long_rs = rows(long_qs, b);
+        auto measure = [&](const std::vector<Command>& d, float& name_y, float& name_end, float& marker_top, float& uline_end) {
+            name_y = -1, name_end = 0, marker_top = 1e9f, uline_end = 0;
+            for (const Command& c : d) {
+                if (c.kind == Command::Text && font::plain_text(c.text).rfind("The sky island", 0) == 0)
+                    name_y = c.y, name_end = c.x + text_width(c.text, c.size);
+                if (c.kind == Command::Circle && c.size == 8 && c.y < 400) marker_top = std::min(marker_top, c.y - 8);
+                if (c.kind == Command::Picture && c.text.rfind("nb:uline@", 0) == 0) uline_end = c.x + c.w;
+            }
+        };
+        float name_y, name_end, marker_top, uline_end;
+        const std::vector<Command> d = page.draw(long_rs);
+        measure(d, name_y, name_end, marker_top, uline_end);
+        assert(says(d, "The sky island and the Rime Observatory"));  // whole
+        if (!(name_y >= 0 && marker_top >= name_y + 20)) fprintf(stderr, "name y %.1f, markers from %.1f\n", name_y, marker_top);
+        assert(name_y >= 0 && marker_top >= name_y + 20);  // the markers under the name, not beside it
+        assert(says(d, "The frozen island (no place on the chart)") || says(d, "no place on the chart"));
+        for (auto& q : long_qs) q.mod_name += ", with a much longer subtitle that does not fit the line";
+        long_rs = rows(long_qs, b);
+        const std::vector<Command> d2 = page.draw(long_rs);
+        measure(d2, name_y, name_end, marker_top, uline_end);
+        assert(name_end > 0 && uline_end > 0 && name_end <= uline_end + 0.5f);
+    }
     size_t dots = 0;
     for (const Command& c : detail) dots += c.kind == Command::Circle && c.rgba == 0xD12E1EFF && c.size > 2.0f && c.size < 2.5f;
     assert(dots > 3);

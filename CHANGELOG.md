@@ -7,6 +7,12 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+### Fixed
+- **Story Notebook: a long mod name on a quest's page.** The "From" line ran the name into the step markers and the
+  "Step n of m" label (a 39-letter name made the line unreadable). The markers and the label now have a line of their
+  own under the name, so the name gets the whole width; only a name longer than that is cut. A tracked step with no
+  place on the chart says so beside its place's name, as the page's text promised.
+
 ## v0.6.1
 
 A small update to v0.6.0 for mods: room for larger quest mods, and an enemy's own health and speed.

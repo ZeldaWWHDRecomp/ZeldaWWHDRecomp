@@ -2,6 +2,7 @@
 #include "story_notebook_layout_detail.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 #include "ppc.h"
@@ -79,6 +80,7 @@ std::u16string wrapped(Cpu* c, uint32_t p, const std::string& text, unsigned lin
     return out;
 }
 
+constexpr float kNameGap = 12;  // between the sender's name and the first step marker (an older layout's line)
 std::string first_char(const std::string& s) { return s.empty() ? std::string("?") : s.substr(0, nb::char_bytes((unsigned char)s[0])); }
 
 }  // namespace
@@ -111,7 +113,8 @@ DetailView view_of(const nb::Page&, const nb::Row& r) {
     else if (!q.hint.empty()) v.bodies[0] = q.hint + (q.next.empty() ? std::string() : " " + q.next);
     else v.bodies[0] = q.next.empty() ? std::string("(not written down yet)") : q.next;
     if (q.hint.rfind("Not yet possible", 0) == 0 && !q.next.empty()) v.bodies[0] = q.next + "\n" + q.hint;
-    v.bodies[1] = nb::where_text(r);
+    // a step with no place on the chart says so, also with its place's name (as page.h's pages do)
+    v.bodies[1] = !q.has_place && !q.where.empty() && r.status != nb::Status::New ? q.where + " (no place on the chart)" : nb::where_text(r);
     v.bodies[2] = q.reward.empty() ? std::string("(none named)") : r.status == nb::Status::Done ? q.reward + " (received)" : q.reward;
     v.status = r.status == nb::Status::NotAvailable ? "Not yet" : nb::status_text(r.status);
     v.pill = r.status == nb::Status::New ? 1 : r.status == nb::Status::NotAvailable ? 2 : r.status == nb::Status::Done ? 3 : 0;
@@ -150,7 +153,17 @@ void apply(Cpu* c, const DetailView& v) {
     show(c, "D_SealRing", !portrait);
     show(c, "D_SenderInitial", !portrait);
     set_text(c, "D_SenderInitial", utf16(v.initial));
-    set_text(c, "D_SenderName", fitted(c, pane(c, "D_SenderName"), utf16(v.sender)));
+    // the name gets its pane's width: the layout puts the progress on a line of its own under it. A layout made
+    // before that (the progress on the name's line) still cuts the name before the leftmost marker shown (slot
+    // steps - 1), else the label: a long mod name ran under them (panes on one parent: translate is the centre)
+    {
+        const uint32_t name = pane(c, "D_SenderName");
+        const uint32_t end = v.steps > 0 ? pane(c, "D_Step" + std::to_string(v.steps - 1)) : pane(c, "D_Progress");
+        float room = 0;
+        if (name && end && std::fabs(pane_f(end, 0x20) - pane_f(name, 0x20)) < kNameGap)
+            room = (pane_f(end, 0x1C) - pane_f(end, 0x3C) / 2) - kNameGap - (pane_f(name, 0x1C) - pane_f(name, 0x3C) / 2);
+        set_text(c, "D_SenderName", fitted(c, name, utf16(v.sender), room > 0 ? std::min(room, pane_f(name, 0x3C)) : 0));
+    }
     // the progress: step i's marker in slot steps - i (slot 0 next to the label), linked to its right one
     set_text(c, "D_Progress", utf16(v.progress));
     for (int j = 0; j < kSteps; j++) {
