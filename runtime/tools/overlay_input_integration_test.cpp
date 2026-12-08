@@ -56,6 +56,7 @@ namespace ss { void notice(const std::string& text){notices.push_back(text);} }
 // the Show HUD shortcut (input_map::kShowHud, #453): mods::hud_show_all brings the faded HUD back (hud_fade.cpp)
 static int showHud=0;
 namespace mods { void hud_show_all(){++showHud;} }
+namespace editor { bool start_mark(){return false;} }  // the Mark shortcut (editor/marks.cpp): not part of this test
 static int shots = 0;
 namespace screenshot { void request(){++shots;} bool key_down(int){return false;} void poll_controller(const float*){} }
 
