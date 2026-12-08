@@ -372,11 +372,16 @@ constexpr uint32_t kLinkModeFlg = 0x6A70, kLinkCurProc = 0x65F0, kLinkCameraIdx 
 const uint32_t kPlayStatus1 = GI(0x5CDC), kPlayCameras = GI(0x5AF8);  // play_c mPlayerStatus[0][1] (+0x4A3C), mCameraInfo (+0x4858)
 constexpr uint32_t kCameraInfoSize = 0x34, kCameraEye = 0x264, kCameraSelfie = 0x7C0;
 bool look_point(Cpu* c, uint32_t link, float out[3], std::string& what);
+std::string g_point_looking;  // the place Link's head turns to now (for the log)
 void set_neck_angle(Cpu* c) {
     const uint32_t link = c->r[3];
     float p[3];
     std::string what;
-    if (!g_arena || !g_call || !look_point(c, link, p, what)) { g_original(c, kSetNeckAngle); return; }
+    const bool turning = g_arena && g_call && look_point(c, link, p, what);
+    // the place (or the actor during his clip) he looks at, logged when it changes, as an actor's look_at is
+    if (const std::string note = demo_scene::look_note(g_point_looking, turning ? what : std::string(), playing_frame()); !note.empty())
+        LOG("[demo] %s", note.c_str());
+    if (!turning) { g_original(c, kSetNeckAngle); return; }
     const uint32_t play = call(c, kPlay, {});
     const uint32_t idx = ld32(link + kLinkCameraIdx);
     const uint32_t camera = play && idx < 4 ? ld32(play + kPlayCameras + idx * kCameraInfoSize) : 0;
@@ -1725,6 +1730,7 @@ std::vector<Hidden> g_hidden_now, g_hidden_after;
 namespace { void give_pt1_back(Cpu* c); }
 void release(Cpu* c, const char* reason) {
     give_pt1_back(c);  // a look_at's Pt1 back to the event
+    if (!g_point_looking.empty()) { LOG("[demo] Link looks where he will again (the demo ended)"); g_point_looking.clear(); }
     if (g_waiting) { g_waiting.reset(); g_gate.reset(); LOG("[demo] the waiting demo is dropped (%s)", reason); }
     if (!recorded() || ld32(g_arena + Phase) == kDraining) return;
     g_shot.valid = false;  // held again below only after a demo that played to its end

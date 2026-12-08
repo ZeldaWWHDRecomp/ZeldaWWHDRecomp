@@ -484,6 +484,15 @@ inline std::optional<FirstShot> first_shot(const Demo& d, const Vec& origin, flo
     if (!d.fovy.keys.empty()) s.fovy = d.fovy.keys.front().value.x;
     return s;
 }
+// The log line when what Link's head turns to (a look_at's place, an actor during his clip: story_demo look_point)
+// changes: "Link looks at <it> from demo frame N", or when it ends "Link looks where he will again (demo frame N)";
+// empty when nothing changed. `previous` becomes `now`.
+inline std::string look_note(std::string& previous, const std::string& now, uint32_t frame) {
+    if (now == previous) return {};
+    previous = now;
+    if (now.empty()) return "Link looks where he will again (demo frame " + std::to_string(frame) + ")";
+    return "Link looks at " + now + " from demo frame " + std::to_string(frame);
+}
 struct Cast { std::string name; bool spawn = true; uint32_t params = 0; bool placed = false; Vec position; bool own = false; };  // a game actor the demo names
 struct CharacterRef { std::string name, character; std::vector<NamedClip> clips; bool ground = false; };                       // "MA00".. -> a mod-placed actor
 // A model actor's clip over its frames [from, to) (to: the actor's next clip or the demo's end) under its STB id.

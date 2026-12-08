@@ -828,6 +828,15 @@ int main() {
         assert(!D::link_start(still, {}, 0));
     }
     {
+        // the log of what Link's head turns to: once when it changes, and when it ends
+        std::string looking;
+        assert(D::look_note(looking, "the place 10,20,-30", 12) == "Link looks at the place 10,20,-30 from demo frame 12");
+        assert(D::look_note(looking, "the place 10,20,-30", 13).empty());
+        assert(D::look_note(looking, "wren (during his clip)", 40) == "Link looks at wren (during his clip) from demo frame 40");
+        assert(D::look_note(looking, "", 80) == "Link looks where he will again (demo frame 80)" && looking.empty());
+        assert(D::look_note(looking, "", 81).empty());
+    }
+    {
         // the demo's first picture (held from the first frame after the step before it): frame 0 of its camera, in the world
         const D::Demo shot = parsed(R"({"type":"demo","frames":90,"camera":{"eye":{"keys":[{"frame":0,"value":{"x":100,"y":200,"z":0}},{"frame":60,"value":{"x":0,"y":0,"z":0}}]},
             "target":{"keys":[{"frame":0,"value":{"x":0,"y":20,"z":0}}]},"fovy":{"keys":[{"frame":0,"value":40},{"frame":30,"value":60}]}}})");
