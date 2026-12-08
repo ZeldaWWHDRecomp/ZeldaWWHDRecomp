@@ -11,6 +11,9 @@
 #include <Carbon/Carbon.h>  // kVK_Escape
 
 #include <atomic>
+#include <set>
+#include <string>
+#import <QuartzCore/QuartzCore.h>
 #include "../input_map.h"
 
 #include "mods.h"
@@ -28,6 +31,12 @@ bool posted_test_mouse(NSEvent* e);                      // gfx/overlay_appkit.m
 namespace mods {
 namespace {
 NSWindow* __weak g_tv;
+menu_pointer::FocusClick g_focus_click;  // main thread
+// a press of a bound mouse button that pressed no game button: said once per reason (#844)
+void note_ignored_mouse(int button, const char* why) {
+    static std::set<std::string> told;
+    if (why && told.insert(why).second) LOG("[input] mouse button %d is bound but pressed nothing: %s (said once)", button + 1, why);
+}
 std::atomic<bool> g_captured{false};
 bool g_test_only = false;  // a test run: only posted events, the real pointer untouched
 // issue #733: main thread only
@@ -95,7 +104,7 @@ void mouse_suspend() {
     if ([NSThread isMainThread]) release_now(true);
     else dispatch_async(dispatch_get_main_queue(), ^{ release_now(true); });
 }
-bool mouse_bindings_on() { return mouse_captured() || g_menu.bindings_on(); }
+bool mouse_bindings_on() { return g_menu.bindings_apply(mouse_captured(), mouse_camera()); }  // #844: also without the mouse camera
 menu_pointer::Cursor mouse_menu_cursor() { return menu_pointer::Cursor(g_cursor.load(std::memory_order_relaxed)); }
 void note_controller_input(bool active) { g_device.controller(active); }
 
@@ -153,6 +162,13 @@ bool host_key_down(uint16_t code) {
 
 void mouse_init(void* tv_window) {
     g_tv = (__bridge NSWindow*)tv_window;
+    // the game window coming to the front: its first click only focuses it (#844)
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:g_tv queue:nil usingBlock:^(NSNotification*) {
+        g_focus_click.focus_gained(uint64_t(CACurrentMediaTime() * 1000));
+    }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification object:g_tv queue:nil usingBlock:^(NSNotification*) {
+        g_focus_click.focus_lost();
+    }];
     if (getenv("WWHD_NO_HOST_INPUT")) {
         if (!getenv("WWHD_TEST_POST_MOUSE")) return;
         g_test_only = true;
@@ -165,12 +181,24 @@ void mouse_init(void* tv_window) {
         if (g_test_only && !gfx::posted_test_mouse(e)) return e;
         g_device.keyboard_mouse();  // the mouse in use, in any of the game's windows (issue #733)
         // a capture released for a game menu keeps the mouse buttons bound to game buttons (menu_pointer.h)
-        const bool eligible = in_tv(e) && mouse_bindings_on() && !overlay::captures() && !overlay::layer_takes_pointer() &&
-            !gfx::drc_overlay_hit((__bridge void*)g_tv, e.locationInWindow.x, e.locationInWindow.y);
+        const bool settings = overlay::captures() || overlay::layer_takes_pointer();
+        // on the GamePad picture a left click is its touch, unless the left button's binding owns it (tv_pointer.h, #844);
+        // the other buttons are no touch
+        const bool left = e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseUp;
+        const bool pip = gfx::drc_overlay_hit((__bridge void*)g_tv, e.locationInWindow.x, e.locationInWindow.y);
+        const bool picture = in_tv(e) && (!pip || (e.type != NSEventTypeScrollWheel && !left) ||
+                                          (left && tv_pointer::left_binding_owns_click(mouse_captured(), mouse_camera(), gfx::gamepad_ui_menu())));
+        bool eligible = picture && mouse_bindings_on() && !settings;
         if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeOtherMouseDown ||
             e.type == NSEventTypeLeftMouseUp || e.type == NSEventTypeRightMouseUp || e.type == NSEventTypeOtherMouseUp) {
             const bool down = e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeOtherMouseDown;
+            // the click that brought the game window to the front only focuses it (menu_pointer::FocusClick, #844)
+            const bool focusing = down && in_tv(e) && g_focus_click.press(uint64_t(CACurrentMediaTime() * 1000));
+            eligible = eligible && !focusing;
             input::mouse_binding_button(0, (int)e.buttonNumber, down, eligible);
+            const int b = (int)e.buttonNumber;
+            if (down && !eligible && b >= 0 && b < 5 && !input_map::key_users(input_map::current(), input_map::kMouse1 + b).empty())
+                note_ignored_mouse(b, menu_pointer::ignored_mouse_press(settings, picture, focusing, mouse_bindings_on()));
         }
         if (e.type == NSEventTypeScrollWheel) {
             float dy = (float)e.scrollingDeltaY; if (e.hasPreciseScrollingDeltas) dy /= 10.f;

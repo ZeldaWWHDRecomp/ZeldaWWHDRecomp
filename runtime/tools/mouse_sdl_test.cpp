@@ -98,6 +98,10 @@ int main() {
     mods::set_mouse_menu(false); mods::update_mouse(); assert(relative && mods::mouse_captured());
     // Esc frees it for good: no capture after a menu
     assert(mods::host_key_down(kVK_Escape)); mods::update_mouse(); assert(!relative);
+    // #844: without the mouse camera the bound mouse buttons apply (no capture needed); with it, not before the capture
+    assert(!mods::mouse_captured() && !mods::mouse_bindings_on());
+    camera = false; mods::update_mouse(); assert(mods::mouse_bindings_on() && !relative);
+    camera = true; mods::update_mouse();
     mods::set_mouse_menu(true); mods::update_mouse(); mods::set_mouse_menu(false); mods::update_mouse();
     assert(!relative && !mods::mouse_captured());
     // a controller player: released, hidden until the mouse moves (the host's idle hide), shown once it moves

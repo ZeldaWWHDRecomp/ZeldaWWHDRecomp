@@ -372,6 +372,15 @@ Their stable IDs in the `keyboard` section of `controls.json` are:
 | Wheel up and down | `WheelUp`, `WheelDown` |
 
 For example, `"B": ["J", "Mouse1"]` keeps J and also binds left click to B.
+
+A bound mouse button presses its game button in play with or without the mouse camera (#844):
+- **Without the mouse camera** it works like a key, also in One screen. On the GamePad screen's game menus (the item
+  menu's drags, the map) a left click stays a touch of the screen there.
+- **With the mouse camera** the first click into the picture only captures the pointer; from then on the buttons press.
+- The click that brings the game window to the front only focuses it, as a key pressed while another app is in front
+  never reaches the game: click once more.
+- A press that pressed nothing is said in the log once per reason (`[input] mouse button N is bound but pressed nothing:
+  ...`), and each binding set in Controls is logged (`[controls] Attack: key 1 = Mouse 1`).
 Existing keyboard/controller files load unchanged. Each wheel notch supplies one
 short press, with a release between successive notches; fractional trackpad
 scrolls accumulate to a notch.

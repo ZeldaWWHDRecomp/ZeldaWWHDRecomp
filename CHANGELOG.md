@@ -715,6 +715,11 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Mouse buttons bound to game buttons did nothing without the mouse camera** (#844). They applied only while the
+  mouse camera held the pointer, and in One screen a left click was taken as a touch of the GamePad screen. A bound
+  mouse button now presses its game button like a key, also in One screen (a game menu on the GamePad screen keeps
+  its touch); with the mouse camera the first click still captures the pointer. The click that focuses the game window
+  only focuses it. The log says when a binding is set and why a bound press pressed nothing.
 - **Demos: a resident (Ho Ho) juddered while a demo drove him.** His own turn code turned him up to 11 degrees toward
   his look target every step and the demo set him back the next, so his head and spyglass flickered between the two
   (through a whole talk). While a demo drives a resident his own execute is now held, as a game character's demo mode

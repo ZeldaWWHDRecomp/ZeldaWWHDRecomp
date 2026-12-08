@@ -60,7 +60,7 @@ void update_menu_mouse() {
 bool mouse_captured() { return captured.load(); }
 void mouse_release() { release_requested.store(true); }
 void mouse_suspend() { suspend_requested.store(true); }
-bool mouse_bindings_on() { return captured.load() || menu.bindings_on(); }
+bool mouse_bindings_on() { return menu.bindings_apply(captured.load(), mouse_camera()); }  // #844: also without the mouse camera
 menu_pointer::Cursor mouse_menu_cursor() { return menu_pointer::Cursor(cursor.load(std::memory_order_relaxed)); }
 void note_controller_input(bool active) { device.controller(active); }
 void set_mouse_menu(bool open) { menu_open.store(open, std::memory_order_relaxed); }

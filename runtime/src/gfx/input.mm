@@ -118,7 +118,9 @@ static bool g_script_keys[256];
 static PadState keyboard_state(bool use_host) {
     bool keys[256];
     for (int i = 0; i < 256; i++) keys[i] = (use_host && g_keys[i]) || g_script_keys[i];
-    return g_mouse_bindings.read(input_map::current(), use_host && mods::mouse_bindings_on() && !overlay::captures(), keys, screenshot::key_down, !mods::mouse_wheel_owned());
+    // (a test run's posted mouse events, WWHD_TEST_POST_MOUSE, take the real path: their bound buttons press too)
+    static const bool posted_mouse = getenv("WWHD_TEST_POST_MOUSE") != nullptr;
+    return g_mouse_bindings.read(input_map::current(), (use_host || posted_mouse) && mods::mouse_bindings_on() && !overlay::captures(), keys, screenshot::key_down, !mods::mouse_wheel_owned());
 }
 
 static input_map::AppleFaceLayout controller_face_layout(GCController* c) {

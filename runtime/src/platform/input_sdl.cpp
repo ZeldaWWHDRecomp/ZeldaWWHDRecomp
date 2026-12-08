@@ -52,6 +52,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include <atomic>
 #include <cmath>
 #include <cfloat>
+#include "../menu_pointer.h"
 #include <cstring>
 #include <deque>
 #include <map>
@@ -67,6 +68,12 @@ namespace mods { void filter_pad(input::PadState&); }
 namespace input {
 static std::mutex g_mu;
 static MouseBindings g_mouse_bindings;
+static menu_pointer::FocusClick g_focus_click;  // main thread
+// a press of a bound mouse button that pressed no game button: said once per reason (#844)
+static void note_ignored_mouse(int button,const char* why){
+ static std::set<std::string> told;
+ if(why&&told.insert(why).second)LOG("[input] mouse button %d is bound but pressed nothing: %s (said once)",button+1,why);
+}
 void release_mouse_bindings() { std::lock_guard lk(g_mu); g_mouse_bindings.consume(); }
 void mouse_binding_button(uint64_t device, int button, bool down, bool eligible) {
     std::lock_guard lk(g_mu); g_mouse_bindings.button(device, button, down, eligible);
@@ -1104,10 +1111,15 @@ void handle_event(const SDL_Event& event){
   const bool eligible = g_prompt_window && mods::mouse_bindings_on() && !overlay::captures() && !g_done;
   if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP) {
    int b=event.button.button==SDL_BUTTON_LEFT?0:event.button.button==SDL_BUTTON_RIGHT?1:event.button.button==SDL_BUTTON_MIDDLE?2:event.button.button==SDL_BUTTON_X1?3:event.button.button==SDL_BUTTON_X2?4:-1;
-   if (b>=0 && event.button.which!=SDL_TOUCH_MOUSEID && game_window(event.button.windowID) &&
-       overlay::pointer_shortcut(input_map::kMouse1+b,event.type==SDL_EVENT_MOUSE_BUTTON_DOWN)) return;
-   mouse_binding_button(event.button.which,b,event.type==SDL_EVENT_MOUSE_BUTTON_DOWN,
-       eligible && event.button.which != SDL_TOUCH_MOUSEID && event.button.windowID==SDL_GetWindowID(g_prompt_window));
+   const bool down=event.type==SDL_EVENT_MOUSE_BUTTON_DOWN;
+   const bool tv=g_prompt_window&&event.button.windowID==SDL_GetWindowID(g_prompt_window)&&event.button.which!=SDL_TOUCH_MOUSEID;
+   // the click that brought the game window to the front only focuses it (menu_pointer::FocusClick, #844)
+   const bool focusing=down&&tv&&g_focus_click.press(SDL_GetTicks());
+   if (b>=0 && event.button.which!=SDL_TOUCH_MOUSEID && game_window(event.button.windowID) && !focusing &&
+       overlay::pointer_shortcut(input_map::kMouse1+b,down)) return;
+   mouse_binding_button(event.button.which,b,down,eligible && tv && !focusing);
+   if (down && b>=0 && !(eligible && tv && !focusing) && !input_map::key_users(input_map::current(),input_map::kMouse1+b).empty())
+    note_ignored_mouse(b,menu_pointer::ignored_mouse_press(overlay::captures()||g_done,tv,focusing,mods::mouse_bindings_on()));
   }
   if(event.type==SDL_EVENT_MOUSE_WHEEL) {
    float y=event.wheel.y; if(event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED)y=-y;
@@ -1131,7 +1143,8 @@ void handle_event(const SDL_Event& event){
   LOG("[overlay] focus %s window %s id %u timestamp %llu",event.type==SDL_EVENT_WINDOW_FOCUS_LOST?"lost":"gained",window_name(event.window.windowID),event.window.windowID,(unsigned long long)event.window.timestamp);
  if(trace&&(event.type==SDL_EVENT_KEY_DOWN||event.type==SDL_EVENT_KEY_UP)&&(event.key.scancode==SDL_SCANCODE_F1||event.key.scancode==SDL_SCANCODE_ESCAPE))
   LOG("[overlay] key %s %s window %s id %u timestamp %llu repeat %d",SDL_GetScancodeName(event.key.scancode),event.type==SDL_EVENT_KEY_DOWN?"down":"up",window_name(event.key.windowID),event.key.windowID,(unsigned long long)event.key.timestamp,event.key.repeat);
- if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST){release_keys();overlay::focus_lost();}
+ if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST){release_keys();overlay::focus_lost();g_focus_click.focus_lost();}
+ if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED&&g_prompt_window&&event.window.windowID==SDL_GetWindowID(g_prompt_window))g_focus_click.focus_gained(SDL_GetTicks());
  if(text_entry_event(event))return;
  if(g_done){
   if(event.type==SDL_EVENT_KEY_DOWN){

@@ -286,7 +286,7 @@ static void load_options() {
     // mouse camera's event monitor, mods/mouse.mm, sees the click first and normally keeps it from here)
     const bool bound = tv_pointer::left_button_bound();
     const bool picture = tv_pointer::picture_takes_click(bound, mods::mouse_camera());
-    if (!tv_pointer::gamepad_takes_click(bound, mods::mouse_captured())) {
+    if (!tv_pointer::gamepad_takes_click(bound, tv_pointer::left_binding_owns_click(mods::mouse_captured(), mods::mouse_camera(), gfx::gamepad_ui_menu()))) {
         [super mouseDown:e];
         return;
     }

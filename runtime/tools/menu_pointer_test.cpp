@@ -130,5 +130,26 @@ int main() {
         p.step(menu(false));
         assert(p.step(menu(true)).release);
     }
+    // #844: bound mouse buttons press without the mouse camera (as keys); with it only captured or released for a menu
+    {
+        Policy p;
+        assert(p.bindings_apply(false, false) && p.bindings_apply(true, true) && !p.bindings_apply(false, true));
+        p.step(menu(false));
+        assert(!p.bindings_apply(false, true));
+    }
+    // the click that brings the window to the front only focuses it; the next press counts, and a late one too
+    {
+        menu_pointer::FocusClick f;
+        assert(!f.press(5000));             // no focus change: a press counts
+        f.focus_gained(1000);
+        assert(f.press(1100) && !f.press(1150));
+        f.focus_gained(2000);
+        assert(!f.press(2000 + menu_pointer::FocusClick::kFocusClickMs + 1));  // long after the focus: a real press
+        f.focus_gained(3000); f.focus_lost();
+        assert(!f.press(3050));
+    }
+    assert(!menu_pointer::ignored_mouse_press(false, true, false, true));
+    assert(menu_pointer::ignored_mouse_press(true, true, false, true) && menu_pointer::ignored_mouse_press(false, false, false, true) &&
+           menu_pointer::ignored_mouse_press(false, true, true, true) && menu_pointer::ignored_mouse_press(false, true, false, false));
     puts("menu_pointer_test: device, menu release / capture, cursor, overlay, cancel and focus passed");
 }

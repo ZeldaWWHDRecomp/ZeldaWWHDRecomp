@@ -63,6 +63,10 @@ public:
     bool resume() const { return resume_; }
     // the capture is released for an open menu: the mouse buttons bound to game buttons keep working
     bool bindings_on() const { return resume_ && menu_; }
+    // Mouse buttons bound to game buttons press them (#844): while the mouse camera holds the pointer, when its capture is
+    // released for a game menu (bindings_on), and always without the mouse camera, as the keyboard's keys do. With the
+    // mouse camera the first click into the game picture only captures the pointer.
+    bool bindings_apply(bool captured, bool mouse_camera) const { return captured || bindings_on() || !mouse_camera; }
     bool menu() const { return menu_; }
     Out step(const In& in) {
         Out o;
@@ -88,6 +92,34 @@ public:
 private:
     bool resume_ = false, menu_ = false;
 };
+
+// The click that brings the game window to the front only focuses it (#844), as a key pressed while another app is in
+// front never reaches the game: a mouse press that comes within kFocusClickMs of the window getting the focus, the first
+// one after it, presses no bound game button.
+class FocusClick {
+public:
+    static constexpr uint64_t kFocusClickMs = 300;
+    void focus_gained(uint64_t ms) { gained_ = ms; pending_ = true; }
+    void focus_lost() { pending_ = false; }
+    // a mouse press in the game window at `ms`: true when it is the click that focused it
+    bool press(uint64_t ms) {
+        const bool focusing = pending_ && ms >= gained_ && ms - gained_ <= kFocusClickMs;
+        pending_ = false;
+        return focusing;
+    }
+
+private:
+    uint64_t gained_ = 0;
+    bool pending_ = false;
+};
+// Why a press of a bound mouse button pressed no game button (the hosts log it once per reason, #844); null: it did
+inline const char* ignored_mouse_press(bool settings, bool game_window, bool focus_click, bool bindings_apply) {
+    if (settings) return "Settings (or a port page) has the pointer";
+    if (!game_window) return "not in the game picture";
+    if (focus_click) return "the click that focused the game window";
+    if (!bindings_apply) return "the mouse camera's click captures the pointer first (or a game menu has it)";
+    return nullptr;
+}
 
 inline const char* cursor_name(Cursor c) {
     return c == Cursor::kShow ? "shown" : c == Cursor::kHideIdle ? "hidden until the mouse moves" : "auto";
