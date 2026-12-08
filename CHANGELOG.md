@@ -7,6 +7,15 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+### New
+- **Mod editor: live rooms.** In test mode a mod stage's room changes while you play it: save a room's model (or a
+  picture, or the manifest) and within about two seconds the room is built again and swapped into the running game,
+  without a restart or a warp, the way the game itself swaps rooms. Link is never left without a floor: standing in
+  the room he is set on its new floor, or the swap waits until he has left it; the other rooms' actors and the camera
+  stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
+  instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
+- **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
+
 ### Fixed
 - **Story Notebook: a long mod name on a quest's page.** The "From" line ran the name into the step markers and the
   "Step n of m" label (a 39-letter name made the line unreadable). The markers and the label now have a line of their

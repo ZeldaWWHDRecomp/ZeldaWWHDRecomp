@@ -219,6 +219,12 @@ void f_02593B10_orig(Cpu* c);  // d_meter per-step update
 // (was True 60's per-process gate)
 extern "C" void hook_025DF940(Cpu* c) {
     uint32_t proc = c->r[3];
+    // live rooms: while a room of a mod stage is swapped in, the other rooms' actors, Link and the camera wait
+    mod_stages::live::note(proc);
+    if (mod_stages::live::holding() && mod_stages::live::holds(proc, is_camera(proc))) {
+        c->r[3] = 1;
+        return;
+    }
     if (mod_stages::door_waits_for_gate(c, proc)) {  // a mod stage's barred door behind a gate that has yet to open
         c->r[3] = 1;
         return;

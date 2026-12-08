@@ -754,6 +754,7 @@ bool test_save(std::string& why) {
     fs::copy(config::save_dir, save, fs::copy_options::recursive, ec);
     if (ec) return why = "cannot copy the save folder for the test save: " + ec.message(), false;
     g_test = true;
+    ::mod_stages::live::set_watch(true);  // live rooms: a mod stage's changed files are swapped in where Link is
     return true;
 }
 // game thread, Link free: the story area and the place to come back to (`then` when the state is written)
@@ -1226,13 +1227,20 @@ public:
         const std::string here = ss::link_place().stage;
         bool in_rebuilt = false;
         for (const auto& r : ::mod_stages::rebuild(mod, manifest, dir, data, config::game_dir, only)) {
-            in_rebuilt |= r.ok && r.name == here;
+            // the stage Link is in: its changed rooms are swapped in where he is (live rooms); a changed Stage archive
+            // (its room table, lights, events) needs the stage loaded again
+            in_rebuilt |= r.ok && r.name == here && r.stage_changed;
             Value v;
             v["id"] = r.id;
             v["ok"] = r.ok;
             if (!r.name.empty()) v["game_name"] = r.name;
             if (!r.error.empty()) v["problem"] = r.error;
             v["rooms"] = double(r.rooms);
+            if (r.ok && r.name == here && !r.stage_changed) {
+                Value& swapped = v["rooms_swapped"];
+                swapped.type = Value::Array;
+                for (unsigned n : r.rooms_changed) swapped.array.push_back(Value(double(n)));
+            }
             if (!r.notes.empty()) {
                 Value& notes = v["notes"];
                 notes.type = Value::Array;
@@ -1306,6 +1314,21 @@ public:
         if (!state->done) why = state->failure;
         return state->done;
     }
+    bool reload_room_live(const std::string& stage, unsigned room, const std::function<const Value*(const std::string& mod)>& open_manifest,
+                          Value& answer, std::string& why) override {
+        std::string name = stage.empty() ? ss::link_place().stage : ::mod_stages::resolve(stage);
+        if (name.empty()) return why = "\"" + stage + "\" is no installed mod stage", false;
+        ::mod_stages::Info info;
+        if (!::mod_stages::find(name, info)) return why = name + " is no mod stage (live rooms swap a mod stage's rooms)", false;
+        if (std::find(info.rooms.begin(), info.rooms.end(), room) == info.rooms.end()) return why = name + " has no room " + std::to_string(room), false;
+        return ::mod_stages::live::reload(name, room, open_manifest ? open_manifest(info.mod) : nullptr, answer, why);
+    }
+    bool set_live_rooms(bool on, std::string& why) override {
+        (void)why;
+        ::mod_stages::live::set_watch(on);
+        return true;
+    }
+    Value live_rooms() override { return ::mod_stages::live::state(); }
     std::vector<ModStage> mod_stages() override {
         std::vector<ModStage> out;
         for (const auto& s : ::mod_stages::stages()) {
@@ -1402,6 +1425,7 @@ public:
             return true;
         }
         g_test = false;
+        ::mod_stages::live::set_watch(false);
         const std::string start = (editor_dir() / "start.wwstate").string();
         when_free([start](Cpu*) {
             hle_fs::set_save_root("");
