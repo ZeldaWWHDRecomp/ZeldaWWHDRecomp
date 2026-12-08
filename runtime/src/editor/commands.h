@@ -219,6 +219,23 @@ public:
         (void)pending, (void)snap, (void)png;
         return why = "the game is not running", false;
     }
+    // check_marks: `here` (marks of the loaded stage) checked in this game now, their results in out["results"]; `elsewhere`
+    // handed to the background game, out["job"] its job (check_results reads it). Pictures under `checks` (a folder).
+    virtual bool check_marks(const std::string& mod, const std::string& dir, const std::string& checks, const std::vector<Value>& here,
+                             const std::vector<Value>& elsewhere, Value& out, std::string& why) {
+        (void)mod, (void)dir, (void)checks, (void)here, (void)elsewhere, (void)out;
+        return why = "the game is not running", false;
+    }
+    // a background job's results: {"done": false} while it runs, else {"done": true, "results": [...]}
+    virtual bool check_results(const std::string& mod, const std::string& job, Value& out, std::string& why) {
+        (void)mod, (void)job, (void)out;
+        return why = "the game is not running", false;
+    }
+    // check_marks after each live room reload or stage rebuild (set_mark_checks)
+    virtual void set_auto_check(bool on) { (void)on; }
+    virtual bool auto_check() { return false; }
+    virtual void after_reload(const std::string& mod) { (void)mod; }
+    virtual void set_check_keep(int minutes) { (void)minutes; }
     virtual bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) {
         (void)eye, (void)target, (void)fovy;
         return why = "the game is not running", false;
@@ -523,6 +540,7 @@ private:
     Host* host_;
     std::vector<Package> packages_;
     std::string open_;
+    int mark_keep_ = 5;  // set_mark_checks keep_minutes
     std::deque<LogEntry> log_;
     uint64_t seq_ = 0;
     std::vector<Step> undo_, redo_;
