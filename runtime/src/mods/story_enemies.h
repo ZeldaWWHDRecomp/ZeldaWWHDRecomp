@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
+#include "enemy_overrides.h"
 #include "story_enemy_ownership.h"
 #include "story_enemies_more.h"
 #include "story_items.h"
@@ -16,7 +17,7 @@ using Token=story_enemy_ownership::Token;
 // transient: a summoned pool member (a Wizzrobe summoner's): its defeat is counted for its current copy only
 // (no marker, no drops), and its next copy (begin_epoch) appears again. home_z: its z rotation word
 // (0xFFFF: the kind's own, home_z(Kind); a summoner's wave)
-struct Spec {Kind kind;std::string mod,id,defeated_flag;std::vector<story_items::PropDrop> drops;story_enemy_ownership::Fingerprint fingerprint{};uint32_t epoch=0;uint32_t params=0;bool transient=false;uint16_t home_z=0xFFFF;};
+struct Spec {Kind kind;std::string mod,id,defeated_flag;std::vector<story_items::PropDrop> drops;story_enemy_ownership::Fingerprint fingerprint{};uint32_t epoch=0;uint32_t params=0;bool transient=false;uint16_t home_z=0xFFFF;enemy_overrides::Override overrides{};};  // overrides: its "health" and "speed" (enemy_overrides.h)
 // The fixed native parameters. Bokoblin: type 4 (stands, then fights); byte 1 is its sight and
 // territory range in tens of units, 0xFF the game's own (500 to notice Link, 750 to give up); 0 made
 // it blind (it never noticed Link). Byte 2 no path, byte 3 no switch.

@@ -211,6 +211,26 @@ bool fireball(Cpu*c,uint32_t fn,uint32_t a,bool create,bool draw,bool destroy){
  if(!info.source_valid||(info.address&&info.address!=a)){if(!draw&&ld8(a+0xC)!=3){Cpu probe=*c;invoke(&probe,GC(0x025D57E0),{a});}c->r[3]=1;return true;}
  if(draw){original(c,fn);return true;}
  const uint32_t prior=fireball_executing;fireball_executing=a;try{original(c,fn);}catch(...){fireball_executing=prior;throw;}fireball_executing=prior;return true;}
+// an enemy's own values over the game's (enemy_overrides.h): its health set after its own create (the game's create sets
+// its own first), its step's ground move scaled around its own execute. (A Darknut's create runs its execute itself:
+// the scaling is for the executes after it.)
+void overridden(Cpu*c,uint32_t fn,uint32_t a,bool create,const enemy_overrides::Override&o,const char*who){
+ if(create){original(c,fn);
+  if(c->r[3]==4&&o.health>=0){const int was=int8_t(ld8(a+0x3A1));st8(a+0x3A1,uint8_t(o.health));st8(a+0x3A0,uint8_t(o.health));LOG("[enemy-overrides] %s: health %d (the game's %d)",who,o.health,was);}
+  return;}
+ std::array<float,3> before{float(ldf32(a+0x314)),float(ldf32(a+0x318)),float(ldf32(a+0x31C))};
+ original(c,fn);
+ std::array<float,3> after{float(ldf32(a+0x314)),float(ldf32(a+0x318)),float(ldf32(a+0x31C))};
+ const float own=std::hypot(after[0]-before[0],after[2]-before[2]);
+ if(enemy_overrides::scale_step(before,after,o.speed)){stf32(a+0x314,after[0]);stf32(a+0x31C,after[2]);}
+ static std::map<uint32_t,std::pair<double,double>> walked;auto& w=walked[a];if(own<=enemy_overrides::kLongStep){w.first+=own;w.second+=std::hypot(after[0]-before[0],after[2]-before[2]);}
+ // its health as hits take it off (each change), and with WWHD_ENEMY_OVERRIDE_TRACE its place every 15 steps
+ static std::map<uint32_t,std::pair<int,unsigned>> seen;auto& sn=seen[a];const int hp=int8_t(ld8(a+0x3A1));
+ if(sn.second&&hp!=sn.first)LOG("[enemy-overrides] %s: health %d -> %d",who,sn.first,hp);
+ static const bool trace=std::getenv("WWHD_ENEMY_OVERRIDE_TRACE")!=nullptr;
+ if(trace&&sn.second%15==0)LOG("[enemy-overrides] %s: step %u at %.1f,%.1f,%.1f health %d; went %.0f (its own code moved it %.0f)",who,sn.second,after[0],after[1],after[2],hp,w.second,w.first);
+ sn.first=hp;++sn.second;
+}
 void lifecycle(Cpu*c,uint32_t fn,bool create,bool draw,bool destroy){const uint32_t a=c->r[3];
  // daTn_Create runs daTn_Execute itself (three steps that place the armour pieces): inside its own create
  // the native code runs as it is, under the create's scopes
@@ -246,7 +266,7 @@ void lifecycle(Cpu*c,uint32_t fn,bool create,bool draw,bool destroy){const uint3
  if(!create&&!draw){exec_trace(a,"execute");test_health(*e,a);}
  SaveWatch watch(e,e->spec.kind==Kind::Darknut&&!draw);
  struct ActorScope{uint32_t prior;explicit ActorScope(uint32_t a):prior(executing_actor){executing_actor=a;}~ActorScope(){executing_actor=prior;}} actor_scope(a);
- Scope scope(*e);if(fn==NGexec)c->r[3]=1;else original(c,fn);const Cpu result=*c;  // an owned rat hole never spawns on its own
+ Scope scope(*e);if(fn==NGexec)c->r[3]=1;else if(e->spec.overrides.any())overridden(c,fn,a,create,e->spec.overrides,e->spec.id.c_str());else original(c,fn);const Cpu result=*c;  // an owned rat hole never spawns on its own
  watch.check(create?"create":"execute");
  // a Bubble's grapple steal (stolenItemCount 0x406, copied into the steal count on a hookshot hit) is off
  if(create&&result.r[3]==4&&e->spec.kind==Kind::Bubble)st8(a+0x406,0);

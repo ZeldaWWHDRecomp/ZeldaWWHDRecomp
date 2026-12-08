@@ -4,6 +4,7 @@
 #include "game_item_names.h"
 #include "light_spot.h"
 #include "mod_searchlight.h"
+#include "enemy_overrides.h"
 #include "mod_switch_move.h"
 #include "mod_game_bgm.h"
 #include "text_size.h"
@@ -137,6 +138,7 @@ struct ManifestActor {
     std::string summon_of;      // a Wizzrobe summoner's pool member (runtime only): the summoner's id
     std::string defeat_switch;  // an enemy's: the same-mod switch actor whose flag is set when every enemy naming it is defeated
     std::string broken_flag,switch_flag,switch_actor,defeated_flag;std::vector<ManifestPropDrop> drops;
+    enemy_overrides::Override overrides;  // a native enemy's "health" and "speed" over the game's own (enemy_overrides.h)
     std::string flag,quest,item,time,lines; unsigned quest_step=0;
     std::vector<StoryAction> then;
     std::string when_flag,when_not_flag;std::vector<QuestCondition> quests;std::vector<ManifestTalk> talks;
@@ -474,7 +476,9 @@ inline bool native_enemy_fields(const Value& m,const Value& v,ManifestActor& a,s
         const auto item=drop.get("item").text.substr(5);for(const auto& old:parsed)if(old.item==item)return why="duplicate enemy drop item",false;
         parsed.push_back({item,unsigned(drop.get("quantity").number)});
     }
-    a.defeated_flag=v.get("defeated_flag").text;a.drops=std::move(parsed);return true;
+    a.defeated_flag=v.get("defeated_flag").text;a.drops=std::move(parsed);
+    if(std::string w;!enemy_overrides::parse(v,a.actor,a.overrides,w))return why=w,false;  // its health and speed over the game's
+    return true;
 }
 inline bool lines(const Value& v,std::string& text) {
     if(v.type==Value::String) text=v.text;
@@ -648,8 +652,9 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
         out.push_back(std::move(a));return true;
     };
     for(const auto& v:list.array){ManifestActor a;
-        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","switch_move","cull_far","emitter"}))return why="unknown actor field",false;
+        if(!keys(v,{"id","actor","kind","model","animation","look_at","path","collision","behaviour","group","buoyancy","drift","anchor","grapple_points","distant","shoreline","chart_marker","arrival","calm_water","attention","stage","room","position","rotation","scale","params","parameters","flag","broken_flag","defeated_flag","drops","carry","combat","native_drops","switch_flag","switch","defeat_switch","when","lines","then","texture","talks","variant","body","light_spot","searchlight","switch_move","cull_far","emitter","health","speed"}))return why="unknown actor field",false;
         if(!id(v.get("id")))return why="invalid actor id",false;a.id=v.get("id").text;a.actor=v.get("actor").string();
+        if((v.object.contains("health")||v.object.contains("speed"))&&!enemy_overrides::supported(a.actor))return why="actor "+a.id+": \"health\" and \"speed\" are for a native "+std::string(enemy_overrides::supported_list())+" (not a "+(a.actor.empty()?std::string("mod actor"):a.actor)+")",false;
         if(v.object.contains("cull_far")){  // a mod model's draw distance (fopAcM_setCullSizeFar, as the game's big actors)
             if(v.get("kind").string()!="mod"||v.object.contains("actor"))return why="cull_far is a mod model's (a mod actor or world object), not a game actor's",false;
             const Value& f=v.get("cull_far");

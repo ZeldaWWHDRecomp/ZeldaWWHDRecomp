@@ -19,6 +19,10 @@ what is on `devel` and not released yet (also in the
   recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
 
 ### New
+- **Mods: an enemy's own health and speed** (#968). A native ReDead, Bokoblin, Moblin, Darknut, ChuChu or Keese (SDK v3 and
+  a mod stage's) takes `"health"` (the game's units) and `"speed"` (a factor on the distance it covers) over the game's
+  own values; the game's create still sets its own first. In the editor's Inspector, `set_actor` and `place_in_stage`.
+  (`docs/mod-sdk-v3.md`, "Enemy health and speed".)
 - **Mod stages: the game's collision attributes on a material.** A room's `surfaces` gives a ground-model material's
   triangles the codes Nintendo's rooms carry: a wall or roof edge Link doesn't grab (`"wall": "no_grab"`, the game's
   wall code 2), climbing and ladder walls, abysses, what passes through (the camera, arrows, bombs, ...), no

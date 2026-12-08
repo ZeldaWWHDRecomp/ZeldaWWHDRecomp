@@ -105,6 +105,16 @@ std::string g_game_dir;
 std::map<std::string, Value> g_manifests;  // each package's manifest (its stages' "then" actions name its quests)
 std::function<bool(const std::string&, const std::vector<story_notebook::StoryAction>&)> g_story_actions;
 unsigned g_record_generation = 0;  // counts the stage records the game took (getSave): a new record isn't a change
+// the stages' enemies with their own health or speed (enemy_overrides.h), for story_enemies to find by place
+void note_enemy_overrides() {
+    auto& list = enemy_overrides::stage_enemies();
+    list.clear();
+    for (const auto& b : g_stages)
+        for (const auto& r : b.stage.rooms)
+            for (const auto& a : r.actors)
+                if (a.overrides.any())
+                    list.push_back({b.info.name, r.room, {float(a.position.x), float(a.position.y), float(a.position.z)}, a.actor, a.overrides});
+}
 // a "then" of the package's stage (JSON, checked when the manifest was read): its story actions run
 void run_then(const std::string& mod, const std::string& then, const std::string& what) {
     if (then.empty()) return;
@@ -750,6 +760,10 @@ std::vector<BuildResult> declare_stages(const std::string& mod, const Value& man
         else g_stages.push_back(std::move(b));
         results.push_back(r);
     }
+    {
+        std::lock_guard lock(g_mutex);
+        note_enemy_overrides();
+    }
     return results;
 }
 }  // namespace
@@ -886,6 +900,7 @@ void apply_pending() {
         std::lock_guard lock(g_mutex);
         std::erase_if(g_stages, [&](const Built& b) { return b.info.name == name; });
     }
+    if (!dropped.empty()) note_enemy_overrides();
     if (pending.empty()) return;
     hide_map_for_rebuild();
     const std::string here = current_stage();
@@ -901,6 +916,7 @@ void apply_pending() {
         if (old) *old = std::move(b);
         else g_stages.push_back(std::move(b));
     }
+    note_enemy_overrides();
     (void)reload;  // the editor loads the stage again where Link stands (its reload_room, which waits for him to be free)
 }
 
@@ -969,9 +985,69 @@ void point_light_tick(Cpu* c) {
             }
     }
 }
+// the stages' enemies with their own health or speed (enemy_overrides.h): the game's actors their rooms create, known by
+// their stage, home room and place. Its health once, as it is first seen (its own create has set the game's); its speed
+// as each step's ground move, from where it stood after the last step to where its own execute put it now.
+void enemy_override_tick() {
+    const auto in_mem2 = [](uint32_t a, uint32_t bytes) { return a >= mem::kMem2Start && bytes <= mem::kMem2End - mem::kMem2Start && a <= mem::kMem2End - bytes; };
+    if (enemy_overrides::stage_enemies().empty()) return;
+    struct Seen { std::array<float, 3> last{}; unsigned steps = 0; double own = 0, taken = 0; };
+    static std::map<uint32_t, Seen> seen;  // by process id
+    static std::string stage_seen;
+    const std::string stage = current_stage();
+    if (stage != stage_seen) seen.clear(), stage_seen = stage;
+    constexpr uint32_t kHome = 0x2EC, kHomeRoom = kHome + 0x12, kPos = 0x314, kHealth = 0x3A1, kMaxHealth = 0x3A0;
+    std::set<uint32_t> alive;
+    uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+    for (int k = 0; k < 4096 && in_mem2(n, 0x14); ++k, n = ld32(n + 8)) {
+        const uint32_t actor = ld32(n + 0xC);
+        if (!in_mem2(actor, 0x400)) continue;
+        const int8_t room = int8_t(ld8(actor + kHomeRoom));
+        if (room < 0) continue;
+        const auto* e = enemy_overrides::stage_enemy(stage, unsigned(room), {float(ldf32(actor + kHome)), float(ldf32(actor + kHome + 4)), float(ldf32(actor + kHome + 8))});
+        if (!e) continue;
+        // the enemy itself, not its weapon or another actor placed with it at the same home: its class's own execute
+        // (d_a_bk, d_a_tn, d_a_cc, d_a_ki: their process methods)
+        const uint32_t methods = ld32(actor + 0xF0);
+        const uint32_t execute = e->kind == "bokoblin" ? GC(0x0209BD1C) : e->kind == "darknut" ? GC(0x024BD170) : e->kind == "chuchu" ? GC(0x0210DD3C) : e->kind == "keese" ? GC(0x0219AAE8) : 0;
+        if (!in_mem2(methods, 0x10) || !execute || ld32(methods + 8) != execute) continue;
+        const uint32_t pid = ld32(actor + 4);
+        alive.insert(pid);
+        std::array<float, 3> now{float(ldf32(actor + kPos)), float(ldf32(actor + kPos + 4)), float(ldf32(actor + kPos + 8))};
+        auto it = seen.find(pid);
+        if (it == seen.end() && int8_t(ld8(actor + kHealth)) == 0) continue;  // its own create hasn't set its health yet
+        if (it == seen.end()) {
+            if (e->values.health >= 0) {
+                const int was = int8_t(ld8(actor + kHealth));
+                st8(actor + kHealth, uint8_t(e->values.health));
+                st8(actor + kMaxHealth, uint8_t(e->values.health));
+                LOG("[enemy-overrides] %s room %d: the %s at %.0f,%.0f: health %d (the game's %d)", stage.c_str(), room, e->kind.c_str(), e->position[0], e->position[2], e->values.health, was);
+            }
+            if (e->values.speed != 1) LOG("[enemy-overrides] %s room %d: the %s at %.0f,%.0f: speed x%.2f", stage.c_str(), room, e->kind.c_str(), e->position[0], e->position[2], e->values.speed);
+            seen[pid].last = now;
+            continue;
+        }
+        const float odx = now[0] - it->second.last[0], odz = now[2] - it->second.last[2], own = std::sqrt(odx * odx + odz * odz);
+        if (enemy_overrides::scale_step(it->second.last, now, e->values.speed)) {
+            stf32(actor + kPos, now[0]);
+            stf32(actor + kPos + 8, now[2]);
+        }
+        if (own <= enemy_overrides::kLongStep) {  // the distance its own code moved it, and the distance it went
+            const float tdx = now[0] - it->second.last[0], tdz = now[2] - it->second.last[2];
+            it->second.own += own, it->second.taken += std::sqrt(tdx * tdx + tdz * tdz);
+        }
+        it->second.last = now;
+        static const bool trace = std::getenv("WWHD_ENEMY_OVERRIDE_TRACE") != nullptr;  // its place every 15 steps
+        if (trace && ++it->second.steps % 15 == 0)
+            LOG("[enemy-overrides] %s room %d: the %s from %.0f,%.0f: step %u at %.1f,%.1f,%.1f health %d; went %.0f (its own code moved it %.0f)", stage.c_str(), room,
+                e->kind.c_str(), e->position[0], e->position[2], it->second.steps, now[0], now[1], now[2], int(int8_t(ld8(actor + kHealth))), it->second.taken, it->second.own);
+    }
+    std::erase_if(seen, [&](const auto& p) { return !alive.count(p.first); });
+}
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
+    enemy_override_tick();
     point_light_tick(c);
     draw_map(c);
     watch_stage_events();
