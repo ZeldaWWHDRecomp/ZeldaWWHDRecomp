@@ -7,10 +7,36 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+## v0.6.0
+
+### Thanks
+
+Thanks to everyone who sent code for this release:
+- @itsarahtonin: lighting at higher resolutions and fractional scales (#632, #749), the shadow blur without halos
+  (#702, #803), and GameCube prompts that look like the GameCube release's HUD (#751).
+- @keton: prompts that keep their look with Jump anywhere (#636), HUD placement for a narrower aspect ratio (#637), and
+  the controller's face layout for guest mods (#693).
+- @mobby45: the per-mod "Trust rebuilds" switch (#840), Beedle's Rock Spire shop in the randomizer (#865), and the
+  Tingle Bottle message (#868).
+- @radialmonster: the decomp version's Windows tools and source pin (#679, #680), a Vulkan depth-copy fix (#716),
+  40 unused functions removed (#719), and loading a portable state from the title screen (#738).
+- @Pyronewbic: the Linux decomp version's in-game rebuild no longer overwrites the running game's libSDL3 (#918).
+
+And thanks to everyone who reported bugs, tested development builds and sent logs.
+
 ### Highlight
 
-- **True 60 fps game logic (decomp version)** (#633). The decomp version (setup's "Also build the decomp version")
-  can now run the game's logic at a true 60 or 120 steps a second instead of drawing in-between pictures of 30 Hz
+- **The decomp version: Wind Waker HD built from its decompiled source.** Next to the recompiled version, setup can
+  now build the game from the public, verified decompilation of *The Wind Waker HD*
+  ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): every decompiled game function, 22,705 of
+  them, runs as compiled C++ source instead of code translated from the game. In setup, choose **Decomp version**
+  under "Which version of the game to build" (macOS, Windows, Linux including the Steam Deck, and Android; it needs
+  the USA game); a repair or update keeps your choice, and running setup again switches back. It plays
+  the same game: in our test routes its game state matches the recompiled version's step by step. Your own copy of
+  the game is still needed, as before: the decompiled source contains none of the game's code or data, and the parts
+  the decompilation doesn't cover are recompiled from your copy when setup runs. The recompiled version stays the
+  default. Details: [docs/decomp-build.md](docs/decomp-build.md).
+- **True 60 fps game logic (decomp version)** (#633). The decomp version can now run the game's logic at a true 60 or 120 steps a second instead of drawing in-between pictures of 30 Hz
   frames: **Graphics › Frame rate › 60 fps (true logic)** or **120 fps (true logic, experimental)**. Link, enemies,
   the camera, effects and sound run on every step, and the game stays exactly on the 30 Hz game's path: on 36 test
   routes (short scenes, Link's moves, four event scenes and three long play-throughs) the game state matches the
