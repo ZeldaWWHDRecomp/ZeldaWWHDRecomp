@@ -2723,6 +2723,26 @@ int main() {
         assert(msgs(keep("dial")).find("which nothing reads") == std::string::npos);
         assert(msgs(keep("gate")).find("error: model bar moves on switch \"gate\", but nothing in the stage sets it") != std::string::npos);
     }
+    // a stage enemy's health and speed over the game's (enemy_overrides.h); not for the enemies that don't take them
+    {
+        auto stage = [](const std::string& actor) {
+            return std::string(R"({"stages": [{"id": "keep", "template": "Cave01", "entrance": {"stage": "sea", "room": 34, "point": 1},
+              "rooms": [{"room": 0, "ground": "assets/a.glb", "spawns": [{"point": 0, "position": {"x": 0, "y": 0, "z": 0}}],
+                "actors": [)") + actor + "]}]}]}";
+        };
+        std::vector<Stage> o;
+        std::string why;
+        if (!parse(parse_json(stage(R"({"id": "boko", "actor": "bokoblin", "health": 40, "speed": 2, "position": {"x": 300, "y": 0, "z": 0}})")), o, why)) fprintf(stderr, "overrides: %s\n", why.c_str());
+        assert(parse(parse_json(stage(R"({"id": "boko", "actor": "bokoblin", "health": 40, "speed": 2, "position": {"x": 300, "y": 0, "z": 0}})")), o, why) &&
+               o[0].rooms[0].actors[0].overrides.health == 40 && o[0].rooms[0].actors[0].overrides.speed == 2);
+        assert(!parse(parse_json(stage(R"({"id": "a", "actor": "armos", "health": 40, "position": {"x": 0, "y": 0, "z": 0}})")), o, why) && why.find("not a armos") != std::string::npos);
+        assert(!parse(parse_json(stage(R"({"id": "c", "actor": "chest", "health": 4, "position": {"x": 0, "y": 0, "z": 0}})")), o, why));
+        assert(!parse(parse_json(stage(R"({"id": "k", "actor": "keese", "speed": 9, "position": {"x": 0, "y": 0, "z": 0}})")), o, why));
+        // the place the game's actor is known by
+        enemy_overrides::stage_enemies() = {{"Z6eim2k", 0, {300, 0, 0}, "bokoblin", {40, 2}}};
+        assert(enemy_overrides::stage_enemy("Z6eim2k", 0, {301, 50, 1}) && !enemy_overrides::stage_enemy("Z6eim2k", 1, {300, 0, 0}) && !enemy_overrides::stage_enemy("Z6eim2k", 0, {320, 0, 0}));
+        enemy_overrides::stage_enemies().clear();
+    }
     printf("mod_stages_test: ok\n");
     return 0;
 }

@@ -53,11 +53,11 @@ int main() {
         std::vector<ManifestScene> sc;std::string w;
         assert(parse_scenes(m,sc,w)&&sc.size()==1&&sc[0].stage=="stage:rime"&&sc[0].room==5);
     }
-    { // up to 16 models a package (kMaxModelsPerMod)
+    { // up to 32 models a package (kMaxModelsPerMod)
         auto list=[](unsigned n){std::string j=R"({"models":[)";for(unsigned i=0;i<n;++i)j+=(i?",":"")+std::string(R"({"id":"m)")+std::to_string(i)+R"(","source":"assets/m.glb"})";return mods::json::parse(j+"]}");};
         std::vector<ManifestModel> models;std::string reason;
         assert(parse_models(list(16),models,reason)&&models.size()==16);
-        assert(!parse_models(list(17),models,reason)&&reason.find("up to 16")!=std::string::npos);
+        assert(!parse_models(list(33),models,reason)&&reason.find("up to 32")!=std::string::npos);
     }
     { // a skinned model's details
         std::vector<ManifestModel> models;std::string reason;
@@ -184,6 +184,23 @@ int main() {
     const auto prop_example=[](){return mods::json::parse(R"({"items":[{"id":"shard"}],"actors":[{"id":"vase","actor":"pot","stage":"town","room":0,"position":{"x":0,"y":0,"z":0},"broken_flag":"vase.broken","drops":[{"item":"item:shard","quantity":2}]}]})");};
     { // Validate all four curated native enemy declarations through the public parser.
         const auto fixture=[](){return mods::json::parse(R"({"items":[{"id":"shard"}],"actors":[{"id":"enemy","actor":"chuchu","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"defeated_flag":"enemy.defeated","drops":[{"item":"item:shard","quantity":2}]}]})");};
+        // a native enemy's health and speed over the game's own (enemy_overrides.h): the six that take them, others refused
+        for(const char* type:{"redead","bokoblin","moblin","darknut","chuchu","keese"}){
+            auto data=fixture();auto& value=data["actors"].array[0];value["actor"]=type;value["health"]=48;value["speed"]=2;
+            if(!parse_actors(data,actors,why))std::cerr<<type<<": "<<why<<"\n";
+            assert(parse_actors(data,actors,why)&&actors[0].overrides.health==48&&actors[0].overrides.speed==2);
+        }
+        {
+            auto data=fixture();auto& value=data["actors"].array[0];value["actor"]="peahat";value["health"]=10;
+            assert(!parse_actors(data,actors,why)&&why.find("redead, bokoblin")!=std::string::npos);
+            for(const char* bad:{R"({"health":0})",R"({"health":128})",R"({"health":2.5})",R"({"speed":5})",R"({"speed":0.1})",R"({"speed":"fast"})"}){
+                auto d=fixture();auto& v=d["actors"].array[0];for(const auto& [k,x]:mods::json::parse(bad).object)v[k]=x;assert(!parse_actors(d,actors,why));}
+            auto mod=mods::json::parse(R"({"actors":[{"id":"post","kind":"mod","model":"post","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"health":5}],"models":[{"id":"post","source":"assets/post.glb"}]})");
+            assert(!parse_actors(mod,actors,why));
+            // its step scaled: the ground move only, a teleport left as it is
+            std::array<float,3> after{10,5,0};assert(enemy_overrides::scale_step({0,0,0},after,2)&&after[0]==20&&after[1]==5);
+            std::array<float,3> jump{900,0,0};assert(!enemy_overrides::scale_step({0,0,0},jump,2)&&jump[0]==900);
+        }
         std::vector<std::string> enemy_types{"chuchu","bokoblin","moblin","keese","miniblin","peahat","darknut","rat_hole","bokobaba","bubble","octorok"};for(const char* more:story_enemy_variants::kMoreEnemies)enemy_types.push_back(more);
         for(const std::string& type_name:enemy_types){const char* type=type_name.c_str();
             auto data=fixture();

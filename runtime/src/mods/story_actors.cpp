@@ -1270,7 +1270,7 @@ void refingerprint(const std::string& mod,Actor& a){
     else if(a.prop_token||a.switch_token||a.enemy_token||a.game){const auto record=identity::record(a.fingerprint);std::memcpy(mem::ptr(row),record.data(),record.size());}
 }
 // a summoner's pool member is transient (no flag, no drops); a summoner places with its wave as z rotation
-void enemy_spec_extras(story_enemies::Spec& spec,const ManifestActor& a){spec.transient=!a.summon_of.empty();if(spec.transient)spec.drops.clear();
+void enemy_spec_extras(story_enemies::Spec& spec,const ManifestActor& a){spec.overrides=a.overrides;spec.transient=!a.summon_of.empty();if(spec.transient)spec.drops.clear();
     if(story_enemy_variants::summoner(a.actor,a.variant))spec.home_z=story_enemy_variants::angle_z(a.actor,a.variant);}
 story_enemies::Spec enemy_spec(const std::string& mod,const ManifestActor& a,const identity::Fingerprint& fp,uint32_t epoch){
     story_enemies::Kind kind{};enemy_kind(a,kind);story_enemies::Spec spec{kind,mod,a.id,a.defeated_flag,{},fp,epoch,enemy_params(kind,a,mod)};
