@@ -15,8 +15,8 @@ The project has three parts:
 - **The port** (this repository): the recompiled game on macOS, Linux, Windows and Android, described below.
 - **The decompilation** ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): readable C++ source
   for the game's code, each function tested against the original. The port can already run it in an
-  experimental **decomp build**, the path towards a fully native source port; see
-  [decomp build](#optional-decomp-build-experimental).
+  **decomp build**, the path towards a fully native source port; see
+  [decomp build](#optional-decomp-build).
 - **Mods** ([ZeldaWWHDRecomp/ZeldaWWHDMods](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDMods)): built-in options
   and a catalogue of community mods, installed from inside the game; see [Mods](#mods).
 
@@ -894,7 +894,7 @@ call-graph stage additionally needs the decompilation built (`tww/build/GZLE01`)
 needs `ninja` and your own GameCube disc image of The Wind Waker (USA) as described in the tww
 README. `build/names.tsv` is derived from the game and stays on your machine.
 
-## Optional: decomp build (experimental)
+## Optional: decomp build
 
 Instead of the recompiled game code, the port can also run the game's decompiled source. It is
 based on the public decompilation project **[ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)**
@@ -913,7 +913,7 @@ cmake -S . -B build/decomp && cmake --build build/decomp --target wwhd -j 4
 ./build/decomp/wwhd
 ```
 
-**In setup (macOS):** tick "Also build the decomp version (experimental)" in the setup
+**In setup (macOS):** tick "Also build the decomp version" in the setup
 window, or run `tools/Setup in Terminal.command --decomp`. Setup builds the normal game first, then a second
 version in which the decompiled game functions run as compiled source, in the decomp build's fast mode
 (about 40 to 80 minutes more on a busy Mac, less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). It starts with Vulkan (MoltenVK), where its

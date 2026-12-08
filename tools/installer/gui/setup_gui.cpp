@@ -1325,7 +1325,7 @@ static void code_mods_choice() {
         int v = A.decomp ? 1 : 0;
         if (radio("Recompiled version (default)", &v, 0)) A.decomp = false;
         muted(A.recomp_text);
-        if (radio("Decomp version (experimental)", &v, 1)) A.decomp = true;
+        if (radio("Decomp version", &v, 1)) A.decomp = true;
         muted(A.decomp_text);
         if (A.game_version == "both")
             muted("An earlier setup built both versions. From now on setup keeps only the one chosen here and removes "
@@ -1347,7 +1347,7 @@ static void start_choice() {
         request("start_decomp", std::string("\"on\":") + (v ? "true" : "false"));
         g_exe = v ? A.decomp_exe : g_exe_normal();
     }
-    muted("The decomp version runs the decompiled game functions as compiled source (experimental). Starting "
+    muted("The decomp version runs the decompiled game functions as compiled source. Starting "
           "Wind Waker HD with --decomp starts it once.");
 }
 

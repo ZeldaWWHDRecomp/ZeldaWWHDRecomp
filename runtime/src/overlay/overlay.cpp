@@ -3866,7 +3866,7 @@ void tab_about() {
     ImGui::Text("The Legend of Zelda: The Wind Waker HD - native port (%s host, %s renderer)", hostui::name(),
                 render::api_name(render::active()));
     if (*build::variant())  // the decomp build (docs/decomp-build.md)
-        ImGui::Text("%s (%s), %s build: the game code runs from the decompiled source (experimental)", build::version(),
+        ImGui::Text("%s (%s), %s build: the game code runs from the decompiled source", build::version(),
                     build::commit(), build::variant());
     if (!ext::features().keyboard) {  // a controller only
         note("Settings overlay: hold Select / press Home on a controller. B closes. L / R switch tabs. The game keeps "
