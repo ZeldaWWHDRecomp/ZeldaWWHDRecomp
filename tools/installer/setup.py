@@ -279,11 +279,25 @@ class Log:
 LOG = Log()
 
 
+def use_utf8_pipes(stdin=None, stdout=None):
+    """stdin and stdout as UTF-8 text (the graphical installer's protocol); undecodable bytes become U+FFFD, so a
+    path that still arrives wrong is shown as it came, never a crash"""
+    for stream in (stdin or sys.stdin, stdout or sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 class Protocol:
     """--gui-protocol: one JSON object per line on stdout (events), requests as JSON lines on stdin.
     Requests are never logged (a pasted common key travels in one)."""
 
     def __init__(self):
+        # The window writes requests and reads events as UTF-8 (paths in any script). Python decodes a pipe in the
+        # system's ANSI code page unless told otherwise (Windows: cp1251, cp1252, ...): a Cyrillic folder arrived
+        # garbled and was "not found" (issue #969).
+        use_utf8_pipes()
         self.out = sys.stdout
         self.lock = threading.Lock()
 
@@ -950,7 +964,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
     executable = private_python_path(data_dir)
     marker = os.path.join(root, ".wwhd-python")
     try:
-        with open(marker) as f:
+        with open(marker, encoding="utf-8") as f:
             current = f.read().strip() == pin["sha256"]
     except OSError:
         current = False
@@ -974,7 +988,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
             raise SetupError("The pinned Python cannot run compression.zstd on this computer")
         shutil.rmtree(longpath(os.path.join(root, "python")), ignore_errors=True)
         os.replace(os.path.join(stage, "python"), os.path.join(root, "python"))
-        with open(marker + ".tmp", "w") as f:
+        with open(marker + ".tmp", "w", encoding="utf-8") as f:
             f.write(pin["sha256"] + "\n")
         os.replace(marker + ".tmp", marker)
     finally:
@@ -1175,7 +1189,7 @@ def get_toolchain(name, data_dir, ui):
     # (an antivirus program locking files, issue #388; tools/installer/README.md).
     if os.environ.get("WWHD_TOOLCHAIN_DIR"):
         tdir = os.environ["WWHD_TOOLCHAIN_DIR"]
-    elif not (os.path.isfile(marker) and open(marker).read().strip() == tc["sha256"]):
+    elif not (os.path.isfile(marker) and open(marker, encoding="utf-8").read().strip() == tc["sha256"]):
         need = tc.get("size", 0) * 6
         if free_space(root) < need:
             raise SetupError("not enough free disk space for the compiler (%s needed)" % human(need))
@@ -1205,7 +1219,7 @@ def get_toolchain(name, data_dir, ui):
         except (OSError, zipfile.BadZipFile, tarfile.TarError) as e:
             raise toolchain_unpack_error(e, stage, tc, data_dir, arc)
         os.remove(arc)
-        with open(marker, "w") as f:
+        with open(marker, "w", encoding="utf-8") as f:
             f.write(tc["sha256"] + "\n")
     if kind == "llvm-mingw":
         b = os.path.join(tdir, "bin")
@@ -1240,7 +1254,7 @@ def disc_info(image, keys):
     if p.returncode != 0:
         return EXTRACT_ERRORS.get(p.returncode, "image_bad"), err, None
     info = {}
-    for line in p.stdout.decode().splitlines():
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
         k, _, v = line.partition(" ")
         info[k] = v
     return None, "", info
@@ -1555,7 +1569,7 @@ def run_extract(image, keys, out, title=None, only=None):
     p.stdin.close()
     what, verifying = "", False
     for line in p.stdout:
-        parts = line.decode().split()
+        parts = line.decode("utf-8", "replace").split()
         if parts == ["phase", "verify"]:  # an archive: its SHA-256 is checked before anything is written
             pr, verifying = Progress("checking the archive"), True
             what = "checking the archive: " if GUI else ""  # the window shows only the detail text
@@ -1928,7 +1942,7 @@ def default_jobs():
         if IS_MAC:
             mem = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
         elif IS_LINUX:
-            with open("/proc/meminfo") as f:
+            with open("/proc/meminfo", encoding="utf-8") as f:
                 mem = int(re.search(r"MemTotal:\s+(\d+)", f.read()).group(1)) * 1024
         elif IS_WIN:
             import ctypes
@@ -2447,7 +2461,7 @@ def mac_app(app_path, exe_src, data_dir, version, runtime_files=()):
     for rf in runtime_files:
         shutil.copy2(os.path.join(os.path.dirname(exe_src), rf), os.path.join(macos, rf))
     launcher = os.path.join(macos, "launch")
-    with open(launcher, "w") as f:
+    with open(launcher, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd "%s" || exit 1\nexec "$(dirname "$0")/wwhd" '
                 '--game game --save save "$@"\n' % data_dir.replace('"', '\\"'))
     os.chmod(launcher, 0o755)
@@ -2640,7 +2654,7 @@ def linux_launchers(data_dir, exe, desktop_entry=True):
     """play.sh in the data folder, and with desktop_entry the applications menu's entry for it; without, a menu
     entry an earlier setup wrote for this play.sh is removed (issue #625)."""
     play = os.path.join(data_dir, "play.sh")
-    with open(play, "w") as f:
+    with open(play, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd %s || exit 1\nexec %s --game game --save save "$@"\n'
                 % (shlex.quote(data_dir), shlex.quote(exe)))
     os.chmod(play, 0o755)
@@ -2651,7 +2665,7 @@ def linux_launchers(data_dir, exe, desktop_entry=True):
             say("  Removed the menu entry %s" % entry)
         return play
     os.makedirs(os.path.dirname(entry), exist_ok=True)
-    with open(entry, "w") as f:
+    with open(entry, "w", encoding="utf-8") as f:
         f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\n"
                 "Exec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
                 % (APP_NAME, DESKTOP_ENTRY_COMMENT, desktop_exec(play), desktop_string(data_dir)))
@@ -2790,7 +2804,7 @@ def mac_shortcut_app(link, target, png):
     os.makedirs(os.path.join(tmp, "Contents", "Resources"))
     exe = os.path.join(target, "Contents", "MacOS", "wind-waker-hd")
     launcher = os.path.join(macos, "launch")
-    with open(launcher, "w") as f:
+    with open(launcher, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n%s\nexec %s "$@"\n' % (MAC_SHORTCUT_MARK, shlex.quote(exe)))
     os.chmod(launcher, 0o755)
     with open(os.path.join(tmp, "Contents", "Resources", "AppIcon.icns"), "wb") as f:
@@ -2829,7 +2843,7 @@ def create_shortcut(data_dir=None, game_dir=None):
         os.makedirs(apps, exist_ok=True)
         link = os.path.join(apps, "wwhd.desktop")
         icon = write_game_icon(data_dir, ico=False, game_dir=game_dir) if os.path.isdir(data_dir) else None
-        with open(link, "w") as f:
+        with open(link, "w", encoding="utf-8") as f:
             f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
                     % (APP_NAME, desktop_exec(target), desktop_string(PKG)))
             if icon:
@@ -3053,7 +3067,7 @@ def load_manifest():
     p = os.path.join(PKG, "sdk", "manifest.json")
     if not os.path.isfile(p):
         raise SetupError("sdk/manifest.json is missing: run setup from the unpacked release folder")
-    with open(p) as f:
+    with open(p, encoding="utf-8") as f:
         m = json.load(f)
     plat = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
     if not m["platform"].startswith(plat):
@@ -4541,7 +4555,7 @@ def gui_main(args):
             return reply(req, kind="folder", path=folder, title=title_desc(tid) if tid else "The Wind Waker HD",
                          in_place=PORTABLE, bytes=folder_size(folder))
         if not os.path.isfile(p):
-            return fail(req, "invalid", "File not found.")
+            return fail(req, "invalid", "File not found: %s" % p)  # (the path as it arrived: issue #969)
         if p.lower().endswith(".wua"):
             problem, err, info = archive_info(p)
             if problem and problem != "wrong_title":

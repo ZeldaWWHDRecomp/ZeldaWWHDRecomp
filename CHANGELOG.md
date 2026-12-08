@@ -720,6 +720,12 @@ what is on `devel` and not released yet (also in the
   makes the next one or its Randomized games page opens.
 
 ### Fixed
+- **Setup: game files in a folder with non-ASCII characters were "not found"** (#969). The setup window hands paths to
+  its Python part as UTF-8, which read them in the Windows ANSI code page (a Cyrillic folder came out garbled). The
+  setup's Python now runs in UTF-8 mode and reads its requests as UTF-8, and its "File not found" message shows the
+  path it was given. The randomizer program (wwhd-rando) now carries the UTF-8 manifest the game and the extractor
+  have, so its data folder may be under a user name in any script; a test opens a Cyrillic, CJK and emoji path the
+  ways the game does.
 - **Mouse buttons bound to game buttons did nothing without the mouse camera** (#844). They applied only while the
   mouse camera held the pointer, and in One screen a left click was taken as a touch of the GamePad screen. A bound
   mouse button now presses its game button like a key, also in One screen (a game menu on the GamePad screen keeps

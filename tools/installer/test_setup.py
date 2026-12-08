@@ -118,6 +118,53 @@ class ShaderPreparationProgress(unittest.TestCase):
         self.assertIn("42% Resolving shaders from your game files: 400 of 818 game archives", out.getvalue())
 
 
+class UnicodePathsFromTheWindow(unittest.TestCase):
+    """issue #969: the setup window writes its requests as UTF-8; Python read the pipe in the ANSI code page (cp1251 on a
+    Russian Windows) and a Cyrillic folder was "File not found." The pipes are UTF-8 now, and the message names the
+    path it was given (a path that still came garbled would show it)."""
+    NAME = "\u0422\u0435\u0441\u0442-\u6d4b\u8bd5-\U0001f30a"  # Cyrillic, CJK, an emoji
+
+    def probe(self, ctx, path):
+        import io
+        line = (json.dumps({"id": 1, "cmd": "probe", "path": path}, ensure_ascii=False) + "\n").encode("utf-8")
+        requests = io.TextIOWrapper(io.BytesIO(line), encoding="cp1251")  # as Python opens a Windows pipe
+        output = io.StringIO()
+        with mock.patch.object(setup, "Ctx", return_value=ctx), mock.patch.object(setup, "GUI", None), \
+             mock.patch.object(setup, "LOG", SimpleNamespace(f=None, write=lambda line: None)), \
+             mock.patch.object(setup, "import_sources", return_value=(None, [])), \
+             mock.patch.object(setup.sys, "stdin", requests), mock.patch.object(setup.sys, "stdout", output):
+            self.assertEqual(setup.gui_main(ctx.args), 0)
+        return [json.loads(l) for l in output.getvalue().splitlines() if json.loads(l).get("cmd") == "probe"][0]
+
+    def test_a_cyrillic_cjk_emoji_path_arrives_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, self.NAME)
+            os.makedirs(folder)
+            ctx = SimpleNamespace(args=SimpleNamespace(code_mods="0", decomp=False, model_sweep=False),
+                                  manifest={"platform": "test", "toolchain": {}, "version": "test"}, version="test",
+                                  data_dir=tmp, app_dir=tmp, game_dir=tmp, state=lambda: {}, installed=lambda: False)
+            missing = os.path.join(folder, "\u0438\u0433\u0440\u0430.wux")
+            reply = self.probe(ctx, missing)
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["message"], "File not found: " + missing)  # the path as given, not mojibake
+            # a disc image in that folder is found and taken (the window asks for its keys next)
+            image = os.path.join(folder, "\u0438\u0433\u0440\u0430 \U0001f3ae.wux")
+            with open(image, "wb") as f:
+                f.write(b"\0" * 64)
+            reply = self.probe(ctx, image)
+            self.assertTrue(reply["ok"], reply)
+            self.assertEqual((reply["kind"], reply["path"]), ("image", image))
+
+    def test_pipes_become_utf8(self):
+        import io
+        stdin = io.TextIOWrapper(io.BytesIO(("\u0422\u0435\u0441\u0442\n").encode("utf-8")), encoding="cp1251")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+        setup.use_utf8_pipes(stdin, stdout)
+        self.assertEqual(stdin.readline(), "\u0422\u0435\u0441\u0442\n")
+        self.assertEqual(stdout.encoding, "utf-8")
+        setup.use_utf8_pipes(SimpleNamespace(), SimpleNamespace())  # a stream that can't be changed: left as it is
+
+
 class BracketsInInstallFolder(unittest.TestCase):
     # issue #136: an install folder such as "LoZ - The Wind Waker [WiiU]" made glob treat "[WiiU]" as a
     # character class, so setup found none of the generated files ("the recompiler wrote no code").

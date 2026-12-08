@@ -156,7 +156,7 @@ def build(sources, out, sdk="macosx", jobs=None, progress=None, cancel=lambda: F
             raise RuntimeError("no shader compiled")
         # one link through a response file (the list is too long for a command line)
         listing = os.path.join(tmp, "airs.txt")
-        with open(listing, "w") as f:
+        with open(listing, "w", encoding="utf-8") as f:
             f.write("\n".join(airs))
         partial = str(out) + ".partial"
         r = subprocess.run(["xcrun", "-sdk", sdk, "metallib", "@" + listing, "-o", partial],
