@@ -684,6 +684,25 @@ a Fire Keese's burn and an Octorok's rock wear off as they do in the game. An Oc
 game's own rocks: like the original's, a rock reflected with the shield can hit other enemies of the
 game nearby. A Seahat or an Octorok of a mod never counts towards the game's own tally of sea enemies.
 
+### Enemy health and speed
+
+A native `redead`, `bokoblin`, `moblin`, `darknut`, `chuchu` or `keese` can have its own health and speed over the
+game's:
+
+```json
+{"id": "tough-redead", "actor": "redead", "stage": "sea", "room": 14, "position": {"x": 298700, "y": 538, "z": -201600},
+ "health": 40, "speed": 1.5, "defeated_flag": "tough-redead.defeated", "drops": []}
+```
+
+- `health` (1 to 127): its health in the game's own units, the damage its hits take off (a sword slash takes 2 off a
+  ReDead, whose own health is 10, so 40 is four times the hits). The game's create sets its own first; this replaces it.
+- `speed` (0.25 to 4): a factor on the distance it covers. Its own code still moves it each step (its walk, its run,
+  its jumps); the port scales that step's move on the ground (not its fall or jump). Its collision runs as usual.
+- Other enemies refuse both, with the list above. The damage an enemy deals isn't offered: each of its attacks sets
+  its power in its own code.
+- In the editor: the Inspector's Health and Speed, or `set_actor` `health` / `speed` (MCP). A mod stage's enemies take
+  the same fields (docs/mod-stages.md). `WWHD_ENEMY_OVERRIDE_TRACE=1` logs such an enemy's place and health.
+
 ### Patrolling Bokoblins and Moblins
 
 A Bokoblin (any variant) or a Moblin with a `path` patrols it with the game's own patrol: it

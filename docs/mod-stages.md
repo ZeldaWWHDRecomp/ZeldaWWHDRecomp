@@ -1176,6 +1176,13 @@ fall brings him back to that place, facing `angle`, until he stands in another c
 
 In the editor, `place_in_stage` with `"what": "checkpoint"` puts one at Link's feet, facing his way.
 
+### Enemy health and speed
+
+A stage's `bokoblin`, `darknut`, `chuchu` and `keese` take `"health"` (1 to 127, the game's units) and `"speed"` (a factor
+0.25 to 4 on the distance they cover) over the game's own, as SDK v3's enemies do (docs/mod-sdk-v3.md "Enemy health and
+speed"): `{"id": "guard", "actor": "bokoblin", "position": {...}, "health": 12, "speed": 1.5}`. `place_in_stage` takes
+both for an enemy; `set_stage_field` sets them on a placed one (`rooms/0/actors/3/health`).
+
 ### Return warps
 
 ```json

@@ -7,6 +7,12 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+### New
+- **Mods: an enemy's own health and speed** (#968). A native ReDead, Bokoblin, Moblin, Darknut, ChuChu or Keese (SDK v3 and
+  a mod stage's) takes `"health"` (the game's units) and `"speed"` (a factor on the distance it covers) over the game's
+  own values; the game's create still sets its own first. In the editor's Inspector, `set_actor` and `place_in_stage`.
+  (`docs/mod-sdk-v3.md`, "Enemy health and speed".)
+
 ## v0.6.0
 
 ### Thanks

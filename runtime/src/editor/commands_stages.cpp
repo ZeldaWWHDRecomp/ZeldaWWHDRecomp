@@ -398,6 +398,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
                                           "time"})                               // by day or by night only (the game's layers)
                         if (p.get(k).type != Value::Null) a[k] = p.get(k);
                     if (p.get("path_points").type != Value::Null) a["path"] = p.get("path_points");  // (an MCP "path" names a file)
+                    if (p.get("health").type != Value::Null) a["health"] = p.get("health");          // its own values over the game's
+                    if (p.get("speed").type == Value::Number) a["speed"] = p.get("speed");
                 }
                 if (what == "chest") {
                     a["item"] = p.get("item").type == Value::String ? p.get("item").text : std::string("small_key");

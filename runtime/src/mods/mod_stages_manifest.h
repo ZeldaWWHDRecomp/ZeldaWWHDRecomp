@@ -24,6 +24,7 @@
 
 #include "mod_json.h"
 #include "mod_stages_actors.h"
+#include "enemy_overrides.h"
 #include "mod_stages_moving.h"
 #include "mod_stages_decor.h"
 #include "mod_stages_drops.h"
@@ -100,6 +101,7 @@ struct RoomActor {
     std::string time;
     GateFields gate;    // a gate's switch and camera shot (mod_stages_events.h)
     std::string then;   // story actions (JSON) when the chest is opened or the enemy defeated ("" none)
+    enemy_overrides::Override overrides;  // an enemy's "health" and "speed" over the game's own
     unsigned defeat_switch = 0;  // an enemy with "then": the stage switch its defeat sets (given by parse)
     PuzzleFields puzzle;         // the puzzle kit's fields (mod_stages_puzzle.h), a chest's opening rule
     MovingFields moving;         // a moving platform's or trap's fields (mod_stages_moving.h)
@@ -835,7 +837,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                                          "path_closed", "sight_m", "operator",  // a patrolling Bokoblin's; a searchlight's bokoblin
                                          "caught",                   // a searchlight's
                                          "group",                    // an enemy's group, the group an enemies_dead_switch waits for
-                                         "time"};                    // by day or by night only (the game's layers 0 and 1)
+                                         "time",                     // by day or by night only (the game's layers 0 and 1)
+                                         "health"};                  // an enemy's own values over the game's (enemy_overrides.h; and "speed")
                 if (!keys(av, actor_keys)) return why = rat + "actor " + av.get("id").string() + ": " + detail::unknown_key(av, actor_keys), false;
                 if (!id(av.get("id"))) return why = rat + detail::id_problem("an actor", av.get("id")), false;
                 if (av.get("actor").type != Value::String || !point(av.get("position"), kMaxCoordinate, a.position))
@@ -902,8 +905,13 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     r.actors.push_back(a);
                     continue;
                 }
+                // an enemy's health and speed over the game's own (enemy_overrides.h)
+                if (stage_enemy(a.actor) || av.get("health").type != Value::Null) {
+                    std::string w;
+                    if (!enemy_overrides::parse(av, a.actor, a.overrides, w)) return why = rat + "actor " + a.id + ": " + w, false;
+                }
                 for (const char* k : {"switch", "speed", "loop", "smooth", "dwell_s", "starts", "axis", "to", "range_m", "sound"})
-                    if (av.get(k).type != Value::Null)
+                    if (av.get(k).type != Value::Null && !(std::string(k) == "speed" && stage_enemy(a.actor)))
                         return why = rat + "actor " + a.id + ": \"" + k + "\" is a field of the moving platforms and traps (" + kMovingKinds + ")" +
                                      (std::string(k) == "switch" ? " and the gates (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)" : ""), false;
                 if (std::string w; !parse_puzzle(a.actor, av, a.puzzle, w)) return why = rat + "actor " + a.id + ": " + w, false;
