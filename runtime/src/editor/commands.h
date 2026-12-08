@@ -195,6 +195,8 @@ public:
     // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
     // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
     virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    // a finger on the GamePad's screen at (x, y), 0..1 from its top left, for some TV frames
+    virtual bool touch(float x, float y, unsigned frames, std::string& why) { (void)x, (void)y, (void)frames; return why = "the game is not running", false; }
     virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
     // a scene preview's message or choice answered as a player does (test_input.h): option 0 presses A (the message
     // goes on), option n moves the choice cursor right n - 1 times (the window lays the options side by side), then A

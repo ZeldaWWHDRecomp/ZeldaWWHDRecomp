@@ -2027,6 +2027,12 @@ public:
         LOG("[editor] press %04X stick %.2f %.2f for %u frames", buttons, double(lx), double(ly), frames);
         return true;
     }
+    bool touch(float x, float y, unsigned frames, std::string& why) override {
+        (void)why;
+        test_input::queue().touch(x, y, render::frame_count(), frames);
+        LOG("[editor] touch %.3f %.3f for %u frames", double(x), double(y), frames);
+        return true;
+    }
     bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) override {
         if (!ss::link_place().valid) return why = "Link is not in the world", false;
         std::lock_guard l(g_walk_mu);

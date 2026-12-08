@@ -999,7 +999,9 @@ A script that plays as Link needs these:
   on the game thread.
 - **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
   stick for some frames (60 a second), as a player would, including on the title screen and in its file select
-  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `touch` puts a finger on the
+  GamePad's screen at a point of the GamePad screenshot (`screenshot` with `screen: gamepad`, 854 x 480) for some
+  frames: the GamePad's chart, its item buttons, a mod's GamePad page. `walk_to` walks Link to a point with
   the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
   `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
   (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
@@ -1106,6 +1108,7 @@ A script that plays as Link needs these:
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
 | `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `touch` | `x` (0..854), `y` (0..480), `frames`? (1..600, 6) | a finger on the GamePad's screen at that point of the GamePad screenshot, as a player taps |
 | `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |

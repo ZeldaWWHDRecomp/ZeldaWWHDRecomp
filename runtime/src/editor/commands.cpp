@@ -84,6 +84,8 @@ const std::vector<CommandInfo> kCommands = {
     {"press", "Play-testing: holds the game's controller buttons and/or the left stick for some TV frames (60 a second), as a player would: the title screen and its menus, a message's A, a choice (up/down then A), sword (B), items (X, Y, R). Answers at once; the presses run in the game's next frames.",
      {{"buttons", "any", "a button or a list: A, B, X, Y, L, R, ZL, ZR, plus, minus, up, down, left, right"}, {"stick", "object", "the left stick {x, y}, each -1..1 (y 1: away from the camera)"},
       {"frames", "integer", "how long it is held (1..600, default 6)"}}},
+    {"touch", "Play-testing: a finger on the GamePad's screen at a point of the GamePad picture (screenshot with screen gamepad: 854 x 480, the GamePad's own screen) for some TV frames, as a player taps: the GamePad's chart, the item buttons, a mod's GamePad page. Answers at once; the touch runs in the game's next frames.",
+     {{"x", "number", "0..854 from the picture's left", true}, {"y", "number", "0..480 from its top", true}, {"frames", "integer", "how long the finger stays (1..600, default 6)"}}},
     {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
      {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
     {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
@@ -2086,6 +2088,21 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
         if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
         if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
+        r["requested"] = true;
+        r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "touch") {
+        constexpr double kPadW = 854, kPadH = 480;  // the GamePad picture (its screen), as screenshot gives it
+        // a tap on the GamePad's screen from MCP, at a point of the GamePad screenshot (854 x 480)
+        if (!host_) return why = "the game is not running", r;
+        const Value &x = p.get("x"), &y = p.get("y");
+        if (x.type != Value::Number || y.type != Value::Number || !(x.number >= 0 && x.number <= kPadW) || !(y.number >= 0 && y.number <= kPadH))
+            return why = "x is 0..854 and y 0..480: a point of the GamePad picture (screenshot with screen gamepad)", r;
+        const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
+        if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
+        if (!host_->touch(float(x.number / kPadW), float(y.number / kPadH), unsigned(frames), why)) return r;
         r["requested"] = true;
         r["frames"] = frames;
         ok = true;

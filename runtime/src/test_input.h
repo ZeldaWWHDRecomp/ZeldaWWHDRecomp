@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Input an MCP client plays into the game (the world editor's "press" and "walk_to", for play-testing a build): held
-// buttons and a held left stick for a number of TV frames, merged into the pad the game reads (platform input's
+// Input an MCP client plays into the game (the world editor's "press", "touch" and "walk_to", for play-testing a build):
+// held buttons, a held left stick or a finger on the GamePad's screen for a number of TV frames, merged into the pad the game reads (platform input's
 // read(), after the scripted test input), so the game sees them as a controller's. walk_to steers the stick toward a
 // point each frame from Link's place and the camera's heading (editor_game's tick) until he is there or it times out.
 #pragma once
@@ -36,6 +36,11 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         h_ = {buttons, lx, ly, now + frames};
     }
+    // a finger on the GamePad's screen at (x, y), 0..1 from its top left (input.h PadState tx / ty)
+    void touch(float x, float y, uint64_t now, unsigned frames) {
+        std::lock_guard<std::mutex> lk(mu_);
+        t_ = {0, x, y, now + frames};
+    }
     void stick(float lx, float ly, uint64_t now, unsigned frames) {  // walk_to's steering: the stick only
         std::lock_guard<std::mutex> lk(mu_);
         s_ = {0, lx, ly, now + frames};
@@ -49,7 +54,7 @@ public:
     }
     void clear() {
         std::lock_guard<std::mutex> lk(mu_);
-        h_ = s_ = {};
+        h_ = s_ = t_ = {};
         seq_.clear();
     }
     // into the pad of TV frame `now`
@@ -70,14 +75,19 @@ public:
                 if (x->lx || x->ly) p.lx = x->lx, p.ly = x->ly;
             }
     }
+    // the finger, after the host's own touch (mouse, remote GamePad) is merged: it wins while it is down
+    template <class Pad> void apply_touch(Pad& p, uint64_t now) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (now < t_.until) p.touch = true, p.tx = t_.lx, p.ty = t_.ly;
+    }
     bool active(uint64_t now) {
         std::lock_guard<std::mutex> lk(mu_);
-        return now < h_.until || now < s_.until || (!seq_.empty() && now < seq_.back().until);
+        return now < t_.until || now < h_.until || now < s_.until || (!seq_.empty() && now < seq_.back().until);
     }
 
 private:
     std::mutex mu_;
-    Hold h_, s_;
+    Hold h_, s_, t_;  // t_: the finger (lx, ly its place)
     std::vector<Hold> seq_;  // `until` absolute
     uint64_t seq_from_ = 0;
 };

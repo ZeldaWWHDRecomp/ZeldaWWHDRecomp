@@ -125,6 +125,9 @@ struct FakeHost : editor::Host {
     uint8_t given = 0;
     float defeat_radius = -1;
     bool press(uint32_t b, float lx, float ly, unsigned frames, std::string&) override { pressed = b, press_lx = lx, press_ly = ly, press_frames = frames; return true; }
+    float touch_x = -1, touch_y = -1;
+    unsigned touch_frames = 0;
+    bool touch(float x, float y, unsigned frames, std::string&) override { touch_x = x, touch_y = y, touch_frames = frames; return true; }
     bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
     bool give_item(uint8_t item, std::string&) override { given = item; return true; }
     bool defeat_remove = false;
@@ -1218,6 +1221,11 @@ void play_testing() {
     CHECK(!ok(bad) && err(bad).find("A, B, X, Y") != std::string::npos);
     CHECK(!ok(s.run("press", params(R"({"buttons": "A", "frames": 0})"))) && !ok(s.run("press", params(R"({})"))));
     CHECK(!ok(s.run("press", params(R"({"stick": {"x": 2, "y": 0}})"))));
+    // touch: a point of the GamePad picture (854 x 480) as a share of the screen, 6 frames unless told
+    CHECK(ok(s.run("touch", params(R"({"x": 427, "y": 120})"))) && host.touch_x == 0.5f && host.touch_y == 0.25f && host.touch_frames == 6);
+    CHECK(ok(s.run("touch", params(R"({"x": 0, "y": 480, "frames": 30})"))) && host.touch_y == 1.0f && host.touch_frames == 30);
+    CHECK(!ok(s.run("touch", params(R"({"x": 855, "y": 0})"))) && !ok(s.run("touch", params(R"({"x": 10})"))));
+    CHECK(!ok(s.run("touch", params(R"({"x": 10, "y": 10, "frames": 0})"))));
     host.playing_now = false;
     bad = s.run("walk_to", params(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
     CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
