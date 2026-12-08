@@ -1114,6 +1114,11 @@ void camera_test_area() {
         }
     }
     ImGui::EndDisabled();
+    ImGui::Separator();
+    // the background game (check_marks of other stages, agents): a step-by-step test of it on this computer
+    if (ImGui::Button("Test the background game")) command("test_background_game", Value());
+    muted("Starts the hidden background game, sends it to where Link is for one picture and quits it; each step with its "
+          "time goes to editor-marks/background/test-report.txt of the open mod and to the Log.");
     if (confirm_popup("Reset quest?", "Erase this mod's quest progress and flags from the loaded Quest Log?\n"
                                       "Only the open mod's own records change.",
                       "Reset")) {

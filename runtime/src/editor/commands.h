@@ -236,6 +236,27 @@ public:
     virtual bool auto_check() { return false; }
     virtual void after_reload(const std::string& mod) { (void)mod; }
     virtual void set_check_keep(int minutes) { (void)minutes; }
+    // a mod was opened (open_mod): its marks of other stages can start the background game ahead (warm start)
+    virtual void mod_opened(const std::string& mod) { (void)mod; }
+    // test_background_game: the background game started fresh, sent to Link's place for one picture, then quit; each step
+    // (OK / FAILED, its time, what it said) into a report file and the log. Answers at once with the report's path.
+    virtual bool test_background(const std::string& mod, Value& out, std::string& why) {
+        (void)mod, (void)out;
+        return why = "the game is not running", false;
+    }
+    // background_game: start (or reuse) the background game with its own MCP interface, its status, stop it. One agent
+    // at a time holds a claim (renewed by each call with it, for `seconds`); only it gets the port and token.
+    virtual bool background_game(const std::string& mod, const std::string& action, const std::string& claim, double seconds, Value& out,
+                                 std::string& why) {
+        (void)mod, (void)action, (void)claim, (void)seconds, (void)out;
+        return why = "the game is not running", false;
+    }
+    // A picture from `eye` towards `target` (fovy degrees, 0: the camera's own), w x h pixels, into `path` (PNG): the
+    // editor's camera goes there for it and comes back. For agents in the background game (snapshot_view).
+    virtual bool snapshot(const WorldPoint& eye, const WorldPoint& target, float fovy, unsigned w, unsigned h, const std::string& path, std::string& why) {
+        (void)eye, (void)target, (void)fovy, (void)w, (void)h, (void)path;
+        return why = "the game is not running", false;
+    }
     virtual bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) {
         (void)eye, (void)target, (void)fovy;
         return why = "the game is not running", false;
@@ -541,6 +562,8 @@ private:
     std::vector<Package> packages_;
     std::string open_;
     int mark_keep_ = 5;  // set_mark_checks keep_minutes
+    std::map<int, Value> views_;  // open_view: id -> {eye, target, fovy, w, h, shots}
+    int next_view_ = 1;
     std::deque<LogEntry> log_;
     uint64_t seq_ = 0;
     std::vector<Step> undo_, redo_;

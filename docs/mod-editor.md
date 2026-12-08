@@ -899,6 +899,39 @@ A mark's switches go back only on the stage they were made on, and actors alread
 with the switches when they were made (reload the room to see a switch's effect). The world does not stop during a
 check: what moves (water, people) can make a picture differ a little, which the score allows for.
 
+### The background game for agents
+
+An AI client can work in a game of its own while you play: `background_game {action: "start"}` starts (or reuses)
+the background game, the same game as for checking marks: hidden and muted, the same build and mod files, its own
+save, data and settings (your save is copied, never written; its folder is `editor-marks/background` of the open
+mod). It has an **MCP interface of its own** on a port near 47800 with a token of its own. `start` returns a
+`claim`; call `background_game {action: "status", claim}` until `ready` is true: then it carries `url`, `port` and
+`token`. Connect to that URL, and every editor command works there, as in your game: `warp_to`, `set_time`,
+`set_stage_switch`, `view_mark`, `read_state`, `screenshot`, `refresh`, and these for pictures:
+
+- `open_view {eye, target, fovy?, w?, h?}` gives a view id; `set_view {id, eye?, target?, fovy?}` moves it;
+- `snapshot_view {id}` takes its picture (the editor's camera goes there and back) and answers the PNG's path;
+- `close_view {id}`.
+
+Your game and its picture do not change while the agent works there. One agent at a time holds the claim (each call
+with it renews it for `seconds`, 300 by default); only that agent gets the port and token, and another agent's
+`start` is refused until the claim runs out or is stopped. The background game stays up while an agent is
+connected and `keep_minutes` after its last call (`set_mark_checks`), or until `background_game {action: "stop",
+claim}`. Opening a mod whose marks are on other stages starts it ahead (a warm start), so checks and agents find it
+up: its first start takes about a minute, a check while it runs about 10 seconds.
+
+#### How to test the background game (Windows too)
+
+**Camera & test > Test the background game** (MCP `test_background_game`) starts the background game fresh, sends it
+to where Link is for one picture and quits it. Each step goes with its time to
+`editor-marks/background/test-report.txt` in the open mod's data folder (and to the Log): the game's command line,
+its folder, sharing the mod manager folder (on Windows directory junctions, no administrator rights needed), its Data
+(on Windows hard links, a copy across drives: the report says how many files and MiB), the shader caches, the
+player's progress, starting it (Windows: `CreateProcessW`, below normal priority), its boot until it is ready, the
+picture, and its quit. The first FAILED line says what went wrong; send the report (and `background/wwhd.log`) with a
+bug report. Where the background game cannot start, check_marks counts the marks of other stages as "on other stages
+(not checked)" and says why.
+
 Marks have no undo; resolving one again replaces its note.
 
 Preview and Play report a completed restore only after the load finishes. If it is refused, the
@@ -1171,6 +1204,12 @@ A script that plays as Link needs these:
 | `check_results` | `job`, `mod`? | the background game's results of a check (`done` false while it runs) |
 | `accept_mark_view` | `id`, `mod`? | the mark's latest check picture becomes the one checks compare with |
 | `set_mark_checks` | `after_reload`?, `keep_minutes`? (5) | check_marks after each room reload / stage rebuild; how long the background game waits |
+| `test_background_game` | `mod`? | the background game on this computer, step by step (its report file) |
+| `background_game` | `action` (start, status, stop), `claim`?, `seconds`? (300), `mod`? | the background game for agents: its MCP url, port and token (to the claim's holder), ready, stage |
+| `open_view` | `eye`, `target`, `fovy`?, `w`? (1280), `h`? (720) | a view for pictures; its id |
+| `set_view` | `id`, `eye`?, `target`?, `fovy`? | moves a view |
+| `snapshot_view` | `id` | its picture now (the PNG's path) |
+| `close_view` | `id` | forgets the view |
 | `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |
