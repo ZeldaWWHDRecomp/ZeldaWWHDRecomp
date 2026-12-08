@@ -143,6 +143,8 @@ endif()
 # the in-app randomizer's command (tools/rando: TWWHD Randomizer 1.2.0) for setup; release builds turn it on.
 # It is a program of its own: the game and its generated code do not change with it.
 option(WWHD_RANDO "build tools/rando's wwhd-rando (setup's randomizer)" OFF)
+# Windows: VERSIONINFO + application manifest for the shipped programs (wwhd_windows_resources), the randomizer too
+include(cmake/WindowsResources.cmake)
 if(WWHD_RANDO)
   add_subdirectory(tools/rando)
 endif()
@@ -274,9 +276,8 @@ endif()
 # against its flags on the player's machine (tools/release/package.py refuses anything else).
 # include_directories() would also add it to the targets created before this line.
 set_property(DIRECTORY APPEND PROPERTY INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated)
-# Windows: VERSIONINFO + application manifest (wwhd_windows_resources); release builds strip the shipped
-# programs' debug information (WWHD_STRIP_RELEASE: -s for GNU-style linkers in Release/MinSizeRel)
-include(cmake/WindowsResources.cmake)
+# Windows: VERSIONINFO + application manifest (wwhd_windows_resources: included above, before tools/rando); release
+# builds strip the shipped programs' debug information (WWHD_STRIP_RELEASE: -s for GNU-style linkers in Release/MinSizeRel)
 if(WIN32 AND NOT MSVC AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
   set(WWHD_STRIP_RELEASE "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-s>")
 else()
@@ -3182,6 +3183,13 @@ add_executable(headstart_shader_record_test runtime/tools/headstart_shader_recor
 target_include_directories(headstart_shader_record_test PRIVATE runtime/src)
 target_compile_options(headstart_shader_record_test PRIVATE -UNDEBUG)
 add_test(NAME headstart_shader_record_bounds COMMAND headstart_shader_record_test)
+
+# Paths in any script (issue #969): a Cyrillic, CJK and emoji folder and file made, opened, listed and renamed the
+# runtime's ways; on Windows with the UTF-8 manifest (the code page is checked)
+add_executable(unicode_paths_test runtime/tools/unicode_paths_test.cpp)
+target_compile_options(unicode_paths_test PRIVATE -UNDEBUG)
+wwhd_windows_resources(unicode_paths_test "Wind Waker HD test" "unicode_paths_test.exe" console)
+add_test(NAME unicode_paths COMMAND unicode_paths_test)
 
 if(WIN32)
   add_executable(windows_utf8_test runtime/tools/windows_utf8_test.cpp)

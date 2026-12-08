@@ -2367,8 +2367,11 @@ static void start_child() {
              A.pkg);
         return;
     }
-    args = {bundled_python(A.pkg), A.pkg + "tools\\installer\\setup.py"};
+    // -X utf8 / PYTHONUTF8: the requests (paths in any script), its files and its children's output in UTF-8, not
+    // the system's ANSI code page (issue #969: a Cyrillic folder was "not found")
+    args = {bundled_python(A.pkg), "-X", "utf8", A.pkg + "tools\\installer\\setup.py"};
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "PYTHONDONTWRITEBYTECODE", "1", true);
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "PYTHONUTF8", "1", true);
 #else
     args = {"/bin/sh", A.pkg + "tools/setup-in-terminal.sh"};
 #endif

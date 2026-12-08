@@ -49,7 +49,7 @@ class WindowsManifest(unittest.TestCase):
         return problems
 
     def test_actual_utf8_resource_is_required_for_both_executables(self):
-        for name in ('wwhd.exe', 'Release/Wind Waker HD.exe', 'release/WWHD.EXE'):
+        for name in ('wwhd.exe', 'Release/Wind Waker HD.exe', 'release/WWHD.EXE', 'tools/wwhd-extract.exe', 'tools/wwhd-rando.exe'):  # issue #969: every program that takes a path
             self.assertEqual(self.check(pe(MANIFEST), name), [])
             for manifest in (MANIFEST.replace(b'UTF-8', b'Windows-1252'),
                              MANIFEST.replace(b'activeCodePage', b'unrelated'),
