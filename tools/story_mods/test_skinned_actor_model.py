@@ -51,6 +51,20 @@ class SkinTests(unittest.TestCase):
                     self.assertEqual(sum(a!=changed['converter_sources'][name] for name,a in baseline['converter_sources'].items()),1)
 
 
+    def test_same_name_new_content_rebuilds(self):
+        # an updated package keeps its id and model names, so the identity and the cache path stay; only the
+        # model's content says that the archive is another: the cache must build it again, never serve the old one
+        with tempfile.TemporaryDirectory() as directory:
+            game=pathlib.Path(directory); archive=game/skin.ARCHIVE; archive.parent.mkdir(parents=True)
+            archive.write_bytes(skin.base.yaz0_stored(skin.base.sarc({'Fobj00.bfres':template(),'fobj00.sharcfb':b'original synthetic shader'})))
+            glb=game/'model.glb';glb.write_bytes(asset.make());out=str(game/'model.szs')
+            old=skin.build(str(game),str(glb),'original',out)
+            glb.write_bytes(static_fixture.mutate(asset.make(),lambda doc:doc['animations'][3].update(name='wave_new')))
+            new=skin.build(str(game),str(glb),'original',out)
+            self.assertNotEqual(old['cache_key'],new['cache_key'])
+            self.assertNotEqual(old['archive_sha256'],new['archive_sha256'])
+            self.assertIn(b'wave_new',pathlib.Path(out).read_bytes())
+
     def parse(self,data):
         # a closed file: Windows can't open a NamedTemporaryFile a second time while it is open
         with tempfile.TemporaryDirectory() as d:
@@ -82,6 +96,20 @@ class SkinTests(unittest.TestCase):
         clips=f.dict(f.rel(0x28));self.assertEqual([x[0] for x in clips],['idle','walk','talk','wave'])
         for _,clip in clips:
             self.assertEqual(result[clip:clip+4],b'FSKA');self.assertEqual(f.rel(clip+0x24),sk)
+
+    def test_model_without_clips_gets_rest(self):
+        # the game poses a model's joints only while a clip plays: a skinned model without clips gets "rest", its bind pose
+        import json
+        data=asset.make();n=struct.unpack_from('<I',data,12)[0];doc=json.loads(data[20:20+n]);doc.pop('animations')
+        text=json.dumps(doc,separators=(',',':')).encode();text+=b' '*(-len(text)%4);rest=data[20+n:]
+        body=struct.pack('<I4s',len(text),b'JSON')+text+rest;plain=b'glTF'+struct.pack('<II',2,12+len(body))+body
+        model,info=self.parse(plain)
+        self.assertEqual(info['clips'],[{'name':'rest','frames':2}])
+        result=skin.build_bfres(template(),model,'original_skin');f=skin.base.Bfres(result)
+        clips=f.dict(f.rel(0x28));self.assertEqual([x[0] for x in clips],['rest']);self.assertEqual(f.u16(0x54),1)
+        self.assertEqual(result[clips[0][1]:clips[0][1]+4],b'FSKA')
+        # a model with clips of its own gets no rest clip
+        model,info=self.parse(asset.make());self.assertNotIn('rest',[c['name'] for c in info['clips']])
 
     def test_joint_rotation_changes_blended_vertex(self):
         model,_=self.parse(asset.make());vertex=next(i for i,p in enumerate(model['influences']) if p[0][1]>0 and p[1][1]>0)

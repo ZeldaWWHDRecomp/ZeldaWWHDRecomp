@@ -16,6 +16,7 @@
 #include "input_map.h"
 #include "manager.h"
 #include "mods.h"
+#include "camera_mouse.h"
 #include "packages.h"
 #include "game_settings_graphics.h"
 #include "player_name.h"
@@ -24,7 +25,11 @@
 #include "../framegen.h"
 #include "../gfx/renderer.h"
 #include "../gfx/gamepad_backdrop_options.h"
+#include "../gfx/auto_pip_options.h"
 #include "../interp.h"
+#if WWHD_DECOMP
+#include "../t60/t60.h"  // (the Frame rate's true-logic choices)
+#endif
 #include "../input.h"
 #include "../rumble.h"
 #include "../platform/phone_rumble.h"
@@ -93,10 +98,21 @@ void set_mouse_sensitivity(float degrees) {
     hostui::set("mod.mouse-camera.sensitivity", std::to_string(degrees));
     mods::packages::remember_option("mouse-camera.sensitivity", degrees);
 }
+void set_mouse_first_person_scale(float scale) {
+    mods::set_mouse_first_person_scale(scale);
+    hostui::set("mod.mouse-camera.first-person", std::to_string(scale));
+    mods::packages::remember_option("mouse-camera.first-person", scale);
+}
 void set_invert_camera_y(bool on) {
     input_map::Mapping m = input_map::current();
     if (m.invert_camera_y == on) return;
     m.invert_camera_y = on;
+    input_map::set_current(m);
+}
+void set_invert_camera_x(bool on) {
+    input_map::Mapping m = input_map::current();
+    if (m.invert_camera_x == on) return;
+    m.invert_camera_x = on;
     input_map::set_current(m);
 }
 
@@ -288,11 +304,12 @@ void register_controls() {
     {
         Item it;
         it.id = "controls.prompts", it.tab = "controls", it.label = "Button prompts", it.kind = Kind::Choice;
-        it.help = "How the game's button icons look: automatic follows the connected pad.";
-        for (M::Prompts p : {M::Prompts::kAuto, M::Prompts::kOriginal, M::Prompts::kXbox, M::Prompts::kPlayStation, M::Prompts::kGameCube})
+        it.help = "How the game's button icons look: automatic follows the controller, or the keyboard and mouse, in use.";
+        for (M::Prompts p : {M::Prompts::kAuto, M::Prompts::kOriginal, M::Prompts::kXbox, M::Prompts::kPlayStation, M::Prompts::kGameCube,
+                             M::Prompts::kKeyboard, M::Prompts::kNintendo})  // in the enum's order: the value is the index
             it.choices.push_back(capital(input_map::prompts_label(p)));
         it.get = [] { return float(int(input_map::current().prompts)); };
-        it.set = [](float v) { change_mapping([v](M& m) { m.prompts = M::Prompts(std::clamp(int(std::lround(v)), 0, 4)); }); };
+        it.set = [](float v) { change_mapping([v](M& m) { m.prompts = M::Prompts(std::clamp(int(std::lround(v)), 0, int(M::Prompts::kNintendo))); }); };
         add(std::move(it));
     }
     {
@@ -307,18 +324,23 @@ void register_controls() {
     }
     {
         Item it;
-        it.id = "controls.prompt-colours", it.tab = "controls", it.label = "Coloured face buttons", it.kind = Kind::Toggle;
-        it.help = "Xbox and PlayStation prompts in their buttons' colours.";
-        it.get = [] { return input_map::current().prompt_colours ? 1.0f : 0.0f; };
-        it.set = [](float v) { change_mapping([v](M& m) { m.prompt_colours = v >= 0.5f; }); };
+        // #584: a choice now; the values 0 (Off) and 1 (Xbox) are the former toggle's off and on
+        it.id = "controls.prompt-colours", it.tab = "controls", it.label = "Face button colours", it.kind = Kind::Choice;
+        it.help = "Xbox or GameCube colours (green A, red B, grey X and Y) for the Xbox and Nintendo looks.";
+        for (M::FaceColours f : {M::FaceColours::kOff, M::FaceColours::kXbox, M::FaceColours::kGameCube})
+            it.choices.push_back(input_map::face_colours_label(f));
+        it.get = [] { return float(int(input_map::current().face_colours)); };
+        it.set = [](float v) { change_mapping([v](M& m) { m.face_colours = M::FaceColours(std::clamp(int(std::lround(v)), 0, 2)); }); };
+        it.enabled = [] { return input_map::face_colours_apply(input_map::active_prompt_style()); };  // #584
         add(std::move(it));
     }
     {
         Item it;
         it.id = "controls.prompt-text-colours", it.tab = "controls", it.label = "Coloured face button text", it.kind = Kind::Toggle;
-        it.help = "Xbox and PlayStation action words in their button's colour; off keeps the game's white.";
+        it.help = "Xbox, Nintendo and PlayStation action words in their button's colour; off keeps the game's white.";
         it.get = [] { return input_map::current().prompt_text_colours ? 1.0f : 0.0f; };
         it.set = [](float v) { change_mapping([v](M& m) { m.prompt_text_colours = v >= 0.5f; }); };
+        it.enabled = [] { return input_map::text_colours_apply(input_map::active_prompt_style()); };  // #584
         add(std::move(it));
     }
     {
@@ -337,6 +359,16 @@ void register_controls() {
         it.min = 0.0f, it.max = 0.5f, it.step = 0.05f;
         it.get = [] { return input_map::current().deadzone; };
         it.set = [](float v) { change_mapping([v](M& m) { m.deadzone = v; }); };
+        it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;  // issue #626: the share the held slow walk input leaves of the left stick
+        it.id = "controls.slow-walk", it.tab = "controls", it.label = "Slow walk speed", it.kind = Kind::Number;
+        it.help = "While the slow walk input is held (Settings > Controls), Link moves at this share of the stick's tilt.";
+        it.min = input_map::kMinSlowWalk, it.max = input_map::kMaxSlowWalk, it.step = 0.1f;
+        it.get = [] { return input_map::current().slow_walk_share; };
+        it.set = [](float v) { change_mapping([v](M& m) { m.slow_walk_share = std::clamp(std::round(v * 100.0f) / 100.0f, input_map::kMinSlowWalk, input_map::kMaxSlowWalk); }); };
         it.format = percent;
         add(std::move(it));
     }
@@ -404,6 +436,39 @@ void register_screen() {
         add(std::move(it));
     }
     {
+        // #694: Automatic picture-in-picture only (Settings > Display > GamePad screen, auto_pip_options.h)
+        Item it;
+        it.id = "screen.auto-pip-song-list", it.tab = "screen", it.label = "Song list while conducting", it.kind = Kind::Choice;
+        it.help = "Automatic picture-in-picture: Hide keeps the song list off the TV; the PiP shortcut still shows it.";
+        it.choices = {"Show", "Hide"};
+        it.get = [] { return gfx::g_auto_song_list.load(std::memory_order_relaxed) ? 0.f : 1.f; };
+        it.set = [](float v) { gfx::auto_pip_options::set_option(v < .5f); };
+        it.enabled = [] { return gfx::g_mode.load(std::memory_order_relaxed) == gfx::kDrcAuto; };
+        add(std::move(it));
+    }
+    {
+        // HUD fades (mods/hud_fade.h; #453): Minimal HUD turns them all on, then each on its own
+        Item it;
+        it.id = "screen.minimal-hud", it.tab = "screen", it.label = "Minimal HUD", it.kind = Kind::Toggle;
+        it.help = "Hearts, rupees, magic and buttons fade out while nothing changes. Show HUD (a shortcut) brings them back.";
+        it.get = [] { return mods::hud_minimal_on() ? 1.0f : 0.0f; };
+        it.set = [](float v) { mods::set_hud_minimal_on(v >= 0.5f); };
+        add(std::move(it));
+        static const struct { const char *id, *label, *help; } fades[] = {
+            {"screen.hud-fade-hearts", "Hearts only in combat", "Shown with the sword out, locked on, after a hit or a heal, or at low life."},
+            {"screen.hud-fade-rupees", "Rupees only when they change", "Shown for a few seconds after the count changed, and in shops."},
+            {"screen.hud-fade-magic", "Magic only while used", "Shown for a moment when magic is used or refilled."},
+            {"screen.hud-fade-buttons", "Buttons only when needed", "Shown while locked on or with an item out, and when a button offers a new action (Open, Speak...)."},
+        };
+        for (int e = 0; e < 4; e++) {
+            Item f;
+            f.id = fades[e].id, f.tab = "screen", f.label = fades[e].label, f.help = fades[e].help, f.kind = Kind::Toggle;
+            f.get = [e] { return mods::hud_fade_on(e) ? 1.0f : 0.0f; };
+            f.set = [e](float v) { mods::set_hud_fade_on(e, v >= 0.5f); };
+            add(std::move(f));
+        }
+    }
+    {
         Item it;
         it.id = "screen.large-picto", it.tab = "screen", it.label = "Large Picto Box view", it.kind = Kind::Toggle;
         it.help = "The finder fills the screen; the photo is what the corner marks frame.";
@@ -459,6 +524,45 @@ void register_graphics() {
             ? "40 fps and more add in-between frames; the game logic keeps its 30 steps. Generated: "
               "every other frame made on the graphics chip."
             : "40 fps and more add in-between frames; the game logic keeps its 30 steps.";
+#if WWHD_DECOMP
+        // the decomp build: the true-logic choices after the others (game_settings_graphics.h kTrue60, kTrue120), the
+        // list mapped to the choices (the generated one only on Vulkan); live, from the next 30 Hz frame on
+        it.help = framegen::available()
+            ? "40 fps and more add in-between frames; the game logic keeps its 30 steps. Generated: every other frame "
+              "made on the graphics chip. True logic: the game itself runs 60 (or 120) steps a second."
+            : "40 fps and more add in-between frames; the game logic keeps its 30 steps. True logic: the game itself "
+              "runs 60 (or 120) steps a second.";
+        it.choices.clear();
+        {
+            int list[g::kRateCountTrue];
+            const int count = g::rate_list(list, framegen::available(), true);
+            for (int i = 0; i < count; i++)
+                it.choices.push_back(list[i] >= g::kTrue60 ? g::kTrueRateNames[list[i] - g::kTrue60] : g::kRateNames[list[i]]);
+        }
+        it.get = [] {
+            int list[g::kRateCountTrue];
+            const int count = g::rate_list(list, framegen::available(), true);
+            const int c = g::rate_choice_true(interp::mode(), interp::fps(), framegen::available() && framegen::chosen(),
+                                              t60::requested_n());
+            return float(g::rate_index(list, count, c));
+        };
+        it.set = [](float v) {
+            int list[g::kRateCountTrue];
+            const int count = g::rate_list(list, framegen::available(), true);
+            const int c = list[std::clamp(int(std::lround(v)), 0, count - 1)];
+            if (const int n = g::steps_of(c); n > 1) {
+                saved([n] { interp::set_true_logic(n); });
+                return;
+            }
+            const g::Rate r = g::rate_of(c);
+            saved([r] {
+                interp::set_true_logic(1);  // (any other choice: the logic at 30 steps again)
+                if (r.fps) interp::set_fps(r.fps);
+                interp::set_mode(r.mode);
+                framegen::set_chosen(r.generated && framegen::available());
+            });
+        };
+#else
         // 60 fps (generated, framegen.h) on Vulkan only (the last choice)
         it.choices.assign(std::begin(g::kRateNames), std::end(g::kRateNames) - (framegen::available() ? 0 : 1));
         it.get = [] { return float(g::rate_choice(interp::mode(), interp::fps(), framegen::available() && framegen::chosen())); };
@@ -470,6 +574,7 @@ void register_graphics() {
                 framegen::set_chosen(r.generated && framegen::available());  // (any other choice: off)
             });
         };
+#endif
         add(std::move(it));
     }
     {
@@ -505,6 +610,34 @@ void register_graphics() {
         it.get = [backend] { return backend() && render::fxaa() ? 1.0f : 0.0f; };
         it.set = [](float v) { saved([v] { render::set_fxaa(v >= 0.5f); }); };
         it.enabled = [backend] { return backend() && render::feature_available(render::kFeatureFXAA); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.sharpen", it.tab = "graphics", it.label = "Sharpening (CAS)", it.kind = Kind::Number;
+        it.help = "Crisper detail on the 3D picture, without halos; the HUD and text are not touched. 0% is off.";
+        it.min = 0.0f, it.max = 1.0f, it.step = 0.1f;
+        it.get = [] { return render::sharpen(); };
+        it.set = [](float v) { saved([v] { render::set_sharpen(v); }); };
+        it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.vibrance", it.tab = "graphics", it.label = "Colour saturation", it.kind = Kind::Number;
+        it.help = "Stronger or paler colours. 100% is the original; 130% is Vivid. Never clips.";
+        it.min = 0.0f, it.max = 2.0f, it.step = 0.1f;
+        it.get = [] { return render::vibrance(); };
+        it.set = [](float v) { saved([v] { render::set_vibrance(v); }); };
+        it.format = percent;
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "graphics.sharp-text", it.tab = "graphics", it.label = "Sharper text", it.kind = Kind::Toggle;
+        it.help = "Crisp text edges above 1x resolution instead of soft, scaled-up letters.";
+        it.get = [] { return render::sharp_text() ? 1.0f : 0.0f; };
+        it.set = [](float v) { saved([v] { render::set_sharp_text(v >= 0.5f); }); };
         add(std::move(it));
     }
     {
@@ -786,6 +919,45 @@ void register_builtin() {
         add(std::move(it));
     }
     {
+        Item it;
+        it.id = "camera.invert-x", it.tab = "camera", it.label = "Invert camera left/right", it.kind = Kind::Toggle;
+        // the decomp build until its camera carries the points (mods/camera.cpp): dimmed, the saved value kept
+        it.help = mods::invert_camera_x_available() ? "The camera, first person and aiming turn the other way left and right."
+                                                    : "Recompiled version only for now.";
+        it.get = [] { return input_map::invert_camera_x() ? 1.0f : 0.0f; };
+        it.set = [](float v) { set_invert_camera_x(v >= 0.5f); };
+        it.enabled = [] { return mods::invert_camera_x_available(); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "camera.stick-pitch", it.tab = "camera", it.label = "Right stick up/down", it.kind = Kind::Choice;
+        it.help = "Zoom: closer and lower, as in the game. Look: the camera tilts up and down at the same distance.";
+        it.choices = {"Zoom (original)", "Look up and down"};
+        it.get = [] { return mods::camera_stick_pitch() ? 1.0f : 0.0f; };
+        it.set = [](float v) { mods::set_camera_stick_pitch(std::lround(v) == 1); };
+        add(std::move(it));
+    }
+    {
+        Item it;  // issue #688 (mods/camera_zoom_hold.h): only with Look up and down
+        it.id = "camera.zoom-hold", it.tab = "camera", it.label = "Zoom while holding", it.kind = Kind::Choice;
+        it.help = "Look up and down: while this button is held, the right stick zooms as in the game. A tap of L still turns the GamePad page.";
+        it.choices = {"Off", "L", "ZL (targeting)"};
+        it.get = [] { return (float)mods::camera_zoom_hold(); };
+        it.set = [](float v) { mods::set_camera_zoom_hold((int)std::lround(v)); };
+        it.enabled = [] { return mods::camera_stick_pitch(); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "camera.aim-stick", it.tab = "camera", it.label = "First-person aiming", it.kind = Kind::Choice;
+        it.help = "The stick that aims in first person. Left: as on the GameCube; the right stick then moves and zooms.";
+        it.choices = {"Right stick (HD)", "Left stick (classic)"};
+        it.get = [] { return mods::aim_left_stick() ? 1.0f : 0.0f; };
+        it.set = [](float v) { mods::set_aim_left_stick(std::lround(v) == 1); };
+        add(std::move(it));
+    }
+    {
         Item it = builtin_toggle("camera", "direct-camera", "Direct camera",
                                  "The right stick turns the camera at once, without the game's easing.");
         add(std::move(it));
@@ -807,7 +979,7 @@ void register_builtin() {
         Item it;
         it.id = "mouse-camera.sensitivity", it.tab = "camera", it.label = "Mouse sensitivity", it.kind = Kind::Number;
         it.help = "How far the camera turns per mouse movement, the same in first person and when aiming.";
-        it.min = 0.08f, it.max = 0.30f, it.step = 0.02f;
+        it.min = mods::camera_mouse::kSensitivityMin, it.max = mods::camera_mouse::kSensitivityMax, it.step = 0.02f;
         it.get = [] { return mods::mouse_sensitivity(); };
         it.set = [](float v) { set_mouse_sensitivity(v); };
         it.format = [](float v) {
@@ -816,6 +988,46 @@ void register_builtin() {
             return std::string(b);
         };
         it.enabled = [] { return mods::mouse_camera(); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "mouse-camera.first-person", it.tab = "camera", it.label = "First-person sensitivity", it.kind = Kind::Number;
+        it.help = "A multiplier of the mouse sensitivity in first person and when aiming only (1.00x: the same as on foot).";
+        it.min = mods::camera_mouse::kFirstPersonMin, it.max = mods::camera_mouse::kFirstPersonMax, it.step = 0.25f;
+        it.get = [] { return mods::mouse_first_person_scale(); };
+        it.set = [](float v) { set_mouse_first_person_scale(v); };
+        it.format = times;
+        it.enabled = [] { return mods::mouse_camera(); };
+        add(std::move(it));
+    }
+    {
+        Item it;  // issue #696 (mods/mouse_wheel.h); the old First person on R3 / wheel switch is First person
+        it.id = "camera.mouse-wheel", it.tab = "camera", it.label = "Mouse wheel", it.kind = Kind::Choice;
+        it.help = "Zoom: forward brings the camera closer, back further, as the game's zoom. Bindings: Wheel up / down.";
+        it.choices = {"First person", "Zoom", "Bindings"};
+        it.get = [] { return (float)mods::mouse_wheel_mode(); };
+        it.set = [](float v) { mods::manager::set_mouse_wheel((int)std::lround(v)); };
+        add(std::move(it));
+    }
+    {
+        Item it;  // issue #696 (mods/mouse_wheel.h Style): only with Mouse wheel: Zoom
+        it.id = "camera.wheel-zoom", it.tab = "camera", it.label = "Wheel zoom", it.kind = Kind::Choice;
+        it.help = "Distance only: closer or further, same height and angle. Original: the game's zoom, lower as it comes closer.";
+        it.choices = {"Original", "Distance only"};
+        it.get = [] { return (float)mods::wheel_zoom_style(); };
+        it.set = [](float v) { mods::set_wheel_zoom_style((int)std::lround(v)); };
+        it.enabled = [] { return mods::mouse_wheel_mode() == 1; };
+        add(std::move(it));
+    }
+    {
+        Item it;  // issue #696 (mods/mouse_wheel.h kSmoothSeconds): only with Mouse wheel: Zoom
+        it.id = "camera.wheel-smoothing", it.tab = "camera", it.label = "Wheel zoom smoothing", it.kind = Kind::Choice;
+        it.help = "How long the camera takes to catch up with the wheel's zoom. Off: at once.";
+        it.choices = {"Off", "0.15 s", "0.3 s", "0.5 s", "1 s"};
+        it.get = [] { return (float)mods::wheel_zoom_smoothing(); };
+        it.set = [](float v) { mods::set_wheel_zoom_smoothing((int)std::lround(v)); };
+        it.enabled = [] { return mods::mouse_wheel_mode() == 1; };
         add(std::move(it));
     }
     {
@@ -836,8 +1048,6 @@ void register_builtin() {
         it.enabled = [] { return mods::steer_mode() != 0; };
         add(std::move(it));
     }
-    add(builtin_toggle("camera", "first-person", "First person on R3 / wheel",
-                       "R3 or the mouse wheel enters and leaves first person."));
     {
         Item it;
         it.id = "target-letterbox", it.tab = "camera", it.label = "Letterbox while targeting", it.kind = Kind::Choice;

@@ -32,10 +32,17 @@ enum Skip : int {
 
 // OP_FRAMEGEN_CAMERA (framegen::kCameraWords words)
 void note_camera(const uint32_t* words, uint32_t n);
-// OP_FRAMEGEN_LAYOUT: a layout root about to be drawn into the colour target at colorBase (guest size),
-// with the depth buffer at depthBase bound. At the first one on the TV picture this frame the scene is
-// complete: it is copied aside, and its depth buffer noted.
+// OP_HUD_LAYOUT (hud_layout.h): a layout root about to be drawn into the colour target at colorBase (guest
+// size), with the depth buffer at depthBase bound. At the first one on the TV picture this frame the scene
+// is complete: FXAA smooths it (render::fxaa_before_hud, #587; the picture's Surface::smoothedFrame), and
+// with 60 fps (generated) it is copied aside, and its depth buffer noted. Also called while frame
+// generation is off (FXAA before the HUD). Sharpening and colour saturation (render::post_color_active,
+// #746) follow FXAA there (Surface::postFrame).
 void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
+// backend.cpp copy_surface_to_scan: the TV scan of a frame whose picture had no HUD layout (cutscenes, the
+// title, stereo 3D): FXAA (fxaa: FXAA before the HUD is on) then sharpening and colour saturation on the
+// scan in place. True when FXAA ran (the scan is smoothed: not smoothed again when shown).
+bool color_scan(Surface* scan, bool fxaa);
 
 // surfaces.cpp clear_depth_stencil, around a depth clear: the main depth buffer cleared again in a frame
 // after being drawn into (a second 3D pass) keeps the first pass's depth for the in-between frame

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace gfx::area_sample;
 
@@ -112,6 +113,11 @@ void test_rewrite_gather_rays() {
     assert(glsl.find("layout(location = 1) in vec4 passParameterSem1;") != std::string::npos);  // declarations untouched
     assert(glsl.find("vec4 wwhdGatherRay(") < glsl.find("void main("));
 
+    std::string twin = kGlslSrc;
+    assert(rewrite(twin, shadow, false, true) == 2);
+    assert(twin.find("R1i = floatBitsToInt(wwhdGatherRay(passParameterSem0, passParameterSem1, abs(uf_tex0Scale)));") != std::string::npos);
+    assert(twin.find("R2i = floatBitsToInt(wwhdGatherRay(passParameterSem0, passParameterSem2, abs(uf_tex0Scale)));") != std::string::npos);
+
     // a shader that doesn't read its rays as expected is left alone
     std::string other = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\nR0i = as_type<int4>(in.passParameterSem0);\n}\n";
     const std::string before = other;
@@ -121,26 +127,46 @@ void test_rewrite_gather_rays() {
     assert(rewrite(none, Program{}, true) == 0 && none == kMslSrc);
 }
 
-void test_area_taps_still_rewritten() {
+// The light buffer's blur (issues #66, #631): both passes take the console-grid taps reading level 0,
+// through the overload with the sampler's LOD bias where the shader passes one (Metal always does,
+// gfx/sampler_lod_bias.h), on every sample call.
+void test_light_buffer_blur() {
+    for (uint64_t hash : {0x51a7ccdf69184627ull, 0x16285301a96cbf8dull}) {
+        const Program blur = pixel_program_for(448, hash);
+        assert(blur.fix == Fix::GuestTapsLevel0 && blur.units == 1u);
+        assert(pixel_program_for(656, hash).fix == Fix::None);  // the size is part of the program
+    }
+    assert(is_guest_taps_size(448) && is_guest_taps_size(656) && !is_guest_taps_size(2112));
+    {
+        std::vector<uint8_t> zeros(2112, 0);
+        assert(guest_taps_program(zeros.data(), 2112).fix == Fix::None);
+        assert(guest_taps_program(zeros.data(), 448).fix == Fix::None);
+    }
+    const Program blur{1u, Fix::GuestTapsLevel0};
     std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
                       "R1f = (tex0.sample(samplr0, float2(R0f.w,R0f.x)));\nR2f = (tex0.sample(samplr0, float2(R0f.y,R0f.x)));\n}\n";
-    assert(rewrite(msl, Program{1u, Fix::AreaTaps}, true) == 2);
-    assert(msl.find("wwhd_area_sample(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.w,R0f.x))") != std::string::npos);
-    // taps that add the sampler's LOD bias (gfx/sampler_lod_bias.h) go through the overload taking it
+    assert(rewrite(msl, blur, true) == 2);
+    assert(msl.find("wwhd_guest_sample_level0(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.w,R0f.x))") != std::string::npos);
+    assert(msl.find("static float4 wwhd_guest_sample_level0(") < msl.find("fragment FragmentOut main0"));
+    assert(msl.find("#define WWHD_FETCH(p) t.sample(s, p, level(0.0))") != std::string::npos);
     std::string biased = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
                          "R1f = (tex0.sample(samplr0, float2(R0f.w,R0f.x), bias(supportBuffer.tex0LodBias)));\n}\n";
-    assert(rewrite(biased, Program{1u, Fix::AreaTaps}, true) == 1);
-    assert(biased.find("wwhd_area_sample(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.w,R0f.x), bias(supportBuffer.tex0LodBias))") !=
-           std::string::npos);
-    assert(biased.find("float2 uv, bias lodBias)") < biased.find("fragment FragmentOut main0"));
+    assert(rewrite(biased, blur, true) == 1);
+    // the bias as a number, as in GLSL: Metal's bias() can't be read back
+    assert(biased.find("wwhd_guest_sample_level0(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.w,R0f.x), "
+                       "supportBuffer.tex0LodBias))") != std::string::npos);
+    assert(biased.find("bias(supportBuffer.tex0LodBias)") == std::string::npos);
+    assert(biased.find("wwhd_guest_sample_level0(texture2d<float> t, sampler s, float2 scale, float2 uv, float lodBias)") <
+           biased.find("fragment FragmentOut main0"));
+    assert(biased.find("return t.sample(s, uv, bias(lodBias));") != std::string::npos);
     std::string glsl = "void main() {\nR1f = (texture(textureUnitPS0, vec2(R0f.w,R0f.x),uf_tex0LodBias));\n}\n";
-    assert(rewrite(glsl, Program{1u, Fix::AreaTaps}, false) == 1);
-    assert(glsl.find("wwhdAreaSample(textureUnitPS0, uf_tex0Scale, vec2(R0f.w,R0f.x),uf_tex0LodBias)") != std::string::npos);
-    assert(glsl.find("vec2 uv, float lodBias)") < glsl.find("void main("));
+    assert(rewrite(glsl, blur, false) == 1);
+    assert(glsl.find("wwhdGuestSampleLevel0(textureUnitPS0, uf_tex0Scale, vec2(R0f.w,R0f.x),uf_tex0LodBias)") != std::string::npos);
+    assert(glsl.find("vec4 wwhdGuestSampleLevel0(sampler2D t, vec2 scale, vec2 uv, float lodBias)") < glsl.find("void main("));
+    assert(glsl.find("#define WWHD_FETCH(p) textureLod(t, p, 0.0)") != std::string::npos);
 }
 
-// The bloom extract's taps (issue #307) go through the console-grid helper, on both of its units;
-// the area helper comes along as its fallback at fractional scales.
+// The bloom extract's taps (issue #307) go through the console-grid helper, on both of its units.
 void test_guest_taps_rewritten() {
     const Program extract{3u, Fix::GuestTaps};
     std::string glsl = "void main() {\nR2f = (texture(textureUnitPS0, vec2(R0f.x,R0f.y)));\n"
@@ -148,16 +174,195 @@ void test_guest_taps_rewritten() {
     assert(rewrite(glsl, extract, false) == 2);
     assert(glsl.find("wwhdGuestSample(textureUnitPS0, uf_tex0Scale, vec2(R0f.x,R0f.y))") != std::string::npos);
     assert(glsl.find("wwhdGuestSample(textureUnitPS1, uf_tex1Scale, vec2(R0f.x,R0f.y))") != std::string::npos);
-    assert(glsl.find("vec4 wwhdAreaSample(sampler2D t, vec2 scale, vec2 uv)") < glsl.find("vec4 wwhdGuestSample("));
     assert(glsl.find("vec4 wwhdGuestSample(sampler2D t, vec2 scale, vec2 uv, float lodBias)") < glsl.find("void main("));
     assert(glsl.find("textureGrad(t, p, dx, dy)") != std::string::npos);
     std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
                       "R2f = (tex0.sample(samplr0, float2(R0f.x,R0f.y)));\n}\n";
     assert(rewrite(msl, extract, true) == 1);
     assert(msl.find("wwhd_guest_sample(tex0, samplr0, supportBuffer.tex0Scale, float2(R0f.x,R0f.y))") != std::string::npos);
-    assert(msl.find("static float4 wwhd_area_sample(") < msl.find("static float4 wwhd_guest_sample("));
     assert(msl.find("static float4 wwhd_guest_sample(") < msl.find("fragment FragmentOut main0"));
     assert(msl.find("gradient2d(dx, dy)") != std::string::npos);
+    // with the sampler's LOD bias both backends scale the gradients by 2^bias (gfx/sampler_lod_bias.h)
+    std::string biased = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
+                         "R2f = (tex1.sample(samplr1, float2(R0f.x,R0f.y), bias(supportBuffer.tex1LodBias)));\n}\n";
+    assert(rewrite(biased, extract, true) == 1);
+    assert(biased.find("wwhd_guest_sample(tex1, samplr1, supportBuffer.tex1Scale, float2(R0f.x,R0f.y), "
+                       "supportBuffer.tex1LodBias))") != std::string::npos);
+    assert(biased.find("float2 dx = dfdx(uv) * exp2(lodBias), dy = dfdy(uv) * exp2(lodBias);") != std::string::npos);
+    assert(glsl.find("vec2 dx = dFdx(uv) * exp2(lodBias), dy = dFdy(uv) * exp2(lodBias);") != std::string::npos);
+}
+
+// Console-grid bilinear tap math at whole and fractional scales (including mixed-axis <1x stereo and
+// 1x unstretched axis): matches exact continuous integration of the console texels' intervals [i*s, (i+1)*s],
+// keeps fetch counts minimal (at most 2 per axis at 0.75x..2x, 3 at 1.501x..3x), and cancels 4-texel
+// periodic AO noise to the console's level.
+void test_console_grid_fractional() {
+    struct Case { int host; int guest; int maxFetches; bool whole; bool mixedAxis; };
+    const Case cases[] = {
+        {720, 960, 2, false, true},   // 0.75x (HalfSBS 1.5x halved axis, when other axis > 1)
+        {960, 960, 1, true, false},   // 1x raw pass-through
+        {960, 960, 1, true, true},    // 1x unstretched axis in fractional CDF (stretched 1x aspect)
+        {1200, 960, 2, false, false}, // 1.25x
+        {1440, 960, 2, false, false}, // 1.5x (1080p)
+        {1441, 960, 3, false, false}, // 1.501x (rounded width just above 1.5x)
+        {1680, 960, 3, false, false}, // 1.75x (straddles 5 host texels)
+        {1920, 960, 2, true, false},  // 2x (1440p)
+        {1925, 960, 3, false, false}, // 2.005x (rounded width)
+        {2160, 960, 3, false, false}, // 2.25x (75% of 3x dynamic resolution)
+        {2400, 960, 3, false, false}, // 2.5x
+        {2880, 960, 3, true, false},  // 3x (4K)
+        {3840, 960, 4, true, false},  // 4x
+    };
+    for (const Case& c : cases) {
+        const float scale = float(c.host) / float(c.guest);
+        std::vector<float> hostTex(c.host);
+        for (int j = 0; j < c.host; ++j) hostTex[j] = std::sin(0.37f * float(j)) + 0.5f * std::cos(1.13f * float(j));
+        // exact guest texel average over [i*s, (i+1)*s]
+        auto guestAvg = [&](int i) {
+            const float lo = float(i) * scale, hi = float(i + 1) * scale;
+            const int j0 = int(std::floor(lo)), j1 = int(std::ceil(hi));
+            float acc = 0.0f;
+            for (int j = j0; j < j1; ++j) {
+                const float ov = std::fmax(0.0f, std::fmin(float(j + 1), hi) - std::fmax(float(j), lo));
+                const int jj = j < 0 ? 0 : (j >= c.host ? c.host - 1 : j);
+                acc += ov * hostTex[jj];
+            }
+            return acc / scale;
+        };
+        const bool applyRawGuard = !c.mixedAxis;
+        for (int k = 10; k < c.guest - 10; k += 17) {
+            for (float frac : {0.0f, 0.25f, 0.36f, 0.5f, 0.73f}) {
+                const float uv = (float(k) + 0.5f + frac) / float(c.guest);
+                const float want = guestAvg(k) * (1.0f - frac) + guestAvg(k + 1) * frac;
+                const float tol = c.host == 1925 ? 1e-2f : 1e-4f;
+                int fetches = 0;
+                const float gotFrac = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &fetches, 0.0f, true, applyRawGuard);
+                assert(std::fabs(gotFrac - want) < tol);
+                assert(fetches >= 1 && fetches <= c.maxFetches);
+                // whole scales must match both the fractional CDF path (Metal / fallback) and the integer-k whole path
+                if (c.whole && !c.mixedAxis) {
+                    int wholeFetches = 0;
+                    const float gotWhole = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &wholeFetches, 0.0f, false, true);
+                    assert(std::fabs(gotWhole - want) < 1e-4f);
+                    assert(wholeFetches >= 1 && wholeFetches <= c.maxFetches);
+                }
+            }
+        }
+        // GPU float division (Vulkan 2.5 ULP / Metal fast-math) can nudge sc a few ULPs off exact 1.25/1.5/2.25/2.5 at
+        // large texel indices: cnt = ceil(sc + 0.5 - 1e-5) with j0 = floor(a) keeps minimal fetch counts and accuracy
+        if (c.host > c.guest && c.host % c.guest != 0 && (c.host * 4) % c.guest == 0) {
+            for (int idx : {900, 901}) {
+                const float uv = (float(idx) + 0.5f + 0.36f) / float(c.guest);
+                const float want = guestAvg(idx) * 0.64f + guestAvg(idx + 1) * 0.36f;
+                for (int ulps : {-3, -1, 1, 3}) {
+                    float scPerturbed = scale;
+                    for (int u = 0; u < (ulps < 0 ? -ulps : ulps); ++u)
+                        scPerturbed = std::nextafter(scPerturbed, ulps < 0 ? 0.0f : 1e6f);
+                    int fetches = 0;
+                    const float got = console_grid_sample_1d(hostTex.data(), c.host, scale, uv, &fetches, scPerturbed, true);
+                    assert(fetches >= 1 && fetches <= c.maxFetches);
+                    assert(std::fabs(got - want) < 5e-3f);
+                }
+            }
+        }
+        // 2.72-guest-texel wave (the #631 frequency): fractional console-grid taps damp it strictly better than a
+        // 1-guest-texel area box at every upscaled resolution, including 1.5x (1080p) and 2.25x (dynamic res)
+        if (c.host > c.guest) {
+            for (int j = 0; j < c.host; ++j)
+                hostTex[j] = std::cos(2.0f * float(M_PI) * (float(j) + 0.5f) / (scale * 2.72f));
+            auto area1d = [&](float u) {
+                const int k = int(std::ceil(scale - 0.001f));
+                const float step = scale / (float(c.host) * float(k));
+                float s = 0.0f;
+                for (int i = 0; i < k; ++i) {
+                    const float uu = u + (float(i) + 0.5f - 0.5f * float(k)) * step;
+                    const float x = std::fmax(0.0f, std::fmin(float(c.host - 1), uu * float(c.host) - 0.5f));
+                    const int idx = int(std::floor(x));
+                    const int nxt = idx + 1 < c.host ? idx + 1 : c.host - 1;
+                    const float t = x - float(idx);
+                    s += hostTex[idx] * (1.0f - t) + hostTex[nxt] * t;
+                }
+                return s / float(k);
+            };
+            float gridSq = 0.0f, areaSq = 0.0f;
+            for (int j = 20; j < c.host - 20; ++j) {
+                const float u = (float(j) + 0.5f) / float(c.host);
+                const float du = 1.36f / float(c.guest);
+                const float vg = 0.29411766f * console_grid_sample_1d(hostTex.data(), c.host, scale, u) +
+                                 0.3529412f * console_grid_sample_1d(hostTex.data(), c.host, scale, u - du) +
+                                 0.3529412f * console_grid_sample_1d(hostTex.data(), c.host, scale, u + du);
+                const float va = 0.29411766f * area1d(u) + 0.3529412f * area1d(u - du) + 0.3529412f * area1d(u + du);
+                gridSq += vg * vg;
+                areaSq += va * va;
+            }
+            assert(gridSq < areaSq);
+        }
+    }
+    // Mixed-axis stereo (0.75x axis when the other axis > 1): guest texel 4 covers [3.0, 3.75], lying
+    // entirely in host texel 3 (must not clamp guest width to host width and bleed into host texel 2).
+    {
+        std::vector<float> halfAxis(720, 0.0f);
+        halfAxis[3] = 1.0f;
+        int fetches = 0;
+        const float got = console_grid_sample_1d(halfAxis.data(), 720, 0.75f, 4.5f / 960.0f, &fetches, 0.0f, true, false);
+        assert(std::fabs(got - 1.0f) < 1e-5f && fetches == 2);
+    }
+    // Boundary overlap impulse (1441 host over 960 guest): guest texel 479 starts at 718.998958...
+    // and guest texel 480 ends at 722.001041..., so impulses at host texel 718 and 722 must both
+    // contribute (not drop to 0) within float32 ULP at a ~ 719.
+    {
+        std::vector<float> imp(1441, 0.0f);
+        imp[718] = 1.0f;
+        int fetches = 0;
+        const float gotLeft = console_grid_sample_1d(imp.data(), 1441, 1441.0f / 960.0f, 479.5f / 960.0f, &fetches, 0.0f, true);
+        assert(std::fabs(gotLeft - 1.0f / 1441.0f) < 1e-5f && fetches == 3);
+        imp[718] = 0.0f;
+        imp[722] = 1.0f;
+        const float gotRight = console_grid_sample_1d(imp.data(), 1441, 1441.0f / 960.0f, 480.0f / 960.0f, &fetches, 0.0f, true);
+        assert(std::fabs(gotRight - 0.5f / 1441.0f) < 1e-5f && fetches == 3);
+    }
+    // every console-grid helper in both languages early-returns at scale <= 1 and runs the overlap loop above 1
+    const Program both{1u, Fix::GuestTaps}, level0{1u, Fix::GuestTapsLevel0};
+    for (bool msl : {false, true}) {
+        const std::string guard = "    if (scale.x <= 1.001 && scale.y <= 1.001) return ";
+        for (const Program& p : {both, level0}) {
+            std::string src = msl ? "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\nR1f = (tex0.sample(samplr0, uv));\n}\n"
+                                  : "void main() {\nR1f = (texture(textureUnitPS0, uv));\n}\n";
+            assert(rewrite(src, p, msl) == 1);
+            int guards = 0;
+            for (size_t at = src.find(guard); at != std::string::npos; at = src.find(guard, at + 1)) guards++;
+            assert(guards == 4);
+        }
+    }
+    // MSL and GLSL share the single WWHD_GUEST_SAMPLE macro body verbatim for both whole and fractional variants,
+    // and clean up their language macro aliases before the shader entry point.
+    for (bool fractional : {false, true}) {
+        std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\nR1f = (tex0.sample(samplr0, uv));\n}\n";
+        std::string glsl = "void main() {\nR1f = (texture(textureUnitPS0, uv));\n}\n";
+        assert(rewrite(msl, both, true, false, fractional) == 1 && rewrite(glsl, both, false, false, fractional) == 1);
+        auto extract = [&](const std::string& s) {
+            const size_t a = s.find("#define WWHD_GUEST_SAMPLE(FETCH)");
+            const size_t b = s.find(fractional ? "return sum / (sc.x * sc.y);" : "return sum / (k.x * k.y);", a);
+            assert(a != std::string::npos && b != std::string::npos);
+            return s.substr(a, b - a);
+        };
+        assert(extract(msl) == extract(glsl));
+        assert(glsl.find("#undef WWHD_V2") < glsl.find("void main("));
+        assert(msl.find("#undef WWHD_V2") < msl.find("fragment FragmentOut main0"));
+        if (!fractional) assert(glsl.find("cnt.x <= 2.0") == std::string::npos);
+        else assert(glsl.find("cnt.x <= 2.0") != std::string::npos);
+    }
+    // Shadow-twin edge blur always keeps the general fractional helper even when whole is requested.
+    {
+        std::string twin =
+            "void main()\n{\nR0f = passParameterSem0;\n"
+            "R1f = (texture(textureUnitPS0, vec2(R0f.w,R0f.x)));\n"
+            "R2f = (texture(textureUnitPS0, vec2(R0f.y,R0f.x)));\n"
+            "R0f = (texture(textureUnitPS0, vec2(R0f.z,R0f.x)));\n"
+            "passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);\n}\n";
+        assert(rewrite(twin, level0, false, true, false) == 3);
+        assert(twin.find("cnt.x <= 2.0") != std::string::npos);
+    }
 }
 
 // The lit materials' depth-aware upsample of the half-size light buffer: the units they gather from,
@@ -182,17 +387,152 @@ void test_gather_grid() {
     assert(scale_gather_grid(nullptr, 2, 640, 360, 3.0f, 3.0f) == 0);
 }
 
+// Depth-aware shadow softening (render::shadow_edges): the mask's twin translation writes a depth key into
+// A, and the chain's Gaussian weighs every sample by it when the renderer negates the tex0 scale.
+void test_shadow_edges() {
+    // the mask's farthest-depth position and its export, as decompiled
+    const std::string farthest = "R2i.z = floatBitsToInt(mul_nonIEEE1(intBitsToFloat(backupReg1i), -(intBitsToFloat(uf_remappedPS[0].x))));\n";
+    std::string mask = std::string(kGlslSrc);
+    mask.insert(mask.rfind("}"), farthest + "passPixelColor0 = vec4(intBitsToFloat(R4i.x), intBitsToFloat(R4i.y), "
+                                            "intBitsToFloat(R4i.z), intBitsToFloat(R4i.x));\n");
+    // the game's translation: the rays only, the game's mask otherwise (its twins' translation can be keyed)
+    std::string game = mask;
+    assert(rewrite(game, Program{1u, Fix::GatherRays}, false) == 2);
+    assert(game.find("wwhd") != std::string::npos && game.find("wwhdOwnDepth") == std::string::npos &&
+           game.find("wwhdShadowKey") == std::string::npos && game.find("uf_tex0Scale.x < 0.0") == std::string::npos);
+    assert(shadow_keyable(game) && game.find("wwhdShadowKey") == std::string::npos);
+    // the twins' translation: the pixel's own depth for the lookup, and its key in A (B, a shadow term the
+    // materials read, is kept), with no test of the scale's sign
+    assert(rewrite(mask, Program{1u, Fix::GatherRays}, false, true) == 2);
+    assert(mask.find(farthest + "R2i.z = floatBitsToInt(wwhdOwnDepth(textureUnitPS0, "
+                                "intBitsToFloat(uf_remappedPS[0].x), intBitsToFloat(uf_remappedPS[0].y)));") != std::string::npos);
+    // the key at 16 bits: the fraction of a step in R, the 8-bit steps in A
+    assert(mask.find("vec2 wwhdKey = wwhdShadowKey(intBitsToFloat(R2i.z));\npassPixelColor0 = vec4(wwhdKey.x, "
+                     "intBitsToFloat(R4i.y), intBitsToFloat(R4i.z), wwhdKey.y);") != std::string::npos);
+    assert(mask.find("uf_tex0Scale.x < 0.0") == std::string::npos);
+    assert(mask.find("float wwhdOwnDepth(") < mask.find("void main(") && mask.find("vec2 wwhdShadowKey(") < mask.find("void main("));
+    assert(mask.find("wwhdOwnNormal(textureUnitPS0") == std::string::npos);  // no normal line: the game's normal
+    // the twin is smaller than the scene (kShadowTwinScale): each pixel takes its depth from one scene pixel, by
+    // division (exact for 0.75), and its rays move to that pixel's centre in the main body only
+    assert(kShadowTwinScale == 0.75f);
+    assert(mask.find("ivec2(gl_FragCoord.xy / 0.750000 + 0.001)") != std::string::npos);
+    assert(mask.find("vec2 wwhdShift = (floor(gl_FragCoord.xy / 0.750000 + 0.001) + 0.5) * 0.750000 - gl_FragCoord.xy;") >
+           mask.find("void main("));
+    assert(mask.find("vec4 wwhdSem0 = passParameterSem0 + dFdx(passParameterSem0) * wwhdShift.x + "
+                     "dFdy(passParameterSem0) * wwhdShift.y;") != std::string::npos);
+    assert(mask.find("in vec4 passParameterSem0;") != std::string::npos);  // declarations untouched
+    assert(mask.find("R0i = floatBitsToInt(wwhdSem0);") != std::string::npos);
+    // with the normal line: N rebuilt from the pixel's own side of a silhouette
+    const std::string normal = "R126i.z = floatBitsToInt(mul_nonIEEE(intBitsToFloat(R126i.z), intBitsToFloat(PS0i)));\n";
+    std::string withNormal = std::string(kGlslSrc);
+    withNormal.insert(withNormal.rfind("}"), farthest + normal + "passPixelColor0 = vec4(intBitsToFloat(R4i.x), "
+                                             "intBitsToFloat(R4i.y), intBitsToFloat(R4i.z), intBitsToFloat(R4i.x));\n");
+    assert(rewrite(withNormal, Program{1u, Fix::GatherRays}, false, true) == 2);
+    assert(withNormal.find(normal + "{\nvec3 wwhdN = wwhdOwnNormal(textureUnitPS0, ") != std::string::npos);
+    assert(withNormal.find("R127i.x = floatBitsToInt(wwhdN.x); R127i.y = floatBitsToInt(wwhdN.y); "
+                           "R126i.z = floatBitsToInt(wwhdN.z);") != std::string::npos);
+    assert(withNormal.find("vec3 wwhdOwnNormal(") < withNormal.find("void main("));
+    assert(withNormal.find("wwhdShadowKey(intBitsToFloat(R2i.z))") != std::string::npos);
+    // the export in the NaN guard (finiteColorOutputs): keyed, and the key's export guarded too
+    std::string guarded = std::string(kGlslSrc);
+    guarded.insert(guarded.rfind("}"), farthest + "passPixelColor0 = wwhd_finite(vec4(intBitsToFloat(R4i.x), "
+                                                  "intBitsToFloat(R4i.y), intBitsToFloat(R4i.z), intBitsToFloat(R4i.x)));\n");
+    assert(shadow_keyable(guarded) && rewrite(guarded, Program{1u, Fix::GatherRays}, false, true) == 2);
+    assert(guarded.find("vec2 wwhdKey = wwhdShadowKey(intBitsToFloat(R2i.z));\npassPixelColor0 = wwhd_finite(vec4(wwhdKey.x, "
+                        "intBitsToFloat(R4i.y), intBitsToFloat(R4i.z), wwhdKey.y));") != std::string::npos);
+    std::string noExport = kGlslSrc;  // another export: the rays are still fixed, no key
+    assert(!shadow_keyable(noExport));
+    assert(rewrite(noExport, Program{1u, Fix::GatherRays}, false, true) == 2 && noExport.find("wwhdShadowKey") == std::string::npos);
+
+    // the horizontal Gaussian as decompiled: three taps, the centre first
+    const std::string blur =
+        "void main()\n{\nR0f = passParameterSem0;\n"
+        "R1f.xyzw = (texture(textureUnitPS0, vec2(R0f.w,R0f.x)).xyzw);\n"
+        "R2f.xyzw = (texture(textureUnitPS0, vec2(R0f.y,R0f.x)).xyzw);\n"
+        "R0f.xyzw = (texture(textureUnitPS0, vec2(R0f.z,R0f.x)).xyzw);\n"
+        "R0f.x = R0f.x * intBitsToFloat(0x3eb4b4b5) + R123f.w;\n"
+        "passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);\n}\n";
+    // the game's own translation: the console-grid taps alone, as before the option (Original runs none of the twin code)
+    std::string gameBlur = blur, plain = blur;
+    assert(rewrite(gameBlur, Program{1u, Fix::GuestTapsLevel0}, false) == 3 && rewrite_area_taps(plain, 1u, false, true) == 3);
+    assert(gameBlur == plain && gameBlur.find("wwhdEdge") == std::string::npos &&
+           gameBlur.find("uf_tex0Scale.x < 0.0") == std::string::npos);
+    // the twins' translation
+    std::string glsl = blur;
+    assert(rewrite(glsl, Program{1u, Fix::GuestTapsLevel0}, false, true) == 3);
+    for (const char* tap : {"wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 0, vec2(R0f.w,R0f.x))",
+                            "wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 1, vec2(R0f.y,R0f.x))",
+                            "wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 2, vec2(R0f.z,R0f.x))"})
+        assert(glsl.find(tap) != std::string::npos);
+    assert(glsl.find("return wwhdGuestSampleLevel0(t, abs(scale), uv);") != std::string::npos);  // positive: as before
+    // negated: the game's tap is not read, only its position kept for the edge blur
+    assert(glsl.find("wwhdTapUv[i] = uv;\n    if (scale.x < 0.0) return vec4(0.0);\n    return wwhdGuestSampleLevel0(") !=
+           std::string::npos);
+    assert(glsl.find("vec4 wwhdGuestSampleLevel0(sampler2D t") < glsl.find("vec4 wwhdEdgeTap("));
+    assert(glsl.find("vec4 wwhdEdgeBlur(") < glsl.find("void main("));
+    assert(glsl.find("min(abs(plain), abs(cont))") != std::string::npos && glsl.find("r.xw = own.xw;") != std::string::npos);
+    assert(glsl.find("return v.w + v.x / 255.0;") != std::string::npos);  // the key at 16 bits
+    // the key is compared with the pixel's surface continued (its slope), on whole texels
+    assert(glsl.find("float wwhdKeySlope(") < glsl.find("vec4 wwhdEdgeBlur(") &&
+           glsl.find("dot(slope, vec2(q - ivec2(gl_FragCoord.xy)))") != std::string::npos);
+    assert(glsl.find("vec4 v = texture(t, ") == std::string::npos);
+    // the edge blur is pure depth-aware both ways (Hybrid composites untouched Original in draw_shadow_upsample)
+    assert(glsl.find("passPixelColor0 = uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, abs(uf_tex0Scale)) : "
+                     "vec4(R0f.x, R0f.y, R0f.z, R0f.w);") != std::string::npos);
+    assert(glsl.find("w *= clamp(1.5 - 127.5 * min(abs(plain), abs(cont)), 0.0, 1.0);") != std::string::npos);
+    // the export in the NaN guard (finiteColorOutputs): the edge blur's export guarded too
+    {
+        std::string guarded = blur;
+        const std::string out = "passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);";
+        guarded.replace(guarded.find(out), out.size(), "passPixelColor0 = wwhd_finite(vec4(R0f.x, R0f.y, R0f.z, R0f.w));");
+        assert(rewrite(guarded, Program{1u, Fix::GuestTapsLevel0}, false, true) == 3);
+        assert(guarded.find("passPixelColor0 = wwhd_finite(uf_tex0Scale.x < 0.0 ? wwhdEdgeBlur(textureUnitPS0, "
+                            "abs(uf_tex0Scale)) : vec4(R0f.x, R0f.y, R0f.z, R0f.w));") != std::string::npos);
+    }
+    // taps that add the sampler's LOD bias (gfx/sampler_lod_bias.h, MoltenVK) go through the overload taking it
+    {
+        std::string biased = blur;
+        const std::string bias = ",uf_tex0LodBias)";
+        for (size_t at = biased.find(").xyzw);"); at != std::string::npos; at = biased.find(").xyzw);", at + bias.size()))
+            biased.replace(at, 1, bias);
+        assert(rewrite(biased, Program{1u, Fix::GuestTapsLevel0}, false, true) == 3);
+        assert(biased.find("wwhdEdgeTap(textureUnitPS0, uf_tex0Scale, 0, vec2(R0f.w,R0f.x),uf_tex0LodBias)") !=
+               std::string::npos);
+        assert(biased.find("vec4 wwhdEdgeTap(sampler2D t, vec2 scale, int i, vec2 uv, float lodBias)") <
+               biased.find("void main("));
+        assert(biased.find("return wwhdGuestSampleLevel0(t, abs(scale), uv, lodBias);") != std::string::npos);
+    }
+    // Metal keeps the console-grid taps only
+    std::string msl = "fragment FragmentOut main0(FragmentIn in [[stage_in]]) {\n"
+                      "R1f = (tex0.sample(samplr0, float2(R0f.w,R0f.x)));\n}\n";
+    assert(rewrite(msl, Program{1u, Fix::GuestTapsLevel0}, true) == 1 && msl.find("wwhd_guest_sample_level0(tex0") != std::string::npos);
+    // a different blur body is left with the console-grid taps
+    std::string two = "void main() {\nR1f = (texture(textureUnitPS0, vec2(R0f.w,R0f.x)));\n"
+                      "passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);\n}\n";
+    assert(rewrite(two, Program{1u, Fix::GuestTapsLevel0}, false, true) == 1 && two.find("wwhdEdge") == std::string::npos);
+    assert(two.find("passPixelColor0 = vec4(R0f.x, R0f.y, R0f.z, R0f.w);") != std::string::npos);
+}
+
 void test_classification() {
     unsigned char zeros[2112] = {};
     assert(pixel_program(zeros, sizeof zeros).fix == Fix::None);
     assert(pixel_program(zeros, 448).fix == Fix::None);
     assert(pixel_program(zeros, 656).fix == Fix::None);  // the bloom extract's size, another program
+    assert(pixel_program_for(656, 0x3a8d0f3808f1501bull).fix == Fix::GuestTaps);  // the bloom extract
+    assert(pixel_program_for(2112, 0x62ae9ab4cb625546ull).fix == Fix::GatherRays);  // the sun shadow mask
     assert(pixel_program(nullptr, 2112).units == 0);
+    // pixel_program hashes the sizes of the same table pixel_program_for reads
+    for (const KnownProgram& known : kPrograms) {
+        assert(pixel_program_for(known.size, known.hash).fix == known.program.fix);
+        assert(pixel_program_for(known.size + 4, known.hash).fix == Fix::None);
+    }
     assert(gfx::program_kind(zeros, 560, false) == gfx::ProgramKind::Other);  // the point-light passes' sizes
     assert(gfx::program_kind(zeros, 688, false) == gfx::ProgramKind::Other);
     assert(gfx::program_kind(zeros, 656, false) == gfx::ProgramKind::Other);  // the bloom chain's sizes
     assert(gfx::program_kind(zeros, 768, false) == gfx::ProgramKind::Other);
     assert(gfx::program_kind(zeros, 416, false) == gfx::ProgramKind::Other);  // the chain's helpers' size
+    assert(gfx::program_kind(zeros, 448, false) == gfx::ProgramKind::Other);  // the softening chain's sizes
+    assert(gfx::program_kind(zeros, 160, false) == gfx::ProgramKind::Other);
     assert(gfx::program_kind(nullptr, 768, false) == gfx::ProgramKind::Other);
     assert(gfx::size_request(gfx::ProgramKind::BloomHelper).claim == gfx::TargetSize::Internal);  // never claims
     assert(gfx::size_request(gfx::ProgramKind::DepthDownsample).claim == gfx::TargetSize::Internal);
@@ -204,9 +544,11 @@ void test_classification() {
 int main() {
     test_gather_ray_math();
     test_rewrite_gather_rays();
-    test_area_taps_still_rewritten();
+    test_light_buffer_blur();
     test_guest_taps_rewritten();
+    test_console_grid_fractional();
     test_gather_grid();
+    test_shadow_edges();
     test_classification();
     std::puts("area_sample: ok");
     return 0;

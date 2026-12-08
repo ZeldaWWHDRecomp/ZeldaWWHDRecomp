@@ -429,7 +429,9 @@ def copy_texture(w, texture):
     return dst, size
 
 
-def copy_material(w, material, index, name, shader_archive, textures):
+def copy_material(w, material, index, name, shader_archive, textures, rename=None):
+    """`rename`: {source texture name: the name the copy samples instead} (a mod stage's extra material: a kit
+    material cloned to sample a new picture, stage_builder.py)"""
     src, out, data = w.src, w.out, w.data
     dst = w.block(material, 0x4C)
     out.set_rel(dst + 4, append_string(out, name))
@@ -452,22 +454,27 @@ def copy_material(w, material, index, name, shader_archive, textures):
         out.set_rel(dst_shader + offset, w.strings(target)) if target else out.put('i', dst_shader + offset, 0)
     out.set_rel(dst + 0x24, dst_shader)
     ntex, nsamp = data[material + 0x10], data[material + 0x11]
-    refs = src.rel(material + 0x28)
-    dst_refs = w.block(refs, 8 * ntex)
-    for i in range(ntex):
-        t = src.cstr(src.rel(refs + 8 * i))
-        out.set_rel(dst_refs + 8 * i, append_string(out, t))
-        out.set_rel(dst_refs + 8 * i + 4, textures[t])
-    out.set_rel(dst + 0x28, dst_refs)
-    samplers = src.rel(material + 0x2C)
-    dst_samplers = w.block(samplers, 24 * nsamp)
-    entries = []
-    for sname, value in src.dict(src.rel(material + 0x30)):
-        at = dst_samplers + value - samplers
-        out.set_rel(at + 0xC, append_string(out, sname))
-        entries.append((sname, at))
-    out.set_rel(dst + 0x2C, dst_samplers)
-    out.set_rel(dst + 0x30, append_dictionary(out, entries))
+    if ntex or nsamp or src.rel(material + 0x30):
+        refs = src.rel(material + 0x28)
+        dst_refs = w.block(refs, 8 * ntex)
+        for i in range(ntex):
+            t = src.cstr(src.rel(refs + 8 * i))
+            t = rename.get(t, t) if rename else t
+            out.set_rel(dst_refs + 8 * i, append_string(out, t))
+            out.set_rel(dst_refs + 8 * i + 4, textures[t])
+        out.set_rel(dst + 0x28, dst_refs)
+        samplers = src.rel(material + 0x2C)
+        dst_samplers = w.block(samplers, 24 * nsamp)
+        entries = []
+        for sname, value in src.dict(src.rel(material + 0x30)):
+            at = dst_samplers + value - samplers
+            out.set_rel(at + 0xC, append_string(out, sname))
+            entries.append((sname, at))
+        out.set_rel(dst + 0x2C, dst_samplers)
+        out.set_rel(dst + 0x30, append_dictionary(out, entries))
+    else:
+        for offset in (0x28, 0x2C, 0x30):  # a material without textures, samplers or their dictionary (an even colour): none either
+            out.put('i', dst + offset, 0)
     params = src.rel(material + 0x34)
     count = src.u16(material + 0x12)
     dst_params = w.block(params, count * 20) if count else 0
@@ -491,8 +498,10 @@ def copy_material(w, material, index, name, shader_archive, textures):
     return dst
 
 
-def write_model(w, model_at, name, shapes, taken, materials, textures, center):
-    """One output FMDL `name` with the taken triangles of `shapes`, positions relative to `center`."""
+def write_model(w, model_at, name, shapes, taken, materials, textures, center, sources=None, retexture=None):
+    """One output FMDL `name` with the taken triangles of `shapes`, positions relative to `center`.
+    sources: {material name: the source material it is a copy of} (a material not in `materials`);
+    retexture: {material name: {source texture: texture it samples instead}} (copy_material's rename)."""
     src, out = w.src, w.out
     dst_model = w.block(model_at, 0x30)
     out.set_rel(dst_model + 4, append_string(out, name))
@@ -518,7 +527,9 @@ def write_model(w, model_at, name, shapes, taken, materials, textures, center):
         if shapes[si].material not in used_materials:
             used_materials.append(shapes[si].material)
     material_at = dict(materials)
-    dst_materials = [(m, copy_material(w, material_at[m], i, m, name, textures)) for i, m in enumerate(used_materials)]
+    sources, retexture = sources or {}, retexture or {}
+    dst_materials = [(m, copy_material(w, material_at[sources.get(m, m)], i, m, name, textures, retexture.get(m)))
+                     for i, m in enumerate(used_materials)]
     out.set_rel(dst_model + 0x18, append_dictionary(out, dst_materials))
     dst_vertex_array = out.append(bytes(0x20 * len(order)), 4)
     out_shapes, vertices, triangles = [], 0, 0
@@ -598,18 +609,112 @@ def write_model(w, model_at, name, shapes, taken, materials, textures, center):
     return dst_model, triangles, used_materials
 
 
-def copy_animation(w, mname, used_materials, name, dst_model):
+# A material's own scrolling picture (a mod stage room's extra material "scroll", stage_builder.py): a texture SRT row of
+# its own in the model's texture animation, as the game's rows are made (the lava's E3mYOGAN_v: a "texmtx0" parameter with
+# constants for its mode, scale and rotation and two curves, one for each translation, of cubic Hermite segments).
+SCROLL_FRAMES = 600  # the animation's length when the kit model has none (20 s at 30 frames a second)
+
+
+def scroll_shift(speed, frames):
+    """the whole number of picture repeats a scroll of `speed` repeats a second moves over `frames` frames, so the
+    loop's end meets its start (the speed is rounded to that; at least one repeat when it moves at all)"""
+    if not speed:
+        return 0
+    shift = round(speed * frames / 30.0)
+    return shift if shift else (1 if speed > 0 else -1)
+
+
+def hermite(keys):
+    """[(frame, value, slope per frame)] -> the frames and the segments' cubic coefficients (a + b t + c t^2 + d t^3, t
+    0..1 over the segment), the last key's segment flat"""
+    frames, coeffs = [], []
+    for i, (f0, v0, m0) in enumerate(keys):
+        frames.append(float(f0))
+        if i + 1 < len(keys):
+            f1, v1, m1 = keys[i + 1]
+            h = f1 - f0
+            coeffs.append((v0, m0 * h, 3 * (v1 - v0) - (2 * m0 + m1) * h, 2 * (v0 - v1) + (m0 + m1) * h))
+        else:
+            coeffs.append((v0, 0.0, 0.0, 0.0))
+    return frames, coeffs
+
+
+def scroll_curves(spec, frames):
+    """{target offset: (frames, coefficients)} of a "scroll" spec ({"u", "v"} repeats a second, "wobble": {"u", "v"} repeats,
+    "seconds"}) over an animation of `frames` frames (its last frame frames - 1); a translation that neither scrolls nor
+    wobbles has no curve"""
+    last = frames - 1
+    wobble = spec.get('wobble') or {}
+    periods = max(1, round(frames / (30.0 * wobble['seconds']))) if wobble else 0
+    out = {}
+    for axis, target in (('u', 0x10), ('v', 0x14)):
+        shift, amp = scroll_shift(spec.get(axis, 0), frames), float(wobble.get(axis, 0)) if wobble else 0.0
+        if not shift and not amp:
+            continue
+        rate = shift / last
+        if not amp:
+            keys = [(0, 0.0, rate), (last, float(shift), rate)]
+        else:
+            # eight keys a wobble, the sine's own slope at each (the v axis a quarter turn behind the u axis)
+            steps = 8 * periods
+            phase = 0.0 if axis == 'u' else math.pi / 2
+            keys = []
+            for k in range(steps + 1):
+                f = last * k / steps
+                x = 2 * math.pi * periods * f / last + phase
+                keys.append((f, rate * f + amp * math.sin(x), rate + amp * math.cos(x) * 2 * math.pi * periods / last))
+        out[target] = hermite(keys)
+    return out
+
+
+def write_scroll_row(out, dst_row, material, spec, frames, curves_total, params_total):
+    """one scrolling material's row at dst_row (32 bytes there already): its "texmtx0" parameter, the constants mode 0,
+    scale 1 x 1, rotation 0 (and a translation that has no curve 0) and its curves. Returns (curves, parameter bytes)."""
+    from skinned_actor_model import append_string
+    curves = scroll_curves(spec, frames)
+    consts = [(0x0, 0.0), (0x4, 1.0), (0x8, 1.0), (0xC, 0.0)] + [(t, 0.0) for t in (0x10, 0x14) if t not in curves]
+    out.put('HHHH', dst_row, 1, len(curves), len(consts), 0)
+    out.put('II', dst_row + 8, curves_total, params_total * 4)
+    out.set_rel(dst_row + 0x10, append_string(out, material))
+    param = out.append(bytes(16), 4)
+    out.put('HHIHH', param, 0, len(curves), 0, len(consts), 0xFFFF)
+    out.set_rel(param + 12, append_string(out, 'texmtx0'))
+    out.set_rel(dst_row + 0x14, param)
+    if curves:
+        at = out.append(bytes(36 * len(curves)), 4)
+        for i, (target, (keys, coeffs)) in enumerate(sorted(curves.items())):
+            c = at + 36 * i
+            out.put('HHI5f', c, 0, len(keys), target, 0.0, float(frames - 1), 1.0, 0.0, 0.0)
+            out.set_rel(c + 28, out.append(struct.pack('>%df' % len(keys), *keys), 4))
+            out.set_rel(c + 32, out.append(b''.join(struct.pack('>4f', *x) for x in coeffs), 4))
+        out.set_rel(dst_row + 0x18, at)
+    else:
+        out.put('i', dst_row + 0x18, 0)
+    out.set_rel(dst_row + 0x1C, out.append(b''.join(struct.pack('>If', o, v) for o, v in consts), 4))
+    return len(curves), 1  # one parameter (the animation's parameter size counts 4 bytes a parameter)
+
+
+def copy_animation(w, mname, used_materials, name, dst_model, group=0x34, sources=None, scrolls=None):
     """The room's texture animation of BG model `mname`, its rows for `used_materials` only, as the animation `name`
-    of the output model (an island's water: its ripples and flow). None when none of them moves."""
+    of the output model (an island's water: its ripples and flow). None when none of them moves. `group`: the BFRES
+    animation group, 0x34 the texture SRT animations (model.btk), 0x30 the colour animations (model.brk); both are
+    FSHU material animations. sources: {material: the material it is a copy of}: a copy moves as its source does.
+    scrolls: {material: "scroll" spec}: those of used_materials get a texture SRT row of their own instead (group 0x34
+    only), in the kit model's animation or, when it has none, in one of SCROLL_FRAMES frames made for them."""
     src, out = w.src, w.out
-    entries = dict(src.dict(src.rel(0x34))) if src.rel(0x34) else {}
-    require(mname in entries, 'the room has no texture animation for ' + mname)
+    scrolls = {m: v for m, v in (scrolls or {}).items() if m in used_materials} if group == 0x34 else {}
+    entries = dict(src.dict(src.rel(group))) if src.rel(group) else {}
+    require(mname in entries or scrolls, 'the room has no texture animation for ' + mname)
+    if mname not in entries:
+        return scroll_animation(out, name, dst_model, used_materials, scrolls)
     animation = entries[mname]
     require(src.b[animation:animation + 4] == b'FSHU' and 1 < src.u32(animation + 0x10) <= 1000, 'unsupported room texture animation')
     rows = src.rel(animation + 0x2C)
     row_of = {src.cstr(src.rel(rows + i * 32 + 0x10)): rows + i * 32 for i in range(src.u16(animation + 0x14))}
-    kept = [(m, row_of[m]) for m in used_materials if m in row_of]
-    if not kept:
+    sources = sources or {}
+    kept = [(m, row_of[sources.get(m, m)]) for m in used_materials if sources.get(m, m) in row_of and m not in scrolls]
+    extra = [m for m in used_materials if m in scrolls]
+    if not kept and not extra:
         return None
 
     def pointer(dst, original, offset, size):
@@ -618,15 +723,15 @@ def copy_animation(w, mname, used_materials, name, dst_model):
     dst_animation = w.block(animation, 0x34)
     out.set_rel(dst_animation + 4, append_string(out, name))
     out.put('i', dst_animation + 8, 0)
-    out.put('H', dst_animation + 0x14, len(kept))
+    out.put('H', dst_animation + 0x14, len(kept) + len(extra))
     out.put('H', dst_animation + 0x16, 0)
     out.set_rel(dst_animation + 0x24, dst_model)
-    out.set_rel(dst_animation + 0x28, out.append(struct.pack('>%dH' % len(kept), *([0xFFFF] * len(kept))), 4))
+    out.set_rel(dst_animation + 0x28, out.append(struct.pack('>%dH' % (len(kept) + len(extra)), *([0xFFFF] * (len(kept) + len(extra)))), 4))
     out.put('i', dst_animation + 0x30, 0)
-    dst_rows = [w.block(row, 32) for _, row in kept]
-    require(all(dst_rows[i] == dst_rows[0] + 32 * i for i in range(len(kept))), 'room animation rows not contiguous')
+    dst_rows = [w.block(row, 32) for _, row in kept] + [out.append(bytes(32), 4) for _ in extra]
+    require(all(dst_rows[i] == dst_rows[0] + 32 * i for i in range(len(dst_rows))), 'room animation rows not contiguous')
     params_total = curves_total = 0
-    for (material, row), dst_row in zip(kept, dst_rows):
+    for (material, row), dst_row in zip(kept, dst_rows[:len(kept)]):
         # where this row's curves and results begin, after the rows before it (as the game's own animations count them)
         out.put('II', dst_row + 8, curves_total, params_total * 4)
         out.set_rel(dst_row + 0x10, append_string(out, material))
@@ -651,12 +756,49 @@ def copy_animation(w, mname, used_materials, name, dst_model):
             out.set_rel(dst_row + 0x18, dst_curves)
         else:
             out.put('i', dst_row + 0x18, 0)
+    frames = src.u32(animation + 0x10)
+    for material, dst_row in zip(extra, dst_rows[len(kept):]):
+        n, p = write_scroll_row(out, dst_row, material, scrolls[material], frames, curves_total, params_total)
+        curves_total += n
+        params_total += p
     out.put('I', dst_animation + 0x18, params_total * 4)
     out.put('I', dst_animation + 0x1C, curves_total)
     # the baked size, as the game's own animations have it: every curve, a value per frame and its header
     out.put('I', dst_animation + 0x20, curves_total * (src.u32(animation + 0x10) * 4 + 20))
     out.set_rel(dst_animation + 0x2C, dst_rows[0])
     return dst_animation
+
+
+def scroll_animation(out, name, dst_model, used_materials, scrolls):
+    """a texture SRT animation `name` (FSHU, as copy_animation writes them) of SCROLL_FRAMES frames with a row for each
+    scrolling material of used_materials; None when none of them scrolls"""
+    from skinned_actor_model import append_string
+    materials = [m for m in used_materials if m in scrolls]
+    if not materials:
+        return None
+    frames = SCROLL_FRAMES
+    dst = out.append(bytes(0x34), 4)
+    out.b[dst:dst + 4] = b'FSHU'
+    out.set_rel(dst + 4, append_string(out, name))
+    out.put('i', dst + 8, 0)
+    out.put('I', dst + 0xC, 4)  # looping, as the game's room animations
+    out.put('I', dst + 0x10, frames)
+    out.put('HH', dst + 0x14, len(materials), 0)
+    out.set_rel(dst + 0x24, dst_model)
+    out.set_rel(dst + 0x28, out.append(struct.pack('>%dH' % len(materials), *([0xFFFF] * len(materials))), 4))
+    out.put('i', dst + 0x30, 0)
+    rows = [out.append(bytes(32), 4) for _ in materials]
+    require(all(rows[i] == rows[0] + 32 * i for i in range(len(rows))), 'room animation rows not contiguous')
+    curves_total = params_total = 0
+    for material, row in zip(materials, rows):
+        n, p = write_scroll_row(out, row, material, scrolls[material], frames, curves_total, params_total)
+        curves_total += n
+        params_total += p
+    out.put('I', dst + 0x18, params_total * 4)
+    out.put('I', dst + 0x1C, curves_total)
+    out.put('I', dst + 0x20, curves_total * (frames * 4 + 20))
+    out.set_rel(dst + 0x2C, rows[0])
+    return dst
 
 
 # ---- collision --------------------------------------------------------------------------------------

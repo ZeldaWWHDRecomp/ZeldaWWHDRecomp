@@ -29,6 +29,15 @@ static bool parses(const Value& m, std::string& why) {
 }
 
 int main() {
+    {   // a game lamp's lit spot ("light_spot" on a game object): parsed as a mod lamp's, refused when bad
+        std::string why;std::vector<ManifestActor> out;
+        const std::string lamp = R"({"id": "wall", "actor": "game:lamp", "stage": "sea", "room": 11, "position": {"x": 0, "y": 0, "z": 0}, "light_spot": {"spot": {"x": 0, "y": -400, "z": 300}, "radius": 250, "strength": 1.5, "color": "#ffd890"}})";
+        assert(parse_actors(manifest(lamp), out, why) && out[0].game_object() && out[0].light_spot.enabled && out[0].light_spot.radius == 250 &&
+               out[0].light_spot.rgb == 0xFFD890 && out[0].light_spot.spot.y == -400);
+        std::string bad = lamp;bad.replace(bad.find("\"radius\": 250"), 13, "\"radius\": 10");
+        assert(!parses(manifest(bad), why) && why.find("light_spot") != std::string::npos);
+        assert(!parses(manifest(palm("p", R"(, "params": 1)")), why));  // still nothing else
+    }
     std::string why;
     // ---- the port's recipes
     const auto& c = story_game_objects::catalogue();
@@ -115,6 +124,9 @@ int main() {
     assert(!parses(manifest(palm("p"), R"({"game_objects": 99})"), why) && why.find("update the port") != std::string::npos);
     assert(!parses(manifest(palm("p"), R"({"game_objects": "1"})"), why));
     assert(!parses(manifest(palm("p"), R"({"game_objects": 1, "other": 1})"), why) && why.find("unknown requirement") != std::string::npos);
+    // a package whose scenes need steps that wait on an open message or choice (story_scenes_core.h Waiting)
+    assert(parses(manifest(palm("p"), R"({"game_objects": 1, "scene_waits_for_boxes": 1})"), why));
+    assert(!parses(manifest(palm("p"), R"({"game_objects": 1, "scene_waits_for_boxes": 2})"), why) && why.find("scene_waits_for_boxes must be 1") != std::string::npos);
     // only catalogued ids, and nothing but a placement
     assert(!parses(manifest(R"({"id": "x", "actor": "game:castle", "stage": "sea", "room": 1, "position": {"x": 0, "y": 0, "z": 0}})"), why) &&
            why.find("not in the game objects catalogue") != std::string::npos);
@@ -140,10 +152,10 @@ int main() {
     // the per-room count (shared with the other actors)
     {
         std::string list;
-        for (int i = 0; i < 17; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
-        assert(!parses(manifest(list), why) && why.find("16 per room") != std::string::npos);
+        for (int i = 0; i < 65; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
+        assert(!parses(manifest(list), why));  // (over 64 actors per mod too)
         list.clear();
-        for (int i = 0; i < 16; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
+        for (int i = 0; i < 64; i++) list += (i ? "," : "") + palm("p" + std::to_string(i));
         assert(parses(manifest(list), why));
     }
     // the room budget: every instance, each archive once (a test catalogue with heavy objects)
@@ -165,10 +177,10 @@ int main() {
     // across enabled packages: the per-room count adds up
     {
         std::string a, b;
-        for (int i = 0; i < 8; i++) a += (i ? "," : "") + palm("a" + std::to_string(i));
-        for (int i = 0; i < 9; i++) b += (i ? "," : "") + palm("b" + std::to_string(i));
+        for (int i = 0; i < 32; i++) a += (i ? "," : "") + palm("a" + std::to_string(i));
+        for (int i = 0; i < 33; i++) b += (i ? "," : "") + palm("b" + std::to_string(i));
         std::vector<std::pair<std::string, Value>> packages = {{"one", manifest(a)}, {"two", manifest(b)}};
-        assert(!world_manifest::validate_world_packages(packages, why) && why.find("16 actors") != std::string::npos);
+        assert(!world_manifest::validate_world_packages(packages, why) && why.find("take 65 points of the 64 a room holds (65 game:palm x 1)") != std::string::npos);
         packages.pop_back();
         assert(world_manifest::validate_world_packages(packages, why));
     }

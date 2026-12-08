@@ -11,8 +11,30 @@ randomizer are USA only.
 ## Make a randomized game in the game
 
 In the game, open **Settings > Randomizer** (Esc opens Settings on a computer):
-- **New randomized game**: choose **Beginner**, **Standard** or **Everything**, type a seed name
-  (or leave it empty for a new random one), or paste a **Permalink** instead (its settings and seed).
+- **New randomized game**: choose **Beginner**, **Standard** or **Everything** (**Settings for a
+  new game**: they apply to the game made next, not to the one you play), type a seed name (or leave
+  it empty for a new random one), or paste a **Permalink** instead: it brings all its settings
+  (entrance randomizer included) and its seed, and the preset is not used.
+- **Customize...** (on a computer) shows every setting, on the same eight pages as the setup window
+  (where items can be, dungeons, entrances, hints, hearts and spoils, convenience, starting gear,
+  excluded locations): checkboxes, sliders
+  and lists, with the mouse, the keyboard or a controller. A preset fills them all; any change makes
+  them "custom"; the entrance randomizer is summed up above the pages. **Permalink of these
+  settings** is the randomizer's own permalink of them (**Copy this permalink**), and a permalink
+  pasted there with **Use this permalink** fills the settings and the seed name. **New seed** picks a
+  new seed name. The settings are kept for the next start (in `randomizer/game-settings` of the data
+  folder: the game's own, separate from the setup window's). Settings marked "yours: not in the
+  permalink" (camera, HUD and the like) are your preferences: they don't change the game a permalink
+  makes. **Starting gear** is what every game starts with: a checkbox per item, a count for the
+  progressive items and the small keys (Progressive Sword 0 to 4, bow, bombs, shield, sail, songs,
+  pearls, Triforce shards, dungeon items...), with **The randomizer's default** (the Hero's Sword, a
+  shield, magic, the Swift Sail, the Ballad of Gales and the Song of Passing) and **None**. Every
+  game also starts with the Wind Waker and Wind's Requiem; Swordless takes the sword and the
+  Hurricane Spin out, and a swordless game can't start with them. **Excluded locations** lists every
+  location by place (dungeons first), with a search and **Exclude all** / **Exclude none** per
+  place: an excluded location holds no item the game needs. Both are part of the permalink, as in
+  the PC randomizer, and the line above the pages sums them up. **Presets only** goes back to the presets. On Android the presets and a pasted permalink
+  stay the choices; the setup window has every setting too (see [In the setup window](#in-the-setup-window)).
 - **Make this game**: setup makes it from your installed game in the background while you keep
   playing, checks it and builds it. The page shows what it is doing; **Cancel** stops it (on a
   computer). If it can't be made, the page says why; the game you play stays as it is.
@@ -21,8 +43,18 @@ In the game, open **Settings > Randomizer** (Esc opens Settings on a computer):
   its own saves; **Later** keeps playing what you play now, and the next start plays the new game.
 
 The same page shows:
-- this game's seed hash words and permalink;
-- the games already built, to play from the next start (on a computer), including the game as it is;
+- this game's seed hash words and permalink, and what its settings are: the preset they are, or
+  "custom" with the closest preset, the entrance randomizer (for example "Entrances: dungeons, caves;
+  mixed") and the other settings that differ from that preset. Setup reads them from the seed's own
+  settings when it makes it (for a game made with an earlier release: when it makes the next one or
+  its Randomized games page opens; until then the page says they are the permalink's);
+- every randomized game: the ones already built can be played from the next start, as can the
+  game as it is, and **Remove...** deletes one you don't want any more, also one whose files are missing or that was never
+  built (**Remove all ... whose files are missing...** when there are several). It asks first and says what goes: the
+  game's files and its spoiler log. Its saves and save states stay; to play them again, the same game has to be
+  made (or imported) again, so the question can copy its permalink. The game you are playing can't be removed. If it
+  was the game the next start plays, the game as it is plays instead. A file that can't be deleted (another
+  program has it open) is named, and the game stays in the list to remove again;
 - the spoiler log, after a question: the way to the end, every location, entrances, hints,
   charts, and a map of the sea chart's squares with the places of the locations. Setup reads
   those places from your own game files.
@@ -35,9 +67,13 @@ The decomp version can't make randomized games; start the normal game for them.
 
 ## In the setup window
 
+The setup window opens when the game is not prepared yet, or when you hold **Shift** while starting
+Wind Waker HD (Windows, macOS) or start it with `--setup` (any computer, the way on Linux; for example
+`./wind-waker-hd --setup`). Choose **Randomized games (TWWHD Randomizer)...**.
+
 **Randomized games (TWWHD Randomizer)** has the same, and more:
 - **New game** has the presets, the seed name, the permalink (copy, or paste one), and every
-  setting on six pages. **Make this game** makes and builds it; the game plays it from its next
+  setting on eight pages, the starting gear and the excluded locations among them. **Make this game** makes and builds it; the game plays it from its next
   start.
 - **Games** lists the game as it is and every randomized game made or imported, each with
   **Play this**, **Copy permalink**, **Spoiler log...** (it asks first) and **Delete...** (asks
@@ -49,6 +85,17 @@ The game's **Settings > Randomizer** works the same on a game set up on the phon
 setup makes and builds the randomized game in the background while you play (its notification
 shows the progress and can pause it, for example when the phone gets hot). The first randomized
 game takes about as long as the first setup. When it is ready, close the app and open it again.
+
+The page has the same list of games, with **Remove...** and its question (Android's Back closes only the question). The
+phone keeps fewer builds than a computer: the game the next start plays, the one before it and the game as it is.
+Those have **Play from the next start**; for an older game the row says that its build is gone, and
+**Copy its permalink** there helps to make it again (an imported seed is imported again). While the phone's setup is
+working, nothing can be removed.
+
+An app update (or the code-mod switch) builds the game again that the next start plays, the game as it is or a randomized
+game, and that game stays chosen. A randomized game keeps its files then, and so its saves. The game played before
+it keeps its files and saves too, but its build goes: the list says so. A randomized game that is still being made
+during an update is finished and then becomes the chosen one, as without the update.
 
 The setup screen has **Randomized game...** too, once the game is set up:
 - choose a preset and a seed name, or paste a permalink;
@@ -138,7 +185,11 @@ python3 tools/installer/setup.py --delete-seed 2 --yes
 python3 tools/installer/setup.py --import-seed /path/to/official-output  # a seed from the official randomizer
 ```
 
-Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs.
+Seeds are kept in `data/randomizer/seeds/<id>/` with their spoiler logs. Delete them in the game (Settings >
+Randomizer, Remove...) or in setup (Randomized games, Delete..., or `--delete-seed`), not by hand: a seed
+whose folder was deleted anyway is listed as missing (`--list-seeds`: `"missing": true`), the game starts the
+normal game in its place, and Remove..., Delete... and `--delete-seed` forget it (also when it was the one
+being played). Its saves stay.
 
 Maintainers: the compatibility profiles and how a new randomizer variant is reviewed are in
 [randomizer-maintainers.md](randomizer-maintainers.md).

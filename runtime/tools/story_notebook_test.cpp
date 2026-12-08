@@ -1094,7 +1094,7 @@ void test_game_font() {
     font::Prompts gc;
     gc.face = font::Prompts::GameCube;
     const game_glyph::Bitmap gamecube = font::button_picture(&icon, 0, gc, 20);
-    assert(gamecube.width == 64 && gamecube.rgba[(48 * 64 + 32) * 4] == 0x58); // GC A art overrides font icon
+    assert(gamecube.width == 64 && gamecube.rgba[(48 * 64 + 32) * 4] == button_glyphs::kGameCubeA >> 24); // GC A art overrides font icon
     font::Prompts xbox;
     xbox.face = font::Prompts::Xbox, xbox.colours = true;
     const game_glyph::Bitmap green = font::button_picture(&icon, 0, xbox, 20);
@@ -1209,6 +1209,56 @@ void test_caption() {
     assert(style::resolve({m}, &art)[0].text == "art:info@740x276");
     auto box = style::compose(art, "nb:info", 370, 138);
     assert(box && box->width == 370 && box->rgba[(69 * 370 + 185) * 4 + 3] == 255);
+}
+
+// an item get's caption leaves Link to the player
+void test_item_note() {
+    assert(ItemNote::seconds("Short.") == 4 && ItemNote::seconds(std::string(75, 'x')) == 6 && ItemNote::seconds(std::string(200, 'x')) == 8);
+    auto with = [](uint32_t buttons, bool touch = false) {
+        PadInput p;
+        p.buttons = buttons, p.touch = touch;
+        return p;
+    };
+    ItemNote n;
+    n.step(with(kPadB | kPadX), false, 0.03f);  // B held (a spin attack charging) as the item comes
+    n.show("Rime Boomerang", "It comes back.");
+    assert(n.open() && n.drawn());
+    // everything goes to the game: the B held before it, other buttons
+    assert(n.step(with(kPadB | kPadX), false, 0.03f) == Sound::None && n.open() && !n.taken() && !n.takes_touch());
+    assert(n.step(with(0), false, 0.03f) == Sound::None && n.step(with(kPadX | kPadUp), false, 0.03f) == Sound::None && n.open() && !n.taken());
+    // a new press of B closes it and isn't the game's until it is let go; X beside it is
+    assert(n.step(with(kPadX | kPadB), false, 0.03f) == Sound::Close && !n.open() && n.taken() == kPadB);
+    n.step(with(kPadB), false, 0.03f);
+    assert(n.taken() == kPadB);
+    n.step(with(0), false, 0.03f);
+    assert(!n.taken());
+    n.step(with(kPadB), false, 0.03f);
+    assert(!n.taken());  // the next one is
+    // a tap
+    n.step(with(0), false, 0.03f);
+    n.show("x", "y");
+    assert(n.step(with(0, true), false, 0.03f) == Sound::Close && n.takes_touch());
+    n.step(with(0), false, 0.03f);
+    assert(!n.takes_touch());
+    // while an event runs it is out of sight, takes nothing and its time stands still
+    n.show("x", "y");
+    for (int k = 0; k < 400; ++k) assert(n.step(with(k % 2 ? kPadA : 0), true, 0.05f) == Sound::None);
+    assert(n.open() && !n.drawn() && n.draw().empty() && !n.taken());
+    n.step(with(kPadA), true, 0.05f);
+    assert(n.step(with(kPadA), false, 0.05f) == Sound::None && n.drawn());  // the A that ended the talk doesn't close it
+    // it goes by itself
+    int reads = 0;
+    while (n.open() && reads < 1000) n.step(with(0), false, 0.05f), ++reads;
+    assert(reads >= 78 && reads <= 82);
+    // its picture: the same box, smaller, at the top between the hearts and the buttons, nothing dark behind it
+    n.show("Rime Boomerang", "It flies out, freezes what it meets for a while and comes back to your hand. Cold water carries you while it is frozen.");
+    for (int k = 0; k < 10; ++k) n.step(with(0), false, 0.03f);  // (its opening)
+    bool box = false;
+    for (const Command& c : n.draw()) {
+        assert(c.x >= 340 && c.y >= 0 && c.y < 240 && c.w < 900);
+        box |= c.kind == Command::Picture && c.y < 20 && c.w > 450 && c.w < 530;
+    }
+    assert(box);
 }
 
 // the painted frame and pieces (story_notebook_art.h) and the page laid out on them
@@ -1733,6 +1783,44 @@ void test_takeover_hooks() {
         pad(back);
         assert(!page_open() && !caption_open());
         pad(none);
+        // an item get's caption: the stick and the other buttons stay the game's, on both controllers
+        Cpu cpu{};
+        back.buttons = 0x4000;
+        for (int k = 0; k < 40; ++k) pad(none, &cpu);  // (the closed caption's fade)
+        assert(show_get("Old coin", "Worn.", "an item get") && note_open() && !page_open() && !show_get("x", "y", "an item get"));
+        input::PadState play;
+        play.ly = 1, play.buttons = 0x2000;  // forwards, X
+        input::PadState seen = play;
+        pad(seen, &cpu);
+        assert(seen.ly == 1 && seen.buttons == 0x2000 && note_open());
+        st8(kPlayObj + 0x5292, 1);  // an event: A goes on with the talk, the caption waits
+        seen = back, pad(seen, &cpu);
+        assert(seen.buttons == 0x4000 && note_open());
+        seen = none, pad(seen, &cpu);
+        st8(kPlayObj + 0x5292, 0);
+        pad(seen, &cpu);
+        seen = play, seen.buttons |= 0x4000;
+        input::PadState other = seen;
+        pad(seen, &cpu);
+        mute(other);
+        assert(!note_open() && seen.ly == 1 && seen.buttons == 0x2000 && other.ly == 1 && other.buttons == 0x2000);
+        seen = none, pad(seen, &cpu);
+        seen = back, pad(seen, &cpu);
+        assert(seen.buttons == 0x4000);
+        seen = none, pad(seen, &cpu);
+        // the Pro Controller, read before the GamePad: a held B stays the game's, the press that closes it isn't
+        auto both = [&](const input::PadState& p) {  // what the game gets from the Pro Controller
+            input::PadState pro = p, gamepad = p;
+            mute(pro);
+            pad(gamepad, &cpu);
+            return pro;
+        };
+        both(back);
+        assert(show_get("Old coin", "Worn.", "an item get"));
+        assert(both(back).buttons == 0x4000 && both(back).buttons == 0x4000 && both(none).buttons == 0 && note_open());
+        assert(both(play).buttons == 0x2000 && both(play).ly == 1);
+        assert(both(back).buttons == 0 && !note_open() && both(back).buttons == 0 && both(none).buttons == 0);
+        assert(both(back).buttons == 0x4000 && both(none).buttons == 0);
     }
     st8(kNpc + 0x905, 5);  // the harbour lady, at the harbour (stage "sea", room 11)
     st8(kNpc + 0x326, 11);
@@ -2539,6 +2627,7 @@ int main() {
     test_style();
     test_page_feel();
     test_caption();
+    test_item_note();
     test_framed();
     test_npc_catalogue();
     test_takeover_rules();

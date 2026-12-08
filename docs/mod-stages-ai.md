@@ -113,7 +113,8 @@ light, the camera, the doors and the kit room. `title` gives the stage a dungeon
 ```
 
 `check_stage` lists problems such as a room nobody can reach, a locked door without a key before it, or a
-model without UVs. `rebuild_stage` builds the stage. When a kit material name is wrong, its result names the
+model without UVs, and a hub that loads too many large rooms at once (see
+[Memory](mod-stages.md#memory)). `rebuild_stage` builds the stage. When a kit material name is wrong, its result names the
 materials the kit room has. The screenshot shows the room as the player sees it.
 
 ### 4. Look and adjust
@@ -122,6 +123,9 @@ The assistant looks at the screenshot and decides what to change. For example:
 
 - **The floor looks like the wall.** It maps the materials to the kit's:
   `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/materials", "value": {"floor": "<a kit floor material>", "wall": "<a kit wall material>"}}}`.
+  A wall or roof edge Link must not grab (he walks on it but can't pull himself up from its edge):
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/surfaces/roof", "value": {"wall": "no_grab"}}}`
+  (mod-stages.md "Surfaces": also `climb`, `ground: abyss`, `pass: [camera]`, `shadows: false`).
 - **The room is too dark, or the wrong shape.** It changes the model in Blender, exports it again, runs
   `import_ground` with the same file (replacing the old one), and then `rebuild_stage`.
 
@@ -167,6 +171,20 @@ for sharing the mod.
   plan.
 - For a place in the open (an island in the sky, a mountain top), ask for a template with a sky first:
   `{"command": "list_stage_templates", "params": {"sky": true, "door": "boss"}}`.
+- A trench that drains when a switch is set: model the water full (its `col_water` faces and the kit's sea
+  materials at the surface, a floor under it), then give the room a `water` with the switch and the drained level:
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/0/water", "value": {"switch": "drain", "level": -230,
+  "camera": {"position": {…}, "target": {…}}}}}` ([Water that drains and fills](mod-stages.md#water-that-drains-and-fills)).
+  `set_stage_switch` turns the switch on and off while you test.
+- A crystal switch that unlocks something out of sight: give it a `camera` (`position`, `target`, `seconds`), and the game
+  shows it the first time the crystal is struck
+  ([A crystal switch's camera shot](mod-stages.md#a-crystal-switchs-camera-shot)). Strike it in the game and take a
+  screenshot two seconds later to see that the target is in the picture.
+- A spiral stair or a narrow shaft where the camera pushes into the walls: give the room a camera zone, the game's own
+  camera areas. For a spiral, a `look_at_link` path of eyes behind Link along the stair with `"stick_follows_camera": true`:
+  `{"command": "set_stage_field", "params": {"stage": "keep", "field": "rooms/1/cameras", "value": [{"id": "stair", "box": {…},
+  "style": "look_at_link", "stick_follows_camera": true, "path": [{"at": {…}, "eye": {…}}, …]}]}}`
+  ([Camera zones](mod-stages.md#camera-zones)). Walk it with a steady stick and take screenshots on the way down.
 - Keep a room under 20000 triangles. Blocky shapes with bevelled edges read well with the game's textures.
 - If a rebuild fails, its result says why (a material name, an exit box without floor, a room over budget),
   and the assistant can fix that directly.

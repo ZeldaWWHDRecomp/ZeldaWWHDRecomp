@@ -13,18 +13,20 @@
 namespace mod_actor::behavior {
 inline constexpr uint32_t Version=1,MaxUserdata=256;
 inline constexpr size_t MaxRegistrations=128,MaxBindings=128,MaxTickets=128;
-enum class Event:uint32_t {Create,Execute,Draw,Talk,Hit};
+enum class Event:uint32_t {Create,Execute,Draw,Talk,Hit,Posed};
 enum class Creation:uint32_t {New,Restored};
 struct Table {
     uint32_t size=32,version=Version,userdata_size=0;
     uint32_t create=0,execute=0,draw=0,talk=0,on_hit=0;
+    uint32_t posed=0;  // version 2 (size 36)
     uint32_t function(Event event)const {
         switch(event){case Event::Create:return create;case Event::Execute:return execute;
-            case Event::Draw:return draw;case Event::Talk:return talk;case Event::Hit:return on_hit;}
+            case Event::Draw:return draw;case Event::Talk:return talk;case Event::Hit:return on_hit;case Event::Posed:return posed;}
         return 0;
     }
 };
-static_assert(sizeof(Table)==32);
+inline constexpr uint32_t TableBytes=32,TableBytes2=36;
+static_assert(sizeof(Table)==TableBytes2);
 struct Identity {uint32_t process_id=0,declaration_token=0;uint64_t epoch=0;};
 struct Binding {
     uint32_t handle=0;std::string owner;Identity identity;Creation creation=Creation::New;uint32_t userdata_size=0;
@@ -68,11 +70,11 @@ public:
     template<class OwnedFunction>
     bool register_behavior(const std::string& owner,uint32_t token,const Table& table,OwnedFunction&& owned){
         if(registering_||owner.empty()||owner.size()>64||!token||!pending_.empty()||registrations_.size()>=MaxRegistrations||
-            table.size!=sizeof(Table)||table.version!=Version||table.userdata_size>MaxUserdata||!table.create||!table.execute||
+            !((table.size==TableBytes&&table.version==Version&&!table.posed)||(table.size==TableBytes2&&table.version==2))||table.userdata_size>MaxUserdata||!table.create||!table.execute||
             registrations_.contains({owner,token}))return false;
         registering_=true;
         struct Guard{bool& active;~Guard(){active=false;}} guard{registering_};
-        for(uint32_t fn:std::array<uint32_t,5>{table.create,table.execute,table.draw,table.talk,table.on_hit})
+        for(uint32_t fn:std::array<uint32_t,6>{table.create,table.execute,table.draw,table.talk,table.on_hit,table.posed})
             if(fn&&!owned(owner,fn))return false;
         return registrations_.emplace(Key{owner,token},Registration{table,false}).second;
     }

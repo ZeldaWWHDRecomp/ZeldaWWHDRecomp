@@ -11,6 +11,9 @@
 #include "stereo.h"
 #include "input.h"
 #include "interp.h"
+#if WWHD_DECOMP
+#include "t60/t60.h"  // (Frame rate: true logic, saved as t60Steps)
+#endif
 #include "framegen.h"
 #include "overlay/hostui.h"
 #include "platform/host.h"
@@ -236,8 +239,13 @@ void graphics_changed() {
     put("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"}, std::to_string(render::horizon_haze()));
     put("cloudShadows", {"WWHD_CLOUD_SHADOWS"}, render::cloud_shadows() ? "1" : "0");
     put("fullLight", {"WWHD_FULL_LIGHT"}, render::full_light() ? "1" : "0");
+    put("sharpText", {"WWHD_SHARP_TEXT"}, render::sharp_text() ? "1" : "0");
+    put("shadowEdges", {"WWHD_SHADOW_EDGES"}, render::shadow_edges() ? "1" : "0");
+    put("shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"}, render::shadow_rims() ? "1" : "0");
     put("cloudStyle", {"WWHD_CLOUD_STYLE"}, std::to_string(render::cloud_style()));
     put("fxaa", {"WWHD_FXAA"}, gfxvk::fxaa_enabled() ? "1" : "0");
+    put("sharpen", {"WWHD_SHARPEN"}, std::to_string(render::sharpen()));
+    put("vibrance", {"WWHD_VIBRANCE"}, std::to_string(render::vibrance()));
 #ifdef __ANDROID__
     // the player's choice: the phone pauses interpolation by itself (platform/perf_hint.cpp)
     put("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"}, perf_hint::fps60_chosen() ? "1" : "0");
@@ -251,6 +259,10 @@ void graphics_changed() {
     put("fpsGenerated", {"WWHD_FRAMEGEN"}, framegen::chosen() ? "1" : "0");  // 60 fps (generated, framegen.h)
     put("fps60Paced", {"WWHD_INTERP_PACED"}, interp::paced_interpolation_at(60) ? "1" : "0");
     put("fpsHighPaced", {"WWHD_INTERP_PACED"}, interp::paced_interpolation_at(120) ? "1" : "0");
+    put("displayVrr", {"WWHD_DISPLAY_VRR"}, interp::vrr_chosen() ? "1" : "0");  // 90 fps: FreeSync / G-Sync display
+#if WWHD_DECOMP
+    put("t60Steps", {"WWHD_T60_STEPS"}, std::to_string(t60::requested_n()));  // true logic: steps per 30 Hz frame
+#endif
     put("scaleFilter", {"WWHD_SCALE_FILTER"}, std::to_string(gfxvk::scale_filter()));
     put("vkPresentMode", {"WWHD_VK_PRESENT_MODE"}, std::to_string(gfxvk::present_mode()));
     put("vkDevice", {"WWHD_VK_DEVICE"}, gfxvk::device_setting());
@@ -312,13 +324,22 @@ void load_saved_options() {
     if (saved("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) render::set_horizon_haze((float)num("horizonHaze"));
     if (saved("cloudShadows", {"WWHD_CLOUD_SHADOWS"})) render::set_cloud_shadows(num("cloudShadows") != 0);
     if (saved("fullLight", {"WWHD_FULL_LIGHT"})) render::set_full_light(num("fullLight") != 0);
+    if (saved("sharpText", {"WWHD_SHARP_TEXT"})) render::set_sharp_text(num("sharpText") != 0);
+    if (saved("shadowEdges", {"WWHD_SHADOW_EDGES"})) render::set_shadow_edges(num("shadowEdges") != 0);
+    if (saved("shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims(num("shadowRims") != 0);
     if (saved("cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style((int)num("cloudStyle"));
     if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);
+    if (saved("sharpen", {"WWHD_SHARPEN"})) render::set_sharpen((float)num("sharpen"));
+    if (saved("vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance((float)num("vibrance"));
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));
     if (saved("fps60", {"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) interp::set_mode((int)num("fps60"));
     if (saved("fpsGenerated", {"WWHD_FRAMEGEN"})) framegen::set_chosen(num("fpsGenerated") != 0);  // (after fps60: it clears it)
     if (saved("fps60Paced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(60, num("fps60Paced") != 0);
     if (saved("fpsHighPaced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(120, num("fpsHighPaced") != 0);
+    if (saved("displayVrr", {"WWHD_DISPLAY_VRR"})) interp::set_vrr_chosen(num("displayVrr") != 0);
+#if WWHD_DECOMP
+    if (saved("t60Steps", {"WWHD_T60_STEPS"})) t60::load_saved_n((int)num("t60Steps"));  // (WWHD_T60_STEPS wins)
+#endif
     if (saved("scaleFilter", {"WWHD_SCALE_FILTER"})) gfxvk::set_scale_filter((int)num("scaleFilter"));
     if (saved("vkPresentMode", {"WWHD_VK_PRESENT_MODE"})) gfxvk::set_present_mode((int)num("vkPresentMode"));
 #ifdef __ANDROID__

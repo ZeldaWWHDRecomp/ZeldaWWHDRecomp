@@ -114,10 +114,16 @@ public class SetupService extends Service {
         else startForeground(NOTIFICATION, initial);
         lastNotification = null; // Replace the initial text even when resuming the same phase.
         try {
+            String action = intent == null ? null : intent.getAction();
+            // an update or a rebuild is for the game the next start plays (also after a choice made by an earlier app);
+            // what the player paused stays paused until Resume
+            File paused = SetupStore.current(this);
+            if (!running && !PAUSE.equals(action) &&
+                    (RESUME.equals(action) || paused == null || !new File(paused, "manual-pause.json").exists()))
+                AndroidGame.followChoice(this, true);
             File selected = SetupStore.current(this);
             if (selected == null) throw new IOException("Choose a game dump before starting setup");
             if (running && !selected.equals(job)) throw new IOException("Another setup job is still running");
-            String action = intent == null ? null : intent.getAction();
             // An automatic start (the setup screen's recovery check, an update) sent while a run was ending: the
             // run has finished meanwhile (the setup screen saw "preparing models" as the models step's last
             // attempt closed). A finished setup with nothing to rebuild starts nothing.
@@ -297,6 +303,12 @@ public class SetupService extends Service {
                     ready.optBoolean("decomp_only", false) != version.equals(GameVersion.DECOMP))
                     throw new IOException("Completed build belongs to different setup inputs");
                 if (!active.equals(SetupStore.current(this))) throw new IOException("The selected setup job changed");
+                if (AndroidGame.choiceMoved(this, active)) {
+                    // (its own build is made the next time setup starts: followChoice)
+                    Log.i("wwhd-setup", "another game was chosen while this one was built: the choice stays");
+                    host("complete", null, null);
+                    throw new Finished();
+                }
                 host("activating", null, null);
                 checkPause(active);
                 JSONObject randomized = ready.optJSONObject("randomizer");

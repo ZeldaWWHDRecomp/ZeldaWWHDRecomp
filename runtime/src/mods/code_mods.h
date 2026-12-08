@@ -18,6 +18,10 @@ bool restart(std::string& error);
 // Starts this executable again with the arguments it was started with and ends this process (the world
 // editor's Restart and return). False (and why) where the game can't start itself (Android).
 bool relaunch(std::string& error);
+// A randomized game's build whose files are gone (main.cpp): the normal game becomes the one the game starts (its
+// build when it is ready, else the installed executable; randomizer_fallback.h) and starts now, ending this process.
+// False (and why) where it can't (Android: the setup screen chooses).
+bool play_normal_game(std::string& error);
 void request(bool on, const std::string& pending_mod = {}); // confirmation is shown in the Mods page
 Status status();
 void begin();

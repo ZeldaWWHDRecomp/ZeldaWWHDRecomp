@@ -1,0 +1,5 @@
+# A stand-in line for a message the game's text doesn't have (issue #740; mods/message_fallback.cpp): a numeric
+# message label no message set has (a text mod's or a seed's pack without it) no longer stalls the event that shows it.
+# builds: USA, EU, JP
+025F50E8  # hdMsgResMgr getMessage(manager, out, set name, label): a missing numeric label gets a stand-in message
+0273A2E8  # MSBT text of a label index: the stand-in's text is a generic line while it is shown

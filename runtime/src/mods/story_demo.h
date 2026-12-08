@@ -20,7 +20,7 @@
 
 struct Cpu;
 namespace story_demo {
-inline constexpr uint32_t kArenaBytes = 0xF80 + 0xC000 + 0x80 + 0x100 + 0x40 + 0xC00 + 0x10;  // ... + light, attach, scratch, large event image, kept words
+inline constexpr uint32_t kArenaBytes = 0xF80 + 0xC000 + 0x80 + 0x100 + 0x40 + 0xC00 + 0x10 + 0x100 + 0xA0 + 0x80;  // + residents' held methods  // ..., carried cast, a floor check  // ... + light, attach, scratch, large event image, kept words
 inline constexpr char kVirtualArchive[] = "ModDemo";  // <= 11 characters: mDemoArcName is char[12]
 using Call = uint32_t (*)(Cpu*, uint32_t, std::initializer_list<uint32_t>);
 void configure(uint32_t arena, Call call, void (*original)(Cpu*, uint32_t));
@@ -45,6 +45,19 @@ Poll poll(Cpu* c);
 // Ends a demo early (skip, abort, state load) and restores the stage's event list. Safe to call
 // any time; does nothing without a demo record in guest memory.
 void release(Cpu* c, const char* reason);
+// The camera's frame after the game removed our finished demo and before poll() has released it: writes the demo's
+// last framing (target, eye) into the camera's view and returns true; false otherwise (no demo, or it still runs).
+bool hold_last_shot(uint32_t camera);
+void forget_last_shot();  // a camera step, the scene's end: the held last shot goes
+void scene_ended();       // the scenes ended (not a chain): room actors a demo hid at its end are drawn again
+inline constexpr uint32_t kNoFrame = 0xFFFFFFFFu;
+uint32_t playing_frame();  // the demo's frame while the game plays it, else kNoFrame
+bool waiting_at_message();  // a demo message is up and the demo waits for the press
 bool active();       // a demo record exists in guest memory (not counting one that is being cleared)
 void tick(Cpu* c);   // once per logic step: finishes clearing a released demo (archives back after a few frames)
+// After Link's demo setup (daPy_lk_c::setDemoData, each step): while a mod demo plays whose Link has "look_at", his
+// head and eyes follow that actor through the game's own head code (getDemoLookActor: his demo's param0 1, the
+// event's Pt1); the event's Pt1 is given back when the look ends or the demo goes. Game thread.
+void link_demo_data(Cpu* c, uint32_t link);
+uint32_t look_pt1();  // the process id link_demo_data put in the event's Pt1 (0xFFFFFFFF none)
 }  // namespace story_demo

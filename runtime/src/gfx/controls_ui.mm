@@ -25,6 +25,7 @@
 #include "../input.h"
 #include "../mods/manager.h"
 #include "../mods/mods.h"
+#include "../mods/camera_mouse.h"
 #include "../mods/game_settings.h"
 #include "../input_map.h"
 #include "../runtime.h"
@@ -38,6 +39,11 @@ using namespace input_map;
 
 static NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()]; }
 static NSString* ns(const char* s) { return [NSString stringWithUTF8String:s]; }
+static NSString* const kPromptColoursTip = @"For the Xbox and Nintendo looks. Xbox: green A, red B, blue X and yellow Y. GameCube: the same letters and layout "
+                                           @"in the GameCube colours (green A, red B, grey X and Y). The PlayStation shapes keep their own colours "
+                                           @"with either. Off: the game's white buttons, still placed where the bound buttons sit on the pad.";
+static NSString* const kPromptTextColoursTip = @"Action text follows the mapped button's prompt colour, independently of icon colours. "
+                                               @"Off: the game's own text colours (white).";
 
 static NSString* action_list(const std::vector<int>& v) {
     NSMutableArray* names = [NSMutableArray array];
@@ -234,13 +240,22 @@ struct UIState {
 @property(strong) NSTextField* leftRangeValue;
 @property(strong) NSTextField* rightRangeValue;
 @property(strong) NSButton* invertY;
+@property(strong) NSButton* invertX;  // issue #604
 @property(strong) NSArray<NSButton*>* cameraButtons;
 @property(strong) NSSlider* cameraSpeed;
 @property(strong) NSSlider* mouseSensitivity;
+@property(strong) NSSlider* mouseFirstPerson;
+@property(strong) NSPopUpButton* stickPitch;  // Right stick up/down (#661)
+@property(strong) NSPopUpButton* zoomHold;    // Zoom while holding (#688), with Look up and down only
+@property(strong) NSPopUpButton* mouseWheel;  // Mouse wheel: First person / Zoom / Bindings (#696)
+@property(strong) NSPopUpButton* wheelSmoothing;  // Wheel zoom smoothing (#696), with Zoom only
+@property(strong) NSPopUpButton* wheelZoomStyle;  // Wheel zoom: Original / Distance only (#696), with Zoom only
+@property(strong) NSPopUpButton* aimStick;    // First-person aiming: right / left stick (#666)
 @property(strong) NSButton* skipController;
 @property(strong) NSPopUpButton* prompts;        // in-game button prompts (#143)
 @property(strong) NSPopUpButton* shoulderNames;
-@property(strong) NSButton* promptColours;
+@property(strong) NSPopUpButton* faceColours;  // Face button colours: Off / Xbox / GameCube (#584)
+@property(strong) NSTextField* faceColoursLabel;
 @property(strong) NSButton* promptTextColours;
 @property(strong) NSTimer* timer;
 - (Mapping)bindingView;
@@ -305,7 +320,7 @@ struct UIState {
 
 - (const Geo&)geo {
     NSSize sz = self.bounds.size;
-    FaceLayout fl = face_layout(self.st->m);
+    FaceLayout fl = recovered_face_layout(self.st->m);
     if (NSEqualSizes(sz, _g.size) && _g.pro == self.st->pro && _g.fl == fl) return _g;
     Geo g;
     g.size = sz;
@@ -739,7 +754,7 @@ static NSRect x_rect(NSRect chip) { return NSMakeRect(NSMaxX(chip) - 7, chip.ori
             NSString* caption = p.text;
             NSColor* ink = [self lit:p.action] ? NSColor.whiteColor : P.buttonText;
             const auto look = prompt_style(self.st->m, pad_family());
-            if (p.action >= kA && p.action <= kY && face_layout(self.st->m) != FaceLayout::kLabels && look.face != FaceStyle::kOriginal) {
+            if (p.action >= kA && p.action <= kY && g.fl != FaceLayout::kLabels && look.face != FaceStyle::kOriginal) {
                 const int host = look.buttons[p.action - kA];
                 NSArray<NSString*>* captions = look.face == FaceStyle::kPlayStation
                     ? @[@"✕", @"○", @"□", @"△"] : @[@"A", @"B", @"X", @"Y"];
@@ -819,6 +834,10 @@ static NSRect x_rect(NSRect chip) { return NSMakeRect(NSMaxX(chip) - 7, chip.ori
             draw_centered(p.text, NSMakePoint(cc.x, cc.y - p.capR * 0.42),
                           [NSFont systemFontOfSize:std::max<CGFloat>(8, p.capR * 0.34) weight:NSFontWeightBold],
                           [self lit:p.action] ? NSColor.whiteColor : P.buttonText);
+            // issue #854: the numbers (raw tilt per direction, the length the game gets) below the stick while pushed
+            if (const std::string nums = stick_readout(st.pad, p.stick == 1, st.stick[p.stick][0], st.stick[p.stick][1]); !nums.empty())
+                draw_centered(ns(nums), NSMakePoint(p.c.x, p.c.y + p.R + std::max<CGFloat>(8, p.R * 0.3)),
+                              [NSFont monospacedDigitSystemFontOfSize:std::max<CGFloat>(9, p.R * 0.28) weight:NSFontWeightMedium], accent());
             break;
         }
         case kPartShoulder: break;
@@ -1028,7 +1047,7 @@ static NSTextField* label(NSString* s) {
 }
 
 - (void)build {
-    WWControlsWindow* w = [[WWControlsWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1060, 750)
+    WWControlsWindow* w = [[WWControlsWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1060, 784)
                                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                                         NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
                                                                 backing:NSBackingStoreBuffered
@@ -1037,7 +1056,7 @@ static NSTextField* label(NSString* s) {
     w.controls = self;
     w.delegate = self;
     w.releasedWhenClosed = NO;
-    w.contentMinSize = NSMakeSize(960, 744);
+    w.contentMinSize = NSMakeSize(960, 778);  // (+34: the Right stick up/down row, #688)
     // remembered window frame (NSUserDefaults); not in portable mode, which keeps nothing outside its folder
     if (!getenv("WWHD_NO_HOST_INPUT") && !host::portable()) w.frameAutosaveName = @"WWHDControls2";  // test runs: always the default size
     self.window = w;
@@ -1111,6 +1130,22 @@ static NSTextField* label(NSString* s) {
     NSButton* inv = [NSButton checkboxWithTitle:@"Invert camera up/down" target:self action:@selector(invertChanged:)];
     inv.toolTip = @"Camera only, including first-person views and item aiming (bow, hookshot, telescope, Picto Box) and the mouse camera. The Wind Waker baton and other right-stick controls are not inverted.";
     self.invertY = inv;
+    NSButton* invx = [NSButton checkboxWithTitle:@"Invert camera left/right" target:self action:@selector(invertChanged:)];
+    invx.toolTip = @"The same for left and right: the camera, first-person views, item aiming and the mouse camera turn the other way. The Wind Waker baton and other right-stick controls are not inverted.";
+    self.invertX = invx;
+    // the decomp build until its camera carries the points for the X reads (mods/camera.cpp): greyed out with a
+    // note under it, the saved value kept
+    NSTextField* invxNote = label(@"Recompiled version only for now");
+    invxNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    invxNote.textColor = NSColor.secondaryLabelColor;
+    const bool invxOk = mods::invert_camera_x_available();
+    invx.enabled = invxOk;
+    invxNote.hidden = invxOk;
+    if (!invxOk) invx.toolTip = @"Recompiled version only for now: this decomp build's camera does not apply it yet. Your setting is kept.";
+    NSStackView* invxs = [NSStackView stackViewWithViews:@[invx, invxNote]];
+    invxs.orientation = NSUserInterfaceLayoutOrientationVertical;
+    invxs.alignment = NSLayoutAttributeLeading;
+    invxs.spacing = 1;
     // issue #40: stick range, one slider per stick (worn sticks usually wear one at a time)
     NSString* rangeTip = @"Default: 100% (no change). Scales the stick after the dead zone so a short stick reaches full deflection.";
     auto rangeSlider = [&](NSInteger tag) {
@@ -1142,7 +1177,7 @@ static NSTextField* label(NSString* s) {
     // in-game button prompts (#110, #143); the item tags are the Mapping enums
     NSTextField* ppl = label(@"Button prompts:");
     NSPopUpButton* pp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube, Mapping::Prompts::kKeyboard}) {
+    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kNintendo, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube, Mapping::Prompts::kKeyboard}) {
         NSString* t = [NSString stringWithUTF8String:prompts_label(p)];
         [pp addItemWithTitle:[[t substringToIndex:1].uppercaseString stringByAppendingString:[t substringFromIndex:1]]];
         pp.lastItem.tag = (NSInteger)p;
@@ -1150,9 +1185,12 @@ static NSTextField* label(NSString* s) {
     pp.target = self;
     pp.action = @selector(promptsChanged:);
     pp.toolTip = @"Keyboard / mouse displays the first bound key or mouse button (M1-M5, Wh+/Wh-; None if unbound). How the game's button icons look, with any face-button setting. Xbox and PlayStation show the bound face button; GameCube uses the classic coloured face look. By position on Xbox: roll is B, sword is A. "
-                 @"Automatic follows the connected pad; recognized GameCube adapters use the GameCube look. By label keeps its "
+                 @"Nintendo is for pads with A printed on the right and B at the bottom; if the button printed A does what the game shows on B, switch Face buttons between by position and by label. "
+                 @"Automatic follows what you play with: Keyboard / mouse after a bound key or mouse button, else the connected pad; recognized GameCube adapters use the GameCube look. By label keeps its "
                  @"existing Xbox fallback. Original keeps the game's look. Custom bindings need four "
-                 @"distinct face buttons; otherwise the original icons are used.";
+                 @"distinct face buttons; otherwise the original icons are used. A face button taken by Jump anywhere, "
+                 @"the moon jump or Slow walk keeps the look; the moved action's prompt names the button that now "
+                 @"carries it, and two game actions off the faces use the original icons.";
     self.prompts = pp;
     NSTextField* snl = label(@"Shoulder names:");
     NSPopUpButton* sn = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -1168,16 +1206,22 @@ static NSTextField* label(NSString* s) {
                  @"LB / RB / LT / RT with the Xbox look, L1 / R1 / L2 / R2 with the PlayStation shapes, the game's "
                  @"L / R / Z with GameCube prompts, the game's L / R / ZL / ZR otherwise. A fixed choice applies with any face buttons setting.";
     self.shoulderNames = sn;
-    NSButton* pc = [NSButton checkboxWithTitle:@"Coloured face buttons" target:self action:@selector(promptsChanged:)];
-    pc.toolTip = @"Green A, red B, blue X and yellow Y in the Xbox look; coloured shapes in the PlayStation look. "
-                 @"Off: the game's white buttons, still placed where the bound buttons sit on the pad.";
-    self.promptColours = pc;
+    NSTextField* pcl = label(@"Face button colours:");
+    NSPopUpButton* pc = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    for (auto f : {Mapping::FaceColours::kOff, Mapping::FaceColours::kXbox, Mapping::FaceColours::kGameCube}) {
+        [pc addItemWithTitle:ns(face_colours_label(f))];
+        pc.lastItem.tag = (NSInteger)f;
+    }
+    pc.target = self;
+    pc.action = @selector(promptsChanged:);
+    pc.toolTip = kPromptColoursTip;
+    self.faceColours = pc;
+    self.faceColoursLabel = pcl;
     NSButton* ptc = [NSButton checkboxWithTitle:@"Coloured face button text" target:self action:@selector(promptsChanged:)];
-    ptc.toolTip = @"Action text follows the mapped button's prompt colour, independently of icon colours. "
-                  @"Off: the game's own text colours (white).";
+    ptc.toolTip = kPromptTextColoursTip;
     self.promptTextColours = ptc;
     NSMutableArray<NSButton*>* cameraButtons = [NSMutableArray array];
-    for (const char* id : {"mouse-camera", "direct-camera", "first-person"}) {
+    for (const char* id : {"mouse-camera", "direct-camera"}) {
         const auto* entry = mods::manager::find(id);
         NSButton* button = [NSButton checkboxWithTitle:ns(entry->name) target:self action:@selector(cameraChanged:)];
         button.tag = cameraButtons.count;
@@ -1185,29 +1229,94 @@ static NSTextField* label(NSString* s) {
         [cameraButtons addObject:button];
     }
     self.cameraButtons = cameraButtons;
-    NSStackView* cameras = [NSStackView stackViewWithViews:cameraButtons];
+    // issue #696: what the mouse wheel does (mods/mouse_wheel.h; the old First-person shortcut switch is First person)
+    NSPopUpButton* mouseWheel = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [mouseWheel addItemsWithTitles:@[@"First person", @"Zoom", @"Bindings"]];
+    mouseWheel.target = self;
+    mouseWheel.action = @selector(mouseWheelChanged:);
+    mouseWheel.toolTip = @"In the game window. First person: forward enters first person, back leaves it. Zoom: forward "
+                         @"brings the camera closer, back further, as the right stick's zoom in the game, with its limits. "
+                         @"Bindings: the wheel is the Wheel up / Wheel down bindings.";
+    self.mouseWheel = mouseWheel;
+    NSPopUpButton* wheelSmoothing = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [wheelSmoothing addItemsWithTitles:@[@"Off", @"0.15 s", @"0.3 s", @"0.5 s", @"1 s"]];
+    wheelSmoothing.target = self;
+    wheelSmoothing.action = @selector(wheelSmoothingChanged:);
+    wheelSmoothing.toolTip = @"With Mouse wheel: Zoom: how long the camera takes to catch up with the wheel's zoom. Off: at once.";
+    self.wheelSmoothing = wheelSmoothing;
+    NSPopUpButton* wheelZoomStyle = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [wheelZoomStyle addItemsWithTitles:@[@"Original", @"Distance only"]];
+    wheelZoomStyle.target = self;
+    wheelZoomStyle.action = @selector(wheelZoomStyleChanged:);
+    wheelZoomStyle.toolTip = @"With Mouse wheel: Zoom. Distance only: the camera only moves closer or further and keeps its height, "
+                             @"angle and field of view. Original: the game's zoom, which also lowers the camera as it comes closer.";
+    self.wheelZoomStyle = wheelZoomStyle;
+    NSStackView* cameras = [NSStackView stackViewWithViews:[cameraButtons arrayByAddingObjectsFromArray:@[label(@"Mouse wheel:"), mouseWheel,
+                                                                                                          wheelZoomStyle,
+                                                                                                          label(@"Smoothing:"), wheelSmoothing]]];
     cameras.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     cameras.spacing = 24;
+    [cameras setCustomSpacing:8 afterView:mouseWheel];  // the zoom's style next to Zoom
     NSSlider* cameraSpeed = [NSSlider sliderWithValue:mods::camera_speed() minValue:.5 maxValue:2 target:self action:@selector(cameraSpeedChanged:)];
     cameraSpeed.continuous = YES;
     cameraSpeed.toolTip = @"Direct camera speed (0.5x to 2x).";
     [cameraSpeed.widthAnchor constraintEqualToConstant:160].active = YES;
     self.cameraSpeed = cameraSpeed;
-    NSSlider* mouseSensitivity = [NSSlider sliderWithValue:mods::mouse_sensitivity() minValue:.08 maxValue:.3 target:self action:@selector(mouseSensitivityChanged:)];
+    NSSlider* mouseSensitivity = [NSSlider sliderWithValue:mods::mouse_sensitivity() minValue:mods::camera_mouse::kSensitivityMin
+                                                  maxValue:mods::camera_mouse::kSensitivityMax target:self action:@selector(mouseSensitivityChanged:)];
     mouseSensitivity.continuous = YES;
-    mouseSensitivity.toolTip = @"Mouse camera sensitivity.";
+    mouseSensitivity.toolTip = @"Mouse camera sensitivity: degrees per mouse point (0.08 to 1.00), on foot, sailing, in first person and when aiming.";
     [mouseSensitivity.widthAnchor constraintEqualToConstant:160].active = YES;
     self.mouseSensitivity = mouseSensitivity;
+    NSSlider* mouseFirstPerson = [NSSlider sliderWithValue:mods::mouse_first_person_scale() minValue:mods::camera_mouse::kFirstPersonMin
+                                                  maxValue:mods::camera_mouse::kFirstPersonMax target:self action:@selector(mouseFirstPersonChanged:)];
+    mouseFirstPerson.continuous = YES;
+    mouseFirstPerson.toolTip = @"First-person sensitivity: a multiplier of the mouse sensitivity in first person and when aiming only "
+                               @"(0.25x to 4x; 1x: the same as on foot).";
+    [mouseFirstPerson.widthAnchor constraintEqualToConstant:160].active = YES;
+    self.mouseFirstPerson = mouseFirstPerson;
+    // issue #661: the right stick's up/down in the follow camera (mods/camera.cpp look_pitch)
+    NSPopUpButton* stickPitch = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [stickPitch addItemsWithTitles:@[@"Zoom (original)", @"Look up and down"]];
+    stickPitch.target = self;
+    stickPitch.action = @selector(stickPitchChanged:);
+    stickPitch.toolTip = @"Zoom (original): up brings the camera closer and lower, down further and higher, as in the game. "
+                         @"Look up and down: the camera tilts up and down around Link and keeps its distance.";
+    self.stickPitch = stickPitch;
+    // issue #688: with Look up and down, the original zoom while this Wii U button is held (mods/camera_zoom_hold.h)
+    NSPopUpButton* zoomHold = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [zoomHold addItemsWithTitles:@[@"Off", @"L", @"ZL (targeting)"]];
+    zoomHold.target = self;
+    zoomHold.action = @selector(zoomHoldChanged:);
+    zoomHold.toolTip = @"With Look up and down: while this button is held, the right stick zooms as in the original game. "
+                       @"L (L1 / LB, Q by default): a tap still turns the GamePad page. ZL: while Link targets.";
+    self.zoomHold = zoomHold;
+    // issue #666: the stick that aims in first person (mods/camera.cpp aim_stick_filter)
+    NSPopUpButton* aimStick = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [aimStick addItemsWithTitles:@[@"Right stick (HD)", @"Left stick (classic)"]];
+    aimStick.target = self;
+    aimStick.action = @selector(aimStickChanged:);
+    aimStick.toolTip = @"Right stick (HD): the right stick aims in first person, as on the Wii U. "
+                       @"Left stick (classic): the left stick aims, as on the GameCube, and the right stick walks and zooms.";
+    self.aimStick = aimStick;
     NSStackView* cameraOptions = [NSStackView stackViewWithViews:@[label(@"Camera speed:"),cameraSpeed,label(@"Mouse sensitivity:"),mouseSensitivity]];
     cameraOptions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     cameraOptions.spacing = 12;
-    for (NSView* v in @[bt, sn0, which, skip, fl, pi, pv, sep, st, reset, dzl, dz, dzv, inv, lrl, lr, lrv, rrl, rr, rrv, rh, ppl, pp, snl, sn, pc, ptc, cameras, cameraOptions]) {
+    NSStackView* pitchOptions = [NSStackView stackViewWithViews:@[label(@"Right stick up/down:"),stickPitch,
+                                                                  label(@"Zoom while holding:"),zoomHold]];
+    pitchOptions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    pitchOptions.spacing = 12;
+    NSStackView* aimOptions = [NSStackView stackViewWithViews:@[label(@"First-person aiming:"),aimStick,
+                                                                label(@"First-person mouse sensitivity:"),mouseFirstPerson]];
+    aimOptions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    aimOptions.spacing = 12;
+    for (NSView* v in @[bt, sn0, which, skip, fl, pi, pv, sep, st, reset, dzl, dz, dzv, inv, invxs, lrl, lr, lrv, rrl, rr, rrv, rh, ppl, pp, snl, sn, pcl, pc, ptc, cameras, cameraOptions, pitchOptions, aimOptions]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
         [root addSubview:v];
     }
 
-    NSDictionary* v = NSDictionaryOfVariableBindings(bt, sn0, which, skip, fl, pi, pv, sep, st, reset, dzl, dz, dzv, inv, lrl, lr, lrv, rrl, rr, rrv, rh,
-                                                     ppl, pp, snl, sn, pc, ptc, cameras, cameraOptions);
+    NSDictionary* v = NSDictionaryOfVariableBindings(bt, sn0, which, skip, fl, pi, pv, sep, st, reset, dzl, dz, dzv, inv, invxs, lrl, lr, lrv, rrl, rr, rrv, rh,
+                                                     ppl, pp, snl, sn, pcl, pc, ptc, cameras, cameraOptions, pitchOptions, aimOptions);
     auto C = [&](NSString* f, NSLayoutFormatOptions o = 0) {
         [root addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:f options:o metrics:nil views:v]];
     };
@@ -1217,12 +1326,15 @@ static NSTextField* label(NSString* s) {
     C(@"H:|-0-[pv]-0-|");
     C(@"H:|-0-[sep]-0-|");
     C(@"H:|-16-[st]-16-|");
-    C(@"H:|-16-[reset]-(>=24)-[dzl]-8-[dz(160)]-6-[dzv(40)]-24-[inv]-16-|", NSLayoutFormatAlignAllCenterY);
+    C(@"H:|-16-[reset]-(>=24)-[dzl]-8-[dz(160)]-6-[dzv(40)]-24-[inv]-16-[invxs]-16-|", NSLayoutFormatAlignAllCenterY);
     C(@"H:|-16-[rh]-(>=24)-[lrl]-8-[lr(160)]-6-[lrv(40)]-24-[rrl]-8-[rr(160)]-6-[rrv(40)]-16-|", NSLayoutFormatAlignAllCenterY);
-    C(@"H:|-16-[ppl]-8-[pp]-24-[snl]-8-[sn]-24-[pc]-16-[ptc]-(>=16)-|", NSLayoutFormatAlignAllCenterY);
+    C(@"H:|-16-[ppl]-8-[pp]-24-[snl]-8-[sn]-24-[pcl]-8-[pc]-16-[ptc]-(>=16)-|", NSLayoutFormatAlignAllCenterY);
     C(@"H:|-16-[cameras]-(>=16)-|");
     C(@"H:|-16-[cameraOptions]-(>=16)-|");
-    C(@"V:|-12-[which]-6-[skip]-6-[fl]-6-[pv(>=400)]-0-[sep]-8-[st]-8-[reset]-10-[lr]-10-[pp]-10-[cameras]-8-[cameraOptions]-14-|");
+    C(@"V:[invxs]-(>=6)-[lr]");  // keep the decomp note clear of the stick ranges
+    C(@"H:|-16-[pitchOptions]-(>=16)-|");
+    C(@"H:|-16-[aimOptions]-(>=16)-|");
+    C(@"V:|-12-[which]-6-[skip]-6-[fl]-6-[pv(>=400)]-0-[sep]-8-[st]-8-[reset]-10-[lr]-10-[pp]-10-[cameras]-8-[cameraOptions]-8-[pitchOptions]-8-[aimOptions]-14-|");
     [w center];
     [self syncOptions];
     [self syncWhich];
@@ -1274,20 +1386,32 @@ static NSTextField* label(NSString* s) {
     self.deadzone.doubleValue = _st.m.deadzone;
     self.deadzoneValue.stringValue = [NSString stringWithFormat:@"%.0f%%", _st.m.deadzone * 100];
     self.skipController.state = _st.m.skip_controller_selection ? NSControlStateValueOn : NSControlStateValueOff;
-    const char* ids[] = {"mouse-camera","direct-camera","first-person"};
+    const char* ids[] = {"mouse-camera","direct-camera"};
     for (NSUInteger i=0;i<self.cameraButtons.count;++i)
         self.cameraButtons[i].state = mods::manager::find(ids[i])->enabled() ? NSControlStateValueOn : NSControlStateValueOff;
+    [self.mouseWheel selectItemAtIndex:mods::mouse_wheel_mode()];
+    [self.wheelSmoothing selectItemAtIndex:mods::wheel_zoom_smoothing()];
+    self.wheelSmoothing.enabled = mods::mouse_wheel_mode() == 1;
+    [self.wheelZoomStyle selectItemAtIndex:mods::wheel_zoom_style()];
+    self.wheelZoomStyle.enabled = mods::mouse_wheel_mode() == 1;
     self.cameraSpeed.doubleValue = mods::camera_speed();
     self.mouseSensitivity.doubleValue = mods::mouse_sensitivity();
+    self.mouseFirstPerson.doubleValue = mods::mouse_first_person_scale();
+    [self.stickPitch selectItemAtIndex:mods::camera_stick_pitch() ? 1 : 0];
+    [self.zoomHold selectItemAtIndex:mods::camera_zoom_hold()];
+    self.zoomHold.enabled = mods::camera_stick_pitch();
+    [self.aimStick selectItemAtIndex:mods::aim_left_stick() ? 1 : 0];
     self.invertY.state = _st.m.invert_camera_y ? NSControlStateValueOn : NSControlStateValueOff;
+    self.invertX.state = _st.m.invert_camera_x ? NSControlStateValueOn : NSControlStateValueOff;
     self.leftRange.doubleValue = _st.m.left_range;
     self.rightRange.doubleValue = _st.m.right_range;
     self.leftRangeValue.stringValue = [NSString stringWithFormat:@"%.0f%%", _st.m.left_range * 100];
     self.rightRangeValue.stringValue = [NSString stringWithFormat:@"%.0f%%", _st.m.right_range * 100];
     [self.prompts selectItemWithTag:(NSInteger)_st.m.prompts];
     [self.shoulderNames selectItemWithTag:(NSInteger)_st.m.shoulder_names];
-    self.promptColours.state = _st.m.prompt_colours ? NSControlStateValueOn : NSControlStateValueOff;
+    [self.faceColours selectItemWithTag:(NSInteger)_st.m.face_colours];
     self.promptTextColours.state = _st.m.prompt_text_colours ? NSControlStateValueOn : NSControlStateValueOff;
+    [self syncPromptColours];
     // kCustom: no segment chosen (as the overlay's "(custom)"); any segment then applies its preset.
     // Automatic is segment 2 whatever the bindings resolved to (as the overlay's "(-> ...)").
     if (_st.m.preset.gamecube) self.faceLayout.selectedSegment = _ownBindings ? 2 : 3;
@@ -1343,6 +1467,7 @@ static NSTextField* label(NSString* s) {
 
 // status line: capture prompt > recent message > hover > conflicts / help
 - (void)refreshStatus {
+    [self syncPromptColours];  // (automatic prompts follow the connected pad)
     NSString* s;
     int level = 0;
     WWPadView* pv = self.padView;
@@ -1412,6 +1537,9 @@ static NSTextField* label(NSString* s) {
         [self syncOptions];
         dirty = true;
     }
+    // First-person aiming changed by its shortcut (input_map::kAimStick) while the window is open
+    if (const NSInteger aim = mods::aim_left_stick() ? 1 : 0; self.aimStick && self.aimStick.indexOfSelectedItem != aim)
+        [self.aimStick selectItemAtIndex:aim];
     if (!_freezeView && input::pro_controller() != _st.pro) {  // Input menu
         _st.pro = input::pro_controller();
         [self syncWhich];
@@ -1674,14 +1802,30 @@ static bool modifier_down(uint16_t code, NSEventModifierFlags f, bool* known) {
 }
 
 - (void)cameraChanged:(NSButton*)b {
-    const char* ids[] = {"mouse-camera","direct-camera","first-person"};
-    if (b.tag >= 0 && b.tag < 3) mods::manager::set_enabled(ids[b.tag], b.state == NSControlStateValueOn);
+    const char* ids[] = {"mouse-camera","direct-camera"};
+    if (b.tag >= 0 && b.tag < 2) mods::manager::set_enabled(ids[b.tag], b.state == NSControlStateValueOn);
 }
+- (void)mouseWheelChanged:(NSPopUpButton*)p {
+    if (!mods::manager::set_mouse_wheel((int)p.indexOfSelectedItem)) [p selectItemAtIndex:mods::mouse_wheel_mode()];
+    self.wheelSmoothing.enabled = mods::mouse_wheel_mode() == 1;
+    self.wheelZoomStyle.enabled = mods::mouse_wheel_mode() == 1;
+}
+- (void)wheelSmoothingChanged:(NSPopUpButton*)p { mods::set_wheel_zoom_smoothing((int)p.indexOfSelectedItem); }
+- (void)wheelZoomStyleChanged:(NSPopUpButton*)p { mods::set_wheel_zoom_style((int)p.indexOfSelectedItem); }
 - (void)cameraSpeedChanged:(NSSlider*)s { game_settings::set_camera_speed(s.floatValue); }
 - (void)mouseSensitivityChanged:(NSSlider*)s { game_settings::set_mouse_sensitivity(s.floatValue); }
+- (void)mouseFirstPersonChanged:(NSSlider*)s { game_settings::set_mouse_first_person_scale(s.floatValue); }
+- (void)stickPitchChanged:(NSPopUpButton*)p {
+    mods::set_camera_stick_pitch(p.indexOfSelectedItem == 1);
+    self.zoomHold.enabled = p.indexOfSelectedItem == 1;
+}
+- (void)zoomHoldChanged:(NSPopUpButton*)p { mods::set_camera_zoom_hold((int)p.indexOfSelectedItem); }
+- (void)aimStickChanged:(NSPopUpButton*)p { mods::set_aim_left_stick(p.indexOfSelectedItem == 1); }
 
 - (void)invertChanged:(NSButton*)b {
-    _st.m.invert_camera_y = b.state == NSControlStateValueOn;
+    // both checkboxes (issue #604): each changes its own axis
+    if (b == self.invertX) _st.m.invert_camera_x = b.state == NSControlStateValueOn;
+    else _st.m.invert_camera_y = b.state == NSControlStateValueOn;
     [self commit];
 }
 
@@ -1689,9 +1833,27 @@ static bool modifier_down(uint16_t code, NSEventModifierFlags f, bool* known) {
     // the in-game button prompts; they follow on the next frame (button_glyphs.cpp)
     _st.m.prompts = (Mapping::Prompts)self.prompts.selectedTag;
     _st.m.shoulder_names = (Mapping::ShoulderNames)self.shoulderNames.selectedTag;
-    _st.m.prompt_colours = self.promptColours.state == NSControlStateValueOn;
+    _st.m.face_colours = (Mapping::FaceColours)self.faceColours.selectedTag;
     _st.m.prompt_text_colours = self.promptTextColours.state == NSControlStateValueOn;
     [self commit];
+    [self syncPromptColours];
+}
+
+// The colour choices are dimmed where the resolved look ignores them (#584: Original, GameCube,
+// keyboard / mouse), with the reason in front of the tooltip. Their saved state is
+// kept. The PlayStation look with GameCube colours says that its shapes keep their own colours.
+- (void)syncPromptColours {
+    const auto look = prompt_style(_st.m, pad_family(), input_device());
+    const bool icons = face_colours_apply(look), text = text_colours_apply(look);
+    const char* note = !icons ? face_colours_note() : face_colours_shapes(_st.m, look) ? face_colours_shapes_note() : nullptr;
+    self.faceColours.enabled = icons;
+    self.faceColoursLabel.textColor = icons ? NSColor.labelColor : NSColor.disabledControlTextColor;
+    self.faceColours.toolTip = note ? [NSString stringWithFormat:@"%s. %@", note, kPromptColoursTip] : kPromptColoursTip;
+    if (self.promptTextColours.enabled != text) {
+        self.promptTextColours.enabled = text;
+        self.promptTextColours.toolTip = text ? kPromptTextColoursTip
+                                              : [NSString stringWithFormat:@"%s. %@", text_colours_note(), kPromptTextColoursTip];
+    }
 }
 
 - (void)whichChanged:(NSSegmentedControl*)c {
@@ -1875,17 +2037,55 @@ static int self_test() {
     c.invertY.state = NSControlStateValueOn;
     [c invertChanged:c.invertY];
     expect(current().invert_camera_y, "invert camera Y");
+    expect(!current().invert_camera_x, "invert camera Y leaves X alone");
+    c.invertX.state = NSControlStateValueOn;
+    [c invertChanged:c.invertX];
+    expect(current().invert_camera_x && current().invert_camera_y, "invert camera X");
+    c.invertX.state = NSControlStateValueOff;
+    [c invertChanged:c.invertX];
+    expect(!current().invert_camera_x && current().invert_camera_y, "invert camera X off, Y stays");
+    c.invertX.state = NSControlStateValueOn;
+    [c invertChanged:c.invertX];
     c.rightRange.doubleValue = 1.111;
     [c rangeChanged:c.rightRange];
     expect(current().right_range == 1.11f && current().left_range == 1.0f, "right stick range = 111%");
     [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kGameCube];
     [c.shoulderNames selectItemWithTag:(NSInteger)Mapping::ShoulderNames::kXbox];
-    c.promptColours.state = NSControlStateValueOff;
+    [c.faceColours selectItemWithTag:(NSInteger)Mapping::FaceColours::kOff];
     c.promptTextColours.state = NSControlStateValueOff;
     [c promptsChanged:c.prompts];
     expect(current().prompts == Mapping::Prompts::kGameCube && current().shoulder_names == Mapping::ShoulderNames::kXbox &&
-               !current().prompt_colours && !current().prompt_text_colours,
+               current().face_colours == Mapping::FaceColours::kOff && !current().prompt_text_colours,
            "button prompts: GameCube, LB/RB/LT/RT, no colours");
+    // #584: the colour checkboxes are dimmed where the look ignores them, their saved state kept
+    expect(!c.faceColours.enabled && !c.promptTextColours.enabled, "GameCube: icon and text colours dimmed");
+    [c.faceColours selectItemWithTag:(NSInteger)Mapping::FaceColours::kGameCube];
+    [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kOriginal];
+    [c promptsChanged:c.prompts];
+    expect(!c.faceColours.enabled && !c.promptTextColours.enabled && current().face_colours == Mapping::FaceColours::kGameCube &&
+               !current().prompt_text_colours,
+           "Original: both colour checkboxes dimmed, saved values kept");
+    expect([c.faceColours.toolTip hasPrefix:@"Xbox, Nintendo and PlayStation looks only"], "Original: the dimmed choice says why");
+    [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kXbox];
+    [c promptsChanged:c.prompts];
+    expect(c.faceColours.enabled && c.promptTextColours.enabled && current().face_colours == Mapping::FaceColours::kGameCube &&
+               active_prompt_style().gamecube_colours && [c.faceColours.toolTip isEqualToString:kPromptColoursTip],
+           "Xbox: both colour choices available, the GameCube colours on the Xbox letters");
+    [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kNintendo];
+    [c promptsChanged:c.prompts];
+    expect(current().prompts == Mapping::Prompts::kNintendo && [c.prompts.titleOfSelectedItem isEqualToString:@"Nintendo"] &&
+               c.faceColours.enabled && c.promptTextColours.enabled && active_prompt_style().gamecube_colours &&
+               [c.faceColours.toolTip isEqualToString:kPromptColoursTip],
+           "Nintendo: both colour choices available, the GameCube colours on the Nintendo letters");
+    [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kPlayStation];
+    [c promptsChanged:c.prompts];
+    expect(c.faceColours.enabled && [c.faceColours.toolTip hasPrefix:@"PlayStation shapes keep their own colours"] &&
+               !active_prompt_style().gamecube_colours && active_prompt_style().colours,
+           "PlayStation + GameCube colours: the shapes in their own colours, and the tooltip says so");
+    [c.faceColours selectItemWithTag:(NSInteger)Mapping::FaceColours::kXbox];
+    [c promptsChanged:c.faceColours];
+    expect(current().face_colours == Mapping::FaceColours::kXbox && [c.faceColours.toolTip isEqualToString:kPromptColoursTip],
+           "Face button colours: Xbox");
     [c.prompts selectItemWithTag:(NSInteger)Mapping::Prompts::kKeyboard];
     [c promptsChanged:c.prompts];
     expect(current().prompts == Mapping::Prompts::kKeyboard &&

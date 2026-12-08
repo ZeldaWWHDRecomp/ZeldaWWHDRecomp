@@ -50,6 +50,13 @@ void start(bool saved) {
     g_active = requested();
     LOG("[prof] detailed performance profiling %s (%s)", enabled() ? "on" : "off", source());
 }
+bool stats_logs() {
+    static const int forced = [] {
+        const char* e = getenv("WWHD_RENDER_STATS");
+        return e && *e ? (strcmp(e, "0") != 0 ? 1 : 0) : -1;
+    }();
+    return forced >= 0 ? forced == 1 : enabled();
+}
 static bool log_reports() {
     static const bool on = [] {
         const char* p = getenv("WWHD_PROFILE");
@@ -84,6 +91,12 @@ int g_upload_kind = kUpOther;
 bool g_track_unique = false;
 uint32_t g_reg_dirty = 0;
 int g_draw_class = kClassNone;
+uint32_t g_op_code = 0;
+int g_draw_kind = kDrawKindTranslated;
+uint32_t g_draw_site = 0;
+static const char* const* g_site_names = nullptr;
+static int g_site_name_count = 0;
+void set_draw_site_names(const char* const* names, int count) { g_site_names = names, g_site_name_count = count; }
 
 namespace {
 constexpr uint32_t kSampleMask = 63;  // draws and register writes: one call in 64 is timed
@@ -98,6 +111,9 @@ struct Window {
     uint64_t waitNs[kWaits]{}, waitCount[kWaits]{};
     uint64_t idleNs = 0;
     uint64_t draws = 0, drawsSame = 0, drawsFast = 0, drawsOther = 0;
+    uint64_t otherCount[kOpCodes]{}, otherNs[kOpCodes]{};  // "other" ops per command (every call timed)
+    uint64_t kindCount[kDrawKinds]{}, kindTimed[kDrawKinds]{}, kindNs[kDrawKinds]{}, kindPhaseNs[kDrawKinds]{};  // draws per kind
+    uint64_t siteCount[kDrawSites]{}, siteTimed[kDrawSites]{}, siteNs[kDrawSites]{};  // packet instances per site
 };
 Window W;
 uint64_t frameUpload[kUploadKinds]{};
@@ -117,9 +133,31 @@ std::mutex reportMutex;
 std::string report;
 }  // namespace
 
+// gx2_cmd.h's command names (the numbers are fixed: recorded display lists hold them)
+static const char* op_code_name(uint32_t c) {
+    static const char* const kLow[] = {"nop", "set-regs", "draw", "draw-indexed", "clear-color", "clear-depth",
+                                       "clear-buffers", "copy-surface", "copy-to-scan", "call", "set-context", "invalidate",
+                                       "expand-color", "expand-depth", "flush", "draw-done", "swap", "setup-context", "fence",
+                                       "set-proj-regs", "layout-root", "peek-z", "layout-content", "clouds-begin",
+                                       "clouds-end", "debug-context", "submitted-uniforms", "gamepad-backdrop",
+                                       "framegen-camera", "hud-layout"};
+    static const char* const kNative[] = {"packet-define", "packet-draw", "pass-begin", "pass-load", "pass-end",
+                                          "pass-copy", "pass-viewport", "j3d-shape"};
+    if (c < sizeof kLow / sizeof *kLow) return kLow[c];
+    if (c >= 0x40 && c < 0x40 + sizeof kNative / sizeof *kNative) return kNative[c - 0x40];
+    if (c == 0x50) return "j3d-desc-draw";
+    if (c == 0x51) return "cheapib-vtx";
+    static char buf[8][12];
+    static int i = 0;
+    char* b = buf[i++ & 7];
+    snprintf(b, sizeof buf[0], "op%02X", c);
+    return b;
+}
+
 void mark_slow(Phase p) {
     uint64_t t = now_ns();
     W.phaseNs[p] += t - g_mark;
+    W.kindPhaseNs[g_draw_kind] += t - g_mark;
     if (g_draw_class) W.classPhaseNs[g_draw_class][p] += t - g_mark;
     g_mark = t;
 }
@@ -147,6 +185,11 @@ void sub_end_slow(SubPhase p, uint64_t started) {
 uint64_t op_begin(Op op) {
     if (!enabled()) return g_sub_sampled = false, 0;
     W.opCount[op]++;
+    if (op == kOpOther && g_op_code < kOpCodes) W.otherCount[g_op_code]++;
+    if (op == kOpDraw) {
+        W.kindCount[g_draw_kind]++;
+        if (g_draw_kind == kDrawKindPacket && g_draw_site < kDrawSites) W.siteCount[g_draw_site]++;
+    }
     if ((op == kOpDraw || op == kOpRegs) && (++sampleCounter[op] & kSampleMask)) {
         if (op == kOpDraw) {
             g_draw_sampled = false;  // also after a sampled draw that threw
@@ -167,8 +210,15 @@ void op_end(Op op, uint64_t started) {
     if (op == kOpDraw) g_sub_sampled = false;
     if (!started) return;
     W.opTimed[op]++;
-    W.opNs[op] += now_ns() - started;
-    if (op == kOpDraw) g_draw_sampled = false;
+    const uint64_t ns = now_ns() - started;
+    W.opNs[op] += ns;
+    if (op == kOpOther && g_op_code < kOpCodes) W.otherNs[g_op_code] += ns;
+    if (op == kOpDraw) {
+        W.kindTimed[g_draw_kind]++;
+        W.kindNs[g_draw_kind] += ns;
+        if (g_draw_kind == kDrawKindPacket && g_draw_site < kDrawSites) W.siteTimed[g_draw_site]++, W.siteNs[g_draw_site] += ns;
+        g_draw_sampled = false;
+    }
 }
 
 void add_upload(uint64_t bytes) { frameUpload[g_upload_kind] += bytes; }
@@ -473,6 +523,18 @@ void frame_end(bool hold) {
         ops += line;
     }
     add("[prof] ops ms/frame:%s", ops.c_str());
+    if (W.opCount[kOpOther]) {  // the "other" bucket by command, largest first
+        std::vector<std::pair<uint64_t, uint32_t>> codes;
+        for (uint32_t c = 0; c < kOpCodes; c++)
+            if (W.otherCount[c]) codes.push_back({W.otherNs[c], c});
+        std::sort(codes.begin(), codes.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        std::string oth;
+        for (auto& [ns, c] : codes) {
+            snprintf(line, sizeof line, " %s %.2f (%.0f/frame)", op_code_name(c), ns / 1e6 / frames, W.otherCount[c] / frames);
+            oth += line;
+        }
+        add("[prof] other ops ms/frame:%s", oth.c_str());
+    }
     if (W.opTimed[kOpDraw]) {
         static const char* phaseNames[kDrawPhases] = {"shader", "indices", "targets", "pipeline", "uniforms", "textures",
                                                       "descriptors", "pass", "record", "vertex", "submit"};
@@ -486,6 +548,35 @@ void frame_end(bool hold) {
         }
         add("[prof] draw phases ms/frame (1 draw in %u sampled):%s; untracked %.2f; %.2f us/draw", kSampleMask + 1,
             ph.c_str(), std::max(0.0, opMs(kOpDraw) - sum), opMs(kOpDraw) * 1e3 * frames / std::max<uint64_t>(1, W.opCount[kOpDraw]));
+        {  // draws by kind: translated draws carry the phase marks above; native packet instances and described J3D draws
+           // (decomp build) have no marks of their own: their time shows as "untracked" there
+            static const char* kindNames[kDrawKinds] = {"translated", "packet", "packet without draw", "described J3D"};
+            std::string kd;
+            for (int k = 0; k < kDrawKinds; k++) {
+                if (!W.kindCount[k]) continue;
+                const double ms = W.kindTimed[k] ? W.kindNs[k] / 1e6 * ((double)W.kindCount[k] / W.kindTimed[k]) / frames : 0.0;
+                const double marked = W.kindTimed[k] ? W.kindPhaseNs[k] / 1e6 * ((double)W.kindCount[k] / W.kindTimed[k]) / frames : 0.0;
+                snprintf(line, sizeof line, "%s %s %.2f (%.0f/frame, phases %.2f)", kd.empty() ? "" : ";", kindNames[k], ms,
+                         W.kindCount[k] / frames, marked);
+                kd += line;
+            }
+            add("[prof] draws by kind ms/frame:%s", kd.c_str());
+            // native packet instances by site, largest first (sampled with the draws: one in 64)
+            std::vector<std::pair<double, int>> sites;
+            for (int k = 0; k < kDrawSites; k++)
+                if (W.siteCount[k])
+                    sites.push_back({W.siteTimed[k] ? W.siteNs[k] / 1e6 * ((double)W.siteCount[k] / W.siteTimed[k]) / frames : 0.0, k});
+            if (!sites.empty()) {
+                std::sort(sites.begin(), sites.end(), [](auto& a, auto& b) { return a.first > b.first; });
+                std::string st;
+                for (auto& [ms, k] : sites) {
+                    const char* name = g_site_names && k < g_site_name_count && g_site_names[k][0] ? g_site_names[k] : "?";
+                    snprintf(line, sizeof line, " %s %.2f (%.0f/frame)", name, ms, W.siteCount[k] / frames);
+                    st += line;
+                }
+                add("[prof] packet instances by site ms/frame:%s", st.c_str());
+            }
+        }
         if (W.subDraws) {
             const double subScale = (double)W.opCount[kOpDraw] / W.subDraws / frames / 1e6;
             add("[prof] uniforms parts ms/frame (other 1 draw in %u sampled, timer cost %llu ns taken off): stage setup "

@@ -31,12 +31,14 @@ namespace render { const Backend* g_backend = nullptr; uint64_t frame_count(){re
 namespace gx2 { void checkpoint_vulkan_caches(){} void checkpoint_present_observer(){} }
 namespace gfxvk { bool graphics_hotkey(char,bool){return false;} }
 namespace aspect { void set_window_aspect(float){} }
-namespace mods { double game_time(){return 0;} void filter_pad(input::PadState&){} bool mouse_camera(){return mouseCamera;} bool first_person_wheel(){return false;} void mouse_button(int,bool){} void mouse_add(float,float){} void mouse_wheel(float){} void fast_forward_reset(){} void lock_on_reset(){} void quick_use_reset(){} void quick_use_filter_pad(input::PadState&){} bool jump_anywhere(){return false;} bool infinite(int){return false;} }
-namespace interp { int mode(){return 0;} void toggle_fps(int){} void set_mode(int){} uint64_t logic_steps(){return 0;} }
+namespace mods { double game_time(){return 0;} void filter_pad(input::PadState&){} bool mouse_camera(){return mouseCamera;} bool mouse_wheel_owned(){return false;} void mouse_button(int,bool){} void mouse_add(float,float){} void mouse_wheel(float){} void fast_forward_reset(){} void lock_on_reset(){} void quick_use_reset(){} void quick_use_filter_pad(input::PadState&){} bool jump_anywhere(){return false;} bool infinite(int){return false;} void aim_stick_filter(input::PadState&){} }
+namespace interp { int mode(){return 0;} void toggle_fps(int){} void set_mode(int){} uint64_t logic_steps(){return 0;} double input_step_offset(){return 0.0;} }
 namespace dsweep { uint32_t pad_buttons(uint64_t){return 0;} }
 namespace timebase { uint64_t now(){return 0;} }
 namespace game_hooks { uint64_t link_steps(){return 0;} bool state_loaded(){return false;} }
 namespace test_aids { void set_origin_step(uint64_t){} void tick(double,bool){} }
+namespace t60 { void test_scenario_time(double){} }
+namespace ss { void test_origin_reseed(){} uint64_t test_scenario_paused(uint64_t){return 0;} }
 namespace text_entry { bool active(){return prompt;} void text(const char*){} void preedit(const char*){} void key(int,bool,bool){++promptKeys;} }
 namespace hostui {
  void quit(){++quits;}
@@ -46,6 +48,14 @@ namespace hostui {
  int drc_mode(){return 0;} void set_drc_mode(int){} bool drc_shown(){return true;} void show_drc(bool){}
  void set(const char*,const std::string&){}
 }
+// the Switch first-person aiming shortcut (input_map::kAimStick): mods::switch_aim_stick flips and saves the
+// choice (steer.cpp), its notice goes to the toast (ss::notice)
+static bool aimLeft=false; static std::vector<std::string> notices;
+namespace mods { std::string switch_aim_stick(){aimLeft=!aimLeft;return aimLeft?"First-person aiming: Left stick (classic)":"First-person aiming: Right stick (HD)";} }
+namespace ss { void notice(const std::string& text){notices.push_back(text);} }
+// the Show HUD shortcut (input_map::kShowHud, #453): mods::hud_show_all brings the faded HUD back (hud_fade.cpp)
+static int showHud=0;
+namespace mods { void hud_show_all(){++showHud;} }
 static int shots = 0;
 namespace screenshot { void request(){++shots;} bool key_down(int){return false;} void poll_controller(const float*){} }
 
@@ -84,7 +94,7 @@ static int quit_shortcut_test() {
   ImGui::Checkbox("Unchanged setting",&setting); // Settings draws its current page before the quit row
   quit_row(open);ImGui::End();
   if(!open)set_open(false);
-  if(navigation_pressed(face_input(kB))&&!g_pad_b_used&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId))set_open(false);
+  if(navigation_pressed(menu_input(kB))&&!g_pad_b_used&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId))set_open(false);
   g_pad_b_used=false;
   g_dialog_open=is_open()&&ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
   ImGui::Render();
@@ -129,6 +139,21 @@ static int quit_shortcut_test() {
  external_binding_capture(false);settle();assert(!is_open());release();
  // A request abandoned before its first rendered frame must not reopen on the next Settings visit.
  activate_shortcut(action);set_open(false);set_open(true);settle();assert(!popup_up());set_open(false);release();
+ // Issue #858: Menu confirm on south (Xbox A) and Menu back on east (Xbox B) swap the default (by position)
+ // confirm / back in Settings: south toggles the focused setting, east closes; the old inputs no longer do
+ {
+  auto menus=m;menus.pad[kMenuConfirm]=kPadA;menus.pad[kMenuBack]=kPadB;set_current(menus,false);
+  assert(face_input(kA)==kPadB&&menu_input(kA)==kPadA&&menu_input(kB)==kPadB);
+  set_open(true);settle();auto* settings=ImGui::FindWindowByName("Quit shortcut regression");
+  ImGui::SetFocusID(settings->GetID("Unchanged setting"),settings);settle();
+  const bool before=setting;
+  press(kPadA);assert(is_open()&&setting!=before);   // south: confirm (toggles), Settings stays open
+  press(kPadB);assert(!is_open()&&setting!=before);  // east: back (closes), no toggle
+  set_open(true);settle();ImGui::SetFocusID(settings->GetID("Unchanged setting"),settings);settle();
+  const bool again=setting;
+  press(kPadA);assert(setting!=again);press(kPadA);assert(setting==again&&is_open());
+  set_open(false);set_current(m,false);release();
+ }
  chord();release();press(kPadDRight);press(face_input(kA));assert(quits==1);
  ImGui::DestroyContext();SDL_DestroyWindow(window);SDL_Quit();
  puts("quit shortcut: controller routing, Cancel focus, A/B/Esc cancellation, capture gate and confirmed exit passed");
@@ -261,6 +286,30 @@ static int shortcut_ui_test() {
  frame(); focus(ImHashStr("Reset to defaults",0,ImHashStr("Shortcut UI regression"))); clickFocused(ImGuiMouseSource_Mouse);
  assert(current().shortcuts==shortcut_defaults() && current().keys[kA]==m.keys[kA]);
  Mapping disk; assert(load_file(file.string(),disk)); assert(disk==current());
+ // Switch first-person aiming (#666): unbound by default; bound to L3 through the real capture, it persists, a
+ // press switches once (with its notice), a held L3 does not repeat, and the game does not get L3 meanwhile
+ assert(current().shortcuts[kAimStick]==ShortcutBinding{});
+ g_open=false; pressPad(kPadL3); assert(!aimLeft && notices.empty()); g_open=true; frame();
+ focus(bindingId(kAimStick,2)); pressPad(face_input(kA)); assert(U.cap_action==kActionCount+kAimStick);
+ pressPad(kPadL3);
+ assert(current().shortcuts[kAimStick].button==kPadL3 && !current().shortcuts[kAimStick].hold && !shortcut_conflict(current(),kAimStick));
+ assert(!aimLeft && notices.empty());  // the capture's own press does not switch
+ saved=current(); set_current(Mapping::defaults(),false); load_startup(); assert(current()==saved);
+ g_open=false;
+ {
+  float game[kPadCount]={};
+  U.values[kPadL3]=1; std::copy(std::begin(U.values),std::end(U.values),game);
+  poll_controller_shortcuts(U.values); assert(aimLeft && notices.size()==1 && notices.back()=="First-person aiming: Left stick (classic)");
+  ShortcutPoll gamePoll; gamePoll.poll(current(),U.values,game); assert(game[kPadL3]==0);
+  poll_controller_shortcuts(U.values); poll_controller_shortcuts(U.values); assert(aimLeft && notices.size()==1);
+  U.values[kPadL3]=0; poll_controller_shortcuts(U.values);
+  U.values[kPadL3]=1; poll_controller_shortcuts(U.values); U.values[kPadL3]=0; poll_controller_shortcuts(U.values);
+  assert(!aimLeft && notices.size()==2 && notices.back()=="First-person aiming: Right stick (HD)");
+ }
+ // a key works the same way (here F7, set as a file would)
+ m=current(); m.shortcuts[kAimStick].keys[0]={kVK_F7}; set_current(m,false);
+ keyPress(SDL_SCANCODE_F7); assert(aimLeft && notices.size()==3);
+ g_open=true; m=current(); m.shortcuts[kAimStick]={}; set_current(m,false); aimLeft=false; notices.clear(); frame(true); frame(); frame();
  // The actual Controls drawing uses the same right-click gesture, and can still bind Mouse 2.
  controlsDrawing=true;frame(true);frame();frame();
  int chip=4*kA+kColKey0;
@@ -273,7 +322,7 @@ static int shortcut_ui_test() {
  assert(mouse_button(1,true));assert(mouse_button(1,false));frame();assert(current().keys[kA][0]==kMouse2);
 
  g_open=false; ImGui::DestroyContext(); std::filesystem::remove(file); input::set_prompt_window(nullptr); SDL_DestroyWindow(window); SDL_Quit();
- puts("Shortcut UI: real SDL capture, primary/alternate dispatch, reload, Escape, right mouse, Home/Capture, combinations and shared clearing passed");
+ puts("Shortcut UI: real SDL capture, primary/alternate dispatch, reload, Escape, right mouse, Home/Capture, combinations, shared clearing and Switch first-person aiming on L3 passed");
  return 0;
 }
 

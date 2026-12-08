@@ -17,6 +17,7 @@
 #include "guest_addr.h"
 #include "mods/guest_mods.h"
 #include "mods/code_mods.h"
+#include "mods/randomizer_fallback.h"
 #include "mods/mod_hash.h"
 #include "randomizer_identity.h"
 #include "platform/host.h"
@@ -38,6 +39,7 @@
 #include "gfx/renderer.h"
 #include "gfx/shader_prebuild.h"
 #include "gfx/gamepad_backdrop_options.h"
+#include "gfx/auto_pip_options.h"
 #if defined(__APPLE__) && defined(WWHD_HAS_METAL)
 #include "gfx/player_question.h"
 #endif
@@ -46,6 +48,7 @@
 #include "background_shaders.h"
 #include "mods/cemu_pack.h"
 #include "mods/content.h"
+#include "mods/text_merge.h"
 #include "gx2/gx2.h"
 #include "recomp_table.h"
 #include "report_header.h"
@@ -124,6 +127,7 @@ static void crash_handler(int sig, siginfo_t* si, void* uctx) {
 #ifdef WWHD_HAS_VULKAN
     if (wwhd_compile_journal_on_crash) wwhd_compile_journal_on_crash();
 #endif
+    log_crash_flush();  // the lines still queued for the log file and stderr (the crash log gets the ring below)
     uintptr_t a = (uintptr_t)si->si_addr;
     uintptr_t base = (uintptr_t)PPC_MEM_BASE;
     char path[96];
@@ -227,6 +231,7 @@ static void win_crash_out(int fd, const char* s, size_t n) { crash_context::reda
 static void win_crash_log_only(int fd, const char* s, size_t n) { crash_context::redact(fd, {s,n}, win_crash_log_raw); }
 static LONG WINAPI crash_handler(EXCEPTION_POINTERS* ex) {
     auto code=ex->ExceptionRecord->ExceptionCode;
+    log_crash_flush();  // the lines still queued for the log file and stderr (the crash log gets the ring below)
     std::error_code ec; std::filesystem::create_directories("captures",ec);
     char path[96]; time_t t=time(nullptr); struct tm tmv; localtime_s(&tmv,&t);
     strftime(path,sizeof path,"captures/crash-%Y%m%d-%H%M%S.log",&tmv);
@@ -620,6 +625,7 @@ int main(int argc, char** argv) {
         std::string saved;
         rprof::start(hostui::get(rprof::kSettingKey, saved) && saved == "1");
         gfx::gamepad_backdrop::load_options();
+        gfx::auto_pip_options::load_options();  // Display > GamePad screen > Song list while conducting (#694)
         // Settings > Graphics > Shader compile: off (default) / fast (background_shaders.h;
         // WWHD_BG_SHADERS wins)
         bgshaders::start(bgshaders::parse_level(hostui::get(bgshaders::kSettingKey, saved) ? saved.c_str() : nullptr));
@@ -731,13 +737,67 @@ int main(int argc, char** argv) {
         } catch (const std::exception& error) {
             LOG("[randomizer] cannot check %s: %s", rpx.c_str(), error.what());
         }
-        if (!matches) {
-            const std::string message = "This randomized game does not match the prepared executable. "
-                                        "Run setup again and select the complete output folder for this seed.";
+        const auto files = randomizer_fallback::seed_files_state(
+            matches, !randomizer::overlay_root().empty(), randomizer_fallback::randomized_game_folder(config::game_dir));
+        const std::string seed = std::string(g_guest_build_rpx_sha256).substr(0, 16);
+        if (files == randomizer_fallback::SeedFiles::Missing) {
+            // its seed folder was deleted (by hand: setup's Delete keeps the one being played): the normal game, with its
+            // own saves, or quit; this seed's saves stay either way
+#ifdef __ANDROID__
+            const std::string message = "The files of randomized game " + seed + " are missing. Its saves stay. To play "
+                                        "the game as it is, choose Randomized game... in the setup screen, then Play the "
+                                        "game as it is; to play this seed, make or import it again there.";
+            const std::vector<std::string> buttons{"Quit"};
+#else
+            const std::string message = "The files of randomized game " + seed + " are missing (its folder was deleted). "
+                                        "Its saves stay.\n\nPlay the normal game with its own saves, or quit and make "
+                                        "or import the seed again in setup (hold Shift while starting Wind Waker HD: "
+                                        "Randomized games).";
+            const std::vector<std::string> buttons{"Play the normal game", "Quit"};
+#endif
+            LOG("[randomizer] %s", message.c_str());
+            // (test aid: WWHD_NO_HOST_INPUT runs with WWHD_TEST_RANDOMIZER_PLAY_NORMAL=1 choose Play the normal game)
+            const bool test_normal = getenv("WWHD_NO_HOST_INPUT") && getenv("WWHD_TEST_RANDOMIZER_PLAY_NORMAL");
+            if (buttons.size() > 1 &&
+                (test_normal || ask_player("Wind Waker HD: randomized game not found", message, buttons) == 0)) {
+                std::string why;
+                mods::code::play_normal_game(why);  // (ends this process when it starts the normal game)
+                LOG("[randomizer] cannot start the normal game: %s", why.c_str());
+                ask_player("Wind Waker HD: randomized game not found", "The normal game could not be started: " + why +
+                           ".\n\nRun setup (hold Shift while starting Wind Waker HD), choose Randomized games, then "
+                           "Play this beside The game as it is.", {"Quit"});
+            } else if (buttons.size() == 1) {
+                ask_player("Wind Waker HD: randomized game not found", message, buttons);
+            }
+            return 1;
+        }
+        if (files == randomizer_fallback::SeedFiles::Mismatch) {
+#ifdef __ANDROID__
+            const std::string message = "The files of randomized game " + seed + " do not match its prepared game code "
+                                        "(another seed was made or installed in their place). In the setup screen, choose "
+                                        "Randomized game... and prepare the seed again.";
+#else
+            const std::string message = "The files of randomized game " + seed + " do not match its prepared game code "
+                                        "(another seed was made or installed in their place). Run setup again (hold "
+                                        "Shift while starting Wind Waker HD): under Randomized games choose Play this "
+                                        "(or Prepare and play this) for the game you want; a seed from the official "
+                                        "randomizer: Import seed... with its complete output folder.";
+#endif
             LOG("[randomizer] %s", message.c_str());
             ask_player("Wind Waker HD: prepare this seed", message, {"Quit"});
             return 1;
         }
+    } else if (const char* gone = getenv(randomizer_fallback::kNoticeEnv); gone && *gone) {
+        // the installed executable switched to the normal game: the selected seed's files were gone (code_mods.cpp)
+        const std::string hint = std::string("The files of randomized game ") + gone + " are missing (its folder was "
+                                 "deleted): the normal game plays, with its own saves. The seed's saves stay.";
+        LOG("[randomizer] %s", hint.c_str());
+        ss::notice(hint);
+#ifdef _WIN32
+        _putenv_s(randomizer_fallback::kNoticeEnv, "");
+#else
+        unsetenv(randomizer_fallback::kNoticeEnv);
+#endif
     }
     const std::string seed_namespace = randomizer::compiled_seed() ?
         std::string("randomizer-") + g_guest_build_rpx_sha256 : std::string();
@@ -834,6 +894,7 @@ int main(int argc, char** argv) {
         const auto chosen = save_folder::startup(config::save_dir, save_paths.preferences, ask_player,
                                                  [](const std::string& line) { LOG("%s", line.c_str()); }, save_policy, seed_namespace);
         if (chosen.quit) {
+            log_flush();
             fflush(stderr);
             _Exit(0);
         }
@@ -851,6 +912,9 @@ int main(int argc, char** argv) {
         LOG("[code mods] off (setting or WWHD_CODE_MODS): guest code mods are not loaded; the port's own services keep their hooks");
     try { mods::packages::initialize(); }
     catch(const std::exception& e) { fatal("Cannot start mods: %s\n%s",e.what(),mod_recovery); }
+    // text mods merged per message over the game's or a seed's text (#740): the built packs next to the mods
+    if (const std::string mods_dir = mods::packages::directory(); !mods_dir.empty())
+        mods::text_merge::set_cache_dir(std::filesystem::path(mods_dir).parent_path() / "TextCache");
     // GameCube player models: the save files' choices (mod manager) to the runtime, live (mods/player_models.h)
     player_models::set_resolver([](const std::string& id) { return mods::packages::player_model_szs(id); });
     player_models::set_new_game_listener([](int file) { mods::packages::player_model_new_game(file); });
@@ -886,6 +950,7 @@ int main(int argc, char** argv) {
     LOG("[boot] loaded %s (%s build, title %s): entry %08X sda %08X sda2 %08X data end %08X", rpx.c_str(),
         g_guest_build_name, g_guest_build_title_id, m.entry, m.sda_base, m.sda2_base, m.data_end);
     if (m.relocated) LOG("[boot] relocations changed %u places of the loaded game code and data", m.relocated);
+    mem::set_game_loaded();  // other threads (the world editor's commands, MCP) may read the game's memory from here
 
     dispatch::init();
     // the story system's required package (mods/required.h): what is installed, no network at the start.
@@ -909,12 +974,13 @@ int main(int argc, char** argv) {
         }
         printf("{\"ok\": %s, \"message\": \"%s\"}\n", ok ? "true" : "false", quoted.c_str());
         fflush(stdout);
+        log_flush();
         _exit(ok ? 0 : 1);
     }
     if (mods::packages::has_code_mod_support() && mods::required::check_local()) mods::packages::refresh_guest_startup();
     // the world editor's inspector: only with --editor (or WWHD_EDITOR=1), so a normal start copies no manifest
     // into an editor session; set_launch_mode ran in the argument loop above, before any package loads
-    if (editor::enabled()) guestmods::set_package_observer(editor::register_package);
+    if (editor::enabled()) guestmods::set_package_observer(editor::register_package), editor::reserve_guest_memory();
     try { guestmods::init(); }  // trusted manager packages, before guest threads start
     catch(const std::exception& e) { fatal("Cannot load code mods: %s\n%s",e.what(),mod_recovery); }
     // MCP reads live game globals. Publish its listener only after the RPX is mapped

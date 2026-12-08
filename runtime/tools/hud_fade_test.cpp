@@ -8,6 +8,99 @@
 
 using namespace mods::hudfade;
 
+// #453: the button icons and the Show HUD shortcut
+static void buttons() {
+    Rules r;
+    bool v[kCount];
+    In in;
+    in.play = in.save = true;
+    in.life = in.max_life = 40, in.rupees = 100, in.magic = 16;
+    in.word[kB] = 0x35, in.word[kZR] = 0x0F;  // standing: B the sword, ZR Crouch
+    in.items[0] = 0x34, in.items[1] = 0x2D, in.items[2] = 0x31;
+    uint64_t s = 5000;
+    // the first reading: the usual words and the items are no change
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // the usual words come and go while Link runs and stops: A's Roll, ZR's Crouch / none, B's sword
+    for (int i = 0; i < 20; i++) {
+        in.word[kA] = i & 1 ? 0x0C : 0x00;
+        in.word[kZR] = i & 1 ? 0x00 : 0x0F;
+        in.word[kB] = i & 2 ? 0x0C : 0x35;
+        r.step(in, s++, v);
+        assert(!v[kButtons]);
+    }
+    in.word[kA] = 0, in.word[kB] = 0x35, in.word[kZR] = 0x0F;
+    in.word[kA] = 0x3E;  // hidden
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    in.word[kA] = 0;
+    r.step(in, s++, v);
+    // A's word becomes Open at a door: shown for kButtonsAfterChange while it stays
+    in.word[kA] = 0x0B;
+    for (uint64_t i = 0; i < kButtonsAfterChange; i++) r.step(in, s++, v), assert(v[kButtons]);
+    r.step(in, s++, v);
+    assert(!v[kButtons]);  // still Open, but a few seconds have passed
+    // ...or until it goes away, whichever is first
+    in.word[kA] = 0x02;  // Speak
+    for (int i = 0; i < 30; i++) r.step(in, s++, v), assert(v[kButtons]);
+    in.word[kA] = 0x0C;  // back to Roll
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // a context word on B or ZR counts too, the usual ones don't
+    in.word[kZR] = 0x09;  // Drop
+    r.step(in, s++, v);
+    assert(v[kButtons]);
+    in.word[kZR] = 0x0F;
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // the prompt changes from one context word to another: a new few seconds
+    in.word[kA] = 0x05;  // Climb
+    for (uint64_t i = 0; i < kButtonsAfterChange - 10; i++) r.step(in, s++, v);
+    in.word[kA] = 0x04;  // Lift
+    for (uint64_t i = 0; i < kButtonsAfterChange; i++) r.step(in, s++, v), assert(v[kButtons]);
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    in.word[kA] = 0;
+    // an item set on Y: shown for kButtonsAfterChange
+    in.items[1] = 0x27;
+    for (uint64_t i = 0; i < kButtonsAfterChange; i++) r.step(in, s++, v), assert(v[kButtons]);
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // locked on, an item in hand: shown
+    in.locked = true;
+    r.step(in, s++, v);
+    assert(v[kButtons] && v[kHearts]);
+    in.locked = false, in.item = true;
+    r.step(in, s++, v);
+    assert(v[kButtons]);
+    in.item = false;
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // a menu or a talk: everything as the game shows it; what changed there is no prompt afterwards
+    in.play = false;
+    in.word[kA] = 0x19;  // Next (a talk)
+    in.items[0] = 0x20;  // the item menu set the telescope on X
+    r.step(in, s++, v);
+    assert(v[kButtons] && v[kHearts] && v[kRupees] && v[kMagic]);
+    in.word[kA] = 0;
+    r.step(in, s++, v);
+    in.play = true;
+    r.step(in, s++, v);
+    assert(!v[kButtons]);
+    // Show HUD: every element for kShowAll steps, then the rules again
+    r.show_all(s);
+    for (uint64_t i = 0; i < kShowAll; i++) {
+        r.step(in, s++, v);
+        assert(v[kHearts] && v[kRupees] && v[kMagic] && v[kButtons]);
+    }
+    r.step(in, s++, v);
+    assert(!v[kHearts] && !v[kRupees] && !v[kMagic] && !v[kButtons]);
+    // the prompt rules
+    assert(context_prompt(kA, 0x0B) && !context_prompt(kA, 0x0C) && !context_prompt(kA, 0) && !context_prompt(kA, 0x3E));
+    assert(!context_prompt(kB, 0x35) && context_prompt(kB, 0x37) && !context_prompt(kZR, 0x0F) && !context_prompt(kZR, 0x36));
+    assert(context_prompt(kZR, 0x09));
+}
+
 int main() {
     Rules r;
     bool v[kCount];
@@ -50,6 +143,8 @@ int main() {
     s += 1000;
     r.step(in, s++, v);
     assert(!v[kHearts]);
+    // #797: a new game's three hearts are no low life, one heart is
+    assert(!low_life(12, 12) && !low_life(5, 12) && low_life(4, 12) && low_life(1, 12) && !low_life(12, 40));
     // rupees: on change, in shops
     in.rupees = 120;
     for (uint64_t i = 0; i < kRupeesAfterChange; i++) r.step(in, s++, v), assert(v[kRupees] && !v[kMagic]);
@@ -87,5 +182,7 @@ int main() {
     a = fade(a, true, 1);
     assert(a == 1);
     assert(fade(0.5f, true, 0) == 0.5f);
-    puts("hud_fade: hearts (sword, lock-on, change, low life), rupees (change, shop), magic, not in play, new file, fade PASS");
+    buttons();
+    puts("hud_fade: hearts (sword, lock-on, change, low life), rupees (change, shop), magic, not in play, new file, fade, "
+         "buttons (prompts, usual words, items, lock-on, item in hand, menus), Show HUD PASS");
 }

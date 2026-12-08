@@ -306,7 +306,6 @@ public:
     bool by_touch() const { return by_touch_; }
     const Entries& list() const { return list_; }
     const Save& save() const { return save_; }
-    double opened_at() const { return opened_at_; }
     // a button whose press is held back now (tests)
     bool gated(int i) const { return gated_[i]; }
     // everything forgotten: a state load, the overlay took the controller, the app went to the background
@@ -318,7 +317,6 @@ private:
         by_touch_ = touch;
         save_ = env.save;
         on_ship_ = env.on_ship;
-        opened_at_ = now;
         fill(-1, now);
     }
     void fill(int bag, double now) {
@@ -388,7 +386,7 @@ private:
     int tap_left_[kButtons] = {};
     int open_ = -1, bag_ = -1, sel_ = -1;
     bool by_touch_ = false, on_ship_ = false, dwelt_ = false;
-    double opened_at_ = 0, sel_since_ = 0;
+    double sel_since_ = 0;
     Save save_;
     Entries list_;
     uint32_t press_bit_ = 0;

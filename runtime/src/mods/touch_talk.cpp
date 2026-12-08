@@ -347,7 +347,6 @@ bool touch_talk_mod_pinch(int phase, float scale, float x, float y) {
     if (!std::isfinite(scale) || !std::isfinite(x) || !std::isfinite(y)) return false;
     return guestmods::touch_pinch(phase >= 2 ? guestlive::kPinchEnd : guestlive::kPinch, scale, x, y) >= 0;
 }
-bool touch_talk_claims() { return g_claims.load(std::memory_order_relaxed); }
 // a finger landing at (x, y) (layout units) is the talk's or a code mod's (its claim, guest_live.h)
 bool touch_talk_claims_at(float x, float y) { return g_claims.load(std::memory_order_relaxed) || guestmods::touch_claimed_at(x, y); }
 

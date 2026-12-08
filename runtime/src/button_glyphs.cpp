@@ -81,7 +81,8 @@ uint32_t signature(const PromptStyle& s) {
     uint32_t buttons = 0;
     for (int i = 0; i < 4; ++i) buttons |= uint32_t(s.buttons[i]) << (10 + 2*i) | uint32_t(s.spots[i]) << (18 + 2*i);
     return buttons | 0x100u | (uint32_t)s.face | (s.colours ? 8u : 0u) | (uint32_t)s.shoulders << 4 |
-           (s.positions ? 0x40u : 0u) | (s.text_colours ? 0x80u : 0u);
+           (s.positions ? 0x40u : 0u) | (s.text_colours ? 0x80u : 0u) |
+           (s.gamecube_colours ? 0x200u : 0u);
 }
 
 PromptStyle style() {
@@ -162,25 +163,31 @@ thread_local int hud_action = -1;
 std::string_view pane_name(uint32_t pane);
 uint32_t child_named(uint32_t parent, std::string_view name);
 
-uint32_t shoulder_atlas(Cpu* cpu) {
+// `gamecube_row`: a GameCube row is to be drawn, so the GameCube look's atlas, whatever the look
+// is by now (it can change between a draw's own look and this call).
+uint32_t shoulder_atlas(Cpu* cpu, bool gamecube_row = false) {
     const uint32_t manager = ld32(GD(0x101F4A50));
     uint32_t font = hud_shoulder >= 0 && hud_box ? ld32(hud_box + 0xB4) : 0;
     if (!font && manager) font = ld32(manager + 0x10);  // font slot 0: CKingMain (HUD A/B/X/Y)
     if (!font || !ld32(font + 8) || !ld32(font + 0x0C) || !ld32(font + 0x44)) return 0;
-    struct Atlas { uint32_t font, resource, info; };
+    // The GameCube rows cost most of the composing: an atlas has them only for the GameCube look (a
+    // look change rebuilds the cached texts, which then bind that look's atlas).
+    struct Atlas { uint32_t font, resource, info; bool gamecube; };
     static std::mutex mutex;
     static std::vector<Atlas> atlases;
     const uint32_t resource = ld32(font + 8);
+    const bool gamecube = gamecube_row || style().face == FaceStyle::kGameCube;
+    const auto cached = [&](const Atlas& atlas) { return atlas.font == font && atlas.resource == resource && atlas.gamecube == gamecube; };
     {
         std::lock_guard lock(mutex);
-        for (const auto& atlas : atlases) if (atlas.font == font && atlas.resource == resource) return atlas.info;
+        for (const auto& atlas : atlases) if (cached(atlas)) return atlas.info;
     }
     if (!cpu) return 0;  // a cached list can be invalidated and rebuilt with a real CPU context
     const uint32_t table = ld32(font + 4), get_glyph = table ? ld32(table + 0x8C) : 0;
     if (!get_glyph) return 0;
-    thread_local uint32_t scratch = mem::host_alloc(button_glyphs::kAtlasGlyphs*0x18, 16);
+    thread_local uint32_t scratch = mem::host_alloc((button_glyphs::kAtlasGlyphs+1)*0x18, 16);
     std::array<uint32_t,button_glyphs::kAtlasGlyphs> records;
-    constexpr uint32_t characters[] = {'L','R','1','2','B','T','A','3'};
+    constexpr uint32_t characters[] = {'L','R','1','2','B','T','A','3','X','Y','Z','S'};
     // Guest calls may yield: do not hold the host cache mutex across them. This is the same
     // Font::GetGlyph ABI that the original CharWriter uses, on a copy of the caller's CPU.
     for (uint32_t i = 0; i < records.size(); i++) {
@@ -191,12 +198,32 @@ uint32_t shoulder_atlas(Cpu* cpu) {
         get.pc = get_glyph; get.ctr = get_glyph;
         ppc_dispatch(&get);
     }
-    const auto pixels = button_glyphs::button_atlas(records);
-    std::lock_guard lock(mutex);
-    for (const auto& atlas : atlases) if (atlas.font == font && atlas.resource == resource) return atlas.info;
+    // what the font gives for a character it lacks (a code no font maps), to tell X Y Z S from it
+    const uint32_t stand_in = scratch + button_glyphs::kAtlasGlyphs*0x18;
+    {
+        std::memset(mem::ptr(stand_in),0,0x18);
+        Cpu get = *cpu;
+        get.r[3] = font; get.r[4] = stand_in; get.r[5] = 0xFFFF;
+        get.pc = get_glyph; get.ctr = get_glyph;
+        ppc_dispatch(&get);
+    }
+    // Composed under a lock of its own (no guest calls from here), so two threads that missed together
+    // compose it once and one that needs a cached atlas doesn't wait for it (#326).
+    static std::mutex composing;
+    std::lock_guard compose_lock(composing);
+    {
+        std::lock_guard lock(mutex);
+        for (const auto& atlas : atlases) if (cached(atlas)) return atlas.info;
+    }
+    const auto publish = [&](uint32_t info) {
+        std::lock_guard lock(mutex);
+        atlases.push_back({font,resource,info,gamecube});
+        return info;
+    };
+    const auto pixels = button_glyphs::button_atlas(records, gamecube, ld32(stand_in + 0x14) ? stand_in : 0);
     // Loaded font resources are immutable during a session (content mods activate at boot).
     // Cache an unsupported resource too; don't query/decode it again on every HUD frame.
-    if (pixels.empty()) { atlases.push_back({font,resource,0}); return 0; }
+    if (pixels.empty()) return publish(0);
     // Font-sheet info has a 16-byte header followed by GX2Texture (+0x10), as bound by
     // the game's text draw at 028F86C8. Host-only storage survives guest state restores.
     // Two sheet objects on the same image: the RGBA one (info) and, 0x100 bytes on, a coverage
@@ -225,8 +252,7 @@ uint32_t shoulder_atlas(Cpu* cpu) {
         st8(object + 0x100 + 0x0E, 1);  // coverage sheet: the text-colour path, as the HUD font's own
         return object;
     }();
-    atlases.push_back({font,resource,info});
-    return info;
+    return publish(info);
 }
 
 
@@ -245,7 +271,7 @@ constexpr uint32_t coverage_sheet(uint32_t atlas) { return atlas + 0x100; }
 // `coverage`: keep the quad a coverage glyph on the coverage sheet, so the game colours (and
 // dims) it exactly like the letter it replaces; otherwise an RGBA picture (#141).
 void atlas_quad(std::vector<Held>& saved, uint32_t quad, int row, bool frame, Cpu* cpu, bool coverage = false) {
-    const uint32_t atlas = shoulder_atlas(cpu);
+    const uint32_t atlas = shoulder_atlas(cpu, row >= button_glyphs::kGameCubeFirstRow);
     if (!atlas) return;
     const button_glyphs::Cell cell = button_glyphs::atlas_cell(row, frame);
     patch(saved, quad + 0x28, coverage ? coverage_sheet(atlas) : atlas);
@@ -278,7 +304,7 @@ const input_map::Mapping& keyboard_mapping() {
     thread_local uint32_t generation=~0u;
     thread_local input_map::Mapping mapping;
     const uint32_t now=input_map::generation();
-    if (now!=generation) { mapping=input_map::current(); generation=now; }
+    if (now!=generation) { mapping=input_map::prompt_mapping(); generation=now; }  // menus: the menu keys (#858)
     return mapping;
 }
 
@@ -466,8 +492,8 @@ int shoulder_box(uint32_t box) {
     return length == 2 && ld16(text) == 'Z' && ld16(text + 2) == letter ? shoulder : -1;
 }
 
-void tint_word(std::vector<Held>& saved, uint32_t address, int face) {
-    shared_patch::hold(saved, address, 4, [face](uint32_t rgba) { return button_glyphs::tint(rgba, face); });
+void tint_word(std::vector<Held>& saved, uint32_t address, int face, bool gamecube) {
+    shared_patch::hold(saved, address, 4, [face, gamecube](uint32_t rgba) { return button_glyphs::tint(rgba, face, gamecube); });
 }
 
 void restore(std::vector<Held>& saved) { shared_patch::release(saved); }
@@ -543,9 +569,18 @@ extern "C" void hook_026F8CD0(Cpu* c) {
 
 void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
     const uint32_t pane = c->r[3];
-    const int face = face_group(pane_name(pane));
+    // The GameCube look also places the R item button (its Z), the ZR plate (its R) and that
+    // plate's word (gamecube_cluster's entries 4, 5 and 6).
+    const auto name = pane_name(pane);
+    const int extra = name == "N_R_00" ? 4 : name == "P_ZR_00" ? 5 : name == "T_CommandZR_00" ? 6 : -1;
+    const int face = extra >= 0 ? extra : face_group(name);
     if (face < 0) return calculate(c);
-    const uint32_t parent = ld32(pane + 0x0C);
+    uint32_t parent = ld32(pane + 0x0C);
+    const uint32_t word_plate = extra == 6 ? parent : 0;
+    if (extra == 6) {
+        if (!parent || pane_name(parent) != "P_ZR_00") return calculate(c);
+        parent = ld32(parent + 0x0C);
+    }
     if (!parent || pane_name(parent) != "N_All_00") return calculate(c);
 
     const std::array<uint32_t, 4> groups = {child_named(parent, "W_SetSeatA_00"), child_named(parent, "P_B_00"),
@@ -554,6 +589,8 @@ void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
     const std::array<uint32_t, 4> pictures = {child_named(groups[0], "P_A_00"), groups[1],
                                             child_named(groups[2], "P_X_00"), child_named(groups[3], "P_Y_00")};
     for (uint32_t picture : pictures) if (!picture) return calculate(c);
+    const uint32_t z_plate = extra == 4 ? child_named(pane, "P_R_00") : 0;
+    if (extra == 4 && !z_plate) return calculate(c);
 
     // A complete four-face cluster identifies CommandGuide, not the standalone floating A
     // prompt or the item screen's linear row. Move the group root: labels, item art and effects
@@ -562,19 +599,31 @@ void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
     // Only once a restyled look has been used: until then the stock path stays untouched.
     if (marking()) c->r[5] = 1;
     const auto look = style();
+    const bool gamecube = look.face == FaceStyle::kGameCube && guide_layout.single_face < 0 && !guide_layout.menu_pair;
+    if (extra >= 0 && !gamecube) return calculate(c);
     // A lone face prompt stays where the game draws it, whatever its binding.
-    const int spot = guide_layout.single_face == face ? face : look.spots[face];
+    const int spot = extra >= 0 ? face : guide_layout.single_face == face ? face : look.spots[face];
     const bool menu_pair = face < 2 && look.face != FaceStyle::kOriginal && guide_layout.menu_pair;
-    const Point from = button_centre(groups[face], pictures[face]);
-    Point to = button_centre(groups[spot], pictures[spot]);
-    if (look.face == FaceStyle::kGameCube && guide_layout.single_face < 0 && !guide_layout.menu_pair) {
+    const Point from = extra == 4 ? button_centre(pane, z_plate) : extra >= 5 ? button_centre(pane, pane)
+                     : button_centre(groups[face], pictures[face]);
+    Point to = extra >= 0 ? from : button_centre(groups[spot], pictures[spot]);
+    if (gamecube) {
         const Point a = button_centre(groups[0], pictures[0]);
         const Point b = button_centre(groups[1], pictures[1]);
-        const Point x = button_centre(groups[2], pictures[2]);
         const Point y = button_centre(groups[3], pictures[3]);
-        // Keep A at the centre-right anchor; place B down-left, X to its right and Y above.
-        const auto gc = button_glyphs::gamecube_cluster({a.x,a.y},{b.x,b.y},{x.x,x.y},{y.x,y.y});
+        // Keep A at the centre-right anchor; place B down-left, X to its right, Y above and Z
+        // between them, spaced by the size of the A glyph (the A picture's, times its and its
+        // group's scale).
+        const float side = std::max(shared_patch::authored_float(pictures[0] + 0x3C), shared_patch::authored_float(pictures[0] + 0x40)) *
+                           std::fabs(shared_patch::authored_float(pictures[0] + 0x34) * shared_patch::authored_float(groups[0] + 0x34));
+        if (!std::isfinite(side) || side <= 0) return calculate(c);
+        const auto gc = button_glyphs::gamecube_cluster({a.x,a.y},{b.x,b.y},{y.x,y.y}, side * button_glyphs::kGameCubeADisc);
         to = {gc[face].x, gc[face].y};
+        if (extra == 6) {  // the word's own place in its plate's units
+            const float sx = shared_patch::authored_float(word_plate + 0x34), sy = shared_patch::authored_float(word_plate + 0x38);
+            if (!std::isfinite(sx) || !std::isfinite(sy) || sx == 0 || sy == 0) return calculate(c);
+            to = {to.x / sx, to.y / sy};
+        }
     } else if (spot == face && !menu_pair) return calculate(c);
     if (menu_pair) {
         const int first = look.spots[0], second = look.spots[1];
@@ -603,6 +652,10 @@ namespace {
 // panes with the Pane::Draw they came through, to draw once the whole cluster is down.
 thread_local uint32_t deferring_cluster = 0;
 thread_local std::vector<std::pair<uint32_t, PpcFunc>> deferred_words;
+// The GameCube look: the cluster's buttons other than A, drawn after A's group so they lie over its
+// ring as on the GameCube (draw_pane), and whether they are being drawn now.
+thread_local std::vector<std::pair<uint32_t, PpcFunc>> deferred_groups;
+thread_local bool drawing_groups = false;
 
 bool command_word(uint32_t box) {
     const auto name = pane_name(box);
@@ -632,27 +685,6 @@ int word_action(uint32_t box) {
     return -1;
 }
 
-void draw_gamecube_word(Cpu* c,PpcFunc draw) {
-    const auto look=style();
-    if (look.face!=FaceStyle::kGameCube || !look.text_colours) return draw(c);
-    const uint32_t box=c->r[3];
-    const int action=word_action(box);
-    if (action<0 || (action>=4 && look.shoulders!=ShoulderStyle::kGameCube)) return draw(c);
-    // Actual text drawing (028787FC) reads this live black/white ramp, independently
-    // of cached vertices. The native blue ramp would otherwise tint every outline blue.
-    const uint32_t colors=ld32(box+0xF8);
-    const bool valid=(colors>=mem::kMem2Start && colors<=mem::kMem2End-8) ||
-                     (colors>=mem::kMem1 && colors<=mem::kMem1+mem::kMem1Size-8);
-    if (!valid) return draw(c);
-    std::vector<Held> held;
-    for (uint32_t offset : {0u,4u})
-        shared_patch::hold(held,colors+offset,4,[](uint32_t rgba) {
-            const uint32_t shade=(((rgba>>24)&255)*54+((rgba>>16)&255)*183+((rgba>>8)&255)*19)>>8;
-            return shade*0x01010100u | (rgba&255);
-        });
-    draw(c);
-    shared_patch::release(held);
-}
 
 bool command_cluster(uint32_t pane) {
     if (pane_name(pane)!="N_All_00") return false;
@@ -660,15 +692,31 @@ bool command_cluster(uint32_t pane) {
         if (!child_named(pane,group)) return false;
     return true;
 }
-bool in_command_cluster(uint32_t pane) {
+// The CommandGuide cluster a pane is in, or 0.
+uint32_t cluster_of(uint32_t pane) {
     for (unsigned depth=0;pane && depth<16;++depth,pane=ld32(pane+0x0C))
-        if (command_cluster(pane)) return true;
-    return false;
+        if (command_cluster(pane)) return pane;
+    return 0;
+}
+bool in_command_cluster(uint32_t pane) { return cluster_of(pane) != 0; }
+
+// The cluster's button groups other than A's: B, X, Y, R (Z) and the ZR plate.
+bool other_button(std::string_view name) {
+    return face_group(name) > 0 || name == "N_R_00" || name == "P_ZR_00";
 }
 
 bool inside(uint32_t pane, uint32_t ancestor) {
     for (unsigned depth = 0; pane && depth < 16; depth++, pane = ld32(pane + 0x0C))
         if (pane == ancestor) return true;
+    return false;
+}
+
+// Inside one of the cluster's item buttons (X, Y, R: N_X_00, N_Y_00, N_R_00), below the cluster.
+bool in_item_button(uint32_t pane, uint32_t cluster) {
+    for (unsigned depth = 0; pane && pane != cluster && depth < 16; depth++, pane = ld32(pane + 0x0C)) {
+        const auto name = pane_name(pane);
+        if (name == "N_X_00" || name == "N_Y_00" || name == "N_R_00") return true;
+    }
     return false;
 }
 }  // namespace
@@ -688,6 +736,12 @@ void button_glyphs::draw_pane(Cpu* c, PpcFunc draw) {
     constexpr std::string_view plates[] = {"P_L_00","P_R_00","P_ZL_00","P_ZR_00"};
     for (int i=0;i<4;++i) if (name == plates[i]) keyboard_action = input_map::kL+i;
     const auto look = style();
+    // GameCube: A's group goes down first, the cluster's other buttons over its ring.
+    if (deferring_cluster && !drawing_groups && look.face == FaceStyle::kGameCube &&
+        ld32(pane + 0x0C) == deferring_cluster && other_button(name)) {
+        deferred_groups.emplace_back(pane, draw);
+        return;
+    }
     const bool gc_plate = look.face == FaceStyle::kGameCube && keyboard_action >= 0 &&
         (keyboard_action == input_map::kA || look.shoulders == ShoulderStyle::kGameCube) && shoulder_atlas(c);
     if ((look.face == FaceStyle::kKeyboard && keyboard_action >= 0 && keycap_sheet(c,keyboard_action)) || gc_plate) {
@@ -698,25 +752,42 @@ void button_glyphs::draw_pane(Cpu* c, PpcFunc draw) {
         return;
     }
     if (deferring_cluster) {
-        if ((command_word(pane) || (style().face == FaceStyle::kGameCube && shoulder_action(pane)>=0) || ((style().face == FaceStyle::kKeyboard || style().face == FaceStyle::kGameCube) &&
-             (face_box(pane)>=0 || shoulder_box(pane)>=0))) && inside(pane, deferring_cluster)) {
+        const FaceStyle face = style().face;
+        // Keyboard keycaps and the GameCube glyphs of the shoulder plates are drawn above the
+        // cluster. The GameCube face glyphs and the Z glyph on the R item button are not: like the
+        // Wii U discs they replace (and the Xbox and PlayStation looks), they stay below their item
+        // picture, which the game draws after them in the button's tree (#669).
+        const bool lifted_glyph = face == FaceStyle::kKeyboard ? face_box(pane)>=0 || shoulder_box(pane)>=0
+            : face == FaceStyle::kGameCube && shoulder_box(pane)>=0 && !in_item_button(pane, deferring_cluster);
+        if ((command_word(pane) || (face == FaceStyle::kGameCube && shoulder_action(pane)>=0) || lifted_glyph) &&
+            inside(pane, deferring_cluster)) {
             deferred_words.emplace_back(pane, draw);
             return;
         }
-        return draw_gamecube_word(c,draw);
+        return draw(c);
     }
-    if (!marking() || style().face == FaceStyle::kOriginal || !command_cluster(pane)) return draw_gamecube_word(c,draw);
+    if (!marking() || style().face == FaceStyle::kOriginal || !command_cluster(pane)) return draw(c);
     const Cpu entry = *c;
     deferring_cluster = pane;
     deferred_words.clear();
+    deferred_groups.clear();
     draw(c);
+    const auto groups = std::move(deferred_groups);
+    deferred_groups.clear();
+    drawing_groups = true;
+    for (const auto& [group, pane_draw] : groups) {
+        Cpu g = entry;
+        g.r[3] = group;
+        draw_pane(&g, pane_draw);  // again from the top: the ZR plate's own frame stays hidden
+    }
+    drawing_groups = false;
     deferring_cluster = 0;
     const auto words = std::move(deferred_words);
     deferred_words.clear();
     for (const auto& [word, pane_draw] : words) {
         Cpu w = entry;
         w.r[3] = word;
-        draw_gamecube_word(&w,pane_draw);
+        pane_draw(&w);
     }
 }
 
@@ -769,7 +840,8 @@ void button_glyphs::prepare_text_box(uint32_t text_box, Cpu* cpu) {
         if ((shoulder >= 0 && look.shoulders != ShoulderStyle::kOriginal) ||
             (face >= 0 && (look.face == FaceStyle::kPlayStation || look.face == FaceStyle::kGameCube)) ||
             (button_glyphs::marked_cstick(flags) && look.face == FaceStyle::kGameCube) ||
-            (button_glyphs::marked_start(flags) && look.face == FaceStyle::kGameCube) || named) {
+            (button_glyphs::marked_start(flags) && look.face == FaceStyle::kGameCube) ||
+            (button_glyphs::marked_input(flags) == button_glyphs::kParryInput && look.face == FaceStyle::kGameCube) || named) {
             // Restoring a state in a fresh process can bring cached batch pointers from the
             // previous host allocation. Rebuild unless it binds this process's live atlas.
             const uint32_t atlas = shoulder_atlas(cpu);
@@ -834,7 +906,9 @@ void button_glyphs::draw_text_box(Cpu* c, PpcFunc draw) {
 extern "C" void hook_0286E9F0(Cpu* c) {
     const int face = button_glyphs::face_character(c->r[4]);
     const int shoulder = button_glyphs::shoulder_character(c->r[4]);
-    const int extra = style().face == FaceStyle::kKeyboard ? button_glyphs::input_character(c->r[4]) : -1;
+    const int input = button_glyphs::input_character(c->r[4]);
+    const int extra = style().face == FaceStyle::kKeyboard ||
+        (style().face == FaceStyle::kGameCube && input == button_glyphs::kParryInput) ? input : -1;
     const bool cstick = button_glyphs::cstick_character(c->r[4]) && style().face == FaceStyle::kGameCube;
     const bool start = button_glyphs::start_character(c->r[4]) && style().face == FaceStyle::kGameCube;
     const uint32_t list = face >= 0 || shoulder >= 0 || cstick || start || extra >= 0 ? ld32(c->r[3] + 0x2C) : 0;
@@ -935,13 +1009,14 @@ extern "C" void hook_028F7C7C(Cpu* c) {
     bool needs_shoulder = hud_shoulder >= 0 && original_count;
     bool needs_shape = shapes && hud_face >= 0 && original_count;
     bool needs_cstick = false;
-    bool needs_start = false;
+    bool needs_start = false, needs_star = false;
     for (uint32_t i = 0; i < original_count; i++) {
         const uint8_t flags = ld8(list + 0xA4 + i*0x30 + 0x2F);
         needs_shoulder |= button_glyphs::marked_shoulder(flags) >= 0;
         needs_shape |= shapes && button_glyphs::marked_face(flags) >= 0;
         needs_cstick |= look.face == FaceStyle::kGameCube && button_glyphs::marked_cstick(flags);
         needs_start |= look.face == FaceStyle::kGameCube && button_glyphs::marked_start(flags);
+        needs_star |= look.face == FaceStyle::kGameCube && button_glyphs::marked_input(flags) == button_glyphs::kParryInput;
     }
     // the item ring's names: X and Y letters (HUD face 2, 3) become A1 A2, the R plate's R becomes A3
     const bool names = item_names() && original_count && (hud_face >= 2 || hud_shoulder == 1) && shoulder_atlas(c);
@@ -949,10 +1024,14 @@ extern "C" void hook_028F7C7C(Cpu* c) {
                                 needs_shoulder && shoulder_atlas(c);
     const bool gc_face = look.face == FaceStyle::kGameCube && hud_face >= 0;
     const bool gc_kidney = gc_face && hud_face >= 2;
+    const bool gc_ring = gc_face && hud_face == 0 && in_command_cluster(hud_box);  // the cluster's A has its ring
+    // The parry A: a star instead of the disc (T_A_01, which only the special A has).
+    const bool gc_star = gc_face && hud_face == 0 && pane_name(hud_box) == "T_A_01";
     const bool gc_shoulder = look.face == FaceStyle::kGameCube && look.shoulders == ShoulderStyle::kGameCube;
     const bool shape_ready = needs_shape && shoulder_atlas(c) && (!(names && hud_face >= 2) || gc_kidney);
     const bool cstick_ready = needs_cstick && shoulder_atlas(c);
     const bool start_ready = needs_start && shoulder_atlas(c);
+    const bool star_ready = needs_star && shoulder_atlas(c);
     if (hud_shoulder >= 0 && original_count) {
         const uint32_t quad = list + 0xA4;
         if (mark) set_flag_byte(quad + 0x2F, button_glyphs::mark_shoulder(ld8(quad + 0x2F), hud_shoulder));
@@ -967,7 +1046,8 @@ extern "C" void hook_028F7C7C(Cpu* c) {
             const uint32_t parent = ld32(hud_box + 0x0C);
             if (hud_shoulder < 2 && parent) width = std::max(width, (float)ldf32(parent + 0x3C) * 0.7f);
             if (gc_shoulder && parent) {
-                const float side = shared_patch::authored_float(parent + 0x3C);
+                float side = shared_patch::authored_float(parent + 0x3C);
+                if (hud_shoulder == 3 && in_command_cluster(hud_box)) side *= button_glyphs::kGameCubeRPlateScale;
                 const float h = shared_patch::authored_float(quad + 4);
                 const float y = shared_patch::authored_float(quad + 0x0C);
                 if (std::isfinite(side) && side > 0) {
@@ -1017,12 +1097,18 @@ extern "C" void hook_028F7C7C(Cpu* c) {
             uint32_t picture = ld32(hud_box + 0x0C);
             if (picture && button_glyphs::face_picture(pane_name(picture)) != hud_face)
                 picture = child_named(picture, pictures[hud_face]);
+            // The cluster's parry A has a larger picture: its ring takes the ordinary A's size.
+            if (gc_ring)
+                if (const uint32_t seat = child_named(cluster_of(hud_box), "W_SetSeatA_00"))
+                    if (const uint32_t ordinary = child_named(seat, "P_A_00")) picture = ordinary;
             if (picture) {
                 const float pw = shared_patch::authored_float(picture + 0x3C);
                 const float ph = shared_patch::authored_float(picture + 0x40);
                 if (std::isfinite(pw) && pw > 0) side = pw;
                 if (std::isfinite(ph) && ph > side) side = ph;
             }
+            if (gc_ring) side *= button_glyphs::kGameCubeRingScale;
+            if (gc_ring && gc_star) side *= button_glyphs::kGameCubeStarScale;
         }
         if (std::isfinite(side) && side > 0 && std::isfinite(w) && std::isfinite(x) && std::isfinite(y)) {
             patch_float(saved, quad, side);
@@ -1041,38 +1127,36 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         const int shoulder = button_glyphs::marked_shoulder(ld8(quad + 0x2F));
         const bool cstick = button_glyphs::marked_cstick(ld8(quad + 0x2F));
         const bool start = button_glyphs::marked_start(ld8(quad + 0x2F));
-        // Action words take their button's prompt colour, independently of icon colours; with
-        // text colours off they keep the game's own.
-        if (hud_action >= 0 && look.text_colours &&
-            (hud_action < 4 || (look.face == FaceStyle::kGameCube && look.shoulders == ShoulderStyle::kGameCube))) {
-            const bool gc_shoulder_word = hud_action >= 4;
-            const int button = gc_shoulder_word ? hud_action-4 : look.buttons[hud_action];
-            const uint32_t rgb = gc_shoulder_word ? (button==1 ? button_glyphs::kGameCubeZ : button_glyphs::kGameCubeShoulder)
-                              : look.face == FaceStyle::kPlayStation ? button_glyphs::kShapeColours[button]
-                              : look.face == FaceStyle::kGameCube ? button_glyphs::gamecube_colour(button)
-                              : button_glyphs::colour(button);
+        const bool star = look.face == FaceStyle::kGameCube && button_glyphs::marked_input(ld8(quad + 0x2F)) == button_glyphs::kParryInput;
+        // Face action words take their button's prompt colour, independently of icon colours;
+        // with text colours off (and always with the GameCube look) they keep the game's own.
+        if (hud_action >= 0 && hud_action < 4 && look.text_colours) {
+            const int button = look.buttons[hud_action];
+            const uint32_t rgb = look.face == FaceStyle::kPlayStation ? button_glyphs::kShapeColours[button]
+                              : button_glyphs::colour(button, look.gamecube_colours);
             for (uint32_t offset : {0x10u, 0x14u})
-                shared_patch::hold(saved, quad + offset, 4, [rgb,gc_shoulder_word](uint32_t ink) {
+                shared_patch::hold(saved, quad + offset, 4, [rgb](uint32_t ink) {
                     uint32_t tinted = ink & 255;
-                    const uint32_t shade=std::max({(ink>>24)&255,(ink>>16)&255,(ink>>8)&255});
                     for (int shift = 24; shift > 0; shift -= 8)
-                        tinted |= ((gc_shoulder_word ? shade : ((ink >> shift) & 255)) * ((rgb >> shift) & 255) / 255) << shift;
+                        tinted |= (((ink >> shift) & 255) * ((rgb >> shift) & 255) / 255) << shift;
                     return tinted;
                 });
         }
-        if (face < 0 && shoulder < 0 && !cstick && !start) continue;
+        if (face < 0 && shoulder < 0 && !cstick && !start && !star) continue;
         if (mark) set_flag_byte(quad + 0x2F, button_glyphs::rendered(ld8(quad + 0x2F), active));
         if (face >= 0 && hud_face < 0) {  // dialog/icon-font glyphs; HUD letters keep their ink
             if (look.face == FaceStyle::kXbox && look.colours) {
-                tint_word(saved, quad + 0x10, look.buttons[face]);
-                tint_word(saved, quad + 0x14, look.buttons[face]);
+                tint_word(saved, quad + 0x10, look.buttons[face], look.gamecube_colours);
+                tint_word(saved, quad + 0x14, look.buttons[face], look.gamecube_colours);
             } else if (shape_ready) {
-                atlas_quad(saved, quad, look.face == FaceStyle::kGameCube ? button_glyphs::gamecube_row(face)
-                               : button_glyphs::shape_row(look.buttons[face], look.colours), true, c);
+                if (look.face == FaceStyle::kGameCube)
+                    atlas_quad(saved, quad, button_glyphs::gamecube_row(face), button_glyphs::kGameCubeBadgeColumn, c);  // message text
+                else atlas_quad(saved, quad, button_glyphs::shape_row(look.buttons[face], look.colours), true, c);
             }
         }
         if (face >= 0 && hud_face >= 0 && shape_ready)
-            atlas_quad(saved, quad, look.face == FaceStyle::kGameCube ? button_glyphs::gamecube_row(face)
+            atlas_quad(saved, quad, look.face == FaceStyle::kGameCube ? (gc_star ? button_glyphs::gamecube_star_row(gc_ring)
+                       : gc_ring ? button_glyphs::gamecube_ring_row() : button_glyphs::gamecube_row(face))
                        : button_glyphs::shape_row(look.buttons[face], look.colours),
                        look.face == FaceStyle::kGameCube, c, look.face == FaceStyle::kPlayStation && !look.colours);
         if (names && face >= 2 && hud_face >= 2 && !gc_kidney)
@@ -1084,11 +1168,17 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         if (gc_shoulder && hud_shoulder >= 0 && shoulder >= 0)
             for (uint32_t offset : {0x10u,0x14u})
                 shared_patch::hold(saved,quad+offset,4,[](uint32_t rgba) { return rgba | 0xFFFFFF00u; });
+        const bool shoulder_badge = hud_shoulder < 0 && look.shoulders == ShoulderStyle::kGameCube;  // message text
+        // the Z bar tilts only to fit the gameplay cluster; elsewhere (the item menu's slot) it lies level
+        const bool gc_flat_z = gc_shoulder && hud_shoulder >= 0 && shoulder == 1 && !in_command_cluster(hud_box);
         if (shoulder_ready && shoulder >= 0)
-            atlas_quad(saved, quad, names && hud_shoulder == 1 ? button_glyphs::item_name_row(2) : shoulder_row(look.shoulders, shoulder),
-                       hud_shoulder < 0 || gc_shoulder, c, hud_shoulder >= 0 && look.shoulders != ShoulderStyle::kGameCube);
+            atlas_quad(saved, quad, names && hud_shoulder == 1 ? button_glyphs::item_name_row(2)
+                                    : gc_flat_z ? button_glyphs::gamecube_flat_z_row() : shoulder_row(look.shoulders, shoulder),
+                       shoulder_badge ? button_glyphs::kGameCubeBadgeColumn : hud_shoulder < 0 || gc_shoulder, c,
+                       hud_shoulder >= 0 && look.shoulders != ShoulderStyle::kGameCube);
         if (cstick && cstick_ready) atlas_quad(saved, quad, button_glyphs::gamecube_cstick_row(), true, c);
         if (start && start_ready) atlas_quad(saved, quad, button_glyphs::gamecube_start_row(), true, c);
+        if (star && star_ready) atlas_quad(saved, quad, button_glyphs::gamecube_star_row(true), button_glyphs::kGameCubeBadgeColumn, c);
     }
     f_028F7C7C_orig(c);
     restore(saved);  // also the glyph count, if the label merge changed it
@@ -1120,9 +1210,10 @@ extern "C" void hook_02874D54(Cpu* c) {
             shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [](uint32_t rgba) { return rgba & 0xFFFFFF00u; });
     } else if (look.face == FaceStyle::kXbox) {
         const int button = look.buttons[face];
+        const bool gamecube = look.gamecube_colours;
         for (uint32_t i = 0; i < 4; i++)
-            shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [button](uint32_t rgba) {
-                return button_glyphs::tint(rgba, button);
+            shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [button, gamecube](uint32_t rgba) {
+                return button_glyphs::tint(rgba, button, gamecube);
             });
     }
     f_02874D54_orig(c);

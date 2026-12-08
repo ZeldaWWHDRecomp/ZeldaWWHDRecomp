@@ -3,6 +3,7 @@
 // file (MSBT, "MsgStdBn", big endian) is the UTF-16BE control sequence 0E 0001 0006 0002 <frames>: group 1, tag 6,
 // two bytes of parameter, the frames to wait. patch() sets the frames of each wait in a file's TXT2 strings to 0 and
 // returns where (offsets in the file) and what they were; restore() puts them back where the wait is still a 0.
+// For Instant text, patch() also turns the texts' "instant off" tags into "instant on" (#753), restored alike.
 // Pure (a byte span), so msbt_waits_test checks it on fixture files.
 //
 // From GreenNaugahyde/ZeldaWWHDRecompAndroid db65d60 (MPL-2.0), mods/instant_text.cpp patch_msbt; the TWWHD
@@ -31,16 +32,32 @@ inline uint32_t file_size(const uint8_t* file, size_t avail) {
     return size;
 }
 
+// What patch() changes: the frames of each wait (No pauses in texts) and each "instant off" tag (Instant text).
+enum Kind : uint8_t { kWaits = 1, kInstantOff = 2 };
+
 // whether offset `f` (the frames of a wait) is still a wait's frames
 inline bool is_wait_frames(const uint8_t* file, size_t f) {
     return f >= 8 && be16(file + f - 8) == 0x0E && be16(file + f - 6) == 1 && be16(file + f - 4) == 6 &&
            be16(file + f - 2) == 2;
 }
+// whether offset `f` (the tag number of an "instant off" tag 0E 0001 0001 0000 that patch() made "instant on",
+// 0E 0001 0000 0000) is still such a tag
+inline bool is_instant_tag(const uint8_t* file, size_t f, size_t avail) {
+    return f >= 4 && f + 4 <= avail && be16(file + f - 4) == 0x0E && be16(file + f - 2) == 1 && be16(file + f + 2) == 0;
+}
 
-using Saved = std::vector<std::pair<uint32_t, uint16_t>>;  // offset of a wait's frames, the game's value
+struct Change {
+    uint32_t at;     // offset in the file of the changed 16-bit value
+    uint16_t value;  // the game's value there
+    Kind kind;
+};
+using Saved = std::vector<Change>;
 
-// every wait with frames != 0 in the TXT2 strings set to 0; returns how many (appended to `saved`)
-inline int patch(uint8_t* file, size_t avail, Saved& saved) {
+// In the TXT2 strings, the `kinds` asked for: each wait with frames != 0 gets 0 frames (kWaits), and each "instant
+// off" tag 0E 0001 0001 0000 (group 1, tag 1: type the rest letter by letter, e.g. after an item-get message's first
+// line; 025FB15C) becomes "instant on" 0E 0001 0000 0000 (kInstantOff). Choices, waits for A and the auto-advance
+// waits (group 1 tags 2-4, 7, 8) stay. Returns how many values changed (appended to `saved`).
+inline int patch(uint8_t* file, size_t avail, Saved& saved, uint8_t kinds = kWaits) {
     const uint32_t size = file_size(file, avail);
     if (!size) return 0;
     const int sections = be16(file + 0xE);
@@ -62,13 +79,17 @@ inline int patch(uint8_t* file, size_t avail, Saved& saved) {
                     if (ch == 0x0E) {
                         if (p + 8 > stop) break;
                         const uint16_t grp = be16(file + p + 2), tag = be16(file + p + 4), psz = be16(file + p + 6);
-                        if (grp == 1 && tag == 6 && psz == 2 && p + 10 <= stop) {
+                        if ((kinds & kWaits) && grp == 1 && tag == 6 && psz == 2 && p + 10 <= stop) {
                             const uint32_t f = p + 8;
                             if (const uint16_t v = be16(file + f)) {
-                                saved.push_back({f, v});
+                                saved.push_back({f, v, kWaits});
                                 put16(file + f, 0);
                                 n++;
                             }
+                        } else if ((kinds & kInstantOff) && grp == 1 && tag == 1 && psz == 0) {
+                            saved.push_back({p + 4, 1, kInstantOff});
+                            put16(file + p + 4, 0);
+                            n++;
                         }
                         p += 8 + psz;
                     } else if (ch == 0x0F) {
@@ -84,14 +105,24 @@ inline int patch(uint8_t* file, size_t avail, Saved& saved) {
     return n;
 }
 
-// the saved waits back, where the file still holds a wait with 0 frames there; returns how many
-inline int restore(uint8_t* file, size_t avail, const Saved& saved) {
+// the saved values of the `kinds` back, where the file still holds what patch() made there (they leave `saved`);
+// returns how many
+inline int restore(uint8_t* file, size_t avail, Saved& saved, uint8_t kinds = kWaits | kInstantOff) {
     int n = 0;
-    for (const auto& [f, v] : saved)
-        if (f + 2 <= avail && is_wait_frames(file, f) && be16(file + f) == 0) {
-            put16(file + f, v);
+    Saved keep;
+    for (const Change& c : saved) {
+        if (!(c.kind & kinds)) {
+            keep.push_back(c);
+            continue;
+        }
+        const bool same = c.kind == kWaits ? c.at + 2 <= avail && is_wait_frames(file, c.at) && be16(file + c.at) == 0
+                                           : is_instant_tag(file, c.at, avail) && be16(file + c.at) == 0;
+        if (same) {
+            put16(file + c.at, c.value);
             n++;
         }
+    }
+    saved.swap(keep);
     return n;
 }
 

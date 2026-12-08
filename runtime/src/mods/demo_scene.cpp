@@ -74,13 +74,14 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
     std::map<std::string, std::pair<size_t, const Actor*>> objects;  // demo id -> builder object
     unsigned models = 0, characters = 0;
     for (const auto& a : d.actors) {
+        if (visibility_only(a)) continue;  // only hidden or shown (story_demo): the event holds it as it is
         std::string name = a.actor;
         if (a.kind == Actor::Kind::Model) name = "d_act" + std::to_string(models++);
         else if (a.kind == Actor::Kind::Character) {
             char stand_in[8];
             std::snprintf(stand_in, sizeof stand_in, "MA%02u", characters++);
             name = stand_in;
-            out.characters.push_back({name, a.character, a.named_clips});
+            out.characters.push_back({name, a.character, a.named_clips, a.ground});
         } else {
             out.participants.push_back(a.actor);
             if (a.kind == Actor::Kind::Game) {
@@ -91,20 +92,42 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
         }
         const size_t o = b.object(S::kActor, name);
         objects[a.id] = {o, &a};
+        if (a.moves_through_hold) out.through_hold.push_back(name);
         if (a.kind == Actor::Kind::Model) {
             uint32_t shape;
             if (!virtual_id(a.model, shape)) return false;
             b.value(o, 0, S::actor::Shape, shape);
+            if (!a.btp.file.empty()) {  // its texture pattern (daDemo00: data selector 0, a btp, before its model is made)
+                uint32_t btp;
+                if (!virtual_id(a.btp, btp)) return false;
+                b.data(o, 0, 0, {0x3B, 0x02, 0, 0, 0, 0, uint8_t(btp >> 24), uint8_t(btp >> 16), uint8_t(btp >> 8), uint8_t(btp)});
+            }
         }
         emit(b, o, a.position, S::actor::TXYZ, 0, false);
         emit(b, o, a.rotation, S::actor::RXYZ, 0, false);
         emit(b, o, a.scale, S::actor::SXYZ, 0, false);
-        for (const auto& c : a.clips) {
+        // a model actor's first clip after frame 0: the model has it from frame 0, standing in its first pose until
+        // its frame (story_demo hold_clips), so the game's demo model makes its clip player (prerolled)
+        if (a.kind == Actor::Kind::Model && !a.clips.empty() && a.clips.front().frame > 0) {
+            uint32_t id;
+            if (!virtual_id(a.clips.front().resource, id)) return false;
+            b.value(o, 0, S::actor::Animation, id);
+            b.immediate_word(o, 0, S::actor::AnimationMode, 3);
+            b.time(o, 0, S::actor::AnimationFrame, 0.f);
+            out.clip_spans.push_back({0, a.clips.front().frame, id, false, true});
+        }
+        for (size_t k = 0; k < a.clips.size(); ++k) {
+            const auto& c = a.clips[k];
             uint32_t id;
             if (!virtual_id(c.resource, id)) return false;
+            // the morph from the pose shown before (dDemo_actor_c's transition, the game's setAnm morph): the
+            // default for every clip after the first; the first has no pose before it and keeps the game's own
+            const int32_t blend = c.blend >= 0 ? c.blend : k ? kDefaultBlend : -1;
+            if (blend >= 0) b.immediate(o, c.frame, S::actor::AnimationTransition, {float(blend)});
             b.value(o, c.frame, S::actor::Animation, id);
             b.immediate_word(o, c.frame, S::actor::AnimationMode, c.loop ? 1 : 3);  // JStudio: 1 repeat, 3 hold the end
             b.time(o, c.frame, S::actor::AnimationFrame, 30.f * c.speed);
+            out.clip_spans.push_back({c.frame, k + 1 < a.clips.size() ? a.clips[k + 1].frame : d.frames + 1, id, c.loop, false, blend});
         }
         for (const auto& m : a.modes) {
             b.value(o, m.frame, S::actor::Animation, m.mode);
@@ -131,6 +154,25 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
                 b.time(o, m.frame, S::actor::AnimationFrame, 30.f);
                 b.data(o, m.frame, 1, m.data);
             }
+        }
+        // his face at a frame while his clip runs on, the game's way: the demo's animation data again with the same clip
+        // (dProcTool takes a new body clip only when its id or mode changes, so the clip plays on) and the new face:
+        // data id 1 {bck, btp, btk} for his cutscene face (setDemoTextureAnime); for one of his own faces or his own face
+        // again, data id 0 {bck} (no demo face to hold) and the port sets the face (story_demo link_faces)
+        for (const auto& f : a.faces) {
+            const Mode* in = nullptr;
+            for (const auto& m : a.modes) if (m.frame <= f.frame) in = &m;
+            if (!in || in->clip.empty()) return fail(why, "Link's face needs a clip of his playing at its frame");
+            int32_t id = resolve ? resolve({"@Link", in->clip}) : -1, btp = 0, btk = 0;
+            if (id < 0) return fail(why, "Link has no demo animation " + in->clip);
+            S::Bytes bytes;
+            if (!f.btp.empty()) {
+                btp = resolve ? resolve({"@Link", f.btp}) : -1, btk = resolve ? resolve({"@Link", f.btk}) : -1;
+                if (btp < 0 || btk < 0) return fail(why, "Link has no demo animation " + (btp < 0 ? f.btp : f.btk));
+                bytes = {0x3A, 0x03, uint8_t(id >> 8), uint8_t(id), uint8_t(btp >> 8), uint8_t(btp), uint8_t(btk >> 8), uint8_t(btk)};
+            } else bytes = {0x32, uint8_t(id >> 8), uint8_t(id)};
+            bytes.insert(bytes.end(), {0x39, 0x02, 0x00, 0x00});
+            b.data(o, f.frame, f.btp.empty() ? 0 : 1, bytes);
         }
         for (const auto& e : a.data) b.data(o, e.frame, e.id, e.bytes);
         b.end(o, d.frames);
@@ -159,7 +201,13 @@ bool compile(const Demo& d, const Resolver& resolve, Compiled& out, std::string&
             if (!p.joint.empty()) b.name(o, p.frame, S::particle::ParentNode, p.joint);
             b.immediate_word(o, p.frame, S::particle::ParentEnable, 1);
         } else b.immediate(o, p.frame, S::particle::TXYZ, {p.position->x, p.position->y, p.position->z});
-        b.value(o, p.frame, S::particle::Particle, p.id);
+        // JStudio_JParticle's adaptor makes the emitter only at BEGIN_FADE_IN (its output, code 46), with the PARTICLE
+        // word's parts: the id (low 16 bits), the resource manager (bits 16..23: 1 for a stage bank id, 0x8000) and the
+        // draw group (bits 24..31, dPa_control_c's: 0 normal, 2 toon for a toon id, 0x2000; 4 projection, 0x4000)
+        b.value(o, p.frame, S::particle::Particle, demo_particle_word(p.id));
+        b.immediate(o, p.frame, S::particle::BeginFadeIn, {0.f});
+        // the game's end of an effect inside a demo: END_FADE_OUT (code 47) with the fade's length in frames
+        if (p.fade_out) b.immediate(o, p.fade_out->frame, S::particle::EndFadeOut, {float(p.fade_out->frames)});
         b.end(o, d.frames);
     }
     if (!d.messages.empty()) {

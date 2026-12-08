@@ -34,6 +34,11 @@ struct Shader {
     uint64_t pipelineId = 0;  // portable canonical GLSL+metadata identity, stable before SPIR-V
     bool vertex = false;
     uint32_t gatherUnits = 0;  // pixel: the units it gathers from (area_sample::gathered_units)
+    bool edgeBlur = false;     // pixel: the shadow mask with a twin translation, or the chain's edge-aware blur
+    bool shadowTwin = false;   // pixel: translated for the shadow twins' draws (area_sample::rewrite twin)
+    bool fracGrid = false;     // pixel: fractional console-grid tap variant (area_sample::rewrite fractional)
+    // pixel: a lit material's reads of the light buffer at full resolution (g_fullShadowVariant), or 0
+    uint32_t fullShadow = 0;
     LatteDecompilerShader* dec = nullptr;
     LatteDecompilerShaderResourceMapping mapping;
     DescriptorRankPlan descriptorRanks;
@@ -76,14 +81,22 @@ LatteFetchShader* get_fetch_shader(const uint32_t* regs, uint64_t* keyOut, uint6
 // linkedVs (pixel shaders): the draw's vertex shader; inputs it has no output for read the GPU's
 // default value for them (SPI_PS_INPUT_CNTL DEFAULT_VAL), as constants.
 // clipAllowed=false: never the depth-clipping-in-shaders variant (translate_stages' fallback).
+// shadowTwin (pixel shaders): the translation for a shadow twin's draw (Shader::shadowTwin), kept apart.
+// fracGrid (pixel shaders): use the general CDF console-grid tap (default true; pass false only when
+// every sampled surface is proven whole-k).
 Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetchShader, uint64_t fsKey,
     uint64_t frame = ~uint64_t{0}, uint64_t stateGeneration = ~uint64_t{0}, const Shader* linkedVs = nullptr,
-    bool clipAllowed = true);
+    bool clipAllowed = true, bool shadowTwin = false, bool fracGrid = true);
 // A draw's vertex and pixel shader, consistent about depth clipping in shaders (panvk): when only one
 // stage could take the rewrite, both come back without it (clip_emulation::translate_stages; true then).
-// Its pipeline clamps depth only when both carry it (clip_emulation::pair_clips).
+// Its pipeline clamps depth only when both carry it (clip_emulation::pair_clips). shadowTwin/fracGrid: as translate's.
 bool translate_stages(const uint32_t* regs, LatteFetchShader* fetch, uint64_t fsKey, uint64_t frame,
-                      uint64_t stateGeneration, Shader*& vs, Shader*& ps);
+                      uint64_t stateGeneration, Shader*& vs, Shader*& ps, bool shadowTwin = false,
+                      bool fracGrid = true);
+// Set by the draw around translate_stages for a lit material that reads the light buffer (draw.cpp
+// full_shadow_variant): (unit + 1) | the shadow's components << 8 |
+// 1 + G's component << 16 | 1 + R's component << 20; its reads of that unit go through the full-resolution stand-in
+extern uint32_t g_fullShadowVariant;
 // Generation must advance for every shader-relevant register write (every register the key
 // reads must be covered by gx2's shader_irrelevant()/vulkan_shader_key_mask()). Primitive
 // mode is checked separately because draw submission writes it directly.
@@ -115,7 +128,6 @@ ShaderMemoryStats shader_memory_stats();
 // Disk cache retains SPIR-V only; decompiler metadata is always rebuilt safely.
 void checkpoint_shader_cache(uint64_t frame);
 bool shader_cache_dirty();
-uint64_t shader_cache_changed_frame();
 bool save_shader_cache();
 std::vector<uint32_t> compile_compute(const std::string& source, std::string* error = nullptr);
 std::vector<uint32_t> compile_glsl(const std::string& source, bool vertex, std::string* error = nullptr);
@@ -128,6 +140,4 @@ std::vector<uint8_t> pack_uniforms(const uint32_t* regs, const Shader& shader,
     float scaleX = 1.0f, float scaleY = 1.0f);
 // After guest memory replacement and render drain; compiled variants stay alive.
 void reset_shader_memoization();
-// Call only after draw code has discarded pipelines and references to Shader.
-void clear_shader_cache();
 } // namespace gfxvk::vk

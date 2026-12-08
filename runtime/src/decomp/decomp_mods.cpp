@@ -68,6 +68,7 @@ bool decide() {
         const bool ok = write_list(probe, hooked);
         LOG("[decomp] code mods: %zu hooked game functions written to %s%s", hooked.size(), probe, ok ? "" : " (failed)");
         fflush(stdout);
+        log_flush();
         fflush(stderr);
         std::_Exit(ok ? 0 : 1);
     }
@@ -99,8 +100,6 @@ bool decide() {
     return g_all_recompiled;
 }
 
-bool all_recompiled() { return g_all_recompiled; }
-
 void late_hook(uint32_t addr, bool native) {
 #ifdef WWHD_DECOMP_FAST
     if (g_initialized && native && !g_all_recompiled && !listed(addr)) {
@@ -129,6 +128,10 @@ std::string randomizer_conflict() {
     const auto q2 = q1 == std::string::npos ? q1 : text.find('"', q1 + 1);
     if (q2 == std::string::npos) return {};
     const std::string playing = text.substr(q1 + 1, q2 - q1 - 1);
-    return playing.empty() || playing == "vanilla" ? std::string() : playing;
+    if (playing.empty() || playing == "vanilla") return {};
+    // a seed whose files were deleted by hand is no conflict: the normal game plays it as it is anyway
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(dir / "randomizer" / "seeds" / playing / "out" / "code" / "cking.rpx", ec)) return {};
+    return playing;
 }
 }  // namespace decomp::mods

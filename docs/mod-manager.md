@@ -273,6 +273,34 @@ helpers. It applies to every profile. Changing any file asks again; removing a
 package forgets its confirmation. Built-in mods, settings presets, content mods
 and Cemu graphics packs without preparation tools need no confirmation.
 
+#### Trust rebuilds (developer mode)
+
+An author rebuilding their own guest mod can keep the confirmation across builds.
+The switch **Trust rebuilds (developer mode)** is on the mod's own page, under
+Details, and is off by default. It is offered only for a guest package
+(`kind: guest`) without setup tools that was installed locally (not from the
+catalogue) and whose current files the player confirmed. While it is on:
+
+- A rebuild of that package (any file changes) loads without asking again. Each
+  time it does, the log says so (`[mod-manager] <id> was rebuilt: not asked again`) and `native_trust` is updated to the new fingerprint.
+- A manifest change that widens what the mod may do still asks, as without the
+  switch: a dependency added or changed, setup tools, the kind, the guest API
+  version, the heap size, a `save_profile` claim, or an option asking for a
+  permission (the microphone). Confirming again keeps the switch on.
+- The Mods list shows "Trust rebuilds is on" under the mod, so it is not left on
+  unnoticed.
+
+The switch is stored in `profiles.json` as `trust_rebuilds` (per installation,
+not per profile). Turning it off makes the next change ask again. Catalogue
+installs record their origin (`catalogue_installed`): they never qualify, and a
+catalogue install over a local package turns the switch off; the record stays
+until the package is removed. A package installed from the catalogue before this record
+existed isn't marked: the catalogue publishes the archive's SHA-256, not the installed
+files', so it can't be told apart from an author's own build of the same version. Removing the
+package, or deleting its folder by hand (found at the next start or Refresh), forgets
+its trust records (`native_trust`, `trust_rebuilds`, `catalogue_installed`): a package
+dropped in later under the same ID asks again.
+
 Manager 1.3 also recognizes declarative `setup` steps. Packages with a `run_tool`
 preparation step and guest packages use the same trust record. Guest compilation
 keeps its separate ELF fingerprint for address allocation and module-cache validation.
@@ -454,6 +482,7 @@ Package manifest fields:
 | `dependencies` | Objects with `id` and optional `minimum_version`; `builtin:<id>` allowed |
 | `conflicts` | Package or `builtin:<id>` IDs |
 | `options` | Typed defaults and names; numeric min/max/step or enum choices |
+| `actor_textures` | Guest only: up to four PNGs a code mod shows on native actors it spawns (`id`, `png`, `target`); see [Mod SDK v3](mod-sdk-v3.md#textures-on-native-actors-a-code-mod-spawns-preview) |
 
 Platform keys include `macos-arm64`, `macos-x86_64`, `windows-x86_64`,
 `windows-arm64`, `linux-x86_64`, `linux-arm64` and `android-arm64`.
@@ -621,6 +650,48 @@ by the port itself (docs/rtl-text.md); a Cemu code patch that such a
 translation ships for that purpose is not needed. Install only its `content`
 folder: a package with a code patch is refused as a whole (see below).
 
+### Text mods: merged per message
+
+A content mod's 2D language pack is not used as a whole file: it is merged per
+message over the pack the game would read without it (a randomized game's own
+pack, a language source's, or the installed game's), so a text mod and a
+randomized game, which adds its own messages for its items, work together
+(#740; `runtime/src/mods/text_merge.{h,cpp}`).
+
+* **Message files** (`<name>_msbt.szs` in the pack, holding `<name>.msbt`) are
+  merged by message label. A message the mod changed (it differs from the
+  installed game's own) or added is the mod's. A message the mod left as the game
+  has it keeps the base pack's line, so a seed's changed line is not undone by the
+  mod's copy of the game's line. Messages the mod's file lacks are kept from the
+  base pack. Attributes and styles stay with their message.
+* **Other members** (fonts, layouts) the mod changed are the mod's; members it
+  left as the game has them, and members only the base pack has, are the base's.
+* **Safety net:** a message file or archive of the mod that can't be read (not
+  a big-endian UTF-16 MSBT with the usual `LBL1`/`ATR1`/`TSY1`/`TXT2` sections)
+  is taken from the base pack, so no message the game asks for goes missing. A
+  mod pack that is not a pack at all is read as it is.
+* The merged pack is built once on the player's machine and kept in
+  `ModManager/TextCache` (it is built again when the mod, the seed or the game
+  file changes). When the mod's pack already has every message of the base
+  pack, the mod's file is read unchanged.
+* The log says what happened: `[text] <pack>: the content mod's text merged per
+  message over <base>: N messages of the mod, M kept from the base ...`, with
+  the labels taken from the base pack (for example `00165, 00191`).
+
+**Missing messages:** if the game still asks for a numbered message no pack
+has (a broken pack, a seed made for other text), it shows a stand-in line,
+"(This message is missing from the game's text.)", in an ordinary message box
+instead of stalling the event, and the log names the message once
+(`runtime/src/mods/message_fallback.{h,cpp}`, a hook on the game's message
+lookup on all three releases). Test aids: `WWHD_MESSAGE_FALLBACK=0` turns it
+off, `WWHD_MESSAGE_FALLBACK_LOG=1` logs every lookup while a stand-in is shown,
+and `WWHD_TEXT_MERGE=0` reads a text mod's pack unmerged.
+
+**For mod authors:** ship your whole pack as before, or only the message
+archives you change; either way only your changed lines replace the game's.
+To remove a line from the game, change its text: a message missing from your
+pack is the game's (or the seed's).
+
 These conventions follow the upstream [SDCafiine documentation](https://github.com/wiiu-env/sdcafiine_plugin)
 and [Cemu graphic-pack format](https://github.com/cemu-project/cemu_graphic_packs/wiki/How-to-create-Graphic-Packs).
 Support here covers **content file replacement only**. The importer rejects
@@ -684,6 +755,14 @@ the pack's `metadata.txt` line `author:`). The package keeps the `Link.arc` in
 skeleton, materials and animations stay, the pack's meshes are moved onto HD's
 joints and its textures upscaled to HD's sizes and formats. Nothing is
 downloaded; the port ships only the converter.
+
+A texture goes along with the converted meshes when the pack painted it over:
+further from HD's picture than the game's own GameCube texture is. A family of
+frames goes as a whole (the eye shapes `eyeh.1` .. `eyeh.12` that a blink
+swaps), and so does a repainted pupil (`hitomi`): the pack's UVs meet the pack's
+pictures. A pack that lays the body out anew (its `linktexS3TC` in another shape)
+but leaves the game's own casual clothes texture `linktexbci4` gets the hero
+clothes' texture in the island clothes too; `conversion.txt` says so.
 
 A player model is not switched on like other mods. Its page has a switch per
 save file: each save file shows one model or HD Link, and the game changes at

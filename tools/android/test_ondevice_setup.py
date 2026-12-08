@@ -208,6 +208,45 @@ class SetupJobTests(unittest.TestCase):
         self.assertEqual(result["randomizer"], {"files": str(overlay), "seed": "0123456789abcdef",
                                                 "hash": "Kane Ankle", "permalink": "P"})
 
+    def test_rebuild_of_a_randomized_game_keeps_the_game(self):
+        """an update builds the job's own game again, whatever the randomizer's settings are by then; a job of an earlier
+        app (no randomized.json) knows it from its last build; missing files are said"""
+        made = ["0123456789abcdef", "fedcba9876543210"]
+        storage, seen = self.root / "storage", []
+
+        def files(seed):
+            return storage / "randomizer/seeds" / seed / "out"
+
+        def adapter(*args):
+            value = self.adapter(*args)
+            translate = value.translate
+
+            def randomize(game, randomize, native_run):
+                seed = made.pop(0)
+                (files(seed) / "code").mkdir(parents=True)
+                (files(seed) / "code/cking.rpx").write_bytes(b"seed")
+                return files(seed), {"id": seed, "hash": "Kane Ankle", "permalink": "P"}
+            value.randomize = randomize
+
+            def recorded(game, hooks=False):
+                seen.append(Path(game))
+                return translate(self.game)
+            value.translate = recorded
+            return value
+        self.configuration.write_text(json.dumps({**self.value, "randomize": {"exe": "x", "data": "d", "storage": str(storage)}}))
+        for _ in range(2):
+            result = run(self.configuration, self.package, self.native, adapter)
+            self.assertEqual(result["randomizer"]["seed"], "0123456789abcdef")
+        (self.job / "randomized.json").unlink()
+        result = run(self.configuration, self.package, self.native, adapter)
+        self.assertEqual(result["randomizer"], {"files": str(files("0123456789abcdef").resolve()), "seed": "0123456789abcdef",
+                                                "hash": "Kane Ankle", "permalink": "P"})
+        self.assertEqual({p.resolve() for p in seen}, {files("0123456789abcdef").resolve()})
+        self.assertEqual(made, ["fedcba9876543210"])  # (no second game)
+        (files("0123456789abcdef") / "code/cking.rpx").unlink()
+        with self.assertRaisesRegex(ValueError, "make it again"):
+            run(self.configuration, self.package, self.native, adapter)
+
     def test_installed_game_input_only_for_a_randomized_game_inside_storage(self):
         def adapter(*args):
             value = self.adapter(*args)

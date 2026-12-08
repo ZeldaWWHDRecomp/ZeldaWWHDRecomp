@@ -279,11 +279,25 @@ class Log:
 LOG = Log()
 
 
+def use_utf8_pipes(stdin=None, stdout=None):
+    """stdin and stdout as UTF-8 text (the graphical installer's protocol); undecodable bytes become U+FFFD, so a
+    path that still arrives wrong is shown as it came, never a crash"""
+    for stream in (stdin or sys.stdin, stdout or sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 class Protocol:
     """--gui-protocol: one JSON object per line on stdout (events), requests as JSON lines on stdin.
     Requests are never logged (a pasted common key travels in one)."""
 
     def __init__(self):
+        # The window writes requests and reads events as UTF-8 (paths in any script). Python decodes a pipe in the
+        # system's ANSI code page unless told otherwise (Windows: cp1251, cp1252, ...): a Cyrillic folder arrived
+        # garbled and was "not found" (issue #969).
+        use_utf8_pipes()
         self.out = sys.stdout
         self.lock = threading.Lock()
 
@@ -366,6 +380,71 @@ def run_logged(cmd, cwd=None, env=None, what="command"):
         tail = "\n".join(out.strip().splitlines()[-25:])
         raise SetupError("%s failed (exit code %d):\n%s" % (what, p.returncode, tail))
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# open-file limit (issue #178): zig's linker keeps every input file open, and the decomp version's per-unit link has
+# about 1500 of them (the release's runtime objects and the ~1000 game units), more than the soft RLIMIT_NOFILE many
+# desktop Linux systems and SteamOS start programs with (1024; macOS: 256). Setup raises its soft limit to the hard
+# one at startup (the compiler and linker it starts inherit it); link_game packs the objects into archives when the
+# limit is still too low.
+
+OPEN_FILES_WANTED = 65536  # far above any link's ~1600 files; not the hard limit itself (it can be 2^30 or unlimited)
+MAC_OPEN_MAX = 10240  # macOS refuses a soft limit above OPEN_MAX / kern.maxfilesperproc
+OPEN_FILES_NOTE = ""  # what raise_open_file_limit did, for the log (it runs before the log is open)
+
+
+def open_file_limit(resource_mod=None):
+    """the soft open-file limit (RLIMIT_NOFILE) of this process, or None (Windows: none for this)"""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (ImportError, OSError, ValueError):
+        return None
+    return None if soft == resource.RLIM_INFINITY else soft
+
+
+def raise_open_file_limit(want=OPEN_FILES_WANTED, resource_mod=None, is_mac=None):
+    """Raises the soft RLIMIT_NOFILE to the hard limit, at most `want` (never lowers it). -> (before, after) soft
+    limits (None: unlimited), or None where there is no such limit (Windows). Children started afterwards inherit it."""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (ImportError, OSError, ValueError):
+        return None
+    inf = resource.RLIM_INFINITY
+    target = want if hard == inf else min(hard, want)
+    if soft != inf and soft < target:
+        tries = [target] + ([MAC_OPEN_MAX] if (IS_MAC if is_mac is None else is_mac) and target > MAC_OPEN_MAX else [])
+        for t in tries:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (t, hard))
+                break
+            except (OSError, ValueError):
+                continue
+    try:
+        after = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (OSError, ValueError):
+        after = soft
+    return tuple(None if v == inf else v for v in (soft, after))
+
+
+def note_open_file_limit():
+    """raise_open_file_limit at startup; OPEN_FILES_NOTE says what it did (Context writes it to the log)"""
+    global OPEN_FILES_NOTE
+    r = raise_open_file_limit()
+    if r:
+        before, after = ("unlimited" if v is None else str(v) for v in r)
+        OPEN_FILES_NOTE = ("open-file limit: %s (raised from %s)" % (after, before) if after != before
+                           else "open-file limit: %s" % after)
+    return r
+
+
+OPEN_FILES_HINT = ("\n\nThe linker ran out of open files (the system's open-file limit is %s). Raise it and run setup "
+                   "again: in a terminal, `ulimit -n 65536` (if that is refused: `ulimit -Hn` shows the most allowed, "
+                   "or raise it with your system's settings, e.g. DefaultLimitNOFILE in /etc/systemd/user.conf), then "
+                   "start setup from that terminal.")
+OPEN_FILES_ERROR = re.compile(r"ProcessFdQuotaExceeded|SystemFdQuotaExceeded|Too many open files|EMFILE")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -806,7 +885,11 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
                 mode = "ab" if resumed else "wb"
                 done = have if resumed else 0
                 length = int(r.headers.get("Content-Length") or 0)
-                total = (done + length) if length else int(size_hint or 0)
+                # the size the server announces; else size_hint, the release's estimate, for the progress bar only:
+                # GitHub's source archives come without Content-Length and differ from the estimate (issue #678),
+                # and the SHA-256 (or the caller's own check) decides whether the download is complete
+                expected = (done + length) if length else 0
+                total = expected or int(size_hint or 0)
                 with open(tmp, mode) as f:
                     while True:
                         chunk = r.read(1 << 20)
@@ -814,9 +897,9 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
                             break
                         f.write(chunk)
                         done += len(chunk)
-                        pr.update(done, total or done, human(done))
-                if total and done < total:
-                    raise OSError("the connection closed after %s of %s" % (human(done), human(total)))
+                        pr.update(done, max(total, done), human(done))
+                if expected and done < expected:
+                    raise OSError("the connection closed after %s of %s" % (human(done), human(expected)))
             break
         except OSError as e:  # urllib's errors, timeouts and resets are all OSErrors
             last = e
@@ -881,7 +964,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
     executable = private_python_path(data_dir)
     marker = os.path.join(root, ".wwhd-python")
     try:
-        with open(marker) as f:
+        with open(marker, encoding="utf-8") as f:
             current = f.read().strip() == pin["sha256"]
     except OSError:
         current = False
@@ -905,7 +988,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
             raise SetupError("The pinned Python cannot run compression.zstd on this computer")
         shutil.rmtree(longpath(os.path.join(root, "python")), ignore_errors=True)
         os.replace(os.path.join(stage, "python"), os.path.join(root, "python"))
-        with open(marker + ".tmp", "w") as f:
+        with open(marker + ".tmp", "w", encoding="utf-8") as f:
             f.write(pin["sha256"] + "\n")
         os.replace(marker + ".tmp", marker)
     finally:
@@ -1106,7 +1189,7 @@ def get_toolchain(name, data_dir, ui):
     # (an antivirus program locking files, issue #388; tools/installer/README.md).
     if os.environ.get("WWHD_TOOLCHAIN_DIR"):
         tdir = os.environ["WWHD_TOOLCHAIN_DIR"]
-    elif not (os.path.isfile(marker) and open(marker).read().strip() == tc["sha256"]):
+    elif not (os.path.isfile(marker) and open(marker, encoding="utf-8").read().strip() == tc["sha256"]):
         need = tc.get("size", 0) * 6
         if free_space(root) < need:
             raise SetupError("not enough free disk space for the compiler (%s needed)" % human(need))
@@ -1136,7 +1219,7 @@ def get_toolchain(name, data_dir, ui):
         except (OSError, zipfile.BadZipFile, tarfile.TarError) as e:
             raise toolchain_unpack_error(e, stage, tc, data_dir, arc)
         os.remove(arc)
-        with open(marker, "w") as f:
+        with open(marker, "w", encoding="utf-8") as f:
             f.write(tc["sha256"] + "\n")
     if kind == "llvm-mingw":
         b = os.path.join(tdir, "bin")
@@ -1171,7 +1254,7 @@ def disc_info(image, keys):
     if p.returncode != 0:
         return EXTRACT_ERRORS.get(p.returncode, "image_bad"), err, None
     info = {}
-    for line in p.stdout.decode().splitlines():
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
         k, _, v = line.partition(" ")
         info[k] = v
     return None, "", info
@@ -1376,9 +1459,32 @@ def check_game_version(path):
                      "update). %s" % (found, supported_titles_text(), GAME_VERSION_FIX))
 
 
+def missing_game_files(path):
+    """What an extracted game folder lacks, as the player sees it in the folder: [] for a complete one."""
+    return ([] if os.path.isfile(os.path.join(path, "code", "cking.rpx")) else [os.path.join("code", "cking.rpx")]) + \
+           ([] if os.path.isdir(os.path.join(path, "content")) else ["content"]) + \
+           ([] if os.path.isfile(os.path.join(path, "meta", "meta.xml")) else [os.path.join("meta", "meta.xml")])
+
+
 def valid_game_folder(path):
-    return (os.path.isfile(os.path.join(path, "code", "cking.rpx")) and os.path.isdir(os.path.join(path, "content"))
-            and os.path.isfile(os.path.join(path, "meta", "meta.xml")))
+    return not missing_game_files(path)
+
+
+def not_a_game_folder(path):
+    """Why the chosen folder (or its code folder, or cking.rpx) is no extracted game. A folder that has a part of one names
+    what is missing: code, content and meta can all be there and still lack the file setup needs (#819)."""
+    path = os.path.abspath(path)
+    up = os.path.dirname(path)
+    candidates = [path, up] if os.path.isdir(path) else [up, os.path.dirname(up)]
+    parts = lambda p: sum(os.path.isdir(os.path.join(p, d)) for d in ("code", "content", "meta"))
+    best = max(candidates, key=parts)  # (the first of equals: the folder that was chosen)
+    if parts(best) < 2:
+        return "This folder does not contain an extracted game (code, content and meta)."
+    missing = missing_game_files(best)
+    return ("This extracted game is not complete: %s %s missing in %s. The extraction or copy probably did not finish: "
+            "extract your game again, or choose your disc image or Cemu archive instead." % (
+                " and ".join(missing) if len(missing) < 3 else ", ".join(missing[:-1]) + " and " + missing[-1],
+                "is" if len(missing) == 1 else "are", best))
 
 
 def folder_size(path):
@@ -1463,7 +1569,7 @@ def run_extract(image, keys, out, title=None, only=None):
     p.stdin.close()
     what, verifying = "", False
     for line in p.stdout:
-        parts = line.decode().split()
+        parts = line.decode("utf-8", "replace").split()
         if parts == ["phase", "verify"]:  # an archive: its SHA-256 is checked before anything is written
             pr, verifying = Progress("checking the archive"), True
             what = "checking the archive: " if GUI else ""  # the window shows only the detail text
@@ -1766,7 +1872,7 @@ def recompile(game_dir, gen_dir, hooks=False, cache_root=None):
                              "build); use the regular release" % build.name)
     extra = (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []) + \
         (["--randomizer", "--expected-rpx-sha256", build.sha256] if randomized else [])
-    return translate_cached([sys.executable, os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
+    return translate_cached([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
                             rpx, gen_dir, extra, [decomp] if decomp else [], cache_root,
                             env=dict(os.environ, WWHD_RECOMP_MOD_HOOKS="0"), what="translating the game code")
 
@@ -1836,7 +1942,7 @@ def default_jobs():
         if IS_MAC:
             mem = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
         elif IS_LINUX:
-            with open("/proc/meminfo") as f:
+            with open("/proc/meminfo", encoding="utf-8") as f:
                 mem = int(re.search(r"MemTotal:\s+(\d+)", f.read()).group(1)) * 1024
         elif IS_WIN:
             import ctypes
@@ -2082,6 +2188,39 @@ def link_with_sdk_fallback(cmd, env):
                      % (os.path.basename(current or "?"), failed))
 
 
+LINK_FD_RESERVE = 128  # files the linker opens beyond its command line (zig: libc, libc++, crt objects) and stdio
+
+
+def link_input_files(args):
+    """the files on a link line (objects, archives, shared libraries)"""
+    return [a for a in args if not a.startswith("-") and re.search(r"\.(o|obj|a|lib|so(\.[0-9.]+)?)$", a)]
+
+
+def pack_link_objects(tc, args, work, run=None):
+    """args with each run of two or more objects replaced by one archive linked whole (-Wl,--whole-archive: every
+    member is linked, in the same order, so the program is the same: test_setup.LinkOpenFiles), for a linker that
+    keeps every input open (zig) under a low open-file limit (issue #178). -> (args, the archives made)"""
+    run = run or run_logged
+    out, packs, i = [], [], 0
+    while i < len(args):
+        j = i
+        while j < len(args) and not args[j].startswith("-") and args[j].endswith(".o"):
+            j += 1
+        if j - i >= 2:
+            lib = os.path.join(work, "link-objects-%d.a" % len(packs))
+            if os.path.exists(lib):
+                os.remove(lib)
+            for k in range(i, j, 500):  # (`ar q` appends, in order; llvm-ar opens one member at a time)
+                run(tc.ar + ["qc", lib] + args[k:min(j, k + 500)], env=tc.env, what="archiving the game's objects")
+            out += ["-Wl,--whole-archive", lib, "-Wl,--no-whole-archive"]
+            packs.append(lib)
+            i = j
+        else:
+            out.append(args[i])
+            i += 1
+    return out, packs
+
+
 def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=()):
     """recipe: another link line than manifest["link"] (the decomp version: decomp_setup.py), whose
     {decomp_glue} stands for the objects `glue`; extra: more link options (the decomp version's whole-image ThinLTO)"""
@@ -2106,6 +2245,13 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=())
         # loader and MoltenVK) are found there, never in Homebrew or elsewhere on the Mac
         args += ["-Wl,-rpath,@executable_path"]
     args += list(extra)
+    packs = []
+    limit = open_file_limit()
+    n = len(link_input_files(args))
+    if decomp_setup.decomp_platform.toolchain_kind(tc) == "zig" and limit is not None and n + LINK_FD_RESERVE > limit:
+        args, packs = pack_link_objects(tc, args, work)
+        say("  The open-file limit (%d) is below the link's %d files: linking the objects from %d archive%s."
+            % (limit, n, len(packs), "" if len(packs) == 1 else "s"))
     if tc.rsp:
         rsp = os.path.join(work, "link.rsp")
         with open(rsp, "w", encoding="utf-8") as f:
@@ -2113,7 +2259,18 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=())
         cmd = tc.cxx + ["@" + fwd(rsp)]
     else:
         cmd = tc.cxx + args
-    link_with_sdk_fallback(cmd, tc.env)
+    try:
+        link_with_sdk_fallback(cmd, tc.env)
+    except SetupError as e:
+        if OPEN_FILES_ERROR.search(str(e)):
+            raise SetupError(str(e) + OPEN_FILES_HINT % (open_file_limit() or "unknown"))
+        raise
+    finally:
+        for p in packs:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     if not os.path.isfile(out_exe):
         raise SetupError("the linker produced no executable")
 
@@ -2304,7 +2461,7 @@ def mac_app(app_path, exe_src, data_dir, version, runtime_files=()):
     for rf in runtime_files:
         shutil.copy2(os.path.join(os.path.dirname(exe_src), rf), os.path.join(macos, rf))
     launcher = os.path.join(macos, "launch")
-    with open(launcher, "w") as f:
+    with open(launcher, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd "%s" || exit 1\nexec "$(dirname "$0")/wwhd" '
                 '--game game --save save "$@"\n' % data_dir.replace('"', '\\"'))
     os.chmod(launcher, 0o755)
@@ -2409,10 +2566,11 @@ def write_guest_build_config(data_dir, tc):
     return pending
 
 
-def game_icon_png(data_dir):
-    """The game's own icon (game/meta/iconTex.tga, uncompressed 32-bit) as PNG bytes, or None."""
+def game_icon_png(data_dir, game_dir=None):
+    """The game's own icon (meta/iconTex.tga of game_dir, by default the data folder's game, uncompressed
+    32-bit) as PNG bytes, or None."""
     try:
-        with open(os.path.join(data_dir, "game", "meta", "iconTex.tga"), "rb") as f:
+        with open(os.path.join(game_dir or os.path.join(data_dir, "game"), "meta", "iconTex.tga"), "rb") as f:
             d = f.read()
     except OSError:
         return None
@@ -2435,9 +2593,10 @@ def game_icon_png(data_dir):
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
 
 
-def write_game_icon(data_dir, ico):
-    """wwhd.ico (a PNG-compressed icon) or wwhd.png in the data folder, from the game's own icon."""
-    png = game_icon_png(data_dir)
+def write_game_icon(data_dir, ico, game_dir=None):
+    """wwhd.ico (a PNG-compressed icon) or wwhd.png in the data folder, from the game's own icon (None when the
+    game is not there yet)."""
+    png = game_icon_png(data_dir, game_dir)
     if not png:
         return None
     path = os.path.join(data_dir, "wwhd.ico" if ico else "wwhd.png")
@@ -2463,18 +2622,53 @@ def desktop_string(value):
     return value.replace("\\", "\\\\")
 
 
-def linux_launchers(data_dir, exe):
+DESKTOP_ENTRY_COMMENT = "The Wind Waker HD, native PC port"
+
+
+def desktop_entry_path():
+    """The menu entry linux_launchers writes (issue #625: optional)."""
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications",
+                        "wwhd.desktop")
+
+
+def own_desktop_entry(path, play):
+    """True when the menu entry at path is the one linux_launchers wrote for play.sh: its Name, Comment and Exec
+    lines are setup's own. Any other wwhd.desktop (the user's, another launcher's) is left alone."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    keys = {}
+    for line in lines:
+        if line.startswith("[") and line != "[Desktop Entry]":
+            break  # only the main group (an Action group has its own Name and Exec)
+        if "=" in line:
+            k, v = line.split("=", 1)
+            keys.setdefault(k, v)
+    return (keys.get("Name") == APP_NAME and keys.get("Comment") == DESKTOP_ENTRY_COMMENT
+            and keys.get("Exec") == desktop_exec(play))
+
+
+def linux_launchers(data_dir, exe, desktop_entry=True):
+    """play.sh in the data folder, and with desktop_entry the applications menu's entry for it; without, a menu
+    entry an earlier setup wrote for this play.sh is removed (issue #625)."""
     play = os.path.join(data_dir, "play.sh")
-    with open(play, "w") as f:
+    with open(play, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd %s || exit 1\nexec %s --game game --save save "$@"\n'
                 % (shlex.quote(data_dir), shlex.quote(exe)))
     os.chmod(play, 0o755)
-    apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
-    os.makedirs(apps, exist_ok=True)
-    with open(os.path.join(apps, "wwhd.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=The Wind Waker HD, native PC port\n"
+    entry = desktop_entry_path()
+    if not desktop_entry:
+        if own_desktop_entry(entry, play):
+            os.remove(entry)
+            say("  Removed the menu entry %s" % entry)
+        return play
+    os.makedirs(os.path.dirname(entry), exist_ok=True)
+    with open(entry, "w", encoding="utf-8") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\n"
                 "Exec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
-                % (APP_NAME, desktop_exec(play), desktop_string(data_dir)))
+                % (APP_NAME, DESKTOP_ENTRY_COMMENT, desktop_exec(play), desktop_string(data_dir)))
         icon = write_game_icon(data_dir, ico=False)
         if icon:
             f.write("Icon=%s\n" % desktop_string(icon))
@@ -2533,10 +2727,7 @@ def launch(state, data_dir, decomp=None, game_args=None):
         # only the decomp version is installed: it is "exe" (in the app on a Mac), and it plays the game as it is
         decomp = False
         import randomizer_seeds
-        try:
-            playing = randomizer_seeds.load(data_dir).get("playing", "vanilla")
-        except ValueError:
-            playing = "vanilla"
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
         if playing not in (None, "", "vanilla"):
             say("The randomized game %s is selected, but randomized games play in the recompiled version: the decomp "
                 "version plays the game as it is." % playing)
@@ -2546,10 +2737,7 @@ def launch(state, data_dir, decomp=None, game_args=None):
     if decomp and state.get("decomp_exe"):
         # the decomp version plays only the game as it is: a selected randomized game starts the normal game
         import randomizer_seeds
-        try:
-            playing = randomizer_seeds.load(data_dir).get("playing", "vanilla")
-        except ValueError:
-            playing = "vanilla"
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
         if playing not in (None, "", "vanilla"):
             say("The randomized game %s is selected: starting the normal game (the decomp version plays only the "
                 "game as it is)." % playing)
@@ -2578,34 +2766,112 @@ def launch(state, data_dir, decomp=None, game_args=None):
 LAUNCHER = {"darwin": "Wind Waker HD.app", "win32": "Wind Waker HD.exe"}.get(sys.platform, "wind-waker-hd")
 
 
-def create_shortcut():
-    """Optional (portable release): a shortcut to the release folder's launcher. Returns its path."""
+# the macOS shortcut with the game's icon: a small app of its own in ~/Applications that starts the release's app
+# (the release's app itself stays as it is: changing it would break its seal). This line marks it as setup's.
+MAC_SHORTCUT_MARK = "# the Wind Waker HD portable release's shortcut (written by its setup)"
+MAC_SHORTCUT_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>%s</string>
+  <key>CFBundleDisplayName</key><string>%s</string>
+  <key>CFBundleIdentifier</key><string>io.github.zeldawwhdrecomp.wwhd.shortcut</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+</dict></plist>
+"""
+
+
+def own_mac_shortcut(link):
+    """True when link is the app create_shortcut wrote (not the installed app of mac_app, not the player's)."""
+    try:
+        with open(os.path.join(link, "Contents", "MacOS", "launch"), encoding="utf-8") as f:
+            return MAC_SHORTCUT_MARK in f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def mac_shortcut_app(link, target, png):
+    """link: an app with the game's icon (png) whose launcher starts the release's app (target)."""
+    tmp = link + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    macos = os.path.join(tmp, "Contents", "MacOS")
+    os.makedirs(macos)
+    os.makedirs(os.path.join(tmp, "Contents", "Resources"))
+    exe = os.path.join(target, "Contents", "MacOS", "wind-waker-hd")
+    launcher = os.path.join(macos, "launch")
+    with open(launcher, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\n%s\nexec %s "$@"\n' % (MAC_SHORTCUT_MARK, shlex.quote(exe)))
+    os.chmod(launcher, 0o755)
+    with open(os.path.join(tmp, "Contents", "Resources", "AppIcon.icns"), "wb") as f:
+        f.write(mac_icns(png))
+    with open(os.path.join(tmp, "Contents", "Info.plist"), "w") as f:
+        f.write(MAC_SHORTCUT_PLIST % (APP_NAME, APP_NAME))
+    subprocess.run(["codesign", "--force", "--deep", "-s", "-", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    replace_dir(tmp, link)
+
+
+def create_shortcut(data_dir=None, game_dir=None):
+    """Optional (portable release): a shortcut to the release folder's launcher. Returns its path. It has the
+    game's own icon (issue #660) once the game is set up in data_dir (game_dir: where its files are); before
+    that, none (setup's update and repair refresh a shortcut it made, refresh_shortcut)."""
     target = os.path.join(PKG, LAUNCHER)
+    data_dir = data_dir or default_data_dir()
     if IS_MAC:
         apps = os.path.expanduser("~/Applications")
         os.makedirs(apps, exist_ok=True)
         link = os.path.join(apps, APP_NAME + ".app")
-        if os.path.islink(link):
-            os.remove(link)
-        if os.path.exists(link):
+        if os.path.exists(link) and not os.path.islink(link) and not own_mac_shortcut(link):
             raise SetupError("%s already exists" % link)
-        os.symlink(target, link)
+        png = game_icon_png(data_dir, game_dir)
+        if png:
+            if os.path.islink(link):
+                os.remove(link)
+            mac_shortcut_app(link, target, png)
+        else:  # (no icon yet: a link to the release's app, as before)
+            if os.path.islink(link):
+                os.remove(link)
+            elif os.path.exists(link):
+                shutil.rmtree(link)
+            os.symlink(target, link)
     elif IS_LINUX:
         apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
         os.makedirs(apps, exist_ok=True)
         link = os.path.join(apps, "wwhd.desktop")
-        with open(link, "w") as f:
+        icon = write_game_icon(data_dir, ico=False, game_dir=game_dir) if os.path.isdir(data_dir) else None
+        with open(link, "w", encoding="utf-8") as f:
             f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
-                    "Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
-                    "Exec=%s --setup\n" % (APP_NAME, desktop_exec(target), desktop_string(PKG), desktop_exec(target)))
+                    % (APP_NAME, desktop_exec(target), desktop_string(PKG)))
+            if icon:
+                f.write("Icon=%s\n" % desktop_string(icon))
+            f.write("Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
+                    "Exec=%s --setup\n" % desktop_exec(target))
     else:
         link = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME + ".lnk")
+        icon = write_game_icon(data_dir, ico=True, game_dir=game_dir) if os.path.isdir(data_dir) else None
         try:
-            win_shortcut(link, target, workdir=PKG)
+            win_shortcut(link, target, workdir=PKG, icon=icon or "")
         except (OSError, AttributeError, ValueError) as e:
             LOG.write("shortcut not created: %s" % e)
     say("  Shortcut: %s" % link)
     return link
+
+
+def refresh_shortcut(old_state, data_dir, game_dir):
+    """An update or repair of a portable release writes the shortcut setup made for it again (now with the game's
+    icon, issue #660). Returns its path, or None when there is none (or it is gone). Not fatal."""
+    link = old_state.get("shortcut")
+    if not link or not os.path.lexists(link):
+        return None
+    try:
+        return create_shortcut(data_dir, game_dir)
+    except (SetupError, OSError) as e:
+        LOG.write("shortcut not refreshed: %s" % e)
+        return link
 
 
 def toolchain_dir(data_dir):
@@ -2655,7 +2921,7 @@ def import_save(kind, path, data_dir, replace=False):
         if kind == "gc":
             if not os.path.isfile(path) or not path.lower().endswith(".gci"):
                 raise SetupError("choose a GameCube save file (.gci)")
-            out = run_logged([sys.executable, os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
+            out = run_logged([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
                              what="converting the GameCube save")
             if not os.path.isfile(os.path.join(tmp, "cking.sav")):
                 raise SetupError("the GameCube save could not be converted:\n" + out.strip()[-500:])
@@ -2801,7 +3067,7 @@ def load_manifest():
     p = os.path.join(PKG, "sdk", "manifest.json")
     if not os.path.isfile(p):
         raise SetupError("sdk/manifest.json is missing: run setup from the unpacked release folder")
-    with open(p) as f:
+    with open(p, encoding="utf-8") as f:
         m = json.load(f)
     plat = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
     if not m["platform"].startswith(plat):
@@ -2886,6 +3152,8 @@ class Ctx:
         self.exe = os.path.join(self.exe_dir, self.manifest["exe"])
         os.makedirs(self.data_dir, exist_ok=True)
         LOG.open(os.path.join(self.data_dir, "setup.log"))
+        if OPEN_FILES_NOTE:
+            LOG.write(OPEN_FILES_NOTE)
         problem = path_length_problem(self.data_dir, PKG)
         if problem:  # before anything is downloaded or built (issue #144)
             LOG.write("data folder %s: %s" % (self.data_dir, problem))
@@ -2919,7 +3187,7 @@ STEP_TITLES = {
     "transfer": "Bringing over your game files, saves, settings and caches",
     "app": "Building the game",
     "shaders": "Preparing shaders",
-    "decomp": "Building the decomp version (experimental; the longest step)",
+    "decomp": "Building the decomp version (the longest step)",
 }
 
 
@@ -3034,6 +3302,36 @@ def model_sweep_wanted(ctx, ui=None):
     return default
 
 
+DESKTOP_ENTRY_TEXT = (
+    "Linux: a Wind Waker HD entry in your applications menu (~/.local/share/applications/wwhd.desktop). "
+    "The AppImage starts the game itself, so there it is off by default.")
+
+
+def desktop_entry_offered(args=None):
+    """The menu entry question (issue #625): Linux installs outside a portable folder (a source build or the
+    AppImage), not with --no-shortcuts. A portable release asks for its shortcut at the end instead."""
+    return IS_LINUX and not PORTABLE and not getattr(args, "no_shortcuts", False)
+
+
+def desktop_entry_wanted(ctx, ui=None):
+    """Add the applications menu entry? --desktop-entry / --no-desktop-entry (or the setup window's choice); else
+    the question (interactive), defaulting to what the last setup chose (install.json "desktop_entry"), else yes,
+    except when setup runs from an AppImage, which launches the game itself."""
+    choice = getattr(ctx.args, "desktop_entry", None)
+    if choice is not None:
+        return bool(choice)
+    folder, state = install_defaults(ctx)
+    remembered = state.get("desktop_entry")
+    if not isinstance(remembered, bool) and folder and own_desktop_entry(desktop_entry_path(),
+                                                                         os.path.join(folder, "play.sh")):
+        remembered = True  # an install from before the choice, whose menu entry is there: an update keeps it
+    default = remembered if isinstance(remembered, bool) else not appimage_release()
+    if ui and ui.interactive and desktop_entry_offered(ctx.args):
+        say(DESKTOP_ENTRY_TEXT)
+        return ui.yesno("Add a menu entry?", default)
+    return default
+
+
 CODE_MODS_TEXT = (
     "For mods in the catalogue or Mods tab marked as code mods. Built-in mods, graphics packs and "
     "content mods do not need this. The game code gets a small check in every function, which can "
@@ -3139,6 +3437,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
     args.code_mods = "1" if setup_code_mods(ctx, ui) else "0"
     kind = source[0]
     want_models = kind != "gen" and model_sweep_wanted(ctx, ui)
+    want_desktop_entry = kind != "gen" and desktop_entry_offered(args) and desktop_entry_wanted(ctx, ui)
     version = game_version(ctx) if kind != "gen" else "recomp"  # (GAME_VERSIONS)
     if kind in ("folder", "installed") and game_folder_title(source[1]) == RANDOMIZER_TITLE:
         if version == "decomp":
@@ -3148,6 +3447,11 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
         if problem:
             raise SetupError(problem)
     want_decomp = version in ("decomp", "both")
+    if want_decomp:  # Windows: a data folder too deep for the decomp step stops before anything is downloaded
+        problem = decomp_setup.decomp_platform.windows_path_problem(data_dir, package=PKG)
+        if problem:
+            LOG.write("data folder %s: %s" % (data_dir, problem))
+            raise SetupError(problem)
     normal = version != "decomp"  # the recompiled version is built (False: only the decomp version)
     old_state = ctx.state()
     if update_from:
@@ -3191,7 +3495,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
     elif kind == "folder":
         begin("folder")
         if not valid_game_folder(source[1]):
-            raise SetupError("%s is not an extracted game folder (needs code/cking.rpx, content/, meta/meta.xml)" % source[1])
+            raise SetupError(not_a_game_folder(source[1]))
         if is_randomized_folder(source[1]):
             raise SetupError(RANDOMIZED_SOURCE_TERMINAL)
         tid = game_folder_title(source[1])
@@ -3317,7 +3621,12 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
     if PORTABLE:
         write_portable_marker(exe_dir, data_dir)
         if args.shortcuts and kind != "gen":
-            state["shortcut"] = create_shortcut()
+            state["shortcut"] = create_shortcut(data_dir, ctx.game_dir)
+        elif old_state.get("shortcut") and not update_from:
+            # (an earlier release's shortcut stays with that release)
+            refreshed = refresh_shortcut(old_state, data_dir, ctx.game_dir) if kind != "gen" else old_state["shortcut"]
+            if refreshed:
+                state["shortcut"] = refreshed
     elif not args.no_shortcuts and kind != "gen":
         if IS_MAC:
             app = os.path.join(ctx.app_dir, APP_NAME + ".app")
@@ -3331,8 +3640,9 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_
             state["exe"] = os.path.join(app, "Contents", "MacOS", "wwhd")
             say("  App: %s" % app)
         elif IS_LINUX:
-            state["launcher"] = linux_launchers(data_dir, exe)
-            say("  Launcher: %s (also in your applications menu)" % state["launcher"])
+            state["launcher"] = linux_launchers(data_dir, exe, want_desktop_entry)
+            state["desktop_entry"] = want_desktop_entry  # remembered: updates and repairs keep the choice
+            say("  Launcher: %s%s" % (state["launcher"], " (also in your applications menu)" if want_desktop_entry else ""))
         else:
             windows_shortcuts(data_dir, exe)
             say("  Shortcuts: Start menu and desktop (\"%s\")" % APP_NAME)
@@ -3587,7 +3897,7 @@ def main():
                     "--play-seed)")
     ap.add_argument("--decomp", dest="decomp", action="store_const", const=True, default=None,
                     help="build and start the decomp version of the game instead of the recompiled version (its fast "
-                         "mode; experimental; docs/decomp-build.md); remembered for repairs and updates. On an "
+                         "mode; docs/decomp-build.md); remembered for repairs and updates. On an "
                          "installed game: switches to it (the recompiled version is removed)")
     ap.add_argument("--decomp-plain", action="store_true",
                     help="with --decomp (implied): the plain decomp build instead of fast mode (for testing; remembered)")
@@ -3631,6 +3941,10 @@ def main():
     ap.add_argument("--yes", action="store_true", help="non-interactive (also WWHD_SETUP_NONINTERACTIVE=1)")
     ap.add_argument("--no-launch", action="store_true", help="do not start the game at the end")
     ap.add_argument("--no-shortcuts", action="store_true", help="no app bundle / menu entries")
+    ap.add_argument("--desktop-entry", dest="desktop_entry", action="store_const", const=True, default=None,
+                    help="Linux: add the applications menu entry (wwhd.desktop; the default, except from an AppImage)")
+    ap.add_argument("--no-desktop-entry", dest="desktop_entry", action="store_const", const=False,
+                    help="Linux: no applications menu entry (removes the one an earlier setup added); remembered")
     ap.add_argument("--shortcuts", action="store_true",
                     help="portable release: also add a shortcut (Applications / Start menu / applications menu)")
     ap.add_argument("--keep-work", action="store_true", help="keep the generated code and objects")
@@ -3657,6 +3971,7 @@ def main():
         pass
     if args.debug_info:
         os.environ["WWHD_SETUP_DEBUG_INFO"] = "1"
+    note_open_file_limit()  # (issue #178: the decomp version's link opens about 1500 files at once)
     if args.gui_protocol:
         return gui_main(args)
     interactive = not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE")) and sys.stdin.isatty()
@@ -3724,7 +4039,7 @@ def randomizer_steps(args, ctx, progress, check_cancel, status_file, cancel_file
     if args.delete_seed:
         if not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE") == "1"):
             raise SetupError("--delete-seed removes that randomized game's files: add --yes to confirm (its saves stay)")
-        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed)
+        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed, hooks)
         say("Removed randomized game %s (%s). Its saves stay in the save-randomizer-%s folders." % (
             s["id"], s.get("hash", ""), s["rpx_sha256"]))
         return 0
@@ -3910,7 +4225,7 @@ def run(args, ui):
                         continue
                     if valid_game_folder(p):
                         break
-                    say("  That folder does not contain code/cking.rpx, content and meta/meta.xml.")
+                    say("  " + not_a_game_folder(p))
                 source = ("folder", p)
 
     state = install(ctx, source, ui=ui, check_keys=lambda image: get_disc_keys(image, ui, args), update_from=update_from)
@@ -4001,7 +4316,7 @@ def after_install(ctx, args, ui, state, source):
     if PORTABLE and ui.interactive and source[0] != "gen":
         if not args.shortcuts and ui.yesno("Add a shortcut to %s?" % {"darwin": "your Applications folder", "win32": "the Start menu"}
                                            .get(sys.platform, "your applications menu"), False):
-            state["shortcut"] = create_shortcut()
+            state["shortcut"] = create_shortcut(data_dir, ctx.game_dir)
             write_state(data_dir, state)
         tdir = toolchain_dir(data_dir)
         if os.path.isdir(tdir) and ui.yesno("Remove the downloaded compiler (%s)? Repair and guest mod builds need it; "
@@ -4198,6 +4513,9 @@ def gui_main(args):
                   "code_mods": setup_code_mods(ctx),
                   # "Preparing shaders: models (experimental)": opt-in, off by default
                   "model_sweep": model_sweep_wanted(ctx), "model_sweep_text": MODEL_SWEEP_TEXT,
+                  # Linux (not portable): "Add a menu entry" (issue #625; off by default in an AppImage)
+                  "desktop_entry_offered": desktop_entry_offered(ctx.args),
+                  "desktop_entry": desktop_entry_wanted(ctx), "desktop_entry_text": DESKTOP_ENTRY_TEXT,
                   # the decomp version (decomp_setup.py): offered on macOS releases that bring its parts
                   # setup's one choice (GAME_VERSIONS): "decomp" true = the decomp version is preselected;
                   # game_version: what is installed ("recomp", "decomp" or "both" from an earlier setup), "" if nothing
@@ -4221,7 +4539,7 @@ def gui_main(args):
         if os.path.isdir(p) or os.path.basename(p).lower() == "cking.rpx":
             folder = selected_game_folder(p)
             if not folder:
-                return fail(req, "invalid", "This folder does not contain an extracted game (code, content and meta).")
+                return fail(req, "invalid", not_a_game_folder(p))
             tid = game_folder_title(folder)
             if tid and tid not in SUPPORTED_BUILDS and tid != RANDOMIZER_TITLE:
                 try:
@@ -4237,7 +4555,7 @@ def gui_main(args):
             return reply(req, kind="folder", path=folder, title=title_desc(tid) if tid else "The Wind Waker HD",
                          in_place=PORTABLE, bytes=folder_size(folder))
         if not os.path.isfile(p):
-            return fail(req, "invalid", "File not found.")
+            return fail(req, "invalid", "File not found: %s" % p)  # (the path as it arrived: issue #969)
         if p.lower().endswith(".wua"):
             problem, err, info = archive_info(p)
             if problem and problem != "wrong_title":
@@ -4324,6 +4642,10 @@ def gui_main(args):
             if not isinstance(req["model_sweep"], bool):
                 return fail(req, "bad_request", "model_sweep must be a boolean")
             ctx.args.model_sweep = req["model_sweep"]
+        if "desktop_entry" in req:
+            if not isinstance(req["desktop_entry"], bool):
+                return fail(req, "bad_request", "desktop_entry must be a boolean")
+            ctx.args.desktop_entry = req["desktop_entry"]
         if req.get("shader_prebuild_cancel"):
             # GUI marker is confined to this installation, not an arbitrary path.
             ctx.args.shader_prebuild_cancel = str(Path(ctx.data_dir) / "shader-prebuild-cancel")
@@ -4395,7 +4717,12 @@ def gui_main(args):
 
     def do_shortcut(req):
         try:
-            reply(req, path=create_shortcut())
+            path = create_shortcut(ctx.data_dir, ctx.game_dir)
+            st = ctx.state()
+            if st:  # remembered: an update or repair writes it again (refresh_shortcut)
+                st["shortcut"] = path
+                write_state(ctx.data_dir, st)
+            reply(req, path=path)
         except (SetupError, OSError) as e:
             fail(req, "shortcut", str(e))
 
@@ -4425,7 +4752,8 @@ def gui_main(args):
         import randomizer_seeds
         work = randomizer_seeds.settings_dir(ctx.data_dir)
         st = randomizer_seeds.call(sys.modules[__name__], work, "settings", log=False)
-        reply(req, settings=st["settings"], seed=st["seed"], permalink=st["permalink"],
+        reply(req, settings=st["settings"], starting_gear=st.get("starting_gear", []), locations=st.get("locations", []),
+              other_excluded=st.get("other_excluded", []), seed=st["seed"], permalink=st["permalink"],
               seeds=randomizer_seeds.listing(ctx.data_dir, bool(ctx.state().get("code_mods"))), **kw)
 
     def rando_guard(req):
@@ -4442,12 +4770,19 @@ def gui_main(args):
         return None
 
     def do_rando_state(req):
+        import randomizer_seeds
         if rando_guard(req):
             return
+        try:  # the settings summary the game's Settings > Randomizer shows, for seeds made before it existed
+            randomizer_seeds.describe_missing(sys.modules[__name__], ctx.data_dir)
+        except (SetupError, OSError, ValueError):
+            pass
         rando_reply(req)
 
     def do_rando_change(req):
-        """{set: {name: index}} | {preset} | {seed} | {new_seed: true} | {permalink} | {defaults: true}"""
+        """{set: {name: index}} | {gear: {item: count}} | {gear_reset: "default"|"none"} | {exclude: [location, ...]}
+        | {include: [location, ...]} | {exclusions: "default"|"none"} | {preset} | {seed} | {new_seed: true} |
+        {permalink} | {defaults: true}"""
         import randomizer_seeds
         if rando_guard(req):
             return
@@ -4456,6 +4791,15 @@ def gui_main(args):
         try:
             for name, value in (req.get("set") or {}).items():
                 randomizer_seeds.call(me, work, "set", name, int(value))
+            if req.get("gear_reset"):
+                randomizer_seeds.call(me, work, "gear", str(req["gear_reset"]))
+            for name, count in (req.get("gear") or {}).items():
+                randomizer_seeds.call(me, work, "set-gear", name, int(count))
+            if req.get("exclusions"):
+                randomizer_seeds.call(me, work, "exclusions", str(req["exclusions"]))
+            for flag, key in (("0", "include"), ("1", "exclude")):
+                if req.get(key):
+                    randomizer_seeds.call(me, work, "exclude", flag, *[str(n) for n in req[key]])
             if req.get("defaults"):
                 randomizer_seeds.call(me, work, "defaults")
             if req.get("preset"):
@@ -4513,7 +4857,8 @@ def gui_main(args):
         """{seed}: a seed's files go (its saves stay); the window asked the player first"""
         import randomizer_seeds
         try:
-            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "")
+            # (one whose files were deleted by hand can go while it is played: the normal game is chosen first)
+            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "", bool(ctx.state().get("code_mods")))
         except SetupError as e:
             return fail(req, "refused", str(e))
         rando_reply(req)

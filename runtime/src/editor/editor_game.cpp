@@ -25,6 +25,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "strike_reach.h"
 #include "editor_game.h"
 #include "ray_ground.h"
 
@@ -32,12 +33,14 @@
 #include "../gfx/renderer.h"
 #include "../hle/save_root.h"
 #include "../input.h"
+#include "../mods/game_archive_copies.h"
 #include "../mods/guest_mods.h"
 #include "../mods/code_mods.h"
 #include "../mods/mod_actor.h"
 #include "../mods/actor_model_cache.h"
 #include "../mods/packages.h"
 #include "../mods/story_actors.h"
+#include "../mods/mod_searchlight.h"
 #include "../mods/story_game_pieces.h"
 #include "../mods/story_kit_models.h"
 #include "../mods/story_npc_catalogue.h"
@@ -59,10 +62,12 @@
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
 #include "../runtime.h"
+#include "../guest_pointer.h"
 #include "../savestate.h"
 #include "guest_addr.h"
 #include "../mods/mod_stages.h"
 #include "stage_files.h"
+#include "../test_input.h"
 
 namespace editor {
 namespace {
@@ -212,8 +217,127 @@ struct ResumeView {
     float speed = 1000;
 };
 ResumeView g_resume;                       // game thread
+ResumeView g_after_play;  // game thread: focus asked in Play (editor MCP gap 7): the view once the editor's view is back
 std::mutex g_focus_mu;
 bool g_focus_set = false;                  // under g_focus_mu
+struct Walk {
+    bool active = false;
+    WorldPoint to{};
+    float within = 60;
+    uint64_t until = 0;
+    std::string status, why;
+    float best = 1e30f;
+    unsigned since_best = 0;
+};
+std::mutex g_walk_mu;
+Walk g_walk;
+// defeat_enemies (MCP play-testing): the game's own light-arrow death for each enemy in Link's room. A light arrow's
+// attack collider (d_a_arrow: AtType 0x100000, power 0xFF, spl 0xB), owned by Link, is set at each enemy every logic step
+// until it hits; every normal enemy has its own light-arrow branch (d_a_bk, d_a_mo2, d_a_cc, ...: enemyice's shrink
+// timer), and the shared enemy_ice then runs the game's light death: the shrink effect and sounds, the item ball, the
+// enemy's death switch, fopAcM_onActor, the delete (so a room's enemies-dead shutter and door see the room clear).
+// Collider: dCcD_Stts + dCcD_Cyl + its source, built as mod actors build theirs (mod_actor.cpp), one per enemy slot,
+// in guest memory reserved at the start (the collision lists keep pointers to them for the frame).
+namespace strike {
+constexpr uint32_t kSlots = 32, kSlotBytes = 0x200, kStts = 0, kCyl = 0x40, kSrc = 0x170, kCenter = 0x1C0;
+constexpr uint32_t kAtLightArrow = 0x100000;
+// the actor's lock-on point's height (fopAc_ac_c attention_info +0x388: its position +0x08, y +0x0C); the cylinder's
+// height (cM3dGCyl {center, r +0xC, h +0x10})
+constexpr uint32_t kLockOnY = 0x388 + 0x08 + 4, kCylHeight = 0x10;
+constexpr unsigned kSteps = 450;  // 15 s of logic steps
+uint32_t g_memory = 0;
+struct Target {
+    uint32_t actor = 0, pid = 0;
+    uint16_t profile = 0;
+    bool built = false, hit = false, gone = false;
+};
+struct State {
+    bool active = false;
+    std::vector<Target> targets;
+    unsigned steps = 0;
+    std::string status, why;
+};
+std::mutex g_mu;
+State g_state;
+bool alive(const Target& t) { return t.actor >= 0x10000000 && t.actor < 0x50000000 && ld32(t.actor + 4) == t.pid && ld16(t.actor + 0xE) == t.profile; }
+void build(Cpu* c, uint32_t slot, uint32_t link) {
+    const uint32_t stts = slot + kStts, cyl = slot + kCyl, src = slot + kSrc;
+    std::memset(mem::ptr(slot), 0, kSlotBytes);
+    call(c, GC(0x0200BD2C), {stts});
+    call(c, GC(0x02515DA0), {stts + 0x1C});
+    st32(stts + 0x18, GD(0x1004AE88));
+    st32(stts + 0x1C, GD(0x1004AEC0));
+    call(c, GC(0x02515F14), {stts, 255, 0, link});  // dCcD_Stts::Init: Link owns the hit
+    call(c, GC(0x02515FB8), {cyl});
+    st32(cyl + 0x114, GD(0x100015A8));
+    st32(cyl + 0x110, GD(0x1001251C));
+    call(c, GC(0x02018590), {cyl + 0x118});
+    st32(cyl + 0x3C, GD(0x1004B108));
+    st32(cyl + 0x114, GD(0x1004B160));
+    st32(cyl + 0x12C, GD(0x1004B150));
+    // the source as d_a_arrow's light arrow: type, power 0xFF (no extra damage where a branch falls through), its sprm
+    // vs enemies only (no light-arrow switches, no pots), arrow sound, hit mark, spl 0xB (no guard); r 140, h 280
+    st32(src + 4, kAtLightArrow);
+    st8(src + 8, 0xFF);
+    st32(src + 0xC, 3);
+    st8(src + 0x1C, 7);
+    st8(src + 0x1D, 0xD);
+    st8(src + 0x1E, 0xB);
+    st32(src + 0x3C, f32_as_u32(140.f));
+    st32(src + 0x40, f32_as_u32(280.f));
+    call(c, GC(0x02516518), {cyl, src});  // dCcD_Cyl::Set
+    st32(cyl + 0x44, stts);
+    st32(cyl + 0x00, 3), st32(cyl + 0x10, kAtLightArrow), st8(cyl + 0x14, 0xFF), st8(cyl + 0x6C, 7), st8(cyl + 0x6E, 0xD), st8(cyl + 0x6F, 0xB);
+}
+void tick(Cpu* c) {
+    std::lock_guard l(g_mu);
+    if (!g_state.active || !g_memory) return;
+    const uint32_t play = call(c, kPlayFn), link = play ? ld32(play + kPlayer) : 0;
+    if (!play || !link) return;
+    unsigned left = 0, hit = 0;
+    for (size_t i = 0; i < g_state.targets.size() && i < kSlots; ++i) {
+        Target& t = g_state.targets[i];
+        if (t.gone) continue;
+        // gone: deleted, or its light death done (enemy_ice sets health -0x80, fopAc_ac_c::health s8 at +0x3A1), also when
+        // another enemy's cylinder was the one that took it (the hit is the collision manager's, not ours to count)
+        if (!alive(t) || int8_t(ld8(t.actor + 0x3A1)) == -128) { t.hit = t.hit || int8_t(ld8(t.actor + 0x3A1)) == -128; t.gone = true; continue; }
+        ++left;
+        if (t.hit) continue;  // its light death runs (about 3 s)
+        const uint32_t slot = g_memory + uint32_t(i) * kSlotBytes, cyl = slot + kCyl, stts = slot + kStts;
+        if (!t.built) build(c, slot, link), t.built = true;
+        else if (call(c, GC(0x025160DC), {cyl}) & 0xFF) {  // ChkAtHit: last step's hit
+            const uint32_t by = call(c, GC(0x02515BBC), {cyl + 0x50});  // GetAtHitAc
+            call(c, GC(0x02516094), {cyl});                         // ClrAtHit
+            if (by == t.actor) { t.hit = true; continue; }
+        }
+        // centred a little behind the enemy (a shield or guard sphere in front is not touched), its feet below, and as tall
+        // as reaches the point a player's arrow flies to: its lock-on point (attention_info.position; d_a_am's is 330 up, by
+        // its eye, the only part its light arrow takes), at least the arrow's own 280
+        const double a = double(int16_t(ld16(t.actor + 0x32A))) * 3.14159265358979323846 / 32768.0;
+        const float x = u32_as_f32(ld32(t.actor + 0x314)) - float(std::sin(a) * 60), y = u32_as_f32(ld32(t.actor + 0x318)) - 50,
+                    z = u32_as_f32(ld32(t.actor + 0x31C)) - float(std::cos(a) * 60);
+        st32(slot + kCenter, f32_as_u32(x)), st32(slot + kCenter + 4, f32_as_u32(y)), st32(slot + kCenter + 8, f32_as_u32(z));
+        st32(cyl + 0x118 + kCylHeight, f32_as_u32(strike_reach::strike_height(u32_as_f32(ld32(t.actor + kLockOnY)) - y)));
+        call(c, GC(0x020182E0), {cyl + 0x118, slot + kCenter});  // SetC
+        call(c, GC(0x02515E50), {stts + 0x1C});                   // the status moves with it
+        call(c, GC(0x0200E240), {play + 0x26A4, cyl});            // into the collision manager for this step
+    }
+    for (const auto& t : g_state.targets) hit += t.hit;
+    if (!left) {
+        g_state.active = false, g_state.status = "done";
+        LOG("[editor] defeat_enemies: all %zu defeated (%u took the light arrow's hit)", g_state.targets.size(), hit);
+    } else if (++g_state.steps >= kSteps) {
+        g_state.active = false, g_state.status = "stopped";
+        g_state.why = std::to_string(left) + " enemy(ies) never took the hit (out of reach: burrowed, under water, invulnerable, a boss)";
+        LOG("[editor] defeat_enemies: stopped, %u left", left);
+        for (const auto& t : g_state.targets)
+            if (!t.gone) LOG("[editor] defeat_enemies: left: actor %08X profile %04X hit %d health %d group %u", t.actor, t.profile, int(t.hit), int(int8_t(ld8(t.actor + 0x3A1))), unsigned(ld8(t.actor + 0x2DA)));
+    }
+}
+}  // namespace strike
+void reserve_strike_memory() {
+    if (!strike::g_memory) strike::g_memory = mem::runtime_alloc(strike::kSlots * strike::kSlotBytes, 32);
+}
 double g_focus[3] = {};
 double g_focus_back = 700, g_focus_yaw = 0;  // how far back the camera goes; the direction it looks (radians)
 bool g_focus_turn = false;                  // false: it keeps its own direction
@@ -258,7 +382,7 @@ bool fly_start(Cpu* c, std::string& why) {
     if (!(why = ss::control_problem()).empty()) return false;
     if (story_scenes::active()) return why = "a mod scene is running", false;
     const uint32_t play = call(c, kPlayFn), camera = call(c, kCameraFn);
-    if (!play || !camera || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
+    if (!play || !mem::in_mem2(camera) || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
     if (ld8(play + kMode) || ld8(play + kOrderCount)) return why = "an event is running", false;
     // a compulsory event without an event script, as a mod scene starts it (story_scenes.cpp): Link
     // stands still, no stage or save flags are involved
@@ -296,6 +420,11 @@ bool fly_start(Cpu* c, std::string& why) {
         for (int i = 0; i < 3; i++) g_fly.eye[i] = g_resume.eye[i];
         g_fly.yaw = g_resume.yaw, g_fly.pitch = g_resume.pitch, g_fly.speed = g_resume.speed;
         g_resume.set = false;
+    }
+    if (g_after_play.set) {  // a focus asked in Play wins over the view Play started from
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = g_after_play.eye[i];
+        g_fly.yaw = g_after_play.yaw, g_fly.pitch = g_after_play.pitch;
+        g_after_play.set = false;
     }
     g_flying = true;
     fly_submit(c);
@@ -573,6 +702,22 @@ void publish_scene(const std::string& phase, size_t step) {
         v["mod"] = g_scene.mod;
         if (step) v["step"] = int(step);
         v["native"] = g_scene.native;
+        // the step's kind, and where the scene waits for the player (answer_scene): a line, a choice and its options
+        if (step && step <= g_scene.scene.steps.size()) {
+            using K = story_notebook::SceneStep::Kind;
+            const auto& st = g_scene.scene.steps[step - 1];
+            static const char* names[] = {"camera", "say", "move", "face", "wait", "sound", "fade", "end", "camera_path", "camera_follow",
+                                          "animation", "walk", "choice", "music", "particle", "demo"};
+            const size_t k = size_t(st.kind);
+            v["step_kind"] = k < sizeof names / sizeof *names ? names[k] : "other";
+            if (st.kind == K::Say) v["waiting"] = "a line: answer_scene goes on";
+            if (st.kind == K::Choice) {
+                v["waiting"] = "a choice: answer_scene with option";
+                v["options"].type = Value::Array;
+                for (const auto& o : st.choices) v["options"].array.push_back(Value(o.text));
+            }
+            if (st.kind == K::Demo) v["waiting"] = "a demo: its messages wait for answer_scene";
+        }
     }
     std::lock_guard<std::mutex> lk(g_scene_mu);
     g_scene_state = v;
@@ -872,6 +1017,23 @@ public:
     }
     bool live_kind(const std::string& type, bool fallback) override { return story_actors::editor_kind_live(type, fallback); }
     // the game's residents the NPC catalogue knows, as the story notebook sees them in their process step
+    bool searchlights(const std::string& mod, Value& out, std::string& why) override {
+        (void)why;
+        out = Value();
+        out.type = Value::Array;
+        for (const auto& [id, st] : story_actors::searchlight_states(mod)) {
+            Value e;
+            e["id"] = id;
+            Value spot;
+            spot["x"] = double(std::lround(st.spot[0])), spot["y"] = double(std::lround(st.spot[1])), spot["z"] = double(std::lround(st.spot[2]));
+            e["spot"] = spot;
+            e["mode"] = std::string(mod_searchlight::mode_name(st.mode));
+            e["light"] = std::round(double(st.light) * 100) / 100;
+            e["eye_inside"] = st.eye_inside;
+            out.array.push_back(e);
+        }
+        return true;
+    }
     bool villagers(Value& out, std::string& why) override {
         if (!story_notebook::installed()) return why = "the story notebook is not loaded (the Story Notebook package is needed for quest talks)", false;
         out = Value();
@@ -974,18 +1136,24 @@ public:
         return out = cached, true;
     }
     bool archive_files(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
+        // a package's copy of a game archive with its own clips (AhM, kind game_clips): its model, clips and textures
+        if (const auto* copy = game_archive_copies::find(archive)) return out = game_archive_copies::files(*copy), true;
         out = story_demo::resource_names(archive);
         if (out.empty()) return why = "the game has no object archive called " + archive, false;
         return true;
     }
     bool archive_joints(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
-        out = editor::archive_bones(config::game_dir, archive);
+        const auto* copy = game_archive_copies::find(archive);  // a copy (AhM) has the joints of its game archive (Ah)
+        out = editor::archive_bones(config::game_dir, copy ? copy->archive : archive);
         if (out.empty()) return why = "no joints found in the archive " + archive, false;
         return true;
     }
     std::vector<std::string> game_archives() override {
         static std::vector<std::string> cached = editor::game_archive_names(config::game_dir);
-        return cached;
+        auto out = cached;  // and the packages' copies with clips of their own (AhM), made at start or by import_model
+        for (const auto& n : game_archive_copies::names())
+            if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+        return out;
     }
     std::vector<NamedActor> more_actor_names() override {
         std::vector<NamedActor> out;
@@ -1090,6 +1258,7 @@ public:
         return true;
     }
     bool reset_stage_save(const std::string& mod, const std::string& group, std::string& why) override {
+        if (t_game) return ::mod_stages::reset_save(mod, group, why);  // a script's command: on the game thread already
         struct State {
             std::mutex m;
             std::condition_variable cv;
@@ -1106,6 +1275,34 @@ public:
         });
         std::unique_lock l(state->m);
         if (!state->cv.wait_for(l, std::chrono::seconds(5), [&] { return state->finished; })) return why = "the game didn't answer", false;
+        if (!state->done) why = state->failure;
+        return state->done;
+    }
+    bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) override {
+        // the game thread: the working record is the game's. A script's command runs there already (it is done at once);
+        // from another thread (MCP) the job waits for the game's next step. A busy game (a door event, a load) can take
+        // longer than the wait: the switch is still set then, so the answer says so instead of failing (the slice
+        // playtests' "the game didn't answer", though the switch came on)
+        if (t_game) return ::mod_stages::set_switch(mod, no, on, why);
+        struct State {
+            std::mutex m;
+            std::condition_variable cv;
+            bool finished = false, done = false;
+            std::string failure;
+        };
+        auto state = std::make_shared<State>();
+        post([state, mod, no, on](Cpu*) {
+            std::string failure;
+            const bool done = ::mod_stages::set_switch(mod, no, on, failure);
+            std::lock_guard l(state->m);
+            state->done = done, state->failure = failure, state->finished = true;
+            state->cv.notify_all();
+        });
+        std::unique_lock l(state->m);
+        if (!state->cv.wait_for(l, std::chrono::seconds(3), [&] { return state->finished; })) {
+            why = "queued: the game is busy (a scene, a load or a pause) and sets the switch at its next step; its log says \"switch N turned on by the editor\"";
+            return true;
+        }
         if (!state->done) why = state->failure;
         return state->done;
     }
@@ -1143,10 +1340,15 @@ public:
                 return why = "no spawn point found for " + to.stage + " room " + std::to_string(to.room) + " in the game's files", false;
         }
         const std::string label = to.label.empty() ? to.stage : to.label;
-        when_free([w, label](Cpu*) {
-            // the editor's view comes back at the destination, as the game's camera shows it
+        const bool play = to.play;
+        when_free([w, label, play](Cpu*) {
+            // the editor's view comes back at the destination, as the game's camera shows it; with "play", Play from Link
+            // once it is back (as a quest step's start does)
             g_resume.set = false;
-            ss::request_warp(w, [label](bool ok, const std::string& why) { set_status(ok ? "Warping to " + label : "Warp: " + why); });
+            ss::request_warp(w, [label, play](bool ok, const std::string& why) {
+                set_status(ok ? "Warping to " + label : "Warp: " + why);
+                if (ok && play) g_play_after = 1;
+            });
         });
         return true;
     }
@@ -1159,6 +1361,13 @@ public:
         out.position = {p.pos[0], p.pos[1], p.pos[2]};
         out.angle = p.angle;
         return out;
+    }
+    bool link_life(unsigned& life, unsigned& max) override {
+        // dSv_player_status_a_c at the save's + 0x20: max life u16, life u16, in quarter hearts (cheats.cpp kMaxLife, kLife)
+        const uint32_t save = ld32(GD(0x101F84DC));
+        if (!save) return life = max = 0, false;
+        max = ld16(save + 0x20), life = ld16(save + 0x22);
+        return max > 0 && max <= 80 && life <= max;
     }
     bool busy(std::string& why) override {
         // the fly camera holds Link in an event of its own: what needs him free waits for it to stop
@@ -1369,7 +1578,8 @@ public:
         return p;
     }
     bool focus(const WorldPoint& target, std::string& why) override {
-        (void)why;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        if (g_playing && !stop(why)) return false;  // in Play: Play stops and the editor's view comes back there
         {
             std::lock_guard<std::mutex> lk(g_focus_mu);
             g_focus_set = true;
@@ -1393,6 +1603,19 @@ public:
     bool prepare_model(const std::string& mod, const std::string& dir, const Value& model, std::string& note, std::string& why) override {
         (void)why;
         // the model tool runs on a thread of its own; the game takes the result at its next pass
+        if (model.get("kind").string() == "game_clips") {
+            // a game character's clips: the renamed copy of its archive with them (game_clips.py), registered for the
+            // game's file reads; a demo's model actor naming <archive>M plays them (an archive the game holds already
+            // is read again when it next loads)
+            std::thread([mod, dir, model] {
+                std::string w;
+                if (!guestmods::editor_prepare_game_clips(mod, dir, mods::packages::package_data_directory(mod), model, w))
+                    return set_status("Model " + model.get("id").string() + " could not be prepared: " + w);
+                set_status("Model " + model.get("id").string() + " is ready: a demo's model actor with archive " + model.get("archive").string() + "M plays its clips");
+            }).detach();
+            note = "The clips are being added to a copy of " + model.get("archive").string() + " (" + model.get("archive").string() + "M); a demo's model actor with that archive plays them.";
+            return true;
+        }
         if (model.get("kind").string() == "kit") {
             // a kit model: built from the player's game files (kit_model.py), registered like a game piece; a changed
             // model is a new archive (its identity follows its content), so the live actors take it
@@ -1495,6 +1718,45 @@ public:
         return *ready;
     }
     std::string model_failure(const std::string& mod, const std::string& model) override { return actor_model_cache::failure_for(mod, model); }
+    Value package_state(const std::string& mod) override {
+        const auto all = mods::packages::list();
+        const auto by_id = [&](const std::string& id) -> const mods::packages::View* {
+            for (const auto& v : all)
+                if (v.id == id) return &v;
+            return nullptr;
+        };
+        const auto* v = by_id(mod);
+        Value out;
+        if (!v) return out["found"] = false, out;
+        out["found"] = true;
+        out["kind"] = v->kind;
+        out["status"] = v->status;
+        out["reason"] = v->reason;
+        out["enabled"] = v->enabled;
+        out["active"] = v->active;
+        out["compatible"] = v->compatible;
+        out["native_confirmed"] = v->native_confirmed;
+        out["dependencies"].type = Value::Array;
+        for (const auto& dep : v->dependencies) {  // "id>=version"
+            const auto at = dep.find(">=");
+            Value d;
+            d["id"] = dep.substr(0, at);
+            d["version"] = at == std::string::npos ? std::string() : dep.substr(at + 2);
+            const auto* w = by_id(d.get("id").string());
+            d["installed"] = w != nullptr;
+            if (w) d["installed_version"] = w->version, d["active"] = w->active;
+            out["dependencies"].array.push_back(d);
+        }
+        return out;
+    }
+
+    int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
+                         std::string& why) override {
+        std::string result;
+        const int r = guestmods::check_game_clips(glb, archive, game_model, result, why);
+        if (r == 0) try { info = mods::json::parse(result); } catch (...) { info = Value(); }
+        return r;
+    }
     bool collision_preparing(const std::string& mod, const std::string& model) override {
         std::lock_guard guard(g_collision_mutex);
         return g_collision_preparing.contains({mod, model});
@@ -1578,17 +1840,22 @@ public:
         return true;
     }
     bool look(const WorldPoint& eye, const WorldPoint& target, std::string& why) override {
-        if (g_playing || g_previewing) return why = "not while playing", false;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        // in Play (editor MCP gap 7): Play stops (as stop does) and the editor's view comes back looking there
+        const bool was_playing = g_playing;
+        if (g_playing && !stop(why)) return false;
         const double d[3] = {double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z};
         if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e-3) return why = "the eye and the target are one point", false;
-        post([eye, d](Cpu*) {
+        post([eye, d, was_playing](Cpu*) {
             ResumeView v;
             v.set = true;
             v.eye[0] = eye.x, v.eye[1] = eye.y, v.eye[2] = eye.z;
             v.yaw = std::atan2(d[0], d[2]);
             v.pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
             v.speed = g_fly.active ? g_fly.speed : 1000;
-            if (g_fly.active) {
+            if (was_playing) {
+                g_after_play = v;  // applied when the editor's view comes back (whatever view Play resumes)
+            } else if (g_fly.active) {
                 for (int i = 0; i < 3; i++) g_fly.eye[i] = v.eye[i];
                 g_fly.yaw = v.yaw, g_fly.pitch = v.pitch;
             } else {
@@ -1661,13 +1928,48 @@ public:
         return true;
     }
     Value scene_state() override {
-        std::lock_guard<std::mutex> lk(g_scene_mu);
-        if (g_scene_state.type == Value::Null) {
-            Value v;
-            v["playing"] = false;
-            return v;
+        Value v;
+        {
+            std::lock_guard<std::mutex> lk(g_scene_mu);
+            v = g_scene_state;
         }
-        return g_scene_state;
+        if (v.type == Value::Null) v["playing"] = false;
+        // what else holds the picture: the game's own event (a stage event a gate or a door orders, the game's demos)
+        // and a code mod's own shot (dCamera_c::Stop, or a mod actor's camera frame)
+        std::string why;
+        Value game;
+        on_game([&](Cpu* c) {
+            const uint32_t play = call(c, kPlayFn);
+            if (!play) return;
+            const bool running = ld8(play + 0x51D0 + 0xC2) != 0;  // dEvt_control_c::mMode (runCheck)
+            game["event_running"] = running;
+            if (running) {
+                const uint32_t name = call(c, GC(0x02542E94), {play + 0x52C4});  // dEvent_manager_c::getCurrentEventName
+                std::string text;
+                for (uint32_t i = 0; name && i < 32; ++i) {
+                    const char ch = char(ld8(name + i));
+                    if (!ch) break;
+                    text += ch;
+                }
+                if (!text.empty()) game["event"] = text;
+            }
+            std::string mod, actor, callname;
+            uint32_t type = 0;
+            bool lock = false;
+            if (guestmods::code_camera(mod, callname)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = callname;
+            } else if (mod_actor::camera_framed(mod, actor, type, lock)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = "wwhd_actor_camera_frame";
+                game["camera"]["actor"] = actor;
+                if (lock) game["camera"]["lock_on"] = true;
+            }
+        }, why);
+        if (game.type == Value::Object) v["game"] = game;
+        return v;
     }
     bool play(bool from_camera, bool restore, std::string& why) override { return request_play(from_camera, restore, why); }
     bool restart_and_return(std::string& why) override {
@@ -1695,6 +1997,110 @@ public:
     }
     bool stop(std::string& why) override;
     bool playing() override { return g_playing; }
+    bool set_time(float hour, std::string& why) override {
+        if (!ss::link_place().valid) return why = "no game in progress (Link is not in the world)", false;
+        return on_game([hour](Cpu* c) {
+            Cpu k = *c;
+            k.f[1].ps0 = k.f[1].ps1 = double(hour) * 15.0;
+            guest_call(&k, GC(0x0256076C), {});  // dKy_instant_timechg(hour * 15)
+            LOG("[editor] set_time %.1f", double(hour));
+        }, why, 3000);
+    }
+    bool answer_scene(unsigned option, std::string& why) override {
+        (void)why;
+        std::vector<test_input::Hold> seq;
+        uint64_t at = 0;
+        // the cursor one option on: the message window lays a choice's options side by side, so the D-pad right for 12
+        // TV frames (6 of the game's), then let go long enough for the window to see neutral; then A
+        for (unsigned k = 1; k < option; ++k) {
+            seq.push_back({0x0400, 0, 0, at += 12});
+            seq.push_back({0, 0, 0, at += 16});
+        }
+        seq.push_back({0x8000, 0, 0, at += 8});  // A
+        test_input::queue().sequence(seq, render::frame_count());
+        LOG("[editor] answer_scene %u", option);
+        return true;
+    }
+    bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) override {
+        (void)why;
+        test_input::queue().hold(buttons, lx, ly, render::frame_count(), frames);
+        LOG("[editor] press %04X stick %.2f %.2f for %u frames", buttons, double(lx), double(ly), frames);
+        return true;
+    }
+    bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) override {
+        if (!ss::link_place().valid) return why = "Link is not in the world", false;
+        std::lock_guard l(g_walk_mu);
+        g_walk = {};
+        g_walk.active = true, g_walk.to = to, g_walk.within = within, g_walk.until = render::frame_count() + frames, g_walk.status = "walking";
+        LOG("[editor] walk_to %.0f %.0f %.0f (within %.0f)", double(to.x), double(to.y), double(to.z), double(within));
+        return true;
+    }
+    Value walk_state() override {
+        std::lock_guard l(g_walk_mu);
+        if (g_walk.status.empty()) return Value();
+        Value w;
+        w.type = Value::Object;
+        w["to"].type = Value::Object;
+        w["to"]["x"] = double(g_walk.to.x), w["to"]["y"] = double(g_walk.to.y), w["to"]["z"] = double(g_walk.to.z);
+        w["within"] = double(g_walk.within);
+        w["status"] = g_walk.status;
+        if (!g_walk.why.empty()) w["why"] = g_walk.why;
+        return w;
+    }
+    bool defeat_enemies(float radius, bool remove, unsigned& count, std::string& why) override {
+        count = 0;
+        const auto here = ss::link_place();
+        if (!here.valid) return why = "no game in progress (Link is not in the world)", false;
+        if (!remove && !strike::g_memory) return why = "the editor's colliders are not reserved (start with --editor)", false;
+        auto found = std::make_shared<std::vector<strike::Target>>();
+        const int room = here.room;
+        const float lx = here.pos[0], lz = here.pos[2];
+        if (!on_game([found, room, radius, lx, lz, remove](Cpu* c) {
+                // g_fopAcTg_Queue (101F3328): {next +8, actor +0xC}; an actor's group +0x2DA (2 enemy), room +0x326, place +0x314
+                uint32_t n = ld32(GD(0x101F3328));
+                for (int k = 0; n && k < 4096; k++, n = ld32(n + 8)) {
+                    if (n < 0x10000000 || n >= 0x50000000) break;
+                    const uint32_t a = ld32(n + 0xC);
+                    if (a < 0x10000000 || a >= 0x50000000 || ld8(a + 0x2DA) != 2 || int(int8_t(ld8(a + 0x326))) != room) continue;
+                    const float dx = u32_as_f32(ld32(a + 0x314)) - lx, dz = u32_as_f32(ld32(a + 0x31C)) - lz;
+                    if (radius > 0 && dx * dx + dz * dz > radius * radius) continue;
+                    strike::Target t;
+                    t.actor = a, t.pid = ld32(a + 4), t.profile = ld16(a + 0xE);
+                    found->push_back(t);
+                }
+                if (remove) {  // the fallback: gone without their death (no drop, no death switch)
+                    for (const auto& t : *found) call(c, GC(0x025D57E0), {t.actor});  // fopAcM_delete
+                    LOG("[editor] defeat_enemies (remove): %zu deleted in room %d", found->size(), room);
+                }
+            }, why, 3000))
+            return false;
+        count = unsigned(found->size());
+        if (remove || found->empty()) return true;
+        std::lock_guard l(strike::g_mu);
+        strike::g_state = {};
+        if (found->size() > strike::kSlots) found->resize(strike::kSlots);
+        strike::g_state.targets = *found, strike::g_state.active = true, strike::g_state.status = "striking";
+        LOG("[editor] defeat_enemies: the light arrow's hit for %zu enemies in room %d", found->size(), room);
+        return true;
+    }
+    Value defeat_state() override {
+        std::lock_guard l(strike::g_mu);
+        if (strike::g_state.status.empty()) return Value();
+        Value v;
+        v.type = Value::Object;
+        unsigned hit = 0, gone = 0;
+        for (const auto& t : strike::g_state.targets) hit += t.hit, gone += t.gone;
+        v["status"] = strike::g_state.status;
+        v["enemies"] = double(strike::g_state.targets.size());
+        v["hit"] = double(hit);
+        v["defeated"] = double(gone);
+        if (!strike::g_state.why.empty()) v["why"] = strike::g_state.why;
+        return v;
+    }
+    bool give_item(uint8_t item, std::string& why) override {
+        if (!ss::link_place().valid) return why = "no game in progress (Link is not in the world)", false;
+        return on_game([item](Cpu* c) { call(c, GC(0x0254DA38), {uint32_t(item)}); LOG("[editor] give_item %02X (execItemGet)", item); }, why, 3000);  // execItemGet(itemNo)
+    }
     // any thread, cheap: the game thread's last copy of the story area (records_tick)
     bool read_records(const std::vector<Record>& records, std::vector<int>& values, std::string& why) override {
         std::lock_guard<std::mutex> lk(g_records_mu);
@@ -2055,10 +2461,12 @@ void set_launch_mode(bool on) {
     if (on) g_enabled = 1;
 }
 
+void reserve_guest_memory() { reserve_strike_memory(); }
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     bool content = false;  // world content, quests, letters, charts or items
     for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"}) content = content || manifest.get(k).type != Value::Null;
-    if (!content) return;
+    // a code-only package (a guest or native mod, e.g. a test bot) too: open_mod + check_package (editor gap 6)
+    if (!content && !code_only_manifest(manifest)) return;
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     g_session.add_package(mod, name, dir, manifest);
     LOG("[editor] package %s registered (%zu actors)", mod.c_str(), manifest.get("actors").array.size());
@@ -2113,6 +2521,9 @@ void run_async(const std::string& command, const Value& params, std::function<vo
                     q = std::move(g_queue.front());
                     g_queue.pop_front();
                 }
+                // a command asked before the game is in memory (an MCP client during boot) waits for it: the commands
+                // read the game's memory (Link's place, the stage)
+                while (!mem::game_loaded()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 Value r;
                 {
                     std::lock_guard<std::recursive_mutex> lk(g_mu);
@@ -2258,6 +2669,36 @@ void start_model_watch() {
     });
 }
 
+// walk_to (MCP play-testing): Link walks to a point with the left stick, steered every logic step from his place and the
+// camera's heading (j3dSys's view matrix, 104B45F8: its row 0 the camera's right, row 2 its back), as a player would
+void walk_tick() {
+    std::lock_guard l(g_walk_mu);
+    if (!g_walk.active) return;
+    const uint64_t now = render::frame_count();
+    auto stop = [&](const char* status, const std::string& why) {
+        g_walk.active = false, g_walk.status = status, g_walk.why = why;
+        test_input::queue().stick(0, 0, now, 0);
+        LOG("[editor] walk_to: %s%s%s", status, why.empty() ? "" : ": ", why.c_str());
+    };
+    if (!g_playing) return stop("stopped", "play stopped");
+    const auto p = ss::link_place();
+    if (!p.valid) return stop("stopped", "Link is not in the world");
+    const double dx = double(g_walk.to.x) - p.pos[0], dz = double(g_walk.to.z) - p.pos[2], d = std::sqrt(dx * dx + dz * dz);
+    if (d <= g_walk.within) return stop("arrived", "");
+    if (now >= g_walk.until) return stop("stopped", "out of time " + std::to_string(int(d)) + " units away");
+    if (d < g_walk.best - 5) g_walk.best = float(d), g_walk.since_best = 0;
+    else if (++g_walk.since_best > 90) return stop("stopped", "no closer for 3 seconds, " + std::to_string(int(d)) + " units away (a wall, a gap or a ledge)");
+    const uint32_t view = GD(0x104B45F8);
+    const double rx = u32_as_f32(ld32(view)), rz = u32_as_f32(ld32(view + 8)), bx = u32_as_f32(ld32(view + 32)), bz = u32_as_f32(ld32(view + 40));
+    const double rn = std::sqrt(rx * rx + rz * rz), fn = std::sqrt(bx * bx + bz * bz);
+    if (!(rn > 1e-4 && fn > 1e-4)) return;
+    // the stick: the way to go on the camera's right and forward (its back reversed), full tilt until close
+    double sx = (dx * rx + dz * rz) / (rn * d), sy = -(dx * bx + dz * bz) / (fn * d);
+    const double n = std::sqrt(sx * sx + sy * sy);
+    if (n > 1e-6) sx /= n, sy /= n;
+    const double tilt = d < 300 ? 0.6 : 1.0;
+    test_input::queue().stick(float(sx * tilt), float(sy * tilt), now, 4);
+}
 void logic_service(Cpu* c) {
     if (!enabled()) return;
     start_model_watch();
@@ -2292,6 +2733,8 @@ void logic_service(Cpu* c) {
             g_play_after = 1;
     }
     run_script();
+    walk_tick();
+    strike::tick(c);
     scene_preview_tick();
     drag_tick(c);
     preview_tick(c);

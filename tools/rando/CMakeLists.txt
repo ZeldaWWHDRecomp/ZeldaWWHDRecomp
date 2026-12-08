@@ -24,6 +24,13 @@ configure_file(${RANDO_DIR}/version.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/rando/ver
 configure_file(${RANDO_DIR}/keys/keys.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/rando/keys/keys.hpp @ONLY)
 
 add_executable(wwhd-rando ${RANDO_SOURCES} cli/main.cpp)
+# Windows: the UTF-8 manifest and startup the other shipped programs carry: its --data and --work folders (in the
+# player's AppData, under a user name in any script) arrive in UTF-8 (issue #969). Configured on its own (cmake -S
+# tools/rando: CI's randomizer steps, the Android randomizer) the module comes from the tree's cmake/ folder.
+if(NOT COMMAND wwhd_windows_resources)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/WindowsResources.cmake)
+endif()
+wwhd_windows_resources(wwhd-rando "Wind Waker HD randomizer" "wwhd-rando.exe" console)
 target_include_directories(wwhd-rando PRIVATE ${RANDO_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rando ${RANDO_DIR}/libs/yaml-cpp/include
                                               ${RANDO_DIR}/libs/base64pp/base64pp/include)
 string(LENGTH "${RANDO_DIR}/" RANDO_PATH_SIZE)

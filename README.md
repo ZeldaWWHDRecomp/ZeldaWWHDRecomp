@@ -15,8 +15,8 @@ The project has three parts:
 - **The port** (this repository): the recompiled game on macOS, Linux, Windows and Android, described below.
 - **The decompilation** ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): readable C++ source
   for the game's code, each function tested against the original. The port can already run it in an
-  experimental **decomp build**, the path towards a fully native source port; see
-  [decomp build](#optional-decomp-build-experimental).
+  **decomp build**, the path towards a fully native source port; see
+  [decomp build](#optional-decomp-build).
 - **Mods** ([ZeldaWWHDRecomp/ZeldaWWHDMods](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDMods)): built-in options
   and a catalogue of community mods, installed from inside the game; see [Mods](#mods).
 
@@ -157,9 +157,12 @@ and settings from the old folder.
 The **Linux AppImage is not a portable folder** (issue #55): its file is read-only, so the game, its
 code and saves go to `~/.local/share/wwhd` and the settings, controls, save states and caches to
 `~/.config/wwhd` (or `$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`; `--data-dir FOLDER` chooses another place
-for the first, for example an SD card on a Steam Deck). Nothing is written beside the `.AppImage`; the
-menu entry the setup adds starts the same game. To remove everything, delete the file and those two
-folders. **Portable use** (the AppImage runtime's own portable mode): start the AppImage once with
+for the first, for example an SD card on a Steam Deck). Nothing is written beside the `.AppImage`. The
+applications menu entry (`~/.local/share/applications/wwhd.desktop`, starting the same game) is a setup
+choice, "Add a menu entry": off by default from the AppImage, since the AppImage starts the game itself, on
+by default for a source build; `--desktop-entry` / `--no-desktop-entry` answer it in a terminal, updates
+keep the choice, and "no" removes an entry an earlier setup added (only its own). To remove everything,
+delete the file, those two folders and the menu entry if you added one. **Portable use** (the AppImage runtime's own portable mode): start the AppImage once with
 `--appimage-portable-home`, or create a folder named like it plus `.home` next to it (for example
 `WindWakerHD-v0.2.13-linux-x86_64.AppImage.home`). The AppImage then uses that folder as your home
 folder, so the game, its code, saves, settings and caches stay in it (`.local/share/wwhd`,
@@ -499,7 +502,20 @@ macOS), an alternate key, and a controller combination: hold one button, then pr
 for example **Select + D-pad Up**. Click a binding to capture it; Esc cancels, right-click or
 **Clear** unbinds it. Conflicting keys (including game controls) and duplicate combinations
 are marked. **Reset to defaults** resets this tab. The GamePad picture-in-picture, performance
-overlay, mute, volume and Quit Game actions start unbound. Defaults otherwise stay unchanged.
+overlay, mute, volume, Switch first-person aiming (Controls › Camera's First-person aiming, with a
+short notice; L3 suits it), Show HUD (brings the faded HUD back for 5 seconds; D-pad Down suits it) and
+Quit Game actions start unbound. Defaults otherwise stay unchanged.
+
+**Minimal HUD** (Settings → Display → Screen (HUD), the item menu's settings page, and on macOS
+Graphics → Screen (HUD); #453) fades the hearts, rupees, magic meter and button icons while nothing
+changes, for a clean picture and against burn-in on OLED screens. Each fade can also be turned on alone:
+*Hearts only in combat*, *Rupees only when they change*, *Magic only while used* and *Buttons only when
+needed*. The button icons (A, B, X, Y, R, ZR with their action words, and the d-pad's icons) come back
+while an enemy is locked on or an item is in hand, for 4 seconds after an item is set on X, Y or R, and
+when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or until the action goes
+away). The game's own prompt at the bottom of the screen (such as "A Open") is never faded. In menus,
+talks and scenes the HUD shows as usual. All off by default; `WWHD_HUD_FADE=minimal` (or a list such as
+`hearts,buttons`) turns them on for a run without saving.
 
 **Quit Game** opens the quit confirmation directly, without navigating through Settings. Assign a
 controller combination in **Settings → Shortcuts → General → Quit Game**, for example hold Select
@@ -517,8 +533,9 @@ in the **Shortcuts** menu.
 
 The **Graphics** menu in the menu bar switches fixes and enhancements while playing (the TV
 window title shows what is active and the current frame rate): 60 fps by frame interpolation
-(**6**; 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x (**R**
-cycles; the game renders at 1280x720, 2x renders at 2560x1440), edge smoothing (FXAA, **8**),
+(**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x (**R**
+cycles; the game renders at 1280x720, 2x renders at 2560x1440), edge smoothing (FXAA, **8**), sharpening (CAS)
+and colour saturation (Vivid), sharper text,
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
 filtering (**N**), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
 rebindable in Controls: the TV picture as a PNG at the internal resolution, without the settings
@@ -541,8 +558,9 @@ and culling projections, including both stereo eyes; cutscenes, dialogue, menus 
 retain their authored FOV. First-person view, item aiming and the Telescope are widened by the
 same factor, so their zoom is weaker above 100%. The setting is saved between launches.
 
-**HDR output** (Vulkan, Windows and Linux) offers scRGB presentation when Windows HDR is
-enabled and the display supports it. Where the surface has no scRGB (Mesa on Wayland), it
+**HDR output** (Vulkan, Windows and Linux) offers scRGB presentation when the GPU driver offers
+it for the game window. On Windows, turn on **Use HDR** for the display the game is on; the game
+reads that setting for the window's current monitor and warns (without locking HDR) when it is off. Where the surface has no scRGB (Mesa on Wayland), it
 presents HDR10 (BT.2020, PQ) instead; enable HDR for the output in your compositor. When SDL
 runs the game through XWayland (sway and other compositors without `wp_fifo_v1`), choosing
 HDR starts the game on Wayland from the next launch; SDL prefers XWayland there for frame
@@ -559,8 +577,9 @@ in use. PNG screenshots remain SDR.
 
 The **Gameplay** menu has optional changes to how the game plays, all off by default: climb any
 wall (with a stamina wheel; B or A lets go), a direct right-stick camera (no easing, adjustable
-speed), a mouse camera (click the picture to capture the pointer, Esc releases it), first person
-on the mouse wheel, quick doors and fast scene changes.
+speed), a mouse camera (click the picture to capture the pointer, Esc releases it; the item menu and the other
+menus on the GamePad's touch screen free it for the mouse), what the mouse
+wheel does (first person, the camera's zoom or its bindings), quick doors and fast scene changes.
 It also has cheats: all items, the full-power Master Sword and Mirror Shield, 20 hearts / double
 magic / 5000 rupees, and infinite health, magic or ammo. Story cheats (all songs, Triforce shards,
 dungeon map/compass/boss key, a small key) can change or break story events, so use a spare save
@@ -570,7 +589,8 @@ The **Save States** menu (and the Saves tab of the settings overlay) saves to on
 loads it back (**Shift+F1–F5** save, **F2–F5** load; F6 loads slot 1);
 each slot shows its time and area. Slots are kept in `~/Library/Application Support/wwhd/states/`
 and survive restarts. By default a slot holds a **portable state** (`slotN.wwstate`, a few KB):
-your progress and Link's place, no game data, safe to attach to bug reports. Loading one works
+your progress and Link's place, no game data, safe to attach to bug reports (with story mods, their
+progress goes into `slotN.wwstate.records` beside it). Loading one works
 once a Quest Log is being played (it waits until then): the progress is put into the game and Link
 enters the saved stage at the saved spot (on the boat if he was on it). It is not an exact snapshot:
 enemies, cutscenes and other actors start fresh. A portable state can only be saved while you
@@ -603,7 +623,11 @@ In *by label* (including when *Automatic* resolves to it), in-game dialog icons 
 backgrounds use Xbox-style colours (green A, red B, blue X, yellow Y); changing the setting updates
 cached prompts without a restart. The HUD button cluster also follows the Xbox positions: A bottom,
 B right, X left, Y top. In-game shoulder prompts use R1/R2 for R/ZR and L1/L2 for L/ZL in this mode.
-*By position* keeps the game's positions. With Xbox or PlayStation prompts, action words take their
+*By position* keeps the game's positions. **Face button colours** picks the Xbox look's colours: *Xbox*
+(green A, red B, blue X, yellow Y), *GameCube* (the same Xbox letters and layout in the GameCube colours: green A,
+red B, grey X and Y) or *Off* (white buttons); the PlayStation shapes keep their own colours. **Button prompts:
+Nintendo** takes the same colours with A on the right and B at the bottom, as on pads like the Retroid Pocket 5.
+With Xbox, Nintendo or PlayStation prompts, action words take their
 button's colour (**Coloured face button text** off keeps the game's), and a *custom* set of face
 bindings shows each action's own button, with the HUD cluster drawing each button where it sits on the
 pad (sword on Xbox X: the sword is on the left). See [in-game glyphs](docs/button-glyphs.md).
@@ -687,7 +711,8 @@ In Gaming Mode the Steam button belongs to Steam and there is no keyboard, so ke
 (and a menu key set to a keyboard key) can't reach the game (issue #112):
 
 - **Settings overlay:** hold the **View** button (two squares, left of the screen) for half a second.
-  Save states are in its first tab (Saves).
+  Save states are in its first tab (Saves). The Steam button opens Steam's menu only: the game ignores it in
+  Gaming Mode (Controls → Controller → **Home / Guide button**, Automatic by default).
 - **Save-state shortcuts:** in Steam, open the game's controller settings and map the back buttons
   (L4/R4/L5/R5) to keyboard keys: **Shift+F1** saves slot 1, **F6** loads slot 1, **F2–F5** load slots 2–5,
   **Shift+F2–F5** save them. Steam sends those keys to the game.
@@ -728,11 +753,15 @@ The SDK reference is [docs/mod-sdk-v2.md](docs/mod-sdk-v2.md), the mod manager i
 - Useful environment variables: `WWHD_NO_AUDIO=1`, `WWHD_NO_GAMEPAD=1` (no second window), `WWHD_NO_CONTROLLERS=1` (SDL builds: ignore host game controllers), `WWHD_LANGUAGE=<code>` (console language: 1 English, 2 French, 5 Spanish, … — the USA/Asia disc carries English, French and Spanish; a language the game doesn't contain starts in English; with `WWHD_LANGUAGE_REGION=eu` or `jp` from a language source, docs/language-packs.md), `WWHD_RTL=0` / `1` (right-to-left text for Arabic and Hebrew packs off / forced on, docs/rtl-text.md),
   `WWHD_DRC_MODE=window|pip|auto|off|gamepad`, `WWHD_FULLSCREEN=0|1` (the TV window starts windowed / in
   full screen this time instead of as it was left; that session's full screen is not remembered), `WWHD_ASPECT=16:9|window|16:10|21:9|32:9|<w:h>`,
-  `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3`,
-  `WWHD_FXAA=0|1`, `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=60|120|240` (frame interpolation at that rate),
+  `WWHD_HUD_ASPECT=match|16:9|21:9|32:9` (Graphics › Constrain HUD to aspect ratio at start: the shape
+  the HUD is laid out in when narrower than the picture, `match` being the picture's own; overrides the saved choice),
+  `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_SHARP_TEXT=0|1`, `WWHD_SHADOW_EDGES=0|1`, `WWHD_SHADOW_RIMS=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3`,
+  `WWHD_FXAA=0|1`, `WWHD_SHARPEN=0..1` (sharpening, 0 off), `WWHD_VIBRANCE=0..2` (colour saturation, 1 original, 1.3 Vivid), `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=40|60|90|120|240` (frame interpolation at that rate),
   `WWHD_INTERP_PACED=0|1` (start values for the Graphics menu; they
   override the remembered choices); `WWHD_DISPLAY_HZ=n` replaces the detected display refresh rate
-  that 120/240 fps are capped to (0: no cap); `WWHD_UNCAPPED=1` starts with the debug switch
+  that 120/240 fps are capped to (0: no cap); `WWHD_DISPLAY_VRR=0|1` says whether the display has variable refresh
+  (90 fps is drawn on one of 90 Hz or more, else only on a 90 / 180 Hz display; overrides the detection and the
+  saved choice); `WWHD_INTERP_UNEVEN_90=1` draws 90 fps on any display of 90 Hz or more, unevenly (testing); `WWHD_UNCAPPED=1` starts with the debug switch
   "Uncapped" on (no frame limit, no vsync; the game runs faster than real time);
   `WWHD_SHADOW_SCALE=n` gives the shadow maps their own resolution factor (by default they scale with
   the internal resolution; since v0.2.9 both look practically the same, issue #67). `=1` keeps the
@@ -865,7 +894,7 @@ call-graph stage additionally needs the decompilation built (`tww/build/GZLE01`)
 needs `ninja` and your own GameCube disc image of The Wind Waker (USA) as described in the tww
 README. `build/names.tsv` is derived from the game and stays on your machine.
 
-## Optional: decomp build (experimental)
+## Optional: decomp build
 
 Instead of the recompiled game code, the port can also run the game's decompiled source. It is
 based on the public decompilation project **[ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)**
@@ -884,7 +913,7 @@ cmake -S . -B build/decomp && cmake --build build/decomp --target wwhd -j 4
 ./build/decomp/wwhd
 ```
 
-**In setup (macOS):** tick "Also build the decomp version (experimental)" in the setup
+**In setup (macOS):** tick "Also build the decomp version" in the setup
 window, or run `tools/Setup in Terminal.command --decomp`. Setup builds the normal game first, then a second
 version in which the decompiled game functions run as compiled source, in the decomp build's fast mode
 (about 40 to 80 minutes more on a busy Mac, less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). It starts with Vulkan (MoltenVK), where its

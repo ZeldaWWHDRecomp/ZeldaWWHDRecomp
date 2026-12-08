@@ -39,26 +39,42 @@ inline int face_picture(std::string_view name) {
 }
 
 struct ClusterPoint { float x, y; };
-inline std::array<ClusterPoint,4> gamecube_cluster(ClusterPoint a, ClusterPoint b, ClusterPoint x, ClusterPoint y) {
+// The GameCube arrangement around A, spaced like the GameCube release's HUD in multiples of the
+// A disc's radius `r`: B down-left, X right, Y above, Z (the R item button) between Y and X just
+// outside A's ring, and R (the ZR plate) up and right beyond Z. The last entry is not a place but
+// the ZR plate's word's offset from the plate: over the plate's left half, as on the GameCube (the
+// word ends a little past the plate's middle, just below its centre line). The Wii U's Y
+// (left of A) and B (below it) give the layout's directions.
+inline std::array<ClusterPoint,7> gamecube_cluster(ClusterPoint a, ClusterPoint b, ClusterPoint y, float r) {
+    const float right = a.x >= y.x ? 1.f : -1.f, up = b.y <= a.y ? 1.f : -1.f;
     return {a,
-            {a.x+(b.x-a.x)*.65f+(y.x-a.x)*.30f, a.y+(b.y-a.y)*.72f+(y.y-a.y)*.35f},
-            {a.x+(a.x-y.x)*.72f, a.y+(x.y-a.y)*.32f},
-            {a.x+(x.x-a.x)*.25f, a.y+(x.y-a.y)*1.15f}};
+            {a.x-1.562f*r*right, a.y-1.164f*r*up},
+            {a.x+1.969f*r*right, a.y-0.127f*r*up},
+            {a.x-0.150f*r*right, a.y+1.960f*r*up},
+            {a.x+1.826f*r*right, a.y+1.672f*r*up},
+            {a.x+2.737f*r*right, a.y+3.483f*r*up},
+            {0.04f*r*right, -0.17f*r*up}};
 }
 
-constexpr uint32_t colour(int face) {
-    constexpr uint32_t colours[] = {0x58BE36FF, 0xE34B49FF, 0x3B91E5FF, 0xEBC52EFF};
-    return face >= 0 && face < 4 ? colours[face] : 0xFFFFFFFF;
-}
+// The GameCube controller's face colours, for Face button colours: GameCube on the Xbox look (pads
+// coloured like it): green A, red B, grey X and Y. The GameCube look itself draws the release's HUD
+// colours (kGameCubeA, kGameCubeB, kGameCubeItem).
 constexpr uint32_t gamecube_colour(int face) {
     constexpr uint32_t colours[] = {0x58BE36FF, 0xE34B49FF, 0xA9ADB1FF, 0xA9ADB1FF};
+    return face >= 0 && face < 4 ? colours[face] : 0xFFFFFFFF;
+}
+// The Xbox look's colours of host button A/B/X/Y: Xbox (green, red, blue, yellow), or with
+// Face button colours: GameCube (#584) the GameCube controller's on the same letters
+constexpr uint32_t colour(int face, bool gamecube = false) {
+    constexpr uint32_t colours[] = {0x58BE36FF, 0xE34B49FF, 0x3B91E5FF, 0xEBC52EFF};
+    if (gamecube) return gamecube_colour(face);
     return face >= 0 && face < 4 ? colours[face] : 0xFFFFFFFF;
 }
 
 // Packed RGBA, as the game keeps vertex colours. Multiply RGB to retain authored shading and
 // animation; keep alpha exactly, including fully transparent glyphs and HUD fade-in/out.
-constexpr uint32_t tint(uint32_t rgba, int face) {
-    const uint32_t rgb = colour(face);
+constexpr uint32_t tint(uint32_t rgba, int face, bool gamecube = false) {
+    const uint32_t rgb = colour(face, gamecube);
     uint32_t out = rgba & 0xFF;
     for (int shift = 24; shift > 0; shift -= 8) out |= (((rgba >> shift) & 0xFF) * ((rgb >> shift) & 0xFF) / 255) << shift;
     return out;
@@ -91,6 +107,7 @@ constexpr int input_character(uint32_t code) {
     for (int i=0;i<int(std::size(kInputCharacters));++i) if (kInputCharacters[i]==code) return i;
     return -1;
 }
+constexpr int kParryInput = input_character(0xE0A8);  // the parry prompt's A (a star) in message text
 constexpr uint8_t mark_input(uint8_t flags, int index) {
     return index>=0 && index<int(std::size(kInputCharacters)) && !(flags&0xFE)
          ? uint8_t(((index/4+1)<<4) | ((index%4)<<1) | flags) : flags;
@@ -105,12 +122,6 @@ constexpr int marked_input(uint8_t flags) {
 // rebuilds every cached text box once.
 constexpr bool styled(uint8_t flags) { return flags & 8; }
 constexpr uint8_t rendered(uint8_t flags, bool restyled) { return uint8_t((flags & ~8u) | (restyled ? 8 : 0)); }
-
-// Atlas cell of a composed label/shape, as the quad's texture coordinates (+0x18..+0x24).
-struct Cell { float u0, v0, u1, v1; };
-constexpr Cell atlas_cell(int row, bool frame) {
-    return {frame ? 0.0f : 0.5f, row / 32.0f, frame ? 0.5f : 1.0f, (row + 1) / 32.0f};
-}
 
 // Called before TextBox::DrawSelf checks its cached-vertex valid byte. A live style change must
 // invalidate generated vertices as well as identify the face glyphs in the cached quad list.

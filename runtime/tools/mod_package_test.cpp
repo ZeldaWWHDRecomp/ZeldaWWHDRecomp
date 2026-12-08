@@ -1,3 +1,4 @@
+#include <zlib.h>
 #include <cctype>
 #include "mods/setup_run.h"
 #include "mod_test_host.h"
@@ -473,6 +474,47 @@ int main(int argc, char** argv) {
         return 0;
     }
     // manifest game IDs: "wwhd" (any region, manager 1.5) and "wwhd-usa" (older manifests) are this game
+    // a code mod's "actor_textures" (guest_actor_textures_manifest.h): checked when the package is read; a bad entry,
+    // a PNG of the wrong shape or the section in another kind of package keeps it out with the reason
+    if(argc==2&&std::string(argv[1])=="--actor-textures") {
+        namespace fs=std::filesystem;
+        auto root=unique_temp("wwhd-actor-textures-");
+        env("WWHD_NO_HOST_INPUT","1");env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
+        initialize();std::string error;
+        auto png=[](uint32_t w,uint32_t h,uint8_t colour_type){  // a real PNG (every package PNG is also checked as a HUD image)
+            std::string out("\x89PNG\r\n\x1a\n",8);
+            auto be=[](std::string& b,uint32_t v){for(int s=24;s>=0;s-=8)b+=char(uint8_t(v>>s));};
+            auto chunk=[&](const char* type,const std::string& data){be(out,uint32_t(data.size()));std::string body=std::string(type,4)+data;out+=body;
+                be(out,uint32_t(crc32(0,reinterpret_cast<const Bytef*>(body.data()),uInt(body.size()))));};
+            std::string ihdr;be(ihdr,w);be(ihdr,h);ihdr+=char(8);ihdr+=char(colour_type);ihdr+=std::string(3,'\0');chunk("IHDR",ihdr);
+            const uint32_t channels=colour_type==6?4:3;std::string raw;for(uint32_t y=0;y<h;++y){raw+='\0';raw+=std::string(size_t(w)*channels,char(0x7F));}
+            uLongf size=compressBound(uLong(raw.size()));std::string packed(size,'\0');
+            compress(reinterpret_cast<Bytef*>(packed.data()),&size,reinterpret_cast<const Bytef*>(raw.data()),uLong(raw.size()));packed.resize(size);
+            chunk("IDAT",packed);chunk("IEND","");return out;};
+        auto package=[&](const std::string& id,const std::string& kind,const std::string& textures,const std::string& bytes){
+            auto dir=root/id;fs::create_directories(dir/"assets");
+            std::string m=R"({"format_version":1,"id":")"+id+R"(","name":")"+id+R"(","version":"1.0.0","game_id":"wwhd","kind":")"+kind+'"';
+            if(kind=="guest")m+=R"(,"guest":{"api_version":1})";else m+=R"(,"items":[])";
+            m+=R"(,"actor_textures":)"+textures+"}";
+            std::ofstream(dir/"manifest.json")<<m;
+            {std::ofstream elf(dir/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02",6);}
+            {std::ofstream out(dir/"assets/ice.png",std::ios::binary);out<<bytes;}
+            return dir.string();
+        };
+        const std::string one=R"([{"id":"floe-ice","png":"assets/ice.png","target":"Obj_Magmarock"}])";
+        assert(install(package("tex-ok","guest",one,png(256,256,6)),error)&&view("tex-ok").compatible);
+        assert(!install(package("tex-shape","guest",one,png(100,256,6)),error)&&error.find("Actor textures")!=std::string::npos);
+        assert(!install(package("tex-rgb","guest",one,png(256,256,2)),error)&&error.find("Actor textures")!=std::string::npos);
+        assert(!install(package("tex-missing","guest",R"([{"id":"floe-ice","png":"assets/none.png","target":"Obj_Magmarock"}])",png(64,8,6)),error)&&error.find("missing")!=std::string::npos);
+        assert(!install(package("tex-target","guest",R"([{"id":"floe-ice","png":"assets/ice.png","target":"Obj_Tsubo"}])",png(64,8,6)),error)&&error.find("unsupported target")!=std::string::npos);
+        assert(!install(package("tex-content","content",one,png(64,8,6)),error)&&error.find("only a code (guest) mod can declare Obj_Magmarock")!=std::string::npos);
+        // the mod-stage pieces: a content (or code) package, bound by the port in the stage it names
+        assert(install(package("tex-piece","content",R"([{"id":"lift","png":"assets/ice.png","target":"moving_platform","stage":"obs/rime"}])",png(256,256,6)),error)&&view("tex-piece").compatible);
+        assert(install(package("tex-piece-guest","guest",R"([{"id":"door","png":"assets/ice.png","target":"shutter","texture":"h_pb01","stage":"*"}])",png(256,256,6)),error)&&view("tex-piece-guest").compatible);
+        assert(!install(package("tex-piece-scope","content",R"([{"id":"lift","png":"assets/ice.png","target":"Hmlif"}])",png(256,256,6)),error)&&error.find("stage")!=std::string::npos);
+        assert(!install(package("tex-piece-mask","content",R"([{"id":"lift","png":"assets/ice.png","target":"Hmlif","texture":"e3","stage":"*"}])",png(256,256,6)),error)&&error.find("e3")!=std::string::npos);
+        fs::remove_all(root);return 0;
+    }
     if(argc==2&&std::string(argv[1])=="--game-id") {
         namespace fs=std::filesystem;
         auto root=unique_temp("wwhd-game-id-");
@@ -644,6 +686,77 @@ int main(int argc, char** argv) {
 
     namespace fs=std::filesystem;
     using namespace mods::packages;
+    if(argc==2&&std::string(argv[1])=="--trust-rebuilds") {
+        // developer mode, per mod: rebuilds of a confirmed local guest mod load without asking; nothing else does
+        const auto root=unique_temp("wwhd-trust-rebuilds-");fs::create_directories(root/"source");
+        env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",(root/"manager").string().c_str());
+        env("WWHD_TEST_TRUST_NATIVE_MODS",nullptr);set_code_mod_support(true);
+        auto build=[&](const char* elf,const char* extra){
+            std::ofstream(root/"source/manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"})"<<extra<<"}";
+            {std::ofstream out(root/"source/mod.elf",std::ios::binary);out<<"\x7f" "ELF\x01\x02"<<elf;}
+            std::string error;assert(install((root/"source").string(),error));
+        };
+        initialize();std::string error;
+        build("1","");
+        assert(!view("dev").native_confirmed&&!view("dev").can_trust_rebuilds);
+        assert(!trust_rebuilds("dev",true,error)&&error.find("you confirmed")!=std::string::npos); // never confirmed: asks
+        assert(confirm_native("dev",error)&&view("dev").can_trust_rebuilds);
+        build("2","");assert(!view("dev").native_confirmed); // off by default: a rebuild asks again
+        assert(!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error)); // files not confirmed: no switch
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error)&&view("dev").trust_rebuilds);
+        build("3","");assert(view("dev").native_confirmed);
+        { // the author's usual way: new files copied into Mods/dev, then a refresh
+            std::ofstream out(fs::path(directory())/"dev"/"mod.elf",std::ios::binary);out<<"" "ELF" "copied";
+        }
+        assert(refresh(error)&&view("dev").native_confirmed);
+        build("4",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // a new dependency asks
+        assert(confirm_native("dev",error));build("5",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(view("dev").native_confirmed);
+        { // more than a dependency widens what the mod may do: a permission (the microphone) asks again
+            const char* mic=R"(,"dependencies":[{"id":"builtin:jump-anywhere"}],"options":[{"id":"talk","name":"Talk","type":"bool","default":false,"permission":"microphone"}])";
+            build("5a",mic);assert(!view("dev").native_confirmed);
+            assert(confirm_native("dev",error));build("5b",mic);assert(view("dev").native_confirmed);
+            build("5c",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // and so does dropping it
+            assert(confirm_native("dev",error));
+        }
+        assert(trust_rebuilds("dev",false,error)&&!view("dev").trust_rebuilds);
+        build("6",R"(,"dependencies":[{"id":"builtin:jump-anywhere"}])");assert(!view("dev").native_confirmed); // off: asks again
+        assert(confirm_native("dev",error)&&trust_rebuilds("dev",true,error));
+        mark_from_catalogue("dev"); // a catalogue install never qualifies, and drops the switch
+        assert(!view("dev").trust_rebuilds&&!view("dev").can_trust_rebuilds&&!trust_rebuilds("dev",true,error));
+        build("7","");assert(!view("dev").native_confirmed);
+        { // a package folder deleted by hand: its trust goes with it, a package dropped in under its ID asks again
+            auto saved=[&]{std::ifstream f(root/"manager/profiles.json");return mods::json::parse(std::string{std::istreambuf_iterator<char>(f),{}});};
+            fs::remove_all(root/"lone");fs::create_directories(root/"lone");
+            std::ofstream(root/"lone/manifest.json")<<R"({"format_version":1,"id":"lone","name":"Lone","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
+            {std::ofstream out(root/"lone/mod.elf",std::ios::binary);out<<"\x7f" "ELF\x01\x02" "a";}
+            assert(install((root/"lone").string(),error)&&confirm_native("lone",error)&&trust_rebuilds("lone",true,error));
+            fs::remove_all(fs::path(directory())/"lone");
+            assert(refresh(error)&&saved().get("native_trust").get("lone").type==mods::json::Value::Null&&
+                   saved().get("trust_rebuilds").get("lone").type==mods::json::Value::Null);
+            fs::copy(root/"lone",fs::path(directory())/"lone",fs::copy_options::recursive);
+            assert(refresh(error)&&!view("lone").native_confirmed&&!view("lone").trust_rebuilds);
+        }
+        fs::remove_all(root);std::cout<<"Trust rebuilds checks passed\n";return 0;
+    }
+    if(argc==2&&std::string(argv[1])=="--trust-rebuilds-startup") {
+        // the load path: a rebuilt package with Trust rebuilds on loads, and its trust record takes the new fingerprint
+        auto root=unique_temp("wwhd-trust-startup-");auto storage=root/"manager",source=storage/"Mods"/"dev";
+        env("WWHD_NO_HOST_INPUT","1");env("WWHD_MOD_MANAGER_DIR",storage.string().c_str());env("WWHD_TEST_TRUST_NATIVE_MODS",nullptr);
+        fs::create_directories(source);
+        std::ofstream(source/"manifest.json")<<R"({"format_version":1,"id":"dev","name":"Dev","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"}})";
+        {std::ofstream elf(source/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02" "rebuilt",13);}
+        std::ofstream(storage/"profiles.json")<<R"({"format_version":1,"active":"Default","profiles":{"Default":{"enabled":{"dev":true}}},"native_trust":{"dev":"the fingerprint of an older build"},"trust_rebuilds":{"dev":{"capabilities":"deps=;api=1;heap=262144;save=;permissions="}}})";
+        set_code_mod_support(true);
+        initialize();
+        assert(view("dev").native_confirmed&&view("dev").trust_rebuilds);
+        int loaded=0;
+        start_guests([](const GuestPackage&){return uint32_t(65536);},[&](const GuestPackage&,uint32_t){++loaded;});
+        assert(loaded==1&&view("dev").active);
+        auto saved=[&]{std::ifstream f(storage/"profiles.json");return mods::json::parse(std::string{std::istreambuf_iterator<char>(f),{}});}();
+        const auto fingerprint=saved.get("native_trust").get("dev").string();
+        assert(!fingerprint.empty()&&fingerprint!="the fingerprint of an older build");
+        fs::remove_all(root);std::cout<<"Trust rebuilds startup checks passed\n";return 0;
+    }
     if(argc==3&&std::string(argv[1])=="--profile-read-failure") {
         const auto root=unique_temp("wwhd-profile-read-");fs::create_directories(root);
         env("WWHD_NO_HOST_INPUT",nullptr);env("WWHD_MOD_MANAGER_DIR",root.string().c_str());
@@ -1048,6 +1161,54 @@ int main(int argc, char** argv) {
             assert(remove("quest-fixture",error));
             set_code_mod_support(false);
         }
+        {   // a code mod's stage pictures (rooms' "textures" and "extra_materials") and actor textures are not HUD textures:
+            // five 1024 x 1024 room pictures (20 MiB decoded) and forty small ones install; the HUD budget still holds
+            // for the package's other images (32 files, 16 MiB decoded)
+            auto big_png=[&](const fs::path& at,uint32_t w,uint32_t h){  // a valid RGBA PNG (stored deflate blocks)
+                auto crc=[](const std::vector<uint8_t>& b,size_t from){uint32_t c=0xFFFFFFFFu;for(size_t i=from;i<b.size();++i){c^=b[i];for(int k=0;k<8;++k)c=(c>>1)^(0xEDB88320u&(0u-(c&1)));}return ~c;};
+                auto be=[](std::vector<uint8_t>& b,uint32_t v){for(int k=3;k>=0;--k)b.push_back(uint8_t(v>>(8*k)));};
+                std::vector<uint8_t> raw;for(uint32_t y=0;y<h;++y){raw.push_back(0);for(uint32_t x=0;x<w;++x)raw.insert(raw.end(),{uint8_t(x),uint8_t(y),40,255});}
+                std::vector<uint8_t> z={0x78,0x01};uint32_t a=1,b2=0;for(uint8_t v:raw){a=(a+v)%65521;b2=(b2+a)%65521;}
+                for(size_t at2=0;at2<raw.size();at2+=65535){const size_t n=std::min<size_t>(65535,raw.size()-at2);z.push_back(at2+n==raw.size());
+                    z.insert(z.end(),{uint8_t(n),uint8_t(n>>8),uint8_t(~n),uint8_t(~n>>8)});z.insert(z.end(),raw.begin()+long(at2),raw.begin()+long(at2+n));}
+                be(z,(b2<<16)|a);
+                std::vector<uint8_t> out={0x89,'P','N','G','\r','\n',0x1A,'\n'};
+                auto chunk=[&](const char* tag,const std::vector<uint8_t>& body){be(out,uint32_t(body.size()));const size_t from=out.size();out.insert(out.end(),tag,tag+4);out.insert(out.end(),body.begin(),body.end());be(out,crc(out,from));};
+                std::vector<uint8_t> ihdr;be(ihdr,w);be(ihdr,h);ihdr.insert(ihdr.end(),{8,6,0,0,0});
+                chunk("IHDR",ihdr);chunk("IDAT",z);chunk("IEND",{});
+                std::ofstream(at,std::ios::binary).write(reinterpret_cast<const char*>(out.data()),std::streamsize(out.size()));
+            };
+            auto package=[&](int hud_big,int hud_small){
+                const auto dir=root/"stage-pictures";fs::remove_all(dir);fs::create_directories(dir/"assets/stage");fs::create_directories(dir/"assets/hud");fs::create_directories(dir/"textures");
+                std::string extras;
+                for(int i=1;i<5;i++)extras+=std::string(i>1?",":"")+R"("m)"+std::to_string(i)+R"(":{"from":"wall_v","textures":{"Txy_koori6":"assets/stage/big)"+std::to_string(i)+R"(.png"}})";
+                std::ofstream(dir/"manifest.json")<<R"({"format_version":1,"id":"stage-pictures","name":"Stage pictures","version":"1.0.0","game_id":"wwhd-usa","kind":"guest","guest":{"api_version":1,"elf":"mod.elf"},)"
+                    <<R"("actor_textures":[{"id":"rock","png":"textures/rock.png","target":"Obj_Magmarock"}],)"
+                    <<R"("stages":[{"id":"keep","template":"Cave01","entrance":{"stage":"sea","room":34,"point":1},"rooms":[)"
+                    <<R"({"room":0,"ground":"assets/stage/room.glb","textures":{"Txy_koori8":"assets/stage/big0.png"},"extra_materials":{)"<<extras<<R"(},)"
+                    <<R"("spawns":[{"point":0,"position":{"x":0,"y":0,"z":0}}]})";
+                // five more rooms naming forty small pictures, 8 per room as "textures" allows
+                for(int r=1;r<=5;r++){
+                    std::string t;for(int i=0;i<8;i++)t+=std::string(i?",":"")+R"("T)"+std::to_string(i)+R"(":"assets/stage/s)"+std::to_string((r-1)*8+i)+R"(.png")";
+                    std::ofstream(dir/"manifest.json",std::ios::app)<<R"(,{"room":)"<<r<<R"(,"ground":"assets/stage/room.glb","textures":{)"<<t<<R"(},"spawns":[{"point":)"<<r<<R"(,"position":{"x":0,"y":0,"z":0}}]})";
+                }
+                std::ofstream(dir/"manifest.json",std::ios::app)<<R"(],"doors":[)";
+                for(int r=1;r<=5;r++)std::ofstream(dir/"manifest.json",std::ios::app)<<(r>1?",":"")<<R"({"position":{"x":)"<<100*r<<R"(,"y":0,"z":0},"angle":0,"rooms":[0,)"<<r<<"]}";
+                std::ofstream(dir/"manifest.json",std::ios::app)<<"]}]}";
+                std::ofstream elf(dir/"mod.elf",std::ios::binary);elf.write("\x7f" "ELF\x01\x02",6);
+                std::ofstream(dir/"assets/stage/room.glb",std::ios::binary)<<"glTF synthetic";
+                for(int i=0;i<5;i++)big_png(dir/("assets/stage/big"+std::to_string(i)+".png"),1024,1024);
+                for(int i=0;i<40;i++)big_png(dir/("assets/stage/s"+std::to_string(i)+".png"),64,8);
+                big_png(dir/"textures/rock.png",64,8);
+                for(int i=0;i<hud_big;i++)big_png(dir/("assets/hud/big"+std::to_string(i)+".png"),1024,1024);
+                for(int i=0;i<hud_small;i++)big_png(dir/("assets/hud/s"+std::to_string(i)+".png"),64,8);
+                return dir;
+            };
+            if(!install(package(1,31).string(),error)){std::cerr<<"stage-pictures: "<<error<<"\n";assert(false);}  // 45 room pictures, 1 actor texture, 32 HUD textures (4 MiB)
+            assert(!install(package(0,33).string(),error)&&error.find("32 HUD textures")!=std::string::npos);
+            assert(!install(package(5,0).string(),error)&&error.find("16 MiB decoded")!=std::string::npos);
+            assert(remove("stage-pictures",error));
+        }
         assert(unconfirmed_native("guest-fixture").size()==1);
         assert(!enable("guest-fixture",true,error));
         assert(confirm_native("guest-fixture",error));
@@ -1311,7 +1472,7 @@ int main(int argc, char** argv) {
             std::ofstream(source/"manifest.json")<<mods::json::dump(m);assert(install(source.string(),error));
         };
         world_fixture("graph-a",9);world_fixture("graph-b",8);
-        assert(enable("graph-a",true,error));assert(!enable("graph-b",true,error)&&error.find("16 actors")!=std::string::npos);
+        assert(enable("graph-a",true,error));assert(!enable("graph-b",true,error)&&error.find("take 68 points of the 64 a room holds")!=std::string::npos);
         assert(view("graph-a").enabled&&!view("graph-b").enabled);
         {std::error_code ignored;fs::remove_all(root,ignored);}std::cout<<"Real world-content example starts with notebook dependency; content dependency policy and aggregate actor graph validated\n";return 0;
     }

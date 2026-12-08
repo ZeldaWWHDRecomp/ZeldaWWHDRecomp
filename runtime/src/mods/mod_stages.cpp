@@ -4,8 +4,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 #include <deque>
 #include <array>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -24,8 +29,21 @@
 #include "guest_build.h"
 #include "guest_hud.h"
 #include "guest_png.h"
+#include "mod_stages_pictures.h"
+#include "mod_stages_check.h"
+#include "mod_stages_lights.h"
+#include "picture_packer.h"
 #include "../input.h"
 #include "story_world_placement.h"
+#include "mod_stages_map_floors.h"
+#include "mod_stages_map_style.h"
+#include "game_layouts.h"
+#include "game_look.h"
+#include "story_notebook_page.h"
+#include "overlay/extensions.h"
+#if WWHD_DECOMP
+#include "../t60/t60.h"
+#endif
 
 extern "C" void f_020277AC_orig(Cpu* c);
 extern "C" void f_025217F8_orig(Cpu* c);
@@ -34,9 +52,16 @@ extern "C" void f_0273AA24_orig(Cpu* c);
 extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
+extern "C" void f_02175C34_orig(Cpu* c);
+extern "C" void f_0237A468_orig(Cpu* c);
+extern "C" void f_0237A6D4_orig(Cpu* c);
+extern "C" void f_02377764_orig(Cpu* c);
+extern "C" void f_02376B14_orig(Cpu* c);
+extern "C" void f_02418E00_orig(Cpu* c);
+extern "C" void f_0239705C_orig(Cpu* c);
 
 namespace mod_stages {
-void draw_map();
+void draw_map(Cpu* c);
 namespace {
 namespace fs = std::filesystem;
 
@@ -57,10 +82,15 @@ struct Built {
         double x = 0, z = 0, units = 1;
         uint32_t width = 0, height = 0;
         std::shared_ptr<std::vector<uint8_t>> rgba;
-        uint32_t image = 0;  // the HUD image while the stage is shown (0: none yet)
+        uint32_t image = 0;            // its picture in the game's style while the map is shown (0: none yet)
+        uint32_t image_unvisited = 0;  // the faint one, for a room only the dungeon map shows
+        double pad = 0;                // the pictures' rim outside the room (world units each side)
+        std::shared_ptr<std::vector<uint8_t>> custom;  // the room's "map_image" (the package's own picture), RGBA
+        uint32_t custom_width = 0, custom_height = 0;
     };
     std::vector<MapRoom> map_rooms;
     std::vector<std::string> notes;  // the builder's remarks
+    bool background = false;         // built after start-up (background builds, below): replaces its waiting entry
     std::string music_like;
     int music_id = -1;                         // spotNameToId's answer for the stage (-1: not looked up yet)
 };
@@ -161,10 +191,9 @@ bool write_file(const fs::path& p, const std::string& body) {
     return !ec;
 }
 
-// one stage: its recipe, the builder, the result checked and registered; false with a reason
-bool build(const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
-           const std::string& package_dir, const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool,
-           std::string& why, Built& b) {
+// one stage's checks against the player's game files and its recipe in its stage cache folder `dir`; false with a reason
+bool prepare(const Stage& s, const std::string& name, const std::map<std::string, std::string>& names, const std::string& package_dir,
+             const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, std::string& why, fs::path& dir) {
     // what the player's game files must have: the template's archives, every kit room, the entrance and the
     // game rooms the exits and entries name (a missing archive stops the game)
     if (!game_stages().count(s.template_stage)) return why = "the game has no stage " + s.template_stage, false;
@@ -183,7 +212,7 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
     for (const auto& e : s.entries)
         if (!game_room(e.stage, e.room)) return why = "entry " + e.id + " is in " + e.stage + " room " + std::to_string(e.room) + ", which is not in the game", false;
     if (python.empty() || tool.empty() || data_dir.empty()) return why = "the stage builder is unavailable", false;
-    const fs::path dir = fs::path(data_dir).parent_path() / ".mod-stages" / name;
+    dir = fs::path(data_dir).parent_path() / ".mod-stages" / name;
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec || fs::is_symlink(dir) || fs::is_symlink(dir.parent_path())) return why = "the stage cache folder is unavailable", false;
@@ -192,30 +221,90 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
         fs::path p = package_dir;
         for (const auto& part : fs::path(path)) {
             p /= part;
-            if (fs::is_symlink(p)) ground_error = "the ground model's path uses a symlink";
+            if (fs::is_symlink(p)) ground_error = "the package file " + path + " uses a symlink";
         }
-        if (!fs::is_regular_file(p)) ground_error = "the ground model " + path + " is missing";
+        if (!fs::is_regular_file(p)) ground_error = (path.size() > 4 && path.substr(path.size() - 4) == ".png" ? "the texture picture " : "the ground model ") + path + " is missing";
         return p.string();
     };
     const Value recipe_value = recipe(s, name, names, ground);
     if (!ground_error.empty()) return why = ground_error, false;
     const fs::path recipe_path = dir / "recipe.json";
     if (!write_file(recipe_path, mods::json::dump(recipe_value))) return why = "the stage recipe could not be written", false;
-    auto command = python;
-    command.insert(command.end(), {tool, "--game", g_game_dir, "--recipe", recipe_path.string(), "--out", dir.string()});
-    const auto process = host::run_process(command);
-    const auto end = process.output.find_last_not_of("\r\n");
-    Value result;
-    if (end != std::string::npos) {
-        const auto line = process.output.rfind('\n', end);
-        const auto begin = line == std::string::npos ? 0 : line + 1;
+    return true;
+}
+
+// The pictures the builder misses (its answer's "pack") packed into the stage cache folder (picture_packer.h): a few
+// tenths of a second each, kept until the stage no longer uses them. `progress`: the file the overlay's line reads, or empty.
+bool pack_pictures(const fs::path& dir, const Value& list, const std::string& progress, std::string& why) {
+    std::error_code ec;
+    const fs::path folder = dir / ".pictures";
+    fs::create_directories(folder, ec);
+    if (ec || fs::is_symlink(folder)) return why = "the folder for packed pictures is unavailable", false;
+    const auto started = std::chrono::steady_clock::now();
+    size_t done = 0, before = 0, after = 0;
+    for (const auto& v : list.array) {
+        const fs::path picture = fs::path(v.get("picture").string());
+        const std::string file = v.get("file").string();
+        if (file.empty() || file.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos || file.front() == '.')
+            return why = "the stage builder asked for an unexpected picture", false;
+        if (!progress.empty()) {
+            Value p;
+            p["picture"] = Value(double(++done));
+            p["pictures"] = Value(double(list.array.size()));
+            write_file(progress, mods::json::dump(p));
+        }
         try {
-            result = mods::json::parse(process.output.substr(begin, end - begin + 1));
-        } catch (...) {
+            const std::string png = read_file(picture, guestmods::hud::kMaxRoomPictureFile);
+            const auto pixels = guestmods::hud::decode_room_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
+            const auto packed = picture_packer::pack(pixels.rgba, pixels.width, pixels.height, v.get("srgb").boolean);
+            if (!packed.levels) return why = picture.filename().string() + " can't be packed: its size", false;
+            const auto bytes = picture_packer::file(packed, picture_packer::loss(pixels.rgba, packed));
+            if (!write_file(folder / file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())))
+                return why = "the packed " + picture.filename().string() + " could not be written", false;
+            before += mod_stages::override_bytes(pixels.width, pixels.height), after += bytes.size();
+        } catch (const std::exception& e) {
+            return why = picture.filename().string() + " can't be packed: " + e.what(), false;
         }
     }
-    if (!process.error.empty() || result.get("ok").type != Value::Bool || !result.get("ok").boolean || process.code)
+    LOG("[mod-stages] %zu pictures packed for %s in %.1f s: %.1f MiB instead of %.1f", list.array.size(), dir.filename().string().c_str(),
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), double(after) / 1048576, double(before) / 1048576);
+    return true;
+}
+
+// the builder on the stage's recipe (prepare): its result line; false with a reason. `extra`: more of its options
+// (--cached-only: the stage cache's result or {"ok": false, "stale": true}; --progress FILE)
+bool run_builder(const std::vector<std::string>& python, const std::string& tool, const fs::path& dir, const std::vector<std::string>& extra,
+                 Value& result, std::string& why) {
+    auto command = python;
+    command.insert(command.end(), {tool, "--game", g_game_dir, "--recipe", (dir / "recipe.json").string(), "--out", dir.string()});
+    command.insert(command.end(), extra.begin(), extra.end());
+    host::ProcessResult process;
+    for (bool packed = false;; packed = true) {
+        process = host::run_process(command);
+        const auto end = process.output.find_last_not_of("\r\n");
+        result = Value();
+        if (end != std::string::npos) {
+            const auto line = process.output.rfind('\n', end);
+            const auto begin = line == std::string::npos ? 0 : line + 1;
+            try {
+                result = mods::json::parse(process.output.substr(begin, end - begin + 1));
+            } catch (...) {
+            }
+        }
+        if (packed || result.get("pack").type != Value::Array) break;
+        const auto progress = std::find(extra.begin(), extra.end(), "--progress");
+        if (!pack_pictures(dir, result.get("pack"), progress == extra.end() ? std::string() : progress[1], why)) return false;
+    }
+    if (!process.error.empty() || result.get("ok").type != Value::Bool || process.code ||
+        !(result.get("ok").boolean || (result.get("stale").type == Value::Bool && result.get("stale").boolean)))
         return why = "the stage builder failed: " + result.get("error").string(process.error.empty() ? "no result" : process.error), false;
+    return true;
+}
+bool stale(const Value& result) { return !result.get("ok").boolean && result.get("stale").boolean; }
+
+// the parts of a built stage its manifest gives (and its save group's number this session)
+void describe(Built& b, const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
+              const fs::path& dir) {
     b = Built{};
     b.info.mod = mod;
     b.info.id = s.id;
@@ -236,6 +325,26 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
         b.group_index = it != seen.end() ? it->second : unsigned(seen.size());
     }
     b.music_like = s.music_like;
+    for (const auto& r : s.rooms) {
+        b.info.rooms.push_back(r.room);
+        for (const auto& sp : r.spawns) b.info.spawns.push_back({r.room, sp.point, sp.position, sp.angle});
+    }
+}
+
+// a stage the builder is still making (background builds): its files are registered as held, so a read of them
+// waits until they are there
+void describe_waiting(Built& b, const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
+                      const fs::path& dir) {
+    describe(b, mod, s, name, names, dir);
+    b.files[name + "_Stage.szs"] = (dir / (name + "_Stage.szs")).string();
+    for (const auto& r : s.rooms) b.files[name + "_Room" + std::to_string(r.room) + ".szs"] = (dir / (name + "_Room" + std::to_string(r.room) + ".szs")).string();
+    for (const auto& [file, path] : b.files) hold_file(file, path);
+}
+
+// the builder's result (run_builder) checked and the stage made of it, its files registered; false with a reason
+bool assemble(const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
+              const std::string& package_dir, const fs::path& dir, const Value& result, std::string& why, Built& b) {
+    describe(b, mod, s, name, names, dir);
     for (const auto& [file, digest] : result.get("files").object) {
         if (file.rfind(name + "_map", 0) == 0 && file.size() > 4 && file.substr(file.size() - 4) == ".png") continue;  // the map's pictures (below)
         const bool ours = file == name + "_Stage.szs" || (file.rfind(name + "_Room", 0) == 0 && file.size() > 4 && file.substr(file.size() - 4) == ".szs");
@@ -264,11 +373,8 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
                 prepared ? "is in the prepared shader cache" : "is not prepared yet: setup's Repair prepares it (until then its shaders compile during play)");
         }
     }
-    for (const auto& r : s.rooms) {
+    for (const auto& r : s.rooms)
         if (!b.files.count(name + "_Room" + std::to_string(r.room) + ".szs")) return why = "the stage builder wrote no archive of room " + std::to_string(r.room), false;
-        b.info.rooms.push_back(r.room);
-        for (const auto& sp : r.spawns) b.info.spawns.push_back({r.room, sp.point, sp.position, sp.angle});
-    }
     if (s.map)
         for (const auto& room : result.get("rooms").array) {
             const Value& m = room.get("map");
@@ -290,19 +396,73 @@ bool build(const std::string& mod, const Stage& s, const std::string& name, cons
                 LOG("[mod-stages] %s: the map picture of room %u is unreadable (%s)", s.id.c_str(), mr.room, e.what());
                 continue;
             }
+            for (const auto& sr : s.rooms) {
+                if (sr.room != mr.room || sr.map_image.empty()) continue;
+                // the package's own picture of the room ("map_image"), drawn over the area of its floor
+                fs::path p = package_dir;
+                bool linked = false;
+                for (const auto& part : fs::path(sr.map_image)) linked |= fs::is_symlink(p /= part);
+                try {
+                    if (linked || !fs::is_regular_file(p) || fs::file_size(p) > (4u << 20)) throw std::runtime_error("missing or too large");
+                    const std::string bytes = read_file(p, 4u << 20);
+                    auto pixels = guestmods::hud::decode_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+                    if (pixels.width > 2048 || pixels.height > 2048) throw std::runtime_error("larger than 2048 x 2048");
+                    mr.custom_width = pixels.width, mr.custom_height = pixels.height;
+                    mr.custom = std::make_shared<std::vector<uint8_t>>(std::move(pixels.rgba));
+                } catch (const std::exception& e) {
+                    LOG("[mod-stages] %s: the map_image %s of room %u is not used (%s)", s.id.c_str(), sr.map_image.c_str(), mr.room, e.what());
+                }
+            }
             b.map_rooms.push_back(std::move(mr));
         }
     LOG("[mod-stages] %s: stage %s is %s (%zu rooms, %s)", mod.c_str(), s.id.c_str(), name.c_str(), s.rooms.size(),
         result.get("cached").boolean ? "from the stage cache" : "built from the game files");
     for (const auto& room : result.get("rooms").array) {
-        LOG("[mod-stages] %s room %d: %d visible and %d collision triangles", name.c_str(), int(room.get("room").number),
-            int(room.get("visible_triangles").number), int(room.get("collision_triangles").number));
+        LOG("[mod-stages] %s room %d: %d visible and %d collision triangles, archive %.1f MiB, %.1f MiB loaded with its rooms", name.c_str(),
+            int(room.get("room").number), int(room.get("visible_triangles").number), int(room.get("collision_triangles").number),
+            room.get("archive_bytes").number / 1048576.0, room.get("loaded_bytes").number / 1048576.0);
+        for (const auto& p : room.get("pictures").array) {
+            if (p.get("unpacked_bytes").type != Value::Number)
+                LOG("[mod-stages] %s room %d: %s (%s) %.2f MiB, not packed", name.c_str(), int(room.get("room").number), p.get("file").string().c_str(),
+                    p.get("format").string().c_str(), p.get("bytes").number / 1048576.0);
+            else
+                LOG("[mod-stages] %s room %d: %s (%s) %.2f MiB instead of %.2f; %.1f dB, texel %.2f, block %.2f%s", name.c_str(), int(room.get("room").number),
+                    p.get("file").string().c_str(), p.get("format").string().c_str(), p.get("bytes").number / 1048576.0,
+                    p.get("unpacked_bytes").number / 1048576.0, p.get("psnr").number, p.get("texel").number, p.get("block").number,
+                    p.get("visible").boolean ? " (it can show)" : "");
+        }
+        if (const Value& was = room.get("loaded_unpacked_bytes"); was.type == Value::Number)
+            LOG("[mod-stages] %s room %d: its rooms load %.1f MiB, %.1f with every picture as it is", name.c_str(), int(room.get("room").number),
+                room.get("loaded_bytes").number / 1048576.0, was.number / 1048576.0);
         for (const auto& note : room.get("spawn_notes").array) {
             LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
             b.notes.push_back(note.string());
         }
+        if (const Value& w = room.get("water"); w.type == Value::Object) {  // its water that drains or fills (mod_stages_water.h)
+            char note[160];
+            std::snprintf(note, sizeof note, "room %d's water: modelled at %.0f, goes to %.0f while its switch is on (%.0f units, %d triangles of its surface)",
+                          int(room.get("room").number), w.get("height").number, w.get("level").number, w.get("travel").number,
+                          int(w.get("surface_triangles").number));
+            LOG("[mod-stages] %s: %s", s.id.c_str(), note);
+            b.notes.push_back(note);
+        }
+    }
+    // the builder's other remarks (the room archives loaded together against the game's memory for them)
+    for (const auto& note : result.get("notes").array) {
+        LOG("[mod-stages] %s: %s", s.id.c_str(), note.string().c_str());
+        b.notes.push_back(note.string());
     }
     return true;
+}
+
+// one stage: its recipe, the builder, the result checked and registered; false with a reason
+bool build(const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
+           const std::string& package_dir, const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool,
+           std::string& why, Built& b) {
+    fs::path dir;
+    Value result;
+    return prepare(s, name, names, package_dir, data_dir, python, tool, why, dir) && run_builder(python, tool, dir, {}, result, why) &&
+           !stale(result) && assemble(mod, s, name, names, package_dir, dir, result, why, b);
 }
 
 // the mod save area records of the stage a Quest Log was saved in (story_mail_book.h)
@@ -323,17 +483,213 @@ void write_next_stage(const std::string& name, unsigned room, unsigned point) {
 }  // namespace
 
 namespace {
-// a package's stages named and built; `live` (the editor's rebuild): queued for the game thread, else (start-up)
-// added at once
-std::vector<BuildResult> declare_stages(const std::string& mod, const std::vector<Stage>& list, const std::string& package_dir,
-                                        const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, bool live) {
-    std::vector<BuildResult> results;
+// ---- background builds ----------------------------------------------------------------------------------------
+// At start-up a stage the stage cache can't give (a package installed or updated since the last start) is
+// registered at once with its files held (mod_stages_files.h) and built by one worker thread while the game
+// starts: the title screen comes up, the overlay says how far the build is, and only a read of the stage's files
+// (entering it, a Quest Log saved in it) waits for them. The built stage takes its waiting entry's place on the
+// game thread (apply_pending); a stage the builder fails on is left out there (g_dropped), its held files then read
+// as missing. A package's stages can also be built ahead (prebuild), while the code mods compile.
+struct Job {
+    std::string mod, title;
+    Stage stage;
+    std::string name;
+    std::map<std::string, std::string> names;
+    std::string package_dir;
+    std::vector<std::string> python;
+    std::string tool;
+    fs::path dir;
+    bool ahead = false;  // prebuild: only fills the stage cache (the package's declare registers the stage)
+};
+// never destroyed: the worker may still wait on them while the process exits
+std::mutex& g_jobs_mutex = *new std::mutex;
+std::condition_variable& g_jobs_cv = *new std::condition_variable;
+std::deque<Job>& g_jobs = *new std::deque<Job>;
+bool g_worker = false;
+unsigned g_unfinished = 0;  // jobs queued or running
+// what the overlay says (under g_jobs_mutex)
+struct BuildLine {
+    bool building = false;
+    std::string title, progress_file, text;
+    unsigned rooms = 0;
+    double read_at = 0;          // when the progress file was last read
+    std::string after;           // the line once the build ended ("... is ready", or why it failed)
+    double after_until = 0;
+} g_build_line;
+std::vector<std::string> g_dropped;  // stages the builder failed on, left out by the game thread (under g_mutex)
+std::atomic<int> g_file_waits{0};    // reads waiting for a held file
+
+double seconds_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// the line over the game while a stage builds: "Building The Rime Observatory: room 5 of 14"
+std::string progress_text(BuildLine& sh, double now) {
+    if (now - sh.read_at >= 0.25 || sh.text.empty()) {
+        sh.read_at = now;
+        unsigned done = 0, rooms = sh.rooms;
+        bool known = false;
+        try {
+            const Value v = mods::json::parse(read_file(sh.progress_file, 4096));
+            if (v.get("pictures").type == Value::Number)
+                return sh.text = "Building " + sh.title + ": picture " + std::to_string(int(v.get("picture").number)) + " of " + std::to_string(int(v.get("pictures").number));
+            if (v.get("rooms").type == Value::Number) {
+                rooms = unsigned(v.get("rooms").number), done = unsigned(v.get("done").number), known = true;
+            }
+        } catch (...) {
+        }
+        // nothing until the builder starts on the rooms (a stage the cache has turns out so at once)
+        sh.text.clear();
+        if (known && rooms)
+            sh.text = "Building " + sh.title + (done >= rooms ? ": finishing" : ": room " + std::to_string(done + 1) + " of " + std::to_string(rooms));
+    }
+    if (sh.text.empty()) return {};
+    return sh.text + (g_file_waits.load() > 0 ? " (the stage opens once it is built)" : "");
+}
+
+void register_progress_layer() {
+    static bool registered = false;
+    if (registered) return;
+    registered = true;
+    if (overlay::ext::sealed()) {
+        LOG("[mod-stages] the overlay started already: the build's progress is in the log only");
+        return;
+    }
+    overlay::ext::add_frame_layer({[](std::string& toast) {
+                                       std::lock_guard lock(g_jobs_mutex);
+                                       const double now = seconds_now();
+                                       if (g_build_line.building) {
+                                           if (auto text = progress_text(g_build_line, now); !text.empty()) toast = std::move(text);
+                                       } else if (now < g_build_line.after_until) toast = g_build_line.after;
+                                       return false;
+                                   },
+                                   [](float, float) { return false; }});
+}
+
+void run_job(Job& job) {
+    const fs::path progress = job.dir / "progress.json";
+    std::error_code ec;
+    fs::remove(progress, ec);
+    {
+        std::lock_guard lock(g_jobs_mutex);
+        g_build_line.building = true;
+        g_build_line.title = job.title, g_build_line.progress_file = progress.string(), g_build_line.text.clear();
+        g_build_line.rooms = unsigned(job.stage.rooms.size());
+    }
+    const double start = seconds_now();
+    Value result;
+    std::string why;
+    Built b;
+    bool ok = false;
+    try {
+        ok = run_builder(job.python, job.tool, job.dir, {"--progress", progress.string()}, result, why) &&
+             (!stale(result) || (why = "the stage builder gave no stage", false)) &&
+             (job.ahead || assemble(job.mod, job.stage, job.name, job.names, job.package_dir, job.dir, result, why, b));
+    } catch (const std::exception& e) {
+        ok = false, why = e.what();
+    }
+    fs::remove(progress, ec);
+    const double took = seconds_now() - start;
+    const bool built = !result.get("cached").boolean;  // not just taken from the stage cache
+    if (job.ahead) {
+        if (ok && !built) {
+            std::lock_guard lock(g_jobs_mutex);
+            g_build_line.building = false;
+            return;
+        }
+        if (ok) LOG("[mod-stages] %s: stage %s (%s) built ahead in %.1f s", job.mod.c_str(), job.stage.id.c_str(), job.name.c_str(), took);
+        else LOG("[mod-stages] %s: stage %s couldn't be built ahead (%s); its package's start builds it", job.mod.c_str(), job.stage.id.c_str(), why.c_str());
+        std::lock_guard lock(g_jobs_mutex);
+        g_build_line.building = false;
+        if (ok) g_build_line.after = job.title + " is ready", g_build_line.after_until = seconds_now() + 4;
+        return;
+    }
+    if (ok) {
+        LOG("[mod-stages] %s: stage %s (%s) built in the background in %.1f s", job.mod.c_str(), job.stage.id.c_str(), job.name.c_str(), took);
+        b.background = true;
+        {
+            std::lock_guard lock(g_mutex);
+            g_pending.push_back(std::move(b));
+        }
+    } else {
+        LOG("[mod-stages] %s: stage %s is left out: %s", job.mod.c_str(), job.stage.id.c_str(), why.c_str());
+        drop_file(job.name + "_Stage.szs");
+        for (const auto& r : job.stage.rooms) drop_file(job.name + "_Room" + std::to_string(r.room) + ".szs");
+        std::lock_guard lock(g_mutex);
+        g_dropped.push_back(job.name);
+    }
+    std::lock_guard lock(g_jobs_mutex);
+    g_build_line.building = false;
+    g_build_line.after = ok ? job.title + " is ready" : job.title + " couldn't be built (the log says why): " + why.substr(0, 120);
+    g_build_line.after_until = seconds_now() + (ok ? 4 : 12);
+}
+
+void queue_job(Job job) {
+    register_progress_layer();
+    std::lock_guard lock(g_jobs_mutex);
+    ++g_unfinished;
+    g_jobs.push_back(std::move(job));
+    if (!g_worker) {
+        g_worker = true;
+        std::thread([] {
+            for (;;) {
+                Job next;
+                {
+                    std::unique_lock lock(g_jobs_mutex);
+                    g_jobs_cv.wait(lock, [] { return !g_jobs.empty(); });
+                    next = std::move(g_jobs.front());
+                    g_jobs.pop_front();
+                }
+                run_job(next);
+                {
+                    std::lock_guard lock(g_jobs_mutex);
+                    --g_unfinished;
+                }
+                g_jobs_cv.notify_all();
+            }
+        }).detach();
+    }
+    g_jobs_cv.notify_all();
+}
+
+// the background builds done (the editor's rebuild runs the builder on the same folders)
+void wait_jobs() {
+    std::unique_lock lock(g_jobs_mutex);
+    g_jobs_cv.wait(lock, [] { return g_unfinished == 0; });
+}
+
+// WWHD_MOD_STAGES_SYNC=1: start-up builds every stage before the game starts, as before background builds
+bool background_builds() {
+    const char* sync = std::getenv("WWHD_MOD_STAGES_SYNC");
+    return !(sync && std::strcmp(sync, "1") == 0);
+}
+
+// the stage's title over the game: the package's name (and the stage's id when it has several)
+std::string job_title(const Value& manifest, const std::string& mod, const Stage& s, size_t stages) {
+    std::string title = manifest.get("name").string(mod);
+    if (title.empty()) title = mod;
+    return stages > 1 ? title + " (" + s.id + ")" : title;
+}
+
+void use_stage_sources() {
     static bool sources = false;
     if (!sources) {  // the editor's spawn points and the placement index read the stage cache too
         sources = true;
         editor::set_stage_archive_source(cached_file);
         story_world_placement::set_stage_archive_source(cached_file);
+        // a guest thread waiting for a held file gives up its emulated core meanwhile
+        set_file_wait([](bool begin) {
+            if (begin) {
+                ++g_file_waits;
+                threads::block_begin();
+            } else {
+                threads::block_end();
+                --g_file_waits;
+            }
+        });
     }
+}
+
+// a package's stage names (each stage id -> its game name)
+std::map<std::string, std::string> stage_names(const std::string& mod, const std::vector<Stage>& list) {
     std::map<std::string, std::string> names;
     for (const auto& s : list) {
         const std::string name = allocate_name(mod, s.id, [&](const std::string& n) {
@@ -347,12 +703,36 @@ std::vector<BuildResult> declare_stages(const std::string& mod, const std::vecto
         if (name.empty()) exception_report::raise("Stages " + mod + ": no free stage name");
         names[s.id] = name;
     }
+    return names;
+}
+
+// a package's stages named and built; `live` (the editor's rebuild): queued for the game thread, else (start-up)
+// added at once, a stage the stage cache can't give built in the background (above)
+std::vector<BuildResult> declare_stages(const std::string& mod, const Value& manifest, const std::vector<Stage>& list, const std::string& package_dir,
+                                        const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, bool live) {
+    std::vector<BuildResult> results;
+    use_stage_sources();
+    const auto names = stage_names(mod, list);
+    const bool background = !live && background_builds();
     for (const auto& s : list) {
         BuildResult r;
-        r.id = s.id, r.name = names[s.id];
+        r.id = s.id, r.name = names.at(s.id);
         Built b;
+        bool waiting = false;
         try {
-            r.ok = build(mod, s, names[s.id], names, package_dir, data_dir, python, tool, r.error, b);
+            fs::path dir;
+            Value result;
+            r.ok = prepare(s, r.name, names, package_dir, data_dir, python, tool, r.error, dir) &&
+                   run_builder(python, tool, dir, background ? std::vector<std::string>{"--cached-only"} : std::vector<std::string>{}, result, r.error);
+            if (r.ok && background && stale(result)) {
+                describe_waiting(b, mod, s, r.name, names, dir);
+                queue_job(Job{mod, job_title(manifest, mod, s, list.size()), s, r.name, names, package_dir, python, tool, dir, false});
+                LOG("[mod-stages] %s: stage %s is %s (%zu rooms): building it from the game files while the game starts", mod.c_str(), s.id.c_str(),
+                    r.name.c_str(), s.rooms.size());
+                waiting = true;
+            } else if (r.ok) {
+                r.ok = !stale(result) && assemble(mod, s, r.name, names, package_dir, dir, result, r.error, b);
+            }
             if (!r.ok && r.error.empty()) r.error = "unknown";
         } catch (const std::exception& e) {
             r.ok = false, r.error = e.what();
@@ -364,6 +744,7 @@ std::vector<BuildResult> declare_stages(const std::string& mod, const std::vecto
         }
         r.rooms = unsigned(b.info.rooms.size());
         r.notes = b.notes;
+        if (waiting) r.notes.push_back("being built in the background");
         std::lock_guard lock(g_mutex);
         if (live) g_pending.push_back(std::move(b));
         else g_stages.push_back(std::move(b));
@@ -381,7 +762,28 @@ void declare(const std::string& mod, const Value& manifest, const std::string& p
     if (list.empty()) return;
     g_game_dir = game_dir;
     g_manifests[mod] = manifest;
-    declare_stages(mod, list, package_dir, data_dir, python, tool, false);
+    declare_stages(mod, manifest, list, package_dir, data_dir, python, tool, false);
+}
+
+void prebuild(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
+              const std::vector<std::string>& python, const std::string& tool, const std::string& game_dir) {
+    if (!background_builds() || python.empty() || tool.empty()) return;
+    std::vector<Stage> list;
+    std::string why;
+    if (!parse(manifest, list, why) || list.empty()) return;  // declare says why
+    g_game_dir = game_dir;
+    try {
+        const auto names = stage_names(mod, list);
+        for (const auto& s : list) {
+            fs::path dir;
+            // queued without a look at the stage cache (that look is the builder's own first step, in the background):
+            // a stage the cache has costs the start nothing more
+            if (!prepare(s, names.at(s.id), names, package_dir, data_dir, python, tool, why, dir)) continue;
+            queue_job(Job{mod, job_title(manifest, mod, s, list.size()), s, names.at(s.id), names, package_dir, python, tool, dir, true});
+        }
+    } catch (const std::exception& e) {
+        LOG("[mod-stages] %s: the stages aren't built ahead: %s", mod.c_str(), e.what());
+    }
 }
 
 std::vector<BuildResult> rebuild(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
@@ -410,11 +812,12 @@ std::vector<BuildResult> rebuild(const std::string& mod, const Value& manifest, 
     } catch (const std::exception& e) {
         return {BuildResult{only, "", std::string("the stage builder is unavailable: ") + e.what()}};
     }
-    auto results = declare_stages(mod, list, package_dir, data_dir, python, tool, true);
+    wait_jobs();  // a start-up build of the package's stages first (the same stage cache folders)
+    auto results = declare_stages(mod, manifest, list, package_dir, data_dir, python, tool, true);
     if (!only.empty()) {
         // only the asked one is applied; the others were built (or taken from the cache) for their names only
         std::lock_guard lock(g_mutex);
-        std::erase_if(g_pending, [&](const Built& b) { return b.info.mod == mod && b.info.id != only && by_name(b.info.name); });
+        std::erase_if(g_pending, [&](const Built& b) { return b.info.mod == mod && b.info.id != only && !b.background && by_name(b.info.name); });
         std::erase_if(results, [&](const BuildResult& r) { return r.id != only; });
     }
     return results;
@@ -469,18 +872,27 @@ bool missing(const std::string& stage) {
 
 void hide_map_for_rebuild();
 // the editor's rebuilt stages take effect here, on the game thread; the stage Link is in loads again
+// and the start-up's background builds take their waiting entries' places (or leave a stage the builder failed on out)
 void apply_pending() {
     std::vector<Built> pending;
+    std::vector<std::string> dropped;
     {
         std::lock_guard lock(g_mutex);
-        if (g_pending.empty()) return;
+        if (g_pending.empty() && g_dropped.empty()) return;
         pending.swap(g_pending);
+        dropped.swap(g_dropped);
     }
+    for (const auto& name : dropped) {
+        std::lock_guard lock(g_mutex);
+        std::erase_if(g_stages, [&](const Built& b) { return b.info.name == name; });
+    }
+    if (pending.empty()) return;
     hide_map_for_rebuild();
     const std::string here = current_stage();
     bool reload = false;
     for (auto& b : pending) {
-        LOG("[mod-stages] %s: stage %s (%s) rebuilt", b.info.mod.c_str(), b.info.id.c_str(), b.info.name.c_str());
+        if (b.background) LOG("[mod-stages] %s: stage %s (%s) is built: its map and notes are in", b.info.mod.c_str(), b.info.id.c_str(), b.info.name.c_str());
+        else LOG("[mod-stages] %s: stage %s (%s) rebuilt", b.info.mod.c_str(), b.info.id.c_str(), b.info.name.c_str());
         reload |= b.info.name == here;
         std::lock_guard lock(g_mutex);
         Built* old = nullptr;
@@ -514,11 +926,59 @@ void enter(const std::string& name, unsigned room, unsigned point, uint8_t wipe)
 }
 
 void watch_stage_events();
-void logic(Cpu*) {
+void water_tick(Cpu* c);
+void camera_zone_tick();
+void crystal_tick();
+void group_tick();
+// A room's point lights ("point_lights", docs/mod-stages.md "Point lights"): the game's own point lights, as a lantern's
+// (daEp: a LIGHT_INFLUENCE registered with dKy_plight_set, which the room model's and the actors' lighting take the
+// nearest of; position, colour (s16, a lantern 600/400/120), power, fluctuation, the table index the game writes). The
+// port keeps one in guest memory per declared light and registers it each step it is on (the call returns when it is in
+// the table already); a light that is off (another stage or a room not loaded with Link's, daytime for a night_only one) stays
+// in the table with no power and no colour, so no slot is ever freed by an index that might be stale.
+constexpr uint32_t kLightBytes = lights::kBytes;  // the HD game's light record (mod_stages_lights.h)
+struct PointLightSlot { uint32_t at = 0; bool registered = false; };
+std::map<std::string, PointLightSlot> g_point_lights;  // "<game stage>/<room>/<id>"
+void point_light_tick(Cpu* c) {
+    const auto p = ss::link_place();
+    const uint32_t save = ld32(GD(0x101F84DC));
+    const float hour = save ? u32_as_f32(ld32(save + 0x44)) / 15.0f : 12.0f;
+    const bool night = hour < 6.0f || hour >= 18.0f;
+    for (const auto& b : g_stages) {
+        const bool here_stage = p.valid && p.stage == b.info.name;
+        const auto loaded = here_stage ? loaded_rooms(b.stage, unsigned(p.room)) : std::vector<unsigned>{};
+        for (const auto& r : b.stage.rooms)
+            for (const auto& l : r.point_lights) {
+                const std::string key = b.info.name + "/" + std::to_string(r.room) + "/" + l.id;
+                auto& slot = g_point_lights[key];
+                const bool on = here_stage && std::find(loaded.begin(), loaded.end(), r.room) != loaded.end() && (!l.night_only || night);
+                if (!slot.at) {
+                    if (!on) continue;
+                    slot.at = mem::host_alloc(kLightBytes, 16);
+                    std::memset(mem::ptr(slot.at), 0, kLightBytes);
+                }
+                lights::write(static_cast<uint8_t*>(mem::ptr(slot.at)), l, on);
+                // every step it is on, as the game's lanterns do in their execute (the call returns at once when it is in the
+                // table; a stage change empties the table)
+                if (on) guest_call(c, GC(0x025564B4), {slot.at});  // dKy_plight_set
+                if (on && !slot.registered) {
+                    slot.registered = true;
+                    LOG("[mod-stages] point light %s on (#%02x%02x%02x x %.2f, %.1f m%s)", key.c_str(), l.colour[0], l.colour[1], l.colour[2], l.intensity,
+                        l.radius_m, l.night_only ? ", at night" : "");
+                }
+            }
+    }
+}
+void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
-    draw_map();
+    point_light_tick(c);
+    draw_map(c);
     watch_stage_events();
+    water_tick(c);
+    camera_zone_tick();
+    crystal_tick();
+    group_tick();
     static std::string last_room;
     static std::set<std::string> armed;  // entries Link was outside of since he came into the room
     const auto p = ss::link_place();
@@ -559,6 +1019,25 @@ void logic(Cpu*) {
                 e.style == "hole" ? "falls into" : "goes into", b.info.id.c_str(), b.info.name.c_str(), e.to_room, e.to_point);
             return;
         }
+    // the checkpoints of the stage Link is in: standing in one makes its place where he comes back after a fall, as the
+    // game's doors and his own arrival set it (dSv_restart_c::setRoom: the room, the place and the heading)
+    for (const auto& b : g_stages) {
+        if (b.info.name != p.stage) continue;
+        for (const auto& cp : b.stage.checkpoints) {
+            if (int(cp.room) != p.room || !inside(cp, p.pos[0], p.pos[1], p.pos[2])) continue;
+            const uint32_t save = ld32(kSavePtr);
+            if (!save) break;
+            const uint32_t restart = save + 0x20 + 0x1128;  // dSv_info_c::mRestart
+            const int16_t angle = int16_t(std::lround(cp.angle * 32768.0 / 180.0));
+            const bool same = int8_t(ld8(restart)) == int8_t(cp.room) && std::fabs(ldf32(restart + 0x18) - float(cp.position.x)) < 1 &&
+                              std::fabs(ldf32(restart + 0x20) - float(cp.position.z)) < 1 && int16_t(ld16(restart + 0x16)) == angle;
+            if (same) continue;
+            st8(restart, uint8_t(int8_t(cp.room)));  // mRestartRoom
+            stf32(restart + 0x18, float(cp.position.x)), stf32(restart + 0x1C, float(cp.position.y)), stf32(restart + 0x20, float(cp.position.z));  // mRestartPos
+            st16(restart + 0x16, uint16_t(angle));  // mRestartAngle
+            LOG("[mod-stages] checkpoint %s/%s: a fall now brings Link back here (room %u)", b.info.id.c_str(), cp.id.c_str(), cp.room);
+        }
+    }
     // the return warps of the stage Link is in
     for (const auto& b : g_stages) {
         if (b.info.name != p.stage) continue;
@@ -684,7 +1163,45 @@ bool enter_stage(const std::string& mod, const std::string& id, unsigned room, u
     return false;
 }
 
+// The rooms of the room Link is in. The game loads them (its room list, the stage.dzs RTBL row: the rooms behind its
+// doors and the rooms joined to it) from the floor under Link: dStage_RoomCheck (025C35E8, from daPy_lk_c's step)
+// takes the floor polygon's room and its group's room-list number, and loadRoom (025C34AC) creates the rooms of that
+// list that are not there yet. On entering a stage only the start room is made. A moving piece's collision (the floor
+// spikes' plates, a platform, a lift: the game's object collision) has no room-list number, so while Link has stood
+// only on such a piece since he arrived (a warp, a continue, a stage change onto it) the rooms behind the doors were
+// never made: a door's scene then waits for its far room for ever (d_a_door10 openProc: the lock opens, the door never
+// rises; the boss door of a mod stage whose landing has floor spikes). In a mod stage the room list of the stay room
+// is loaded here as the game's floor check would (a mod stage's row n is room n: stage_builder.py, rooms 0, 1, ...).
+// Nothing happens while a room is being made or removed, or when the rows' rooms are all there (the game's own check
+// then does the same each step), so walking onto the floor is unchanged.
+constexpr uint32_t kRoomStride = 0x22C;
+uint8_t room_flags(int room) { return ld8(GD(0x1047E8E8) + uint32_t(room) * kRoomStride); }  // 1 loaded, 2 loading, 4 removing, 8 hidden
+void load_stay_rooms(Cpu* c) {
+    const int stay = int8_t(ld8(GD(0x1047E6C8)));  // dStage_roomControl_c::mStayNo
+    if (stay < 0 || stay >= 64 || !by_name(current_stage())) return;
+    for (int i = 0; i < 64; ++i)
+        if (room_flags(i) & 6) return;
+    const uint32_t stage = play() + GI(0x5150);  // play.mStageData (dStage_stageDt_c, vtable first; play at +0x12A0)
+    const uint32_t vtbl = ld32(stage);
+    if (vtbl < mem::kMem2Start || vtbl >= mem::kMem2End) return;
+    const Cpu saved = *c;
+    const uint32_t read = guest_call(c, ld32(vtbl + 0x60 + 4), {stage});  // getRoom: roomRead_class {num, entries}
+    *c = saved;
+    if (read < mem::kMem2Start || read >= mem::kMem2End || stay >= int32_t(ld32(read))) return;
+    const uint32_t entry = ld32(ld32(read + 4) + uint32_t(stay) * 4);  // roomRead_data_class {num, reverb, time, -, rooms}
+    if (entry < mem::kMem2Start || entry >= mem::kMem2End) return;
+    const uint32_t num = ld8(entry), list = ld32(entry + 4);
+    bool missing = false;
+    for (uint32_t k = 0; k < num; ++k) missing |= !(room_flags(ld8(list + k) & 0x3F) & 1);
+    if (!missing) return;
+    static int logged = 0;
+    if (logged++ < 8) LOG("[mod-stages] room %d: its room list loaded (Link on ground without one, a moving piece)", stay);
+    guest_call(c, GC(0x025C34AC), {play() + GI(0x51CC), num, list});  // play.mRoomCtrl: dStage_roomControl_c::loadRoom
+    *c = saved;
+}
+
 void link_step(Cpu* c, uint32_t link, bool before) {
+    if (before && link >= 0x10000 && link <= 0xFFFF9000) load_stay_rooms(c);
     if (!g_lift.on || !before || link < 0x10000 || link > 0xFFFF9000) return;
     if (ld32(link + kLinkProc) != kProcFall) {
         const Cpu saved = *c;
@@ -813,6 +1330,69 @@ extern "C" void hook_0273AA24(Cpu* c) {
     f_0273AA24_orig(c);
 }
 
+// ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
+// 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
+// dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position
+// (current.pos +0x314). The game turns to the next point when it has slowed to a third of its speed, before it is on the
+// point, and never waits. A mod stage's platform with a rest (dwell_s: the point's fourth argument byte, tenths of a
+// second, mod_stages_moving.h) instead goes on to the point at that slow speed and stands there for the rest, then the
+// game's own move takes it on from a standstill. The rest's state is in the actor's padding (GC m449, cleared on
+// creation): +0x561 the phase (0 the game's move, 1 coming to rest, 2 resting), +0x562 the frames left (u16).
+namespace {
+constexpr uint32_t kLiftPos = 0x314, kLiftSpeedF = 0x370, kLiftPoint = 0x560, kLiftPath = 0x564, kLiftTarget = 0x568, kLiftState = 0x5A0;
+constexpr uint32_t kLiftDwellPhase = 0x561, kLiftDwellLeft = 0x562;
+uint8_t lift_point_rest(uint32_t self) {
+    const uint32_t path = ld32(self + kLiftPath);
+    if (path < mem::kMem2Start || path >= mem::kMem2End) return 0;
+    const int point = int8_t(ld8(self + kLiftPoint));
+    const uint32_t points = ld32(path + 8);
+    if (point < 0 || point >= int(ld16(path)) || points < mem::kMem2Start || points >= mem::kMem2End) return 0;
+    return ld8(points + uint32_t(point) * 16 + 3);
+}
+}  // namespace
+
+extern "C" void hook_02175C34(Cpu* c) {
+    const uint32_t self = c->r[3];
+    const uint8_t phase = ld8(self + kLiftDwellPhase);
+    if (phase == 0) {
+        const uint8_t before = ld8(self + kLiftState);
+        f_02175C34_orig(c);
+        // the game has slowed for its point and would turn to the next one: with a rest, on to the point first
+        if (before == 3 && ld8(self + kLiftState) == 0 && !g_stages.empty() && lift_point_rest(self) && by_name(current_stage()))
+            st8(self + kLiftDwellPhase, 1);
+        return;
+    }
+#if WWHD_DECOMP
+    const float dt = wwhd_t60_dt;  // a converted actor's step (true 60 Hz logic): part of a 30 Hz frame
+    const bool frame_ends = wwhd_t60_tick30 != 0;
+#else
+    const float dt = 1.f;
+    const bool frame_ends = true;
+#endif
+    if (phase == 1) {
+        float pos[3], target[3];
+        for (int k = 0; k < 3; ++k) pos[k] = ldf32(self + kLiftPos + 4 * k), target[k] = ldf32(self + kLiftTarget + 4 * k);
+        const bool there = platform_arrive(pos, target, ldf32(self + kLiftSpeedF) * dt);
+        for (int k = 0; k < 3; ++k) stf32(self + kLiftPos + 4 * k, pos[k]);
+        if (there) {
+            stf32(self + kLiftSpeedF, 0.f);  // the game's move speeds up from a standstill
+            st16(self + kLiftDwellLeft, uint16_t(platform_dwell_frames(lift_point_rest(self))));
+            st8(self + kLiftDwellPhase, 2);
+            static unsigned said = 0;  // the first rests, for a test run's log
+            if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: rests at (%.0f, %.0f, %.0f) for %u frames", self, pos[0], pos[1], pos[2], unsigned(ld16(self + kLiftDwellLeft)));
+        }
+        return;
+    }
+    uint16_t left = ld16(self + kLiftDwellLeft);
+    if (left && frame_ends) st16(self + kLiftDwellLeft, --left);
+    if (left) return;
+    st8(self + kLiftDwellPhase, 0);
+    static unsigned said = 0;
+    if (said < 12) ++said, LOG("[mod-stages] moving platform %08X: moves on from (%.0f, %.0f, %.0f)", self, ldf32(self + kLiftPos), ldf32(self + kLiftPos + 4), ldf32(self + kLiftPos + 8));
+    f_02175C34_orig(c);  // state 0: on to the next point
+}
+
 // ---- the stage record ---------------------------------------------------------------------------------------
 // A stage's save record (dSv_memBit_c, 0x24 bytes: chests, switches, items, visited rooms, keys, dungeon items)
 // lives in dSv_info_c's working copy (+0x778) while the stage is loaded; the game copies it from and back to the
@@ -876,6 +1456,88 @@ bool chest_open(unsigned flag) {
     if (!save || flag > 31 || !by_name(current_stage())) return false;
     return (ld32(save + 0x20 + kWorkingRecord) >> flag) & 1u;  // dSv_memBit_c's chests (u32, bit = flag)
 }
+bool current(std::string& mod, std::string& id) {
+    const Built* b = by_name(current_stage());
+    if (!b) return false;
+    mod = b->info.mod, id = b->info.id;
+    return true;
+}
+// the manifest's actor of the mod stage Link is in that the game's actor at `actor` is (by its home room and place)
+const RoomActor* placed_of(uint32_t actor, const Built*& b) {
+    b = by_name(current_stage());
+    if (!b || actor < mem::kMem2Start || actor + 0x3AC > mem::kMem2End) return nullptr;
+    // fopAc_ac_c::home (runtime/guest/include/wwhd/actor.h): pos (3 f32) at 0x2EC, roomNo (s8) at 0x2EC + 0x12
+    const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
+    const float x = ldf32(actor + 0x2EC), y = ldf32(actor + 0x2F0), z = ldf32(actor + 0x2F4);
+    if (room < 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return nullptr;
+    return placed_actor(b->stage, unsigned(room), x, y, z);
+}
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(actor, b);
+    if (!a) return false;
+    const int8_t room = int8_t(ld8(actor + 0x2EC + 0x12));
+    out.mod = b->info.mod, out.stage = b->info.id, out.id = a->id, out.kind = a->actor;
+    out.variant = variant_tag(a->actor, a->variant);
+    out.room = unsigned(room);
+    out.appears_on_switch = a->puzzle.appears_on.given() ? a->puzzle.appears_on.value : 0xFF;
+    out.wakes_on_switch = a->puzzle.wakes_on.given() ? a->puzzle.wakes_on.value : 0xFF;
+    out.leash_m = a->puzzle.leash;
+    return true;
+}
+// d_a_bk: daBk_Execute, l_bkHIO's mNoticeDist (the patrol's notice distance, 1000) and the actor's sight byte
+// (mSightRangePrm, from its params' byte 1)
+const uint32_t kBkExecute = GC(0x0209BD1C), kBkNoticeDistance = GD(0x10462368 + 0x24);
+constexpr uint32_t kBkSightByte = 0x3D1;
+constexpr uint32_t kBkPlayerDistance = 0x434, kBkAction = 0x49C + 6;  // mPlayerDistance, dr.mAction (0 jyunkai, 3 path_run, 4 fight_run)
+PatrolSight::PatrolSight(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kBkExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "bokoblin" || a->puzzle.path.empty()) return;
+    // WWHD_PATROL_TRACE: the distance a mod stage's patrol notices Link at (with "sight_m" or the game's 10 m)
+    static const bool trace = std::getenv("WWHD_PATROL_TRACE") != nullptr;
+    if (trace) proc_ = proc, action_ = int16_t(ld16(proc + kBkAction)), id_ = a->id;
+    const float distance = patrol_sight(*a) ? sight_distance(ld8(proc + kBkSightByte)) : 0.f;
+    if (distance <= 0) return;
+    saved_ = ld32(kBkNoticeDistance), active_ = true;
+    stf32(kBkNoticeDistance, distance);
+}
+PatrolSight::~PatrolSight() {
+    if (proc_ && (action_ == 0 || action_ == 3) && int16_t(ld16(proc_ + kBkAction)) == 4)
+        LOG("[mod-stages] patrol %s notices Link %.0f units away (its notice distance %.0f)", id_.c_str(), ldf32(proc_ + kBkPlayerDistance),
+            ldf32(kBkNoticeDistance));
+    if (active_) st32(kBkNoticeDistance, saved_);
+}
+void rewrite_next_stage(const std::string& name, unsigned room, unsigned point) { write_next_stage(name, room, point); }
+// d_a_obj_search: its execute (the method table's entry), and the stage its catch sends Link to (modeFind, when the
+// catch event ends: dComIfGp_setNextStage("majroom", 0, 0, -1, ...), the fortress's jail)
+const uint32_t kSearchExecute = GC(0x0238DB44);
+constexpr const char* kSearchJail = "majroom";
+SearchCatch::SearchCatch(uint32_t proc, uint32_t execute_fn) {
+    if (execute_fn != kSearchExecute) return;
+    const Built* b = nullptr;
+    const RoomActor* a = placed_of(proc, b);
+    if (!a || a->actor != "searchlight" || !a->puzzle.caught) return;
+    if (a->caught.own) {  // one of the package's stages: its name in the game
+        const std::string want = a->caught.stage.empty() ? b->info.id : a->caught.stage;
+        const Built* to = nullptr;
+        for (const auto& o : g_stages)
+            if (o.info.mod == b->info.mod && o.info.id == want) to = &o;
+        if (!to) return;
+        stage_ = to->info.name;
+    } else
+        stage_ = a->caught.stage;
+    room_ = a->caught.room, point_ = a->caught.point, id_ = a->id;
+    // only a request this execute makes (one already there is someone else's)
+    active_ = !(ld8(next_stage() + 12) && guest_text(next_stage(), 8) == kSearchJail);
+}
+SearchCatch::~SearchCatch() {
+    if (!active_ || !ld8(next_stage() + 12) || guest_text(next_stage(), 8) != kSearchJail) return;
+    write_next_stage(stage_, room_, point_);  // the layer, the wipe and the request stay the game's
+    LOG("[mod-stages] searchlight %s caught Link: he goes to %s room %u point %u (not the fortress's jail)", id_.c_str(), stage_.c_str(), room_, point_);
+}
 // The stage's chests with a "then" (opened) and its darknuts with one (their defeat switch set): a change of the
 // working record while Link is in the stage runs the actions. The record the game takes on entering (or from
 // a save state) is where watching starts, never a change.
@@ -896,6 +1558,18 @@ void watch_stage_events() {
         return;
     }
     if (now_chests == chests && now_switches == switches) return;
+    // the game's log names each switch that changes (by its name in the manifest) and each chest opened: what a
+    // puzzle did, for the author
+    for (unsigned no = 0; no < 128; ++no) {
+        const bool was = (switches[no >> 5] >> (no & 31)) & 1u, is = (now_switches[no >> 5] >> (no & 31)) & 1u;
+        if (was == is) continue;
+        std::string name;
+        for (const auto& [n, v] : b->stage.switches)
+            if (v == no) name += (name.empty() ? " (" : ", ") + n;
+        LOG("[mod-stages] %s/%s: switch %u%s %s", b->info.mod.c_str(), b->info.id.c_str(), no, name.empty() ? "" : (name + ")").c_str(), is ? "on" : "off");
+    }
+    for (unsigned f = 0; f < 32; ++f)
+        if (((now_chests >> f) & 1u) && !((chests >> f) & 1u)) LOG("[mod-stages] %s/%s: chest %u opened", b->info.mod.c_str(), b->info.id.c_str(), f);
     for (const auto& r : b->stage.rooms)
         for (const auto& a : r.actors) {
             if (a.then.empty()) continue;
@@ -906,6 +1580,401 @@ void watch_stage_events() {
             }
         }
     chests = now_chests, switches = now_switches;
+}
+// ---- water that moves on a switch (mod_stages_water.h) ---------------------------------------------------------------
+// A room's water is the col_water group of its own collision (the room's static dBgW, whose vertex table is the room.dzb's
+// own: cBgW::SetVtx) and its BG model 1 (daBg_c). While the room is loaded the port keeps both at the level the switch
+// asks for: the water triangles' vertices (only theirs: the builder gives them vertices of their own) and planes, the
+// game's cBgW::MakeNodeTree for the bounds, and the model's base matrix. The model's height is where the level is: a
+// room that has just loaded (or a save state) is read from it, so a fresh room is put at its level at once.
+namespace {
+constexpr uint32_t kRoomBgW = 0xC;          // dStage_roomStatus_c::mpBgW (0x228) from mFlags (0x21C)
+constexpr uint32_t kBgModels = 0x3B4, kBgModel = 0x14, kBgBgW = 0x404;  // daBg_c::bg[4] {J3DModel*, ...}, daBg_c::bgw
+constexpr uint32_t kModelTransY = 0xC8 + 0x1C;  // J3DModel::mBaseTransformMtx [1][3]
+// cBgW (c_bg_w.h): mFlags, pm_tri (cBgW_TriElm 0x18: normal, D), pm_vtx_tbl, pm_bgd (cBgD: vertices, triangles (0xA:
+// three vertices, info, group), ..., groups (0x34, info at 0x30))
+constexpr uint32_t kBgWFlags = 0x6C, kBgWTri = 0x88, kBgWVtx = 0x90, kBgWBgd = 0x94;
+constexpr uint32_t kWaterBit = 0x100;  // a group's water bit (stage_builder.py build_dzb)
+struct WaterRoom {
+    uint32_t bgw = 0, model = 0;
+    bool bad = false;                  // the room's collision is not one the port can move (said once)
+    std::vector<uint32_t> vertices;    // the water's vertex indices
+    std::vector<float> built;          // their modelled heights
+    std::vector<uint32_t> triangles;   // the water's triangle indices
+    float top = 0;                     // the modelled surface (the vertices' highest)
+    float plane_sign = -1;             // D = sign * (normal . a), as the game's planes have it
+    WaterMotion motion;
+    bool was_on = false;
+    unsigned wait = 0;
+};
+std::map<unsigned, WaterRoom> g_water;  // the current stage's loaded rooms with water, by room
+const Built* g_water_stage = nullptr;
+
+bool guest_range(uint32_t a, uint32_t bytes) { return a >= mem::kMem2Start && bytes <= mem::kMem2End - mem::kMem2Start && a <= mem::kMem2End - bytes; }
+uint32_t stage_record(uint32_t save) { return save + 0x20 + kWorkingRecord; }  // dSv_memBit_c: chests, switches (+4)
+bool record_switch(uint32_t save, unsigned no) { return no < 128 && ((ld32(stage_record(save) + 4 + (no >> 5) * 4) >> (no & 31)) & 1u); }
+void record_switch_on(uint32_t save, unsigned no) {
+    if (no >= 128) return;
+    const uint32_t at = stage_record(save) + 4 + (no >> 5) * 4;
+    st32(at, ld32(at) | 1u << (no & 31));
+}
+// the room's static collision and the BG actor that registered it (dBgS's element table: {bgw, flags, id, actor})
+bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
+    bgw = ld32(GD(0x1047E8E8) + room * kRoomStride + kRoomBgW);
+    if (!guest_range(bgw, 0xA8)) return false;
+    const uint32_t registry = play() + GI(0x12A0), slot = ld32(bgw);
+    if (slot >= 256) return false;
+    const uint32_t entry = registry + slot * 20;
+    if (!guest_range(entry, 20) || ld32(entry) != bgw || !(ld32(entry + 4) & 1)) return false;
+    const uint32_t actor = ld32(entry + 12);
+    if (!guest_range(actor, kBgBgW + 4) || ld32(actor + kBgBgW) != bgw) return false;
+    model = ld32(actor + kBgModels + 1 * kBgModel);
+    return guest_range(model, kModelTransY + 4);
+}
+// reads the water of a freshly seen room: false (and why) when the collision can't be moved
+bool read_water(WaterRoom& w, float offset, std::string& why) {
+    const uint32_t bgd = ld32(w.bgw + kBgWBgd), vtx = ld32(w.bgw + kBgWVtx), planes = ld32(w.bgw + kBgWTri);
+    if (!guest_range(bgd, 0x28) || (ld8(w.bgw + kBgWFlags) & 1)) return why = "its collision is not the room's own", false;
+    const uint32_t nv = ld32(bgd), nt = ld32(bgd + 8), ng = ld32(bgd + 0x20), tris = ld32(bgd + 0xC), groups = ld32(bgd + 0x24);
+    if (vtx != ld32(bgd + 4) || nv > 65535 || nt > 65535 || ng > 64 || !guest_range(vtx, nv * 12) || !guest_range(tris, nt * 10) ||
+        !guest_range(groups, ng * 0x34) || !guest_range(planes, nt * 0x18))
+        return why = "its collision is not one the port knows", false;
+    std::vector<uint8_t> is_water(nv, 0), other(nv, 0);
+    w.vertices.clear(), w.built.clear(), w.triangles.clear();
+    for (uint32_t t = 0; t < nt; ++t) {
+        const uint32_t at = tris + t * 10, g = ld16(at + 8);
+        const bool water = g < ng && (ld32(groups + g * 0x34 + 0x30) & kWaterBit);
+        if (water) w.triangles.push_back(t);
+        for (uint32_t k = 0; k < 3; ++k) {
+            const uint32_t v = ld16(at + k * 2);
+            if (v >= nv) return why = "a triangle names a vertex it hasn't", false;
+            (water ? is_water : other)[v] = 1;
+        }
+    }
+    if (w.triangles.empty()) return why = "its collision has no col_water", false;
+    for (uint32_t v = 0; v < nv; ++v) {
+        if (!is_water[v]) continue;
+        if (other[v]) return why = "its water shares vertices with the ground (a stage built before moving water: rebuild it)", false;
+        w.vertices.push_back(v);
+        w.built.push_back(ldf32(vtx + v * 12 + 4) - offset);
+    }
+    w.top = *std::max_element(w.built.begin(), w.built.end());
+    // the planes' sign (cM3d_CalcPla): D of the first triangle against its first vertex
+    const uint32_t t0 = tris + w.triangles[0] * 10, a = vtx + ld16(t0) * 12, p = planes + w.triangles[0] * 0x18;
+    const float dot = ldf32(p) * ldf32(a) + ldf32(p + 4) * ldf32(a + 4) + ldf32(p + 8) * ldf32(a + 8);
+    w.plane_sign = std::fabs(ldf32(p + 12) - dot) < std::fabs(ldf32(p + 12) + dot) ? 1.f : -1.f;
+    return true;
+}
+// puts the water at `offset` from its modelled height: its vertices and planes, the bounds (the game's own
+// cBgW::MakeNodeTree, as a moving BG's Move ends) and the water model
+void place_water(Cpu* c, WaterRoom& w, float offset) {
+    const uint32_t vtx = ld32(w.bgw + kBgWVtx), planes = ld32(w.bgw + kBgWTri), tris = ld32(ld32(w.bgw + kBgWBgd) + 0xC);
+    for (size_t i = 0; i < w.vertices.size(); ++i) stf32(vtx + w.vertices[i] * 12 + 4, w.built[i] + offset);
+    for (uint32_t t : w.triangles) {
+        const uint32_t a = vtx + ld16(tris + t * 10) * 12, p = planes + t * 0x18;
+        stf32(p + 12, w.plane_sign * (ldf32(p) * ldf32(a) + ldf32(p + 4) * ldf32(a + 4) + ldf32(p + 8) * ldf32(a + 8)));
+    }
+    const Cpu saved = *c;
+    guest_call(c, GC(0x02009B38), {w.bgw});  // cBgW::MakeNodeTree
+    *c = saved;
+    stf32(w.model + kModelTransY, offset);
+}
+}  // namespace
+
+void water_tick(Cpu* c) {
+    // one step per 30 Hz frame: with true 60 Hz logic (decomp build) the rooms' BG and the event tag run on the step that
+    // ends the frame, and so does the water
+#if WWHD_DECOMP
+    if (!wwhd_t60_tick30) return;
+#endif
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) {
+        g_water.clear(), g_water_stage = nullptr;
+        return;
+    }
+    if (b != g_water_stage) g_water.clear(), g_water_stage = b;
+    for (const auto& r : b->stage.rooms) {
+        const WaterFields& f = r.water;
+        if (!f.given) continue;
+        uint32_t bgw = 0, model = 0;
+        const uint8_t flags = room_flags(int(r.room));
+        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model)) {
+            g_water.erase(r.room);
+            continue;
+        }
+        WaterRoom& w = g_water[r.room];
+        const bool on = record_switch(save, f.sw.value);
+        const float now = ldf32(model + kModelTransY);
+        if (w.bgw != bgw || w.model != model || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
+            // a room just loaded (or a save state): read its water and put it where the switch says, at once
+            w = WaterRoom{};
+            w.bgw = bgw, w.model = model;
+            std::string why;
+            if (!std::isfinite(now) || !read_water(w, now, why)) {
+                w.bad = true;
+                LOG("[mod-stages] %s room %u: the water can't move: %s", b->info.id.c_str(), r.room, why.c_str());
+                continue;
+            }
+            w.was_on = on;
+            w.motion.offset = on ? f.level - w.top : 0;
+            place_water(c, w, float(w.motion.offset));
+            // a shot that never played (the switch turned on by hand, or Link far away) doesn't play later
+            if (on && f.has_camera) record_switch_on(save, f.shown_switch);
+            LOG("[mod-stages] %s room %u: water at %.0f (modelled %.0f; switch %u %s; %zu triangles)", b->info.id.c_str(), r.room, w.top + w.motion.offset, w.top,
+                f.sw.value, on ? "on" : "off", w.triangles.size());
+            continue;
+        }
+        if (w.bad) continue;
+        const double target = on ? f.level - w.top : 0;
+        if (on != w.was_on) {
+            w.was_on = on;
+            w.wait = on && f.has_camera ? kWaterCameraWait : 0;  // the camera gets there first
+            LOG("[mod-stages] %s room %u: switch %u %s: the water %s to %.0f", b->info.id.c_str(), r.room, f.sw.value, on ? "on" : "off",
+                target < w.motion.offset ? "drains" : "rises", target + w.top);
+        }
+        if (w.wait) {
+            --w.wait;
+            continue;
+        }
+        if (w.motion.offset == target && w.motion.velocity == 0) continue;
+        const bool moving = water_step(w.motion, target, f.speed);
+        place_water(c, w, float(w.motion.offset));
+        if (moving && f.sound) {
+            const Cpu saved = *c;
+            guest_call(c, GC(0x025E1988), {w.motion.velocity < 0 ? kWaterSoundDown : kWaterSoundUp});  // mDoAud_seStartSystem, as daObjTide each frame
+            *c = saved;
+        }
+        if (!moving) {
+            if (on && f.has_camera) record_switch_on(save, f.shown_switch);
+            LOG("[mod-stages] %s room %u: the water is at %.0f", b->info.id.c_str(), r.room, w.top + w.motion.offset);
+        }
+    }
+}
+
+// A crystal switch's camera shot (mod_stages_puzzle.h) plays once per save. The crystal's own type plays it at every
+// strike; here its shot is marked as shown when the event runs, and a crystal whose shot has been shown gets the plain
+// type (its parameter word: the builder's has the shot's type). Nothing is kept on this side: the crystal's state, its
+// parameters and the switch are all the game's, so a save state taken in the middle of a shot goes on from there.
+void crystal_tick() {
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) return;
+    const auto has_shot = [](const RoomActor& a) { return a.puzzle.camera.given; };
+    if (std::none_of(b->stage.rooms.begin(), b->stage.rooms.end(), [&](const Room& r) { return std::any_of(r.actors.begin(), r.actors.end(), has_shot); })) return;
+    constexpr uint32_t kParams = 0xB0, kSubMethod = 0xF0, kHome = 0x2EC, kHomeRoom = kHome + 0x12, kState = 0x749;  // fopAc_ac_c, daSwhit0_c::mState
+    const uint32_t execute = GC(0x024A1E20);  // daSwhit0_Execute
+    uint32_t n = ld32(GD(0x101F3328));        // g_fopAcTg_Queue
+    for (int k = 0; k < 4096 && guest_range(n, 0x14); ++k, n = ld32(n + 8)) {
+        const uint32_t actor = ld32(n + 0xC);
+        if (!guest_range(actor, 0x758)) continue;
+        const uint32_t methods = ld32(actor + kSubMethod);
+        if (methods < mem::kMem2Start || methods >= mem::kMem2End || ld32(methods + 8) != execute) continue;
+        const int8_t room = int8_t(ld8(actor + kHomeRoom));
+        if (room < 0 || size_t(room) >= b->stage.rooms.size()) continue;
+        const auto& actors = b->stage.rooms[size_t(room)].actors;
+        const double x = ldf32(actor + kHome), y = ldf32(actor + kHome + 4), z = ldf32(actor + kHome + 8);
+        const auto a = std::find_if(actors.begin(), actors.end(), [&](const RoomActor& o) {
+            return has_shot(o) && std::hypot(o.position.x - x, o.position.y - y, o.position.z - z) < 2;
+        });
+        if (a == actors.end()) continue;
+        bool shown = record_switch(save, a->puzzle.shown_switch);
+        if (!shown && ld8(actor + kState) == kCrystalDemo) {
+            record_switch_on(save, a->puzzle.shown_switch);
+            shown = true;
+            LOG("[mod-stages] %s room %d: crystal %s struck: its camera shot", b->info.id.c_str(), int(room), a->id.c_str());
+        }
+        const uint32_t params = ld32(actor + kParams), want = crystal_type(params, shown);
+        if (params != want) st32(actor + kParams, want);
+    }
+}
+
+// The enemies' groups (mod_stages_puzzle.h): a mod stage's ALLdie with the port's group marker counts only its group's
+// enemies. The game's actor stays: its switch, its action (0x3AC) and its timer (0x3AE) are the game's, with the game's
+// rule (daAlldie_c::actionCheck / actionTimer: no enemy left, then 65 steps without one, then its switch); the port
+// holds the game's own step at ACT_WAIT (which does nothing) and runs the rule here with the group's enemies instead
+// of fopAcM_myRoomSearchEnemy's whole room. Its group: an enemies_dead_switch's "group", or, for an ALLdie kAlldieLift
+// above an enemy (a one-enemy group: the enemy's "sets") or an earth shutter ("opens_when_enemies_dead": a group), that
+// enemy alone or the shutter's group. An enemy counts while the game has it (as fopAcM_myRoomSearchEnemy's).
+void group_tick() {
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save || b != g_loaded_record) return;
+    constexpr uint32_t kParams = 0xB0, kSubMethod = 0xF0, kHome = 0x2EC, kHomeRoom = kHome + 0x12, kGroup = 0x2DA;
+    constexpr uint32_t kAction = 0x3AC, kState = 0x3AD, kTimer = 0x3AE;  // daAlldie_c::mAction, _3AD (the port's), mTimer
+    constexpr uint8_t kActWait = 0, kCheck = 0, kTiming = 1, kDone = 2;   // ACT_WAIT; the port's own steps in _3AD
+    constexpr int16_t kSteps = 65;                                         // the game's timer
+    const uint32_t execute = GC(0x0204854C);                               // daAlldie_Execute
+    struct Watch {
+        uint32_t actor;
+        const RoomActor* owner;
+    };
+    std::vector<Watch> watches;
+    std::vector<std::pair<uint32_t, const RoomActor*>> enemies;  // the game's enemies of this stage: actor, its manifest entry
+    uint32_t n = ld32(GD(0x101F3328));                           // g_fopAcTg_Queue
+    for (int k = 0; k < 4096 && guest_range(n, 0x14); ++k, n = ld32(n + 8)) {
+        const uint32_t actor = ld32(n + 0xC);
+        if (!guest_range(actor, 0x3B0)) continue;
+        const int8_t room = int8_t(ld8(actor + kHomeRoom));
+        if (room < 0 || size_t(room) >= b->stage.rooms.size()) continue;
+        const double x = ldf32(actor + kHome), y = ldf32(actor + kHome + 4), z = ldf32(actor + kHome + 8);
+        if (ld8(actor + kGroup) == 2) {
+            if (const RoomActor* a = placed_actor(b->stage, unsigned(room), x, y, z)) enemies.push_back({actor, a});
+            continue;
+        }
+        const uint32_t methods = ld32(actor + kSubMethod);
+        if (methods < mem::kMem2Start || methods >= mem::kMem2End || ld32(methods + 8) != execute) continue;
+        if (((ld32(actor + kParams) >> 16) & 0xFF) != kGroupMarker) continue;
+        const RoomActor* owner = placed_actor(b->stage, unsigned(room), x, y, z);
+        if (!owner || owner->actor != "enemies_dead_switch") owner = placed_actor(b->stage, unsigned(room), x, y - kAlldieLift, z);
+        if (owner) watches.push_back({actor, owner});
+    }
+    for (const auto& w : watches) {
+        const uint32_t a = w.actor;
+        st8(a + kAction, kActWait);  // the game's step does nothing; its rule runs here
+        const unsigned sw = (ld32(a + kParams) >> 8) & 0xFF;
+        if (ld8(a + kState) == kDone || record_switch(save, sw)) {
+            st8(a + kState, kDone);
+            continue;
+        }
+        const RoomActor* o = w.owner;
+        const std::string group = gate_kind(o->actor) ? o->gate.group : o->actor == "enemies_dead_switch" ? o->puzzle.group : std::string();
+        const bool alive = std::any_of(enemies.begin(), enemies.end(), [&](const auto& e) { return group.empty() ? e.second == o : e.second->puzzle.group == group; });
+        const uint8_t state = ld8(a + kState);
+        static const bool trace = std::getenv("WWHD_GROUP_TRACE") != nullptr;  // each watch's owner, state and enemies, twice a second
+        static unsigned ticks = 0;
+        if (trace && (++ticks % 15) == 0)
+            LOG("[mod-stages] group trace: ALLdie %08X switch %u owner %s %s group '%s' state %u timer %d alive %d (%zu enemies of the stage)", a, sw,
+                o->actor.c_str(), o->id.c_str(), group.c_str(), unsigned(state), int(int16_t(ld16(a + kTimer))), int(alive), enemies.size());
+        if (alive) {
+            if (state != kCheck) st8(a + kState, kCheck);
+        } else if (state == kCheck) {
+            st8(a + kState, kTiming);
+            st16(a + kTimer, uint16_t(kSteps));
+        } else if (int16_t(ld16(a + kTimer)) > 0) {
+            st16(a + kTimer, uint16_t(int16_t(ld16(a + kTimer)) - 1));
+        } else {
+            st8(a + kState, kDone);
+            record_switch_on(save, sw);
+            LOG("[mod-stages] %s: %s defeated: switch %u on (the game's ALLdie, counting %s)", b->info.id.c_str(),
+                group.empty() ? (o->actor + " " + o->id).c_str() : ("group " + group).c_str(), sw, group.empty() ? "that enemy" : "the group's enemies");
+        }
+    }
+}
+
+// A camera zone with "stick_follows_camera" (mod_stages_cameras.h): while the camera is the zone's (the entry of the
+// room's camera list it read from the ground under Link, dCamera_c::mRoomMapToolCameraIdx), the game's heading hold
+// across camera cuts (dCamera_c::mDMCSystem, set by setDMCAngle when a fixed camera starts or its eye moves) is dropped
+// each frame, so the stick stays relative to the camera Link sees (d_camera_run.cpp: mAngleY is the camera's yaw again).
+void camera_zone_tick() {
+    const Built* b = by_name(current_stage());
+    if (!b || b != g_loaded_record) return;
+    const auto p = ss::link_place();
+    if (!p.valid || p.room >= b->stage.rooms.size()) return;
+    const auto& zones = b->stage.rooms[p.room].cameras;
+    if (std::none_of(zones.begin(), zones.end(), [](const CameraZone& z) { return z.stick_follows_camera; })) return;
+    const uint32_t process = ld32(play() + GI(0x5AF8));  // the camera process (dComIfGp_getCamera(0)); its dCamera_c at +0x248
+    if (!process) return;
+    const uint32_t cam = process + 0x248;
+    const CameraZone* z = camera_zone_of_entry(zones, int32_t(ld32(cam + 0x360)));  // mRoomMapToolCameraIdx
+    if (z && z->stick_follows_camera) st8(cam + 0x224, 0);                          // mDMCSystem: no heading held
+}
+
+// A door (daDoor10_c) with a shutter or big gate before it: its bars' event comes after the gate's (mod_stages_events.h)
+bool door_waits_for_gate(Cpu* c, uint32_t proc) {
+    if (g_stages.empty()) return false;
+    static const uint32_t kDoorExecute = GC(0x021277D0), kShutterExecute = GC(0x02484DC8), kEarthExecute = GC(0x02484F90), kBigExecute = GC(0x0235D2CC);
+    constexpr uint32_t kSubMethod = 0xF0, kCommand = 0xF8, kHome = 0x2EC, kFrontCheck = 0x3BC, kBars = 0x4C4 + 8;
+    auto execute_of = [](uint32_t a) {
+        const uint32_t sub = ld32(a + kSubMethod);
+        return sub >= mem::kMem2Start && sub + 12 <= mem::kMem2End ? ld32(sub + 8) : 0;
+    };
+    if (execute_of(proc) != kDoorExecute || !ld8(proc + kBars) || ld16(proc + kCommand)) return false;
+    const Built* b = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!b || !save) return false;
+    auto at = [](uint32_t a, const Point& p) {
+        return std::fabs(ldf32(a + kHome) - p.x) < 1 && std::fabs(ldf32(a + kHome + 4) - p.y) < 1 && std::fabs(ldf32(a + kHome + 8) - p.z) < 1;
+    };
+    for (const auto& d : b->stage.doors) {
+        if (!at(proc, d.position)) continue;
+        const GateBars bars = gate_bars(b->stage, d);
+        const bool front = ld8(proc + kFrontCheck) == 0;  // the side Link is on
+        const std::string& id = front ? bars.front_gate : bars.back_gate;
+        if (id.empty()) return false;
+        const unsigned room = front ? d.a : d.b;
+        const uint32_t args[3] = {c->r[3], c->r[4], c->r[5]};  // the hooked function's own, still to be called with them
+        const bool on = guest_call(c, GC(0x025BA0C0), {save + 0x20, front ? bars.front : bars.back, room}) != 0;  // dSv_info_c::isSwitch
+        for (int k = 0; k < 3; ++k) c->r[3 + k] = args[k];
+        if (!on) return false;
+        const RoomActor* gate = nullptr;
+        for (unsigned n : {d.a, d.b})
+            if (n < b->stage.rooms.size())
+                for (const auto& a : b->stage.rooms[n].actors)
+                    if (a.id == id) gate = &a;
+        const GateActor kind = gate ? gate_actor(gate->actor, gate->variant) : GateActor::None;
+        const uint32_t execute = kind == GateActor::Shutter ? kShutterExecute : kind == GateActor::EarthShutter ? kEarthExecute : kind == GateActor::BigGate ? kBigExecute : 0;
+        if (!execute) return false;
+        uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+        for (unsigned k = 0; n && k < 4096; ++k, n = ld32(n + 8)) {
+            if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) return false;
+            const uint32_t a = ld32(n + 0xC);
+            if (a < mem::kMem2Start || a + 0x460 > mem::kMem2End || execute_of(a) != execute || !at(a, gate->position)) continue;
+            GateState g;
+            g.in_event = ld16(a + kCommand) == 2;
+            if (kind == GateActor::Shutter) g.order = int(ld32(a + 0x43C)), g.seen = ld8(a + 0x452) != 0, g.settling = int8_t(ld8(a + 0x453));
+            else if (kind == GateActor::EarthShutter) g.order = int(ld32(a + 0x41C)), g.seen = ld8(a + 0x432) != 0;
+            else g.phase = ld8(a + 0x3E2);
+            if (!gate_opening_pending(kind, g)) return false;
+            static uint32_t told = 0;  // the door's process, said once per door
+            if (const uint32_t id = ld32(proc + 4); told != id) told = id, LOG("[mod-stages] %s: the bars of the door to rooms %u and %u wait for gate %s", b->info.id.c_str(), d.a, d.b, gate->id.c_str());
+            return true;
+        }
+        return false;  // no such actor now: the door goes on alone
+    }
+    return false;
+}
+
+bool set_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
+    const Built* here = by_name(current_stage());
+    const uint32_t save = ld32(kSavePtr);
+    if (!here || here->info.mod != mod || !save) return why = "Link is not in a stage of " + mod, false;
+    if (no > 127) return why = "a stage's switches are 0..127", false;
+    const uint32_t at = save + 0x20 + kWorkingRecord + 4 + (no >> 5) * 4;  // dSv_memBit_c::mSwitch
+    const uint32_t bit = 1u << (no & 31);
+    st32(at, on ? (ld32(at) | bit) : (ld32(at) & ~bit));
+    LOG("[mod-stages] %s/%s: switch %u turned %s by the editor", mod.c_str(), here->info.id.c_str(), no, on ? "on" : "off");
+    return true;
+}
+bool scene_switch(const std::string& mod, const std::string& name, int number, bool on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    if (!here || here->info.mod != mod)
+        return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + (here ? ", " + here->info.mod + "'s" : std::string(", no mod stage")) + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (!set_switch(mod, no, on, why)) return false;
+    LOG("[mod-stages] %s/%s: (that was a scene's switch step: %s)", mod.c_str(), here->info.id.c_str(), name.empty() ? std::to_string(no).c_str() : name.c_str());
+    return true;
+}
+bool switch_state(const std::string& mod, const std::string& name, int number, bool& on, std::string& why) {
+    const std::string stage = current_stage();
+    const Built* here = by_name(stage);
+    const uint32_t save = ld32(kSavePtr);
+    if (!here || here->info.mod != mod || !save) return why = "Link is not in a stage of " + mod + " (the game's stage is " + stage + ")", false;
+    unsigned no = number < 0 ? 0xFFu : unsigned(number);
+    if (!name.empty()) {
+        const auto found = here->stage.switches.find(name);
+        if (found == here->stage.switches.end()) return why = "stage " + here->info.id + " has no switch \"" + name + "\"", false;
+        no = found->second;
+    }
+    if (no > 127) return why = "a stage's switches are 0..127", false;
+    on = (ld32(save + 0x20 + kWorkingRecord + 4 + (no >> 5) * 4) >> (no & 31)) & 1;  // dSv_memBit_c::mSwitch, as set_switch
+    return true;
 }
 bool reset_save(const std::string& mod, const std::string& group, std::string& why) {
     const uint16_t key = save_key(mod, "group:" + group);
@@ -974,42 +2043,394 @@ extern "C" void hook_025B9174(Cpu* c) {
     f_025B9174_orig(c);
 }
 
+// ---- sized push blocks ----------------------------------------------------------------------------------------
+// A push block of a mod stage (the decoration variants with push, mod_stages_decor.h) with "scale" or "width_m" /
+// "height_m" is placed in the scaled-actor table (its size in tenths); daObjMovebox scales only its model by the
+// actor's scale, while its collision (the background), its ground and wall checks and its push step keep the 150-unit
+// cube's. The port sizes the rest by the same factors, for these blocks only (proc Obj_Movebox, a sane scale, Link's
+// stage a mod stage): Nintendo's stages and unscaled blocks run the game's code unchanged.
+//   - Mthd_Create, its first call: the actor's scale becomes the manifest's exact size (the table's tenths are close);
+//   - Mthd_Create and Mthd_Execute: the type's attribute record (M_attr) holds the sized values while the call runs
+//     (the box's width and height, the push step; push_scale_attributes) and the game's again after;
+//   - set_mtx: the matrix the block returns for its background (and its culling) carries the size;
+//   - chk_wall_pre: the wall it may not be pushed into is looked for one of its own push steps ahead (the game's 74
+//     units for a 75-unit step); and a floor switch's plate is no wall for any push block of a mod stage.
+//   - Link's changeFrontWallTypeProc: a block lower than 75 cm waits the game's grab delay before he hops onto it;
+//   - the floor switch's ride callback: any push block on a heavy plate weighs it down (the game: Link in Iron Boots only).
+namespace mod_stages {
+namespace {
+constexpr uint16_t kMoveboxProc = 0x2B;  // Obj_Movebox (dStage_objectNameInf)
+constexpr uint16_t kSwpushProc = 0x1B;   // Obj_Swpush: the floor switch Kbota_A
+constexpr uint32_t kMoveboxBytes = 0x7D8, kMoveboxTypes = 13, kMoveboxMtx = 0x3E8, kMoveboxGrid = 0x740, kBgcWallPos = 0x64;
+constexpr uint32_t kWallWorkBytes = 0x6C, kWallPolyActor = 0x14 + 8;  // dBgS_ObjLinChk; its cBgS_PolyInfo at 0x14, mActorId at 8
+uint32_t movebox_attributes() { return GD(0x101CB424); }  // daObjMovebox::Act_c::M_attr: 13 records of 0x9C bytes
+uint32_t movebox_wall_work() { return GD(0x1046A77C) + 0x7DC; }  // Bgc_c::M_wall_work: l_collisionWork.mWall[23]
+// the block's width and height scale when the port sizes it
+bool sized_block(uint32_t a, float& width, float& height) {
+    if (g_stages.empty() || a < mem::kMem2Start || uint64_t(a) + kMoveboxBytes > mem::kMem2End || ld16(a + 8) != kMoveboxProc) return false;
+    width = float(ldf32(a + 0x330)), height = float(ldf32(a + 0x334));  // fopAc_ac_c::scale
+    return push_sized(width, height, float(ldf32(a + 0x338))) && by_name(current_stage()) != nullptr;
+}
+// Mthd_Create's first call (actor_condition bit 3 not yet set): the manifest's size, found by the block's home room
+// and place among the stage's push block decorations
+void exact_size(uint32_t a) {
+    const Built* b = by_name(current_stage());
+    if (!b) return;
+    const int8_t room = int8_t(ld8(a + 0x2EC + 0x12));
+    const double x = ldf32(a + 0x2EC), y = ldf32(a + 0x2F0), z = ldf32(a + 0x2F4);
+    for (const auto& r : b->stage.rooms) {
+        if (int(r.room) != room) continue;
+        for (const auto& ra : r.actors) {
+            const DecorVariant* d = ra.actor == "decoration" ? decor_variant(ra.actor, ra.variant) : nullptr;
+            if (!d || !d->push || std::hypot(ra.position.x - x, ra.position.y - y, ra.position.z - z) > 2) continue;
+            const double w = ra.decor.scale, h = push_height_scale(ra.decor.scale, ra.decor.scale_y);
+            if (!push_sized(float(w), float(h), float(w))) return;
+            stf32(a + 0x330, w), stf32(a + 0x334, h), stf32(a + 0x338, w);
+            LOG("[mod-stages] %s/%s: push block %s: %.2f m wide, %.2f m high, %.0f cm a push", b->info.mod.c_str(), b->info.id.c_str(), ra.id.c_str(),
+                push_width_units(w) / 100, push_height_units(w, ra.decor.scale_y) / 100, push_step_units(w));
+            return;
+        }
+    }
+}
+// the sized attribute record in place of the type's while the block's call runs
+struct AttrSwap {
+    uint32_t at = 0;
+    uint8_t saved[kMoveboxAttrBytes] = {};
+    bool begin(uint32_t a) {
+        float w = 1, h = 1;
+        const uint32_t type = (ld32(a + 0xB0) >> 24) & 15;  // the parameter word's type (Mthd_Create: prm(4, 24))
+        if (type >= kMoveboxTypes || !sized_block(a, w, h)) return false;
+        at = movebox_attributes() + type * kMoveboxAttrBytes;
+        std::memcpy(saved, mem::ptr(at), kMoveboxAttrBytes);
+        uint8_t sized[kMoveboxAttrBytes];
+        std::memcpy(sized, saved, kMoveboxAttrBytes);
+        push_scale_attributes(sized, w, h);
+        std::memcpy(mem::ptr(at), sized, kMoveboxAttrBytes);
+        return true;
+    }
+    void end() {
+        if (at) std::memcpy(mem::ptr(at), saved, kMoveboxAttrBytes);
+        at = 0;
+    }
+};
+}  // namespace
+}  // namespace mod_stages
+
+// daObjMovebox Mthd_Create(actor)
+extern "C" void hook_0237A468(Cpu* c) {
+    const uint32_t a = c->r[3];
+    if (!g_stages.empty() && a >= mem::kMem2Start && uint64_t(a) + kMoveboxBytes <= mem::kMem2End && ld16(a + 8) == kMoveboxProc &&
+        !(ld32(a + 0x2E4) & 8))
+        exact_size(a);
+    AttrSwap swap;
+    const bool sized = swap.begin(a);
+    f_0237A468_orig(c);
+    if (sized) swap.end();
+}
+// daObjMovebox Mthd_Execute(actor): its whole step (the background's execute, its modes, its ground and wall checks)
+extern "C" void hook_0237A6D4(Cpu* c) {
+    const uint32_t a = c->r[3];
+    AttrSwap swap;
+    const bool sized = swap.begin(a);
+    const uint32_t gx = sized ? ld32(a + kMoveboxGrid) : 0, gz = sized ? ld32(a + kMoveboxGrid + 4) : 0;
+    f_0237A6D4_orig(c);
+    if (!sized) return;
+    swap.end();
+    // a finished push (mGridX, mGridZ step by one): where the block came to rest, for the author (a few per session)
+    static unsigned logged = 0;
+    if ((ld32(a + kMoveboxGrid) != gx || ld32(a + kMoveboxGrid + 4) != gz) && logged < 200)
+        LOG("[mod-stages] push block at room %d: pushed to step (%d, %d) from its place, at (%.0f, %.0f, %.0f)%s", int(int8_t(ld8(a + 0x2EC + 0x12))),
+            int32_t(ld32(a + kMoveboxGrid)), int32_t(ld32(a + kMoveboxGrid + 4)), ldf32(a + 0x314), ldf32(a + 0x318), ldf32(a + 0x31C),
+            ++logged == 200 ? " (further pushes not logged)" : "");
+}
+// daObjMovebox::Act_c::set_mtx(this): mMtx (its background's and culling matrix, 3 x 4 row-major) times the size
+extern "C" void hook_02377764(Cpu* c) {
+    const uint32_t a = c->r[3];
+    f_02377764_orig(c);
+    float w = 1, h = 1;
+    if (!sized_block(a, w, h)) return;
+    for (uint32_t row = 0; row < 3; ++row) {
+        const uint32_t m = a + kMoveboxMtx + row * 16;
+        stf32(m, ldf32(m) * w), stf32(m + 4, ldf32(m + 4) * h), stf32(m + 8, ldf32(m + 8) * w);
+    }
+}
+// daObjMovebox::Bgc_c::chk_wall_pre(bgc, actor, lines, count, angle): whether a wall is in the way of a push, from the
+// box's five wall lines (Bgc_c::wall_pos: its middle and its corners 1 unit in, the bottom ones 1 unit over the floor,
+// each reaching a half width and 74 units ahead). In a mod stage the port asks wall_pos itself: a sized block one of
+// its own steps ahead (74 times its width), and a floor switch (Kbota_A, its plate's rim 2.8 units high) is no wall,
+// so any push block can be pushed onto a plate; Nintendo's stages keep the game's check.
+extern "C" void hook_02376B14(Cpu* c) {
+    const uint32_t bgc = c->r[3], a = c->r[4], count = c->r[6];
+    if (g_stages.empty() || a < mem::kMem2Start || uint64_t(a) + kMoveboxBytes > mem::kMem2End || ld16(a + 8) != kMoveboxProc || count > 23 ||
+        !by_name(current_stage())) {
+        f_02376B14_orig(c);
+        return;
+    }
+    float w = 1, h = 1;
+    if (!sized_block(a, w, h)) w = 1;
+    c->f[1].ps0 = double(float(74.0 * w));
+    guest_call(c, GC(0x023765D0), {bgc, a, c->r[5], count, c->r[7]});  // Bgc_c::wall_pos
+    bool wall = false;
+    for (uint32_t i = 0; i < count && !wall; ++i) {
+        const uint32_t at = bgc + kBgcWallPos + i * 12;  // mWallPos[i]: the line's hit, (0, 0, 0) when it met nothing
+        if (!ld32(at) && !ld32(at + 4) && !ld32(at + 8)) continue;
+        const uint32_t pid = ld32(movebox_wall_work() + i * kWallWorkBytes + kWallPolyActor);  // the hit polygon's actor
+        bool plate = false;
+        uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+        for (unsigned k = 0; pid && n && k < 4096; ++k, n = ld32(n + 8)) {
+            if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) break;
+            const uint32_t o = ld32(n + 0xC);
+            if (o >= mem::kMem2Start && o + 0x10 <= mem::kMem2End && ld32(o + 4) == pid) {
+                plate = ld16(o + 8) == kSwpushProc;
+                break;
+            }
+        }
+        wall = !plate;
+    }
+    c->r[3] = wall ? 1 : 0;
+}
+// daObjSwpush rideCB(bg, plate, rider): a rider whose middle is on the plate's top sets its riding mode; a heavy plate
+// (weight "heavy") goes down only for a heavy rider, and the game counts only Link in Iron Boots as one. In a mod stage a
+// push block on the plate counts as heavy too, so a block (a stud of a puzzle) holds a heavy plate down and Link alone
+// does not.
+extern "C" void hook_0239705C(Cpu* c) {
+    const uint32_t plate = c->r[4], rider = c->r[5];
+    constexpr uint32_t kRidingMode = 0x480, kHeavyRiding = 0x485, kSwpushBytes = 0x4B4;
+    const bool block = !g_stages.empty() && plate >= mem::kMem2Start && uint64_t(plate) + kSwpushBytes <= mem::kMem2End && rider >= mem::kMem2Start &&
+                       uint64_t(rider) + 0x10 <= mem::kMem2End && ld16(plate + 8) == kSwpushProc && ld16(rider + 8) == kMoveboxProc &&
+                       by_name(current_stage());
+    if (!block) {
+        f_0239705C_orig(c);
+        return;
+    }
+    // this rider's own verdict: the riding mode from before (another rider this step) kept aside
+    const uint8_t before = ld8(plate + kRidingMode);
+    st8(plate + kRidingMode, 0);
+    f_0239705C_orig(c);
+    const uint8_t mine = ld8(plate + kRidingMode);
+    st8(plate + kRidingMode, std::max(before, mine));
+    if (mine) st8(plate + kHeavyRiding, 1);
+}
+
+// daPy_lk_c::changeFrontWallTypeProc(link): a wall 27 to 75 cm high in front of Link is a ledge he hops onto after
+// pushing the stick into it for 5 steps (front wall type 6, procSmallJump), a higher one he climbs after 14 steps when
+// it is a block he can take hold of (the game's grab delay; 7 otherwise). A sized push block that low (a stud) gets the
+// grab delay too, so he takes hold of it with A as of the game's blocks and hops onto it only when he keeps walking into
+// it: while the block is in front, his front wall type reads 1 (nothing to climb) until the 15th step.
+extern "C" void hook_02418E00(Cpu* c) {
+    const uint32_t link = c->r[3];
+    constexpr uint32_t kFrontWallType = 0x68D5, kFrontWallTimer = 0x6994, kResetFlg0 = 0x3C0, kPolyActor = 0xCE0 + 8, kGrabDelay = 14;
+    if (!g_stages.empty() && by_name(current_stage())) {
+        guest_call(c, GC(0x023E3850), {link});  // daPy_lk_c::setFrontWallType: once a step (the original's own call returns at once)
+        c->r[3] = link;
+        if (ld8(link + kFrontWallType) == 6 && (ld32(link + kResetFlg0) & 8) && int16_t(ld16(link + kFrontWallTimer)) + 1 <= int(kGrabDelay)) {
+            // the push-pull wall's actor (mPolyInfo's process id): a sized push block of this stage
+            const uint32_t pid = ld32(link + kPolyActor);
+            uint32_t n = ld32(GD(0x101F3328));  // g_fopAcTg_Queue
+            for (unsigned k = 0; n && k < 4096; ++k, n = ld32(n + 8)) {
+                if (n < mem::kMem2Start || n + 0x10 > mem::kMem2End) break;
+                const uint32_t a = ld32(n + 0xC);
+                float w = 1, h = 1;
+                if (a >= mem::kMem2Start && a + 8 <= mem::kMem2End && ld32(a + 4) == pid && sized_block(a, w, h)) {
+                    st8(link + kFrontWallType, 1);
+                    break;
+                }
+            }
+        }
+    }
+    f_02418E00_orig(c);
+}
+
 // ---- the dungeon map ------------------------------------------------------------------------------------------
-// In a stage with a map (STAG map mode 1) the game's map screen shows its dungeon view: a title banner, five
-// floor buttons and an empty parchment (the game's maps are its own pictures per dungeon). The port draws the
-// stage's map over it, on the screen the menus are on (the GamePad, or the TV with the Pro Controller): the
-// rooms Link has been in (and, with the dungeon map, the others, lighter), the room he is in, his place and
-// heading, and with the compass the chests (closed, open) and the boss door; the title; each floor's name on
-// its button, the floor Link is on marked. Places in the GamePad's 854 x 480 units (the TV's are 1.5 times).
+// In a stage with a map (STAG map mode 1) the game's map screen shows its dungeon view (hdDungeonMap_c): a title
+// banner, the floor buttons, Link's face beside his floor's button and the floor plan, all of the template
+// dungeon. mod_stages_map.cpp sets the game's own page to the stage (dungeon_map_floors): its floor buttons get
+// the stage's floors and labels, Link's face his floor, the boss icon the boss door's floor (with the compass),
+// the banner the stage's title, and the template's plan is hidden. The buttons switch the floor shown as in
+// Nintendo's dungeons (the game's own input and highlight). The port draws the plan of the floor the page shows,
+// in the style of the game's plans (mod_stages_map_style.h), with the game's own map icons: the rooms Link has
+// been in, the room he is in, his face and heading, the doors of the rooms on the map, the stairs to the other
+// floors; with the dungeon map every room (the ones he hasn't been in faint); with the compass the closed chests
+// and the boss. Places in the GamePad's 854 x 480 units (the TV's are 1.5 times).
 namespace mod_stages_map {
 extern uint32_t g_coordinator;
+extern uint32_t g_page;
 }
 namespace mod_stages {
 namespace {
 constexpr char kMapOwner[] = "mod-stages map";
 constexpr float kAreaX = 398, kAreaY = 88, kAreaW = 360, kAreaH = 346;  // the parchment
-constexpr float kButtonX = 155, kButtonH = 32;
-constexpr float kButtonY[5] = {329, 283, 237, 191, 144};  // the floor buttons' tops, from the bottom
-std::string floor_name(int f) { return f > 0 ? std::to_string(f) + "F" : "B" + std::to_string(-f); }
 const Built* g_shown = nullptr;
 uint32_t g_shown_screen = 2;
+game_look::Look g_look(kMapOwner, "dungeon-map");  // the stairs' floor labels in the game's font
+
+// The game's map icons, from its layouts (coloured with their panes' materials), at the size the game's page draws
+// them (GamePad units, measured on Tower of the Gods' page).
+struct Icon {
+    const char* spec;
+    float w, h;
+    bool mirror = false;  // the picture is its right half mirrored (the floor arrow's pane mirrors its texture)
+    uint32_t image = 0;
+    bool failed = false;
+};
+enum IconId { kLinkFace, kLinkArrow, kChest, kBossSkull, kBossBase, kDoor, kStairs, kIconCount };
+Icon g_icons[kIconCount] = {
+    {"DungeonMapLink_00/MapLinkS_00^l#P_Link_00", 30, 30},
+    {"DungeonMapLink_00/MapDirectionArrow_00^t#P_Direction_00", 16, 11},
+    {"DungeonMapTreasure_00/MapTreasure_00^t#P_Treasure_00", 16, 12},
+    {"DungeonMapBoss_00/MapBossIcon_00^q#P_BossIcon_00", 21, 18},
+    {"DungeonMapBoss_00/MapBossIcon_01^q#P_BossIcon_01", 21, 5},
+    {"DungeonMapDoor_00/MapDoor_00^t#P_Door_00", 20, 5},
+    {"DungeonMapUp_00/MapFloorUpDown_00^t#P_Up_00", 18, 10, true},
+};
+uint32_t icon(IconId id) {
+    Icon& i = g_icons[id];
+    if (i.image || i.failed) return i.image;
+    game_layouts::Image img;
+    std::string error;
+    if (!game_layouts::texture(std::string(i.spec) + "@2", img, error)) {
+        i.failed = true;
+        LOG("[mod-stages] map icon %s: %s", i.spec, error.c_str());
+        return 0;
+    }
+    if (i.mirror) {  // the texture is the right half (the left half mirrored, as the pane's mirror wrap draws it)
+        game_layouts::Image both;
+        both.width = img.width * 2, both.height = img.height;
+        both.rgba.resize(size_t(both.width) * both.height * 4);
+        for (uint32_t y = 0; y < img.height; ++y)
+            for (uint32_t x = 0; x < img.width; ++x)
+                for (int ch = 0; ch < 4; ++ch) {
+                    const uint8_t v = img.rgba[(size_t(y) * img.width + x) * 4 + ch];
+                    both.rgba[(size_t(y) * both.width + x) * 4 + ch] = v;
+                    both.rgba[(size_t(y) * both.width + both.width - 1 - x) * 4 + ch] = v;
+                }
+        img = std::move(both);
+    }
+    i.image = guestmods::hud::store().create_image(kMapOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
+    return i.image;
+}
 void release_images() {
+    auto& store = guestmods::hud::store();
     for (auto& b : g_stages)
         for (auto& r : b.map_rooms)
-            if (r.image) {
-                guestmods::hud::store().release(kMapOwner, r.image);
-                r.image = 0;
-            }
+            for (uint32_t* h : {&r.image, &r.image_unvisited})
+                if (*h) {
+                    store.release(kMapOwner, *h);
+                    *h = 0;
+                }
+    for (auto& i : g_icons) {
+        if (i.image) store.release(kMapOwner, i.image);
+        i.image = 0, i.failed = false;
+    }
 }
+uint32_t g_highlighted = ~0u, g_highlight_page = 0;  // the floor shown the buttons were last told
 void hide_map() {
+    g_highlighted = ~0u;
     if (!g_shown) return;
     guestmods::hud::store().drop(kMapOwner);
     release_images();
     g_shown = nullptr;
 }
+
+// the room's pictures in the game's style (visited, faint), made once while the map is shown
+void room_images(Built::MapRoom& r) {
+    if (r.image) return;
+    auto& store = guestmods::hud::store();
+    if (r.custom) {  // the package's own picture: as it is, and faint (at 40 %) for a room only the dungeon map shows
+        std::vector<uint8_t> faint = *r.custom;
+        for (size_t i = 3; i < faint.size(); i += 4) faint[i] = uint8_t(faint[i] * 2 / 5);
+        r.pad = 0;
+        r.image = store.create_image(kMapOwner, r.custom_width, r.custom_height, r.custom_width * 4, r.custom->data(), r.custom->size());
+        r.image_unvisited = store.create_image(kMapOwner, r.custom_width, r.custom_height, r.custom_width * 4, faint.data(), faint.size());
+        return;
+    }
+    if (!r.rgba) return;
+    const uint32_t big = std::max(r.width, r.height);
+    // enlarged so the edge band stays thin and smooth when drawn (at most 1024 pixels a side)
+    const uint32_t scale = std::max<uint32_t>(1, std::min<uint32_t>(big < 96 ? 4 : big < 192 ? 3 : 2, 1024 / std::max<uint32_t>(big, 1)));
+    uint32_t w = 0, h = 0;
+    const std::vector<uint8_t> la = room_shape(r.rgba->data(), r.width, r.height, scale, w, h);
+    r.pad = double(w - r.width * scale) / 2 / scale * r.units;  // the rim outside the room, in world units
+    const RoomPicture seen = colour_room(la, w, h, kRoomVisited), faint = colour_room(la, w, h, kRoomUnvisited);
+    r.image = store.create_image(kMapOwner, w, h, w * 4, seen.rgba.data(), seen.rgba.size());
+    r.image_unvisited = store.create_image(kMapOwner, w, h, w * 4, faint.rgba.data(), faint.rgba.size());
+}
+
+// What the map knows of the stage Link is in (game thread)
+struct MapContext {
+    Built* stage = nullptr;
+    ss::LinkPlace place;
+    uint32_t record = 0;  // the working stage record
+    bool have_map = false, have_compass = false;
+    uint32_t chests = 0;
+    int link_floor = 1;
+    std::vector<int> floors;
+    bool visited(unsigned room) const { return room < 64 && ((ld32(record + 0x18 + 4 * (room >> 5)) >> (room & 31)) & 1); }
+};
+bool map_context(MapContext& m, bool test_items) {
+    const Built* b = by_name(current_stage());
+    if (!b || !b->stage.map || b->map_rooms.empty()) return false;
+    m.stage = const_cast<Built*>(b);
+    m.place = ss::link_place();
+    const uint32_t save = ld32(kSavePtr);
+    if (!save || !m.place.valid) return false;
+    m.record = save + 0x20 + 0x778;
+    // test aid: WWHD_TEST_MOD_STAGE_MAP_ITEMS=map,compass gives the stage's map and compass (its save group's
+    // bits, kept with its saves) while its map page is shown, for map screenshots without the chests
+    static const uint8_t items = [] {
+        const char* e = getenv("WWHD_TEST_MOD_STAGE_MAP_ITEMS");
+        return uint8_t(!e ? 0 : (strstr(e, "map") ? 1 : 0) | (strstr(e, "compass") ? 2 : 0));
+    }();
+    if (test_items && items && (ld8(m.record + 0x21) & items) != items) st8(m.record + 0x21, ld8(m.record + 0x21) | items);
+    const uint8_t have = ld8(m.record + 0x21);
+    m.have_map = have & 1, m.have_compass = have & 2;
+    m.chests = ld32(m.record);
+    for (const auto& r : b->map_rooms)
+        if (int(r.room) == m.place.room) m.link_floor = r.floor;
+    m.floors = map_floors(b->map_rooms, m.have_map, [&](unsigned room) { return m.visited(room); }, m.place.room);
+    return true;
+}
+int room_floor(const Built& b, unsigned room) {
+    for (const auto& r : b.map_rooms)
+        if (r.room == room) return r.floor;
+    return 0;
+}
+// the boss door's floor: the floor of the room behind it (its second room, else its first)
+int boss_floor(const Built& b) {
+    for (const auto& d : b.stage.doors)
+        if (d.lock == "boss") {
+            if (const int f = room_floor(b, d.b)) return f;
+            return room_floor(b, d.a);
+        }
+    return 0;
+}
 }  // namespace
 
 void hide_map_for_rebuild() { hide_map(); }
+
+std::string map_floor_label(int floor) {
+    static std::map<std::string, std::string> cache;
+    auto game_text = [](const std::string& name) {
+        auto it = cache.find(name);
+        if (it != cache.end()) return it->second;
+        std::string text;
+        if (!game_layouts::message("DungeonMap_00/L_BtnFloor_00-T_Floor_00_" + name, text)) text.clear();
+        while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+        if (!text.empty()) cache[name] = text;  // (not kept while the game's pack is not open yet)
+        return text;
+    };
+    return floor_label(floor, game_text);
+}
+
+bool dungeon_map_floors(DungeonMapFloors& out) {
+    MapContext m;
+    if (!map_context(m, true)) return false;
+    out.floors = m.floors;
+    out.link_floor = m.link_floor, out.link_room = m.place.room;
+    out.boss_floor = m.have_compass ? boss_floor(*m.stage) : 0;
+    out.title = m.stage->stage.map_title;
+    return true;
+}
 
 bool corner_map(CornerMap& out) {
     out = {};
@@ -1032,34 +2453,72 @@ bool corner_map(CornerMap& out) {
     return false;
 }
 
-void draw_map() {
+void draw_map(Cpu* c) {
     namespace hud = guestmods::hud;
     const uint32_t coord = mod_stages_map::g_coordinator;
     const Built* b = by_name(current_stage());
     const bool shown = b && b->stage.map && !b->map_rooms.empty() && coord && ld32(coord + 0x60) == 1 && ld8(coord + 0x69);
+    static const bool trace = [] { const char* e = getenv("WWHD_MOD_STAGE_MAP_TRACE"); return e && *e == '1'; }();
+    if (trace) {
+        static int last = -1;
+        const int now = (b ? 1 : 0) | (b && b->stage.map ? 2 : 0) | (b && !b->map_rooms.empty() ? 4 : 0) | (coord && ld32(coord + 0x60) == 1 ? 8 : 0) |
+                        (coord && ld8(coord + 0x69) ? 16 : 0);
+        if (now != last) LOG("[mod-stages] map page: stage %d map %d pictures %d dungeon view %d visible %d", now & 1, (now >> 1) & 1, (now >> 2) & 1, (now >> 3) & 1, (now >> 4) & 1);
+        last = now;
+    }
     if (!shown) return hide_map();
     const uint32_t screen = input::pro_controller() ? 0 : 1;
     if (b != g_shown || screen != g_shown_screen) {
         hide_map();
         g_shown = b, g_shown_screen = screen;
     }
-    Built& stage = const_cast<Built&>(*b);
-    const auto p = ss::link_place();
-    const uint32_t save = ld32(kSavePtr);
-    if (!save || !p.valid) return;
-    const uint32_t rec = save + 0x20 + 0x778;  // the working stage record
-    auto visited = [&](unsigned room) { return room < 64 && ((ld32(rec + 0x18 + 4 * (room >> 5)) >> (room & 31)) & 1); };
-    const uint8_t items = ld8(rec + 0x21);
-    const bool have_map = items & 1, have_compass = items & 2;
-    const uint32_t chests = ld32(rec);
-    int floor = 1;  // the floor Link is on: his room's
-    for (const auto& r : stage.map_rooms)
-        if (int(r.room) == p.room) floor = r.floor;
-    std::vector<int> floors;
-    for (const auto& r : stage.map_rooms)
-        if ((have_map || visited(r.room) || int(r.room) == p.room) && std::find(floors.begin(), floors.end(), r.floor) == floors.end()) floors.push_back(r.floor);
-    std::sort(floors.begin(), floors.end());
-    if (floors.size() > 5) floors.erase(floors.begin(), floors.end() - 5);
+    MapContext m;
+    if (!map_context(m, true)) return;
+    Built& stage = *m.stage;
+    const auto& p = m.place;
+    // the floor shown: the game's page's (its floor buttons: floor i of the list is the game's mFirstFloor + i,
+    // mod_stages_map.cpp), else Link's
+    const uint32_t page = mod_stages_map::g_page;
+    {  // the floor buttons: the game's page leaves their touches (GamePad) and the D-pad (the TV's menu page with the
+       // Pro Controller) to the template dungeon's map, so the port takes them: the floor shown is set on the game's
+       // page (mDisplayedFloor), which highlights its button as its own input does
+        static bool was_touch = false;
+        static uint32_t was_buttons = ~0u;  // (a button held when the page opens is no press)
+        const input::PadState pad = input::read();
+        int to = -1;
+        const int now = page ? int(ld8(page + 0x3D0)) - int(ld8(page + 0x91F)) : -1;
+        if (screen == 1) {
+            if (pad.touch && !was_touch) to = floor_button_at(m.floors.size(), pad.tx * 854, pad.ty * 480);
+        } else {
+            const uint32_t down = pad.buttons & ~was_buttons;
+            if (down & (input::kUp | input::kDown)) to = std::clamp(now + ((down & input::kUp) ? 1 : -1), 0, int(m.floors.size()) - 1);
+        }
+        was_touch = pad.touch, was_buttons = pad.buttons;
+        if (page && (now < 0 || now >= int(m.floors.size()))) {  // (set before the page had the stage's floors)
+            const auto at = std::find(m.floors.begin(), m.floors.end(), m.link_floor);
+            if (to < 0 && at != m.floors.end()) st8(page + 0x3D0, uint8_t(ld8(page + 0x91F) + (at - m.floors.begin())));
+        }
+        if (page && to >= 0 && to < int(m.floors.size()) && to != now) {
+            st8(page + 0x3D0, uint8_t(ld8(page + 0x91F) + to));
+            if (const auto sound = story_notebook::game_ui().sound) sound(c, "SE_MENU_MINI_WINDOW_OPEN");
+        }
+        // the buttons' highlight follows the floor shown (hdDungeonMap_c::updateFloorParts), also when the page
+        // opens or Link's floor changes it
+        if (page && (ld8(page + 0x3D0) != g_highlighted || page != g_highlight_page)) {
+            g_highlighted = ld8(page + 0x3D0), g_highlight_page = page;
+            guest_call(c, GC(0x02656330), {page});
+        }
+    }
+    const int shown_index = page ? int(ld8(page + 0x3D0)) - int(ld8(page + 0x91F)) : -1;
+    const int floor = shown_index >= 0 && shown_index < int(m.floors.size()) ? m.floors[size_t(shown_index)] : m.link_floor;
+    if (trace) {
+        static int last_floor = 0, last_link = 0;
+        static size_t last_count = 0;
+        if (floor != last_floor || m.link_floor != last_link || m.floors.size() != last_count)
+            LOG("[mod-stages] map page: floor %d shown, Link's %d, %zu floors (lowest %d; page floor %02X, first %02X)", floor, m.link_floor, m.floors.size(),
+                m.floors.empty() ? 0 : m.floors[0], page ? ld8(page + 0x3D0) : 0, page ? ld8(page + 0x91F) : 0);
+        last_floor = floor, last_link = m.link_floor, last_count = m.floors.size();
+    }
     double x0 = 1e30, z0 = 1e30, x1 = -1e30, z1 = -1e30;  // every room of the floor: the map doesn't move as rooms are found
     for (const auto& r : stage.map_rooms)
         if (r.floor == floor) {
@@ -1068,7 +2527,7 @@ void draw_map() {
         }
     if (x1 <= x0 || z1 <= z0) return;
     const float k = screen == 0 ? 1.5f : 1.0f;
-    const float margin = 12;
+    const float margin = 22;
     const float scale = float(std::min((kAreaW - 2 * margin) / (x1 - x0), (kAreaH - 2 * margin) / (z1 - z0)));
     const float ox = kAreaX + (kAreaW - float(x1 - x0) * scale) / 2, oz = kAreaY + (kAreaH - float(z1 - z0) * scale) / 2;
     auto mx = [&](double x) { return (ox + float(x - x0) * scale) * k; };
@@ -1076,80 +2535,110 @@ void draw_map() {
     hud::Store& store = hud::store();
     const hud::Handle list = store.begin(kMapOwner, screen);
     if (!list) return;
-    auto add = [&](hud::Command c) {
+    // a game icon centred at (x, y) (draw units), turned by `turn` radians clockwise
+    auto put = [&](IconId id, float x, float y, float turn = 0, uint32_t rgba = 0xFFFFFFFF) {
+        const uint32_t img = icon(id);
+        if (!img) return;
+        hud::Command c;
         c.anchor = hud::Anchor::TopLeft;
-        store.append(kMapOwner, list, std::move(c));
+        c.w = g_icons[id].w * k, c.h = g_icons[id].h * k, c.x = x - c.w / 2, c.y = y - c.h / 2, c.rotation = turn, c.rgba = rgba;
+        store.picture(kMapOwner, list, img, c);
     };
-    hud::Command cover;
-    cover.kind = hud::Command::Rect, cover.x = kAreaX * k, cover.y = kAreaY * k, cover.w = kAreaW * k, cover.h = kAreaH * k, cover.rgba = 0xF4E09AFF;
-    add(cover);
-    hud::Command face = cover;  // the game's Link face at the lowest button: the port marks Link's floor instead
-    face.x = 94 * k, face.y = 326 * k, face.w = 50 * k, face.h = 46 * k, face.rgba = 0xF5E7BFFF;
-    add(face);
-    for (auto& r : stage.map_rooms) {
-        if (r.floor != floor) continue;
-        const bool here = int(r.room) == p.room, seen = visited(r.room);
-        if (!here && !seen && !have_map) continue;
-        if (!r.image) r.image = store.create_image(kMapOwner, r.width, r.height, r.width * 4, r.rgba->data(), r.rgba->size());
-        if (!r.image) continue;
-        hud::Command pic;
-        pic.x = mx(r.x), pic.y = mz(r.z), pic.w = float(r.width * r.units) * scale * k, pic.h = float(r.height * r.units) * scale * k;
-        pic.rgba = here ? 0xD9773CFF : seen ? 0xB98A4EFF : 0xD8C49A90;  // the room Link is in, rooms he has seen, the rest
-        pic.anchor = hud::Anchor::TopLeft;
-        store.picture(kMapOwner, list, r.image, pic);
+    auto on_map = [&](unsigned room) { return int(room) == p.room || m.visited(room) || m.have_map; };
+    // the rooms: the faint ones (only the dungeon map shows them) under the ones Link has been in
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto& r : stage.map_rooms) {
+            if (r.floor != floor || !on_map(r.room)) continue;
+            const bool seen = int(r.room) == p.room || m.visited(r.room);
+            if (seen != (pass == 1)) continue;
+            room_images(r);
+            const uint32_t img = seen ? r.image : r.image_unvisited;
+            if (!img) continue;
+            hud::Command pic;
+            pic.anchor = hud::Anchor::TopLeft;
+            pic.x = mx(r.x - r.pad), pic.y = mz(r.z - r.pad);
+            pic.w = float(r.width * r.units + 2 * r.pad) * scale * k, pic.h = float(r.height * r.units + 2 * r.pad) * scale * k;
+            store.picture(kMapOwner, list, img, pic);
+        }
+    // the doors of the rooms on the map (the game's rule: a door shows with the map or once Link has been in a room on
+    // either side), a mark across the doorway; a door between floors shows on both
+    for (const auto& d : stage.stage.doors) {
+        if (!door_on_floor(stage.map_rooms, d, floor) || !(on_map(d.a) || on_map(d.b))) continue;
+        if (room_floor(stage, d.a) != room_floor(stage, d.b)) continue;  // stairs: below
+        put(kDoor, mx(d.position.x), mz(d.position.z), float(-d.angle * 3.14159265358979323846 / 180));
     }
-    if (have_compass) {
+    // the stairs (doors and open passages between two floors; one mark for a pair of rooms), as the game marks them: the floor they lead to on
+    // a blue plate in the game's font (its DungeonMapUp_00 / DungeonMapDown_00), the floor arrow beside it pointing
+    // up or down, where the rooms meet
+    std::vector<hud::Command> labels;  // TV units (game_look composes them in the game's font)
+    std::set<std::pair<unsigned, unsigned>> stairways;  // one mark per pair of rooms (a staircase, not each of its doors)
+    auto stairs = [&](unsigned a, unsigned b, double x, double z) {
+        const int fa = room_floor(stage, a), fb = room_floor(stage, b);
+        if (fa == fb || !(on_map(a) || on_map(b))) return;
+        if (!stairways.insert({std::min(a, b), std::max(a, b)}).second) return;
+        const int other = fa == floor ? fb : fb == floor ? fa : 0;
+        if (!other) return;
+        const bool up = other > floor;
+        const float sx = mx(x), sz = mz(z);
+        put(kStairs, sx, sz + (up ? -9.f : 9.f) * k, up ? 0.f : 3.14159265f, 0xFFFFFFD0);
+        const std::string text = map_floor_label(other);
+        const float size = 17;  // TV units
+        const float tw = g_look.font_ready() ? g_look.measure(text, size) : size * 0.6f * float(text.size());
+        const float cx = sx / k * 1.5f, cy = sz / k * 1.5f;
+        hud::Command plate;
+        plate.kind = hud::Command::Rect, plate.anchor = hud::Anchor::TopLeft, plate.rgba = 0x166A8CF0;
+        plate.x = cx - tw / 2 - 4, plate.y = cy - size * 0.55f, plate.w = tw + 8, plate.h = size * 1.1f;
+        labels.push_back(plate);
+        hud::Command t;
+        t.kind = hud::Command::Text, t.anchor = hud::Anchor::TopLeft, t.rgba = 0xFFFFFFFF, t.text = text, t.size = size;
+        t.x = cx - tw / 2, t.y = cy - size * 0.55f;
+        labels.push_back(t);
+    };
+    for (const auto& d : stage.stage.doors) stairs(d.a, d.b, d.position.x, d.position.z);
+    for (const auto& [a, b2] : stage.stage.joins) {
+        const Built::MapRoom *ra = nullptr, *rb = nullptr;
+        for (const auto& r : stage.map_rooms) {
+            if (r.room == a) ra = &r;
+            if (r.room == b2) rb = &r;
+        }
+        if (!ra || !rb) continue;
+        // where the two rooms' areas overlap (their middle when they don't)
+        const double ax1 = ra->x + ra->width * ra->units, az1 = ra->z + ra->height * ra->units;
+        const double bx1 = rb->x + rb->width * rb->units, bz1 = rb->z + rb->height * rb->units;
+        double lx = std::max(ra->x, rb->x), hx = std::min(ax1, bx1), lz = std::max(ra->z, rb->z), hz = std::min(az1, bz1);
+        if (lx > hx) lx = hx = ((ra->x + ax1) / 2 + (rb->x + bx1) / 2) / 2;
+        if (lz > hz) lz = hz = ((ra->z + az1) / 2 + (rb->z + bz1) / 2) / 2;
+        stairs(a, b2, (lx + hx) / 2, (lz + hz) / 2);
+    }
+    if (!labels.empty()) {
+        if (!g_look.ui) g_look.ui = &story_notebook::game_ui();
+        g_look.load_glyphs(c, story_notebook::font::texts_of(labels));
+        std::vector<hud::Handle> images;
+        labels = g_look.render(std::move(labels), images, screen);
+        story_notebook::fit_to_screen(labels, screen);
+        g_look.append(list, labels, images);
+    }
+    if (m.have_compass) {
+        // the chests still closed (the game's page leaves the opened ones out)
         for (const auto& room : stage.stage.rooms) {
-            bool on_floor = false;
-            for (const auto& r : stage.map_rooms)
-                if (r.room == room.room && r.floor == floor) on_floor = true;
-            if (!on_floor) continue;
-            for (const auto& a : room.actors) {
-                if (a.actor != "chest") continue;
-                const bool open = (chests >> a.flag) & 1;
-                hud::Command c;
-                c.kind = hud::Command::Rect, c.x = mx(a.position.x) - 4 * k, c.y = mz(a.position.z) - 3 * k, c.w = 8 * k, c.h = 6 * k;
-                c.rgba = open ? 0x8A7A64FF : 0xE0A82EFF;
-                add(c);
-                c.kind = hud::Command::RectOutline, c.rgba = 0x4A3010FF, c.thickness = 1;
-                add(c);
-            }
+            if (room_floor(stage, room.room) != floor) continue;
+            for (const auto& a : room.actors)
+                if (a.actor == "chest" && a.flag < 32 && !((m.chests >> a.flag) & 1)) put(kChest, mx(a.position.x), mz(a.position.z));
         }
+        // the boss: the game's skull at the boss door
         for (const auto& d : stage.stage.doors) {
-            if (d.lock != "boss") continue;
-            hud::Command c;
-            c.kind = hud::Command::Circle, c.x = mx(d.position.x), c.y = mz(d.position.z), c.size = 5 * k, c.rgba = 0xC0302AFF;
-            add(c);
+            if (d.lock != "boss" || !door_on_floor(stage.map_rooms, d, floor)) continue;
+            const float bx = mx(d.position.x), bz = mz(d.position.z);
+            put(kBossBase, bx, bz + 7 * k);
+            put(kBossSkull, bx, bz - 4 * k);
         }
     }
-    {  // Link: a red mark and his heading (angle 0 faces +z: down on the map)
+    if (floor == m.link_floor) {  // Link: his face and, beside it, the arrow of his heading (angle 0 faces +z: down)
         const float lx = mx(p.pos[0]), lz = mz(p.pos[2]);
         const double a = double(p.angle) * 3.14159265358979323846 / 32768.0;
-        hud::Command line;
-        line.kind = hud::Command::Line, line.x = lx, line.y = lz, line.w = float(std::sin(a) * 12 * k), line.h = float(std::cos(a) * 12 * k);
-        line.thickness = 3, line.rgba = 0xC8281EFF;
-        add(line);
-        hud::Command dot;
-        dot.kind = hud::Command::Circle, dot.x = lx, dot.y = lz, dot.size = 5 * k, dot.rgba = 0xC8281EFF;
-        add(dot);
-        dot.kind = hud::Command::CircleOutline, dot.rgba = 0xFFFFFFFF, dot.thickness = 1.5f;
-        add(dot);
-    }
-    if (!stage.stage.map_title.empty()) {
-        hud::Command t;
-        t.kind = hud::Command::Text, t.x = 92 * k, t.y = 98 * k, t.size = 20 * k, t.rgba = 0x5A3A16FF, t.text = stage.stage.map_title;
-        add(t);
-    }
-    for (size_t i = 0; i < floors.size(); ++i) {
-        hud::Command t;
-        t.kind = hud::Command::Text, t.x = (kButtonX + 32) * k, t.y = (kButtonY[i] + 6) * k, t.size = 20 * k;
-        t.rgba = floors[i] == floor ? 0xB0301CFF : 0x6A4A20FF, t.text = floor_name(floors[i]);
-        add(t);
-        if (floors[i] == floor) {
-            hud::Command m;
-            m.kind = hud::Command::Circle, m.x = (kButtonX - 22) * k, m.y = (kButtonY[i] + kButtonH / 2) * k, m.size = 7 * k, m.rgba = 0xC8281EFF;
-            add(m);
-        }
+        const float reach = 19 * k;
+        put(kLinkArrow, lx + float(std::sin(a)) * reach, lz + float(std::cos(a)) * reach, float(3.14159265358979323846 - a));
+        put(kLinkFace, lx, lz);
     }
     store.commit(kMapOwner, list);
 }

@@ -3,9 +3,15 @@
 #include "code_mods_io.h"
 #include "guest_build.h"
 #include "packages.h"
+#include "randomizer_fallback.h"
 #include "../overlay/hostui.h"
 #include "../platform/host.h"
+#include "../platform/start_folder.h"
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <cstdio>
@@ -55,6 +61,21 @@ bool replace(const std::string& executable,std::string& error){
     execv(executable.c_str(),argv.data());error="Cannot restart the game (error "+std::to_string(errno)+")";return false;
 #endif
 }
+#ifdef __APPLE__
+bool same_contents(const fs::path& a,const fs::path& b){
+    std::error_code ec;
+    const auto size=fs::file_size(a,ec);
+    if(ec||size!=fs::file_size(b,ec)||ec)return false;
+    std::ifstream fa(a,std::ios::binary),fb(b,std::ios::binary);
+    std::vector<char> x(1<<20),y(1<<20);
+    for(auto left=size;left;){
+        const auto n=std::streamsize(std::min<std::uintmax_t>(left,x.size()));
+        if(!fa.read(x.data(),n)||!fb.read(y.data(),n)||std::memcmp(x.data(),y.data(),size_t(n)))return false;
+        left-=std::uintmax_t(n);
+    }
+    return true;
+}
+#endif
 fs::path selected(){
     if(!fs::is_regular_file(install_dir/"code-mods-active.json"))return {};
     auto active=read(install_dir/"code-mods-active.json");
@@ -78,7 +99,14 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
     launch_args.assign(argv,argv+argc);
     g_fixed_build=fixed_build;
     if(const char* dir=std::getenv("WWHD_INSTALL_DIR"))install_dir=dir;
-    else install_dir=fs::path(host::exe_dir()).parent_path();
+    else install_dir=start_folder::install_folder(host::exe_dir());
+#ifdef __APPLE__
+    // setup's macOS app (only the executable is in it): a build started from it keeps its settings (gfx/menu.mm)
+    const fs::path exe_folder=host::exe_dir();
+    const fs::path bundle=exe_folder.parent_path().parent_path();
+    const bool in_app=exe_folder.filename()=="MacOS"&&bundle.extension()==".app";
+    if(in_app)environment("WWHD_APP_BUNDLE",bundle.string());
+#endif
     // the decomp version outside a portable release lives in DATA/decomp/bin (tools/installer/decomp_setup.py
     // exe_path): its install folder is DATA, the folder with setup's install.json, not DATA/decomp
     if(fixed_build&&!std::getenv("WWHD_INSTALL_DIR")&&install_dir.filename()=="decomp"&&
@@ -107,8 +135,24 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
     }
     try {
         auto exe=selected();if(exe.empty())return;
+        // a randomized game whose files were deleted by hand is selected: the normal game plays instead (its build, or
+        // this installed executable itself), and that game says so once (randomizer_fallback.h)
+        if(const auto missing=randomizer_fallback::missing_selected(install_dir)){
+            std::string why;
+            if(randomizer_fallback::switch_to_normal(install_dir,missing->normal_build,why)){
+                fprintf(stderr,"[randomizer] the files of randomized game %s are gone: the normal game plays (%s)\n",
+                        missing->seed.c_str(),missing->normal_build.empty()?"the installed executable":"its build");
+                environment(randomizer_fallback::kNoticeEnv,missing->seed);
+                exe=selected();if(exe.empty())return;
+            }else fprintf(stderr,"[randomizer] the files of randomized game %s are gone; %s\n",missing->seed.c_str(),why.c_str());
+        }
         auto current=fs::path(host::exe_dir())/fs::path(argv[0]).filename();
         if(fs::exists(current)&&fs::equivalent(current,exe))return;
+#ifdef __APPLE__
+        // setup keeps a copy of the app's own build in code-builds: that one plays from the app itself (its name, icon
+        // and microphone description)
+        if(in_app&&same_contents(current,exe))return;
+#endif
         std::string error;if(!replace(exe.string(),error))fprintf(stderr,"[code mods] %s; retaining previous build\n",error.c_str());
     }catch(const std::exception& e){fprintf(stderr,"[code mods] %s; retaining previous build\n",e.what());}
 }
@@ -149,6 +193,30 @@ bool restart(std::string& error){
     {std::lock_guard guard(mutex);if(state.ready&&std::getenv("WWHD_CODE_MODS"))environment("WWHD_CODE_MODS",state.target?"1":"0");}
     try {auto exe=selected();if(exe.empty()){error="No completed code-mod build is available";return failed();}if(!replace(exe.string(),error))return failed();return true;}
     catch(const std::exception& e){error=e.what();return failed();}
+}
+
+bool play_normal_game(std::string& error){
+#ifdef __ANDROID__
+    error="Choose Play the game as it is in the setup screen (Randomized game...)";return false;
+#else
+    if(g_fixed_build){error="The decomp version plays the normal game already";return false;}
+    try {
+        bool hooks=false;
+        if(auto active=mods::code::poll_build_json(install_dir/"code-mods-active.json"))hooks=active->get("hooks").boolean;
+        std::string normal;
+        if(auto registry=mods::code::poll_build_json(install_dir/"randomizer"/"seeds.json"))
+            normal=randomizer_fallback::normal_build(*registry,install_dir,hooks);
+        if(!randomizer_fallback::switch_to_normal(install_dir,normal,error))return false;
+        fprintf(stderr,"[randomizer] switching to the normal game (%s)\n",normal.empty()?"the installed executable":"its build");
+        if(auto exe=selected();!exe.empty())return replace(exe.string(),error);
+        // no build selected: the installed executable (setup's install.json "exe", relative to the install folder)
+        auto st=read(install_dir/"install.json");
+        fs::path exe=st.get("exe").string();
+        if(!exe.empty()&&exe.is_relative())exe=install_dir/exe;
+        if(exe.empty()||!fs::is_regular_file(exe)){error="The normal game's executable was not found; run setup again";return false;}
+        return replace(exe.string(),error);
+    }catch(const std::exception& e){error=e.what();return false;}
+#endif
 }
 
 const char* rebuild_duration(){

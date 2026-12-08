@@ -9,6 +9,9 @@
 #include <memory>
 #include "story_world_collision_mesh.h"
 #include "story_world_placement.h"
+#include "mod_actor_look.h"
+#include "mod_actor_clip.h"
+#include "mod_actor_pose.h"
 struct Cpu;
 namespace mod_actor {
 inline constexpr uint16_t kProfile=0x7FFE,kWorldProfile=0x7FF6;
@@ -31,19 +34,28 @@ bool room_height_range(const std::string& stage,int room,float& low,float& high,
 bool register_collision(const std::string& mod,const std::string& model,std::shared_ptr<const story_world_collision::mesh::Mesh>);
 // whether a model of `mod` has its collision registered (register_collision)
 bool has_collision(const std::string& mod,const std::string& model);
-struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;};
+// A code mod's actor holds the game's camera (wwhd_actor_camera_frame): its mod and actor id, the camera type index
+// (camera::NoType: the room's own) and the forced lock-on. False: none. Game thread.
+bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock);
+// What code can do with a skinned model: its bones, its materials (`slots`: the model's native materials drawn with it, `look`:
+// how it looks from the start) and the extra textures of a "detail": "high" one (`offset`: from the first native material), `ramps`: its look::kRamps light ramps.
+struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
+    struct Material {std::string name;std::vector<unsigned> slots;look::Material look;};
+    struct Texture {std::string id;int32_t offset=0;};
+    std::vector<Material> materials;std::vector<Texture> textures;std::vector<int32_t> ramps;bool high=false;float reach=0;};  // reach: how far the skin is from its bones at most
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;
-    bool collision_enabled=true,pushable=false,scene_owned=false;std::string animation;float animation_frame=0;
+    bool collision_enabled=true,pushable=false,scene_owned=false,frozen=false;std::string animation;float animation_frame=0;
 };
 struct MotionState {
     std::array<story_notebook::WorldPoint,16> points{};unsigned count=0,next=0;
     float speed=100;bool loop=false,finished=false,enabled=false;
     bool bounce=false,reverse=false,pauses=false,waiting=false;unsigned timer=0;  // back and forth; strolling pauses (mod_actor_motion.h Pauses)
 };
-enum class BehaviorEvent:uint32_t {CreateNew,CreateRestored,Execute,Draw,TalkBegin,TalkEnd,TalkCancel,Hit,Destroy};
-struct Hit {uint32_t sequence=0,attack_type=0,attack_power=0,source_kind=0,source_process_id=0;story_notebook::WorldPoint position,reaction;};
+enum class BehaviorEvent:uint32_t {CreateNew,CreateRestored,Execute,Draw,TalkBegin,TalkEnd,TalkCancel,Hit,Destroy,Posed};  // Posed: this step's bones are in place
+// zone: 0 the body cylinder, 1..8 a body hit zone (mod_actor_body); weapon and flags: mod_actor_body::Weapon / HitFlag
+struct Hit {uint32_t sequence=0,attack_type=0,attack_power=0,source_kind=0,source_process_id=0;story_notebook::WorldPoint position,reaction;uint32_t zone=0,weapon=0,flags=0;};
 struct CombatState {
     uint32_t health=0,max_health=0,phase=0,flags=0,last_damage_sequence=0,reward_status=0,native_drop_status=0;
     uint32_t invulnerability_frames=0,reaction_frames=0,attack_active_frames=0,attack_cooldown_frames=0;
@@ -75,13 +87,76 @@ bool snapshot(Cpu*,const Identity&,State&);
 bool set_position(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_rotation(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool set_collision(Cpu*,const Identity&,float radius,float height,bool enabled,bool pushable);
+// The model's scale from code, each axis 0.01..25.5 (world_manifest::kMaxActorScale), until it is set again (wwhd_actor_set_scale).
+// Refused (and logged once per actor) for an actor whose bodies follow its declared size: a world object (its collision
+// mesh is built at that scale), a fighter or a carried prop (their hit and carry bodies), one with grapple points; and
+// while a scene or a carry has it. The collision cylinder (radius, height) stays as set: wwhd_actor_set_collision.
+// scale_refusal: why `scale` can't be given to an actor declared as `spec` (nullptr: it can).
+inline const char* scale_refusal(const story_notebook::ManifestActor& spec,story_notebook::WorldPoint scale){
+    for(const float v:{scale.x,scale.y,scale.z})if(!(v>=0.01f&&v<=story_notebook::world_manifest::kMaxActorScale))return "each axis is 0.01 to 25.5";
+    if(spec.world_object())return "a world object's collision mesh is built at its declared scale";
+    if(spec.combat_enabled)return "a fighter's hit bodies follow its declared size";
+    if(spec.carry_enabled)return "a carried prop's body follows its declared size";
+    if(!spec.grapple_points.empty())return "its grapple points are placed at its declared scale";
+    return nullptr;
+}
+bool set_scale(Cpu*,const Identity&,story_notebook::WorldPoint);
 bool has_animation(Cpu*,const Identity&,const std::string& clip);
 bool set_animation(Cpu*,const Identity&,const std::string& clip,float blend_frames=6,bool loop=true);
+// Clips from code (mod_actor_clip.h): blend, speed (frames a logic step, negative plays backwards), start frame; the same
+// clip again only with `restart`. Refused as set_animation. clip_passed: did the last logic step reach or pass `frame`?
+struct ClipPlay {float blend_frames=6,speed=1,start=0;bool loop=true,restart=false;};
+struct ClipState {std::string clip;float frame=0,end=0,speed=1;bool loop=false,ended=false,blending=false;};
+bool play_clip(Cpu*,const Identity&,const std::string& clip,const ClipPlay&);
+bool clip_speed(Cpu*,const Identity&,float speed);
+bool clip_state(Cpu*,const Identity&,ClipState&);
+bool clip_passed(Cpu*,const Identity&,float frame);
+// Bones moved by code (mod_actor_pose.h): what is set stays until changed, also in a scene, a freeze and full states. False (and
+// nothing is changed) when one of them is out of range. bone_index: 0 unknown, else index + 1. bone_matrix: the world matrix
+// last computed: this step's from the Posed event on, for an actor with a pose or that event, else the last draw's.
+unsigned bone_index(Cpu*,const Identity&,const std::string& name);
+bool set_pose(Cpu*,const Identity&,const std::vector<std::pair<unsigned,pose::Bone>>&);
+bool clear_pose(Cpu*,const Identity&);
+bool bone_matrix(Cpu*,const Identity&,unsigned bone,std::array<float,12>&);
+bool set_pose_notifications(const std::string& mod,const std::string& id,bool);
+// The look of one of the model's materials for this actor (mod_actor_look.h): false for an unknown material or texture or a
+// value out of range. An empty texture id gives the material its own back. Allowed at any time but during draw.
+bool material_colour(Cpu*,const Identity&,const std::string& material,float red,float green,float blue);
+bool material_glow(Cpu*,const Identity&,const std::string& material,float glow);
+bool material_texture(Cpu*,const Identity&,const std::string& material,const std::string& texture);
+bool material_show(Cpu*,const Identity&,const std::string& material,bool shown);
+// The looks are written where the game refreshes a model's material values (native_texture_refresh.h): needed when a
+// skinned model is declared. material_refreshed is the observer.
+bool skinned_declared();
+void material_refreshed(Cpu*,uint32_t model);
+// The boss camera (mod_actor_camera.h): this step the camera takes the game's camera type `type` ("" keeps the
+// room's) with the actor as its target, and/or the forced lock-on (lock), looking at `local` (a point in the actor's
+// space); asked again every step, or it ends. No type and no lock ends it now. False: unknown type, bad point.
+bool camera_frame(Cpu*,const Identity&,const std::string& type,story_notebook::WorldPoint local,bool lock);
 uint32_t hit_event_address(Cpu*,const Identity&);
 uint32_t userdata_address(Cpu*,const Identity&);
 uint32_t behavior_handle(Cpu*,const Identity&);
 bool set_behavior_handle(Cpu*,const Identity&,uint32_t);
 bool set_hit_notifications(const std::string& mod,const std::string& id,bool);
+// Boss bodies (mod_actor_body.h): freeze for `seconds` (0 thaws; at most the declared max_seconds), the remaining
+// frozen logic frames, which hit zones take hits (bit i = zone i+1). Refused for actors without a body or freeze.
+bool freeze(Cpu*,const Identity&,float seconds);
+// As freeze, with how it looks this time instead of the manifest's clip: a clip that plays while it is frozen, or an empty one to
+// hold the pose it is in; the frost comes in over tint_frames. Ignored (only the time counts) when it is frozen already.
+struct FreezeLook {std::string clip;float blend_frames=0;uint32_t tint_frames=0;};
+bool freeze_as(Cpu*,const Identity&,float seconds,const FreezeLook&);
+// The zones of `mask` hurt Link by `damage` quarter hearts (1..4) until changed (mod_actor_body.h set_attack); what they did in
+// the last step (attack_done).
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage);
+uint32_t attack_done(Cpu*,const Identity&);
+uint32_t frozen_frames(Cpu*,const Identity&);
+bool set_hit_zones(Cpu*,const Identity&,uint32_t mask);
+// Another mod's view of a "shared" body: its native actor address (from a zone event) only.
+bool shared_body(uint32_t actor);
+bool freeze_shared(Cpu*,uint32_t actor,float seconds);
+// Zone hits of shared bodies, before the owner's on_hit (guest_mods: the zone listeners). Game thread.
+using ZoneSink=std::function<void(Cpu*,uint32_t actor,const Hit&)>;
+void set_zone_sink(ZoneSink);
 bool get_motion(Cpu*,const Identity&,MotionState&);
 bool set_motion(Cpu*,const Identity&,const MotionState&);
 bool start_path(Cpu*,const Identity&,const std::vector<story_notebook::WorldPoint>&,float speed,bool loop=false);
@@ -93,7 +168,9 @@ bool begin_scene(Cpu*,const Identity&,uint32_t lease);
 bool end_scene(Cpu*,const Identity&,uint32_t lease);
 bool scene_path(Cpu*,const Identity&,uint32_t lease,const std::vector<story_notebook::WorldPoint>&,float speed);
 bool scene_rotation(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint degrees);
-bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true);
+// restart: from the clip's start even when it plays now (a demo's clip at its frame); otherwise a clip already playing
+// in the same mode goes on
+bool scene_animation(Cpu*,const Identity&,uint32_t lease,const std::string&,float blend_frames=6,bool loop=true,bool restart=false);
 // a demo track's pose for this frame (position, rotation in degrees) under the scene lease
 bool scene_pose(Cpu*,const Identity&,uint32_t lease,story_notebook::WorldPoint position,story_notebook::WorldPoint degrees);
 // the actor's J3D model (its joints carry other demo actors), or 0
@@ -133,6 +210,8 @@ void editor_enable();
 void heap_sample(Cpu*); // WWHD_MOD_ACTOR_HEAPS=1 only: logs the game heaps' free bytes per stage and room
 bool install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
 void state_loaded();
+// tests: whether room `room`'s scene is there (the game's room status table and scene search otherwise); nullptr: the game's
+void set_room_scene_check(bool(*check)(Cpu*,int));
 bool talking(uint32_t actor);
 bool failed(uint32_t declaration_token);
 void retry(uint32_t declaration_token);

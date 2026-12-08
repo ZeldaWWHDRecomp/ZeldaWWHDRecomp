@@ -11,12 +11,13 @@ with the compiler setup already downloads for the normal game and nothing from t
            -flto=thin) is linked and isolated in the IR by tools/decomp_build/unit_ir.py through llvm-mingw's own
            LLVM library (bin/libLLVM-NN.dll, the LLVM C API) and compiled to one native object (--native).
 decl_lint.py (fast mode's declaration table) runs `clang++ -fsyntax-only`: the toolchain's own clang++ (Windows:
-llvm-mingw's bin; Linux: a two-line script in the work folder that runs zig c++ for the release's target)."""
+llvm-mingw's bin; Linux: a script in the work folder that runs zig c++ for the release's target, ZIG_CLANGXX)."""
 import glob
 import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -47,6 +48,33 @@ CAPSTONE = {
                             "sha256": "4ab8bcb7da8f221ff45926ca168ca33e76f7237d06fbf3c10780002faa2670e1", "size": 1272204},
 }
 MACHINES = {"amd64": "x86_64", "x64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "aarch64"}
+
+
+# glibc carves an executable's static thread-local data (PT_TLS) out of every thread's stack, so a thread created with
+# the default stack size (Mesa's queue threads, SDL's, ...) keeps only what is left: with ~9 MB of TLS (gabi.h's guest
+# string tables once per game unit) the Linux decomp version crashed while Vulkan started (ZeldaWWHDRecomp#178).
+# setup refuses a decomp version above this (the fixed build has ~60 KB); macOS and Windows keep TLS apart.
+STATIC_TLS_LIMIT = 1 << 20
+
+
+def elf_static_tls(path):
+    """an ELF64 executable's static TLS size in bytes (PT_TLS p_memsz, 0 without one); None when it is not ELF64"""
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if len(head) < 64 or head[:4] != b"\x7fELF" or head[4] != 2:
+            return None
+        e = "<" if head[5] == 1 else ">"
+        phoff, = struct.unpack_from(e + "Q", head, 0x20)
+        phentsize, phnum = struct.unpack_from(e + "HH", head, 0x36)
+        if phentsize < 56:
+            return None
+        f.seek(phoff)
+        table = f.read(phentsize * phnum)
+    for i in range(min(phnum, len(table) // phentsize)):
+        p_type, = struct.unpack_from(e + "I", table, i * phentsize)
+        if p_type == 7:  # PT_TLS
+            return struct.unpack_from(e + "Q", table, i * phentsize + 40)[0]
+    return 0
 
 
 def os_name():
@@ -95,25 +123,81 @@ def exe_path(data_dir, portable):
     return os.path.join(data_dir, "decomp", "bin", "wwhd" + EXE_SUFFIX)
 
 
-# Windows: gen.py, decl_lint.py and the compiler work with ordinary paths (no \\?\), so the deepest path the decomp step
-# reads or writes below the data folder must stay within MAX_PATH (setup.WINDOWS_MAX_PATH, 259). The deepest one, a
-# name of the decompilation's (test_setup.DecompWindowsPaths checks it against the submodule):
+# Windows: what the decomp step reads or writes below the data folder with ordinary paths (no \\?\) must stay within
+# MAX_PATH (setup.WINDOWS_MAX_PATH, 259), unless Windows has long paths enabled (long_paths_enabled). The deepest such
+# path is a name of the decompilation's (test_setup.DecompDesktop.test_deepest_decomp_path checks it against the
+# submodule):
 #   decomp-src\<12 hex>\wwhd_src\include\gc_api\PowerPC_EABI_Support\Runtime\Inc\CPlusLibPPC.h      (94)
-# setup's own steps (unpacking and checking the source, whose tools\verify\units files go deeper) use \\?\ paths.
+# The work folder's are shorter (decomp-work\gen\glued\wwhd_src\JSystem\...\object-ambientlight.cpp, 85; the unit
+# objects decomp-work\units\N\K_<source name>.o, 69). Deeper ones are opened with \\?\ paths: setup's own steps
+# (unpacking and checking the source), the decompilation's unit specs (tools\verify\units\lib2_agl_18\nulltrap_witness_
+# ..., up to 151 below the data folder), which gen.py and decl_lint.py read through the decompilation's
+# specfile.longpath and tools/decomp_build/longpaths.py, and decl_lint.py's scratch copies
+# (decomp-cache\decl-N\work\decl_lint\tu\<20 hex>_<source name>, 102), which it writes through specfile.longpath; the
+# compiler, the linker and llvm-mingw's LLVM library (unit_ir.py) open files through LLVM, which widens long paths
+# itself. The programs themselves start from below DATA\toolchain (setup.DEEPEST_DATA_PATH).
 DEEPEST_DECOMP_PATH = 94
 WINDOWS_MAX_PATH = 259
+LONG_PATHS_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 
 
-def windows_path_problem(data_dir, windows=None):
-    """None, or why the data folder is too deep for the decomp step on Windows"""
+def long_paths_enabled():
+    r"""Windows: LongPathsEnabled is 1 in HKLM\SYSTEM\CurrentControlSet\Control\FileSystem (read only; setup never
+    changes it). Python, the compiler and the linker then accept ordinary paths beyond MAX_PATH. False when it is
+    not set or cannot be read, and on the other OSes."""
+    if not IS_WIN:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, LONG_PATHS_KEY) as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except (ImportError, OSError, IndexError):
+        return False
+
+
+def _plain(p):
+    """p with backslashes, without a trailing one or an extended-length prefix (\\\\?\\, \\\\?\\UNC\\)"""
+    p = os.fspath(p).replace("/", "\\")
+    if p.startswith("\\\\?\\UNC\\"):
+        p = "\\\\" + p[8:]
+    elif p.startswith("\\\\?\\"):
+        p = p[4:]
+    return p.rstrip("\\")
+
+
+def nested_folder(package):
+    """True when the release folder is inside a folder of the same name (...\\NAME\\NAME, what Windows' Extract All
+    makes of NAME.zip)"""
+    parts = [x for x in _plain(package).split("\\") if x]
+    return len(parts) >= 3 and parts[-1].lower() == parts[-2].lower()
+
+
+def windows_path_problem(data_dir, windows=None, package=None, long_paths=None):
+    """None, or why the data folder is too deep for the decomp step on Windows (checked before the decomp source is
+    downloaded). package: the release folder; when the data folder is inside it (a portable release), the message
+    names that folder and, when it was unzipped into a folder of the same name, says so. long_paths: Windows has long
+    paths enabled (None: read it, long_paths_enabled), then nothing is too deep."""
     if not (IS_WIN if windows is None else windows):
         return None
     most = WINDOWS_MAX_PATH - 1 - DEEPEST_DECOMP_PATH
-    n = len(data_dir.rstrip("\\/"))
+    data_dir = _plain(data_dir)
+    n = len(data_dir)
     if n <= most:
         return None
-    return ("the data folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
-            "work): move the game's folder to a shorter path, e.g. C:\\Games\\WindWakerHD" % (n, most))
+    if long_paths_enabled() if long_paths is None else long_paths:
+        return None
+    pkg = _plain(package) if package else None
+    if pkg and data_dir.rsplit("\\", 1)[0].lower() == pkg.lower():
+        limit = most - (n - len(pkg))
+        msg = ("This folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
+               "work). Move the Wind Waker HD folder to a shorter place such as C:\\Games\\WindWakerHD (its files "
+               "directly inside, not a folder inside a folder of the same name) and start it again." % (len(pkg), limit))
+        if nested_folder(pkg):
+            msg += (" It is now inside a folder of the same name (%s), as Windows' Extract All unpacks it: move the inner "
+                    "folder." % "\\".join(pkg.split("\\")[-2:]))
+        return msg
+    return ("The data folder's path is too long for building the decomp version on Windows (%d characters, at most %d "
+            "work). Choose a shorter place such as C:\\Games\\WindWakerHD and start it again." % (n, most))
 
 
 def toolchain_kind(tc):
@@ -158,10 +242,29 @@ def clangxx_dir(tc, work):
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, "clang++")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(sh_quote(a) for a in tc.cxx))
+            f.write(ZIG_CLANGXX % {"cxx": " ".join(sh_quote(a) for a in tc.cxx)})
         os.chmod(path, 0o755)
         return d
     return os.path.dirname(tool_path(tc, "clang++"))
+
+
+# decl_lint.py's clang++ on Linux. With -fsyntax-only (how decl_lint.py runs it) clang checks the source and prints its
+# diagnostics, the output decl_lint.py reads; then zig, which looks for the object file the check does not write, adds
+# "<source>:1:1: error: FileNotFound" (zig 0.16) for every source, which decl_lint.py takes for a compile error of each
+# unit (#178: every unit failed, exit 2). The script drops that one line and exits as clang did: 1 on a real error.
+ZIG_CLANGXX = """#!/bin/sh
+case " $* " in
+*" -fsyntax-only "*) ;;
+*) exec %(cxx)s "$@" ;;
+esac
+err=$(%(cxx)s "$@" 2>&1 >/dev/null)
+err=$(printf '%%s\\n' "$err" | grep -v ': error: FileNotFound$')
+[ -n "$err" ] && printf '%%s\\n' "$err" >&2
+case "$err" in
+*": error: "* | *": fatal error: "*) exit 1 ;;
+esac
+exit 0
+"""
 
 
 def sh_quote(a):
@@ -172,6 +275,25 @@ def unit_flags_extra(tc, fast):
     """more compile options for a game unit: on Windows every unit source is bitcode (the IR isolation needs it;
     fast mode's flags have -flto=thin already)"""
     return ["-flto=thin"] if toolchain_kind(tc) == "llvm-mingw" and not fast else []
+
+
+def link_flags_extra(tc):
+    """more link options for the decomp version. Linux (zig): a position-independent executable. zig links a non-PIE
+    image at 16 MB by default, so the program's code, data and brk heap lie below 4 GB, where the decompiled code's
+    raw guest addresses (02000000-50000000) live too and gabi.h cannot tell one from the other (ZeldaWWHDRecomp#178:
+    a guest string address taken for a host literal stopped the game with SIGILL). The kernel loads a PIE above
+    4 GB, as on macOS, Windows and Android. zig compiles position-independent code by default, so the release's
+    runtime objects and setup's own link the same way."""
+    return ["-pie"] if toolchain_kind(tc) == "zig" else []
+
+
+def elf_type(path):
+    """an ELF64 file's e_type (2 executable, 3 shared object / PIE), None when it is not ELF64"""
+    with open(path, "rb") as f:
+        head = f.read(18)
+    if len(head) < 18 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] not in (1, 2):
+        return None
+    return struct.unpack_from("<H" if head[5] == 1 else ">H", head, 16)[0]
 
 
 def merge_commands(tc, pkg, out, objs, fast, lto=False, liblto=None, python=None):

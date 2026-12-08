@@ -2,6 +2,7 @@
 # variant). The WWHD_DECOMP=ON build itself is not made here: since decomp 2c1deae its configure step
 # reads the user's own game (model data, source glue; tools/decomp_build/gen.py --game), which CI does
 # not have. Informational: it never blocks the other workflows or a release (continue-on-error).
+# The game units are compiled for Windows without the game in decomp-windows.yml (gen.py --no-game).
 name: decomp
 
 on:
@@ -15,9 +16,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One run per branch: a newer push replaces a run still waiting (the checks only need the latest commit)
+concurrency:
+  group: decomp-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  macos:
-    runs-on: macos-15
+  # The checks are Python only (the release variant's tests pick their platform themselves; the codesign ones are
+  # macOS-only skips). They ran on macos-15, whose arm64 runners GitHub often can't hand out: devel's runs sat queued
+  # 15 to 40 min and were cancelled ("The job was not acquired by Runner of type hosted even after multiple attempts").
+  # Linux runners are always there.
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
@@ -33,5 +44,7 @@ jobs:
           python3 tools/decomp_build/test_site_lr.py
           python3 tools/decomp_build/test_decl_table.py
           python3 tools/decomp_build/test_stable_src.py
+          python3 tools/decomp_build/test_frame_info_extern.py
+          python3 tools/decomp_build/test_raw_guest_args.py
           python3 tools/installer/test_setup.py DecompRelease
           python3 tools/release/test_sdk_package.py DecompVariant

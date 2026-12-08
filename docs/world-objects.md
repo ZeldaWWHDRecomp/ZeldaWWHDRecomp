@@ -141,9 +141,13 @@ in the player's own game; a mod contains only its own model and textures.
 | One texture | at most 512 × 512 pixels; width a multiple of 64, height a multiple of 8 |
 | All textures of one model | 1 MiB as decoded RGBA: one 512 × 512, four 256 × 256 or sixteen 128 × 128 textures |
 
+With `"detail": "high"` on the model (static or skinned) the limits are those of Nintendo's own largest object models:
+24,576 vertices, 16,384 triangles, textures up to 2,048 × 2,048, compressed (BC1/BC3 with smaller copies) and up to
+23 MiB together ([Detailed models](mod-sdk-v3.md#detailed-models)).
+
 Several materials sharing one image use one texture. The game's memory budgets
-for mod models still apply to the converted model: 2 MiB per model, 8 MiB per
-mod and 32 MiB per room. Each material adds one draw, so merge materials that
+for mod models still apply to the converted model: 2 MiB per model (32 MiB with
+`"detail": "high"`), 48 MiB per mod and 64 MiB per room. Each material adds one draw, so merge materials that
 share a texture and keep small repeating textures where they suffice.
 
 A model with one opaque, single-sided material converts exactly as before.
@@ -436,8 +440,8 @@ sea square. These bounds are checked again after actor scale
 is applied. Smaller meshes make collision checks cheaper.
 
 Admission also checks estimated native collision storage: at most 512 KiB per
-body and 2 MiB in a room. The existing limit of 16 placed actors per room,
-across enabled mods, also applies; ordinary actors use those places too.
+body and 2 MiB in a room. The room's 64 points, across enabled mods, also apply (a world object
+takes 4); ordinary actors use those points too.
 Rendering and actor memory have their own budgets. The native shared registry must retain at
 least 16 free slots. Registration also requires native heap headroom: at least
 1 MiB free and a contiguous aligned allocation of at least 256 KiB after the
@@ -718,7 +722,7 @@ back at the same place and the same scale:
    export's objects), with the settings in [What the import fixes](mod-editor.md#what-the-import-fixes-for-you).
    The export's own objects and textures are the game's: never in your file or your mod.
 4. In the editor, import the file (Outliner → Models, or `import_model`). Several objects, quads, vertex
-   colours, a blended material or too large textures are fixed on import, each with a note.
+   colours or too large textures are fixed on import, each with a note.
 5. Go to the island (Link in its sea square) and add it: **Add actor → Your model**, or `add_actor
    {"type": "model", "model": "windfallextension"}`. A model made away from its origin is placed at the
    room's origin, the square's centre at sea level, unturned, so it stands where you modelled it; the status
@@ -916,7 +920,7 @@ through the water is in the way (a wall or a pillar standing in it, a house reac
 than the water inside its shore). A house or another object placed later is checked against the water the
 same way.
 
-Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 8 models; a pond has 3 to
+Limits: bodies of water are made on the `sea` stage; a body takes two of a mod's 16 models; a pond has 3 to
 48 points, a river 2 to 32 (turns of at most 120 degrees), a waterfall is 100 to 4,000 units wide and falls 80
 to 6,000; the water surface has at most 1,024 triangles. Each prepared body takes about 0.6 to 1 MiB of
 the room's model memory (the surface's water textures and the banks' ground texture come from your game

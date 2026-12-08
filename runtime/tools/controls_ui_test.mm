@@ -19,31 +19,52 @@ void controller_values(float* v){std::fill(v,v+input_map::kPadCount,0.f);}
 // The isolated AppKit target uses camera-setting fixtures, like its input/window fixtures.
 // Exercise the actual controls' routing without linking the game or writing player settings.
 namespace {
-bool cameraFlags[3]{};
-float cameraSpeed = 1.f, mouseSensitivity = .15f;
+bool cameraFlags[2]{};
+float cameraSpeed = 1.f, mouseSensitivity = .15f, mouseFirstPerson = 1.f;
 }
 namespace mods {
 float camera_speed() { return cameraSpeed; }
+bool invert_camera_x_available() { return true; }
 float mouse_sensitivity() { return mouseSensitivity; }
+float mouse_first_person_scale() { return mouseFirstPerson; }
+bool stickPitch = false;
+bool camera_stick_pitch() { return stickPitch; }
+void set_camera_stick_pitch(bool look) { stickPitch = look; }
+int zoomHold = 1;
+int camera_zoom_hold() { return zoomHold; }
+void set_camera_zoom_hold(int choice) { zoomHold = choice; }
+bool aimLeft = false;
+bool aim_left_stick() { return aimLeft; }
+int wheelMode = 2;  // Bindings, the default (mouse_wheel.h)
+int mouse_wheel_mode() { return wheelMode; }
+int wheelSmooth = 2;  // 0.3 s, the default
+int wheel_zoom_smoothing() { return wheelSmooth; }
+void set_wheel_zoom_smoothing(int c) { wheelSmooth = c; }
+int wheelStyle = 1;  // Distance only, the default
+int wheel_zoom_style() { return wheelStyle; }
+void set_wheel_zoom_style(int c) { wheelStyle = c; }
+void set_aim_left_stick(bool left) { aimLeft = left; }
 }
 namespace game_settings {
 void set_camera_speed(float v) { cameraSpeed = v; }
 void set_mouse_sensitivity(float v) { mouseSensitivity = v; }
+void set_mouse_first_person_scale(float v) { mouseFirstPerson = v; }
 }
 namespace mods::manager {
 const Entry* find(std::string_view id) {
     static const Entry entries[] = {
         {"mouse-camera","Mouse camera","","","",[] { return cameraFlags[0]; },nullptr},
-        {"direct-camera","Direct camera","","","",[] { return cameraFlags[1]; },nullptr},
-        {"first-person","First person","","","",[] { return cameraFlags[2]; },nullptr}};
+        {"direct-camera","Direct camera","","","",[] { return cameraFlags[1]; },nullptr}};
     for (const auto& entry : entries) if (id == entry.id) return &entry;
     return nullptr;
 }
 bool set_enabled(std::string_view id, bool enabled) {
-    const char* ids[] = {"mouse-camera","direct-camera","first-person"};
-    for (int i=0;i<3;++i) if (id == ids[i]) { cameraFlags[i]=enabled; return true; }
+    const char* ids[] = {"mouse-camera","direct-camera"};
+    for (int i=0;i<2;++i) if (id == ids[i]) { cameraFlags[i]=enabled; return true; }
     return false;
 }
+bool wheelLocked = false;  // a save profile locks the first-person switch
+bool set_mouse_wheel(int mode) { if (wheelLocked) return false; mods::wheelMode = mode; return true; }
 }
 // counts what the menu bar's key equivalents trigger (menu.mm's targets, without the game)
 @interface MenuCounter : NSObject
@@ -187,12 +208,45 @@ int main() {
             [g_controls.bindingTarget selectItemAtIndex:0];[g_controls bindingTargetChanged:g_controls.bindingTarget];
             input_map::set_current(presetBefore,false);[g_controls reloadFromModel];
         }
-        for (int i=0;i<3;++i) {
+        assert(g_controls.cameraButtons.count==2);
+        for (int i=0;i<2;++i) {
             NSButton* button = g_controls.cameraButtons[i];
             button.state = NSControlStateValueOn;
             [g_controls cameraChanged:button];
-            for (int j=0;j<3;++j) assert(cameraFlags[j] == (j<=i));
+            for (int j=0;j<2;++j) assert(cameraFlags[j] == (j<=i));
         }
+        // #696: Mouse wheel, Bindings by default (the old First-person shortcut switch's off); a locked switch stays
+        assert(g_controls.mouseWheel.numberOfItems==3 && g_controls.mouseWheel.indexOfSelectedItem==2);
+        // Wheel zoom smoothing: 0.3 s by default, only active with Zoom
+        assert(g_controls.wheelSmoothing.numberOfItems==5 && g_controls.wheelSmoothing.indexOfSelectedItem==2 &&
+               !g_controls.wheelSmoothing.enabled && [[g_controls.wheelSmoothing itemTitleAtIndex:0] isEqualToString:@"Off"]);
+        assert([[g_controls.mouseWheel itemTitleAtIndex:0] isEqualToString:@"First person"] &&
+               [[g_controls.mouseWheel itemTitleAtIndex:1] isEqualToString:@"Zoom"]);
+        [g_controls.mouseWheel selectItemAtIndex:1];[g_controls mouseWheelChanged:g_controls.mouseWheel];
+        assert(mods::wheelMode==1 && g_controls.wheelSmoothing.enabled);
+        [g_controls.wheelSmoothing selectItemAtIndex:0];[g_controls wheelSmoothingChanged:g_controls.wheelSmoothing];
+        assert(mods::wheelSmooth==0);
+        mods::wheelSmooth=4;[g_controls syncOptions];assert(g_controls.wheelSmoothing.indexOfSelectedItem==4);
+        mods::wheelSmooth=2;[g_controls syncOptions];
+        // Wheel zoom: Distance only by default, only active with Zoom, next to the Mouse wheel popup; the row fits
+        assert(g_controls.wheelZoomStyle.numberOfItems==2 && g_controls.wheelZoomStyle.indexOfSelectedItem==1 &&
+               g_controls.wheelZoomStyle.enabled && [[g_controls.wheelZoomStyle itemTitleAtIndex:0] isEqualToString:@"Original"] &&
+               [[g_controls.wheelZoomStyle itemTitleAtIndex:1] isEqualToString:@"Distance only"]);
+        [g_controls.wheelZoomStyle selectItemAtIndex:0];[g_controls wheelZoomStyleChanged:g_controls.wheelZoomStyle];
+        assert(mods::wheelStyle==0);
+        mods::wheelStyle=1;[g_controls syncOptions];assert(g_controls.wheelZoomStyle.indexOfSelectedItem==1);
+        {
+            NSView* row = g_controls.wheelZoomStyle.superview;
+            [row.window layoutIfNeeded];
+            assert(row && NSMaxX(row.frame) <= NSWidth(row.window.contentView.bounds) - 16 + 0.5);
+        }
+        mods::manager::wheelLocked=true;
+        [g_controls.mouseWheel selectItemAtIndex:0];[g_controls mouseWheelChanged:g_controls.mouseWheel];
+        assert(mods::wheelMode==1 && g_controls.mouseWheel.indexOfSelectedItem==1);
+        mods::manager::wheelLocked=false;
+        mods::wheelMode=0;[g_controls syncOptions];assert(g_controls.mouseWheel.indexOfSelectedItem==0);
+        mods::wheelMode=2;[g_controls syncOptions];assert(g_controls.mouseWheel.indexOfSelectedItem==2 && !g_controls.wheelSmoothing.enabled &&
+                                                          !g_controls.wheelZoomStyle.enabled);
         g_controls.cameraSpeed.floatValue=1.75f;
         [g_controls cameraSpeedChanged:g_controls.cameraSpeed];
         g_controls.mouseSensitivity.floatValue=.25f;
@@ -202,6 +256,42 @@ int main() {
         [g_controls syncOptions];
         assert(g_controls.cameraButtons[1].state==NSControlStateValueOff);
         assert(g_controls.cameraSpeed.floatValue==1.25f && g_controls.mouseSensitivity.floatValue==.125f);
+        // the sensitivity reaches 1 degree per point; First-person sensitivity 0.25x..4x, its own setter, synced back
+        assert(g_controls.mouseSensitivity.minValue==mods::camera_mouse::kSensitivityMin && g_controls.mouseSensitivity.maxValue==1.0);
+        assert(g_controls.mouseFirstPerson.minValue==.25 && g_controls.mouseFirstPerson.maxValue==4.0 && g_controls.mouseFirstPerson.floatValue==1.f);
+        g_controls.mouseSensitivity.floatValue=.8f;[g_controls mouseSensitivityChanged:g_controls.mouseSensitivity];
+        assert(mouseSensitivity==.8f);
+        g_controls.mouseFirstPerson.floatValue=2.5f;[g_controls mouseFirstPersonChanged:g_controls.mouseFirstPerson];
+        assert(mouseFirstPerson==2.5f && mouseSensitivity==.8f);
+        mouseFirstPerson=.5f;[g_controls syncOptions];assert(g_controls.mouseFirstPerson.floatValue==.5f);
+        // #661: Right stick up/down, Zoom (original) by default
+        assert(g_controls.stickPitch.indexOfSelectedItem==0);
+        [g_controls.stickPitch selectItemAtIndex:1];[g_controls stickPitchChanged:g_controls.stickPitch];
+        assert(mods::stickPitch);
+        mods::stickPitch=false;[g_controls syncOptions];
+        assert(g_controls.stickPitch.indexOfSelectedItem==0);
+        // #688: Zoom while holding, L by default, only active with Look up and down
+        assert(g_controls.zoomHold.indexOfSelectedItem==1 && !g_controls.zoomHold.enabled);
+        assert(g_controls.zoomHold.numberOfItems==3 && [[g_controls.zoomHold itemTitleAtIndex:2] isEqualToString:@"ZL (targeting)"]);
+        [g_controls.stickPitch selectItemAtIndex:1];[g_controls stickPitchChanged:g_controls.stickPitch];
+        assert(g_controls.zoomHold.enabled);
+        [g_controls.zoomHold selectItemAtIndex:2];[g_controls zoomHoldChanged:g_controls.zoomHold];
+        assert(mods::zoomHold==2);
+        mods::zoomHold=0;[g_controls syncOptions];
+        assert(g_controls.zoomHold.indexOfSelectedItem==0 && g_controls.zoomHold.enabled);
+        [g_controls.stickPitch selectItemAtIndex:0];[g_controls stickPitchChanged:g_controls.stickPitch];
+        assert(!mods::stickPitch && !g_controls.zoomHold.enabled);
+        mods::zoomHold=1;
+        // #666: First-person aiming, Right stick (HD) by default
+        assert(g_controls.aimStick.indexOfSelectedItem==0&&g_controls.aimStick.numberOfItems==2);
+        [g_controls.aimStick selectItemAtIndex:1];[g_controls aimStickChanged:g_controls.aimStick];
+        assert(mods::aimLeft);
+        [g_controls syncOptions];assert(g_controls.aimStick.indexOfSelectedItem==1);
+        mods::aimLeft=false;[g_controls syncOptions];
+        assert(g_controls.aimStick.indexOfSelectedItem==0);
+        // its shortcut (input_map::kAimStick) while the window is open: the next poll shows it
+        mods::aimLeft=true;[g_controls poll];assert(g_controls.aimStick.indexOfSelectedItem==1);
+        mods::aimLeft=false;[g_controls poll];assert(g_controls.aimStick.indexOfSelectedItem==0);
         menu_settings_key_test();
         std::filesystem::remove(path);
         fprintf(stderr,"controls_ui_test: passed (incl. fixed Cmd+, Settings menu key)\n");

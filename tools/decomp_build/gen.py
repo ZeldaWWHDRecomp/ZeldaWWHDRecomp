@@ -2,7 +2,7 @@
 """Decomp build (CMake WWHD_DECOMP=ON, docs/decomp-build.md): which game functions run as compiled
 decompiled source, and the generated glue for them.
 
-usage: gen.py DECOMP_DIR OUT_DIR [--game RPX] [--jobs N] [--game-build] [--hook-shard N]
+usage: gen.py DECOMP_DIR OUT_DIR [--game RPX | --no-game] [--jobs N] [--game-build] [--hook-shard N]
 
 DECOMP_DIR is the decompilation (the `decomp` submodule): DECOMP_DIR/wwhd_src (the source),
 DECOMP_DIR/tools/verify/{include,src,units}. Every output goes to OUT_DIR (the CMake build directory,
@@ -41,6 +41,8 @@ The last three are made from your own copy of the game (--game, cking.rpx of the
 decompilation does not contain the game's model data, and autoglue reads the content of the strings
 and checks the tables against the game's code. They are game data: they stay in OUT_DIR. Sources
 without a glue block need nothing from the game; a decompilation without any needs no --game.
+--no-game (tools/decomp_build/windows_compile_check.py, CI): the same outputs without the game, for compiling only:
+placeholder strings, model data of zeros, autoglue's checks against the game skipped (Glue.load_no_game).
 
 Game units: verify units (tools/verify/units/*.txt; with the decompilation's tools/verify/specfile.py: the
 specs its own gates run, sub-folders and `include` lines too) that share source files with VERIFY marks form one
@@ -67,8 +69,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "recomp"))
 import builds as game_builds  # noqa: E402
-import native_returns  # noqa: E402
 sys.path.insert(0, HERE)
+import native_returns  # noqa: E402
+from longpaths import longpath  # noqa: E402
 import port_sites  # noqa: E402
 
 
@@ -89,7 +92,7 @@ def unit_specs(src):
                 for name in specfile.gated_specs(udir)]
     out = []
     for f in sorted(glob.glob(os.path.join(vdir, "units", "*.txt"))):
-        with open(f, encoding="utf-8", errors="replace") as fh:
+        with open(longpath(f), encoding="utf-8", errors="replace") as fh:
             out.append((os.path.basename(f)[:-4], fh.read().splitlines()))
     return out
 
@@ -231,6 +234,7 @@ def fast_rewrite(text, hcall, ptr_ic):
     return text, n
 
 
+NO_GAME_STR = "wwhd-placeholder-"  # --no-game: the text every `str ADDR` line reads (Glue.load_no_game)
 HCALL_DIR = "hinc"  # OUT_DIR/hinc: the decompilation's wwhd_src/include with header_call applied (--hcall)
 
 
@@ -263,8 +267,8 @@ class Glue:
     """The decompilation's own source rewriter (tools/verify/autoglue.py) and model data headers
     (tools/verify/assets.py), with every output and the game image in OUT_DIR instead of its build/."""
 
-    def __init__(self, src, out, rpx):
-        self.src, self.out, self.rpx = src, out, rpx
+    def __init__(self, src, out, rpx, no_game=False):
+        self.src, self.out, self.rpx, self.no_game = src, out, rpx, no_game
         self.image = os.path.join(out, "verify", "image.bin")
         self.include = os.path.join(out, "include")
         self.mods = None
@@ -272,6 +276,8 @@ class Glue:
     def load(self):
         if self.mods:
             return self.mods
+        if self.no_game:
+            return self.load_no_game()
         if not self.rpx or not os.path.isfile(self.rpx):
             sys.exit("gen.py: the decompilation's GameCube-style sources need your own copy of the game (model "
                      "data, string and table glue): no game code at %s (CMake: -DWWHD_DECOMP_GAME=<game "
@@ -281,7 +287,11 @@ class Glue:
             # mkimage.py reads the RPX with this repository's tools/rpx.py
             env = dict(os.environ, PYTHONPATH=os.pathsep.join(
                 [os.path.join(ROOT, "tools")] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
-            r = subprocess.run([sys.executable, os.path.join(self.src, "tools", "verify", "mkimage.py"),
+            # (through -c: an isolated Python, such as the Windows installer's embedded one, ignores PYTHONPATH)
+            boot = ("import os, runpy, sys; "
+                    "sys.path[:0] = [p for p in os.environ['PYTHONPATH'].split(os.pathsep) if p]; "
+                    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
+            r = subprocess.run([sys.executable, "-X", "utf8", "-c", boot, os.path.join(self.src, "tools", "verify", "mkimage.py"),
                                 self.rpx, self.image + ".tmp"], env=env, capture_output=True, text=True)
             if r.returncode:
                 sys.exit("gen.py: mkimage.py failed:\n%s%s" % (r.stdout, r.stderr))
@@ -316,6 +326,37 @@ class Glue:
             from rpx import Rpx, SHT_NOBITS
             autoglue._bss = [(s.addr, s.file_size) for s in Rpx(self.rpx).sections
                              if s.type == SHT_NOBITS and s.addr]
+        self.mods = (assets, autoglue)
+        return self.mods
+
+    def load_no_game(self):
+        """--no-game (tools/decomp_build/windows_compile_check.py: a compile check without the game): autoglue and assets
+        with an image of zeros. Every `str` line reads a placeholder text of its own (wwhd-placeholder-ADDR, which also
+        stands for the source's literal), the table and assert-text checks against the game are skipped, the model data
+        headers hold zeros. The glued sources compile as with the game (same declarations, same glue); their data is
+        not the game's, so nothing built from them may be run."""
+        sys.path.insert(0, os.path.join(self.src, "tools", "verify"))
+        if os.path.join(ROOT, "tools") not in sys.path:
+            sys.path.append(os.path.join(ROOT, "tools"))
+        assets = None
+        if os.path.isfile(os.path.join(self.src, "tools", "verify", "assets.py")):
+            import assets
+            assets.OUT = os.path.join(self.include, "assets")
+            assets.img_read = lambda a, n: bytes(n)
+            assets.stale = lambda path: True  # (never one made from the game)
+        import autoglue
+        same_text, source_spelling = autoglue.same_text, autoglue.source_spelling
+
+        def placeholder(content):
+            return isinstance(content, str) and content.startswith(NO_GAME_STR)
+        autoglue._image, autoglue._bss = [], []
+        autoglue.img_read = lambda a, n: bytes(n)
+        autoglue.img_cstr = lambda a: "%s%08X" % (NO_GAME_STR, a)
+        autoglue.same_text = lambda host, content: placeholder(content) or same_text(host, content)
+        autoglue.source_spelling = lambda text, pos, content: (content if placeholder(content)
+                                                               else source_spelling(text, pos, content))
+        autoglue.assert_text_use = lambda *a, **k: False
+        autoglue.check_table = lambda *a, **k: (0, 0)
         self.mods = (assets, autoglue)
         return self.mods
 
@@ -428,9 +469,9 @@ def shared_tu_data(comps, texts):
 _worker_glue = None
 
 
-def _glue_worker_init(src, out, rpx):
+def _glue_worker_init(src, out, rpx, no_game=False):
     global _worker_glue
-    _worker_glue = Glue(src, out, rpx)
+    _worker_glue = Glue(src, out, rpx, no_game)
 
 
 def _glue_worker(rel):
@@ -488,9 +529,12 @@ def inputs_stamp(argv, src, out, game):
     h.update((decomp_revision(src) + "\n").encode())
     files = []
     for top in (os.path.join(src, "wwhd_src"), os.path.join(src, "tools", "verify")):
-        for dp, ds, fs in os.walk(top):
+        lt = longpath(top)  # (walked with \\?\ on Windows; the names hashed stay below top as given)
+        for dp, ds, fs in os.walk(lt):
             ds[:] = sorted(d for d in ds if not hidden(d))
-            files += [os.path.join(dp, f) for f in sorted(fs) if not hidden(f)]
+            below = os.path.relpath(dp, lt)
+            files += [os.path.join(top, f) if below == "." else os.path.join(top, below, f)
+                      for f in sorted(fs) if not hidden(f)]
     for d in (HERE, os.path.join(ROOT, "tools", "recomp")):
         files += [os.path.join(d, f) for f in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d, f)) and not hidden(f)]
     files += [os.path.join(ROOT, "tools", "rpx.py")] + ([game] if game else [])
@@ -498,8 +542,8 @@ def inputs_stamp(argv, src, out, game):
         files.append(os.path.abspath(argv[argv.index("--guest-hooks") + 1]))
     for p in files:
         h.update(p.encode() + b"\0")
-        try:
-            with open(p, "rb") as fh:
+        try:  # (longpath: the decompilation's deepest unit specs exceed MAX_PATH below a deep Windows folder)
+            with open(longpath(p), "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
         except OSError:
@@ -587,6 +631,9 @@ def _main():
     ap.add_argument("src")
     ap.add_argument("out")
     ap.add_argument("--game", help="cking.rpx of your own copy of the game (USA)")
+    ap.add_argument("--no-game", action="store_true",
+                    help="compile checks only (windows_compile_check.py): no game; the glue reads placeholder strings "
+                         "and zeros, the checks against the game are skipped; the result must not be built into a game")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="parallel autoglue processes")
     ap.add_argument("--hooked-bodies", action="store_true",
                     help="fast mode: functions the runtime hooks run their decompiled body behind the hook")
@@ -606,6 +653,8 @@ def _main():
                     help="the units are compiled with GABI_GAME_BUILD (the decompilation's port_hooks.h points call the "
                          "port): list their sites as moved (port_sites.py)")
     a = ap.parse_args()
+    if a.no_game and a.game:
+        sys.exit("gen.py: --no-game and --game exclude each other")
     src = os.path.abspath(a.src)
     out = os.path.abspath(a.out)
     for need in ("wwhd_src", "tools/verify/include/gabi.h", "tools/verify/units"):
@@ -616,7 +665,7 @@ def _main():
     units, skipped = read_units(src)
     write_if_changed(os.path.join(out, "skipped.txt"), "".join("%-40s %s\n" % x for x in skipped))
     hooks = runtime_hooks()
-    gluer = Glue(src, out, os.path.abspath(a.game) if a.game else None)
+    gluer = Glue(src, out, os.path.abspath(a.game) if a.game else None, a.no_game)
     texts = {}          # source (relative) -> its text as compiled
     glued = {}          # glued source -> (file-scope statics, extern names of it and its headers)
     n_assets = 0
@@ -630,7 +679,7 @@ def _main():
         n_assets = gluer.assets()  # also the game image, before the workers read it
         # autoglue takes most of the time: the sources in parallel (each worker loads the image once)
         with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, a.jobs), initializer=_glue_worker_init,
-                                                    initargs=(src, out, gluer.rpx)) as ex:
+                                                    initargs=(src, out, gluer.rpx, a.no_game)) as ex:
             for s, (text, statics, externs) in zip(to_glue, ex.map(_glue_worker, to_glue, chunksize=8)):
                 texts[s] = text
                 glued[s] = (statics, externs)
@@ -719,8 +768,11 @@ def _main():
     lines += ["# moved-site %08X  # in %08X (tools/decomp_build/fast_hooks.py)" % x for x in sorted(moved_sites)]
     # port hooks the decompiled source carries itself (port_sites.py; game build only): recomp.py keeps no function for
     # these sites
+    # (an OPTION site without its marker is moved too: its option is off in this build, hooks.cpp kUnwiredSites)
+    unwired = port_sites.unwired(set(listed), texts) if a.game_build else []
     if a.game_build:
-        lines += ["# moved-site %08X  # in %08X (%s)" % (m["site"], m["func"], m["path"])
+        lines += ["# moved-site %08X  # in %08X (%s)%s" % (m["site"], m["func"], m["path"],
+                                                           ", unwired: %s off" % m["option"] if m in unwired else "")
                   for m in port_sites.moved(set(listed), texts)]
     write_if_changed(os.path.join(out, "decomp_hooks.txt"), "\n".join(lines) + "\n")
     write_if_changed(os.path.join(out, "excluded.txt"), "".join(
@@ -749,7 +801,10 @@ def _main():
     h += ["const uint32_t kGuestHooked[] = {%s};" % ", ".join(["0x%08Xu" % x for x in gh] or ["0u"]),
           "const unsigned kNumGuestHooked = %d;" % len(gh)]
     h += ["const uint32_t kFrameExact[] = {%s};" % ", ".join(["0x%08Xu" % x for x in fx] or ["0u"]),
-          "const unsigned kNumFrameExact = %d;" % len(fx), "}  // namespace decomp", "", 'extern "C" {']
+          "const unsigned kNumFrameExact = %d;" % len(fx)]
+    uw = sorted(m["site"] for m in unwired)
+    h += ["const uint32_t kUnwiredSites[] = {%s};" % ", ".join(["0x%08Xu" % x for x in uw] or ["0u"]),
+          "const unsigned kNumUnwiredSites = %d;" % len(uw), "}  // namespace decomp", "", 'extern "C" {']
     entries = ["void hook_%08X(Cpu* c) { decomp::call(c, %d); }" % (x, i) for i, x in enumerate(listed) if x not in hooks]
     # a hooked function's original (recomp.py: f_X_orig calls hookorig_X): the decompiled body, else f_X_orig_rc
     entries += ["void hookorig_%08X(Cpu* c) { decomp::call(c, %d); }" % (x, i) for i, x in enumerate(listed) if x in hooks]
@@ -787,10 +842,12 @@ def _main():
     deps.add(cmake_path(os.path.join(HERE, "native_returns.py")))
     deps.add(cmake_path(os.path.join(HERE, "fast_hooks.py")))
     deps.add(cmake_path(os.path.join(HERE, "port_sites.py")))
+    deps.add(cmake_path(os.path.join(HERE, "longpaths.py")))
     if n_glued:
         deps.update(cmake_path(os.path.join(src, "tools", "verify", f)) for f in ("autoglue.py", "assets.py", "assets.txt")
                     if os.path.isfile(os.path.join(src, "tools", "verify", f)))
-        deps.add(cmake_path(gluer.rpx))
+        if gluer.rpx:
+            deps.add(cmake_path(gluer.rpx))
     cm.append("set(WWHD_DECOMP_GEN_DEPENDS\n  %s)" % "\n  ".join('"%s"' % d for d in sorted(deps)))
     cm.append("set(WWHD_DECOMP_HOOK_SOURCES\n  %s)" % "\n  ".join('"%s"' % cmake_path(p) for p in hook_sources))
     write_if_changed(os.path.join(out, "units.cmake"), "\n".join(cm) + "\n")

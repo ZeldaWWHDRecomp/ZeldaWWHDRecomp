@@ -113,8 +113,7 @@ uint16_t exchange(uint16_t cur, uint32_t base_rgb, uint32_t want_rgb);
 // The masks of Link's textures from Link.bfres's bytes (the 3D pack's Link.szs > Link.bfres). Throws
 // std::runtime_error on a file it can't read; a texture it doesn't know is left out.
 std::vector<Mask> compute(const Bytes& link_bfres);
-// The masks of the 3D pack's bytes (a SARC holding Link.szs), or of Link.szs's (Yaz0).
-std::vector<Mask> compute_from_pack(const Bytes& pack3d);
+// The masks of Link.szs's bytes (Yaz0).
 std::vector<Mask> compute_from_szs(const Bytes& link_szs);
 // One member of a SARC file, read without loading the rest (the 3D pack is 24 MB; Link.szs about 4 MB of it).
 // Throws std::runtime_error.
@@ -135,8 +134,6 @@ const Mask* get(const std::string& texture);
 // or if no mask was made from these bytes. The last match is remembered by address and sizes, and checked
 // with a hash of its first 256 bytes, so a repeat call costs next to nothing.
 const Mask* find(const uint8_t* image, uint32_t image_size, const uint8_t* mips, uint32_t mip_size);
-// Wait until prepare()'s work is done (tests, tools); true when masks are ready.
-bool wait_ready(int timeout_ms);
 // Once per frame on the game thread (interp.cpp): the test aid WWHD_LINK_COLOURS (link_masks_port.cpp);
 // nothing without it.
 void frame();

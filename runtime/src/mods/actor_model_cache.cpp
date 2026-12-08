@@ -2,8 +2,16 @@
 #include "mod_hash.h"
 #include "static_model_validation.h"
 #include "skinned_model_validation.h"
+#include "skinned_model_textures.h"
 #include "../platform/process.h"
 #include <algorithm>
+#include <atomic>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
@@ -14,6 +22,18 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+namespace {
+// a name part no other process or call has: the process id and a counter (side files of one model's preparation)
+std::string unique_suffix(){
+    static std::atomic<unsigned> counter{0};
+#ifdef _WIN32
+    const long pid=long(_getpid());
+#else
+    const long pid=long(::getpid());
+#endif
+    return std::to_string(pid)+"."+std::to_string(counter.fetch_add(1));
+}
+}
 namespace actor_model_cache {
 namespace {
 struct Entry {std::string mod,model,path;unsigned triangles=0;story_notebook::WorldPoint minimum,maximum;std::vector<std::string> clips;mod_actor::ModelRig rig;std::shared_ptr<const story_world_collision::mesh::Mesh> collision;bool shoreline=false;std::string material;};
@@ -71,11 +91,11 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     std::lock_guard preparing(prepare_mutex);namespace fs=std::filesystem;
     const bool owner_ok=!mod.empty()&&mod.size()<=64&&mod.front()!='.'&&std::all_of(mod.begin(),mod.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.';});
     check(owner_ok&&story_mail::valid_id(model.id),"Invalid model owner or id");
-    mods::json::Value manifest,source;source["id"]=model.id;source["source"]=model.source;source["kind"]=model.kind;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(source);
+    mods::json::Value manifest,source;source["id"]=model.id;source["source"]=model.source;source["kind"]=model.kind;if(model.high)source["detail"]="high";for(const auto&[id,file]:model.textures)source["textures"][id]=file;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(source);
     std::vector<story_notebook::ManifestModel> validated;std::string why;check(story_notebook::parse_models(manifest,validated,why),"Invalid model source path");
     check(!package_dir.empty()&&!data_dir.empty()&&!game_dir.empty()&&!python.empty()&&!tool.empty(),"Static model conversion tools are unavailable");
     auto input=fs::path(package_dir);for(const auto& part:fs::path(model.source)){input/=part;check(!fs::is_symlink(input),"Model source paths may not use symlinks");}
-    check(fs::is_regular_file(input)&&fs::file_size(input)<=8*1024*1024,"Missing or oversized static model source");
+    check(fs::is_regular_file(input)&&fs::file_size(input)<=static_models::kMaxSourceBytes,"Missing or oversized static model source");
     const auto identity="mod"+mods::hash::sha256_text(mod+std::string(1,'\0')+model.id+(generation?std::string(1,'\0')+std::to_string(generation):std::string())).substr(0,28);
     const auto destination=fs::path(data_dir)/"models"/(identity+".szs");
     {
@@ -89,16 +109,27 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     // "completed" without the archive, its model was missing, and large models (a longer conversion) lost that race
     // (#281). A failed rebuild still never exposes stale output: the mapping goes when the rebuild fails.
     struct Unpublish {const std::string& identity;bool committed=false;~Unpublish(){if(committed)return;std::lock_guard guard(mutex);entries.erase(identity);}} unpublish{identity};
-    std::ifstream source_file(input,std::ios::binary);std::vector<uint8_t> bytes(8*1024*1024+1);source_file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));bytes.resize(size_t(source_file.gcount()));check(bytes.size()<=8*1024*1024&&!source_file.bad(),"Oversized or unreadable static model source");
-    static_models::ModelInfo info;std::vector<std::string> clips;mod_actor::ModelRig rig;
+    std::ifstream source_file(input,std::ios::binary);std::vector<uint8_t> bytes(static_models::kMaxSourceBytes+1);source_file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));bytes.resize(size_t(source_file.gcount()));check(bytes.size()<=static_models::kMaxSourceBytes&&!source_file.bad(),"Oversized or unreadable static model source");
+    static_models::ModelInfo info;std::vector<std::string> clips;std::vector<actor_textures_bc::Named> pictures;mod_actor::ModelRig rig;
     if(model.kind=="skinned"){
-        skinned_models::ModelInfo skin;check(skinned_models::validate_glb(bytes,skin,why),"Invalid skinned model source");
-        info=skin;rig={skin.joint_names,skin.joint_parents,skin.joint_look_compatible};for(const auto& clip:skin.clips)clips.push_back(clip.name);
-    }else check(static_models::validate_glb(bytes,info,why,collision),"Invalid static model source");
+        skinned_models::ModelInfo skin;if(!skinned_models::validate_glb(bytes,skin,why,static_models::limits(model.high)))exception_report::raise("Invalid skinned model source ("+why+")");
+        if(!skinned_models::textures(model,package_dir,bytes,skin,model.high?&pictures:nullptr,why))exception_report::raise("Invalid skinned model ("+why+")");
+        info=skin;rig.joint_names=skin.joint_names;rig.joint_parents=skin.joint_parents;rig.joint_look_compatible=skin.joint_look_compatible;rig.high=model.high;rig.reach=skin.reach;
+        for(unsigned i=0;i<skin.material_names.size();++i){mod_actor::ModelRig::Material m;m.name=skin.material_names[i];
+            // a detailed model has one native material per part, another one per material (skinned_actor_model.py)
+            if(model.high){for(unsigned p=0;p<skin.primitive_materials.size();++p)if(skin.primitive_materials[p]==i)m.slots.push_back(p);}else m.slots.push_back(i);
+            for(const auto& look:model.looks)if(look.material==m.name){m.look.glow=look.glow;m.look.colour={look.red,look.green,look.blue};}
+            rig.materials.push_back(std::move(m));}for(const auto& clip:skin.clips)clips.push_back(clip.name);
+    }else{
+        if(!static_models::validate_glb(bytes,info,why,collision,static_models::limits(model.high)))exception_report::raise("Invalid static model source ("+why+")");
+        // a detailed static model: its pictures compressed here, placed by the converter (actor_model.py --textures)
+        if(model.high&&!skinned_models::textures(model,package_dir,bytes,info,&pictures,why))exception_report::raise("Invalid static model ("+why+")");
+        rig.high=model.high;
+    }
     const story_notebook::WorldPoint minimum{info.minimum[0],info.minimum[1],info.minimum[2]},maximum{info.maximum[0],info.maximum[1],info.maximum[2]};
     check(!fs::is_symlink(fs::path(data_dir)/"models"),"Static model cache cannot use a symlink directory");
     fs::create_directories(destination.parent_path());
-    for(const auto& suffix:{"",".tmp",".json",".json.tmp",".wcol",".wcol.tmp"})check(!fs::is_symlink(destination.string()+suffix),"Static model cache cannot use symlink outputs");
+    for(const auto& suffix:{"",".tmp",".json",".json.tmp",".wcol",".wcol.tmp"})check(!fs::is_symlink(destination.string()+suffix)&&!fs::is_symlink(destination.string()+".textures"),"Static model cache cannot use symlink outputs");
     // The converter verifies source/template/version hashes and the cached archive
     // digest before reuse. Keep the existing bytes available for that check;
     // mappings remain absent until a successful conversion or verified cache hit.
@@ -109,7 +140,12 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     const std::string material=material_in=="foam"?std::string():material_in;
     check(material.empty()||story_notebook::water_surface_material(material),"Unknown shoreline material");
     check(shoreline||material.empty(),"A water surface is a shoreline model");
-    if(shoreline){check(!collision&&model.kind=="static","Shoreline requires a collision-free static model");command.push_back("--shoreline");if(!material.empty())command.insert(command.end(),{"--shoreline-material",material});}
+    if(shoreline){check(!collision&&model.kind=="static"&&!model.high,"Shoreline requires a collision-free standard static model");command.push_back("--shoreline");if(!material.empty())command.insert(command.end(),{"--shoreline-material",material});}
+    // a detailed model's compressed pictures, for the converter to place; it is done with the file afterwards
+    // its name is this process's own: two games preparing the same model into one cache never remove each other's
+    const auto textures_path=destination.string()+".textures."+unique_suffix();struct Remove {std::string path;~Remove(){std::error_code e;if(!path.empty())fs::remove(path,e);}} remove_textures{model.high?textures_path:std::string()};
+    if(model.high){const auto data=actor_textures_bc::pack(pictures);std::ofstream file(textures_path,std::ios::binary|std::ios::trunc);file.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));file.close();check(bool(file),"Cannot write the model's compressed textures");command.insert(command.end(),{"--textures",textures_path});}
+    const bool looks=model.kind=="skinned"&&(model.high||!model.looks.empty());if(looks&&!model.high)command.push_back("--looks");
     const auto process=host::run_process(command);
     if(!process.error.empty()||process.code!=0){
         // the converter's own reason (its last line, "actor_model: ..."), so the editor says what went wrong
@@ -123,9 +159,12 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     mods::json::Value result;try{result=mods::json::parse(process.output.substr(begin,end-begin+1));}catch(...){exception_report::raise("Static model converter returned invalid metadata");}
     check(result.get("shoreline").boolean==shoreline&&(!shoreline||result.get("shoreline_material").string()==(material.empty()?"foam":material)),"Wrong shoreline conversion mode");
     check(result.get("identity").string()==identity,"Static model converter returned another archive identity");
-    check(static_models::integer(result.get("triangles"),1,static_models::kMaxTriangles)&&unsigned(result.get("triangles").number)==info.triangle_count,"Static model converter returned inconsistent render triangle metadata");
-    check(fs::is_regular_file(destination)&&!fs::is_symlink(destination)&&fs::file_size(destination)>=16&&fs::file_size(destination)<=16*1024*1024,"Static model converter produced a missing or oversized archive");
+    check(static_models::integer(result.get("triangles"),1,static_models::limits(model.high).triangles)&&unsigned(result.get("triangles").number)==info.triangle_count,"Static model converter returned inconsistent render triangle metadata");
+    check(fs::is_regular_file(destination)&&!fs::is_symlink(destination)&&fs::file_size(destination)>=16&&fs::file_size(destination)<=static_models::kMaxArchiveBytes,"Static model converter produced a missing or oversized archive");
     std::ifstream archive(destination,std::ios::binary);char magic[4]{};archive.read(magic,4);check(archive&&std::string(magic,4)=="Yaz0","Static model converter produced an invalid archive");
+    for(const auto&[id,file]:model.textures){const auto& offset=result.get("texture_offsets").get(id);check(offset.type==mods::json::Value::Number&&std::fabs(offset.number)<64.*1024*1024,"The model converter returned no place for an extra texture");rig.textures.push_back({id,int32_t(offset.number)});}
+    if(looks){const auto& ramps=result.get("ramp_offsets");check(ramps.type==mods::json::Value::Array&&ramps.array.size()==mod_actor::look::kRamps,"The model converter returned no light ramps");
+        for(const auto& offset:ramps.array){check(offset.type==mods::json::Value::Number&&std::fabs(offset.number)<64.*1024*1024,"The model converter returned no place for a light ramp");rig.ramps.push_back(int32_t(offset.number));}}
     std::shared_ptr<const story_world_collision::mesh::Mesh> collision_data;
     if(collision){
         check(fs::is_regular_file(collision_path)&&!fs::is_symlink(collision_path)&&fs::file_size(collision_path)<=story_world_collision::mesh::MaxWcolBytes,"Invalid collision sidecar");

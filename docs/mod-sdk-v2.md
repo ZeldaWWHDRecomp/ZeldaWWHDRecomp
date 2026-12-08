@@ -455,12 +455,13 @@ settings once per logic step.
 
 | Key | Type | Values |
 | --- | --- | --- |
-| `input.face_layout` | STRING | `position`, `labels`, `custom` |
+| `input.face_layout` | STRING | `position`, `labels`, `custom`: the face layout of the bindings the controller in use plays with, with a face taken by Jump anywhere, the moon jump or Slow walk put back. Not the prompt glyph family (Xbox letters, PlayStation or GameCube art), which the Prompts setting chooses |
 | `input.controller_mode` | STRING | `gamepad`, `pro` |
 | `game.language` | U32 | Wii U language code 0–11 in use (set at startup) |
 | `game.build` | STRING | `USA`, `EU` |
 | `display.drc_mode` | STRING | `window`, `pip`, `auto`, `off`, `gamepad` |
-| `display.aspect` | F64 | Aspect ratio of the current frame |
+| `display.aspect` | F64 | Aspect ratio of the current frame (the game's picture) |
+| `display.hud_aspect` | F64 | Aspect ratio the game's HUD is laid out in: equal to `display.aspect`, or narrower when Graphics > Constrain HUD to aspect ratio constrains the HUD. Missing on older ports: fall back to `display.aspect` |
 | `render.interp_fps` | U32 | Frame rate shown: 30 or the interpolation rate |
 | `render.true60` | BOOL | Always 0: True 60 was retired; kept so older mods still read a value. `wwhd_logic_dt` is one 30 Hz step (1/30 s) in every mode |
 | `settings.<id>` | BOOL, U32 or F64 | A setting of the item menu's Settings page by its ID: switches are BOOL, choices U32 (the choice's index), numbers F64. For example `settings.camera.invert-y`, `settings.direct-camera.speed`, `settings.screen.fov` |
@@ -468,7 +469,7 @@ settings once per logic step.
 ```c
 static char layout[16];
 if (wwhd_setting_get("input.face_layout", WWHD_SETTING_STRING, layout, sizeof layout)) {
-    /* layout holds the current preset name */
+    /* layout holds "position", "labels" or "custom" */
 }
 ```
 
@@ -504,7 +505,9 @@ WWHD_HOOK(WWHD_ADDR_daPy_Execute, register_box, (void* link)) {
   tint, rotation and alpha or additive blending. Keep elements and text in static storage or
   your heap.
 - **Coordinates:** TV 1280 × 720, GamePad 854 × 480 (`WWHD_HUD_BOTH` uses TV coordinates,
-  scaled). Anchors keep elements at the screen edges on wide screens.
+  scaled). Anchors keep elements at the screen edges on wide screens. With Graphics > Constrain
+  HUD to aspect ratio, TV edge anchors follow the chosen HUD shape instead; centre anchors do not
+  move, and the GamePad keeps its own edges.
 - **Images:** `wwhd_hud_texture(WWHD_HUD_PACKAGE, "assets/x.png")` loads your package's own
   art from `assets/` or `textures/`; `WWHD_HUD_DATA` loads from your mod's data folder.
   Keep the handle and free it with `wwhd_hud_release`. After a state load the handles are
@@ -544,6 +547,27 @@ Older hosts refuse reversed UVs and drop the whole list, so check first:
 `wwhd_hud_mirrored_images()` (the unsigned setting `hud.mirrored-images.version`) is 1 on
 hosts that draw them and 0 before. Rotation, tint, blending and clips work as for any image.
 Other element kinds keep the old rule (`u1 >= u0`, `v1 >= v0`).
+
+**Text in the game's font.** A text element is drawn in the port's font. Set its `image` to `WWHD_HUD_FONT_MESSAGE` for the font
+of the game's talks, or to `WWHD_HUD_FONT_MENU` for that of its menus, and it looks like the game's own: a name card, a sign, a
+result at the end of a minigame. Everything else about the element stays the same.
+
+```c
+static wwhd_hud_element name = {.kind = WWHD_HUD_TEXT, .size = 48, .thickness = 1, .u1 = 1, .v1 = 1, .rgba = 0xFFFFFFFF,
+                                .text = "Ophion", .text_bytes = 6, .image = WWHD_HUD_FONT_MESSAGE};
+const f32 w = wwhd_hud_text_width(name.image, name.text, name.text_bytes, name.size);  /* 0: in the port's font */
+name.x = 640 - (w ? w : 150) / 2;
+```
+
+- The letters are read from the player's running game, in its language, when they are first needed. Your package carries none.
+- A text is drawn in the port's font as a whole when the game's font isn't loaded yet, lacks one of its characters, or when it has
+  Hebrew or Arabic letters. `wwhd_hud_text_width` is 0 then, so ask it every step rather than once at the start.
+- Per list up to 16 different lines of 256 bytes each can be in the game's fonts (the same line drawn several times for an
+  outline or a shadow counts once per colour); further ones are drawn in the port's font, with a message
+  in the log. `\n` starts a new line, `size` units below. A line is composed once and kept while it is in use, so a text that stays costs nothing;
+  avoid one that is different in every step.
+- Older ports ignore the field and draw the text in their own font. `wwhd_hud_game_font()` (the unsigned setting
+  `hud.game-font.version`) is 1 where the fonts work. No new host service is imported, so the mod loads on older ports too.
 
 `WWHD_HUD_API_VERSION` is 3 (v3: mirrored images and the game's layout texts, see
 [The game's layout art](#the-games-layout-art)); the 72-byte element, the guest module ABI
@@ -681,6 +705,16 @@ The helper uses the existing `wwhd_setting_get` query transport with key
 unknown key/type, so the guest keeps working with no new import or translator
 requirement. Querying a null buffer with zero capacity reports 808 on hosts that
 support the query. The guest module ABI remains unchanged.
+
+### Which actor of a mod stage an enemy is
+
+A mod that turns a game enemy into a new one (a ChuChu into a Rime ChuChu) finds the ones a mod stage placed for
+it with `wwhd_stage_actor_tag(actor, &tag)`: pass the actor's address from a hook (its execute, say). It returns
+1 and fills `wwhd_stage_actor_tag_v1` (224 bytes: the package, stage, room, manifest id, kind and variant as
+NUL-terminated names, the actor's `appears_on_switch` and `wakes_on_switch`, a Star Gyre's `leash_m`), 0 for an
+actor no mod stage's manifest places, and -1 on an older host. It uses the same query transport (key
+`mod-stage.actor-tag.v1`, structured type 8; a request carries its size and version 1). See
+[Enemy variants for guest mods](mod-stages.md#enemy-variants-for-guest-mods).
 
 ### The game's layout art
 
@@ -1022,9 +1056,11 @@ if (wwhd_item_count("old-key") > 0) wwhd_item_take("old-key", 1);  /* WWHD_ITEM_
 if (wwhd_item_used("token") > 0) { /* the player used it since the last call */ }
 ```
 
-When Link gets an item, its name and description show with the game's small get jingle. If the
-bag's pages are full (4 pages of 8 by default), the item is kept and gets a place as soon as one is
-free; the caption says so.
+When Link gets an item, its name and description show with the game's small get jingle. The game goes
+on meanwhile and Link stays the player's: the caption stands at the top of the picture the game is on, and
+closes with A, B or a tap (that press isn't Link's) or by itself after 4 to 8 seconds, by the length of the
+description. While an event of the game runs (a talk, a cutscene) it waits. If the bag's pages are full (4
+pages of 8 by default), the item is kept and gets a place as soon as one is free; the caption says so.
 
 **In the bag.** In the Delivery Bag window, R (or a tap on the page dots above the window) turns to
 the extra pages and L back; B returns to the game's eight places. A on an item offers Info, Use and
@@ -1162,8 +1198,12 @@ after the game's own bytes:
   block: the game save stays intact, the story progress is lost);
 - it is written with every game save (the block follows the game's write, through a temporary file
   that replaces the save in one step), so story progress always matches the game save: progress not
-  saved is undone by loading, like the game's own. Full save states carry it; portable save states
-  don't;
+  saved is undone by loading, like the game's own. Full save states carry it, and portable save
+  states keep the loaded Quest Log's records as they are at that moment (a mod stage's live save
+  group record included) in a file beside the state, `slotN.wwstate.records`
+  ([portable-save-states.md](portable-save-states.md#mod-progress)). Loading a state puts them into
+  the Quest Log in memory only: `cking.sav` changes with the next game save, as for the game's own
+  progress;
 - without any story progress nothing is appended: a save stays byte for byte the game's;
 - the block ends with a footer (magic, length, format version, checksum). A block whose checksum
   doesn't match is not used: the log says so and the file is copied once to
@@ -1456,7 +1496,11 @@ loads. With code mods off, neither part applies.
 
 Images must be your own artwork, never game assets: PNG, at most 2048 × 2048 and 16 MiB
 each, at most 32 per package and 16 MiB of decoded pixels in total. Invalid images make the
-installation fail.
+installation fail. These HUD limits count the images in `textures/` and `assets/` that are not
+named by the package's other features, which check them with limits of their own: a mod stage's
+room pictures (`"textures"` and `"extra_materials"` of `"stages"`, [mod-stages.md](mod-stages.md)),
+`"actor_textures"` ([SDK v3](mod-sdk-v3.md)) and the Story Notebook's look. So a dungeon's room
+pictures don't use up the HUD's 32 images and 16 MiB.
 
 ## Trust
 
@@ -1627,6 +1671,11 @@ advancing a synthesis cursor), and `WWHD_AUDIO_QUOTA` (-3). Handles are checked
 against the calling mod and never reused during the process lifetime. Numeric
 handle exhaustion fails explicitly. Submission/query/close use try-locks;
 there are no waits for a device. Open can allocate a bounded owner string.
+Each stream is a lock-free single-producer/single-consumer queue: the mixer never
+takes the service lock, so a service call never makes the mixer skip a frame and
+the mixer never makes a call return busy. `WWHD_AUDIO_BUSY` only means another
+audio call was in progress on another thread at that moment, or (from open) that
+the only free slot was closed during the mix that is running and frees up within it.
 
 The AX producer mixes copied samples into the common stereo output before its
 master gain and dump path. Mixing sums streams in 32-bit precision and saturates

@@ -20,7 +20,9 @@ struct Metric {
     }
     double average() const { return count ? total / count : -1; }
 };
-struct Snapshot { Metric game, render, gpu; };
+// gameStep / gameBetween: the game CPU of passes that ran a game step and of frame interpolation's in-between passes
+// (only while frame interpolation runs; their mix is the game metric, whose current value is the last pass's)
+struct Snapshot { Metric game, render, gpu, gameStep, gameBetween; };
 // Report sampling is active while the Graphics panel (which contains Copy report) is visible.
 // overlay_gpu: the overlay wants the GPU interval too (the full overlay; the minimal one shows CPU times only, so no
 // GPU timestamps are written for it). The report always gets the GPU interval.
@@ -28,7 +30,9 @@ void set_demand(bool overlay, bool report, bool overlay_gpu = true);
 bool enabled();
 void reset();
 uint64_t generation();
-void game_frame();
+// the game thread's pass ended (in_between: frame interpolation's in-between pass, else a game step or no interpolation;
+// interpolated: frame interpolation is on, so the two kinds are also measured on their own)
+void game_frame(bool in_between = false, bool interpolated = false);
 void render_frame();
 // Token is the demand generation. Completion callbacks from an old session are discarded.
 uint64_t gpu_begin(uint64_t frame);

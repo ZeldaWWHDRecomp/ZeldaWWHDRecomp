@@ -35,8 +35,12 @@ Runtime side: a `portable.txt` next to the game executable makes `host::config_d
 `<folder>/user` (`runtime/src/platform/host.h`); `main.cpp` points the macOS-only paths (save states,
 display settings, Metal shader cache) there through their existing overrides; `gfx/menu.mm` keeps the
 graphics options in `user/graphics.plist` instead of NSUserDefaults; the Controls window does not
-autosave its frame. Without the marker (source builds) nothing changes. Shortcuts (Applications link,
-Start menu, applications menu) are only created when the player asks for one.
+autosave its frame. Without the marker (source builds) nothing changes. Shortcuts (Applications entry,
+Start menu, applications menu) are only created when the player asks for one; they show the game's own icon
+(`write_game_icon`; on macOS a small app that starts the release's app, a link before the game is set up). Outside a portable folder on
+Linux (a source build, the AppImage) setup asks "Add a menu entry" (`--desktop-entry` / `--no-desktop-entry`;
+yes by default, no from an AppImage; remembered in `install.json` as `desktop_entry`); "no" removes a
+`wwhd.desktop` only when its Name, Comment and Exec lines are setup's own.
 
 Without `portable.txt` (a source build, or a Linux AppImage: its mount is read-only, issue #55) the
 same tree lives in the per-user folders of earlier releases instead: `data/` above becomes
@@ -44,7 +48,10 @@ same tree lives in the per-user folders of earlier releases instead: `data/` abo
 (`~/.local/share/wwhd`), and `data/user/` becomes that platform's `host::config_dir()`
 (`~/.config/wwhd` on Linux). `setup.py default_data_dir()` and `gui/setup_gui.cpp data_dir_of()`
 implement the same rule; `tools/release/appimage.py` drops `portable.txt` from the package for exactly
-this reason. `install.json` then keeps `exe` and `game_dir` as absolute paths (`rel_to_data` is a
+this reason. On macOS the game's executable is then in `~/Applications/Wind Waker HD.app` and everything else stays in
+that folder; the game finds it through the app's launcher script (`runtime/src/platform/start_folder.h`
+`install_folder`), and a randomized game or another code-mod build chosen for the next start is started from there by
+the app. `install.json` then keeps `exe` and `game_dir` as absolute paths (`rel_to_data` is a
 no-op without the marker).
 
 ## Pieces
@@ -244,7 +251,7 @@ One JSON object per line. Events on stdout all have `"event"`:
 
 | event | fields |
 |---|---|
-| `hello` | `version`, `platform`, `data_dir`, `app_dir`, `log`, `portable`, `package`, `installed` (state or null), `game_files`, `game_dir`, `save_exists`, `legacy` (an earlier installation to copy from), `free_bytes`, `language_sources` (as the `language_sources` reply), `toolchain`, `code_mods`, `model_sweep` (the experimental step "Preparing shaders: models", off by default; the last choice), `model_sweep_text`, `decomp_offered` (the decomp version can be built: releases that bring its parts), `decomp` (its option), `decomp_text`, `decomp_docs` |
+| `hello` | `version`, `platform`, `data_dir`, `app_dir`, `log`, `portable`, `package`, `installed` (state or null), `game_files`, `game_dir`, `save_exists`, `legacy` (an earlier installation to copy from), `free_bytes`, `language_sources` (as the `language_sources` reply), `toolchain`, `code_mods`, `model_sweep` (the experimental step "Preparing shaders: models", off by default; the last choice), `model_sweep_text`, `desktop_entry_offered` (Linux outside a portable folder: the "Add a menu entry" choice, issue #625), `desktop_entry` (its default: the last choice, else yes, no from an AppImage), `desktop_entry_text`, `decomp_offered` (the decomp version can be built: releases that bring its parts), `decomp` (its option), `decomp_text`, `decomp_docs` |
 | `log` | `text` (also written to `setup.log`) |
 | `plan` | `steps`: `[{id, title}]` of the installation that starts |
 | `step` | `n`, `total`, `title`, `id` (`keys`, `archive`, `folder`, `compiler`, `extract`, `copy`, `translate`, `compile`, `app`, `shaders`, `decomp`) |
@@ -258,14 +265,14 @@ Requests on stdin: `{"cmd": ..., "id": n, ...}`
 |---|---|---|
 | `probe` | `path` | `kind` (`image`/`archive`/`folder`), `disc_key` (found next to the image), `common_key` (where one was found); for a folder `in_place`, `bytes`; for an archive `title`, `folder`, `bytes`, `message` (which title is used and why); problem `wrong_title` when the archive has no usable game |
 | `check_keys` | `image`, optional `disc_key_file`, `common_key_file` or `common_key_hex` | `title_id`, `files`, `bytes`; problems `disc_key_wrong`, `common_key_wrong`, `wrong_title`, ... |
-| `install` | `source` (`image`/`archive`/`folder`/`installed`), `path`, optional `jobs`, `code_mods`, `model_sweep` (also prepare model shaders, experimental; remembered), `decomp` (also build the decomp version, in fast mode unless the install chose `--decomp-plain`, [docs/decomp-build.md](../../docs/decomp-build.md); remembered) | streams `plan`/`step`/`progress`/`log`, then `app`, `exe`, `data_dir`, `game_dir`, `toolchain_bytes`, `decomp_exe` (empty when not built), `decomp_error` (why it failed; the normal game is installed) |
+| `install` | `source` (`image`/`archive`/`folder`/`installed`), `path`, optional `jobs`, `code_mods`, `model_sweep` (also prepare model shaders, experimental; remembered), `desktop_entry` (Linux: the applications menu entry; remembered), `decomp` (also build the decomp version, in fast mode unless the install chose `--decomp-plain`, [docs/decomp-build.md](../../docs/decomp-build.md); remembered) | streams `plan`/`step`/`progress`/`log`, then `app`, `exe`, `data_dir`, `game_dir`, `toolchain_bytes`, `decomp_exe` (empty when not built), `decomp_error` (why it failed; the normal game is installed) |
 | `import_save` | `kind` (`hd`/`gc`), `path`, optional `replace` | `message`; problem `exists` when a save is installed and `replace` is not set (with `replace`, the old save is moved to `save/user.backup-<time>` first) |
 | `import_existing` | optional `path` (another release folder; none: the earlier per-user installation), `replace` | `message` (saves and settings copied, never moved; problem `exists` as above) |
 | `language_sources` | | `sources`: `[{region (EU/JP), title_id, source, packs: [{file, language, bytes, sha256}]}]` (experimental, [docs/language-packs.md](../../docs/language-packs.md)) |
 | `add_language_source` | `path` (a European or Japanese `.wux`/`.wud`, `.wua` or extracted folder), for an image optional `disc_key_file`, `common_key_file` or `common_key_hex` | `sources` (the added ones); only `content/Common/Pack/permanent_2d_*.pack` and `meta/meta.xml` are taken, into `data/game-lang/<EU\|JP>`; problem `language_source` (e.g. the USA game, an update, no packs) or a key problem as for `check_keys` |
 | `remove_language_source` | `region` (`EU`/`JP`) | `removed` (the folder) |
 | `remove_toolchain` | | `freed` bytes |
-| `shortcut` | | `path` of the created shortcut |
+| `shortcut` | | `path` of the created shortcut (portable release; with the game's own icon once the game is set up, issue #660; remembered in `install.json` as `shortcut`, and a repair or update writes it again) |
 | `launch` | | starts the installed game (the decomp version when `start_decomp` is set) |
 | `start_decomp` | `on` | `start_decomp`: Play (and starting Wind Waker HD) starts the decomp version from now on; problem `not_built` |
 | `quit` | | |

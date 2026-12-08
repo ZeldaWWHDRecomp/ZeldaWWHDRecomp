@@ -1,3 +1,4 @@
+#include "test_input.h"
 #include "file_select_quit.h"
 #include "platform/process_peak_rss.h"
 #include "platform/present_observer.h"
@@ -24,11 +25,14 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "keycodes.h"
 #include "mouse_sdl.h"
 #include "window_focus.h"
+#include "gaming_mode.h"
+#include "steam_overlay.h"
 #include "../input.h"
 #include "../audio_out.h"
 #include "../input_map.h"
 #include "../mouse_bindings.h"
 #include "../mods/mods.h"
+#include "../motion/deck_gyro.h"
 #include "../motion/motion.h"
 #include "../rumble.h"
 #include "../runtime.h"
@@ -48,6 +52,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include <atomic>
 #include <cmath>
 #include <cfloat>
+#include "../menu_pointer.h"
 #include <cstring>
 #include <deque>
 #include <map>
@@ -63,6 +68,12 @@ namespace mods { void filter_pad(input::PadState&); }
 namespace input {
 static std::mutex g_mu;
 static MouseBindings g_mouse_bindings;
+static menu_pointer::FocusClick g_focus_click;  // main thread
+// a press of a bound mouse button that pressed no game button: said once per reason (#844)
+static void note_ignored_mouse(int button,const char* why){
+ static std::set<std::string> told;
+ if(why&&told.insert(why).second)LOG("[input] mouse button %d is bound but pressed nothing: %s (said once)",button+1,why);
+}
 void release_mouse_bindings() { std::lock_guard lk(g_mu); g_mouse_bindings.consume(); }
 void mouse_binding_button(uint64_t device, int button, bool down, bool eligible) {
     std::lock_guard lk(g_mu); g_mouse_bindings.button(device, button, down, eligible);
@@ -113,8 +124,36 @@ static void apply_background_hint(){
  if(applied>=0||on)LOG("[input] controller input in the background: %s",on?"on":"off");
  applied=on;
 }
-// the controllers reach the game now: a game window has the focus, or the background option is on
-static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers());}
+// Steam's menu, Quick Access menu or overlay has the input (Gaming Mode, steam_overlay.h, issue #757): read
+// once per poll by update_steam_menu(), so a poll sees one answer
+static std::atomic<bool> g_steam_menu{false};
+#ifdef __ANDROID__
+static void update_steam_menu(){}
+#else
+static void update_steam_menu(){
+ const bool open=steam_overlay::open();
+ if(open==g_steam_menu.load(std::memory_order_relaxed))return;
+ g_steam_menu.store(open,std::memory_order_relaxed);
+ if(background_controllers())LOG("[input] Steam overlay %s: controller input continues (Controller input in the background is on)",open?"open":"closed");
+ else LOG("[input] Steam overlay %s: controller input %s",open?"open":"closed",open?"paused":"resumed");
+}
+#endif
+// the controllers reach the game now: a game window has the focus and Steam's menus do not have the input,
+// or the background option is on
+// issue #757: the controller's Home / Guide button as an input (Controls > Home / Guide button). In Steam's
+// Gaming Mode it is Steam's button (Steam on a Steam Deck), and Steam lets it through to the game too: read,
+// it opened Settings over Steam's own menu. Automatic sets it aside there; one log line per change.
+static bool read_home_button(input_map::Mapping::HomeButton choice){
+ const bool gaming=gaming_mode::active(),read=input_map::home_button_read(choice,gaming);
+ static int last=-1;
+ if(last!=(int)read&&(last>=0||!read))
+  LOG("[input] Home / Guide button %s (%s%s)",read?"read":"ignored: Settings opens with hold Select or Esc / F1",
+      choice==input_map::Mapping::HomeButton::kAuto?"Automatic":choice==input_map::Mapping::HomeButton::kOn?"On":"Off",
+      choice==input_map::Mapping::HomeButton::kAuto?(gaming?", Steam's Gaming Mode":", not Gaming Mode"):"");
+ last=read;
+ return read;
+}
+static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed));}
 // controller buttons, sticks and motion samples as SDL delivers them: desktop through controllers_live()
 // (SDL reads them in the background there); Android as before, SDL's own filter only
 #ifdef __ANDROID__
@@ -129,6 +168,13 @@ static std::map<SDL_JoystickID,SDL_Gamepad*> g_controllers;
 static overlay::DeviceGates<SDL_JoystickID> g_gates;  // update(): one per device, see overlay/release_gate.h
 static std::vector<SDL_JoystickID> g_order;  // connect order: the oldest still present is dominant
 static std::set<SDL_JoystickID> g_rumble_controllers;  // the ones that have a rumble motor
+// Steam Deck (motion/deck_gyro.h, issue #566): the built-in controller, opened for its gyro only while
+// Steam Input's virtual pad is connected. Never in g_controllers: no buttons, sticks, triggers, rumble,
+// prompts or Controller details from it. Under g_pads_mu (declared below) like g_controllers.
+static std::map<SDL_JoystickID,SDL_Gamepad*> g_sensor_only;
+static bool g_deck_gyro=false;           // prepare_deck_gyro: a Steam Deck, WWHD_DECK_GYRO not 0
+static bool g_deck_reported=false;       // the one fallback line was logged
+static SDL_JoystickID g_active_pad=0;    // update(): the controller in use (main thread)
 // Only the integration fixture opts synthetic WUP-028 identity in; touch pads stay excluded.
 #ifdef WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION
 static bool test_virtual_gamepad_detection(){return getenv("WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION")!=nullptr;}
@@ -345,7 +391,7 @@ static bool overlay_event(const SDL_Event& event){
  default:return false;
  }
 }
-static PadState keyboard_state(bool host){bool keys[256];for(int i=0;i<256;i++)keys[i]=(host&&g_keys[i])||g_script_keys[i];return g_mouse_bindings.read(input_map::current(), host && mods::mouse_captured() && !overlay::captures() && !g_done, keys, screenshot::key_down, !mods::first_person_wheel());}
+static PadState keyboard_state(bool host){bool keys[256];for(int i=0;i<256;i++)keys[i]=(host&&g_keys[i])||g_script_keys[i];return g_mouse_bindings.read(input_map::current(), host && mods::mouse_bindings_on() && !overlay::captures() && !g_done, keys, screenshot::key_down, !mods::mouse_wheel_owned());}
 // ---- rumble -----------------------------------------------------------------------------------
 // The game's requests (VPADControlMotor / WPADControlMotor in runtime/src/hle) are kept by
 // rumble.h; update() sets the motors from them on the main thread, with the rest of the input. A
@@ -464,22 +510,29 @@ static void set_sensors_locked(SDL_Gamepad* pad,bool on){
  if(on&&!(g&&a))LOG("[gyro] %s: turning its motion sensors on failed: %s",SDL_GetGamepadName(pad),SDL_GetError());
  if(on)g_sensor_seen[SDL_GetGamepadID(pad)]=SDL_GetTicks();
 }
+// the controllers and the sensor-only devices (g_pads_mu held)
+static std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> motion_pads_locked(){
+ std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> v(g_controllers.begin(),g_controllers.end());
+ v.insert(v.end(),g_sensor_only.begin(),g_sensor_only.end());
+ return v;
+}
 static void update_sensors(){
  const bool want=motion::wants_controller_sensors();
  std::lock_guard lk(g_pads_mu);
- int n=0;for(auto [id,pad]:g_controllers)if(SDL_GamepadConnected(pad)&&has_motion(pad))n++;
+ const auto pads=motion_pads_locked();
+ int n=0;for(auto [id,pad]:pads)if(SDL_GamepadConnected(pad)&&has_motion(pad))n++;
  motion::set_gyro_controllers(n);
  static bool focused=true;
  const bool focus=controllers_live();  // (the background option: SDL keeps sending samples there)
  if(focus!=focused){
   focused=focus;
   if(focus)for(auto& [id,t]:g_sensor_seen)t=SDL_GetTicks();  // events were paused: a fresh start for the watchdog
-  if(g_sensors_on)LOG("[gyro] %s",focus?"controller events reach the game again":"the game window lost the focus: SDL pauses controller events until it is back");
+  if(g_sensors_on)LOG("[gyro] %s",focus?"controller events reach the game again":"the game window lost the focus (or Steam's menu is open): controller motion pauses until it is back");
  }
  if(want==g_sensors_on){
   if(!want||!focus||getenv("WWHD_NO_HOST_INPUT"))return;
   const uint64_t now=SDL_GetTicks();
-  for(auto [id,pad]:g_controllers){
+  for(auto [id,pad]:pads){
    if(!SDL_GamepadConnected(pad)||!has_motion(pad))continue;
    uint64_t& seen=g_sensor_seen[id];uint64_t& kick=g_sensor_kick[id];
    if(now-seen<2000||now-kick<5000)continue;
@@ -490,12 +543,29 @@ static void update_sensors(){
   return;
  }
  g_sensors_on=want;g_accel.clear();
- for(auto [id,pad]:g_controllers)set_sensors_locked(pad,want);
+ for(auto [id,pad]:pads)set_sensors_locked(pad,want);
  if(want)LOG("[gyro] controller motion sensors on (%d controller(s) with a gyro)",n);
+}
+// a sensor-only Deck controller's gyro: only while the controller in use has none of its own (two gyros
+// would fight over the aim); one line says which device delivers the gyro whenever that changes
+static bool sensor_only_feeds(SDL_JoystickID which){
+ if(!g_sensor_only.contains(which))return true;
+ bool known=false,motion=false;const char* name=nullptr;
+ if(auto i=g_controllers.find(g_active_pad);g_active_pad&&i!=g_controllers.end()){known=true;motion=has_motion(i->second);name=SDL_GetGamepadName(i->second);}
+ const bool feeds=deck_gyro::sensor_only_feeds(known,motion);
+ static int logged=-1;
+ if(logged!=(int)feeds){
+  logged=feeds;
+  if(feeds)LOG("[gyro] Steam Deck: Controller gyro reads the built-in controller (id %u, sensors only; the buttons come from %s)",
+               (unsigned)which,known?(name?name:"the controller in use"):"Steam Input's virtual pad");
+  else LOG("[gyro] Steam Deck: Controller gyro reads %s (it has its own gyro); the built-in controller's is left out",name?name:"the controller in use");
+ }
+ return feeds;
 }
 static void sensor_event(const SDL_GamepadSensorEvent& e){
  if(e.sensor==SDL_SENSOR_ACCEL){g_accel[e.which]={e.data[0],e.data[1],e.data[2]};return;}
  if(e.sensor!=SDL_SENSOR_GYRO)return;
+ if(!sensor_only_feeds(e.which))return;
  auto a=g_accel.find(e.which);if(a==g_accel.end())return;
  motion::controller_sample((uint64_t)e.which,e.sensor_timestamp,e.data,a->second.data());
 }
@@ -641,12 +711,95 @@ static void note_dominant_labels(){
  for(const auto& c:candidates)changed|=input_map::auto_gamecube(m,c.guid,c.name,c.detected,c.pc);
  if(changed)input_map::set_current(m);
 }
+// ---- Steam Deck: the built-in controller next to Steam Input (motion/deck_gyro.h, issue #566) ----
+void prepare_deck_gyro(bool steam_deck){
+ const char* env=getenv("WWHD_DECK_GYRO");
+ g_deck_gyro=deck_gyro::enabled(steam_deck,env);
+ if(!g_deck_gyro){
+  if(steam_deck)LOG("[gyro] Steam Deck: the built-in controller's gyro next to Steam Input is off (WWHD_DECK_GYRO=%s)",env?env:"");
+  return;
+ }
+ auto read_file=[](const std::string& path){
+  std::string out;
+  if(FILE* f=fopen(path.c_str(),"rb")){char b[4096];size_t n;while((n=fread(b,1,sizeof b,f))>0)out.append(b,n);fclose(f);}
+  return out;};
+ const auto p=deck_gyro::prepare(true,[](const char* name){return (const char*)getenv(name);},read_file);
+ for(const auto& [name,value]:p.set){
+  // SDL reads these as hints (an override hint wins over the environment) and, for the ignore lists, also
+  // straight from the C library's environment (SDL_getenv_unsafe): SDL_setenv_unsafe sets that one and
+  // SDL's own copy, the hint the rest
+  SDL_setenv_unsafe(name.c_str(),value.c_str(),1);
+  SDL_SetHintWithPriority(name.c_str(),value.c_str(),SDL_HINT_OVERRIDE);
+ }
+ LOG("[gyro] Steam Deck: the built-in controller may open next to Steam Input's virtual pad for its gyro (%s; SDL's HIDAPI "
+     "Steam Deck driver on; WWHD_DECK_GYRO=0 turns this off)",p.was_ignored?"taken off Steam's controller ignore list":"Steam did not hide it");
+}
+// every connected gamepad, but `gone` (being removed)
+static std::vector<deck_gyro::Pad> present_pads(SDL_JoystickID gone=0){
+ std::vector<deck_gyro::Pad> v;
+ int n=0;SDL_JoystickID* ids=SDL_GetGamepads(&n);
+ for(int i=0;i<n;i++)if(ids[i]!=gone)v.push_back({(uint32_t)ids[i],SDL_GetGamepadVendorForID(ids[i]),SDL_GetGamepadProductForID(ids[i])});
+ SDL_free(ids);
+ return v;
+}
+static deck_gyro::Role deck_role(SDL_JoystickID id,SDL_JoystickID gone=0){
+ if(!g_deck_gyro)return deck_gyro::Role::kController;
+ const deck_gyro::Pad pad{(uint32_t)id,SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id)};
+ return deck_gyro::role(true,pad,present_pads(gone));
+}
+// g_pads_mu held
+static void open_sensor_only_locked(SDL_JoystickID id){
+ SDL_Gamepad* pad=SDL_OpenGamepad(id);
+ if(!pad){
+  LOG("[gyro] Steam Deck: opening the built-in controller for its gyro failed (%s): Controller gyro as before (Steam Input's virtual pad has no gyro)",SDL_GetError());
+  g_deck_reported=true;return;
+ }
+ g_sensor_only[id]=pad;g_deck_reported=true;
+ const bool motion=has_motion(pad);
+ LOG("[gyro] Steam Deck: built-in controller opened for its gyro only (id %u%s); its buttons stay with Steam Input's virtual pad",
+     (unsigned)id,motion?"":", but SDL reports no gyro and accelerometer for it: Controller gyro as before");
+ if(g_sensors_on)set_sensors_locked(pad,true);
+}
+static void open_controller(SDL_JoystickID id);
+static void close_controller(SDL_JoystickID id);
+// after a controller came or went: a Deck controller that should change its role (Steam's virtual pad
+// came or went) is closed and opened again in the new one
+static void rebalance_deck(SDL_JoystickID gone=0){
+ if(!g_deck_gyro)return;
+ std::vector<SDL_JoystickID> flip;
+ {std::lock_guard lk(g_pads_mu);
+  for(const auto& p:present_pads(gone)){
+   const bool sensor=deck_role(p.id,gone)==deck_gyro::Role::kSensorOnly;
+   if((sensor&&g_controllers.contains(p.id))||(!sensor&&g_sensor_only.contains(p.id)))flip.push_back(p.id);
+  }}
+ for(SDL_JoystickID id:flip){
+  LOG("[gyro] Steam Deck: the built-in controller becomes %s",deck_role(id,gone)==deck_gyro::Role::kSensorOnly?
+      "a sensor-only device (Steam Input's virtual pad connected)":"the normal controller (no Steam Input virtual pad)");
+  close_controller(id);open_controller(id);
+ }
+}
+// one line when Steam Input's virtual pad is there but the Deck's controller never shows up (5 s)
+static void deck_watch(){
+ if(!g_deck_gyro||g_deck_reported)return;
+ static uint64_t since=0;
+ bool steam=false;
+ {std::lock_guard lk(g_pads_mu);
+  if(!g_sensor_only.empty()){g_deck_reported=true;return;}
+  for(auto [id,pad]:g_controllers)if(deck_gyro::is_steam_virtual_pad(SDL_GetGamepadVendor(pad),SDL_GetGamepadProduct(pad)))steam=true;}
+ if(!steam){since=0;return;}
+ if(!since)since=SDL_GetTicks();
+ if(SDL_GetTicks()-since<5000)return;
+ g_deck_reported=true;
+ LOG("[gyro] Steam Deck: the built-in controller did not show up next to Steam Input's virtual pad: Controller gyro has no "
+     "sensors to read (as before #566); Steam's gyro to mouse (Gyro source: Mouse) or a Cemuhook server still work");
+}
 static void open_controller(SDL_JoystickID id){
 #ifdef __ANDROID__
  if(!SDL_IsJoystickVirtual(id))phone_rumble::last_input_touch=false;
 #endif
  std::lock_guard lk(g_pads_mu);
- if(g_controllers.contains(id))return;
+ if(g_controllers.contains(id)||g_sensor_only.contains(id))return;
+ if(deck_role(id)==deck_gyro::Role::kSensorOnly){open_sensor_only_locked(id);return;}
 #ifdef __ANDROID__
  if(android_controller::odin(SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id))) {
   if(char* original=SDL_GetGamepadMappingForID(id)) {
@@ -711,6 +864,7 @@ static void open_controller(SDL_JoystickID id){
 }
 static void close_controller(SDL_JoystickID id){
  {std::lock_guard lk(g_pads_mu);
+  if(auto s=g_sensor_only.find(id);s!=g_sensor_only.end()){SDL_CloseGamepad(s->second);g_sensor_only.erase(s);LOG("[gyro] Steam Deck: built-in controller (sensors only) closed: id %u",(unsigned)id);}
   auto i=g_controllers.find(id);if(i!=g_controllers.end()){SDL_CloseGamepad(i->second);g_controllers.erase(i);LOG("[input] controller disconnected: id %u",(unsigned)id);}
   std::erase(g_order,id);
   g_rumble_controllers.erase(id);g_rumble_sent.erase(id);g_accel.erase(id);g_start_gates.erase(id);g_ident.erase(id);g_offer_pending.erase(id);
@@ -752,10 +906,14 @@ void init(){
  if(!getenv("WWHD_NO_CONTROLLERS")) {
   if(!SDL_InitSubSystem(SDL_INIT_GAMEPAD)){LOG("[input] SDL gamepad initialization: %s",SDL_GetError());return;}
   int count=0;auto* ids=SDL_GetGamepads(&count);for(int i=0;i<count;i++)open_controller(ids[i]);SDL_free(ids);
+  rebalance_deck();
   note_dominant_labels();  // before the first read, so Automatic is settled at startup
   SDL_AddEventWatch(rumble_quit_watch,nullptr);
   atexit(stop_rumble_now);  // std::exit: the game's exit(), its main thread returned
   std::thread(rumble_watchdog).detach();
+#ifndef __ANDROID__
+  steam_overlay::start();  // Gaming Mode only (gamescope): Steam's menus over the game pause the controllers
+#endif
  }
 }
 static std::string utf8(const std::u16string& text){
@@ -949,25 +1107,31 @@ void handle_event(const SDL_Event& event){
   std::lock_guard lk(g_mu);g_mouse_bindings.remove_device(event.mdevice.which);
  }
  if (!getenv("WWHD_NO_HOST_INPUT")) {
-  const bool eligible = g_prompt_window && mods::mouse_captured() && !overlay::captures() && !g_done;
+  // captured, or released for a game menu the mouse can use (issue #733, menu_pointer.h)
+  const bool eligible = g_prompt_window && mods::mouse_bindings_on() && !overlay::captures() && !g_done;
   if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP) {
    int b=event.button.button==SDL_BUTTON_LEFT?0:event.button.button==SDL_BUTTON_RIGHT?1:event.button.button==SDL_BUTTON_MIDDLE?2:event.button.button==SDL_BUTTON_X1?3:event.button.button==SDL_BUTTON_X2?4:-1;
-   if (b>=0 && event.button.which!=SDL_TOUCH_MOUSEID && game_window(event.button.windowID) &&
-       overlay::pointer_shortcut(input_map::kMouse1+b,event.type==SDL_EVENT_MOUSE_BUTTON_DOWN)) return;
-   mouse_binding_button(event.button.which,b,event.type==SDL_EVENT_MOUSE_BUTTON_DOWN,
-       eligible && event.button.which != SDL_TOUCH_MOUSEID && event.button.windowID==SDL_GetWindowID(g_prompt_window));
+   const bool down=event.type==SDL_EVENT_MOUSE_BUTTON_DOWN;
+   const bool tv=g_prompt_window&&event.button.windowID==SDL_GetWindowID(g_prompt_window)&&event.button.which!=SDL_TOUCH_MOUSEID;
+   // the click that brought the game window to the front only focuses it (menu_pointer::FocusClick, #844)
+   const bool focusing=down&&tv&&g_focus_click.press(SDL_GetTicks());
+   if (b>=0 && event.button.which!=SDL_TOUCH_MOUSEID && game_window(event.button.windowID) && !focusing &&
+       overlay::pointer_shortcut(input_map::kMouse1+b,down)) return;
+   mouse_binding_button(event.button.which,b,down,eligible && tv && !focusing);
+   if (down && b>=0 && !(eligible && tv && !focusing) && !input_map::key_users(input_map::current(),input_map::kMouse1+b).empty())
+    note_ignored_mouse(b,menu_pointer::ignored_mouse_press(overlay::captures()||g_done,tv,focusing,mods::mouse_bindings_on()));
   }
   if(event.type==SDL_EVENT_MOUSE_WHEEL) {
    float y=event.wheel.y; if(event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED)y=-y;
    if (y!=0 && event.wheel.which!=SDL_TOUCH_MOUSEID && game_window(event.wheel.windowID) &&
        overlay::pointer_shortcut(y>0?input_map::kWheelUp:input_map::kWheelDown,true)) return;
-   mouse_binding_wheel(y,eligible && event.wheel.which != SDL_TOUCH_MOUSEID && event.wheel.windowID==SDL_GetWindowID(g_prompt_window) && !mods::first_person_wheel());
+   mouse_binding_wheel(y,eligible && event.wheel.which != SDL_TOUCH_MOUSEID && event.wheel.windowID==SDL_GetWindowID(g_prompt_window) && !mods::mouse_wheel_owned());
   }
  }
  if(overlay::captures())mods::update_mouse();
  else if(mods::handle_mouse_event(event))return;
- if(event.type==SDL_EVENT_GAMEPAD_ADDED&&!getenv("WWHD_NO_CONTROLLERS")){open_controller(event.gdevice.which);note_dominant_labels();}
- if(event.type==SDL_EVENT_GAMEPAD_REMOVED)close_controller(event.gdevice.which);
+ if(event.type==SDL_EVENT_GAMEPAD_ADDED&&!getenv("WWHD_NO_CONTROLLERS")){open_controller(event.gdevice.which);rebalance_deck();note_dominant_labels();}
+ if(event.type==SDL_EVENT_GAMEPAD_REMOVED){close_controller(event.gdevice.which);rebalance_deck(event.gdevice.which);}
  // a device SDL sees only as a joystick (no gamepad mapping) is not used; say so for bug reports (#556)
  if(event.type==SDL_EVENT_JOYSTICK_ADDED&&!SDL_IsGamepad(event.jdevice.which)){
   const char* n=SDL_GetJoystickNameForID(event.jdevice.which);
@@ -979,7 +1143,8 @@ void handle_event(const SDL_Event& event){
   LOG("[overlay] focus %s window %s id %u timestamp %llu",event.type==SDL_EVENT_WINDOW_FOCUS_LOST?"lost":"gained",window_name(event.window.windowID),event.window.windowID,(unsigned long long)event.window.timestamp);
  if(trace&&(event.type==SDL_EVENT_KEY_DOWN||event.type==SDL_EVENT_KEY_UP)&&(event.key.scancode==SDL_SCANCODE_F1||event.key.scancode==SDL_SCANCODE_ESCAPE))
   LOG("[overlay] key %s %s window %s id %u timestamp %llu repeat %d",SDL_GetScancodeName(event.key.scancode),event.type==SDL_EVENT_KEY_DOWN?"down":"up",window_name(event.key.windowID),event.key.windowID,(unsigned long long)event.key.timestamp,event.key.repeat);
- if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST){release_keys();overlay::focus_lost();}
+ if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST){release_keys();overlay::focus_lost();g_focus_click.focus_lost();}
+ if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED&&g_prompt_window&&event.window.windowID==SDL_GetWindowID(g_prompt_window))g_focus_click.focus_gained(SDL_GetTicks());
  if(text_entry_event(event))return;
  if(g_done){
   if(event.type==SDL_EVENT_KEY_DOWN){
@@ -1030,6 +1195,7 @@ void handle_event(const SDL_Event& event){
 void update(){
  update_overlay_window(SDL_GetKeyboardFocus());
  update_front();  // the game window in front (TV or GamePad), before this poll reads the controllers
+ update_steam_menu();  // Steam's menus over the game (Gaming Mode): the controllers pause like in the background
  const bool own_focus=window_focus::keyboard_and_mouse(g_front.load(std::memory_order_relaxed));
  g_gameplay_focus.store(own_focus&&!text_prompt_active(),std::memory_order_relaxed);
  g_window_focus.store(own_focus,std::memory_order_relaxed);
@@ -1041,6 +1207,7 @@ void update(){
  mods::update_mouse();
  apply_rumble();
  update_sensors();
+ deck_watch();
 #ifdef __ANDROID__
  update_device_sensors();
 #endif
@@ -1083,6 +1250,7 @@ void update(){
  std::vector<std::pair<SDL_JoystickID,overlay::PadValues>> devices;
  // no game window in front and the background option off: the controllers are idle (window_focus.h)
  const bool live=controller_values_live();
+ const bool home=read_home_button(current.home_button);
  for(auto [id,pad]:g_controllers){
   if(!SDL_GamepadConnected(pad))continue;
   std::array<float,kPadCount> d{};
@@ -1090,7 +1258,7 @@ void update(){
   auto button=[&](SDL_GamepadButton b,int p){put(p,SDL_GetGamepadButton(pad,b)?1.f:0.f);};
   button(SDL_GAMEPAD_BUTTON_SOUTH,kPadA);button(SDL_GAMEPAD_BUTTON_EAST,kPadB);button(SDL_GAMEPAD_BUTTON_WEST,kPadX);button(SDL_GAMEPAD_BUTTON_NORTH,kPadY);
   button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,kPadLB);button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,kPadRB);
-  button(SDL_GAMEPAD_BUTTON_START,kPadMenu);button(SDL_GAMEPAD_BUTTON_BACK,kPadOptions);button(SDL_GAMEPAD_BUTTON_GUIDE,kPadHome);
+  button(SDL_GAMEPAD_BUTTON_START,kPadMenu);button(SDL_GAMEPAD_BUTTON_BACK,kPadOptions);if(home)button(SDL_GAMEPAD_BUTTON_GUIDE,kPadHome);
   button(SDL_GAMEPAD_BUTTON_MISC1,kPadCapture);
   button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,kPadRightPaddle1);button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,kPadLeftPaddle1);
   button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2,kPadRightPaddle2);button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE2,kPadLeftPaddle2);
@@ -1117,7 +1285,13 @@ void update(){
  // the overlay's, so the gates count this poll as captured when the menu was open before or is after;
  // so does a poll whose input a platform shortcut took (overlay/extensions.h)
  overlay::poll_controller_shortcuts(v);
- const bool captured=captured_before||overlay::captures()||overlay::shortcut_took_input();
+ // the first poll after Steam's menu closed (issue #757): what the controller still holds then (B that
+ // closed the Quick Access menu) was Steam's, so it stays from the game until released (release_gate.h)
+ static bool steam_menu_before=false;
+ const bool steam_menu_now=g_steam_menu.load(std::memory_order_relaxed)&&!background_controllers();  // it paused them
+ const bool steam_menu_closed=steam_menu_before&&!steam_menu_now;
+ steam_menu_before=steam_menu_now;
+ const bool captured=captured_before||overlay::captures()||overlay::shortcut_took_input()||steam_menu_closed;
  std::vector<overlay::PadValues> gated;
  g_gates.combine(devices,captured,v,game,&gated);  // a reconnected pad (new id) gets a new gate
  input_map::consume_shortcut_buttons(current,v,game);
@@ -1137,7 +1311,7 @@ void update(){
  }
  // the controller in use (the overlay's confirm / back buttons follow its bindings), the setup offer on
  // a new controller's first press, and the list for Controller details
- static SDL_JoystickID active=0;
+ SDL_JoystickID& active=g_active_pad;
  std::vector<input::ControllerInfo> infos;
  for(size_t i=0;i<devices.size();i++){
   const SDL_JoystickID id=devices[i].first;
@@ -1297,8 +1471,10 @@ struct Scenario {
 };
 }  // namespace
 }  // namespace input
-namespace interp { void set_mode(int m); uint64_t logic_steps(); }
+namespace interp { void set_mode(int m); uint64_t logic_steps(); double input_step_offset(); }
 namespace test_aids { void set_origin_step(uint64_t s); void tick(double t, bool ended); }
+namespace t60 { void test_scenario_time(double t); }
+namespace ss { void test_origin_reseed(); uint64_t test_scenario_paused(uint64_t now); }
 namespace input {
 static void apply_scenario(PadState& s) {
     static Scenario sc;
@@ -1327,6 +1503,7 @@ static void apply_scenario(PadState& s) {
             LOG("[test] origin at logic step %llu (load + WWHD_TEST_ORIGIN_LOAD), logic step %llu", (unsigned long long)ol_step,
                 (unsigned long long)ol_step);
             test_aids::set_origin_step(ol_step);
+            ss::test_origin_reseed();  // (WWHD_TEST_ORIGIN_RESEED)
             return ol_step;
         }
         LOG("[test] origin at guest time %.4f s, logic step %llu", (double)timebase::now() / timebase::kTicksPerSec,
@@ -1334,7 +1511,13 @@ static void apply_scenario(PadState& s) {
         test_aids::set_origin_step(interp::logic_steps());
         return interp::logic_steps();
     }();
-    double t = (double)(interp::logic_steps() - s0) / 30.0;
+    // (true 60: the frame's input read on its first step, an in-between pass, sees the same scripted time as the 30 Hz
+    // game's read of that frame on its logic pass: the step clock, not record_step, which runs one frame ahead there)
+    // (minus a test warp's loading frames, WWHD_TEST_LOAD_SEED_HOLD only: savestate.cpp test_scenario_paused)
+    double t = (double)(interp::logic_steps() - s0 - ss::test_scenario_paused(interp::logic_steps())) / 30.0;
+#if WWHD_DECOMP
+    t60::test_scenario_time(t);  // (WWHD_T60_TEST_CONVERT_FROM)
+#endif
     static std::atomic<bool> mode_set{false}, ended{false};
     static std::atomic<int> dbg{0};
     if (getenv("WWHD_TEST_DEBUG") && dbg++ % 30 == 0) LOG("[test] t=%.3f frame %llu", t, (unsigned long long)render::frame_count());
@@ -1379,8 +1562,29 @@ static void apply_scenario(PadState& s) {
         }
     for (auto& p : sc.rsticks)
         if (t >= p.from && t < p.to) { s.rx = p.x; s.ry = p.y; }
-    for (auto& p : sc.presses)
-        if (t >= p.from && t < p.to) s.buttons |= p.bits;
+    // test aid WWHD_T60_TEST_INPUT_STEP=d (true 60 fps input; d in 30 Hz frames, 0 < d < 1):
+    // the scripted presses at step resolution. Each press window starts and ends d frames before the frame boundary at
+    // which it lands at 30 Hz, and a read sees the time of its own step (the frame's time + k / N for step k of N). At
+    // N = 1 every read is on a frame boundary, so the presses land exactly as without the aid; at N > 1 a press reaches
+    // the step it falls in (d = 0.5 at N 2: the step before the boundary).
+    static const double step_early = [] {
+        const char* e = getenv("WWHD_T60_TEST_INPUT_STEP");
+        double d = e ? atof(e) : 0.0;
+        if (d > 0.0 && d < 1.0) {
+            LOG("[test] WWHD_T60_TEST_INPUT_STEP: presses %.3f frame(s) early at step resolution", d);
+            return d / 30.0;
+        }
+        return 0.0;
+    }();
+    if (step_early > 0) {
+        auto grid = [](double x) { return std::ceil(x * 30.0 - 1e-6) / 30.0; };  // (the frame boundary it lands on)
+        const double ts = t + interp::input_step_offset() / 30.0 + 1e-9;
+        for (auto& p : sc.presses)
+            if (ts >= grid(p.from) - step_early && ts < grid(p.to) - step_early) s.buttons |= p.bits;
+    } else {
+        for (auto& p : sc.presses)
+            if (t >= p.from && t < p.to) s.buttons |= p.bits;
+    }
     // debug: WWHD_TEST_INPUT_LOG=<file> writes every change of the input the game reads, at scenario
     // time, as "t buttons lx ly rx ry": played live, it becomes a WWHD_TEST_* scenario that repeats it
     static FILE* input_log = [] {
@@ -1428,6 +1632,14 @@ PadState read() {
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
     if (no_host) s = PadState{};
+    // debug: WWHD_TEST_PAD_GAME=1 also plays WWHD_TEST_PAD's held inputs into the game as one controller with
+    // the shared bindings (scripted controller runs; WWHD_TEST_PAD alone reaches only the overlay)
+    static const bool test_pad_game = getenv("WWHD_TEST_PAD_GAME") && getenv("WWHD_TEST_PAD");
+    if (test_pad_game) {
+        float v[input_map::kPadCount] = {};
+        overlay::test_pad_values(v);
+        s = input_map::combine(s, input_map::controller_state(input_map::current(), v));
+    }
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
     s.buttons |= dsweep::pad_buttons(frame);  // a title D-sweep (setup) passes the boot's notice screen
@@ -1436,14 +1648,17 @@ PadState read() {
     for (auto& p : rsticks)
         if (frame >= p.from && frame <= p.to) { s.rx = p.x; s.ry = p.y; }
     apply_scenario(s);
-    s.buttons |= k.buttons;
+    test_input::queue().apply(s, render::frame_count());  // the world editor's press / walk_to (MCP play-testing)
+    mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
+    input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
+    input_map::merge_buttons(s, k);  // buttons, virtual inputs, the menu buttons (issue #858)
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
     s.virt |= g_touch_virt.load(std::memory_order_relaxed);  // the on-screen Jump / Moon jump buttons
-    s.virt |= k.virt;
+    input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits
     static const bool log_buttons = getenv("WWHD_LOG_BUTTONS") != nullptr;
     static uint32_t last_buttons = 0;

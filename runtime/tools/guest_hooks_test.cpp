@@ -277,15 +277,31 @@ namespace editor { bool launch_mode(){return false;} }  // a start without --edi
 #endif
 namespace story_room_paths { bool declare(const std::string&,const std::vector<story_room_path::Path>&,std::string&){return true;} bool declared(){return false;} void set_memory(uint32_t){} }  // the mod paths' records (none here)
 // Island buildings: the loader asks for the pieces its actors use (none here) and builds nothing.
+// a lamp's catch (search_find.h): the request it gets, and its answer
+namespace search_find { Request fixture_last; bool fixture_ok=true; unsigned fixture_starts=0, fixture_ticks=0;
+    void configure(uint32_t) {} bool active() {return false;} void tick(Cpu*) {++fixture_ticks;}
+    bool start(Cpu*,const Request& r,std::string& why) {++fixture_starts;fixture_last=r;if(!fixture_ok)return why="fixture",false;return true;} }
 // mod stages (mod_stages.h): none in the loader tests
 namespace mod_stages {
 static bool fixture_has_corner_map = false;
 static CornerMap fixture_corner_map;
 bool corner_map(CornerMap& out) { if (!fixture_has_corner_map) return false; out = fixture_corner_map; return true; }
+std::string resolve(const std::string&) { return {}; }
+bool find(const std::string&, Info&) { return false; }
+static uint32_t fixture_tag_actor = 0;  // the one actor the fixture's stage has
+bool actor_tag(uint32_t actor, ActorTag& out) {
+    out = ActorTag{};
+    if (!actor || actor != fixture_tag_actor) return false;
+    out.mod = "rime-observatory", out.stage = "rime", out.id = "chu-r11", out.kind = "chuchu", out.variant = "rime";
+    out.room = 11, out.appears_on_switch = 42, out.leash_m = 6;
+    return true;
+}
 void declare(const std::string&,const Value&,const std::string&,const std::string&,const std::vector<std::string>&,const std::string&,const std::string&){}
 bool declared(){return false;}
 void logic(Cpu*){}
 bool enter_stage(const std::string&,const std::string&,unsigned,unsigned){return false;}
+bool scene_switch(const std::string&,const std::string&,int,bool,std::string&){return false;}
+bool switch_state(const std::string&,const std::string&,int,bool&,std::string&){return false;}
 void set_story_actions(std::function<bool(const std::string&,const std::vector<story_notebook::StoryAction>&)>){}
 }
 namespace story_game_pieces {
@@ -310,11 +326,15 @@ bool load(const std::string&,const std::vector<story_notebook::ManifestActor>&,s
 bool load(const std::string&,const std::vector<story_notebook::ManifestActor>&,std::string&,const std::vector<std::string>&){return true;}
 bool declared(){return false;}
 bool resident_routes_declared(){return false;}
+bool searchlights_declared(){return false;}
+bool searchlight_state(const std::string&,const std::string&,SearchlightState&){return false;}
 unsigned live_kinds=0;void editor_live_kinds(){++live_kinds;}
 void set_game_calls(void (*)(Cpu*,uint32_t),uint32_t (*)(Cpu*,uint32_t,std::initializer_list<uint32_t>)){}
 void set_scratch_memory(uint32_t){}
 void set_scene_start(std::function<bool(const std::string&,const std::string&)>){}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)>){}
+void set_stage_names(std::function<std::string(const std::string&)>){}
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)>){}
 void set_appearance_open(std::function<bool(const std::string&)>){}
 // like the real install: claims a game function, which marks its byte in the hook-flag table
 static unsigned installs=0;
@@ -349,6 +369,9 @@ void set_callbacks(Resolve,Actions){}
 void set_particle_resolver(ResolveParticle){}
 bool declare(const std::string&,const std::vector<story_notebook::ManifestScene>&,std::string&){return true;}
 bool request(const std::string&,const std::string&){return false;}
+void set_stage_switch_hook(StageSwitchHook){}
+void set_condition_hook(ConditionHook){}
+bool playing(const std::string&,const std::string&){return false;}
 void tick(Cpu*,bool,unsigned){}
 void install(void (*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){++scene_installs;}
 void state_loaded(){}
@@ -360,6 +383,23 @@ bool rollback(size_t) noexcept{return true;}
 uint32_t declare_png(const std::string&,std::span<const uint8_t>,std::string&){return 0;}
 bool allocate_session(){return true;}
 bool declared(){return false;}
+}
+namespace guest_actor_textures {
+bool declare(const std::string&,const std::string&,const std::string&,unsigned,uint32_t,std::string&){return false;}
+size_t checkpoint(){return 0;}
+void rollback(size_t) noexcept{}
+bool declared(){return false;}
+int32_t bind(Cpu*,const std::string&,uint32_t,const std::string&){return kUnknownTexture;}
+bool binding_valid(const story_actor_textures::Binding&){return false;}
+void refreshed(Cpu*,uint32_t){}
+void state_loaded(){}
+}
+namespace native_texture_refresh {
+uint32_t address(){return 0x027F50F8;}
+void configure(void(*)(Cpu*,uint32_t)){}
+bool add(Observer){return false;}
+bool install(const std::function<std::string(uint32_t)>&,const std::function<void(uint32_t,void(*)(Cpu*))>&){return false;}
+bool installed(){return false;}
 }
 namespace story_prop_textures {
 bool configure(VerifyContext){return false;}
@@ -402,9 +442,31 @@ bool attack_cancel(Cpu*,const Identity&i){if(!live(i)||!combat_available)return 
 void quarantine_combat(Cpu*,const Identity&i){assert(live(i));++combat_quarantines;quarantined_token=i.token;(i.token==other.token?other_attack_live:attack_live)=false;}
 bool set_position(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.position=p;return true;}
 bool set_rotation(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;current.rotation=p;return true;}
+story_notebook::WorldPoint scale_set{1,1,1};
+bool set_scale(Cpu*,const Identity&i,story_notebook::WorldPoint p){if(!live(i)||current.scene_owned)return false;scale_set=p;return true;}
+story_notebook::WorldPoint camera_focus{};int camera_on=-1;std::string camera_type;
+bool camera_frame(Cpu*,const Identity&i,const std::string&type,story_notebook::WorldPoint p,bool lock){if(!live(i)||current.scene_owned||(!type.empty()&&type!="WindBoss"))return false;camera_type=type;camera_focus=p;camera_on=lock;return true;}
 bool set_collision(Cpu*,const Identity&i,float r,float h,bool e,bool p){if(!live(i)||current.scene_owned)return false;current.collision_radius=r;current.collision_height=h;current.collision_enabled=e;current.pushable=p;return true;}
 bool has_animation(Cpu*,const Identity&i,const std::string&clip){return live(i)&&clip=="wave";}
 bool set_animation(Cpu*c,const Identity&i,const std::string&clip,float,bool){if(!has_animation(c,i,clip))return false;current.animation=clip;return true;}
+ClipPlay played;
+bool play_clip(Cpu*c,const Identity&i,const std::string&clip,const ClipPlay&p){if(!has_animation(c,i,clip))return false;current.animation=clip;played=p;return true;}
+bool clip_speed(Cpu*,const Identity&,float speed){played.speed=speed;return true;}
+bool clip_state(Cpu*,const Identity&,ClipState&out){out={current.animation,7,30,played.speed,played.loop,true,false};return true;}
+bool clip_passed(Cpu*,const Identity&,float frame){return frame==7;}
+std::string changed_material,changed_texture;float changed_values[4]{};bool changed_shown=true;
+bool material_colour(Cpu*,const Identity&,const std::string&m,float r,float g,float b){changed_material=m;changed_values[0]=r;changed_values[1]=g;changed_values[2]=b;return true;}
+bool material_glow(Cpu*,const Identity&,const std::string&m,float glow){changed_material=m;changed_values[3]=glow;return true;}
+bool material_texture(Cpu*,const Identity&,const std::string&m,const std::string&t){changed_material=m;changed_texture=t;return true;}
+bool material_show(Cpu*,const Identity&,const std::string&m,bool shown){changed_material=m;changed_shown=shown;return true;}
+unsigned bone_index(Cpu*,const Identity&,const std::string& name){return name=="wave"?3:0;}
+std::vector<std::pair<unsigned,pose::Bone>> posed_bones;bool pose_cleared=false;
+bool set_pose(Cpu*,const Identity&,const std::vector<std::pair<unsigned,pose::Bone>>& bones){for(const auto&[i,b]:bones)if(!pose::valid(b))return false;posed_bones=bones;return true;}
+bool clear_pose(Cpu*,const Identity&){pose_cleared=true;return true;}
+bool bone_matrix(Cpu*,const Identity&,unsigned bone,std::array<float,12>& out){for(unsigned k=0;k<12;++k)out[k]=float(bone*100+k);return bone<3;}
+bool set_pose_notifications(const std::string&,const std::string&,bool){return true;}
+bool skinned_declared(){return false;}
+void material_refreshed(Cpu*,uint32_t){}
 uint32_t hit_event_address(Cpu*,const Identity&i){return live(i)?userdata+256:0;}
 uint32_t userdata_address(Cpu*,const Identity&i){return live(i)?userdata+(i.token==other.token?0x1000:0):0;}
 uint32_t behavior_handle(Cpu*,const Identity&i){return live(i)?(i.token==other.token?other_handle:handle):0;}
@@ -412,6 +474,17 @@ bool set_behavior_handle(Cpu*,const Identity&i,uint32_t value){if(!live(i))retur
 bool set_hit_notifications(const std::string&m,const std::string&id,bool){return declaration_token(m,id)!=0;}
 bool start_path(Cpu*,const Identity&i,const std::vector<story_notebook::WorldPoint>&p,float speed,bool){if(!live(i)||current.scene_owned||p.size()<2||p.size()>16||!std::isfinite(speed)||speed<=0||speed>1500)return false;for(const auto&point:p)if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z))return false;++paths_started;return true;}
 bool stop_path(Cpu*,const Identity&i){return live(i);}
+float frozen_seconds=0;uint32_t zone_mask=0xFF;ZoneSink zone_sink;
+FreezeLook freeze_look;uint32_t attack_mask=0;
+bool freeze_as(Cpu*,const Identity&,float,const FreezeLook& l){freeze_look=l;return true;}
+bool attack_zones(Cpu*,const Identity&,uint32_t mask,uint32_t damage){attack_mask=mask;return damage<=4;}
+uint32_t attack_done(Cpu*,const Identity&){return 0x101;}
+bool freeze(Cpu*,const Identity&i,float seconds){if(!live(i)||current.scene_owned||!(seconds>=0&&seconds<=60))return false;frozen_seconds=seconds;current.frozen=seconds>0;return true;}
+uint32_t frozen_frames(Cpu*,const Identity&i){return live(i)?uint32_t(frozen_seconds*30):0;}
+bool set_hit_zones(Cpu*,const Identity&i,uint32_t mask){if(!live(i)||mask>0xFF)return false;zone_mask=mask;return true;}
+bool shared_body(uint32_t actor){return actor==0x30000000u;}
+bool freeze_shared(Cpu*,uint32_t actor,float seconds){if(!shared_body(actor))return false;frozen_seconds=seconds;return true;}
+void set_zone_sink(ZoneSink sink){zone_sink=std::move(sink);}
 }
 // and so has the story notebook (story_notebook_test)
 namespace config { std::string game_dir; }
@@ -455,7 +528,7 @@ int32_t give(const std::string&,const std::string&,uint32_t,const char*,bool) {r
 int32_t take(const std::string&,const std::string&,uint32_t) {return kResultInvalid;}
 int32_t count(const std::string&,const std::string&) {return kResultInvalid;}
 int32_t used(const std::string&,const std::string&) {return kResultInvalid;}
-void set_presenter(ShowInfo) {}
+void set_presenter(ShowInfo, ShowInfo) {}
 void set_use_calls(bool (*)(const char*),int32_t (*)(const std::string&,const std::string&,uint32_t)) {}
 void note_import() {}
 bool imported() {return false;}
@@ -547,6 +620,7 @@ bool arm_get_text(uint16_t,bool) {return false;}
 namespace story_mail { bool item_get_text(uint32_t,const std::u16string*) {return false;} }
 // and so has the story progress store (story_notebook_test)
 namespace story_store {
+story_mail::Book book() { static uint8_t bytes[story_mail::kBookSize] = {}; return story_mail::Book(bytes); }  // the branch step's flag condition
 void set_progress_loaded(void(*)()) {}
 void set_memory(uint32_t) {}
 void set_game_calls(void (*)(Cpu*,uint32_t)) {}
@@ -1095,6 +1169,23 @@ int main() {
     assert(guestmods::hud::store().release("first",first_corner_image));
     assert(guestmods::hud::store().release("first",ld32(target+4)));
     mod_stages::fixture_has_corner_map=false;corner={};
+    // Enemy variants for guest mods (type 8, 224 bytes): the size and version a request must carry, the mod's own
+    // buffer only, names NUL-terminated in their fields, not found for any other actor.
+    assert(read_setting("mod-stage.actor-tag.v1",8,0,0)==224);
+    for(uint32_t i=0;i<224;i+=4)st32(target+i,0);
+    st32(target,224);st32(target+4,1);st32(target+8,0x10203040);
+    assert(read_setting("mod-stage.actor-tag.v1",7,target,224)==0);
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,223)==0);
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==224&&ld32(target+12)==0&&ld32(target+16)==0xFFFFFFFFu&&ld8(target+32)==0);
+    mod_stages::fixture_tag_actor=0x10203040;
+    assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==224&&ld32(target+12)==1&&ld32(target+16)==11&&ld32(target+20)==42&&ld32(target+24)==0xFF);
+    assert(ldf32(target+28)==6&&std::string(reinterpret_cast<char*>(mem::ptr(target+32)))=="chuchu"&&std::string(reinterpret_cast<char*>(mem::ptr(target+56)))=="rime");
+    assert(std::string(reinterpret_cast<char*>(mem::ptr(target+80)))=="chu-r11"&&std::string(reinterpret_cast<char*>(mem::ptr(target+116)))=="rime");
+    assert(std::string(reinterpret_cast<char*>(mem::ptr(target+152)))=="rime-observatory");
+    st32(target,200);assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==0);  // a wrong size is refused
+    st32(target,224);st32(target+4,2);assert(read_setting("mod-stage.actor-tag.v1",8,target,224)==0);  // a newer version too
+    assert(read_setting("mod-stage.actor-tag.v1",8,data_base+0xFFFF,224)==0);  // outside the mod's memory
+    mod_stages::fixture_tag_actor=0;
     // HUD v3 capabilities and the game's layout texts: string type only, exact sizes, a short or foreign buffer
     // left unchanged, a text at the limit refused, nothing but the named label reaches the mod.
     assert(read_setting("hud.mirrored-images.version",3,0,0)==4);
@@ -1102,6 +1193,19 @@ int main() {
     assert(read_setting("layout-message.version",3,target,4)==4&&ld32(target)==1);
     assert(read_setting("layout-message.version",1,target,4)==0&&read_setting("layout-message.version",3,target,3)==0);
     assert(read_setting("hud.mirrored-images.version",3,data_base+0xFFFE,4)==0);
+    // the game's fonts for HUD texts: the capability, and a line's width, 0 here because no game font is loaded
+    assert(read_setting("hud.game-font.version",3,0,0)==4&&read_setting("hud.game-font.version",3,target,4)==4&&ld32(target)==1);
+    assert(read_setting("hud.game-font.version",1,target,4)==0&&read_setting("hud.game-font.version",3,target,3)==0);
+    {
+        const uint32_t query=target,line=target+64;std::memcpy(mem::ptr(line),"Ophion",6);
+        auto ask=[&](uint32_t size,uint32_t version,uint32_t text,uint32_t bytes,float height){
+            st32(query,size);st32(query+4,version);st32(query+8,0x464F4E01);st32(query+12,text);st32(query+16,bytes);stf32(query+20,height);stf32(query+24,5.f);
+            return read_setting("hud.text-width.v1",9,query,28);};
+        assert(read_setting("hud.text-width.v1",9,0,0)==28);
+        assert(ask(28,1,line,6,40)==28&&ldf32(query+24)==0);
+        assert(ask(24,1,line,6,40)==0&&ask(28,2,line,6,40)==0&&ask(28,1,line,257,40)==0&&ask(28,1,0x10000000,6,40)==0&&ask(28,1,line,6,-1)==0);
+        assert(ldf32(query+24)==5.f&&read_setting("hud.text-width.v1",4,query,28)==0);
+    }
     assert(read_setting("layout-message:DungeonMapUp_00/T_FloorU_00_2F",1,0,0)==3);
     std::memset(mem::ptr(target),0x5A,8);
     assert(read_setting("layout-message:DungeonMapUp_00/T_FloorU_00_2F",1,target,2)==0&&ld8(target)==0x5A);
@@ -1223,9 +1327,90 @@ int main() {
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_attack_begin(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     c.r[3]=first_handle;c.f[1].ps0=1;c.f[2].ps0=2;c.f[3].ps0=3;guestmods::svc_actor_set_position(&c);assert(c.r[3]==1&&mod_actor::current.position.x==1);
     c.r[3]=first_handle;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;guestmods::svc_actor_set_rotation(&c);assert(c.r[3]==1&&mod_actor::current.rotation.x==10&&mod_actor::current.rotation.z==30);
+    // wwhd_actor_set_scale: the three floats reach the actor; refused while a scene has it, and for kinds whose bodies follow
+    // the declared size (mod_actor::scale_refusal)
+    c.r[3]=first_handle;c.f[1].ps0=0.4;c.f[2].ps0=0.4;c.f[3].ps0=12.5;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==1&&mod_actor::scale_set.z==12.5f&&mod_actor::scale_set.x==0.4f);
+    mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_scale(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
+    // wwhd_search_find: the lamp in r3, the lens in f1..f3, the stage in r4, room r5, point r6; a game stage goes to the
+    // catch as it is, the catch's refusal returns 0, and a bad handle or stage never reaches it
+    {
+        const bool identity=mod_actor::particle_identity;mod_actor::particle_identity=true;
+        const uint32_t stage=data_base+0x980;std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"majroom");
+        auto find=[&](uint32_t handle,uint32_t room){c.pc=data_base+0x100;c.r[3]=handle;c.r[4]=stage;c.r[5]=room;c.r[6]=2;c.f[1].ps0=10;c.f[2].ps0=20;c.f[3].ps0=30;
+            guestmods::svc_search_find(&c);return c.r[3];};
+        assert(find(first_handle,1)==1&&search_find::fixture_starts==1&&search_find::fixture_last.stage=="majroom"&&search_find::fixture_last.room==1&&
+               search_find::fixture_last.point==2&&search_find::fixture_last.lens[2]==30.f&&search_find::fixture_last.lamp==0x10008000);
+        search_find::fixture_ok=false;assert(find(first_handle,1)==0&&search_find::fixture_starts==2);search_find::fixture_ok=true;
+        assert(find(first_handle,64)==0&&find(0xDEAD,1)==0&&search_find::fixture_starts==2);
+        std::strcpy(reinterpret_cast<char*>(mem::ptr(stage)),"toolongname");assert(find(first_handle,1)==0&&search_find::fixture_starts==2);
+        mod_actor::particle_identity=identity;
+    }
+    // wwhd_light_spot: lens and spot in f1..f6, the radius in f7, the colour in r3; up to 8 a step (light_spot.h); refused
+    // with the lens on the spot
+    for(int k=0;k<9;++k){c.f[1].ps0=0;c.f[2].ps0=3000;c.f[3].ps0=0;c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[7].ps0=400;c.r[3]=0xFFF0C8;
+        guestmods::svc_light_spot(&c);assert(c.r[3]==(k<8?1u:0u));}
+    c.f[4].ps0=0;c.f[5].ps0=3000;c.f[6].ps0=0;c.r[3]=0xFFFFFF;guestmods::svc_light_spot(&c);assert(c.r[3]==0);
+    // wwhd_light_spot_strength: the strength in f8 (0.1..4); its spots count with the others of the step (8 already)
+    c.f[4].ps0=0;c.f[5].ps0=0;c.f[6].ps0=4000;c.f[8].ps0=2;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
+    c.f[8].ps0=9;c.r[3]=0xFFFFFF;guestmods::svc_light_spot_strength(&c);assert(c.r[3]==0);
+    {story_notebook::ManifestActor beam;beam.kind="mod";beam.model="cone";
+     assert(!mod_actor::scale_refusal(beam,{0.4f,0.4f,12.5f})&&!mod_actor::scale_refusal(beam,{25.5f,0.01f,1}));
+     assert(mod_actor::scale_refusal(beam,{0,1,1})&&mod_actor::scale_refusal(beam,{1,26,1})&&mod_actor::scale_refusal(beam,{1,1,NAN}));
+     auto fighter=beam;fighter.combat_enabled=true;auto prop=beam;prop.carry_enabled=true;auto object=beam;object.behaviour="raft";
+     auto grapple=beam;grapple.grapple_points.push_back({});
+     for(const auto*a:{&fighter,&prop,&object,&grapple})assert(mod_actor::scale_refusal(*a,{2,2,2}));}
+    // the boss camera: a camera type by name (or none) and/or the lock flag, a point in the actor's space
+    std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"WindBoss");
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=5;c.f[2].ps0=400;c.f[3].ps0=70;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type=="WindBoss"&&mod_actor::camera_on==0&&mod_actor::camera_focus.y==400&&mod_actor::camera_focus.z==70);
+    c.r[3]=first_handle;c.r[4]=0;c.r[5]=1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==1&&mod_actor::camera_type.empty()&&mod_actor::camera_on==1);
+    c.r[3]=first_handle;c.r[4]=0;c.r[5]=2;mod_actor::camera_on=-1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
+    std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"Nowhere");c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
+    c.r[3]=0xDEADu;c.r[4]=0;c.r[5]=1;guestmods::svc_actor_camera_frame(&c);assert(c.r[3]==0&&mod_actor::camera_on==-1);
     c.r[3]=first_handle;c.r[4]=3;c.f[1].ps0=24;c.f[2].ps0=80;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==1&&mod_actor::current.collision_radius==24&&mod_actor::current.collision_height==80&&mod_actor::current.pushable);
+    // boss bodies: freeze, frozen frames, hit-zone masks, shared freeze and the state's frozen flag
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==2);
+    c.r[3]=first_handle;guestmods::svc_actor_frozen(&c);assert(c.r[3]==60);
+    st32(state,80);st32(state+4,1);assert(get(state)==1&&(ld32(state+40)&8));
+    // freezing in a way of its own, attacking zones
+    {std::string clip_name="wave";std::array<uint8_t,32> keep;std::memcpy(keep.data(),mem::ptr(state),32);std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");
+     c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;c.f[2].ps0=.5;c.f[3].ps0=1;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip==clip_name&&mod_actor::freeze_look.blend_frames==15&&mod_actor::freeze_look.tint_frames==30);
+     c.r[3]=first_handle;c.r[4]=0;c.f[2].ps0=0;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==1&&mod_actor::freeze_look.clip.empty());c.r[3]=first_handle;c.r[4]=0;c.f[3].ps0=6;guestmods::svc_actor_freeze_as(&c);assert(c.r[3]==0);
+     c.r[3]=first_handle;c.r[4]=5;c.r[5]=2;guestmods::svc_actor_attack_zones(&c);assert(c.r[3]==1&&mod_actor::attack_mask==5);c.r[3]=first_handle;guestmods::svc_actor_attack_result(&c);assert(c.r[3]==0x101);
+     std::memcpy(mem::ptr(state),keep.data(),32);}
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_freeze(&c);
+    c.r[3]=first_handle;c.f[1].ps0=-1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0&&mod_actor::frozen_seconds==2);
+    c.r[3]=first_handle;c.f[1].ps0=0;guestmods::svc_actor_freeze(&c);assert(c.r[3]==1&&!mod_actor::current.frozen);
+    c.r[3]=first_handle;c.r[4]=0x5;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==1&&mod_actor::zone_mask==5);
+    c.r[3]=first_handle;c.r[4]=0x100;guestmods::svc_actor_hit_zones(&c);assert(c.r[3]==0&&mod_actor::zone_mask==5);
+    c.pc=data_base+0x10100;c.r[3]=first_handle;c.f[1].ps0=1;guestmods::svc_actor_freeze(&c);assert(c.r[3]==0);c.pc=data_base+0x100;
+    c.r[3]=0x30000000u;c.f[1].ps0=3;guestmods::svc_actor_freeze_shared(&c);assert(c.r[3]==1&&mod_actor::frozen_seconds==3);
+    c.r[3]=0x30001000u;c.f[1].ps0=3;guestmods::svc_actor_freeze_shared(&c);assert(c.r[3]==0);
+    c.r[3]=data_base+0x100;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==0);  /* not a function of the module */
+    c.r[3]=0;guestmods::svc_actor_zone_listen(&c);assert(c.r[3]==1);
     c.r[3]=first_handle;c.r[4]=4;guestmods::svc_actor_set_collision(&c);assert(c.r[3]==0);
     std::strcpy(reinterpret_cast<char*>(mem::ptr(state)),"wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=1;c.f[1].ps0=.5;guestmods::svc_actor_set_animation(&c);assert(c.r[3]==1&&mod_actor::current.animation=="wave");
+    // bones from code
+    {std::array<uint8_t,96> keep;std::memcpy(keep.data(),mem::ptr(state),96);
+     c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_bone(&c);assert(c.r[3]==3);
+     std::memset(mem::ptr(state),0,96);st32(state,2);st32(state+4,31);stf32(state+8,.5f);stf32(state+24,1);stf32(state+28,10);stf32(state+40,2);st32(state+44,1);
+     c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_pose(&c);assert(c.r[3]==1&&mod_actor::posed_bones.size()==2&&mod_actor::posed_bones[0].first==1&&mod_actor::posed_bones[0].second.flags==31&&mod_actor::posed_bones[0].second.weight==.5f&&mod_actor::posed_bones[0].second.rotation[3]==1&&mod_actor::posed_bones[0].second.translation[0]==10&&mod_actor::posed_bones[0].second.scale==2&&mod_actor::posed_bones[1].first==0&&mod_actor::posed_bones[1].second.flags==0);
+     for(const auto&[at,count]:{std::pair{state,0u},{state,65u},{state+2,1u},{0u,1u}}){c.r[3]=first_handle;c.r[4]=at;c.r[5]=count;guestmods::svc_actor_pose(&c);assert(c.r[3]==0);}
+     st32(state+44,0);c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_pose(&c);assert(c.r[3]==0); // bone 0: the name wasn't found
+     c.r[3]=first_handle;c.r[4]=2;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==1&&ldf32(state+44)==111);c.r[3]=first_handle;c.r[4]=0;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==0);c.r[3]=first_handle;c.r[4]=9;c.r[5]=state;guestmods::svc_actor_bone_matrix(&c);assert(c.r[3]==0);
+     c.r[3]=first_handle;guestmods::svc_actor_pose_clear(&c);assert(c.r[3]==1&&mod_actor::pose_cleared);std::memcpy(mem::ptr(state),keep.data(),96);}
+    // materials from code
+    c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=.5;c.f[2].ps0=1;c.f[3].ps0=2;guestmods::svc_actor_material_color(&c);assert(c.r[3]==1&&mod_actor::changed_material=="wave"&&mod_actor::changed_values[0]==.5f&&mod_actor::changed_values[2]==2);
+    c.r[3]=first_handle;c.r[4]=state;c.f[1].ps0=3;guestmods::svc_actor_material_glow(&c);assert(c.r[3]==1&&mod_actor::changed_values[3]==3);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_material_show(&c);assert(c.r[3]==1&&!mod_actor::changed_shown);c.r[3]=first_handle;c.r[4]=state;c.r[5]=2;guestmods::svc_actor_material_show(&c);assert(c.r[3]==0);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=state;guestmods::svc_actor_material_texture(&c);assert(c.r[3]==1&&mod_actor::changed_texture=="wave");c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;guestmods::svc_actor_material_texture(&c);assert(c.r[3]==1&&mod_actor::changed_texture.empty());
+    c.r[3]=first_handle;c.r[4]=0;guestmods::svc_actor_material_glow(&c);assert(c.r[3]==0);
+    // clips from code: arguments in, the state out
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=3;c.f[1].ps0=.5;c.f[2].ps0=-1.5;c.f[3].ps0=12;guestmods::svc_actor_play(&c);assert(c.r[3]==1&&mod_actor::played.blend_frames==15&&mod_actor::played.speed==-1.5f&&mod_actor::played.start==12&&mod_actor::played.loop&&mod_actor::played.restart);
+    c.r[3]=first_handle;c.r[4]=state;c.r[5]=4;guestmods::svc_actor_play(&c);assert(c.r[3]==0);c.r[3]=first_handle;c.r[4]=state;c.r[5]=0;c.f[1].ps0=3;guestmods::svc_actor_play(&c);assert(c.r[3]==0);
+    c.r[3]=first_handle;c.f[1].ps0=2;guestmods::svc_actor_play_speed(&c);assert(c.r[3]==1&&mod_actor::played.speed==2);
+    c.r[3]=first_handle;c.f[1].ps0=7;guestmods::svc_actor_clip_passed(&c);assert(c.r[3]==1);c.r[3]=first_handle;c.f[1].ps0=8;guestmods::svc_actor_clip_passed(&c);assert(c.r[3]==0);
+    {std::array<uint8_t,64> keep;std::memcpy(keep.data(),mem::ptr(state),64);st32(state,64);st32(state+4,1);c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_clip_get(&c);assert(c.r[3]==1&&ldf32(state+8)==7&&ldf32(state+12)==30&&ldf32(state+16)==2&&ld32(state+20)==3&&!std::strcmp(reinterpret_cast<const char*>(mem::ptr(state+24)),"wave"));
+     st32(state,60);c.r[3]=first_handle;c.r[4]=state;guestmods::svc_actor_clip_get(&c);assert(c.r[3]==0);std::memcpy(mem::ptr(state),keep.data(),64);}
     mod_actor::current.scene_owned=true;c.r[3]=first_handle;guestmods::svc_actor_set_position(&c);assert(c.r[3]==0);mod_actor::current.scene_owned=false;
     actor_saved=c;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Execute,nullptr);
     assert(memcmp(&actor_saved,&c,sizeof c)==0&&actor_calls.back().dt==1.0/30.0);
@@ -1235,7 +1420,11 @@ int main() {
     mod_actor::Hit hit;hit.sequence=9;hit.attack_type=0x80;hit.attack_power=3;hit.source_kind=1;hit.position={4,5,6};hit.reaction={7,8,9};
     guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);
     const uint32_t packet=mod_actor::userdata+256;
-    assert(actor_calls.back().function==data_base+0xD0&&actor_calls.back().args[2]==packet&&ld32(packet)==64&&ld32(packet+4)==1&&ld32(packet+8)==9&&ld32(packet+24)==0&&u32_as_f32(ld32(packet+28))==4&&ld32(packet+60)==0);
+    assert(actor_calls.back().function==data_base+0xD0&&actor_calls.back().args[2]==packet&&ld32(packet)==64&&ld32(packet+4)==1&&ld32(packet+8)==9&&ld32(packet+24)==0&&u32_as_f32(ld32(packet+28))==4&&ld32(packet+52)==0&&ld32(packet+56)==0&&ld32(packet+60)==16); /* body cylinder, weapon other (0x80), Link */
+    hit.zone=3;hit.weapon=2;hit.flags=0x13;hit.attack_type=0x80040;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);
+    assert(actor_calls.back().function==data_base+0xD0&&ld32(packet+12)==0x80040&&ld32(packet+52)==3&&ld32(packet+56)==2&&ld32(packet+60)==0x13);
+    hit.zone=0;hit.weapon=0;hit.flags=0;hit.attack_type=2;guestmods::behavior_sink(&c,mod_actor::address,mod_actor::BehaviorEvent::Hit,&hit);assert(ld32(packet+56)==1);
+    hit.attack_type=0x80;
     // Packed paths accept own static data and live userdata only.
     auto walk=[&](uint32_t pointer,uint32_t count,uint32_t loop,float speed){c.pc=data_base+0x100;c.r[3]=first_handle;c.r[4]=pointer;c.r[5]=count;c.r[6]=loop;c.f[1].ps0=speed;guestmods::svc_actor_walk(&c);return c.r[3];};
     for(unsigned i=0;i<6;++i){stf32(state+i*4,float(i));stf32(mod_actor::userdata+i*4,float(i));}

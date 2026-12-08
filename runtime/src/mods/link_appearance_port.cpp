@@ -31,6 +31,7 @@
 
 #include "../input.h"
 #include "../runtime.h"
+#include "../guest_pointer.h"
 #include "../savestate.h"
 #include "console_language.h"
 #include "game_look.h"
@@ -181,17 +182,8 @@ void wear(Tex& t, uint32_t ftex, const Look& look) {
     if (trace()) LOG("[appearance] %s: %s (copy %08X)", m.texture.c_str(), to_text(look).c_str(), t.img[k]);
 }
 
-// all textures back to the game's own (the look cleared, Link.bfres gone or another model in it)
 bool g_worn_any = false;
 int g_wanted = 0;  // frames left that another part wants Link's textures found (want_textures)
-void put_all_back() {
-    const uint32_t base = g_base.load();
-    for (Tex& t : g_tex)
-        if (t.worn_img && base && ftex_ok(base + t.m->ftex, *t.m)) put_back(t, base + t.m->ftex);
-        else t.worn_img = t.worn_mip = 0, t.made = Look{};
-    if (g_worn_any) LOG("[appearance] Link's own colours");
-    g_worn_any = false;
-}
 
 void apply(const Look& look) {
     // nothing to show and nothing shown: nothing at all (the masks are not even made)
@@ -381,7 +373,7 @@ bool stage_start(Cpu* c, std::string& why) {
     if (story_scenes::active()) return why = "a mod scene is running", false;
     const uint32_t play = call(c, kPlayFn), camera = call(c, kCameraFn);
     const uint32_t link = play ? ld32(play + kPlayer) : 0;
-    if (!play || !camera || !link) return why = "Link is not in the scene", false;
+    if (!play || !mem::in_mem2(camera) || !link) return why = "Link is not in the scene", false;
     if (ld8(play + kMode) || ld8(play + kOrderCount)) return why = "an event is running", false;
     // a compulsory event without an event script (as the editor's fly camera and mod scenes start it): Link
     // stands still, no stage or save flags are involved
@@ -457,10 +449,11 @@ void test_overlay(const std::string& path) {
         float* d = &px[(size_t(y) * size_t(w) + size_t(x)) * 4];
         d[0] = r * a + d[0] * (1 - a), d[1] = g * a + d[1] * (1 - a), d[2] = b * a + d[2] * (1 - a), d[3] = a + d[3] * (1 - a);
     };
+    const float anchor_extra = aspect::hud_anchor_extra(1280);
     for (const auto& list : guestmods::hud::store().snapshot(0)) {
         if (list->owner != kOwner) continue;
         for (const Command& c : list->commands) {
-            const auto a = guestmods::hud::anchored(c.x, c.y, c.anchor, w, h, 1280, 720), b = guestmods::hud::anchored(c.x + c.w, c.y + c.h, c.anchor, w, h, 1280, 720);
+            const auto a = guestmods::hud::anchored(c.x, c.y, c.anchor, w, h, 1280, 720, anchor_extra), b = guestmods::hud::anchored(c.x + c.w, c.y + c.h, c.anchor, w, h, 1280, 720, anchor_extra);
             const float cr = float(c.rgba >> 24) / 255, cg = float(c.rgba >> 16 & 255) / 255, cb = float(c.rgba >> 8 & 255) / 255, ca = float(c.rgba & 255) / 255;
             switch (c.kind) {
             case Command::Rect:

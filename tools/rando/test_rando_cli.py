@@ -6,7 +6,9 @@ usage: test_rando_cli.py BUILD_DIR   (cmake -S tools/rando -B BUILD_DIR && cmake
 The game-file checks (the output against the official TWWHD Randomizer 1.2.0, seed by seed) need a USA game and run
 outside CI; see tools/rando/README.md.
 """
+import base64
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -75,8 +77,185 @@ class RandoCli(unittest.TestCase):
         self.cli('set', 'Progress Mail', '0')
         self.assertEqual(self.cli('get', 'Progress Mail')['value'], 0)
         self.cli('set', 'No such setting', '1', ok=False)
-        self.cli('set', 'Starting Gear', '1', ok=False)
+        self.cli('set', 'Starting Gear', '1', ok=False)  # (a list: set-gear)
         self.cli('set', 'Progress Mail', 'x', ok=False)
+
+    def test_names_of_the_pages(self):
+        # the six pages of the setup window and the game (runtime/src/randomizer_settings.h) name every setting by the
+        # names this command gives, and leave out only race mode (refused)
+        table = (Path(__file__).resolve().parents[2] / 'runtime/src/randomizer_settings.h').read_text()
+        names = re.findall(r'\{"([^"]+)", "[^"]*"\}', table)
+        s = self.cli('settings')['settings']
+        self.assertEqual([n for n in names if n not in s], [])
+        self.assertEqual([n for n in s if n not in names], ['No Spoiler Log'])
+        self.assertNotIn('Invalid Option', s)
+        # the two names the randomizer can't round-trip itself (cli_name / cli_option)
+        self.cli('set', 'Required Boss Items', '1')
+        self.assertEqual(self.cli('get', 'Required Boss Items')['value'], 1)
+        self.cli('set', 'Pig Color', '1')
+        self.assertEqual(self.cli('settings')['settings']['Pig Color']['value'], 1)
+        self.cli('set', 'PigColor', '2')
+        self.assertEqual(self.cli('get', 'Pig Color')['value'], 2)
+
+    def test_preferences_and_the_permalink(self):
+        # a setting the settings command marks in_permalink changes the permalink; the others (preferences) never do
+        self.cli('set-seed', 'WWHDTest')
+        s = self.cli('settings')['settings']
+        base = self.cli('permalink')['permalink']
+        for name, d in s.items():
+            if name == 'No Spoiler Log':
+                continue
+            other = d['min'] if d['value'] != d['min'] else d['max']
+            self.cli('set', name, str(other))
+            changed = self.cli('permalink')['permalink'] != base
+            self.cli('load-permalink', base)  # (back; Remove Swords also took the sword out of the starting items)
+            self.assertEqual(changed, d['in_permalink'], name)
+        self.assertEqual(self.cli('permalink')['permalink'], base)
+
+    def test_settings_to_permalink_round_trip(self):
+        # what the game's Settings > Randomizer does (set, then the randomizer's own permalink): a fresh work folder that
+        # loads that permalink has the same settings and gives the same permalink
+        self.cli('preset', 'standard')
+        self.cli('set-seed', 'RoundTrip')
+        chosen = {'Randomize Dungeon Entrances': 1, 'Randomize Boss Entrances': 1, 'Randomize Miniboss Entrances': 1,
+                  'Randomize Cave Entrances': 2, 'Randomize Door Entrances': 1, 'Randomize Misc Entrances': 1,
+                  'Mix Caves': 1, 'Decouple Entrances': 1, 'Random Start Island': 1, 'Dungeon Small Keys': 4,
+                  'Num Required Dungeons': 3, 'Required Boss Items': 1, 'Path Hints': 5, 'Starting HC': 6,
+                  'Start With Random Item Sliding Item': 1, 'Progress Mail': 1, 'Damage Multiplier': 4}
+        for name, v in chosen.items():
+            self.cli('set', name, str(v))
+        mine = self.cli('settings')
+        self.assertEqual(mine['preset'], '')
+        other = Cli(Path(self.tmp.name) / 'other')
+        other('load-permalink', mine['permalink'])
+        theirs = other('settings')
+        self.assertEqual(theirs['permalink'], mine['permalink'])
+        self.assertEqual(theirs['seed'], 'RoundTrip')
+        values = lambda r: {n: d['value'] for n, d in r['settings'].items() if d['in_permalink']}
+        self.assertEqual(values(theirs), values(mine))
+        for name, v in chosen.items():
+            self.assertEqual(theirs['settings'][name]['value'], v, name)
+
+    def gear(self, cli=None):
+        return {g['name']: g['count'] for g in (cli or self.cli)('settings')['starting_gear']}
+
+    def test_starting_gear(self):
+        r = self.cli('settings')
+        gear = {g['name']: g for g in r['starting_gear']}
+        self.assertEqual({n for n, g in gear.items() if g['count']},
+                         {'Progressive Sword', 'Progressive Shield', 'Ballad of Gales', 'Song of Passing',
+                          'Progressive Magic Meter', 'Progressive Sail'})  # (the randomizer's default)
+        self.assertEqual((gear['Progressive Sword']['max'], gear['Progressive Bow']['max'], gear['Telescope']['max'],
+                          gear['Dragon Roost Cavern Small Key']['max']), (4, 3, 1, 4))
+        self.assertEqual(gear['Progressive Sword']['group'], 'Equipment')
+        self.assertEqual(len(gear), 74)
+        self.assertNotIn('Wind Waker', gear)  # (every game starts with it; no permalink carries it)
+        self.assertEqual(r['preset'], 'standard')
+        self.cli('set-seed', 'GearTest')
+        base = self.cli('permalink')['permalink']
+        self.cli('set-gear', 'Progressive Sword', '0')
+        r = self.cli('settings')
+        self.assertEqual(r['preset'], '')  # not the preset any more
+        self.assertNotEqual(r['permalink'], base)
+        self.assertEqual(self.gear()['Progressive Sword'], 0)
+        self.cli('set-gear', 'Progressive Sword', '5', ok=False)
+        self.cli('set-gear', 'Progressive Sword', '-1', ok=False)
+        self.cli('set-gear', 'Wind Waker', '1', ok=False)
+        self.cli('set-gear', 'No such item', '1', ok=False)
+        self.cli('gear', 'none')
+        self.assertEqual(set(self.gear().values()), {0})
+        self.cli('gear', 'default')
+        self.assertEqual(self.cli('permalink')['permalink'], base)
+        self.assertEqual(self.cli('settings')['preset'], 'standard')
+        self.cli('gear', 'some', ok=False)
+
+    def test_starting_gear_round_trip(self):
+        # every item at its most, then a few: a fresh work folder that loads the permalink has the same gear
+        self.cli('set-seed', 'GearTrip')
+        for case in ('max', 'some'):
+            want = {}
+            for g in self.cli('settings')['starting_gear']:
+                want[g['name']] = g['max'] if case == 'max' else (g['max'] // 2)
+                self.cli('set-gear', g['name'], str(want[g['name']]))
+            self.assertEqual(self.gear(), want)
+            other = Cli(Path(self.tmp.name) / ('other-' + case))
+            other('load-permalink', self.cli('permalink')['permalink'])
+            self.assertEqual(self.gear(other), want, case)
+            self.assertEqual(other('permalink')['permalink'], self.cli('permalink')['permalink'])
+
+    def test_swordless_starting_gear(self):
+        self.cli('set-seed', 'Swordless')
+        with_sword = self.cli('permalink')['permalink']
+        self.cli('set-gear', 'Progressive Sword', '2')
+        self.cli('set-gear', 'Hurricane Spin', '1')
+        self.cli('set', 'Remove Swords', '1')  # takes the swords out
+        gear = {g['name']: g for g in self.cli('settings')['starting_gear']}
+        self.assertEqual((gear['Progressive Sword']['count'], gear['Progressive Sword']['max']), (0, 0))
+        self.assertEqual((gear['Hurricane Spin']['count'], gear['Hurricane Spin']['max']), (0, 0))
+        r = self.cli('set-gear', 'Progressive Sword', '1', ok=False)
+        self.assertIn('swordless', r['error'])
+        self.cli('gear', 'default')  # the default without the sword
+        self.assertEqual(self.gear()['Progressive Sword'], 0)
+        self.assertEqual(self.gear()['Progressive Shield'], 1)
+        swordless = self.cli('permalink')['permalink']
+        self.cli('set', 'Remove Swords', '0')
+        no_sword = self.cli('permalink')['permalink']
+        # a permalink that is swordless and starts with the sword (the bits of both): refused, nothing changed
+        a, b, c = (base64.b64decode(x) for x in (with_sword, swordless, no_sword))
+        both = base64.b64encode(bytes(x ^ y ^ z for x, y, z in zip(a, b, c))).decode()
+        r = self.cli('load-permalink', both, ok=False)
+        self.assertIn('swordless', r['error'])
+        self.assertEqual(self.cli('permalink')['permalink'], no_sword)
+        self.cli('load-permalink', swordless)
+        self.assertEqual(self.cli('get', 'Remove Swords')['value'], 1)
+
+    def test_excluded_locations(self):
+        r = self.cli('settings')
+        locs = r['locations']
+        self.assertEqual(len(locs), 344)
+        self.assertEqual(locs[0]['group'], 'Dragon Roost Cavern')  # the dungeons first
+        self.assertEqual(r['other_excluded'], [])
+        names = {l['name'] for l in locs}
+        self.assertNotIn("Ganon's Tower - Defeat Ganondorf", names)
+        self.assertFalse([l for l in locs if 'Old Man Ho Ho' in l['name']])
+        self.assertEqual({l['name'] for l in locs if l['excluded']},
+                         {"Mailbox - Beedle's Gold Membership Reward", "Mailbox - Beedle's Silver Membership Reward",
+                          'Outset Island - Orca Hit 500 Times'})  # (the randomizer's default)
+        self.assertTrue(all(l['name'].startswith(l['group']) for l in locs))
+        self.cli('set-seed', 'Excluded')
+        base = self.cli('permalink')['permalink']
+        drc = [l['name'] for l in locs if l['group'] == 'Dragon Roost Cavern']
+        self.cli('exclude', '1', *drc)
+        self.cli('exclude', '0', 'Outset Island - Orca Hit 500 Times')
+        r = self.cli('settings')
+        self.assertEqual(r['preset'], '')
+        want = {l['name'] for l in r['locations'] if l['excluded']}
+        self.assertEqual(len(want), len(drc) + 2)
+        other = Cli(Path(self.tmp.name) / 'other')
+        other('load-permalink', r['permalink'])
+        self.assertEqual({l['name'] for l in other('settings')['locations'] if l['excluded']}, want)
+        self.assertEqual(other('permalink')['permalink'], r['permalink'])
+        self.cli('exclude', '1', 'No such place', ok=False)
+        self.cli('exclude', '2', drc[0], ok=False)
+        self.cli('exclusions', 'all', ok=False)
+        self.cli('exclusions', 'none')
+        self.assertFalse([l for l in self.cli('settings')['locations'] if l['excluded']])
+        self.cli('exclusions', 'default')
+        self.assertEqual(self.cli('permalink')['permalink'], base)
+        # one no group offers (always progress): still excluded and listed apart
+        self.cli('exclude', '1', "Ganon's Tower - Defeat Ganondorf")
+        self.assertEqual(self.cli('settings')['other_excluded'], ["Ganon's Tower - Defeat Ganondorf"])
+
+    def test_preset_of_the_settings(self):
+        for name in ('beginner', 'everything', 'standard'):
+            self.cli('preset', name)
+            self.assertEqual(self.cli('settings')['preset'], name)
+        self.cli('set', 'Camera', '1')  # a preference: still the preset
+        self.assertEqual(self.cli('settings')['preset'], 'standard')
+        self.cli('set', 'Randomize Dungeon Entrances', '1')
+        self.assertEqual(self.cli('settings')['preset'], '')
+        self.cli('set', 'Randomize Dungeon Entrances', '0')
+        self.assertEqual(self.cli('settings')['preset'], 'standard')
 
     def test_seed_and_permalink(self):
         self.cli('set-seed', 'WWHDTest')

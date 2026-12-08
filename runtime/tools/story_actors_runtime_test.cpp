@@ -33,6 +33,9 @@
 #include "mods/story_treasure.h"
 #include "mods/story_resident_routes.h"
 #include "mods/story_world_placement.h"
+#include "mods/search_find.h"
+#include "mods/mod_stages.h"
+#include "savestate.h"
 #include "runtime.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -207,6 +210,10 @@ int32_t count(const std::string&,const std::string&){return item_count;}
 }
 namespace story_treasure {bool installed(){return false;}}
 namespace story_scenes {bool scenes_active=false;void trigger(const std::string&,const std::string&,const std::string&,unsigned){++talk_finishes;}bool active(){return scenes_active;}}
+// a mod lamp's searchlight (story_actors.cpp mod_searchlights): its stage switch, catch and Link's place, unused here
+namespace mod_stages {bool switch_state(const std::string&,const std::string&,int,bool& on,std::string&){on=false;return false;}std::string resolve(const std::string&){return {};}}
+namespace search_find {bool start(Cpu*,const Request&,std::string& why){why="test";return false;}bool active(){return false;}}
+namespace ss {LinkPlace link_place(){return {};}}
 int main(int argc,char** argv){
     map_guest(0x101B0000,0x10000);map_guest(0x101F0000,0x10000);map_guest(0x10460000,0x30000);map_guest(kArena,0x100000);map_guest(0x60000000,0x20000);
     st32(0x101F84DC,kSave);st32(0x1046F0B0+0x5B34,kArena+0x7000);for(unsigned room=0;room<4;++room)st32(0x1047E8F0+room*0x22C,1000+room);std::memcpy(mem::ptr(0x1046F0B0+0x5134),"sea",4);
@@ -446,6 +453,27 @@ int main(int argc,char** argv){
         assert(std::memcmp(before.data(),mem::ptr(kSave),before.size())==0);
         std::puts("Ym1 seated initializer, guarded native closure, restore latch, isolation and delete passed");return 0;
     }
+    if(argc==2&&std::strcmp(argv[1],"--own-stage")==0){
+        // "stage": "stage:<id>": an actor in the package's own mod stage, resolved to the stage's game name at load;
+        // no resolver, an unbuilt stage or a bad id refuses the load
+        story_notebook::ManifestActor sign;sign.id="notice";sign.actor="sign";sign.stage="stage:keep";sign.room=2;sign.flag="read";
+        std::string why;
+        story_actors::set_stage_names(nullptr);
+        assert(!story_actors::load("test",{sign},why)&&why.find("no built stage keep")!=std::string::npos&&!story_actors::declared());
+        std::string asked;
+        story_actors::set_stage_names([&](const std::string& ref){asked=ref;return ref=="stage:test/keep"?std::string("sea"):std::string();});
+        auto other=sign;other.stage="stage:cave";
+        assert(!story_actors::load("test",{other},why)&&asked=="stage:test/cave"&&!story_actors::declared());
+        // a room the built stage doesn't have is logged (named) and the actor still loads; the rooms are asked by game name
+        std::string rooms_of;
+        story_actors::set_stage_rooms([&](const std::string& name,std::vector<unsigned>& rooms){rooms_of=name;rooms={0,1};return true;});
+        assert(story_actors::load("test",{sign},why)&&asked=="stage:test/keep"&&rooms_of=="sea");
+        story_actors::set_stage_rooms(nullptr);
+        story_actors::install([](uint32_t){return std::string{};},[](uint32_t a,void(*h)(Cpu*)){hooks[a]=h;});
+        Cpu c{};st8(kArena+0x7000+0x326,2);story_actors::native_room_loaded(&c,2);assert(created==1);  // made in "sea" room 2
+        story_actors::set_stage_names(nullptr);
+        std::puts("own mod stage actors passed");return 0;
+    }
     if(argc==2&&std::strcmp(argv[1],"--editor")==0){
         // the world editor's live changes: new actors are created, start-up-only kinds wait for a restart,
         // a refused list changes nothing, removed actors leave the game and come back on undo
@@ -460,9 +488,9 @@ int main(int argc,char** argv){
         assert(pending.size()==1&&pending[0].rfind("pot:",0)==0);
         story_actors::native_room_loaded(&c,0);assert(created==2&&story_actors::actor_address(&c,"test","box")==kActor);
         std::vector<story_notebook::ManifestActor> crowded{sign,chest};std::vector<std::string> ids;
-        for(unsigned n=0;n<16;++n){auto more=chest;more.id="box"+std::to_string(n);more.flag="opened"+std::to_string(n);crowded.push_back(more);ids.push_back(more.id);}
+        for(unsigned n=0;n<64;++n){auto more=chest;more.id="box"+std::to_string(n);more.flag="opened"+std::to_string(n);crowded.push_back(more);ids.push_back(more.id);}
         const unsigned before=created;
-        assert(!story_actors::editor_update("test",crowded,ids,why)&&why.find("16")!=std::string::npos);
+        assert(!story_actors::editor_update("test",crowded,ids,why)&&why.find("take 65 points of the 64 a room holds (65 chest x 1)")!=std::string::npos);
         story_actors::native_room_loaded(&c,0);assert(created==before);
         assert(story_actors::editor_update("test",{chest},{},why));
         // a running mod scene (native or fallback) keeps its actors until it ends

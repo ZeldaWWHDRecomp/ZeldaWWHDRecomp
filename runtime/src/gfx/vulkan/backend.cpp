@@ -90,11 +90,15 @@ extern "C" int __llvm_profile_write_file(void);
 #include "overlay/guest_hud.h"
 #ifdef WWHD_SDL_HOST
 #include "platform/input_sdl.h"
+#include "platform/mouse_sdl.h"  // the pointer in the game's menus (issue #733); SDL hosts only (it includes SDL3)
 #include "overlay/window_target.h"
 #include "platform/wayland_startup.h"
 #include <SDL3/SDL_vulkan.h>
 #endif
 #include "platform/display_rate.h"
+#if defined(_WIN32) && defined(WWHD_SDL_HOST)
+#include "platform/windows_hdr.h"
+#endif
 #include "platform/gaming_mode.h"
 #include "platform/host.h"
 #include "platform/perf_hint.h"
@@ -1373,9 +1377,6 @@ static VkResult try_initialize_submission(Renderer::Submission& slot) {
   dp.maxSets=32768;dp.poolSizeCount=std::size(sizes);dp.pPoolSizes=sizes;
   return vkCreateDescriptorPool(R.device,&dp,nullptr,&slot.descriptorPool);
 }
-void initialize_submission(Renderer::Submission& slot) {
-  vk_check(try_initialize_submission(slot),"initialize submission slot");
-}
 static void wait_record_submission(Renderer::Submission& slot) {
   // A still-signaled old fence is not evidence for a queued worker submission.
   // Wait until the CPU worker actually ended/reset/submitted this exact slot.
@@ -1471,7 +1472,7 @@ static void activate_submission(size_t index) {
   retire_submission(slot,slotReuseWait);
   R.activeSubmission=index;
   slot.gpuScopeCount=0;slot.activeRenderScope=UINT32_MAX;
-  ++R.submissionGeneration;
+  slot.activation=++R.submissionGeneration;
   R.commandPool=slot.commandPool;R.cmd=slot.cmd;R.fence=slot.fence;
   R.descriptorPool=slot.descriptorPool;
   R.uploadBlocks=std::move(slot.uploadBlocks);
@@ -1802,20 +1803,81 @@ static bool async_present();
 // SDL_GetWindowProperties is main-thread-only. Cache native HDR properties at
 // window creation and on SDL display/HDR events; swapchain creation only reads atomics.
 static std::atomic<bool> sdlDisplayHdrEnabled{false};
-static void update_hdr_properties(SDL_Window* window) {
+// The display part of the [HDR] swapchain log line (main thread writes, render thread reads).
+static std::mutex hdrDisplayLogMutex;
+static std::string hdrDisplayLog;
+static void set_hdr_display_log(std::string line) {
+  std::lock_guard<std::mutex> guard(hdrDisplayLogMutex);
+  hdrDisplayLog=std::move(line);
+}
+static std::string hdr_display_log() {
+  std::lock_guard<std::mutex> guard(hdrDisplayLogMutex);
+  return hdrDisplayLog;
+}
+#ifdef _WIN32
+static windows_hdr::Display windowsDisplay;  // main thread
+static std::atomic<int> windowsDisplayState{int(hdr::DisplayState::Unknown)};
+#endif
+// Returns true when the display's HDR state or details changed.
+static bool update_hdr_properties(SDL_Window* window, bool force=true) {
   SDL_assert(SDL_IsMainThread());
   const auto properties=SDL_GetWindowProperties(window);
-  sdlDisplayHdrEnabled=SDL_GetBooleanProperty(properties,SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN,false);
-  hdr::headroom=SDL_GetFloatProperty(properties,SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT,0.0f);
+  const bool sdlEnabled=SDL_GetBooleanProperty(properties,SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN,false);
+  const float sdlHeadroom=SDL_GetFloatProperty(properties,SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT,0.0f);
+  const float sdlWhite=SDL_GetFloatProperty(properties,SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT,0.0f);
+  const SDL_DisplayID displayId=SDL_GetDisplayForWindow(window);
+  int displayIndex=-1;
+  if(int count=0;SDL_DisplayID* displays=SDL_GetDisplays(&count)) {
+    for(int i=0;i<count;++i)if(displays[i]==displayId)displayIndex=i;
+    SDL_free(displays);
+  }
+  const char* sdlName=displayId?SDL_GetDisplayName(displayId):nullptr;
+  const bool sdlChanged=sdlDisplayHdrEnabled.exchange(sdlEnabled)!=sdlEnabled;
+  char line[640];
+#ifdef _WIN32
+  // Issue #593: SDL's flag means "peak above SDR white" and its window values stay those of the
+  // monitor the window was created on. Decide from DXGI for the monitor the window is on now.
+  void* hwnd=SDL_GetPointerProperty(properties,SDL_PROP_WINDOW_WIN32_HWND_POINTER,nullptr);
+  const bool dxgiChanged=hwnd&&windows_hdr::refresh(hwnd,force,windowsDisplay);
+  if(!hwnd)windowsDisplay=windows_hdr::Display{};
+  const auto& d=windowsDisplay;
+  const auto state=hdr::dxgi_display_state(d.found,d.colorSpace);
+  windowsDisplayState=int(state);
+  const auto decision=hdr::windows_display(state,sdlEnabled,sdlHeadroom,d.maxLuminance,d.sdrWhite);
+  hdr::headroom=decision.headroom;
+  snprintf(line,sizeof line,
+           "display %d \"%s\" (%s, %s, adapter %s); DXGI colour space %s%s; MaxLuminance %.0f nits, "
+           "full frame %.0f, min %.4f, %u bits; SDR white %s; headroom %.2f (SDL %.2f, SDL HDR flag %s, SDL SDR white x%.2f); "
+           "display HDR %s",
+           displayIndex,sdlName?sdlName:"?",d.monitor.empty()?"?":d.monitor.c_str(),d.device.empty()?"?":d.device.c_str(),
+           d.adapter.empty()?"?":d.adapter.c_str(),d.found?windows_hdr::color_space_name(d.colorSpace):"unavailable",
+           d.found?"":" (no DXGI output for this monitor; using SDL's flag)",d.maxLuminance,d.maxFullFrameLuminance,
+           d.minLuminance,d.bitsPerColor,d.sdrWhite>0?(std::to_string(int(d.sdrWhite+0.5f))+" nits").c_str():"unknown",
+           decision.headroom,sdlHeadroom,sdlEnabled?"on":"off",sdlWhite,
+           state==hdr::DisplayState::On?"on (Windows HDR)":state==hdr::DisplayState::Off?"off (Windows HDR off for this display)":
+           decision.enabled?"on (SDL)":"off (SDL)");
+  const bool changed=dxgiChanged||sdlChanged;
+#else
+  hdr::headroom=sdlHeadroom;
+  snprintf(line,sizeof line,"display %d \"%s\"; SDL HDR flag %s, headroom %.2f, SDR white x%.2f",
+           displayIndex,sdlName?sdlName:"?",sdlEnabled?"on":"off",sdlHeadroom,sdlWhite);
+  const bool changed=sdlChanged;
+#endif
+  const bool lineChanged=hdr_display_log()!=line;
+  set_hdr_display_log(line);
+  if(lineChanged)LOG("[HDR] %s",line);
+  return changed;
 }
-// Whether the display can show HDR. Linux: wlroots compositors (sway) give every surface an
+// Whether the display can show HDR. Windows: from DXGI (above), SDL's flag only when DXGI has no
+// output for the monitor. Linux: wlroots compositors (sway) give every surface an
 // sRGB preferred image description even on PQ outputs, so SDL may not report HDR there; Mesa
 // offers the HDR colour spaces only when the compositor accepts them, so those count too.
 // The HDR choice itself stays explicit. Safe to call from the render thread.
 static bool display_hdr_enabled() {
   const bool sdl=sdlDisplayHdrEnabled.load();
 #ifdef _WIN32
-  return sdl;
+  const auto state=static_cast<hdr::DisplayState>(windowsDisplayState.load());
+  return state==hdr::DisplayState::On || (state==hdr::DisplayState::Unknown && sdl);
 #else
   return sdl||hdr::formatSupported.load();
 #endif
@@ -2053,9 +2115,16 @@ static void make_swapchain(Screen &s) {
   s.hdrCompositionReady = false;
   if(&s==&R.tv) {
     hdr::pqOutput=wantPq;
-    LOG("[HDR] output %s; scRGB format %s; HDR10 PQ format %s; display HDR %s",
+#if defined(WWHD_SDL_HOST) && defined(WWHD_HDR_OUTPUT)
+    const std::string display=hdr_display_log();
+#else
+    const std::string display;
+#endif
+    LOG("[HDR] output %s; scRGB format %s; HDR10 PQ format %s; display HDR %s; HDR choice %s%s%s",
         wantPq?"HDR10 PQ":wantHdr?"scRGB FP16":"SDR",hdr::scrgbSupported.load()?"supported":"unavailable",
-        hdr::pqSupported.load()?"supported":"unavailable",hdr::displayEnabled.load()?"enabled":"disabled");
+        hdr::pqSupported.load()?"supported":"unavailable",hdr::displayEnabled.load()?"enabled":"disabled",
+        hdr::selectable(hdr::kWindowsHost,hdr::displayEnabled.load(),hdr::formatSupported.load())?"available":"unavailable",
+        display.empty()?"":"; ",display.c_str());
   }
   s.swapExtent = extent;
   vkGetSwapchainImagesKHR(R.device, sc, &n, nullptr);
@@ -2256,7 +2325,7 @@ static void prepare_secondary_snapshot() {
   if(!scan || !scan->image)return;
   prepare_secondary_drawing(*scan);
   auto draw=prepare_present_image(R.drc,secondaryAcquired->image,secondaryDrawing.snapshot,
-      sourceScreen.scanSrgb,scale_filter(),fxaa_enabled());
+      sourceScreen.scanSrgb,scale_filter(),fxaa_enabled()&&!scan->smoothed);
   if(!draw)return;
   auto& snapshot=secondaryDrawing.snapshot;
   transition_image(&snapshot,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -3554,7 +3623,14 @@ static void copy_surface_to_scan(Surface* src, uint32_t target) {
   }
   // the size the picture stands for (layout, dynres.h): the scan at the full internal resolution
   s.buildingScan->dyn = src->dyn;
+  // FXAA before the HUD (#587, reproj.cpp): the picture's scene was smoothed this frame; not again when shown
+  s.buildingScan->smoothed = target != 4 && !stereoEye && src->smoothedFrame == R.frame;
   resample(src, s.buildingScan.get(), 1);
+  // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
+  // title, stereo 3D eyes) gets them on its scan, the whole picture, after FXAA (done here too, then)
+  if (target != 4 && render::post_color_active() && src->postFrame != R.frame &&
+      reproj::color_scan(s.buildingScan.get(), render::fxaa_before_hud() && !s.buildingScan->smoothed))
+    s.buildingScan->smoothed = true;
   if (target & 1)
     draw_mod_overlay(*s.buildingScan,s.buildingScanDisplayExtent);
   mark_gpu_written(s.buildingScan.get());
@@ -3586,9 +3662,9 @@ static void frame_dumps(uint64_t frame) {
 #endif
   static const auto frames = gfx::capture_schedule::parse(getenv("WWHD_DUMP_FRAMES"));
 #ifdef WWHD_DECOMP_FAST
-  const uint64_t dumpFrame = drawoff::dump_script_frame(frame, fixed_seed::script_frame(frame));  // (test: drawoff.h)
+  uint64_t dumpFrame = drawoff::dump_script_frame(frame, fixed_seed::script_frame(frame));  // (test: drawoff.h)
 #else
-  const uint64_t dumpFrame = fixed_seed::script_frame(frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
+  uint64_t dumpFrame = fixed_seed::script_frame(frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
 #endif
   // test aid: WWHD_BG_SHADERS_DUMP=n writes the TV image of the first n frames that left a draw out
   // (Shader compile Fast) and of the two frames after each, to check what went missing
@@ -3602,7 +3678,11 @@ static void frame_dumps(uint64_t frame) {
       dump_scan(R.tv, "frame_" + std::to_string(dumpFrame) + ".png");
     }
   }
-  if (gfx::capture_schedule::contains(frames, dumpFrame)) {
+  // test aid WWHD_DUMP_PASS: only the pass the swap named (gx2_core.cpp), by its step
+  static const bool passDumps = gfx::capture_schedule::pass_select(getenv("WWHD_DUMP_PASS")) != -2;
+  const bool due = passDumps ? gfx::capture_schedule::g_pass_dump != 0 : gfx::capture_schedule::contains(frames, dumpFrame);
+  if (passDumps && due) dumpFrame = gfx::capture_schedule::g_pass_dump - 1;
+  if (due) {
     dump_scan(R.tv, "frame_" + std::to_string(dumpFrame) + ".png");
     dump_scan(R.drc, "frame_" + std::to_string(dumpFrame) + "_drc.png");
     if (getenv("WWHD_DUMP_PRESENT"))
@@ -5405,10 +5485,19 @@ static void init_device(std::vector<const char *> extensions,
       pool.slots = smooth_defaults::submission_slots(); pool.source = "phone / Steam Deck default";
     }
 #endif
-    R.submissions.resize(pool.slots);
-    submissionPoolSlots=pool.slots;
-    LOG("[vulkan] submission pool %u slots (%s%s); overflow up to %u",pool.slots,pool.source,
-        pool.adjusted ? "; invalid or out-of-range value adjusted" : "",subpool::kMaxSlots);
+    bool held=false;
+#ifdef WWHD_DECOMP_FAST
+    // "Faster rendering" (cheapib b1 with WWHD_CHEAPIB_B1_SKIP) holds the logic pass's slot out of the rotation for its
+    // in-between frames: one more slot, so the rotation keeps the chosen count, and the default rotates 5 (issue #721)
+    held=cheapib::b1_holds_slot();
+#endif
+    const bool explicitSize=std::strcmp(pool.source,"default") && std::strcmp(pool.source,"phone / Steam Deck default");
+    const unsigned slots=subpool::with_held(pool.slots,held,explicitSize);
+    R.submissions.resize(slots);
+    submissionPoolSlots=slots;
+    LOG("[vulkan] submission pool %u slots (%s%s%s); overflow up to %u",slots,pool.source,
+        pool.adjusted ? "; invalid or out-of-range value adjusted" : "",
+        slots!=pool.slots ? "; faster rendering: one held, the rest in rotation" : "",subpool::kMaxSlots);
   }
   for (auto& slot:R.submissions) {
   VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -5568,6 +5657,8 @@ void init() {
       SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
   }
 #endif
+  // Steam Deck: the built-in controller's gyro next to Steam Input's virtual pad (issue #566)
+  input::prepare_deck_gyro(smooth_defaults::steam_deck());
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO))
     exception_report::raise(SDL_GetError());
 #if defined(WWHD_HDR_OUTPUT) && !defined(_WIN32)
@@ -5989,7 +6080,7 @@ static bool gamepad_touch(const SDL_Event& event) {
       // a left button bound to a game button wins over the pointer's other users (tv_pointer.h, issue #315)
       const bool bound = event.button.which != SDL_TOUCH_MOUSEID && tv_pointer::left_button_bound();
       const bool picture = tv_pointer::picture_takes_click(bound, mods::mouse_camera());
-      if (!tv_pointer::gamepad_takes_click(bound, mods::mouse_captured())) return false;
+      if (!tv_pointer::gamepad_takes_click(bound, tv_pointer::left_binding_owns_click(mods::mouse_captured(), mods::mouse_camera(), gfx::gamepad_ui_menu()))) return false;
       {  // One screen's Off-TV Play: the GamePad picture is the game's; a talk by mouse takes it first (touch_talk.h)
         float px, py, aspect;
         if (picture && gfx::g_one_screen_off_tv.load() && tv_pointer::wanted(tv_pointer::kOwnerTalk) && gfx::game_picture_hit(nx, ny, &px, &py, &aspect)) {
@@ -6179,6 +6270,7 @@ static void quit_game() {
 #ifdef WWHD_PGO_GENERATE_BUILD
   __llvm_profile_write_file();  // instrumented build (CMake WWHD_PGO_GENERATE): _Exit skips the profile's atexit writer
 #endif
+  log_flush();  // _Exit skips the atexit flush: the queued log lines first
   std::_Exit(0);
 }
 static bool close_request(const SDL_Event& event) {
@@ -6205,8 +6297,14 @@ void run_main_loop() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
 #ifdef WWHD_HDR_OUTPUT
-      if((event.type==SDL_EVENT_WINDOW_HDR_STATE_CHANGED || event.type==SDL_EVENT_WINDOW_DISPLAY_CHANGED) &&
-         event.window.windowID==SDL_GetWindowID(R.tv.window)) {
+      // Re-check when the window moves to another monitor, its HDR state changes, displays are
+      // added, removed or reconfigured, or the window regains focus (after changing Windows'
+      // display settings); also polled below.
+      const bool tvWindowEvent=event.type>=SDL_EVENT_WINDOW_FIRST && event.type<=SDL_EVENT_WINDOW_LAST &&
+                               event.window.windowID==SDL_GetWindowID(R.tv.window);
+      if((tvWindowEvent && (event.type==SDL_EVENT_WINDOW_HDR_STATE_CHANGED || event.type==SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+                            event.type==SDL_EVENT_WINDOW_FOCUS_GAINED)) ||
+         (event.type>=SDL_EVENT_DISPLAY_FIRST && event.type<=SDL_EVENT_DISPLAY_LAST)) {
         // Auto Peak and metadata follow headroom changes without recreating the swapchain.
         update_hdr_properties(R.tv.window);
         const bool enabled=display_hdr_enabled();
@@ -6253,11 +6351,21 @@ void run_main_loop() {
             s->visible = gfx::hidden::mode().presents();  // Android shows its surface also in a hidden run
         }
     }
+#ifndef __ANDROID__
+    // issue #733 (menu_pointer.h): a game menu the mouse can use (the GamePad's touch screen where its picture
+    // shows, the item menu's settings page on the TV) frees the mouse camera's pointer (mouse_sdl.cpp)
+    gfx::display_watch_menus(true);
+    mods::set_mouse_menu(gfx::gamepad_menu_clickable() || tv_pointer::wanted(tv_pointer::kOwnerPage));
+#endif
     input::update();
 #ifndef __ANDROID__
     {
       const bool focused = R.tv.window && (SDL_GetWindowFlags(R.tv.window) & SDL_WINDOW_INPUT_FOCUS);
-      const bool keep = !focused || overlay::is_open() || mods::mouse_captured() || overlay::pointer_layer_active();
+      // ... and keeps it shown while the keyboard / mouse is in use there; a controller player's is hidden until
+      // the mouse moves
+      if (mods::take_mouse_menu_hide()) mouseUsed = std::chrono::steady_clock::now() - std::chrono::seconds(3);
+      const bool keep = !focused || overlay::is_open() || mods::mouse_captured() || overlay::pointer_layer_active() ||
+                        mods::mouse_menu_cursor() == menu_pointer::Cursor::kShow;
       // A hidden pointer shown again for the overlay (or focus loss) gets a fresh 2 s once that ends.
       if (keep && !pointerKept && pointerHidden) mouseUsed = std::chrono::steady_clock::now();
       pointerKept = keep;
@@ -6285,6 +6393,14 @@ void run_main_loop() {
     if (now - polled >= std::chrono::milliseconds(500) || polled == now) {
       polled = now;
       display_rate::poll(R.tv.window);
+#if defined(WWHD_HDR_OUTPUT) && defined(_WIN32)
+      // Windows HDR switched in Settings may reach the game without an SDL event. Cheap unless
+      // the monitor or the DXGI display configuration changed (windows_hdr::refresh).
+      if(update_hdr_properties(R.tv.window,false)) {
+        const bool enabled=display_hdr_enabled();
+        if(hdr::displayEnabled.exchange(enabled)!=enabled)R.tv.resize=true;
+      }
+#endif
     }
     if (elapsed >= 0.5 && !input::text_prompt_active()) {
       uint64_t frames = gx2::flips_presented();

@@ -7,6 +7,1344 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+## v0.6.0
+
+### Thanks
+
+Thanks to everyone who sent code for this release:
+- @itsarahtonin: lighting at higher resolutions and fractional scales (#632, #749), the shadow blur without halos
+  (#702, #803), and GameCube prompts that look like the GameCube release's HUD (#751).
+- @keton: prompts that keep their look with Jump anywhere (#636), HUD placement for a narrower aspect ratio (#637), and
+  the controller's face layout for guest mods (#693).
+- @mobby45: the per-mod "Trust rebuilds" switch (#840), Beedle's Rock Spire shop in the randomizer (#865), and the
+  Tingle Bottle message (#868).
+- @radialmonster: the decomp version's Windows tools and source pin (#679, #680), a Vulkan depth-copy fix (#716),
+  40 unused functions removed (#719), and loading a portable state from the title screen (#738).
+- @Pyronewbic: the Linux decomp version's in-game rebuild no longer overwrites the running game's libSDL3 (#918).
+
+And thanks to everyone who reported bugs, tested development builds and sent logs.
+
+### Highlight
+
+- **The decomp version: Wind Waker HD built from its decompiled source.** Next to the recompiled version, setup can
+  now build the game from the public, verified decompilation of *The Wind Waker HD*
+  ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): every decompiled game function, 22,705 of
+  them, runs as compiled C++ source instead of code translated from the game. In setup, choose **Decomp version**
+  under "Which version of the game to build" (macOS, Windows, Linux including the Steam Deck, and Android; it needs
+  the USA game); a repair or update keeps your choice, and running setup again switches back. It plays
+  the same game: in our test routes its game state matches the recompiled version's step by step. Your own copy of
+  the game is still needed, as before: the decompiled source contains none of the game's code or data, and the parts
+  the decompilation doesn't cover are recompiled from your copy when setup runs. The recompiled version stays the
+  default. Details: [docs/decomp-build.md](docs/decomp-build.md).
+- **True 60 fps game logic (decomp version)** (#633). The decomp version can now run the game's logic at a true 60 or 120 steps a second instead of drawing in-between pictures of 30 Hz
+  frames: **Graphics › Frame rate › 60 fps (true logic)** or **120 fps (true logic, experimental)**. Link, enemies,
+  the camera, effects and sound run on every step, and the game stays exactly on the 30 Hz game's path: on 36 test
+  routes (short scenes, Link's moves, four event scenes and three long play-throughs) the game state matches the
+  30 Hz game frame for frame at both rates. Off by default; a change applies at the next frame and is saved
+  (`WWHD_T60_STEPS` overrides it at start). The performance overlay shows a "True logic" line while it runs. The
+  recompiled (standard) version is unchanged; its 60 and 120 fps stay frame interpolation.
+
+### New
+- **Mod stages: the game's collision attributes on a material.** A room's `surfaces` gives a ground-model material's
+  triangles the codes Nintendo's rooms carry: a wall or roof edge Link doesn't grab (`"wall": "no_grab"`, the game's
+  wall code 2), climbing and ladder walls, abysses, what passes through (the camera, arrows, bombs, ...), no
+  shadows, and the special and material-sound codes. In the editor under a room's Surfaces, and with
+  `set_stage_field rooms/<n>/surfaces/<material>`.
+- **Mods: data searchlights closer to the fortress's.** Their light fades in and out as the fortress's lamps do (13
+  steps), their glass can glow with it (`"glass"`), they go out while an event or a demo runs and for a calm second
+  after (`"searchlights": true` on a demo keeps them), the beam is put away while the camera is inside it, `"hours"`
+  takes a mod's own `{from, to}`, and code and the editor read their state (`wwhd_searchlight_state`,
+  `searchlight_state`). (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
+- **Demos: Link's face and gaze.** A demo changes Link's face while his clip plays on (`faces`: his cutscene face, one
+  of his own player faces by number, or his own again), and his head and eyes turn to an actor or a place also during
+  his clips (`look_at` with a `position`), with the game's own head code. In the editor and MCP (`add_demo_event`
+  `faces`, `demo_choices` `link_faces`). (`docs/mod-sdk-v3.md`, demo Link.)
+- **Demos: the room's own characters.** A demo actor `"resident": "Ah"` takes over the room's Ho Ho (or a Rito, a
+  villager) as he stands, as the game's demos drive their characters: his place, angles and clips (his own or a
+  `game_clips` copy's, AhM's `arms_out`) on his own model, no second one; afterwards he goes back to his routine from
+  the demo's last pose. In the editor and MCP (`add_demo_actor` `resident`). (`docs/mod-sdk-v3.md`, demo actors.)
+- **Scenes: the game's own music.** A scene's music step can start a game track by name (`"bgm": "MBOSS"`) and fade
+  the game's music out, as the game's events do, without code. `list_game_music` lists the tracks.
+  (`docs/mod-sdk-v3.md`, scene music.)
+- **Mods: models that move on a switch.** A mod model in a mod stage can move while a switch of the stage is on and
+  back when it is off (`"switch_move"`: the court's bars that rise for a fight, a grate, a bridge), with its collision
+  and a game sound, as the game's gates move. In the world editor and MCP (`set_actor` `switch_move`).
+  (`docs/mod-sdk-v3.md`, "Models that move on a switch".)
+- **Mod stages: checkpoints.** Once Link has stood in a stage's checkpoint, a fall brings him back there, as the
+  game's doors move his restart point (`"checkpoints"`, `place_in_stage` `checkpoint`). (`docs/mod-stages.md`,
+  "Checkpoints".)
+- **Mods: a searchlight's head turns, its body stays.** A data searchlight can turn only a bone of its model (`"head"`),
+  as the fortress's lamp turns its head. (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
+- **Demos: actors that move through a message.** A demo actor with `"moves_through_hold": true` keeps moving along
+  its tracks while a demo message waits for the press (the camera and the others wait). In the editor and MCP
+  (`edit_demo_actor`). (`docs/mod-sdk-v3.md`, demo messages.)
+- **Mods: searchlights of your own, from data.** A mod lamp can work as the Forsaken Fortress's searchlight with no
+  code (`"searchlight"`): its spot sweeps a path at the game's pace, the lamp turns to it, the game's light lights it,
+  a beam model of yours stretches from the lens to it, and Link found in it is caught as in the fortress and sent to
+  a place, by night only, put out by a switch (an operator's defeat) or a flag. Check warns when a lamp's beam is cut
+  by its own tower or parapet. A skinned model's materials can glow (`import_model` and the new
+  `set_model_materials`). (`docs/mod-sdk-v3.md`, "Searchlights of your own".)
+- **World editor: a scene's camera from Blender, and many keys at once.** `import_demo_camera` takes a camera
+  animated in Blender (a `.glb` with the camera and its animation) into a demo step: its moves become the scene
+  camera's keys and its lens the field of view. `set_demo_keys` sets many keys of many lanes in one call and one undo
+  step. Both are MCP commands. (`docs/mod-editor.md`, demo commands.)
+- **Mod stages: enemies by day and by night.** An enemy, a pot, a piece of the puzzle kit or a decoration can be in a
+  stage only by day or only by night (`"time": "day"` or `"night"`), through the game's own day and night layers, as
+  its islands have their night guards. In the world editor and MCP (`place_in_stage` `time`); Check warns about a
+  switch that waits for enemies that aren't there half the day. (`docs/mod-stages.md`, "Day and night".)
+- **Mod stages: defeated enemies set a switch, alone or as a group.** Every enemy of a stage can set a switch when
+  it is defeated (`"sets"`): an Armos, ChuChu, Keese or Peahat too, which have no defeat switch in the game, through
+  the game's own "all enemies defeated" actor waiting for that one enemy. The new `enemies_dead_switch` is that actor:
+  it sets its switch when its room's enemies are defeated, or with `"group"` only the enemies of that group, so a
+  fight's foes can share a room with others that don't count. An earth shutter can wait for a group too
+  (`"opens_when_enemies_dead": "court"`). In the world editor and MCP (`place_in_stage`); Check reports a group no
+  enemy is in. (`docs/mod-stages.md`, "Defeated enemies set a switch".)
+- **Mods: the game's own smoke, flames, fire and sparks, kept going.** A mod actor or world object can keep one of
+  the game's particle effects going at a point of its own (`"emitter"`: smoke, torch-flame, fire or sparks, with a
+  rate, scale, direction and alpha), the way the game keeps its lamps burning: a chimney that smokes, a forge
+  that sparks. It is in the world editor and MCP (`set_actor` `emitter`).
+- **Mod stages: a bokoblin's defeat sets a switch.** A stage's bokoblin or darknut can turn on a switch of the stage
+  when it is defeated (`"sets"`, the enemy's own death switch), and it stays defeated; a bokoblin can also run a
+  quest's `then` like a darknut.
+- **World editor: a scene preview can be answered over MCP.** `answer_scene` presses on where a previewed scene waits
+  for the player (a line, a demo's message) and answers a choice by its option, and `scene_state` says the step's
+  kind and a choice's options.
+- **World editor: play a build through over MCP.** An MCP client can now play as a player would: `press` (the
+  game's buttons and stick, also on the title screen and at messages and choices), `walk_to` (Link walks to a
+  point), `give_item` (an item the game's own way) and `defeat_enemies` (the room's enemies die the light arrow's
+  death, with their drops and death switches, so an enemies-dead shutter opens). `read_state` reports the walk and
+  the defeat.
+- **Mods: a mod lamp catches Link as the Forsaken Fortress's searchlight does.** `wwhd_search_find` plays the
+  fortress's own catch (its event and camera, Link turning to the light, the alarm stopping) and sends Link to the
+  mod's place; a mod stage gets the catch events with `"search_events": true`.
+- **Mods: a mod model's draw distance.** A mod actor or world object can say how far away it is still drawn with
+  `"cull_far"` (the game's own cull distance, which it raises for its windmill and its ferris wheel), so cloud banks
+  and beacons seen from far no longer pop in as the camera closes in. Animated mod actors, such as a creature in a
+  cutscene, are now drawn farther by default. It is in the world editor and MCP (`set_actor` `cull_far`).
+
+- **Controls: Menu confirm and Menu back** (#858). Two new bindings on Settings › Controls › Bindings set the
+  buttons that confirm and go back in menus, separately from the A and B that Link uses in play. They cover the title
+  and file select, the pause and item menus, talks and choices, and the Settings overlay. For example, put the sword
+  on Y and still confirm with the bottom button and go back with the right one. The button pictures in menus follow
+  them. Unbound by default: the menus use A and B as before. (`docs/controller-input.md`, "Menu confirm and Menu back".)
+- **Mod demos: coloured fades.** A demo's `fade_out` and `fade_in` take a `color` ([red, green, blue], 0 to 1): a
+  flight can pass through white clouds instead of black across a stage change; the colour stays on the screen through
+  the change and the next demo fades in from it. (`docs/mod-sdk-v3.md`, "Fades and stage changes".)
+- **Mods: scale from code.** `wwhd_actor_set_scale(handle, x, y, z)` stretches a mod model each step, up to 25.5 on
+  each axis, for a searchlight beam that reaches a moving spot or anything that grows and shrinks. Actors whose bodies
+  follow their declared size (world objects, enemies, carried props, grapple points) refuse it and say why in the log.
+  (`docs/mod-sdk-v3.md`, "Scale from code".)
+
+- **Mod demos: doors.** A demo can open and close a room's stone shutter door at a frame (`doors`), its bars too, as
+  the game moves them; the door's lock and the player's way through are as they were when the demo ends.
+  (`docs/mod-sdk-v3.md`, "Doors".)
+- **Mod demos: hide a room actor.** A demo can leave a room's own actor out of the picture (`"hidden": true`) or show
+  it only from or until a frame (`show` track), without changing it; it stays hidden between two demos of a scene and is
+  back when the scene ends. (`docs/mod-sdk-v3.md`,
+  "Hiding a room actor".)
+- **Mod demos and scenes: shouts.** A demo message, a `say` line or a choice's question can be shown bigger or
+  smaller, as the game's own shouts are: `{big}`, `{huge}`, `{small}` or `{size:N}` in the text, `{/}` back to the
+  normal size. (`docs/mod-sdk-v3.md`, "Shouts and asides".)
+- **Mod scenes: the camera's field of view and a target that follows smoothly** (#931). A `camera`, `camera_path` or
+  `camera_follow` step can set the camera's view angle (`fovy`, 5 to 120 degrees), as the game's demo cameras do, for a
+  wide shot or a close-up. A camera aimed at a moving actor can ease after it (`target_ease`, the part of the way it
+  moves each step, the game's own easing) instead of being fixed on it; with `target_joint` it eases after that bone.
+  Both are in the world editor and MCP (`edit_scene_step`). (`docs/mod-sdk-v3.md`, "Scenes".)
+- **Mod scenes: a branch by a switch or a flag** (#932). A scene's `branch` step goes on at one of two steps (`on`,
+  `off`) depending on a stage switch of the mod stage Link is in or on a mod flag, with no box for the player: a staged
+  shot can pick its side from where Link stands, and a mod's code can choose by setting the switch or flag before
+  `wwhd_scene_play`. In the world editor and MCP, `add_scene_step` `branch` brings its two steps.
+  (`docs/mod-sdk-v3.md`, "Scenes".)
+- **Mods: the game's wall lamp lights its spot** (#933). A placed game object, such as the game's own wall lamp
+  (`game:lamp`), can light a disc on the ground from data (`"light_spot"`) as a mod lamp does, turned with the object.
+  It is in the world editor and MCP (`set_actor` `light_spot`). (`docs/mod-sdk-v3.md`, "Light spots".)
+- **Mods: "Trust rebuilds (developer mode)" for guest mod authors** (#838). On a local guest mod's page (Details), a
+  switch keeps the player's confirmation when the mod's files change, so an author rebuilding their own mod isn't asked
+  at every build. A change that widens what the mod may do (dependencies, setup tools, kind, guest API, heap, a save
+  profile claim, a permission) still asks; catalogue installs never qualify; the log notes each trusted rebuild and
+  the Mods list shows the switch is on. Deleting a mod's folder by hand now forgets its confirmation too.
+- **Mod models up to Nintendo's own largest** (`"detail": "high"`): 24,576 vertices and 16,384 triangles (was 8,192 and
+  12,288), textures up to 2,048 × 2,048 (was 1,024) and 23 MiB of compressed textures per model (was 5), as the game's own
+  set pieces, bosses and figurines have. Static models can now be detailed too: their textures are stored compressed with
+  smaller copies, as a skinned model's. A mod's models may take 48 MiB of the game's heap together (was 16), a room's 64
+  (was 32), a detailed model 32 (was 8); the reserve the game keeps free before each load is unchanged, so a model that
+  doesn't fit where it stands is refused with a line in the log. A model's GLB may be up to 64 MiB (was 8).
+- **Mod stages: rooms as full as Nintendo's.** A room's ground model may draw 40,000 triangles (was 20,000; Hyrule Castle
+  has 34,584); collision stays at 20,000, so a room with more visible triangles has a `_col` mesh of its own. A room holds
+  474 points of actors (was 64; Outset places 474 actors). What a room can really hold is now checked against what the
+  game has: the actors of the rooms loaded together must fit its actor heap (8.5 of its 10 MiB) and its tables of bodies,
+  attack shapes, targets, colliders, collision models and lights, each kind with its measured share; a stage that doesn't
+  is refused and says what is over. Before, only a warning above 224 points said so, and a full heap crashed the game.
+  SDK v3 actors keep their 64 points a room.
+- **Mod creatures: up to 80 bones** in a skinned model (was 64; Gohdan has 73). The game's skinning shaders declare a
+  table of 64 matrices, but the game hands them the model's whole table and the port's shaders read all of it: Gohdan's 70
+  skinning matrices draw that way, and so does an 80-bone creature (tested on macOS).
+- **Mod stages: rooms with Nintendo's number of materials.** A room may have 64 extra materials (was 8) with 64 pictures
+  of their own (was 8); the Earth Temple has 57. An extra material can be drawn blended (`"blend": "alpha"`, a veil or a
+  window) or as added light (`"blend": "add"`, a glow), up to 30 a room as at Windfall, and can play another kit material's
+  texture animation (`"moves_like"`: the lava's flow on a floor of its own), up to 8 a room. Packed pictures may be up to
+  4096 x 4096 (was 1024), 16 MiB of them a room.
+- **Mod stages: a light direction for each room.** A room's light (its own, a named one or the stage's) can say where
+  the room's main light comes from (`light_from`), how strong it is (`light_power`), the two numbers the HD game reads
+  beside it (`light_hd`), its colour (`light_tint`) and how much it wavers (`light_flicker`): the room file's light vector,
+  which a mod room took from its kit room until now. 239 of Nintendo's 414 rooms have one.
+- **Mod demos: a model's eyes.** A demo's model actor can play one of its archive's texture pattern animations (`btp`:
+  Ho Ho's blink), so a game character's model blinks as the game's own does. (`docs/mod-sdk-v3.md`, "Own clips on a
+  game character".)
+- **Mod demos: own clips on a game character.** A package can bring its own animations for a game character (a
+  `game_clips` model: a `.glb` of clips on the character's joints) and play them on the game's own model in a demo. The
+  port makes a renamed copy of the character's archive from your own game files with the clips added (Ho Ho's `Ah`
+  becomes `AhM`); the game's own archive stays untouched. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+- **Mod stages: coloured lights.** A room's `"point_lights"` light the room and the actors near them in a colour of
+  their own, with a reach, a flicker and, if wanted, only at night, as the game's lanterns do. Up to 16 a room.
+- **Mod stages: flowing water and other moving pictures.** A room's extra material can scroll its picture on its own
+  (`"scroll": {"u", "v"}`, repeats a second) with an optional sway (`"wobble"`), as the game's lava and waterfalls move:
+  the port writes the material a texture animation of its own. Up to 8 a room.
+- **Mod tools: a game character's skeleton for authoring.** `tools/story_mods/game_skeleton.py` exports a game
+  model's joints (names, hierarchy, bind pose) and a clip's first frame from your own game files as a local glTF, to
+  author your own clips for that character. The file stays on your computer (its name must say PRIVATE, never inside a
+  package). (`docs/mod-sdk-v3.md`, "A game character's skeleton".)
+- **Mod demos: music at a demo frame.** A demo's `music` starts or stops a package's music cue at a frame of the
+  demo, through the package's music hook as a scene's music step, so a cue can begin in the middle of a demo (right
+  after a message) without splitting it. (`docs/mod-sdk-v3.md`, scene music.)
+- **Mod demos: the camera shakes.** A demo's `shakes` shake the camera and rumble the controller with the game's
+  own earthquake and impact patterns: a single jolt at a frame, or a quake that lasts a number of frames, strength
+  1 to 8, with or without the rumble. (`docs/mod-sdk-v3.md`, "Shakes".)
+- **Mod models: soft glows, beams and light.** A mod model's material with glTF `alphaMode` `BLEND` is now drawn like the
+  game's own glows: its texture's alpha blends it over what is behind (soft edges, a fading beam), and
+  `"extras": {"blend": "add"}` adds its light, as the game's lantern light and auras do. Before, only cut-out alpha was
+  possible. (`docs/mod-sdk-v3.md`, "Soft glows, beams and light spots".)
+- **Mod demos and scenes: a line's voice.** A demo message or a `say` step may name the voice its box opens with, from
+  the game's own characters (Aryll's "Hoy!", Grandma, Komali, Makar, Beedle, Ho Ho's "Ho ho!", ...) or any clip a game
+  message uses by number; without it the box is silent. (`docs/mod-sdk-v3.md`, "A line's voice".)
+- **Mods: text in the game's own font.** A code mod can draw its text on the screen in the font of the game's talks or menus
+  instead of the port's, so a boss's name card looks like the game's own. The letters come from your own game, in its language.
+  Existing mods look the same. (`docs/mod-sdk-v2.md`, "Text in the game's font".)
+- **Mod stages: pictures in an eighth of the memory.** A mod's dungeon can store its own pictures the way the game stores its
+  own (`"packed_textures"`, for a whole room or single pictures), so a hub with many rooms has space for more and larger ones.
+  The port packs them carefully when it builds the stage, says what each one gained and lost, and names those where the
+  difference can show. Without the setting nothing changes. (`docs/mod-stages.md`, "Packed pictures".)
+- **Mod stages: a colour for a room's water.** The light of a mod's room has a new field, `"water_colour"`. With a solid sheet
+  under the clear surface, water that drains on a switch is blue and sinks as one, instead of a milky grey or the blue staying behind on
+  the floor. Without the field nothing changes. (`docs/mod-stages.md`, "A colour for the water".)
+- **Mod stages: pots that hold something.** A pot of a mod's dungeon was always empty. `"drops"` fills it: `random` takes the
+  game's own table, which gives hearts when Link is weak, `supplies` its mix with arrows, bombs and magic, and `heart`, `rupee`,
+  `magic`, `arrows` and `bombs` always give that. It also works for jars, barrels, skulls, buckets, stools, rocks, crates and
+  stone pillars, and the world editor has it next to the pot. Existing packages are unchanged.
+  (`docs/mod-stages.md`, "What pots hold".)
+- **Mod stages: new pictures for misty and glowing materials.** A room's `textures` and `extra_materials` can now give your own
+  picture to the grey textures of the game's blended and scrolling materials too (drifting mist, glows, falling snow), not only to
+  colour textures. (`docs/mod-stages.md`, "New pictures for kit textures".)
+- **Mod creatures: 64 clips, and clips driven by code.** A skinned model of a mod (SDK v3) held 8 animation clips; it
+  now holds 64. A code mod can play a clip with its own blend time, at any speed, backwards, from any frame or over again
+  (`wwhd_actor_play`), and ask when a clip has ended or reached a frame, for sounds and hits
+  (`wwhd_actor_clip_get`, `wwhd_actor_clip_passed`). Existing packages are unchanged. (`docs/mod-sdk-v3.md`,
+  "Clips from code"; example `sdk-v3-rich-creature`.)
+- **Mod creatures: detailed models, and materials that glow and change.** A skinned model of a mod can be declared with
+  `"detail": "high"`: textures up to 1024 × 1024 in the game's own compressed format with smaller copies for the distance
+  (4 MiB a model instead of 1 MiB uncompressed) and twice the vertices. Code mods can change the materials of each
+  actor while the game runs: their colour, how much they glow, their texture (a closed eye, a cracked gem) and whether
+  they are drawn at all, for armour that breaks off. Existing models look the same.
+  (`docs/mod-sdk-v3.md`, "Detailed models".)
+- **Mod creatures: bones moved by code.** A code mod can turn, move and scale the bones of its own creatures every step, on
+  top of the playing clip or instead of it (`wwhd_actor_pose`): a neck that follows Link, a lantern that swings, a serpent
+  whose whole body follows its head through the room. Hit zones, shadow and the pictures in between at 60 fps and more
+  follow, and things can ride on a bone (`wwhd_actor_bone_matrix` and the new `posed` callback).
+  (`docs/mod-sdk-v3.md`, "Bones from code"; example `sdk-v3-rich-creature`.)
+- **Boss bodies: bites and frozen poses.** The hit zones of a mod's creature can hurt Link too, for as long as the mod says
+  (`wwhd_actor_attack_zones`), and the mod learns when one touched him or his shield stopped it. A creature can freeze in the
+  pose it is in, or with any of its clips, and the frost can come in slowly (`wwhd_actor_freeze_as`). (`docs/mod-sdk-v3.md`,
+  "Boss bodies".)
+- **Mod creatures: up to 64 bones** in a skinned model instead of 32, as many as the game's own shaders take.
+- **Mods: more actors in a room.** A room of a mod stage, and a room mods add actors to, held 16 actors whatever they
+  were. It now has 64 points: a pot, switch or platform takes 1, a torch or a small enemy such as a ChuChu or Keese 2, a
+  Bokoblin, Darknut or Wizzrobe 4. So a room holds up to 64 pots, 32 ChuChus or 16 Darknuts, or a mix, and a mod
+  stage's 24 decorations on top. The numbers are measured: Nintendo's dungeon rooms place 19 actors in the middle and 72 at
+  most, and a typical full room costs less CPU time than the fullest of those. Packages made for 16 actors keep working. A package over the limit is
+  refused with what its points went on, and Check warns when the rooms loaded together have more than 224 points (too
+  many actors at once crash the game). (`docs/mod-stages.md`, "How many actors a room holds".)
+- **Mod stages: a crystal switch can show what it does.** A `crystal_switch` takes an optional `camera` (`position`,
+  `target`, `seconds`), as the gates do: the first time the crystal is struck the camera moves there, the crystal
+  turns on in the picture (a locked chest opens up, say), and the camera returns to Link. The crystal's own time starts
+  only then, so a short time isn't used up by the shot. It plays once per save, whatever strikes the crystal and from
+  any distance. Crystals without `camera` stay as they were. (`docs/mod-stages.md`, "A crystal switch's camera shot".)
+- **Mod stages: scenes in your own stage.** A package scene's room or area trigger can name one of the package's
+  own mod stages (`"stage": "stage:<stage id>"`), as its actors and room paths already can: an intro camera
+  when Link enters a room of your dungeon, say.
+- **Mod actors: boss bodies (ride, hit zones, freeze).** A code mod's own actor (SDK v3) can declare a `body`:
+  - a collision box, cylinder or sphere on its root or on one bone. It follows the actor every step, so Link can
+    stand on it and ride along while the code moves the actor;
+  - up to 8 hit spheres on bones (weak points). Each hit tells the mod's `on_hit` which zone was hit and with what:
+    sword, boomerang, arrow, bomb, hookshot, hammer or grappling hook, the ice bit included;
+  - a freeze call (`wwhd_actor_freeze`). It stops the actor's motion and animation, tints it frost blue and can make
+    its ride surface solid only while it is frozen.
+
+  A body marked `shared` also tells other mods (`wwhd_actor_zone_listen`), and they may freeze it: the Rime
+  Boomerang can freeze a boss it doesn't own. (`docs/mod-sdk-v3.md`, "Boss bodies".)
+
+- **Sharpening (CAS) and Vivid colours** (#746, thanks @joonkimdmd and @xXSabrewulfXx). Settings › Graphics has
+  **Sharpening (CAS)**, AMD's contrast-adaptive sharpening (0–100 %, off by default): crisper detail at any
+  internal resolution, without halos. **Colour saturation** (0–200 %, 100 % the original) has a **Vivid** button
+  (130 %) that boosts pale colours more than strong ones and never clips. Both work on the 3D picture after FXAA
+  and before the HUD, so the HUD and text stay as they are, on Metal and Vulkan, in SDR and HDR, and with frame
+  interpolation and generated frames (every shown frame is sharpened once). Also in the item menu's settings
+  page and the macOS Graphics menu; saved, `WWHD_SHARPEN` / `WWHD_VIBRANCE` override them at start.
+- **Code mods: a boss camera.** `wwhd_actor_camera_frame` switches the camera to one of the game's camera types
+  for as long as a code mod asks for it each step, as Nintendo's bosses do: its boss types (`"WindBoss"`,
+  `"Boss01"`, …) follow Link from further away with the mod's own actor as the target, and `WWHD_CAMERA_LOCK` adds
+  the forced lock-on that keeps Link and the actor in view. The camera looks at a point of the model the mod
+  chooses (a head, a weak spot).
+- **Minimal HUD: the button icons fade too, and a Show HUD shortcut** (#453, thanks @MayflyAU and @xXSabrewulfXx).
+  Like the Ocarina of Time remake's "Pro" HUD and kinder to OLED screens: **Display › Screen (HUD) › Minimal HUD**
+  turns on all the HUD fades at once (hearts, rupees, magic meter and, new, the button icons). The new **Buttons only
+  when needed** fades the button cluster (A, B, X, Y, R and ZR with their action words) and the d-pad's icons while
+  nothing calls for them; they come back while an enemy is locked on or an item is in hand, for 4 seconds after an
+  item is set on X, Y or R, and when a button shows a new action such as Open, Speak or Climb (for 4 seconds, or
+  until the action goes away). The everyday words (Roll while running, Crouch, the sword) don't count, and the
+  game's own prompt at the bottom of the screen ("A Open") always shows. Menus, talks and scenes show the HUD as
+  usual. A new shortcut, **Show HUD** (Settings › Shortcuts, unbound by default; D-pad Down suits it, the
+  right-stick click is the game's first person), brings everything back for 5 seconds. In the settings overlay, the
+  item menu's settings page and the macOS Graphics menu (Screen (HUD)); all off by default; `WWHD_HUD_FADE=minimal`
+  for a run.
+
+- **Mod stages: camera zones.** A room's `cameras` gives a box of its floor a camera of its own while Link stands in
+  it, as Nintendo's dungeons handle tight places: a `fixed` shot (an eye and a target), a `look_at_link` eye or a
+  `path` of eyes that follows Link from eye to eye (a spiral stair or a shaft), the game's `tower` camera, or one of its
+  closer `follow` cameras (`corridor`, `small_room`, `down`, ...). It is the game's own camera data (the room's camera
+  list and arrows, and the floor's camera entries), so the game's camera does the rest. Fixed cameras keep Link's
+  heading across a cut while the stick is held, as in the game; `"stick_follows_camera": true` lets the stick follow
+  the camera instead, so a steady stick takes Link round and down a spiral stair. Check reports a zone without floor,
+  overlapping zones and path eyes outside their box; the editor draws the zones and their eyes with move handles.
+  (`docs/mod-stages.md`, "Camera zones".)
+- **Mod stages: push blocks of any size, with pictures of your own.** The crate, the black block, the golden block
+  and the new mossy stone block can be sized in a mod stage: `scale` (0.4 to 2), or `width_m` (0.6 to 3) and
+  `height_m` (0.35 to 3) apart, so a dungeon can have small studs (1.1 m across, 0.55 m high) that Link takes hold of,
+  pushes and pulls like the game's blocks (a block lower than a hop gives him the game's half second to press A
+  before he hops onto it). Their collision, the floor and wall checks and the push step follow the size (a push moves
+  a block half its width). In a mod stage a floor switch's rim no longer stops a push block, so a block pushed onto a
+  plate presses it, a heavy plate too (the game counts only Link in Iron Boots there). The blocks are `actor_textures` targets too; the mossy block's picture has its sides and its top
+  apart (stone sides, a brass cap). The editor's Check warns of a floor switch off every block's grid and, with the
+  room's collision, of a block that doesn't fit, has no floor, can't move or reaches its plate only through a wall.
+  Nintendo's stages keep the game's blocks. (`docs/mod-stages.md`, "Push blocks of any size".)
+- **Mod stages: water that drains and fills.** A room's water can now move with a switch, as the Tower of the Gods'
+  water rises and falls: `"water": {"switch": "trench-drain", "level": -230}` lowers the surface to that height while
+  the switch is on (a higher level fills the room) and brings it back when the switch goes off. The room's own
+  `col_water` and its water drawn with the kit's sea materials move together, smoothly (`speed`, 0.25 to 5 m/s); Link
+  swims while there is water under him and walks the trench floor once it has drained. The Tower of the Gods' water
+  sound plays while it moves (`"sound": false` leaves it out), and an optional `camera` (`position`, `target`,
+  `seconds`) shows it with the game's own switch-event shot. The level is kept across saves, other rooms and save
+  states. Check reports a room's water without `col_water`, a level too close to its modelled height, a switch nothing
+  sets, and a shot whose switch is set too far from its target. (`docs/mod-stages.md`, "Water that drains and fills".)
+- **Mod stages: pictures of your own on the moving pieces and gates.** A package's `actor_textures` can now give
+  the game's moving pieces and gates in mod stages new pictures: the floating platform, the lift, the turning grate,
+  the floor spikes, the Blade Trap, the spike barrier, the Beamos, the three shutters, the iron gate, the drop
+  ladder, the rising stairs and the light bridge (`"target"`: the game actor or the mod-stage kind, `"texture"`: which
+  of its game textures). The port binds them itself, without code, to every instance in the package's own stages
+  (or the `"stage"` named: another package's stage, or every mod stage); Nintendo's dungeons keep their look. Content
+  packages with stages can declare them too, up to eight per package. `tools/story_mods/actor_textures.py` writes the
+  pieces' game textures from your own files as PNGs to paint over. (`docs/mod-sdk-v3.md`, "Textures on the moving
+  pieces and gates of mod stages".)
+- **Mod stages: your own models in your stage.** A package's SDK v3 actors (static or skinned models with their
+  paths, combat, talk and code-mod behaviour) and room paths can stand in one of the package's own mod stages:
+  `"stage": "stage:<stage id>"`. The port changes it to the stage's game name when the package loads; the actor
+  walks its path against the stage's built collision and a code mod finds it with `wwhd_actor_find`, as on a game
+  stage. An unbuilt stage leaves the package's world content out with a line in the log.
+- **Mod stages: gates with the game's camera shot.** When a switch opens something, the camera now shows it as in
+  Nintendo's dungeons: it swings to the gate, the gate opens, and play goes on. New room actors that open on a
+  `switch`: `shutter` (the Tower of the Gods' double shutter, or the Wind and Earth Temples' ones that close again),
+  `big_gate` (the Tower of the Gods' iron gate, which sinks into the floor), `drop_ladder`, `rising_stairs` and
+  `light_bridge`; a `fire` can go out on a switch (`stops_on`) with its shot. The port writes the events these game
+  actors wait for into the stage's event list, with the camera placed from the gate's position and facing; an
+  optional `camera` (`position`, `target`, `seconds`) moves it, and `"cutscene": false` leaves it out for a ladder or
+  the stairs. Check reports gates of one kind whose shots differ (they share the game's event); the editor's Stages
+  tab places them. (`docs/mod-stages.md`, "Gates and camera shots".)
+- **Mod stages: the dungeon map's floor buttons switch floors.** A stage with `map` and rooms on several floors works as
+  Nintendo's dungeons do on the map screen: a touch on a floor button on the GamePad (the D-pad up or down on the
+  TV's map page with the Pro Controller) shows that floor's rooms, with its chests and boss door when Link has the
+  compass. The map opens on Link's floor and goes back to it when he moves into another room; his mark shows only
+  on his floor, whose button keeps a red dot. The port now draws the floor buttons and the title itself: the game's
+  own showed the template dungeon's floors and name under the stage's. The floors are the rooms' `floor` fields.
+- **Mod stages: the dungeon map looks like Nintendo's.** A mod stage's map page is now the game's own page set to
+  the stage: the game's floor buttons with the stage's floors (B5 to 5F) in the game's font and words, Link's face
+  beside his floor's button, the boss skull beside the boss floor with the compass, and the stage's title on the
+  banner in the game's font. The plan is drawn as the game draws its dungeons: sand rooms with a brown edge, faint
+  grey rooms that only the dungeon map shows, the game's door marks, stair plates with the floor they lead to, the
+  game's chest icon (closed chests; opened ones leave the map) and boss skull, and Link's face with his arrow. A
+  room can have a picture of its own on the map (`map_image`). (`docs/mod-stages.md`, "The dungeon map".)
+- **Mod stages: moving platforms and traps.** Seven of the game's own moving pieces, as Nintendo's dungeons use them
+  (dungeon-design study of Dragon Roost, the Forbidden Woods, the Tower of the Gods, the Earth and Wind Temples):
+  `moving_platform` (the Tower of the Gods' platform: along a path of points, back and forth or round, 0.5 to 4.5 m/s,
+  Link rides it), `elevator` (the Wind Temple's lift: 7.5 m up or down while a switch is on), `rotating_platform`
+  (the Wind Temple's grate: a quarter turn each time its switch changes, as a floor or a wall that tips down),
+  `floor_spikes` (down while a switch is on: a timed crystal lowers them for a while), `blade_trap` (rushes along a
+  line when Link steps in front), `spike_wall` (the Forsaken Fortress' spikes: rise out of the floor on a switch) and
+  `beamos` (the laser sentinel). They take the puzzle kit's switch names (`"switch": "gate"`); Check reports a switch
+  nothing sets; the editor places them (Stages tab, `place_in_stage`). See docs/mod-stages.md, "Moving platforms
+  and traps".
+- **Mod stages: a moving platform can wait at its stops.** A `moving_platform` with `"dwell_s": 2.0` (0 to 10
+  seconds, default 0: no wait, as before) comes to rest on each point of its path and waits there, as Nintendo's lifts
+  wait at their landings, so Link can walk onto it on foot and ride it (a tower lift beside an empty shaft). Check
+  refuses a wait out of range or on a `smooth` platform; the editor's `place_in_stage` takes it too. See
+  docs/mod-stages.md, "Moving platforms and traps".
+- **Mod stages: light per room.** A mod stage's rooms can be lit as Nintendo's dungeons are, each room with its own
+  entry in the stage's light table: a room's `"light"` names one of the stage's `"lights"` (rooms of a family share
+  one, as Dragon Roost's lower rooms or the Tower of the Gods' servant wing do) or is a light of its own. A light
+  starts from the stage's light, or a room of any stage of the game (`{"stage": "M_NewD2", "room": 4}`, Dragon Roost's
+  dark room), and can set the actors' and the room's ambient and light colours, the fog's colour and its distances
+  in metres (`"fog_near": 0, "fog_far": 40`; the stage's own `light` takes these fields too). The game blends from one
+  room's light to the next as Link goes through a door. A stage without room lights builds as before.
+  (`docs/mod-stages.md`, "Light per room".)
+- **Mod SDK: textures on native actors a code mod spawns** (preview). A code mod can declare its own PNGs in
+  `manifest.json` (`"actor_textures"`: id, png, target) and show one on a single live instance with
+  `wwhd_actor_texture_bind(actor, id)`, in that actor's create. The first audited target is the magma rock
+  (`Obj_Magmarock`) spawned with the Rime floe parameter word: the texture replaces its base colour (or, with
+  `"sampler": "_a1"`, its second texture, the lava glow) on that instance only, every other magma rock of the game keeps its own; no game model or texture is changed. Works on
+  Metal and Vulkan; a single mip. (`docs/mod-sdk-v3.md`, "Textures on native actors a code mod spawns".)
+- **Mod stages: extra materials, more textures per room.** A room's ground model can now have materials of its own
+  (`"extra_materials"`: `{"wall_lower": {"from": "lambert5_v", "textures": {"Txy_koori6": "stage-tex/lower.png"}}}`):
+  each one a copy of a kit material (its shader, samplers, render state, light and texture animations) that samples
+  new pictures in place of some of its kit textures. So a room is no longer limited to the kit room's texture slots
+  (often one wall slot): a lower wall course, a floor border and pillars can each have their own picture, lit and
+  shaded as the kit's surface. Up to 8 extra materials and 8 different pictures per room, on top of the 8 texture
+  overrides; each picture is stored once per room and `check_stage` counts it in the 96 MiB estimate of the rooms
+  loaded together. (`docs/mod-stages.md`, "Extra materials".)
+- **Mod stages: switches, puzzles and decoration.** A mod stage can now hold the game's puzzle pieces, wired by
+  switch names (`"sets": "library-door"`; the port numbers them, a number or the stage's `switches` pins one):
+  crystal switches (stay on, or timed), floor switches (light or heavy, latching or only while pressed), torches
+  (lit, or unlit until lit, which sets their switch; on an iron stand, a wooden one or a wall's sconce), AND
+  switches and area switches. Doors can be `enemies` doors (barred until the room's enemies are defeated),
+  `sealed`, have bars on the back side until a switch (a one-way shortcut) or stand in one room as a door out of
+  the stage; chests can appear on a switch or when the enemies are defeated, or wait locked for a switch, and
+  hold the game's items (rupees, spoils, ammunition and equipment such as the Hookshot). New decoration: the game's
+  pedestal fire, lava flames and a light. Check reports a switch something waits for that nothing sets (a
+  misspelt name), a switch nothing reads and enemies doors without enemies; the editor places every new piece
+  (Stages tab, `place_in_stage`), `list_stages` lists the switches, and `set_stage_switch` turns one on while you
+  test. The game's log names each switch as it changes. See docs/mod-stages.md, "Switches and puzzles".
+- **Mod stages: the Armos, the Peahat and the Wizzrobe, and enemy variants for guest mods.** A stage's rooms can
+  hold the game's Armos (`wake_radius`; `wakes_on_switch`: it sleeps until a switch), Peahat (`notice_m`,
+  `notice_height_m`) and red Wizzrobe (`appears_on_switch`; a `path` of points it blinks between), and an Armos
+  standing on a light floor switch presses it. Three variants are placed for a guest mod that changes the enemy: `chuchu` `rime`,
+  `wizzrobe` `astromancer` and `peahat` `star_gyre` (the game sees the green ChuChu, the red Wizzrobe and a Peahat);
+  the mod asks the port which actor of the manifest it is looking at with `wwhd_stage_actor_tag` (package, stage,
+  room, id, kind, variant and its switches). The editor places them (`place_in_stage`, the Stages tab). See
+  docs/mod-stages.md, "Enemies" and "Enemy variants for guest mods".
+- **90 fps** (frame interpolation). A new choice between 60 and 120 fps (Settings › Graphics › Frame rate, the
+  item menu's Settings page and the macOS Graphics menu): 3 frames for every game step, 11.1 ms apart; the game
+  keeps its 30 steps a second. It needs a display that shows every frame equally long: a 90 or 180 Hz one (the
+  Steam Deck OLED at 90 Hz, many phones' 90 Hz mode, which Android is asked for), or variable refresh at 90 Hz or
+  more (FreeSync, G-Sync, Adaptive-Sync: turn on "My display has variable refresh" under the frame rate; Android
+  16 phones with an adaptive refresh rate are detected). A Mac's ProMotion screen shows frames on its 120 Hz
+  grid, so a MacBook Pro draws 60 there.
+  Elsewhere it draws an even 60 fps and Settings says so. Keep game speed is the 120/240 fps setting; when 3
+  frames a step do not fit it draws 60 until they fit again for about a second. `WWHD_INTERP_FPS=90` starts it
+  (an old `WWHD_INTERP_FPS=100` now means 90, not 60).
+
+- **Automatic button prompts follow the keyboard and mouse** (#731, thanks @flinterwood for the request). With
+  **Controls › Prompts › Button prompts** on *Automatic* (the default), the HUD, the item buttons, the item menu
+  and the dialogue prompts show the keys and mouse buttons you bound (for example K, J, L, I, E, C, M1) as soon as
+  you play with the keyboard and mouse, and switch back to the controller's buttons on a controller press.
+  Rebinding updates them at once. Keys that are not game bindings, mouse camera movement and a drifting stick do not
+  switch, and using both at once does not flicker. *Keyboard / mouse* keeps the keycaps always; it is now also on
+  the item menu's settings page. Details in [docs/button-glyphs.md](docs/button-glyphs.md).
+- **Invert camera left/right** (#604). A new setting next to Invert camera up/down (Settings → Controls, the macOS
+  Controls window and the item menu's Settings page) turns the camera the other way left and right: the follow
+  camera, first person, every item aim, the rope-swing camera and the mouse and touch camera. Like up/down it is
+  applied where the camera reads the right stick, so the Wind Waker baton and other right-stick controls are not
+  inverted. Off by default; saved controls are unchanged until you turn it on. Recompiled version only for now:
+  the decomp build shows it greyed out.
+
+- **Every randomizer setting in the game: Settings › Randomizer › Customize...** (computers). Next to the presets,
+  **Customize...** shows all the settings of a new randomized game on the setup window's six pages (where items can
+  be, dungeons, entrances, hints, starting items, convenience), with the mouse, the keyboard or a controller. A preset
+  fills them, any change shows "custom", the entrance randomizer is summed up above the pages, and the permalink
+  under them is the randomizer's own for those settings; pasting a permalink fills them. **Make this game** makes the
+  game from exactly those settings through the same background job as a pasted permalink. The release's randomizer
+  keeps them (in the data folder's `randomizer/game-settings`, kept for the next start). Android keeps the presets
+  and the pasted permalink.
+- **Randomizer: starting gear and excluded locations in Customize...** Settings › Randomizer › Customize... and the
+  setup window's New game have two more pages. **Starting gear** chooses what the game starts with, the starting
+  sword included: a checkbox per item and a count for progressive items and small keys (Progressive Sword 0 to 4,
+  bow, bombs, shield, sail, songs, pearls, dungeon items, ...), with **The randomizer's default** and **None**. Until
+  now the randomizer's default (the Hero's Sword, a shield, magic, the Swift Sail and two songs) always applied.
+  **Excluded locations** lists every location by place, with a search and exclude all / none per place. Both are in
+  the permalink exactly as in the PC randomizer 1.2.0, and the line above the pages sums them up. Swordless still
+  takes the sword out, and a permalink that is swordless with a starting sword is refused instead of breaking the
+  saved settings. The "Starting items" page is now **Hearts and spoils**. Excluding the few places a dungeon's first
+  small key can be in makes TWWHD Randomizer 1.2.0 search for ever (the official build too); the in-app randomizer
+  now stops after 3 minutes of filling and says why instead of leaving the job running.
+- **Automatic picture-in-picture: Song list while conducting: Show / Hide** (#694, thanks @Outlander87). With
+  **Display › GamePad screen** set to Automatic, the Wind Waker's song list used to open picture-in-picture while
+  Link conducts, which can cover the main picture at large sizes. The new option **Song list while conducting**
+  (under the View choice in Settings › Display, on the item menu's Screen settings page and in the macOS Display
+  menu) keeps it closed with *Hide*: menus still open picture-in-picture, conducting doesn't. The picture-in-picture
+  shortcut (Cmd+G / Ctrl+G, or a controller combination set in Settings › Shortcuts) still shows the song list
+  while you conduct and hides it again; that look ends with the song, so nothing stays open afterwards. *Show* is
+  the default and keeps the current behaviour. Saved (`WWHD_AUTO_PIP_BATON=0/1` for a run). Also: the
+  **GamePad picture-in-picture** shortcut bound in Settings › Shortcuts now pins in Automatic as Cmd+G does,
+  instead of switching the view to plain picture-in-picture.
+- **Zoom the camera with the mouse wheel** (#696, thanks @Eggtooth). A new choice, **Mouse wheel** in **Settings ›
+  Controls › Camera**: *First person* (forward enters first person, back leaves it: the former First-person shortcut
+  switch), *Zoom* (forward brings the camera closer, back further) or *Bindings* (the Wheel up / Wheel down bindings,
+  the default, as the switch was off by default). Zoom uses the game's own zoom, the one of the right stick's up/down,
+  so the original limits on how close and how far and its wall checks stay: a notch zooms as far as the stick held
+  fully for 4 steps, trackpads zoom smoothly, and it works with either Right stick up/down choice and at every frame
+  rate. **Wheel zoom** chooses what it zooms: *Distance only* (the default) only moves the camera closer or further
+  and keeps its height, angle and field of view, within the game's distance limits; *Original* is the game's own
+  zoom, which also lowers the camera as it comes closer and raises it as it goes further. **Wheel zoom smoothing** sets how long the camera takes to catch up with the wheel: Off (at once), 0.15 s,
+  0.3 s (the default), 0.5 s or 1 s. A saved First-person shortcut switch carries over (on: First person, off:
+  Bindings). Also on the item menu's settings page, in the macOS Controls window and the Gameplay menu; saved
+  (`WWHD_MOUSE_WHEEL=0/1/2`, `WWHD_WHEEL_ZOOM_STYLE=0/1` and `WWHD_WHEEL_ZOOM_SMOOTH=0..4` for a run).
+- **Look up and down: zoom while holding L** (#688, thanks @stonerbong42069). With **Right stick up/down: Look up
+  and down**, holding a button switches the right stick back to the original zoom while it is held: **Zoom while
+  holding** in **Settings › Controls › Camera**, right under it. *L* (L1 / LB, Q on the keyboard: the Wii U's L
+  as bound in Controls) is the default; the game uses L in play only to turn the GamePad screen between Items and
+  Map, which a short tap of L still does (when you let go), and holding it neither targets nor changes the camera.
+  *ZL (targeting)* zooms while Link targets instead (targeting itself is unchanged), and *Off* always looks up and
+  down. The mouse camera's up/down zooms too while the button is held. Also on the item menu's settings page and in
+  the macOS Controls window; saved (`WWHD_CAM_ZOOM_HOLD=0/1/2` for a run).
+- **Mouse camera: First-person sensitivity** (Settings › Controls › Camera, under Mouse sensitivity). It multiplies
+  the mouse sensitivity in first person and while aiming only (R3 look, bow, hookshot, boomerang, grappling hook,
+  telescope, Picto Box): 0.25x to 4x, 1.00x by default, so looking around on foot and aiming can turn at different
+  speeds. Also on the item menu's settings page and in the macOS Controls window; saved with the profile
+  (`WWHD_MOD_MOUSE_FP` for a run). **Mouse sensitivity now goes up to 1.00 degree per point** (before: 0.30), for
+  400 to 800 DPI mice. The minimum (0.08) and the default (0.15) are unchanged.
+- **First-person aiming: Right stick (HD) or Left stick (classic)** (#666, thanks @rnp509). A new choice in
+  **Settings › Controls › Camera**: with *Left stick (classic)* the left stick aims in first person, as on the
+  GameCube: R3 look, the bow, hookshot, boomerang, grappling hook, telescope and Picto Box (also from the boat), and
+  the right stick takes over what the left stick did there (walking, and zooming the telescope and the Picto Box).
+  The game's aiming speed and limits stay, and Invert camera up/down and the game's own aiming inversion still
+  apply. Outside first person, and while targeting with an item, nothing changes. Only controllers swap: the
+  keyboard, mouse and gyro aim as before. *Right stick (HD)* is the default; also on the item menu's settings page
+  and in the macOS Controls window (`WWHD_AIM_LEFT_STICK=1` for a run).
+- **Switch first-person aiming shortcut** (#666 follow-up, thanks to Ranpo / @mobby45 for the idea). A new app
+  shortcut in **Settings › Shortcuts** (group Controls) switches **First-person aiming** between *Right stick (HD)*
+  and *Left stick (classic)* while you play, also in the middle of an aim: the next stick read uses the new choice.
+  The choice is saved as if changed in Controls › Camera, and a short notice says which stick aims now (in the
+  game's language: English, French, German, Italian or Spanish). It is **unbound by default**: bind it to a key, a
+  controller button (L3, for example, which the game doesn't use) or a hold-and-press combination. As with the
+  other shortcuts, its button reaches neither the game nor its own game binding while it is held.
+- **Right stick up/down: Zoom or Look up and down** (#661, thanks @stonerbong42069). A new choice in
+  **Settings › Controls › Camera**: *Zoom (original)* keeps Wind Waker's camera, where up brings the camera closer
+  and lower and down further and higher; *Look up and down* tilts the camera up and down around Link instead and
+  keeps its distance, as in most current third-person games. Invert camera up/down still applies, and the mouse
+  and touch camera follow the choice. First person, aiming and targeting are unchanged. Off (Zoom) by default; also
+  on the item menu's settings page and in the macOS Controls window (`WWHD_CAM_STICK_PITCH=1` for a run).
+- **Slow walk** (#626). A new input in **Settings › Controls**, **Slow walk (hold)**, under Jump anywhere and the
+  moon jump: while it is held, the left stick (the movement keys or a controller) moves Link at a share of its
+  tilt, so a full tilt walks instead of running. The share is its **Speed**, 10–90 %, 30 % by default (also on
+  the settings page as **Controls › Slow walk speed**). Unbound by default, since Left Shift is the keyboard's ZL;
+  choose a key or controller input for it. Controls files from before keep working unchanged.
+- **FXAA no longer blurs the HUD and text** (#587). With FXAA (Graphics › Edge smoothing) on, the game's 3D picture
+  is now smoothed before the HUD is drawn over it, so hearts, rupees, the buttons, text and menus stay sharp while
+  3D edges are smoothed as before. Pictures without a HUD (cutscenes, the title's 2D parts) are smoothed as before.
+  Metal and Vulkan, with every resolution scale, HDR, frame interpolation and 60 fps (generated). `WWHD_FXAA_HUD=1`
+  smooths the whole picture as before; with FXAA off nothing changes.
+- **Button prompts: Nintendo** (#584, thanks @jamescastells). Coloured buttons in the Nintendo layout, for pads and handhelds
+  with A printed on the right, B at the bottom, X on top and Y on the left, such as the Retroid Pocket 5. Choose *Nintendo* in
+  **Settings › Controls › Prompts › Button prompts**; "Face button colours" gives the colours (*GameCube*: green A, red B, grey
+  X and Y), "Coloured face button text" follows them, and the shoulder buttons are L, R, ZL and ZR. If the button printed A
+  swings the sword, switch **Face buttons** between *by position* and *by label*. *Original*, *Automatic* and all other looks
+  stay as they were. (`docs/button-glyphs.md`.)
+- **Face button colours: Off / Xbox / GameCube** (#584, thanks @jamescastells). The "Coloured face buttons" on/off
+  setting is now a choice in **Settings › Controls**: *Xbox* (green A, red B, blue X, yellow Y, as before), *GameCube*
+  (the Xbox letters and layout in the GameCube look's colours: green A, red B, grey X and Y, to match pads such as the
+  Retroid Pocket 5) or *Off* (white buttons). "Coloured face button text" follows the chosen colours. The PlayStation
+  shapes keep their own colours, and the settings say so. Also on the item menu's settings page and in the macOS
+  Controls window. Controls files from before keep working: on reads as Xbox, off as Off.
+- **Mod stages: the game's props and ambient effects.** A mod stage's rooms can be dressed like Nintendo's
+  dungeons with the game's own actors: `"actor": "decoration"` with a `variant` gives the knight statue, the stone
+  tablet, the Tower of the Gods' pedestal and breakable pillar, a burnable tapestry, a red pennant,
+  tables, wooden barricades, push crates and blocks, water jars, barrels, stools, skulls, buckets, rocks, an ice
+  block that melts and an oil lamp, with the game's collision and an optional `scale` where it follows. And
+  `"actor": "ambient"` gives snow or dust motes in a cylinder (`radius_m`, `height_m`) and fireflies with their cyan
+  light. A room holds up to 24 of them on top of its 16 actors, at most 4 ambient effects (the port's particle
+  budget). The `light` actor takes a `brightness` (0.5 to 3). The game's lights take no colour from their placement,
+  so a cold light still has to come from the room's light. The editor's Stages tab and `place_in_stage` place them,
+  and Check warns about a heat haze with a template other than Dragon Roost's. (`docs/mod-stages.md`, "Decorations
+  and ambient effects".)
+- **Android: Keep off the fastest cores** (#810, idea from the Nycolazs Android fork's "CPU cores" option, thanks
+  @Nycolazs). The game runs on a device's fastest processor cores, which use the most power. The new setting in
+  **Settings › Graphics**, next to Heat guard, keeps it off them: it runs on the next fastest cores instead
+  (on a Snapdragon 8 Elite the six performance cores). That can save battery and heat where those are fast enough;
+  it isn't measured yet, so compare both on your device. Where they aren't, you see fewer frames a second. Off by
+  default, applies at once, and greyed out with the reason on devices where it can't help. The line under it and the
+  log name the cores. `WWHD_AVOID_FASTEST_CORES` overrides it. (`docs/android.md`, "Keep off the fastest cores".)
+- **Mod stages: Bokoblins that patrol.** A stage's Bokoblin with a `path` walks it with the game's own patrol, as the
+  Forsaken Fortress's guards do: it turns round at the ends or goes round a closed path (`path_closed`), comes after Link
+  when it sees him and goes back to its path afterwards. `sight_m` sets how far it sees.
+- **Mod stages: a shutter that opens when the enemies are defeated.** The earth shutter (`"variant": "earth"`) takes
+  `"opens_when_enemies_dead": true` instead of a switch: it stays shut while its room has enemies and rises with the
+  game's camera shot when the last one is defeated, as the Earth Temple's do.
+- **Mods: light spots.** `wwhd_light_spot` lights a disc on the ground from a lamp of the mod's own, with the game's
+  own light as the Forsaken Fortress's searchlights do: the ground, walls and Link inside it are lit and shaded. A lamp
+  actor can do it from data too (`"light_spot"`, also in the world editor), and its spot follows it as it turns.
+  (`docs/mod-sdk-v3.md`, "Light spots".)
+
+- **Mod stages: the Forsaken Fortress's searchlight.** A stage can place the game's own searchlight (`searchlight`):
+  its lamp, beam and lit spot sweep a path at night. When it finds Link it catches him as in the fortress, with the
+  game's own catch and camera shot, and sends him to a place of the stage instead of the fortress's jail (`caught`);
+  or it turns on a switch of the stage (`sets`).
+- **Mod demos: Link looks at someone, and moves from where he stands.** Link's `look_at` turns his head and eyes to
+  another of the demo's actors with the game's own head turning (in his wait, walk and dash modes), and
+  `position_relative` makes his position keys offsets from where the player left him: a few running steps toward a
+  character work from any start.
+
+### Improved
+
+- **Mod stages: a searchlight worked by a Bokoblin.** A searchlight's `"operator"` names a Bokoblin of its room within 6
+  m (with a `path`: its way from its post). It becomes the game's lookout and works the light as in the Forsaken
+  Fortress: when it leaves its post or is defeated, the light stops sweeping at once instead of on the next room load.
+  In the world editor and MCP (`place_in_stage` with `operator`).
+- **World editor: `set_stage_switch` says when the game is held.** In the editor's view the game stands still, so a
+  door's bars or a gate answer a switch only when Play resumes (a room reload made them from the switches instead,
+  which looked like the only way). The answer now has `"playing"` and, when the game is held, says so.
+- **Editor: batches of changes, and scene errors that name the step.** `batch` runs several changes of a mod as one,
+  checked together at the end and undone in one step, so a small-key door can come before its key chest and a switch and
+  the gate it opens can be renamed together. A scene whose steps don't form a valid graph now
+  says which step and why ("step 7 (outro) can't be reached: no step leads to it ...") instead of one sentence for all.
+  (`docs/mod-editor.md`.)
+- **World editor: who says a demo's line.** A demo message can name its `speaker`; the editor's demo checks then say
+  when the speaker is out of the camera's view or turned away from it, or Link isn't facing them (`demo_lanes`, the
+  scene preview, MCP).
+- **Mod demos: a particle effect can be a short puff.** A demo particle used to emit until its demo ended, so landing
+  dust stayed far too long. Its emitter can now be set the game's way: `frames` (how long it emits; its particles then
+  live out their lives), `life` and `rate` (the game's landing smoke: life 40, rate 10), and `fade_out` (it fades out
+  and ends at a frame, the game's END_FADE_OUT). In the world editor and MCP (`add_demo_event`).
+- **Editor: stages can be inspected while they're built.** `get_stage` shows a stage as the manifest declares it with
+  every spawn, actor, exit, door, join, entry and warp and its path for `set_stage_field`, and each room's ground bounds.
+  `list_stages` no longer fails for every stage while one is mid-build: that one is listed with its problem. A ground
+  model's bounds now take its nodes' transforms and read the positions when the file has no min / max, so `add_stage`
+  places the default spawn on such a model too. (`docs/mod-editor.md`.)
+- **World editor: a demo's fades.** The demo step inspector has a Fades section (fade in after a hold, fade out at a
+  frame, their lengths and colours with a colour picker), and `demo_lanes` reports them; over MCP they are fields of
+  `edit_scene_step`.
+- **Mod stages: 64 model materials a room.** A room's `materials` map (its ground model's material names to kit
+  materials) takes up to 64 names, as many as its extra materials (it took 16); Nintendo's fullest room has 57 materials.
+- **Mods: an actor in a missing room of a mod stage is reported.** An actor placed in one of the package's own
+  stages in a room that stage doesn't have (its rooms were renumbered) never appeared, without a word. The log and the
+  editor's `check_stage` now warn, naming the actor, the room and the stage.
+- **Controls: the stick preview shows the numbers** (#854). While a stick is pushed, Controls → Controller shows
+  what the controller delivers in each direction and the length the game gets after the dead zone and range
+  (`↑0.91 · 0.89`), so a receiver that stops short of full tilt is visible; **Left stick range** fixes it.
+- **Mods: a patrolling Bokoblin of a mod stage sees as far as its `sight_m`.** The game's patrol noticed Link at a
+  fixed 10 m whatever its sight, which only standing Bokoblins used. A mod stage's patrol with `sight_m` now notices
+  him at that distance while it walks its path; the game's own Bokoblins are unchanged.
+- **Mods: actors scale up to 25.5.** A placed actor's `scale` may now go up to 25.5 on each axis (it was 10), the game's
+  own largest placement scale, so a mod can place a building-size model as Nintendo's rooms do. A scaled collision body
+  still has to fit 1 km each way.
+- **Mods: 16 models a package.** A package may declare up to 16 models instead of 8 (an island with many props,
+  bodies of water taking two each). The memory a mod's loaded models use is limited as before.
+- **Mods may load more creatures at once:** the models and actors of one mod that are loaded together may take 16 MiB instead of
+  8, so a boss with its effects leaves room for more. When a mod needs more, the message says how much it would take.
+  (`docs/mod-sdk-v3.md`.)
+- **Mod demos: fades that last through a stage change.** A demo's `fade_out` fades the picture to black at a frame while
+  its actors play on, and `fade_in` starts a demo black and fades it in. The black stays through a stage change in
+  between (a flight that carries Link to the next stage) about as long as the game's own black at a stage change, until
+  the next demo's fade-in or a short hold on the new stage. Before, such a change showed a fade of a few frames, flat dark frames, the new place's light coming up and,
+  between two scenes, play with the HUD. The default lengths are the game's own stage change. (`docs/mod-sdk-v3.md`,
+  "Fades and stage changes".)
+- **Bigger detailed models for mods:** a mod creature with `"detail": "high"` may take 8 MiB of the game's memory instead of 6,
+  and its textures 5 MiB instead of 4, so a boss keeps full-size textures also with several looks to change between.
+  (`docs/mod-sdk-v3.md`, "Detailed models".)
+- **Remove randomized games in the game: Settings › Randomizer** (requested on Discord). Every randomized
+  game in the list now has **Remove...**, also one whose files are missing or that was never built, so the list can be
+  cleaned up without the setup window; **Remove all ... whose files are missing...** does several at once. It asks
+  first: the game's files and its spoiler log are deleted, its saves and save states stay. The game being played can't be
+  removed, and removing the one chosen for the next start goes back to the game as it is.
+- **Android: the list of randomized games in Settings › Randomizer**, as on a computer: each game with its name, what
+  the next start plays, **Remove...** with the same question, and **Play from the next start** for the game as it
+  is and the randomized game before the current one (the phone keeps only those builds). The page also shows the current
+  randomized game's name, permalink and spoiler log on the phone now.
+- **Performance report: what the decomp version's render time is spent on** (#178, thanks @krittinen). The detailed
+  part (Settings › Graphics › "Detailed performance profiling") no longer puts the decomp version's described J3D
+  draws (the models) into "other": they count as draws now, and new lines split the draws by kind (translated draws,
+  native draw packets, described J3D draws) and the packet draws by where they come from (grass, flowers, HUD
+  layouts, ...), so "untracked" draw time has a name. A packet draw is one grass tuft or flower: the decomp version
+  hands the renderer each of them and draws them in a few batches, which is why it shows two to four times the draws
+  of the recompiled version, whose draw runs count a whole row of grass as one draw. "Game CPU" also shows the passes
+  that run a game step and the frames in between on their own (with 60 fps interpolation its average mixes the two,
+  and its current value is whichever ran last).
+
+- **Mod stages: Check warns about collision in a doorway.** A door's scene walks Link through on his own and waits
+  until he is past the door; a post, a rail end or a wall in his way stops him, and the scene never ends (the game is
+  stuck, the editor says "a cutscene or event is running"). The Rime Observatory's D5 had a gallery post 32 cm in
+  front of it on one side. `check_stage` now warns about a door whose rooms' collision has a wall within 0.7 m of
+  its centre line, 2 m in front of or behind it (`docs/mod-stages.md`, "Keep the doorway clear").
+- **Mod stages: the first start after installing or updating a mod no longer waits for its stages.** A mod with a
+  stage of its own (The Rime Observatory has 14 rooms) used to hold the game for about half a minute, with no
+  window, while the port built the stage from your game files. Now the build runs in the background while the code
+  mods compile and the game starts: the title screen comes up as usual, a line at the bottom says "Building The Rime
+  Observatory: room 5 of 14", and only going into the stage waits for it. The build itself is much faster too (the
+  rooms build in parallel, each picture is prepared once for all rooms): The Rime Observatory takes 3 to 5 seconds
+  instead of about 30. An update that changes one room rebuilds only that room. The built stages are the same as
+  before. (`WWHD_MOD_STAGES_SYNC=1` builds before the game starts, as before; docs/mod-stages.md, "Building".)
+
+- **Decomp version: "Faster rendering" without B1, so shadows no longer step during camera pans** (#745, thanks
+  @radialmonster). B1, the part that replays the recorded graphics commands for the frames between game steps, sent
+  the GPU only some of each frame's values, so shadows stayed a game step behind. It is now off by default
+  (`WWHD_CHEAPIB_B1=1` turns it on for tests); the rest of "Faster rendering" stays on.
+
+- **Mod stage editor.** An id with an uppercase letter is refused with the rule it breaks (`actor id "C1": lowercase
+  letters, digits, - _ . (1 to 32); uppercase letters aren't allowed ("c1" is)`), and an unknown field is named;
+  `add_stage` takes a kit room of any stage (`{"stage", "room"}`), as `add_room` does; `list_stages` lists the
+  switches the game sets itself (doors and enemies, by number), which `set_stage_switch` takes; `set_stage_switch`
+  answers at once from a script (it said "the game didn't answer" though the switch came on) and says "queued"
+  when the game is busy; `read_state` gives Link's hearts, and `warp` takes `"play": true` (Link gets the controls
+  once he has arrived, for scripted play). Check warns about one-sided collision walls with floor
+  behind them, which Link walks through from behind. Link sliding along a wall into a closed door no longer slips past
+  its bars: the game's door collision has no sides, and the port now adds them (and a wall in a sealed door's plane). The docs have water pools (the kit's sea layers with black vertex
+  colour), one-sided collision, the switch numbers the game sets, scripted play and the light's fog in big rooms.
+- **Toon clouds and cloud shadows: about 2× cheaper on the GPU, same picture** (PC, Android and Mac; Vulkan and
+  Metal). The toon clouds now work out each cloud's shape (its nine puffs and colours) once per pixel instead of at
+  every step of the ray, skip the rays that provably cannot hit a cloud, and the cloud shadows test four clouds at a
+  time, skip the pixels they cannot darken and are not drawn at all at night. Measured at Outset on an M3 Max: Lite
+  1.6× (Metal) and 2.1× (Vulkan) cheaper, High 1.5× (Metal) and 4-5× (Vulkan), cloud shadows 2.7× (Metal). The
+  picture is the same (offline comparison over eight skies: at most a few dozen isolated knife-edge pixels differ,
+  fewer than when the old shader's clouds move by a hair; shadows bit-identical).
+  Settings, tiers and environment variables are unchanged.
+- **Faster rendering no longer waits for the GPU once a step** (decomp version; #721, thanks @radialmonster). With
+  **Faster rendering (replays unchanged draws)** on, the render thread waited for the graphics card to finish almost
+  everything queued once per game step, when the previous step's frame was let go, and the in-between frames had one
+  submission slot fewer than chosen (the step's frame keeps its own). Now only the frames that still use the step's
+  frame are waited for, and while the setting is on the renderer keeps a slot for the step's frame and 5 in rotation
+  (6 in all by default; `WWHD_VK_SUBMISSION_POOL` counts the slots in rotation). With the setting off nothing
+  changes.
+- **A portable state loads straight from the title screen** (#722). With Settings › Saves › **At start** set to a
+  slot or *Continue last session* (or `WWHD_AT_START`), or with a portable state loaded on the title screen by its
+  hotkey or the menu, the state used to wait until a Quest Log was continued, which on a new install meant the file
+  select, name entry and intro first. It is now loaded on the title screen as soon as the title has faded in: the
+  game goes straight into the saved place, in the Quest Log the state was made in (saving in game writes to that
+  log). Loading a state while a Quest Log is being played is unchanged: it goes into that Quest Log, with the notice
+  when the state is from another one. A full state (`slotN.bin`) still waits for a Quest Log. `WWHD_DIRECT_START=0`
+  keeps the old way.
+- **Sharper text at higher resolutions** (#621). The game's letters come from small font pictures made for the Wii U's
+  1280x720; at a higher internal resolution they were only scaled up, so dialogue, the HUD's counters and button words
+  and the menus looked soft. Their edges are now drawn as crisp at 2x-4x as at 1x, with the same colours, outlines and
+  drop shadows; icons and other pictures are unchanged, and at 1x nothing changes. New option Settings › Graphics ›
+  **Sharper text** (on by default; also in the in-game settings page and the macOS Graphics menu; `WWHD_SHARP_TEXT=0`
+  turns it off). Metal and Vulkan.
+- **Steam Deck: Controller gyro works under Steam Input** (#566). In Game Mode (and any game started from Steam with
+  Steam Input) Steam hides the Deck's built-in controller from games and gives them its virtual pad, which has no
+  gyro, so **Controller gyro** had nothing to read. The game now keeps reading every button from Steam's virtual pad
+  and opens the built-in controller next to it for its gyro and accelerometer only: its buttons never count twice,
+  it never rumbles and the prompts keep following the controller in use. A controller with its own gyro in use
+  keeps its gyro. Without Steam Input the built-in controller is the normal controller, as before.
+  `WWHD_DECK_GYRO=0` turns this off. Thanks to the Metroid Prime 2 port's approach and rivyr, who worked it out
+  there.
+- **Linux: the applications menu entry is optional** (#625). Setup asks "Add a menu entry" (in the setup window
+  and in a terminal; `--desktop-entry` / `--no-desktop-entry` answer it). It is on by default for a source build
+  and off when setup runs from the AppImage, which starts the game itself. Updates and repairs keep the choice,
+  and "no" removes the `wwhd.desktop` an earlier setup wrote (only setup's own entry, never another one).
+- **Settings › Randomizer says what the current game's settings are.** Under the seed and its permalink the page now
+  shows the settings the game was made with, as the randomizer reads them from that seed: the preset they are
+  ("Settings: Standard (the preset)") or "custom" with the closest preset, the entrance randomizer in a few words
+  ("Entrances: full (every kind); mixed, decoupled") and the other settings that differ from that preset. The preset
+  choice below is now labelled **Settings for a new game**: it only applies to the next game made, so a game made
+  from a pasted permalink with the entrance randomizer no longer looks as if its settings were lost. The page also
+  says that a pasted permalink brings all its settings and that every setting can be chosen in the setup window
+  (Randomized games › New game). Setup writes the summary when it makes a game, and for games made earlier when it
+  makes the next one or its Randomized games page opens.
+
+### Fixed
+- **Mod creatures: no snap at the end of a clip blend.** A skinned mod creature's clip blend trailed a clip that moves
+  fast (a bird's wingbeat after its glide) and caught up in one frame at the blend's end. The blend is now a crossfade
+  from the pose it started from to the clip's pose of each frame, so it ends on the clip without a jump.
+- **Mod quests: a message left open no longer aborts the scene.** A mod scene ended (and its quest could get stuck) when
+  the player kept a message, a choice or a demo's message open longer than about twenty seconds, or for five minutes in all:
+  the scene counted reading time against its steps' deadlines. The scene's clocks now stand still while a box waits for the
+  player, as the game's own events do (v0.5.3 has the same limits). Steps that really fail still end the scene.
+- **Mod demos: a coloured fade holds through the stage change.** A demo's `fade_out` with a `color` went white, grey,
+  black and grey again over the loading: the stage change dims the picture with the display's own fader, which is black.
+  The fader now takes the fade's colour too, so a cloud pass stays white until the new stage fades in.
+- **Mod scenes: characters stay when their room unloads mid-scene.** A mod character a scene held was deleted with
+  its room when the game unloaded the room under the running scene (a sea room, as Link's place changed), so it
+  vanished from the demo and the next demo waited for it in vain. While a scene holds it, it now lives in the stage's
+  layer; afterwards it goes back to its room, or, when the room is gone, comes again when the room loads.
+- **Mods: a model texture of the wrong size says what is wrong.** A static model whose texture is, for example,
+  16 x 64 pixels was refused with "model texture exceeds 512 pixels". The message now names the texture, its size and
+  the rule: the width a multiple of 64 and the height of 8, each at most 512, or 2048 with `"detail": "high"`.
+- **Mod demos: Link without a position track stays where he stands.** A demo that played one of Link's clips or
+  modes without a position track for him put him at the world's origin; on the sea that unloaded the room he stood in.
+  He now stays where he was when the demo started, as the docs promised.
+- **Mods: one mod's enemies no longer stop every code mod.** When a mod placed the game's enemies (Moblins, Stalfos, ...) next to a
+  mod that changes one kind's own code, such as the Rime Observatory's Star Gyre (a Peahat), no code mod started at all. Now only that
+  kind is left out (beside the Rime Observatory: Peahats), every other enemy and mod runs, and the log and a notice over the game name
+  the clash. (`docs/mod-sdk-v3.md`, "Native enemies".)
+- **Setup: game files in a folder with non-ASCII characters were "not found"** (#969). The setup window hands paths to
+  its Python part as UTF-8, which read them in the Windows ANSI code page (a Cyrillic folder came out garbled). The
+  setup's Python now runs in UTF-8 mode and reads its requests as UTF-8, and its "File not found" message shows the
+  path it was given. The randomizer program (wwhd-rando) now carries the UTF-8 manifest the game and the extractor
+  have, so its data folder may be under a user name in any script; a test opens a Cyrillic, CJK and emoji path the
+  ways the game does.
+- **Mouse buttons bound to game buttons did nothing without the mouse camera** (#844). They applied only while the
+  mouse camera held the pointer, and in One screen a left click was taken as a touch of the GamePad screen. A bound
+  mouse button now presses its game button like a key, also in One screen (a game menu on the GamePad screen keeps
+  its touch); with the mouse camera the first click still captures the pointer. The click that focuses the game window
+  only focuses it. The log says when a binding is set and why a bound press pressed nothing.
+- **Demos: a resident (Ho Ho) juddered while a demo drove him.** His own turn code turned him up to 11 degrees toward
+  his look target every step and the demo set him back the next, so his head and spyglass flickered between the two
+  (through a whole talk). While a demo drives a resident his own execute is now held, as a game character's demo mode
+  applies only the demo's data, and given back when the demo ends. `WWHD_DEMO_RESIDENT_TRACE=1` logs him step by step.
+- **Mod actors: code poses on a skinned model without clips did nothing.** The game moves a model's bones only while a
+  clip plays, so `wwhd_actor_pose` (and the searchlight's head) never reached the picture of a model that has none, such
+  as the sky island's beacons. Such a model now gets one clip, `rest` (its bind pose), and plays it; a pose that can't be
+  applied is refused with a log line instead of being kept silently.
+- **Mod scenes: stray frames at a talk's or a demo's end.** After a talk box closed, a few frames of the talk camera
+  with the HUD showed before the scene the talk started; between two demos, the last picture held for half a second
+  and could differ from where the demo's camera ended. The scene's event is now ordered before the talk ends, so the
+  game ends the talk and starts it in the same event check (as its own talks go into their cutscenes), a demo shows its
+  first camera from the first frame after the step before it, and the previous demo is cleared in 2 steps instead of 10.
+- **One screen + mouse camera: the mouse stayed dead after leaving the inventory from inside a bag** (#958). With
+  the Spoils, Bait or Delivery Bag open, leaving the inventory left every click swallowed and the mouse camera never
+  captured until the bag was closed. In Off-TV Play an open bag now counts as a menu only while the game's own menu
+  state is on, as the game shows its item screen there.
+- **Mod stages: a Bokoblin or Darknut that "sets" a switch numbered 0 set nothing.** The game reads their death
+  switch 0 as "none", and the first switch name of a save group got number 0, so an operator's defeat could put
+  nothing out. In a save group where one of them sets a switch, names now start at 1, and Check refuses a `sets` of 0.
+  Check also counts a mod lamp's `stops_on` switch as read, instead of warning that nothing reads it.
+- **Mod stages: a switch that was on from the start next to a searchlight.** The game's searchlight turns switch 0
+  on as it starts (it does that without a lookout Bokoblin), so a puzzle switch that got number 0 in a stage with a
+  searchlight was on at once: its gate open, its chest there. In a save group with a searchlight the switch names now
+  start at 1, and Check reports a switch 0 given by number there. (`docs/mod-stages.md`, "Searchlights".)
+- **World editor: small fixes from rebuilding a quest over MCP only.** `place_in_stage` places a door of one room
+  (`to_room` the room Link is in: a keep's door with its grille), and a searchlight given an exact position stays
+  there instead of 25 m higher. `set_stage_field` can start a list the stage has none of yet (`doors/0`, `warps/0`).
+  `check_package` is no longer valid while `check_stage` reports an error, and lists the stages' problems. The
+  scene particle picker has the game's ground dust and water splash (search "dust").
+
+- **World editor: `defeat_enemies` defeats an Armos.** The Armos takes a light arrow only on its eye (high on its body),
+  which the hit never reached. The hit now reaches each enemy's lock-on point, where a player's arrow flies, and an
+  enemy killed by a neighbour's hit counts as defeated instead of making the command wait until it gives up.
+- **Mod demos: characters keep moving while a message waits.** While a mod demo's message box waited for the press,
+  every character in it froze in mid-pose (a bird stopped mid-flap). Now the camera, positions and keys still wait,
+  but the clips play on as in the game's own cutscenes: a looping clip keeps going round, and a clip that holds its end
+  stays on its last frame.
+- **Mod demos: the first frame shows the demo's start.** On a demo's first frame its mod characters still stood where
+  and as they were before it: a mount showed without its riders, in its old place and pose, and jumped into the
+  demo's start one frame later. Their first positions, clips and carried actors now apply before that frame is drawn.
+- **World editor: an MCP request during the game's start no longer crashes it.** A tool call (`read_state`) that came
+  before the game was in memory read Link's place and crashed the game; the editor's commands now wait for the game.
+- **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+- **Editor: placing at a position is exact; doors and the rest take an angle; actors in a mod stage are stored by the
+  stage's id.** `place_in_stage` with `"at": "position"` put enemies, chests, gates and traps 1.5 or 3 m "ahead" of
+  the given place; it now puts them there. Its new `"angle"` (degrees) sets the way a door, spawn, chest or enemy
+  faces (before, always Link's facing, even from another stage). `add_actor` takes an own stage as
+  `"stage:<mod>/<id>"`, `"stage:<id>"` or its id, and an actor, a room path or a scene's room / area trigger placed in
+  one of the mod's stages is stored as `"stage:<id>"`, not by the stage's game name (a hash another installed mod's
+  stage can push aside, so not the same on every computer).
+- **Editor: small things an MCP client tripped over.**
+  - Chests read one set of item names: `green_rupee` ... `silver_rupee` and `heart_piece`, in stage chests, world
+    chests and charts alike; the older `rupee_green` ... and `piece_of_heart` are read as the same items.
+  - The scene commands take the scene as `scene` (as the step commands do) or `id`, and `set_scene_choice` takes `text`
+    for `label`.
+  - `export_package` over MCP without a path writes a new `<mod>-<date>` folder in the editor's export folder; a relative
+    path is inside it.
+  - `focus` in Play stops Play and brings the editor's view back looking there, instead of "not while playing".
+  - `add_stage` takes `light` (a place of the game's light through the day) and otherwise says the stage follows its
+    template's light, which is why an open-air stage on some templates is dark at night.
+- **Editor: code-only packages open for check_package.** A guest mod without world content (a test bot) said "no
+- **Mods: an emitter after a scene clears its particles.** A mod actor's emitter whose particles the game cleared
+  underneath it is now set again instead of writing to an emitter another effect took over. With
+  `WWHD_PARTICLE_TRACE=1` each emitter's state is logged every 5 seconds, and `set_time` sets the hour from the
+  world editor and MCP, to check a place at night.
+- **Linux: the decomp version no longer crashes when it is rebuilt while it runs.** An in-game rebuild of the code
+  mods (turning code-mod support on or off, or a code mod that needs it) wrote the new `libSDL3.so.0` into the one the
+  running game had loaded, and the game died with SIGBUS (signal 7) right after "Built the decomp version". It died
+  before the mod profile recorded the rebuild, so every launch started the same rebuild and crashed again. The file
+  is now written beside it and renamed over it, as the game binary already was.
+- **Editor: game_clips models pass check_package.** A package with clips for a game character's model (`"kind":
+  "game_clips"`, a `.glb` of animations only, as the sky island's Ho Ho) was refused by the editor's check_package and
+  export with "1–64 meshes", the static model's rule. It now gets its own check: animations only, the clip names, and
+  the clips' joints against the game's model, as the port does when it makes the copy. `check_model` with `archive`
+  does the same for a file. (`docs/mod-sdk-v3.md`, "Own clips on a game character".)
+ **The Tingle Bottle says why it can't be used** (#859). Using it, or sending a pictograph in one from the Picto
+  Box, did nothing at all: the game waited for Miiverse, which is gone. A notice now says "Tingle Bottles need
+  Miiverse, which is no longer available." (with the game's "can't use it" sound when the bottle itself is used). The
+  bottle stays in the inventory. Notices of the port posted while nothing else was on screen now show too.
+- **Mod cutscenes: a clip's "blend" morphs on every switch, and the demo stands still at a message.**
+  A game model's switch to its next clip cut in one frame whatever "blend" said (the transition reached the model as
+  0); the blend is now handed to the model at each switch. And while a demo message waited for the player's press,
+  the demo went on under the box: the camera moved and cut to the next shots, the actors' tracks ran on, and the
+  port's own timing (held clips, hidden actors, doors, fades) came late after it. Now the whole demo waits for the
+  press, as the game's own cutscenes do.
+- **Mod demos: stand-ins stay on the screen between chained demos.** A demo's model, mod character or created game
+  actor that the scene's next demo has again (same id) was removed at the demo's end and made again by the next one,
+  so the place stood empty for about half a second at the seam. It now stays, in its last pose, and the next demo
+  takes the same actor over. `WWHD_DEMO_DRAW_TRACE=1` logs which demo actors are drawn each step, to check seams.
+- **Mod demos: a model actor is there from a demo's first frame.** A demo's game model (`"model"`) appeared only at
+  the demo's 3rd or 4th frame, while the game loaded it. The demo now waits on its first frame until its models are
+  in (at most a second), so its clips start at their first pose when they appear.
+- **Mod cutscenes: a clip with `"loop": false` on a game model now plays once and holds its last pose.** It
+  restarted from the model's rest pose every clip length, because the game's player of the clip loops it. Clip
+  changes no longer jump either: every clip after an actor's first morphs from the pose before over 6 frames, and
+  `"blend"` (0 to 60 frames) sets it per clip, on game models and on mod characters. A mod character's demo clip
+  starts from its beginning at its frame even when the character plays that clip already.
+- **Mod stages: a room whose collision has only walls builds.** A room whose collision held walls and no floor seen
+  from above (for example stray triangles edge-on to the map) stopped the stage build with "min() arg is an empty
+  sequence" while drawing the room's map. Such a room now simply has no map picture.
+- **"Last session" is kept when quitting right after a game menu** (#876). Quitting with Settings › Quit Game while
+  the game still counted a menu as open (just after closing the item menu) skipped the Last session without a word,
+  so the next start offered an older place. The newest Auto save of the session now becomes the Last session when
+  Link's place can't be saved at the quit, and every skipped Last session says why in the log.
+- **Mod models: two games preparing the same model no longer break it.** When two game windows (or test runs) prepared
+  the same mod model into one cache at once, one could remove the other's temporary files and the model was left out
+  ("No such file or directory: ... .textures" / ".json.tmp"). Each conversion now writes files of its own and renames
+  them into place.
+- **Mod scenes: a scene that failed can start again.** A room or area scene that failed (its demo didn't start, an
+  actor wasn't ready) stayed done for the room visit, so a story could get stuck. It is now armed again for its next
+  trigger, up to twice a room visit; a skipped scene is never armed again.
+- **Randomizer: Beedle's Rock Spire shop sells out the right item.** When the shop ship at Rock Spire Isle sold the
+  same item twice (two Pieces of Heart, for example), buying the second one marked the first slot as sold: the item
+  stayed for sale and the tracker never saw it bought. Each slot now sets its own sold-out flag (TWWHD Randomizer's
+  fix, SuperDude88/TWWHD-Randomizer#180, taken into the built-in randomizer for the USA, European and Japanese
+  games). Randomized games made before this keep the old behaviour: make the game again to get the fix.
+- **Mod demos: a model of an NPC's archive no longer crashes the game.** A demo model actor of a game character's
+  archive (Ho Ho's `Ah`) crashed the game when the demo started while that character was on the stage (or had been):
+  the character's head-turning hooks on the shared model ran on the demo's model too. They now stay off while the
+  demo plays; the character turns its head again afterwards.
+
+- **Quit Game no longer ends in an error on Android** (#849). Quitting (the Quit Game shortcut, Settings › Quit Game or
+  the file select's Quit) ended with "GX2 render thread: render-pass cache is not initialized" every time: the
+  renderer's caches were shut down while the game, still running until the app had closed, sent its next frame.
+  From the shutdown on, the game's frames are no longer drawn, and the app closes cleanly. This applies to every
+  quit path on every system.
+
+- **Mod text boxes no longer play a game character's voice.** A mod's lines are shown in the game's own message
+  window, borrowing one of the game's messages, and that message's voice came along: every line of a mod's demo
+  started with Aryll's "Hoy!", and talks played a passer-by's voice. Mod text boxes are now silent (as the game's own
+  system texts), and the game's own lines keep their voices.
+- **The decomp version builds on Chinese, Japanese and Korean Windows** (#837, thanks @rx9009). Setup's decomp step
+  stopped at "Preparing the decompiled source" with `UnicodeDecodeError: 'gbk' codec`: its Python tools read the
+  decompilation's UTF-8 files with the system's code page. Setup now starts all its Python tools in UTF-8 mode.
+
+- **Setup says which file of your game is missing** (#819, thanks @SlyDevil6858). An extracted game folder with `code`, `content`
+  and `meta` but without `code/cking.rpx` or `meta/meta.xml` in them was refused with "does not contain an extracted game".
+  Now the message names the missing file and the folder, and says what to do.
+
+- **Mod stages: a door's bars wait for the gate in front of it.** When an `and_switch` opened a gate that stands before a door,
+  the bars' camera shot could play first, while the gate was still shut: for almost two seconds one saw the door's leaf from
+  close up and the sky beside it. The gate now always opens first, then the bars rise.
+- **Mod scenes: a stage change during a scene no longer stops the game.** When a mod scene with a `demo` step was cut off
+  because the stage changed (a door, Link's death, or a mod's code sending Link elsewhere), the game stopped: ending the scene
+  stopped the camera it had started, but that camera had already gone with the old stage. Now a scene only stops the camera it
+  started, if that camera is still there; a scene also doesn't start while there is no camera.
+- **Mod scenes: a room change no longer ends a scene, and the camera always comes back.** When a scene took Link into
+  another room of the same stage (a demo walking him through a door), the scene stopped there and the camera stayed where
+  the scene had left it: Link could move but you couldn't see him. Now the scene goes on to its end, and after every end
+  (finished, skipped or broken off) the camera follows Link again.
+- **Mod scenes: no play frames between chained scenes, and a smooth way back.** A scene that starts the next one at its
+  end now hands over directly: before, about 15 frames of the play camera and HUD showed between the two. And at the end
+  the camera turns from the scene's last shot to Link by itself, as the game leaves a talk, instead of flying from where it
+  was before the scene. When the last shot is far from Link, behind a wall or well round him (from his side or front),
+  the way back goes through a short black instead, so the camera never travels through the stage or the things around
+  him.
+- **Save states: music after loading from the title screen.** After loading a portable save state on the title screen, many
+  places had no music (for example Dragon Roost and Windfall), until you went through a door to another area or loaded again.
+  Battles and jingles could be heard, the dungeon's or island's own music couldn't.
+- **Android: an app update keeps the game you chose.** After **Play the game as it is**, setup still remembered the
+  randomized game it had made last: the next app update, or the code-mod switch, built that one again and chose it.
+  Now they build the game the next start plays, and it stays chosen, also when another one is chosen while setup works.
+  An update of a randomized game builds the same game again, whatever settings the next new game has, so its saves
+  go on. A choice made with an earlier app version counts too.
+- **"Hearts only in combat" works with few hearts** (#797, thanks @hazeinhead). The hearts stay on the screen while life is low,
+  and three hearts or less counted as low, so early in the game they never went away. Now low is a quarter of the hearts
+  or less, or one heart.
+- **macOS app made by setup outside a portable release** (a source build's setup): the game looked for its randomized
+  games and code-mod builds inside `Wind Waker HD.app` instead of its data folder. Settings › Randomizer listed no games,
+  a randomized game or a code-mod build chosen for the next start never started, and a restart into a new one failed.
+  The app now uses the data folder, and the builds it starts keep the app's graphics settings. A randomized game chosen
+  earlier plays from the next start; Settings › Randomizer switches back to the game as it is. Games and saves stay where
+  they are. The downloaded releases are portable and were not affected.
+- **Decomp version: "Keep game speed" works with true 60 fps logic** (#178, thanks @krittinen). With Graphics ›
+  Frame rate › 60 fps (true logic) the setting could not be turned on, although the performance overlay recommended
+  it, so a computer that drew fewer than 60 frames a second ran the whole game slower (a Steam Deck at about 53 fps:
+  26 instead of 30 game steps a second). Now it works there too: a moment that doesn't fit in time runs as one
+  30 fps step instead of two steps (the converted actors take one full step, as in menus and stage changes), so the game keeps
+  its speed and only that moment is shown at 30 fps. Measured on a Mac with an added render load (about 50 fps): 30.0
+  instead of 24.8 game steps a second, the same frame rate. 120 fps (true logic) runs all four steps of a frame or
+  one. Settings explains it under the option.
+- **Mod actors: the Boomerang locks onto mod enemies and boss weak points.** Sweeping the Boomerang's aim over a
+  combat mod actor or a boss body's hit zone now locks it like a game enemy, so one throw can hit several. Before, the aim passed over them without a lock and only
+  a straight throw hit them.
+
+- **Portable save states keep mod progress.** A portable state (the normal Save, Quick save, the automatic saves,
+  Last session) now also keeps the progress of the installed story mods at the moment it is made: a mod dungeon's
+  opened chests, doors, switches, keys and dungeon items (including the room Link is in, not saved anywhere yet), mod
+  items such as the Rime Boomerang with their bag places and buttons, quests, letters and charts, and where a Quest
+  Log continues in a mod stage. Before, a state made in a mod dungeon came back with the dungeon as last saved in
+  the Quest Log, so a run without an in-game save was lost. The progress goes into a small file beside the state
+  (`slotN.wwstate.records`); loading puts it back after the state's own progress. As with the game's progress, the
+  Quest Log in `cking.sav` only changes when you save in game. Progress of a mod that isn't installed is kept (it
+  comes back once the mod is installed and you save) and a notice names the mod. An older state without the file
+  still loads; mod progress is then as last saved in the Quest Log, and a notice says so once per session.
+  "Copy save for bug report" lists the file too. (`docs/portable-save-states.md`, "Mod progress".)
+
+- **Mod stages: two door softlocks.**
+  - **A door opened from a moving piece.** When Link came into a mod stage (a warp, a continue, a stage change) onto
+    a moving piece such as floor spikes, a platform or a lift, and opened a door from there before stepping on the
+    room's floor, the door's scene never ended. The lock opened, but the door stayed shut and Link stayed in front of
+    it (the Rime Observatory's boss door, whose landing has floor spikes). The game loads the rooms behind a room's
+    doors from the floor under Link, and a moving piece's collision doesn't say which room it belongs to. In a mod
+    stage the rooms of the room Link is in are now loaded while he stands on such a piece (the log says
+    `[mod-stages] room N: its room list loaded`).
+  - **A door behind a shut gate.** A plain door with a shutter or big gate in front of it offered A while the gate was
+    shut, and Link walked into the gate and the scene never ended. Such a door now takes the gate's switch as its bars
+    on that side, so it opens only after the gate does. Check names a gate in front of a key, boss or enemies door, or
+    behind a boss door, which can't work this way (`docs/mod-stages.md`, "Gates and camera shots").
+- **Mods: the log says what became of every moving-piece texture** (follow-up to #772). A mod stage's
+  `actor_textures` for its moving pieces and gates shared one log budget of 64 lines with every bind, so in a
+  dungeon whose floor spikes are created again on each room change the lines about the moving platform and the
+  Beamos were never written, and a picture that did not show gave no reason. Now each texture gets its own lines
+  per visit of the stage (binds, refusals with the check that failed, a picture lost at a material refresh), and on
+  leaving the stage one line per texture in scope says how often it was bound or why it never was (no instance
+  created, or the refusal). The SDK's targets table now says that the moving platform's glowing orange key pattern
+  is a mask the picture can't change.
+
+- **GameCube player models: a pack's own eyes and casual clothes** (#783, thanks @Tommy-See). The converter
+  (Mods › Install from a file or folder) now also takes a pack's repainted pupil (`hitomi`) and all the eye shapes
+  of a blink when a pack paints them over only a little: before, a custom pupil such as the Wolf Link pack's blue
+  one stayed the game's dark one and sat in the wrong place in the pack's eyes, and some blink frames showed the
+  game's eye shapes. A pack that lays Link's body out anew but leaves the game's own casual clothes texture with it
+  (a "hero clothes only" pack such as Wolf Link "Without Shirt") no longer shows scrambled colours in the island
+  clothes: the hero clothes' texture is used for both, and the conversion report says so. Packs that keep the
+  game's own pictures convert exactly as before (checked with the original `Link.arc`). Packs converted with an
+  older version take the fix with **Convert again** on their page.
+- **A missing message no longer stalls the game** (#740). When the game asks for a numbered message (an item's
+  "You got ..." message, a talk) that its text doesn't have, for example from a broken or foreign language pack or
+  a seed made for other text, the event waiting for it never ended: a chest closed its message box at once and Link
+  stayed in his get pose without the item. The port now shows a short stand-in line, "(This message is missing from
+  the game's text.)", in an ordinary message box, so the event goes on and the item is given; the log names the
+  missing message once (`[text] message 00165 is missing ...`). USA, EU and JP. Text mods themselves are merged per
+  message (below), so this is only the safety net.
+- **Text mods no longer softlock a randomized game's dungeon-item chests** (#740, thanks
+  the reporter, who found the cause). A content mod that replaces the game's text (a 2D language pack such as
+  `permanent_2d_UsEnglish.pack`, for example a player model's gender-adjusted dialogue) replaced the whole file, so
+  the messages a randomized game adds for its own items (the dungeon keys, maps and compasses: "You got a Dragon
+  Roost Cavern Small Key!") were gone. Opening such a chest closed the message box at once, Link stayed in his get
+  pose and the item was never given. A text mod's pack is now merged per message over the pack the game would read
+  without it (the seed's, a language source's or the installed game's): the lines the mod changed win, every other
+  message stays, and the mod's copy of a game line doesn't undo a seed's change. A message file of the mod that
+  can't be read is taken from that pack instead. The merged pack is built once and kept in
+  `ModManager/TextCache`; the log says `[text] ... merged per message`.
+- **Code-mod audio no longer drops a 3 ms frame now and then.** The port mixed a code (guest) mod's audio streams
+  only when no `wwhd_audio_*` call was busy at that moment; otherwise it played the game's sound alone for that
+  3 ms audio frame and the music had a short gap (about once a minute for a mod that calls 2 or 3 times a step,
+  more often with more calls). Each stream is now a lock-free queue between the mod's calls and the mixer, so the
+  mixer never waits and never skips, and the mod's calls no longer get "busy" because the mixer is running.
+- **Linux: the decomp version no longer crashes at start** (#178, thanks @krittinen). On Linux (seen on a Steam
+  Deck) the decomp version crashed while Vulkan was starting, in a thread of the graphics driver; the standard
+  version was fine. Each part of the decompiled game kept two small per-thread tables for its text strings, about
+  9 MB of per-thread data in all, and on Linux that is taken out of every thread's stack, so threads the driver
+  starts with a normal stack had almost none left. The tables are now made when a thread first needs them, the
+  per-thread data is a few dozen KB, and setup refuses a decomp build whose per-thread data would still be too big.
+- **A code mod with a dungeon was skipped for its room pictures.** A code (guest) mod's package counted every PNG
+  in `assets/` and `textures/` as a HUD texture (at most 32 and 16 MiB decoded), so a mod stage's room pictures
+  pushed it over and the manager skipped the whole package ("Guest package HUD textures exceed 16 MiB decoded").
+  The pictures the package's stage rooms (`textures`, `extra_materials`) and `actor_textures` name are now checked
+  by their own limits only; the HUD limits stay for the package's other images.
+- **Steam Deck: Steam's menus no longer control the game** (#757, thanks @krittinen). In Steam's Gaming Mode the
+  game kept reacting to the controller while the Steam menu, the Quick Access menu or the Home overlay was open,
+  also with Controls › Controller input in the background off: Steam draws these menus over the game without
+  taking the window's focus, and since #566 the game also reads the Deck's gyro directly. The game now reads
+  gamescope's focus and pauses the controllers while Steam's menus have the input (held buttons are let go, rumble
+  and gyro stop, the button that closes the menu stays Steam's until released); the log says `[input] Steam
+  overlay open: controller input paused` / `closed: controller input resumed`. `WWHD_STEAM_OVERLAY=0` turns it
+  off; desktops are unchanged.
+- **Steam Deck: the Steam button no longer opens Settings in Gaming Mode** (#757, thanks @krittinen). In Steam's
+  Gaming Mode the Steam button reached the game as the controller's Home / Guide button, so it opened the port's
+  Settings over Steam's own menu. The port now leaves the button to Steam there (Gaming Mode is detected as for
+  the fix above, through gamescope). Settings still opens with the **View** button held for half a second, Esc /
+  F1, or any button bound to Settings in Shortcuts. The new **Controls › Controller › Home / Guide button**
+  (Automatic / On / Off) changes this: Automatic (default) is off in Gaming Mode and on everywhere else; it is
+  saved with the controls. The log says `[input] Home / Guide button ignored ...` when the button is set aside.
+- **Decomp version on Windows: Link's roll, ledge climb and ladder played no animation.** Link held the first
+  picture of the move and snapped to the next one at its end; looping moves (running, waiting) played. Fast mode
+  called some functions natively with more arguments than they take, which reads the right values on macOS, Linux
+  and Android but shifts every floating-point argument one place on Windows x86-64: the clamp that keeps a one-shot
+  animation's frame in range always gave its first frame. Those calls now go the normal way on Windows. Only the
+  decomp version on Windows x86-64 was affected.
+- **Instant text and No text pauses outside talks** (#753). Both mods (Settings › Mods) only acted while the talk
+  window was the active message window, so item-get, chest and other event messages kept typing letter by letter
+  and kept their built-in pauses (No text pauses only took effect after a first talk). They now act on every message
+  window while a message is shown and as soon as they are switched on; Instant text also shows the rest of an
+  item-get message at once, which the message's own "type the rest" mark had kept typing. Choices and the waits for
+  a button stay. `WWHD_INSTANT_TEXT_LOG=1` now logs every message.
+- **Mod stages: a hub with many doors loads.** Each room archive of a mod stage carried the kit room's whole room
+  model (all its textures and models, about 22 MB for even the smallest room), and the game loads a room together
+  with every room behind its doors and joins: a hub with six or more of them ran out of the game's memory for room
+  archives and the game halted (`d_s_room.cpp:637 "fileList != (0)"`). A room archive now holds only what the room
+  draws (its ground model, the kit materials and textures it uses, new pictures with their mip chains, the shader
+  archives), so its size follows the room: the Rime Observatory's rooms went from 22 MB to 7 to 15 MB, and its hub
+  with eight loaded rooms now loads. `check_stage` warns about a room whose loaded rooms are estimated over the
+  limit (about 96 MiB with the stage archive), and the game's log gives each room's built size. See
+  docs/mod-stages.md, "Memory".
+- **Faster rendering: shadows no longer step during camera pans** (decomp version; #745, thanks @radialmonster).
+  With **Faster rendering (replays unchanged draws)** on, shadows moved with the camera only at the game's 30 Hz
+  rate while it panned, and looked jerky; with it off they were smooth. The in-between frames looked the shadows
+  up with the camera of the game's last step. They now use their own camera, as the frames drawn in full do. This
+  costs about 10 µs per in-between frame.
+- **Steam Deck and Linux: the decomp version stopped at start** (#178, thanks @krittinen). Right after the
+  graphics started, the decomp version built by setup on Linux stopped with `indirect branch to unknown address
+  05760CB0`. Setup's Linux compiler (zig) places the game program below 4 GB, where the decompiled code took the
+  program's own functions and texts for game addresses: a game constructor handed to the game's array helper
+  arrived as a number that is no game function. They are now told apart by where the program starts; macOS,
+  Windows and Android were not affected.
+- **Steam Deck and Linux: the decomp version stopped at start with signal 4** (#178, thanks @krittinen). With the
+  fix above, the game got as far as starting its audio threads and then stopped with `CRASH: signal 4` (an illegal
+  instruction). Two decompiled functions (the shadow set-up and the debug parameter tree) passed a game text's game address as if it were one
+  of the program's own texts. Below 4 GB the program could not tell the two apart, looked for a text that doesn't
+  exist and stopped on purpose. Both functions now pass the text itself. Setup also links the Linux decomp version
+  as a position-independent program, which Linux loads above 4 GB as on the other systems, so the program's own
+  addresses and the game's never overlap again (should that link fail, setup links as before and notes it in
+  setup.log). macOS, Windows and Android were not affected.
+- **Steam Deck and Linux: the decomp version's link step** (#178, thanks @krittinen). Building the decomp version
+  stopped at "Linking the decomp version..." with `failed to open object ...: ProcessFdQuotaExceeded`: the Linux
+  linker (zig's) keeps all of its about 1500 input files open at once, more than the 1024 open files SteamOS and
+  many desktop Linux systems allow a program by default. Setup now raises its own open-file limit to what the
+  system allows (setup.log notes it; on macOS too, where the default is 256), and where that is still too low it
+  links the game's objects from archives instead, which makes the same game. Should the linker still run out of
+  open files, setup says how to raise the limit (`ulimit -n 65536`).
+- **Mod stages: the lava glows.** A mod stage's `lava` showed only the dark moving crust, without Dragon Roost's
+  bright yellow glow. The glow is the game's glowing domes, which it scatters along a room path, and the stage had
+  none: the port now gives each lava floor a path over its area, so it looks as the game's lava rooms do.
+- **The mouse pointer now shows in the item menu with the mouse camera** (#733, thanks @flinterwood). With the mouse
+  camera holding the pointer, opening the item menu (or the map, the bottles, the other menus on the GamePad's touch
+  screen, and the item menu's settings page) left it hidden, so items could not be dragged with the mouse; only
+  opening and closing Settings (F1) showed it, and then it stayed shown in play. Now such a menu frees the pointer and
+  shows it while you play with the keyboard and mouse (with a controller it stays hidden until the mouse moves), and
+  play captures it again when the menu closes, as it does after closing Settings. Mouse buttons bound to game buttons
+  keep working in the menu, a click there no longer captures the pointer, and Esc still frees it for good.
+- **Vulkan: crash in the NVIDIA driver with Dynamic resolution on** (#728, thanks @mobby45). With Dynamic resolution
+  set to "Down to 75%" (or 50%), the game could crash at start or when the setting was changed (`nvoglv64.dll`, right
+  after "render target images of the neighbouring levels made ahead"; reproduced with Cloud shadows on). The images kept for the
+  neighbouring resolution levels were given every view of their render target, also the cloud shadows' depth view
+  and the depth copy's source views, whose keys were then read as a view type the driver does not know. They now get
+  only the texture views; the others are made when first used. Other drivers (MoltenVK) only reported the invalid
+  view.
+
+- **Randomizer: the game would not start after a randomized game's folder was deleted by hand** (reported on Discord,
+  Windows). Deleting a seed's folder in Explorer (`randomizer/seeds/<id>`) while it was the one the game starts left
+  only "Wind Waker HD: prepare this seed ... does not match the prepared executable" and **Quit**. Now the game starts
+  the normal game instead, with its own saves, and says once that the seed's files are missing (the normal game's
+  build when it is ready, else the installed game). A randomized game's build that finds its files gone offers
+  **Play the normal game** or Quit; the message for a seed with other files in its place now says what to choose in
+  setup. The setup window's Randomized games page and `setup --list-seeds` show such a seed as missing (`"missing":
+  true`), and **Delete...** / `--delete-seed` now forget it even when it was the one being played (the game as it is
+  is chosen first). The seed's own saves (`save-randomizer-<sha>`) and the normal saves stay. The decomp version no
+  longer says a seed is selected when its files are gone, and making the same seed again restores a folder whose
+  files were deleted.
+- **Decomp version: the GamePad window no longer blinks black with "Faster rendering"** (#720, thanks
+  @radialmonster). With **Faster rendering (replays unchanged draws)** on, the GamePad picture went black for a 30 Hz
+  frame's in-between pictures every second or two (more often at high frame rates). It happened when the GPU work was
+  submitted in the middle of the GamePad's draw list. The in-between pictures then drew that list again in full after
+  replaying the TV's lists, but the replays had only restored the shader constants those lists set, not the rest of
+  the GPU state, so the GamePad list drew with the wrong state and nothing showed. A replayed list now leaves all the
+  GPU state it set. On a Mac (240 fps setting, Outset, 10,000 frames): 29 black flashes before, none in two runs after,
+  and replays cost no extra time.
+- **Windows: the decomp version from a long folder path** (v0.5.3 development build, the release unzipped by
+  Extract All into Downloads: a folder inside a folder of the same name). Setup stopped at "Preparing the decompiled
+  source" with `spec include not found: ...\data\decomp-src\78fc1fc0043b\tools\verify\units\lib2_agl_18\nulltrap_witness_000_...txt`
+  although the file was there: that path is 273 characters long, and Windows (without long paths enabled) reports
+  files beyond 260 characters as missing to programs that use ordinary paths. The decompilation's tools and the
+  decomp build now open its deepest files with Windows' extended-length paths, as setup's own unpacking already did,
+  so the decomp version builds from such a folder. A data folder that is still too deep for the build (more than 164
+  characters) stops setup before its first step with a clear message: move the Wind Waker HD folder to a shorter place
+  such as `C:\Games\WindWakerHD`, with its files directly inside (it also says when the folder is inside a folder of
+  the same name). With long paths enabled in Windows nothing is too deep; setup only reads that setting.
+- **Decomp version on Linux and the Steam Deck: setup stopped at "Checking the decompiled calls against your game"**
+  (#178, Steam Deck with Bazzite, the release on an SD card). `decl_table.py: decl_lint.py failed (exit 2)`, and
+  `decl_lint.log` listed every one of the 2253 decompiled sources with `<source>:1:1: error: FileNotFound`. The cause
+  was neither the SD card nor the spaces in the folder name: the declaration table checks each source with
+  `clang++ -fsyntax-only`, which on Linux is zig's `zig c++`, and zig 0.16 runs clang's check and then reports
+  `FileNotFound` for the object file such a check never writes, for every source and in every folder. The work
+  folder's `clang++` script now drops that one line and exits as clang did, so a real compile error still fails the
+  step. The decomp version's setup on Linux and the Steam Deck can now finish this step (from any drive or folder).
+- **Decomp version: a big stutter every few seconds** (reported on Discord, Windows 11). Every 300 frames (every 5 s at
+  60 fps, 2.5 s at 120 fps, 10 s at 30 fps) the decomp version's native-draw path wrote a block of about 20 long
+  statistics lines (`[native-draw] ... last 300 frames`, `[j3d-desc]`, `[native-pass]`, `[j3d-d1]`,
+  `[j3d-desc-depth]`, `[pkt-persist]`, `[pardecide-s1]`) to the log and the console on the render thread, at the
+  swap, while every other thread that logged waited. On Windows the console write is unbuffered and slow: the
+  report showed frames of up to 136 ms (on a Mac with a slow console in its place, 37 ms instead of 16.7). These lines are now off by default; they come back with **Settings › Graphics ›
+  Detailed performance profiling** or `WWHD_RENDER_STATS=1` (`=0`: never). The Metal renderer's `[gfx] frame ...`
+  block every 300 frames is under the same switch. Also, the log no longer writes on the thread that logs: a
+  line is formatted and queued, and a writer thread writes the log file and the console in order (a crash still
+  writes the last lines to the crash log, and quitting writes everything queued first). `WWHD_LOG_SYNC=1` writes on
+  the calling thread as before.
+- **No crash in the Rito Aerie cutscene on Dragon Roost Island late in the story** (#707, thanks
+  @leonardobailon64). Link's cutscene animations are in two archives, and the game switches to the second for good
+  once Aryll is rescued in the Forsaken Fortress. On a save where the first meeting in the Rito Aerie (Quill bringing
+  Link to the chieftain) was never watched, that early cutscene plays again after the rescue and asks the second
+  archive for the first one's animations: it got a texture animation instead and crashed in the middle of the
+  cutscene, with every renderer and frame rate. This is a bug of the original game's own code, so the fix is part of
+  **Settings › Mods › Fix original game bugs** (on by default): Link's cutscene lookups take the animation from the
+  other archive when the selected one has a different kind of file under that number, and the cutscene plays with
+  Link's right animations. Normal play order is unchanged. With the setting off the game plays like the original,
+  including this crash.
+- **Setup window, Randomized games › New game: every setting can be changed.** *Path hints* could not be set (the
+  randomizer's own name table spells it "Path ints"), and choosing *Swordless* made the settings unreadable until
+  they were reset (the starting sword stayed in the starting items, which the randomizer refuses with Swordless:
+  the sword and the Hurricane Spin are now taken out, as the PC randomizer does). *Required bosses' items*, *Outset
+  pig colour* and *First-person camera* never showed (no name, or another spelling, in the randomizer's table), and
+  *Start with a random item-sliding item* was missing; all of them show now. Only race mode (no spoiler log) stays
+  out: the port refuses it.
+- **PC-mode GameCube adapters work on the Mac with their real layout** (#556, thanks @zeldafan2000). macOS describes
+  these adapters (Mayflash-style, USB ID 0079 1843/1844/1846, "GameCube Controller Adapter") only as a generic
+  controller, and the game read that description: the C-stick ran backwards, the control stick moved Link at a crawl
+  (its range was read wrong), the face buttons were mixed up and L/R did nothing. The game now reads these adapters
+  directly, in the layout SDL uses for them: A, B, X, Y, Z, Start and the D-pad as printed, both sticks over their
+  full range (centred where they rest when the adapter starts, reaching full deflection), analog L/R with their
+  clicks, and each port in use as a controller of its own ("GameCube Controller Adapter (port 1)", with the GameCube
+  layout set up automatically). macOS's generic copy is left out so nothing is read twice. Bindings you made for the
+  generic "GameCube Controller Adapter" are kept but no longer used. `WWHD_HID_DUMP=1` logs what a HID controller
+  reports (its elements once, raw values as they change) for bug reports; see
+  [GameCube controller](docs/gamecube-controller.md#pc-mode-adapters-on-macos).
+- **Decomp version: the rat's trapdoor in Windfall's jail (`Nzfall`) no longer animates a stray model** (#705,
+  thanks @radialmonster). The game's animation helper for this object takes one more value than the decomp version
+  gave it: a second model to animate, which the trapdoor doesn't have (the original passes none). The decomp version
+  left that value as whatever was in memory there, so when the trapdoor changed its animation it could also animate
+  some other actor's model, or crash. Setup's model preparation hit this on Windows right after the `NpcSo` actors: an access violation, and `Nzfall:FFFFFFFF:0:0` was skipped. It now passes "none", as the original
+  does. The trapdoor in Windfall's jail (`Pnezumi`, where Tingle is held) runs the same code in play. The
+  recompiled (standard) version was not affected.
+- **Setup's model preparation no longer skips `Vtil:vtil1.bdl` or another object's model** (#703, thanks
+  @radialmonster). When the title's story intro came while the preparation was drawing an object's models, it put the
+  object aside, released it and tried it again after the intro. The released object was still listed in the game's
+  resource table storage, which the preparation looked objects up in, so it took the object for one the game still
+  held and later drew its models from memory that had been freed: an access violation in the model drawing,
+  `Vtil:vtil1.bdl` in a Windows run. The preparation now looks objects up only among the ones the game holds, so an
+  object put aside for the intro is loaded again and drawn as usual. Play itself is unchanged.
+- **Setup's model preparation no longer skips actors it does not need to** (#697, thanks @radialmonster). Setup
+  prepares the actors' models by showing each one at the title screen, one after the other. Three of them stopped it,
+  though none was at fault: `Hsh2` ("indirect branch to unknown address 00300000"), `Bms2` (an access violation) and
+  `woodbx` (no progress for 60 s). Every 70 seconds or so (in game time) the title plays its story intro, which makes
+  the title's actors anew, Link among them; the preparation took the new ones for its own and deleted them with the
+  actor it was showing, so the camera called into a deleted Link, or the intro never finished and the stage visits
+  after the actors waited for it. The preparation now pauses its actors while the intro runs and goes on after it. And
+  Kalle Demos (`Bkm`) makes his hands and feet after he appears; the preparation deleted him before they came up, and
+  a hand left without him stopped the game at the next actor (`Bms2`). The preparation now waits for what an actor
+  makes and deletes it with the actor. Play itself is unchanged.
+- **Setup's model preparation no longer fails now and then before it starts** (#690). The preparation draws the
+  models from the title screen and presses A to get past the notice screen at start. If one of those presses came
+  just as the title appeared, the title took it as "start the game" and opened the file select ("Name"); the
+  preparation never began, setup waited five minutes, found nothing to skip and gave up on the models. The presses
+  now stop as soon as the game heads for the title. If the title still leaves for the file select, the attempt ends
+  at once and setup starts it again (up to three times in a row) instead of failing; later in the preparation it
+  goes on where it was, with nothing skipped. Play itself is unchanged.
+- **Mouse camera: first person and aiming now turn exactly as far as the camera on foot.** With the same Mouse
+  sensitivity, first person and the item aims could turn noticeably less than the camera on foot. Mouse movement
+  that arrived while the game read the controller a second time in a logic step was thrown away in first person.
+  That happens with a Pro Controller connected, with code mods and story mods that read the input, while climbing
+  and, above all, in the decomp version's true 60 / 120 fps logic, which reads on every step. There, first person
+  also turned by only part of the movement, because the game moves first-person
+  aiming by a share of the step. Movement now carries over to the next step, and in true 60 it is spread over the
+  frame's steps, so one mouse point turns the view by the sensitivity's degrees at every frame rate. The camera on
+  foot also no longer loses the first 1/30 s of a movement from rest. Releases before v0.5.2 aimed first person
+  through an emulated right stick that ignored Mouse sensitivity and topped out at 108 degrees a second; v0.5.2
+  already replaced it.
+- **Decomp version: setup's model preparation no longer stops on some stage rooms with "Latte GLSL translation
+  failed"** (#682, thanks @radialmonster). The decomp version's native renderer (Vulkan) keeps a description of each
+  J3D material draw and reuses it while the material's objects stay at the same addresses. A room or model loaded
+  where another one had been (setup's model sweep loads one after the other: Cave10 after Cave09, I_SubAN, TF_06)
+  could leave those addresses unchanged but rewrite the shader's display list with the new room's programs. The
+  description kept the old program addresses, so the draw translated whatever lay there now: the game stopped, or
+  crashed while translating (at `M_DragB_Stage`, reported as `QuadRenderer::draw`). A described draw now also checks
+  that list against its bytes and describes the draw again when it changed. The recompiled version, and Metal, are
+  unchanged (`WWHD_NATIVE_J3D_DESC_LISTCHECK=0` turns the check off).
+- **Setup's model preparation no longer stops at a sea stage resource now and then** (#686). The preparation draws
+  the models from the title screen, and about every half minute of game time the title plays its idle story intro.
+  Leaving the title releases its own copy of the sea's stage resources, and that release frees every heap the game
+  keeps for the sea's island models (the `LOD` archives). When the intro came while the preparation had one of those
+  loaded, its own release later freed them a second time and the game stopped ("indirect branch to unknown address
+  00000000" in `deletePathRes`, at a different sea archive each time); models drawn from the title's sea resources
+  at that moment could stop it as well (`sea_Stage:vr_sky.bmd`). It depended on how busy the computer was, so it
+  came and went. The preparation now finishes or puts back what it has loaded when the title starts a scene change,
+  and goes on once the title is back. Play itself is unchanged (`WWHD_DSWEEP_SCENE_GUARD=0` brings back the old
+  behaviour, for testing).
+- **Moon jump: no more softlock when Link touches lava** (#616, thanks @swinter-code). Holding the moon jump as
+  Link fell into lava (in Dragon Roost Cavern, for example) skipped the burn and the return to the room's entrance:
+  afterwards only the moon jump moved Link, and saving was refused because the game still thought an event was
+  running. The moon jump now leaves Link alone while he takes damage, during his lava, freeze and death sequences,
+  and while an event or cutscene runs (talks too). It works again as soon as he is back in play.
+- **Frame interpolation: distant grass and bushes no longer flicker at 120 / 240 fps with a wider field of view**
+  (#656, thanks @Ren148). With a gameplay FOV scale above 100 %, the in-between frames that 120 and 240 fps add
+  decided what to draw with the original, narrower view, while showing the wider one. Tall grass, bushes and
+  flowers near the edges of the picture were then drawn in some frames and missing in others. These frames now
+  decide with the view they show. At 30 fps, and at a FOV scale of 100 % with 16:9 or a wider aspect ratio, nothing
+  changes.
+- **Achievements: "Love Letters" no longer unlocks with the Note to Mom's Piece of Heart** (#650, thanks @rnp509). It
+  checked the reply letter to the Note to Mom (from Baito's mother) instead of Maggie's quest. It now unlocks when
+  Moblin's Letter has been handed to Maggie, the same check Maggie makes before she gives her Piece of Heart. Already
+  earned achievements are kept.
+- **Settings: the face button colour options are dimmed when they have no effect** (#584, thanks @jamescastells).
+  With Button prompts set to Original (or Keyboard / mouse, or an automatic look that resolves to one of them) the
+  game's own buttons are shown and the colour options do nothing, but they stayed active. They are now dimmed there,
+  with a note: "Face button colours" works with the Xbox and PlayStation looks (GameCube buttons always have their
+  own colours), "Coloured face button text" with those and GameCube. In the in-game settings, the macOS Controls
+  window and the item menu's settings page; the saved choices are kept.
+- **Windows: "HDR (scRGB)" can be chosen with Windows HDR on** (#593, thanks @jlchips). The game used SDL's "HDR
+  enabled" flag, which only means the monitor reports a peak brightness above the Windows SDR content brightness,
+  and which keeps the values of the monitor the window was created on. With Use HDR on, the HDR choice could stay
+  greyed out (hard to see in the menu style, so clicks seemed to do nothing) under the wrong hint "Enable HDR in
+  Windows". The game now asks Windows (DXGI) whether the monitor the window is on is in HDR mode, checks again when
+  the window moves to another monitor, displays change or the game regains focus, and lets you choose HDR whenever
+  the GPU offers scRGB or HDR10; with Use HDR off it shows a warning instead of locking the option. A saved HDR
+  choice is no longer switched to SDR at start because of SDL's flag. Dimmed (unavailable) controls in the settings
+  are now clearly dimmed. The `[HDR]` log lines name the display, its DXGI colour space, reported peak and SDR
+  white, and the headroom. See [docs/hdr.md](docs/hdr.md).
+- **Frame interpolation: the camera no longer turns choppily along walls above 30 fps** (#585, thanks @PeonTheGrate
+  for the report and the video). When the camera touches a wall the game pulls it in front of the wall, and those
+  steps were drawn exactly so the in-between frames could not end up inside the wall; turning the camera along a
+  wall does that on almost every step, so the camera moved in 30 fps steps there. Those steps are blended now, with
+  the in-between frames never further from Link than both game steps (so not inside the wall). The first pull-in
+  onto a wall, a sudden jump of more than 30 % and cutscene cuts are still drawn exactly. `WWHD_INTERP_CAM_WALL=0`
+  restores the old behaviour.
+- **Lighting: no dotted grid in the ambient occlusion at 2x and 3x** (#631, thanks @itsarahtonin for the fix, #632).
+  At higher internal resolutions the blur of the AO and sun-shadow light buffer read its taps off the console's
+  texel grid, which left a faint dotted pattern wherever the AO is partly dark. The taps now read the console's grid
+  at whole-number scales (fractional scales keep the previous filter, 1x is unchanged), so the AO looks as it does at
+  1x; Metal and Vulkan.
+- **Portable release: the shortcut has the game's icon** (#660, thanks @joonkimdmd). The shortcut setup offers at
+  the end (Start menu, applications menu, Applications folder) showed the release launcher's plain icon. It now
+  shows the game's own icon, made from your game files as the per-user install's shortcuts already do: on Windows
+  the Start menu shortcut, on Linux the menu entry (`Icon=`), and on macOS the Applications entry, now a small app
+  of its own that starts the release's app (a link while the game is not set up yet). A shortcut made by an
+  earlier setup gets the icon at the next repair or update.
+- **GameCube button prompts: X, Y and Z no longer cover the item icons** (#669, thanks @rnp509). With **Controls ›
+  Button prompts › GameCube**, the X and Y beans and the purple Z plate were drawn on top of the items on those
+  buttons (the bow, the bombs, the hookshot), so the item could hardly be seen. They are drawn behind their item
+  again, as the original plates and the Xbox and PlayStation looks do; with an empty slot the button looks as
+  before. A, B and the R plate are unchanged, at every aspect ratio.
+- **Windows: the decomp version builds again** (#678, thanks @radialmonster). Two of the steps where setup's
+  "Also build the decomp version" stopped on Windows are fixed. One file of the decompilation (`d/d_snap.cpp`) used
+  `std::pair` without including `<utility>`, which llvm-mingw's C++ library does not include on its own; the
+  decompilation now includes it (ZeldaWWHDDecomp/wwhd#4). And the final link failed with 29 "duplicate symbol"
+  errors for `.weak.gmem_frame_info.default..refptr.g_decomp_call_tab`: every game unit had its own weak copy of
+  `gmem_frame_info`, and on Windows each copy also defines a helper symbol with the same name in every unit. The
+  units now only refer to it, and the runtime defines it once. macOS, Linux and Android build as before.
+  One more file stopped it: the decompilation's `c_lib_callsig_t60.h` (true 60's call-site log) included
+  `<dlfcn.h>`, which Windows doesn't have, for one offset in a log line; on Windows it now takes the offset from the
+  exe's image base (radialmonster's fix).
+- **Mod items: a new item's caption no longer takes the controls.** When a mod gave Link an item while you were playing, its
+  caption took the stick and all buttons until you pressed A or B, and the game went on: in a fight Link just stood there. The
+  caption was also only on the GamePad's picture, so you may not have seen why. Now it stands at the top of the picture you play
+  on, smaller, and you keep control: A, B or a tap closes it, or it goes by itself after a few seconds.
+- **Mod stages: no crash on a kit material without textures.** Building a room whose kit room has a material without any
+  texture, such as the even colour of Fairy01's water, stopped the build with an error. Now it is copied as it is.
+
+### Build and testing
+
+- `WWHD_MOD_ACTOR_HEAPS=1` no longer crashes a build without code-mod support (or without mod actors) during play:
+  the heap sample waits until the mod actors are set up.
+- **Releases from a green dry run** (#657). A release tag now publishes the already checked files of a green dry
+  run of the same commit (started with `version` set to the release, e.g. `v0.6.0`) instead of building every
+  platform again; the files are checked again (names, version, signatures, the guard) before publishing. Without such
+  a dry run the tag builds as before.
+- **Windows compile check of the decomp version** (#678). A new CI workflow (`decomp-windows`) compiles every
+  decompiled source of every game unit with the pinned llvm-mingw and setup's exact Windows options, for x86-64
+  (fast mode, plus a link of five merged units that catches duplicate symbols like #684) and arm64 (plain build).
+  It runs on Linux without the game, on pull requests that touch the decompilation or the decomp build and on every
+  push to devel and main, so a header Windows doesn't have or a libc++ difference shows up before a release instead
+  of in setup on a player's PC. Run it by hand with `tools/decomp_build/windows_compile_check.py`.
+
 ## v0.5.3
 
 A fix release for setup on Windows; the game itself is unchanged from v0.5.2.

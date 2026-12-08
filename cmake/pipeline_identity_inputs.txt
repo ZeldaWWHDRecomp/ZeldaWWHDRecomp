@@ -47,12 +47,14 @@ runtime/src/dynres.h
 runtime/src/exception_report.h
 runtime/src/fixed_seed.h
 runtime/src/framegen.h
+runtime/src/hud_layout.h
 runtime/src/input.h
 runtime/src/input_map.h
 runtime/src/interp.h
 runtime/src/interp_pacing.h
 runtime/src/latency_test.h
 runtime/src/main_profile.h
+runtime/src/menu_pointer.h
 runtime/src/mods/camera_swipe.h
 runtime/src/mods/climb.h
 runtime/src/mods/fast_forward.h
@@ -78,6 +80,7 @@ runtime/src/platform/host.h
 runtime/src/platform/input_sdl.h
 runtime/src/platform/keycodes.h
 runtime/src/platform/memory_trim.h
+runtime/src/platform/mouse_sdl.h
 runtime/src/platform/perf_hint.h
 runtime/src/platform/present_observer.h
 runtime/src/platform/process_peak_rss.h

@@ -46,7 +46,7 @@ struct Pending {
 };
 std::deque<Pending> g_pending;  // get captions to show (game thread)
 std::string g_reason;
-ShowInfo g_show = nullptr;
+ShowInfo g_show = nullptr, g_show_get = nullptr;
 bool (*g_open_notebook)(const char*) = nullptr;
 int32_t (*g_reach)(const std::string&, const std::string&, uint32_t) = nullptr;
 bool g_imported = false, g_installed = false;
@@ -443,7 +443,7 @@ bool act(uint16_t key, Action action, int arg) {
     return false;
 }
 
-void set_presenter(ShowInfo show) { g_show = show; }
+void set_presenter(ShowInfo show, ShowInfo get) { g_show = show, g_show_get = get ? get : show; }
 void set_use_calls(bool (*open_notebook)(const char*), int32_t (*reach)(const std::string&, const std::string&, uint32_t)) {
     g_open_notebook = open_notebook, g_reach = reach;
 }
@@ -452,10 +452,10 @@ bool present(Cpu* c) {
     Pending p;
     {
         std::lock_guard lock(g_mu);
-        if (g_pending.empty() || !g_show) return false;
+        if (g_pending.empty() || !g_show_get) return false;
         p = g_pending.front();
     }
-    if (!g_show(p.title, p.text, "an item get")) return false;  // shown later (the page or a caption is open)
+    if (!g_show_get(p.title, p.text, "an item get")) return false;  // shown later (the page or a caption is open)
     {
         std::lock_guard lock(g_mu);
         if (!g_pending.empty()) g_pending.pop_front();

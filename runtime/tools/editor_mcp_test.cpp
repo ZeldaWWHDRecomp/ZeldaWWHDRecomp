@@ -490,6 +490,23 @@ void safety() {
     v = call(h, "export_package", e);
     if (is_error(v)) std::fprintf(stderr, "export_package: %s\n", text_of(v).c_str());
     CHECK(be.asked == 1 && !is_error(v) && fs::exists(root / "exports" / "editor-test" / "manifest.json"));
+    // editor MCP gap 7: no path: a new folder <mod>-<date> in the export folder; a relative path: inside it
+    {
+        Value d;
+        d["confirm"] = true;
+        v = call(h, "export_package", d);
+        if (is_error(v)) std::fprintf(stderr, "export_package (default): %s\n", text_of(v).c_str());
+        bool made = false;
+        for (const auto& entry : fs::directory_iterator(root / "exports"))
+            made |= entry.path().filename().string() != "editor-test" && fs::exists(entry.path() / "manifest.json");
+        CHECK(!is_error(v) && made);
+        d["path"] = "named-copy";
+        v = call(h, "export_package", d);
+        CHECK(!is_error(v) && fs::exists(root / "exports" / "named-copy" / "manifest.json"));
+        d["path"] = "../outside";
+        v = call(h, "export_package", d);
+        CHECK(is_error(v) && !fs::exists(root / "outside"));
+    }
     // refusals are in the log, marked MCP
     int refused = 0;
     for (const auto& l : be.session.log())
@@ -868,7 +885,7 @@ void quest_format_tools() {
     std::string all;
     const Value tools = r.get("result").get("tools");
     for (const auto& t : tools.array) all += t.get("description").string() + "\n";
-    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}"}) CHECK(all.find(form) != std::string::npos);
+    for (const char* form : {"quest_done", "not_flag", "quests: [{quest, step}]", "talks", "sea: {x, z}", "cull_far", "emitter (a mod model's continuous game particle effect", "light_spot", "search_events (true", "frames how long it emits", "dKy_instant_timechg", "btp (a model actor's texture pattern", "doors (a room's door10"}) CHECK(all.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"tale","title":"A tale","text":"Talk to the keeper."})"))));
     CHECK(!is_error(call(h, "add_quest_step", json(R"({"quest":"tale","text":"Look inside."})"))));
     CHECK(!is_error(call(h, "add_quest", json(R"({"id":"bell","title":"The bell"})"))));
@@ -1015,7 +1032,7 @@ void chest_tools() {
     std::string set_actor;
     for (const auto& t : r.get("result").get("tools").array)
         if (t.get("name").string() == "set_actor") set_actor = mods::json::dump(t);
-    for (const char* form : {"rupee_red (20)", "heart_piece", "item:<id>"}) CHECK(set_actor.find(form) != std::string::npos);
+    for (const char* form : {"red_rupee (20)", "heart_piece", "item:<id>"}) CHECK(set_actor.find(form) != std::string::npos);
     CHECK(!is_error(call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"rupee_red"}})"))));
     CHECK(!is_error(call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"item:crystal"}})"))));
     Value v = call(h, "set_actor", json(R"({"id":"box","property":"parameters","value":{"item":"master_sword"}})"));
@@ -1083,6 +1100,26 @@ void new_mod_tools() {
 // A demo step built through tools/call, as the Scenes timeline does it: the step, an actor, a flight
 // (position keys, a curve), the camera, a message and rain; the lanes and the pose at a frame; what the
 // game refuses comes back as a tool error and changes nothing; undo takes back one key.
+// a scene played by the mod's code (wwhd_scene_play): its trigger "code" over MCP, listed as played by code, valid
+void code_scene_tools() {
+    FakeBackend be;
+    be.session.add_package("editor-test", "Editor test", "", json(kManifest));
+    Handler h(be, kToken, 47615);
+    CHECK(!is_error(call(h, "add_scene", json(R"({"id":"round-end"})"))));
+    CHECK(!is_error(call(h, "add_scene_step", json(R"({"scene":"round-end","type":"wait","fields":{"frames":30}})"))));
+    Value r = call(h, "set_scene_trigger", json(R"({"scene":"round-end","type":"code"})"));
+    CHECK(!is_error(r));
+    r = call(h, "list_scenes", json("{}"));
+    CHECK(!is_error(r) && text_of(r).find("\"played_by\":\"code\"") != std::string::npos);
+    r = call(h, "get_scene", json(R"({"id":"round-end"})"));
+    CHECK(!is_error(r) && text_of(r).find("\"trigger\":{\"type\":\"code\"}") != std::string::npos);
+    r = call(h, "check_package", json("{}"));
+    CHECK(!is_error(r) && text_of(r).find("round-end") == std::string::npos);  // no problem names it
+    r = call(h, "set_scene_trigger", json(R"({"scene":"round-end","type":"none"})"));  // and without a trigger, too
+    CHECK(!is_error(r));
+    CHECK(text_of(call(h, "check_package", json("{}"))).find("round-end") == std::string::npos);
+}
+
 void demo_tools() {
     FakeBackend be;
     be.session.add_package("editor-test", "Editor test", "", json(kManifest));
@@ -1094,6 +1131,18 @@ void demo_tools() {
     for (const char* n : {"demo_lanes", "demo_pose", "set_demo_key", "move_demo_key", "remove_demo_key", "set_demo_curve", "add_demo_event", "edit_demo_event",
                           "remove_demo_event", "add_demo_actor", "remove_demo_actor"})
         CHECK(names.count(n) == 1);
+    // place_in_stage offers the earth shutter's own mode (no switch, the room's enemies) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage")
+            CHECK(t.get("inputSchema").get("properties").get("opens_when_enemies_dead").get("description").string().find("group") != std::string::npos &&
+                  t.get("inputSchema").get("properties").object.contains("group"));  // true (the room's enemies) or a group's name
+    // place_in_stage offers the searchlight's fields (an enemy with actor searchlight) in its schema
+    for (const auto& t : r.get("result").get("tools").array)
+        if (t.get("name").string() == "place_in_stage") {
+            const Value& props = t.get("inputSchema").get("properties");
+            CHECK(props.get("caught").get("type").string() == "object" && props.get("path_closed").get("type").string() == "boolean" &&
+                  props.object.contains("stops_on") && props.object.contains("sets"));
+        }
     CHECK(!is_error(call(h, "add_scene", json(R"({"id":"flight"})"))));
     Value v = call(h, "add_scene_step", json(R"({"scene":"flight","type":"demo","fields":{"frames":90}})"));
     CHECK(!is_error(v));
@@ -1120,6 +1169,34 @@ void demo_tools() {
     CHECK(!is_error(v) && lanes.find("\"bird.position\"") != std::string::npos && lanes.find("Up there!") != std::string::npos && lanes.find("problem") == std::string::npos);
     v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":45,"move":false})"));
     CHECK(!is_error(v) && text_of(v).find("\"y\":800") != std::string::npos);
+    // a spoken line with its speaker: demo_lanes' warnings say when the speaker is out of view
+    CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"caller","actor":"Ls1","position":{"keys":[{"frame":0,"value":{"x":0,"y":0,"z":-3000}}]}}})"))));
+    CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"messages","event":{"frame":60,"text":"Here!","speaker":"caller"}})"))));
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("caller (the speaker) is out of the camera's view") != std::string::npos);
+    CHECK(!is_error(call(h, "remove_demo_event", json(R"({"scene":"flight","step":1,"list":"messages","index":1})"))));
+    CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"caller"})"))));
+    // Link's look and his keys from where he stands, through the tools: his look_at list, the flag, the pose reports both
+    CHECK(!is_error(call(h, "add_demo_actor", json(R"({"scene":"flight","step":1,"actor":{"id":"hero","actor":"Link"}})"))));
+    CHECK(!is_error(call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"hero","event":{"frame":10,"actor":"bird"}})"))));
+    v = call(h, "add_demo_event", json(R"({"scene":"flight","step":1,"list":"look_at","actor":"bird","event":{"frame":0,"actor":"hero"}})"));
+    CHECK(is_error(v) && text_of(v).find("Link's") != std::string::npos);
+    CHECK(!is_error(call(h, "set_demo_key", json(R"({"scene":"flight","step":1,"lane":"hero.position","frame":0,"value":{"x":0,"y":0,"z":200}})"))));
+    CHECK(!is_error(call(h, "edit_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero","fields":{"position_relative":true}})"))));
+    v = call(h, "demo_pose", json(R"({"scene":"flight","step":1,"frame":20,"move":false})"));
+    CHECK(!is_error(v) && text_of(v).find("\"look_at\":\"bird\"") != std::string::npos);
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("looks at bird") != std::string::npos && text_of(v).find("\"position_relative\":true") != std::string::npos);
+    CHECK(text_of(v).find("hero is never in the demo camera") == std::string::npos);  // his offsets aren't world places (gap 3)
+    CHECK(!is_error(call(h, "remove_demo_actor", json(R"({"scene":"flight","step":1,"id":"hero"})"))));
+    // the demo's fades through the step tool: a white fade in, a warm fade out; demo_lanes reports them; a colour out of
+    // range is the game's refusal
+    CHECK(!is_error(call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_in":{"hold":5,"color":[1,1,1]},"fade_out":{"frame":80,"color":[1,0.9,0.8]}}})"))));
+    v = call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"));
+    CHECK(!is_error(v) && text_of(v).find("\"fade_out\":{") != std::string::npos && text_of(v).find("\"hold\":5") != std::string::npos);
+    v = call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_out":{"frame":80,"color":[3,0,0]}}})"));
+    CHECK(is_error(v) && text_of(v).find("fade_out color") != std::string::npos);
+    CHECK(!is_error(call(h, "edit_scene_step", json(R"({"scene":"flight","step":1,"fields":{"fade_in":null,"fade_out":null}})"))));
     // one key edit, one undo step
     CHECK(!is_error(call(h, "remove_demo_key", json(R"({"scene":"flight","step":1,"lane":"bird.position","frame":45})"))));
     CHECK(text_of(call(h, "demo_lanes", json(R"({"scene":"flight","step":1})"))).find("\"keys\":[0,90]") != std::string::npos);
@@ -1145,6 +1222,7 @@ int main() {
     game_object_tools();
     water_tools();
     demo_tools();
+    code_scene_tools();
     kept_token_and_session();
     listener();
     if (g_failures) {

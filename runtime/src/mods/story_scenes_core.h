@@ -1,5 +1,6 @@
 // Host-side scene lifecycle. No guest pointers or game save bits are stored here.
 #pragma once
+#include <string>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -14,7 +15,9 @@ namespace story_scenes {
 inline constexpr float kAreaAgainMargin=60.f;
 inline bool area_rearmed(float distance_squared,float radius){const float r=radius+kAreaAgainMargin;return distance_squared>r*r;}
 enum class StopReason { Finished, Skipped, Aborted, StateLoaded, Interrupted, Failed, TimedOut };
-enum class StepResult { Running, Complete, Failed };
+// Waiting: a message box is open for the player to read (a say, a choice, a demo's message): the step's clock stands
+// still, so a slow reader never runs its deadline out (the game's own events wait on an open box for as long as it takes)
+enum class StepResult { Running, Complete, Failed, Waiting };
 struct Timing { unsigned frames = 0; bool terminal = false; std::vector<size_t> successors{}; };
 // Explicit edges form a forward DAG. All declared steps must be reachable and all
 // paths must end, so an unselected branch can never hide a dead end or overlong path.
@@ -31,6 +34,62 @@ inline bool valid_graph(const std::vector<Timing>& steps) {
     }
     for(size_t n=0;n<steps.size();++n)if(reachable[n]&&!steps[n].terminal){if(steps[n].successors.empty())reachable[n+1]=true;else for(size_t next:steps[n].successors)reachable[next]=true;}
     return std::all_of(reachable.begin(),reachable.end(),[](bool b){return b;});
+}
+
+// What makes valid_graph refuse a scene (editor MCP gap 4: the editor names the step instead of one sentence for all).
+// names[n]: the step's id or "" (step numbers count from 1). Empty when the graph is valid.
+inline std::string graph_problem(const std::vector<Timing>& steps, const std::vector<std::string>& names = {}) {
+    auto name = [&](size_t n) {
+        std::string s = "step " + std::to_string(n + 1);
+        if (n < names.size() && !names[n].empty()) s += " (" + names[n] + ")";
+        return s;
+    };
+    if (steps.empty()) return "the scene has no steps";
+    if (steps.size() > 64) return "the scene has more than 64 steps";
+    std::vector<unsigned> longest(steps.size());
+    for (size_t n = steps.size(); n-- > 0;) {
+        const auto& step = steps[n];
+        if (step.terminal) {
+            if (!step.successors.empty()) return name(n) + " ends the scene but leads on";
+            if (step.frames > 18000) return name(n) + " lasts more than 5 minutes";
+            longest[n] = step.frames;
+            continue;
+        }
+        if (!step.frames) return name(n) + " lasts no time";
+        if (step.frames > 18000) return name(n) + " lasts more than 5 minutes";
+        if (step.successors.size() > 2) return name(n) + " leads to more than two steps";
+        const auto edges = step.successors.empty() ? std::vector<size_t>{n + 1} : step.successors;
+        if (edges.size() == 2 && edges[0] == edges[1]) return name(n) + ": both answers lead to the same step";
+        unsigned remaining = 0;
+        for (size_t next : edges) {
+            if (next >= steps.size()) return name(n) + " is the last step but doesn't end the scene (end it with an end step)";
+            if (next <= n) return name(n) + " leads back to " + name(next) + ": a scene only goes forward";
+            remaining = std::max(remaining, longest[next]);
+        }
+        if (remaining > 18000 - step.frames) return "the scene from " + name(n) + " on is longer than 5 minutes";
+        longest[n] = step.frames + remaining;
+    }
+    std::vector<bool> reachable(steps.size());
+    reachable[0] = true;
+    for (size_t n = 0; n < steps.size(); ++n)
+        if (reachable[n] && !steps[n].terminal) {
+            if (steps[n].successors.empty()) reachable[n + 1] = true;
+            else for (size_t next : steps[n].successors) reachable[next] = true;
+        }
+    for (size_t n = 0; n < steps.size(); ++n)
+        if (!reachable[n]) {
+            // the step before it: an end, a choice or a step with its own "next" don't go on to the step after them
+            std::string before;
+            if (n > 0) {
+                const auto& prev = steps[n - 1];
+                before = prev.terminal ? name(n - 1) + " ends the scene before it"
+                                       : name(n - 1) + " goes on to " + name(prev.successors.empty() ? n : prev.successors[0]) +
+                                             (prev.successors.size() > 1 ? " or " + name(prev.successors[1]) : std::string());
+            }
+            return name(n) + " can't be reached: no step leads to it" + (before.empty() ? std::string() : " (" + before + ")") +
+                   "; let a step's next or a choice's answer name it";
+        }
+    return {};
 }
 
 // Values are immutable declaration indices, not actor pointers. Room/generation
@@ -94,8 +153,10 @@ public:
         const StepResult result = driver_->update(index_, ++elapsed_);
         if(!active_)return; // callbacks may abort their scene
         if (result == StepResult::Failed) return stop(StopReason::Failed);
+        if (result == StepResult::Waiting) { --elapsed_; --total_; return; }  // the player reads: no time passes for the scene
         // Durations are deadlines: dialogue/movement that fails to complete aborts instead of
-        // advancing and silently applying its rewards. A wait backend completes at its duration.
+        // advancing and silently applying its rewards (a box the player still reads is Waiting, not counted).
+        // A wait backend completes at its duration.
         if (result == StepResult::Running) {
             if (elapsed_ >= step.frames) stop(StopReason::TimedOut);
             return;
@@ -120,7 +181,6 @@ public:
     bool active() const { return active_; }
     size_t step() const { return index_; }
     unsigned elapsed() const { return elapsed_; }
-    StopReason last_reason() const { return last_; }
 private:
     std::vector<Timing> steps_;
     Driver* driver_ = nullptr;

@@ -54,6 +54,8 @@ std::shared_ptr<const Font> font;
 std::shared_ptr<const Font> rendered_font;
 std::unique_ptr<ImTextureData> texture;
 std::array<std::unique_ptr<ImTextureData>, 9> art;
+// The GameCube look's face pictures, each composed when first drawn (most looks never need them)
+std::array<std::unique_ptr<ImTextureData>, 4> gamecube_art;
 std::set<ImTextureData *> srgb_art;
 std::atomic<bool> loading_font{false};
 game_layouts::TextStyle button_style{42, 48, 0, 2, true};
@@ -267,15 +269,6 @@ void load_font(Cpu *cpu) {
                 p[3] = rgba;
             }
     }
-    for (unsigned face = 0; face < 4; ++face) {
-        const unsigned i = 108 + face, x0 = (i % 16) * Font::cell, y0 = (i / 16) * Font::cell;
-        next->letters[i] = {64, 64, 0, 0};
-        for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
-            const uint32_t rgba = button_glyphs::gamecube_icon(face, true, x, y);
-            auto *p = next->pixels.data() + ((y0 + y) * Font::width + x0 + x) * 4;
-            p[0] = rgba >> 24; p[1] = rgba >> 16; p[2] = rgba >> 8; p[3] = rgba;
-        }
-    }
     const auto metrics = game_font::message_metrics(game_lang::started());
     next->nominal_width = metrics.width > 0 ? metrics.width : next->cell_height;
     next->nominal_height = metrics.height > 0 ? metrics.height : next->cell_height;
@@ -366,19 +359,38 @@ bool button(ImDrawList *d, Box b, const char *name, bool selected, float scale, 
     button_label(d, name, p(b.x + b.w * .5f, b.y + b.h * .5f), scale * (selected ? 1.2f : 1.f));
     return clicked;
 }
+ImTextureData *gamecube_picture(int face) {
+    auto &image = gamecube_art[face & 3];
+    if (!image) {
+        image = std::make_unique<ImTextureData>();
+        image->Create(ImTextureFormat_RGBA32, 64, 64);
+        auto *p = static_cast<uint8_t *>(image->GetPixels());
+        for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x, p += 4) {
+            const uint32_t rgba = button_glyphs::gamecube_icon(face & 3, true, x, y, true, false, nullptr, 1.f, true);
+            p[0] = rgba >> 24; p[1] = rgba >> 16; p[2] = rgba >> 8; p[3] = rgba;
+        }
+        srgb_art.insert(image.get());  // its colours are as displayed
+        ImGui::RegisterUserTexture(image.get());
+    }
+    return image.get();
+}
 void prompt(ImDrawList *d, ImVec2 center, float radius) {
     const auto look = input_map::active_prompt_style();
     const int face = look.buttons[2];
-    if (rendered_font->icons || look.face == input_map::FaceStyle::kPlayStation || look.face == input_map::FaceStyle::kGameCube) {
+    if (look.face == input_map::FaceStyle::kGameCube) {
+        d->AddImage(gamecube_picture(face)->GetTexRef(), ImVec2(center.x - radius, center.y - radius),
+                    ImVec2(center.x + radius, center.y + radius));
+        return;
+    }
+    if (rendered_font->icons || look.face == input_map::FaceStyle::kPlayStation) {
         const bool shapes = look.face == input_map::FaceStyle::kPlayStation;
-        const bool gamecube = look.face == input_map::FaceStyle::kGameCube;
-        const unsigned i = gamecube ? 108 + face : shapes ? 100 + face + (look.colours ? 4 : 0) : 96 + face;
+        const unsigned i = shapes ? 100 + face + (look.colours ? 4 : 0) : 96 + face;
         const auto &g = rendered_font->letters[i];
         const float w = radius * 2 * g.width / g.height;
         ImVec2 uv((i % 16) * float(Font::cell) / Font::width, (i / 16) * float(Font::cell) / Font::height);
-        const uint32_t rgba = button_glyphs::colour(face);
+        const uint32_t rgba = button_glyphs::colour(face, look.gamecube_colours);
         const ImU32 tint =
-            !shapes && !gamecube && look.colours ? IM_COL32(rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255, 255) : IM_COL32_WHITE;
+            !shapes && look.colours ? IM_COL32(rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255, 255) : IM_COL32_WHITE;
         d->AddImage(texture->GetTexRef(), ImVec2(center.x - w * .5f, center.y - radius),
                     ImVec2(center.x + w * .5f, center.y + radius), uv,
                     ImVec2(uv.x + g.width / float(Font::width), uv.y + g.height / float(Font::height)), tint);
@@ -389,7 +401,7 @@ void prompt(ImDrawList *d, ImVec2 center, float radius) {
         center, radius * .84f,
         look.face == input_map::FaceStyle::kOriginal ? IM_COL32(8, 14, 6, 255) : IM_COL32(244, 244, 231, 255), 40);
     const char name[] = {"ABXY"[face], 0};
-    const uint32_t rgba = button_glyphs::colour(face);
+    const uint32_t rgba = button_glyphs::colour(face, look.gamecube_colours);
     const ImU32 color = look.colours ? IM_COL32(rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255, 255)
                         : look.face == input_map::FaceStyle::kOriginal ? IM_COL32(235, 237, 215, 255)
                                                                        : IM_COL32(58, 58, 58, 255);
@@ -543,14 +555,16 @@ void backend_destroyed() {
         ImGui::GetPlatformIO().Textures.find_erase(texture.get());
         ImGui::UnregisterUserTexture(texture.get());
     }
-    for (auto &image : art)
-        if (image) {
-            if (ImGui::GetCurrentContext()) {
-                ImGui::GetPlatformIO().Textures.find_erase(image.get());
-                ImGui::UnregisterUserTexture(image.get());
-            }
-            image.reset();
+    const auto release = [](std::unique_ptr<ImTextureData> &image) {
+        if (!image) return;
+        if (ImGui::GetCurrentContext()) {
+            ImGui::GetPlatformIO().Textures.find_erase(image.get());
+            ImGui::UnregisterUserTexture(image.get());
         }
+        image.reset();
+    };
+    for (auto &image : art) release(image);
+    for (auto &image : gamecube_art) release(image);
     texture.reset();
     srgb_art.clear();
     rendered_font.reset();

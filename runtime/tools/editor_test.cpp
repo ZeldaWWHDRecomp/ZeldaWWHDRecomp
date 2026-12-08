@@ -986,6 +986,10 @@ void building(const fs::path& examples) {
     CHECK(ok(s.run("focus", json(R"({"position": {"x": 10, "y": 20, "z": 30}, "distance": 900})"))) && host.focused == 2);  // a place
     CHECK(!ok(s.run("focus", json(R"({"id": "nobody"})"))));
     CHECK(ok(s.run("play", json(R"({"from": "link", "restore": false})"))) && host.is_playing && !host.last_from_camera && !host.last_restore);
+    {  // editor MCP gap 7: focus in Play works (the host stops Play) and says so
+        const Value f = s.run("focus", json(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
+        CHECK(ok(f) && f.get("result").get("note").string().find("Play stopped") != std::string::npos);
+    }
     CHECK(ok(s.run("stop")) && !host.is_playing && !ok(s.run("stop")));
     CHECK(ok(s.run("play")) && host.last_from_camera && host.last_restore);
     CHECK(!ok(s.run("play", json(R"({"from": "moon"})"))));
@@ -1729,15 +1733,23 @@ void water_tool() {
     CHECK(ok(r) && actor_of(s, "pond-b")->get("model").string() == actor_of(s, "pond")->get("model").string());
     CHECK(ok(s.run("edit_water", json(R"({"id": "pond-b", "rim": 0})"))) && actor_of(s, "pond-b")->get("model").string() != actor_of(s, "pond")->get("model").string());
     CHECK(s.manifest("editor-test")->get("models").array.size() == 4);
-    // eight models at most: a third body of water would make ten
+    // sixteen models at most (kMaxModelsPerMod): bodies of water up to 16, a ninth would make eighteen
     r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-200000],[1400,-200000],[1000,-199500]], "level": 300})"));
     CHECK(ok(r) && r.get("result").get("ok").boolean);
     CHECK(ok(s.run("add_pond", json(R"({"points": [[600,-200000],[1400,-200000],[1000,-199500]], "level": 300})"))));
     r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-199000],[1400,-199000],[1000,-198500]], "level": 300})"));
     CHECK(ok(r) && r.get("result").get("ok").boolean);  // 6 + 2 = 8
     CHECK(ok(s.run("add_pond", json(R"({"id": "pond-d", "points": [[600,-199000],[1400,-199000],[1000,-198500]], "level": 300})"))));
-    r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-198000],[1400,-198000],[1000,-197500]], "level": 300})"));
+    for (int k = 0; k < 4; ++k) {  // 10, 12, 14, 16
+        const int z = -198000 + k * 1000;
+        const std::string pond = "{\"id\": \"pond-x" + std::to_string(k) + "\", \"points\": [[600," + std::to_string(z) + "],[1400," + std::to_string(z) + "],[1000," + std::to_string(z + 500) + "]], \"level\": 300}";
+        CHECK(ok(s.run("add_pond", json(pond.c_str()))));
+    }
+    CHECK(s.manifest("editor-test")->get("models").array.size() == 16);
+    r = s.run("check_water", json(R"({"kind": "pond", "points": [[600,-194000],[1400,-194000],[1000,-193500]], "level": 300})"));
     CHECK(ok(r) && !r.get("result").get("ok").boolean && r.get("result").get("problems").array[0].get("field").string() == "models");
+    for (int k = 0; k < 4; ++k) CHECK(ok(s.run("remove_actor", json(("{\"id\": \"pond-x" + std::to_string(k) + "\", \"confirm\": true}").c_str()))));
+    CHECK(s.manifest("editor-test")->get("models").array.size() == 8);
     // removing a body of water takes its models along (once nothing uses them)
     CHECK(ok(s.run("remove_actor", json(R"({"id": "pond-d", "confirm": true})"))) && s.manifest("editor-test")->get("models").array.size() == 6);
     CHECK(ok(s.run("remove_actor", json(R"({"id": "pond-b", "confirm": true})"))) && s.manifest("editor-test")->get("models").array.size() == 4);
@@ -1883,6 +1895,256 @@ void export_command() {
         CHECK(!ok(r));
     }
     CHECK(host.calls == 2);
+}
+
+// gap 6: a code-only package (a guest mod without world content, as base's route-bot or fight-bot) opens for
+// check_package (its manifest, its module, its dependencies); the editor says it can't change it
+struct CodeHost : FakeHost {
+    Value state;
+    Value package_state(const std::string&) override { return state; }
+};
+void code_only_packages(const fs::path& examples) {
+    const fs::path dir = temp_dir("codebot");
+    fs::create_directories(dir);
+    const Value bot = json(R"J({"format_version": 1, "game_id": "wwhd", "id": "fight-bot", "name": "Fight bot (test)", "version": "0.1.0",
+        "kind": "guest", "guest": {"api_version": 1, "elf": "mod.elf"}, "dependencies": [{"id": "story-notebook", "version": "1.0.0"}]})J");
+    CHECK(editor::code_only_manifest(bot) && !editor::code_only_manifest(json(R"({"kind": "guest", "actors": []})")));
+    CHECK(!editor::code_only_manifest(json(R"({"kind": "content"})")));
+    std::ofstream(dir / "mod.elf") << "ELF";
+    CodeHost host;
+    {
+        // with a content mod beside it: the content mod stays the open one, the bot is listed as code_only
+        std::ifstream in(examples / "sdk-v3-windfall" / "manifest.json");
+        std::stringstream text;
+        text << in.rdbuf();
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", "", mods::json::parse(text.str()));
+        s.add_package("fight-bot", "Fight bot (test)", dir.string(), bot);
+        Value r = s.run("list_mods");
+        bool listed = false;
+        for (const auto& m : r.get("result").array)
+            if (m.get("id").string() == "fight-bot") listed = m.get("code_only").boolean && !m.get("editable").boolean && !m.get("open").boolean;
+        CHECK(ok(r) && listed);
+        r = s.run("check_package");
+        CHECK(ok(r) && r.get("result").get("code_only").type == Value::Null);  // the content mod
+    }
+    editor::Session s(&host);
+    s.add_package("fight-bot", "Fight bot (test)", dir.string(), bot);
+    // alone it isn't opened on its own: no mod is open until open_mod
+    Value r = s.run("check_package");
+    CHECK(!ok(r) && r.get("error").string().find("no mod is open") != std::string::npos);
+    r = s.run("open_mod", json(R"({"mod": "fight-bot"})"));
+    CHECK(ok(r) && r.get("result").get("code_only").boolean && !r.get("result").get("note").string().empty());
+    // no mod manager here: the manifest and the module; valid, the dependencies listed
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("code_only").boolean && r.get("result").get("valid").boolean);
+    CHECK(r.get("result").get("problems").array.empty() && r.get("result").get("module").string() == "mod.elf");
+    CHECK(r.get("result").get("dependencies").array.size() == 1 && !r.get("result").get("cannot_edit").string().empty());
+    // the module missing: build it
+    fs::remove(dir / "mod.elf");
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array.size() == 1);
+    CHECK(r.get("result").get("problems").array[0].get("message").string().find("mod.elf") != std::string::npos);
+    std::ofstream(dir / "mod.elf") << "ELF";
+    // the mod manager's word: a dependency missing, then installed but off; a failed build; not enabled (info only)
+    host.state = json(R"({"found": true, "kind": "guest", "status": "Guest module loaded", "reason": "", "enabled": true, "active": true,
+        "compatible": true, "native_confirmed": true, "dependencies": [{"id": "story-notebook", "version": "1.0.0", "installed": false}]})");
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("isn't installed") != std::string::npos);
+    host.state["dependencies"].array[0]["installed"] = true;
+    host.state["dependencies"].array[0]["active"] = false;
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("not active") != std::string::npos);
+    host.state["dependencies"].array[0]["active"] = true;
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("valid").boolean && r.get("result").get("problems").array.empty() && r.get("result").get("status").string() == "Guest module loaded");
+    host.state["status"] = "Guest preparation failed";
+    host.state["reason"] = "undefined symbol wwhd_nope";
+    r = s.run("check_package");
+    CHECK(ok(r) && !r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("message").string().find("wwhd_nope") != std::string::npos);
+    host.state["status"] = "";
+    host.state["reason"] = "";
+    host.state["enabled"] = false;
+    host.state["active"] = false;
+    r = s.run("check_package");
+    CHECK(ok(r) && r.get("result").get("valid").boolean && r.get("result").get("problems").array[0].get("severity").string() == "info");
+    // what the editor can't do: every change and file write is refused with what to do instead
+    r = s.run("add_actor", json(R"({"type": "sign"})"));
+    CHECK(!ok(r) && r.get("error").string().find("code-only package") != std::string::npos && r.get("error").string().find("rebuild") != std::string::npos);
+    r = s.run("save_package", json(R"({"confirm": true})"));
+    CHECK(!ok(r) && r.get("error").string().find("code-only package") != std::string::npos);
+    CHECK(s.manifest("fight-bot") && *s.manifest("fight-bot") == bot);  // unchanged
+    fs::remove_all(dir);
+}
+
+// gap 7: a "game_clips" model (clips for a game character's model: a 0-mesh skeleton .glb, as the sky island's
+// hoho_moves) has its own checks, not the static model's 1-64 meshes; its joints are checked by the host
+struct ClipsHost : FakeHost {
+    int answer = -1;
+    std::string reason = "no game files here", last_archive;
+    int check_game_clips(const std::string&, const std::string& archive, const std::string&, Value& info, std::string& why) override {
+        last_archive = archive;
+        if (answer == 0) info = json(R"({"game_model": "ah", "joints": ["center", "head"]})");
+        why = reason;
+        return answer;
+    }
+};
+static std::vector<uint8_t> clips_glb(bool with_mesh) {
+    std::string j = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"center","children":[1]},{"name":"head"}],)"
+                    R"("animations":[{"name":"wave","channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}}],"samplers":[{"input":0,"output":1}]},)"
+                    R"({"name":"nod","channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}],"samplers":[{"input":0,"output":1}]}],)"
+                    R"("accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"SCALAR"},{"bufferView":0,"componentType":5126,"count":1,"type":"VEC4"}],)"
+                    R"("bufferViews":[{"buffer":0,"byteLength":16}],"buffers":[{"byteLength":16}])";
+    if (with_mesh) j += R"(,"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}])";
+    j += "}";
+    while (j.size() % 4) j += ' ';
+    std::vector<uint8_t> out;
+    auto word = [&](uint32_t n) { for (int k = 0; k < 4; ++k) out.push_back(uint8_t(n >> (8 * k))); };
+    word(0x46546C67); word(2); word(uint32_t(12 + 8 + j.size() + 8 + 16)); word(uint32_t(j.size())); word(0x4E4F534A);
+    out.insert(out.end(), j.begin(), j.end());
+    word(16); word(0x004E4942);
+    for (int k = 0; k < 16; ++k) out.push_back(0);
+    return out;
+}
+void game_clips_models(const fs::path& examples) {
+    const fs::path dir = temp_dir("clips");
+    fs::copy(examples / "sdk-v3-windfall", dir, fs::copy_options::recursive);
+    std::ifstream in(dir / "manifest.json");
+    std::stringstream text;
+    text << in.rdbuf();
+    in.close();
+    Value manifest = mods::json::parse(text.str());
+    const auto write = [&](const char* name, bool mesh) {
+        const auto b = clips_glb(mesh);
+        std::ofstream(dir / "assets" / name, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+    };
+    write("hoho_anims.glb", false);
+    write("meshy.glb", true);
+    manifest["models"].array.push_back(json(R"({"id": "hoho_moves", "kind": "game_clips", "source": "assets/hoho_anims.glb", "archive": "Ah"})"));
+    ClipsHost host;
+    auto problems_of = [&](const Value& m, bool& valid) {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), m);
+        const Value r = s.run("check_package");
+        CHECK(ok(r));
+        valid = r.get("result").get("valid").boolean;
+        std::vector<Value> out;
+        for (const auto& pr : r.get("result").get("problems").array)
+            if (pr.get("id").string() == "hoho_moves") out.push_back(pr);
+        return out;
+    };
+    // a 0-mesh skeleton .glb: no "1-64 meshes" refusal; a host without the game says it didn't check the joints (info)
+    bool valid = false;
+    auto found = problems_of(manifest, valid);
+    CHECK(valid && found.size() == 1 && host.last_archive == "Ah");
+    CHECK(found.size() == 1 && found[0].get("severity").string() == "info" && found[0].get("message").string().find("not checked") != std::string::npos);
+    // the game's model has the joints: nothing to say
+    host.answer = 0;
+    found = problems_of(manifest, valid);
+    CHECK(valid && found.empty());
+    // a clip on a joint the game's model doesn't have: an error (check_package and export_package)
+    host.answer = 1;
+    host.reason = "clip wave moves the joint tail, which ah (Ah) does not have";
+    found = problems_of(manifest, valid);
+    CHECK(!valid && found.size() == 1 && found[0].get("severity").type == Value::Null && found[0].get("message").string().find("tail") != std::string::npos);
+    {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), manifest);
+        Value e;
+        e["confirm"] = true;
+        e["path"] = dir.string() + "-out";
+        const Value r = s.run("export_package", e);
+        CHECK(!ok(r) && r.get("error").string().find("tail") != std::string::npos);
+    }
+    // a clips file with a mesh of its own: refused by the file's own check (the model is the game's), the host not asked
+    host.answer = 0;
+    host.last_archive.clear();
+    Value meshy = manifest;
+    meshy["models"].array.back()["source"] = "assets/meshy.glb";
+    found = problems_of(meshy, valid);
+    CHECK(!valid && found.size() == 1 && found[0].get("message").string().find("only animations") != std::string::npos && host.last_archive.empty());
+    // model_clips and check_model (with archive) read it as clips
+    {
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), manifest);
+        Value r = s.run("model_clips", json(R"({"model": "hoho_moves"})"));
+        CHECK(ok(r) && r.get("result").get("game_clips").boolean && r.get("result").get("clips").array.size() == 2);
+        Value p;
+        p["file"] = (dir / "assets" / "hoho_anims.glb").string();
+        p["archive"] = "Ah";
+        r = s.run("check_model", p);
+        CHECK(ok(r) && r.get("result").get("kind").string() == "game_clips" && r.get("result").get("joints_checked").boolean);
+        CHECK(r.get("result").get("joints").array.size() == 2 && r.get("result").get("game_model").string() == "ah");
+        host.answer = 1;
+        CHECK(!ok(s.run("check_model", p)));
+        host.answer = -1;
+        r = s.run("check_model", p);
+        CHECK(ok(r) && !r.get("result").get("joints_checked").boolean && !r.get("result").get("joints_note").string().empty());
+        p.object.erase("archive");  // without archive: a model check, and a 0-mesh file is no static model
+        CHECK(!ok(s.run("check_model", p)));
+    }
+    // gap 6 (a): import_model with kind game_clips copies the clips file as it is and declares it for the archive
+    {
+        Value plain = manifest;
+        plain["models"].array.pop_back();  // the package without hoho_moves
+        editor::Session s(&host);
+        s.add_package("sdk-v3-windfall", "Windfall", dir.string(), plain);
+        Value p;
+        p["file"] = (dir / "assets" / "hoho_anims.glb").string();
+        p["id"] = "hoho_moves";
+        p["archive"] = "Ah";
+        Value r = s.run("import_model", p);  // archive without kind game_clips
+        CHECK(!ok(r) && r.get("error").string().find("kind game_clips") != std::string::npos);
+        p["kind"] = "skinned";
+        CHECK(!ok(s.run("import_model", p)));
+        p["kind"] = "game_clips";
+        p.object.erase("archive");
+        r = s.run("import_model", p);  // no archive
+        CHECK(!ok(r) && r.get("error").string().find("archive") != std::string::npos);
+        p["archive"] = "Ah";
+        Value mp = p;
+        mp["file"] = (dir / "assets" / "meshy.glb").string();
+        r = s.run("import_model", mp);  // a mesh of its own: the file's check, nothing copied
+        CHECK(!ok(r) && r.get("error").string().find("only animations") != std::string::npos && !fs::exists(dir / "models" / "hoho_moves.glb"));
+        host.answer = 1;  // a joint the game's model doesn't have
+        r = s.run("import_model", p);
+        CHECK(!ok(r) && r.get("error").string().find("tail") != std::string::npos && !fs::exists(dir / "models" / "hoho_moves.glb"));
+        host.answer = 0;
+        host.last_archive.clear();
+        r = s.run("import_model", p);
+        CHECK(ok(r) && host.last_archive == "Ah");
+        const Value& m = r.get("result").get("model");
+        CHECK(m.get("kind").string() == "game_clips" && m.get("archive").string() == "Ah" && m.get("source").string() == "models/hoho_moves.glb" &&
+              m.get("game_model").type == Value::Null);
+        CHECK(r.get("result").get("joints_checked").boolean && r.get("result").get("game_model").string() == "ah");
+        {   // the file as it was (no import fixes)
+            std::ifstream a(dir / "assets" / "hoho_anims.glb", std::ios::binary), b(dir / "models" / "hoho_moves.glb", std::ios::binary);
+            CHECK(std::string(std::istreambuf_iterator<char>(a), {}) == std::string(std::istreambuf_iterator<char>(b), {}));
+        }
+        r = s.run("check_package");
+        CHECK(ok(r) && r.get("result").get("valid").boolean);
+        Value again = p;
+        again["id"] = "hoho_more";
+        r = s.run("import_model", again);  // one game_clips model per archive (the game's copy is the package's one)
+        CHECK(!ok(r) && r.get("error").string().find("already") != std::string::npos);
+        again["archive"] = "Bo";
+        again["game_model"] = "bo";
+        r = s.run("import_model", again);
+        CHECK(ok(r) && r.get("result").get("model").get("game_model").string() == "bo");
+        CHECK(ok(s.run("undo")));
+        Value k = p;
+        k["id"] = "hoho_kit";
+        k["kit"] = json(R"({"stage": "sea", "room": 11})");
+        CHECK(!ok(s.run("import_model", k)));
+        host.answer = -1;  // no game here: imported, the joints not checked
+        Value later = again;
+        later["id"] = "hoho_later";
+        r = s.run("import_model", later);
+        CHECK(ok(r) && !r.get("result").get("joints_checked").boolean && !r.get("result").get("joints_note").string().empty());
+        fs::remove_all(dir / "models");
+    }
+    fs::remove_all(dir);
+    fs::remove_all(dir.string() + "-out");
 }
 
 // Own models made away from their origin (issue #280: a Windfall extension modelled on the island's export keeps the
@@ -2558,6 +2820,8 @@ int main(int argc, char** argv) {
     live_kinds_note();
     building(argv[1]);
     own_models(argv[1]);
+    code_only_packages(argv[1]);
+    game_clips_models(argv[1]);
     kit_import(argv[1]);
     kit_previews_and_replace(argv[1]);
     model_replace_remove(argv[1]);

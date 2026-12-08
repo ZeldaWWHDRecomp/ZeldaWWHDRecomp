@@ -191,6 +191,31 @@ public class WwhdActivity extends SDLActivity {
      *  seed, hash, imported. */
     public static String randomizerStatus() { return AndroidRandomizer.status(mSingleton.getApplicationContext()); }
 
+    // the page's list of games (runtime/src/overlay/randomizer_tab.cpp, randomizer_remove.h; RandomizedGames)
+    /** {storage, next, playable} (AndroidGame.randomizedGames). */
+    public static String randomizerGames() {
+        try { return AndroidGame.randomizedGames(mSingleton.getApplicationContext()).toString(); }
+        catch (Exception failure) { return "{}"; }
+    }
+
+    /** "vanilla" or a game's id from the next start: "" when chosen, else a message. Off the render thread. */
+    public static String playRandomizerGame(String which) {
+        try {
+            android.content.Context context = mSingleton.getApplicationContext();
+            boolean chosen = which.equals(RandomizedGames.NORMAL) ? AndroidGame.playNormal(context) :
+                AndroidGame.playRandomized(context, which);
+            return chosen ? "" : which.equals(RandomizedGames.NORMAL) ?
+                "The game as it is has no build yet: start the setup with your game." : "That game has no build on the phone any more.";
+        } catch (Exception failure) { return "It could not be chosen: " + AndroidRandomizer.message(failure); }
+    }
+
+    /** Before a game's files are deleted: "ok", "normal" (it was the chosen one: the next start plays the game as it is)
+     *  or "error:" and why it stays. Off the render thread. */
+    public static String releaseRandomizerGame(String id) {
+        try { return AndroidGame.releaseRandomized(mSingleton.getApplicationContext(), id) ? "normal" : "ok"; }
+        catch (Exception failure) { return "error:" + AndroidRandomizer.message(failure); }
+    }
+
     private void randomizerSeedChosen(int result, Intent data) {
         if (result != RESULT_OK || data == null || data.getData() == null) {
             AndroidRandomizer.requested(null, "", true);  // closed without a folder
@@ -710,6 +735,18 @@ public class WwhdActivity extends SDLActivity {
     public static float displayRefreshRate() {
         Display d = mSingleton != null ? mSingleton.getDisplay() : null;
         return d != null ? d.getRefreshRate() : 0;
+    }
+
+    // 1 when the display has an adaptive refresh rate (Android 16 ARR, LTPO panels: Display.hasArrSupport), which
+    // shows a 90 fps surface evenly at any frame rate it supports, even with its mode at 120 Hz; else 0
+    public static float displayVariableRefresh() {
+        Display d = mSingleton != null ? mSingleton.getDisplay() : null;
+        if (d == null || android.os.Build.VERSION.SDK_INT < 36) return 0;
+        try {
+            return d.hasArrSupport() ? 1 : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     /**

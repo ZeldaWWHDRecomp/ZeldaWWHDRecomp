@@ -250,6 +250,18 @@ double texture_diff(HDCache& hd, const std::string& name, const Texture& g) {
     return n ? sum / n : 0;
 }
 
+// a texture painted over by the pack: clearly further from HD's than the game's own GameCube one is
+constexpr double kRepainted = 6;
+double original_texture(const std::string& t) {
+    for (auto& [n, v] : kOriginalTexture)
+        if (t == n) return v;
+    return base_texture(t);
+}
+bool repainted(const std::string& name, const std::map<std::string, double>& tex) {
+    auto d = tex.find(name);
+    return name != "ZBtoonEX" && d != tex.end() && d->second > original_texture(name) + kRepainted;
+}
+
 // triangles with an area (a pack that takes a part out leaves one flat triangle in it)
 int visible_triangles(const Model& gc) {
     int n = 0;
@@ -793,7 +805,17 @@ Result convert(const std::vector<uint8_t>& arcBytes, const std::vector<uint8_t>&
                 for (auto& t : own[n])
                     if (otherLayout.count(t) && tex.count(t) && !textures.count(t)) textures.insert(t), more = true;
         }
-        for (auto& t : textures) log(fmt("texture %-20s %.0f (original %.0f)", t.c_str(), tex[t], base_texture(t)));
+        // pictures the pack painted over in a part converted (#783: a custom pupil, eye shapes for the blink frames)
+        // go along with its meshes even below the survey's margin, with their whole family (eyeh.1 .. eyeh.12: the
+        // frames swap during a blink)
+        for (auto& [n, w] : why) {
+            std::set<std::string> fams;
+            for (auto& t : own[n])
+                if (repainted(t, tex)) fams.insert(family(t));
+            for (auto& t : own[n])
+                if (fams.count(family(t)) && tex.count(t) && t != "ZBtoonEX") textures.insert(t);
+        }
+        for (auto& t : textures) log(fmt("texture %-20s %.0f (original %.0f)", t.c_str(), tex[t], original_texture(t)));
         for (auto& [n, w] : why) log(fmt("mesh    %-20s %s", n.c_str(), w.c_str()));
 
         // ---- meshes, then each texture from the first part (meshes first) whose GameCube model has it
@@ -829,9 +851,22 @@ Result convert(const std::vector<uint8_t>& arcBytes, const std::vector<uint8_t>&
         }
         // the casual clothes' body texture: a file of its own next to the models, with the body's mesh
         auto loose = arc.find("linktexbci4.bti");
-        if (why.count("cl") && loose != arc.end() && !done.count("linktexbci4")) {
+        if (why.count("cl") && loose != arc.end() && !done.count("linktexbci4") && gcModels.count("cl")) {
             std::map<std::string, std::array<double, 3>> tinted;
-            replace_texture(f, hd, "linktexbci4", decode_bti_file(loose->second), gcModels["cl"].get(), tinted, log);
+            const Model& cl = *gcModels["cl"];
+            Texture casual = decode_bti_file(loose->second);
+            // the game's own casual texture left in a pack that laid the body out anew (#783, a "hero clothes only"
+            // pack): it fits the original body, not this one; the hero clothes' texture for both
+            auto hero = cl.textures.find("linktexS3TC");
+            if (hero != cl.textures.end() && textures.count("linktexS3TC") && hd.tex.count("linktexbci4") &&
+                (int64_t)hero->second.width * casual.height != (int64_t)casual.width * hero->second.height &&
+                !repainted("linktexbci4", {{"linktexbci4", texture_diff(hd, "linktexbci4", casual)}})) {
+                log(fmt("  casual clothes: the game's own linktexbci4 (%dx%d) does not fit the pack's body (linktexS3TC %dx%d); "
+                        "the hero clothes' texture instead",
+                        casual.width, casual.height, hero->second.width, hero->second.height));
+                casual = hero->second;
+            }
+            replace_texture(f, hd, "linktexbci4", casual, &cl, tinted, log);
         }
 
         // ---- back into the pack

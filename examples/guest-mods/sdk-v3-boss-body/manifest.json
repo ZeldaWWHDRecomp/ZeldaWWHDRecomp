@@ -1,0 +1,106 @@
+{
+  "format_version": 1,
+  "id": "sdk-v3-boss-body",
+  "name": "Boss body lab (SDK v3 preview)",
+  "version": "0.1.0",
+  "author": "Lukas S",
+  "description": "A code-moved platform Link rides, and a creature with two hit zones that freezes when the boomerang hits a zone: the boss body services (ride, hit zones, freeze).",
+  "game_id": "wwhd",
+  "minimum_manager_version": "1.5.0",
+  "kind": "guest",
+  "experimental": true,
+  "guest": {
+    "api_version": 1,
+    "elf": "mod.elf"
+  },
+  "setup": [
+    {
+      "id": "build",
+      "type": "build_guest_mod",
+      "title": "Build the example for this installation"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "story-notebook",
+      "minimum_version": "0.0.0"
+    }
+  ],
+  "models": [
+    {
+      "id": "lab-creature",
+      "kind": "skinned",
+      "source": "assets/creature.glb"
+    },
+    {
+      "id": "lab-platform",
+      "source": "assets/platform.glb"
+    }
+  ],
+  "actors": [
+    {
+      "id": "lab-platform",
+      "kind": "mod",
+      "model": "lab-platform",
+      "stage": "sea",
+      "room": 11,
+      "position": {
+        "x": -3290,
+        "y": 623,
+        "z": -197950
+      },
+      "collision": {
+        "radius": 30,
+        "height": 50,
+        "mode": "solid"
+      },
+      "body": {
+        "ride": {
+          "shape": "box",
+          "size": {
+            "x": 600,
+            "y": 150,
+            "z": 600
+          },
+          "offset": {
+            "y": -75
+          },
+          "surface": "wood"
+        }
+      }
+    },
+    {
+      "id": "lab-creature",
+      "kind": "mod",
+      "model": "lab-creature",
+      "stage": "sea",
+      "room": 11,
+      "position": {
+        "x": -3290,
+        "y": 623,
+        "z": -197800
+      },
+      "collision": {
+        "radius": 35,
+        "height": 140,
+        "mode": "solid"
+      },
+      "body": {
+        "hit_zones": [
+          {
+            "bone": "head",
+            "radius": 45
+          },
+          {
+            "bone": "body",
+            "radius": 50
+          }
+        ],
+        "freeze": {
+          "max_seconds": 10
+        },
+        "shared": true
+      }
+    }
+  ]
+}

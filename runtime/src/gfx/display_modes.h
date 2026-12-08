@@ -76,6 +76,10 @@ extern std::atomic<float> g_pip_opacity;   // kPipOpacityMin..kPipOpacityMax
 extern std::atomic<int> g_filter;          // picture scaling (the SDL host mirrors gfxvk::scale_filter)
 extern std::atomic<bool> g_shown;          // window / pip modes: GamePad screen shown (Cmd+G, Pro Controller)
 extern std::atomic<bool> g_auto_pin;       // auto mode: Cmd+G keeps the overlay up
+// auto mode: the Wind Waker song list opens the overlay while Link conducts (Show, the default) or not (Hide, #694;
+// saved: auto_pip_options.h); with Hide, Cmd+G while conducting peeks at it (g_auto_peek) until the song ends
+extern std::atomic<bool> g_auto_song_list;
+extern std::atomic<bool> g_auto_peek;
 extern std::atomic<double> g_auto_until;   // auto mode: closing grace expires at this time (display_now)
 extern std::atomic<float> g_drc_aspect;    // of the GamePad image, for the GamePad window's touch
 extern std::atomic<bool> g_has_drc_window; // the host made a GamePad window (window mode possible)
@@ -128,6 +132,11 @@ bool display_gamepad_state_needed();
 void display_read_gamepad_ui(); // guest thread, once at swap; returns immediately outside auto/pause/One screen's Off-TV Play
 void display_gamepad_ui(GamePadUiState state); // publish a host-only snapshot
 bool gamepad_ui_menu();                          // that snapshot: a game menu is on the GamePad's touch screen (any thread)
+// ... and its picture shows somewhere the mouse can touch it (the GamePad window, the picture-in-picture, the GamePad
+// view; not with the GamePad screen Off): the mouse pointer is the menu's then (menu_pointer.h, issue #733)
+bool gamepad_menu_clickable();
+// the mouse hosts want that snapshot also outside auto / the pause view / One screen (issue #733; any thread)
+void display_watch_menus(bool on);
 
 // pixel rectangles in the target (drawable), top-left origin
 struct Layout { Box tv, pip; bool pip_on = false; bool drc_only = false; float scale = 1; };
@@ -165,11 +174,9 @@ void display_input_plan(const PresentPlan& plan); // publish the logical canvas 
 // mode), 0..1 of the TV window from the top left; false before the first layout (the settings
 // overlay's text prompt places itself on it)
 bool main_picture(float* x, float* y, float* w, float* h);
-// a point in the TV window (0..1 from the top left) on the TV picture -> 0..1 of that picture and its
-// width / height (tv_pointer.h); false off the picture (clamp_outside: a drag keeps its edge) or when
-// the window shows the GamePad picture alone
-bool tv_picture_hit(float nx, float ny, float* px, float* py, float* aspect, bool clamp_outside = false);
-// the same for the game's picture: the TV picture, or in One screen mode's Off-TV Play the GamePad picture
+// a point in the TV window (0..1 from the top left) on the game's picture (the TV picture, or in One screen mode's
+// Off-TV Play the GamePad picture) -> 0..1 of that picture and its width / height (tv_pointer.h); false off the
+// picture (clamp_outside: a drag keeps its edge)
 bool game_picture_hit(float nx, float ny, float* px, float* py, float* aspect, bool clamp_outside = false);
 // the mouse wheel at (nx, ny) of the TV window is over a code mod's touch claim (guest_live.h): its point on the
 // picture as game_picture_hit gives it (the hosts hand the wheel to tv_pointer::add_wheel then)

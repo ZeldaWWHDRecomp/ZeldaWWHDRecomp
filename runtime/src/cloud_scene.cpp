@@ -154,4 +154,12 @@ void build(const cloud_proto::Snapshot& s, float aspect, int mode, bool depthTes
 
 }
 
+int shadow_clouds(const cloud_proto::Snapshot& s, float out[100][4]) {
+    const int n = std::clamp(s.nShadow, 0, 100), padded = (n + 3) & ~3;
+    std::memset(out, 0, sizeof(float) * 4 * 100);
+    std::memcpy(out, s.shadow, sizeof(float) * 4 * size_t(n));
+    for (int i = n; i < padded; i++) out[i][0] = out[i][1] = 1e18f, out[i][2] = 1.0f, out[i][3] = 0.0f;
+    return padded;
+}
+
 }  // namespace cloud_scene

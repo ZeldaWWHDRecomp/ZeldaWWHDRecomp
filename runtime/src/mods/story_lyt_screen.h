@@ -92,7 +92,6 @@ uint32_t pane(Cpu* c, const char* name);     // a pane by name (cached), 0 if th
 void set_visible(uint32_t pane, bool visible);
 void set_alpha(uint32_t pane, uint8_t alpha);
 void set_translate(uint32_t pane, float x, float y);
-void set_size(uint32_t pane, float w, float h);
 // animations by name (Client::anims): play from the start at `rate`; jump to a frame; finished?
 void play(Cpu* c, const std::string& anim, float rate = 1.0f);
 void set_frame(Cpu* c, const std::string& anim, float frame);

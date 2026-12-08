@@ -340,7 +340,7 @@ int main() {
         assert(g::scale_choice(1.0f) == 0 && g::scale_choice(1.5f) == 1 && g::scale_choice(2.0f) == 2 && g::scale_choice(3.0f) == 3);
         assert(g::scale_choice(1.2f) == 0 && g::scale_choice(2.6f) == 3 && g::scale_choice(0.5f) == 0);
         assert(g::rate_choice(0, 60) == 0 && g::rate_choice(1, 40) == 1 && g::rate_choice(1, 60) == 2);
-        assert(g::rate_choice(1, 120) == 3 && g::rate_choice(1, 240) == 4 && g::kRateCount == 6);
+        assert(g::rate_choice(1, 90) == 3 && g::rate_choice(1, 120) == 4 && g::rate_choice(1, 240) == 5 && g::kRateCount == 7);
         for (int c = 0; c < g::kRateCount; c++) {  // every choice round-trips
             const g::Rate r = g::rate_of(c);
             assert(g::rate_choice(r.mode, r.fps ? r.fps : 60, r.generated) == c);
@@ -352,16 +352,79 @@ int main() {
         for (int c = 0; c < g::kGenerated; c++) assert(!g::rate_of(c).generated);
         assert(g::rate_choice(0, 60, true) == g::kGenerated && g::rate_choice(0, 60, false) == 0);
         assert(g::rate_choice(1, 60, true) == 2 && g::rate_of(g::kRateCount).mode == 0 && !g::rate_of(g::kRateCount).generated);
+        // true logic (decomp build only): appended after the generated choice, so the others keep their numbers; listed
+        // only with true_logic; steps 2 / 4 show as them whatever frame interpolation is at
+        assert(g::kTrue60 == 7 && g::kTrue120 == 8 && g::kRateCountTrue == 9);
+        assert(g::steps_of(g::kTrue60) == 2 && g::steps_of(g::kTrue120) == 4);
+        for (int c = 0; c < g::kRateCount; c++) assert(g::steps_of(c) == 1);
+        assert(g::true_choice(2) == g::kTrue60 && g::true_choice(4) == g::kTrue120 && g::true_choice(1) == -1);
+        assert(g::rate_choice_true(1, 60, false, 2) == g::kTrue60 && g::rate_choice_true(1, 120, false, 4) == g::kTrue120);
+        assert(g::rate_choice_true(1, 60, false, 1) == 2 && g::rate_choice_true(0, 60, true, 1) == g::kGenerated);
+        {
+            int list[g::kRateCountTrue];
+            assert(g::rate_list(list, true, false) == 7);  // (the normal build's lists)
+            for (int i = 0; i < 7; i++) assert(list[i] == i);
+            assert(g::rate_list(list, false, false) == 6);
+            assert(g::rate_list(list, false, true) == 8 && list[5] == 5 && list[6] == g::kTrue60 && list[7] == g::kTrue120);
+            assert(g::rate_index(list, 8, g::kTrue120) == 7 && g::rate_index(list, 8, g::kGenerated) == 0);
+            assert(g::rate_list(list, true, true) == 9 && list[6] == g::kGenerated && g::rate_index(list, 9, g::kTrue60) == 7);
+        }
         assert(g::dyn_choice(0) == 0 && g::dyn_choice(0.75f) == 1 && g::dyn_choice(0.5f) == 2 && g::dyn_choice(0.55f) == 2);
         // its words are translated (French, German, Italian, Spanish), as the other tabs'
-        const char* words[] = {"Graphics", "Internal resolution", "Frame rate", "Dynamic resolution", "Bloom", "Edge smoothing (FXAA)",
-                               "Anisotropic filtering (16x)", "Clouds", "Cloud shadows", "Full-size torchlight", "Down to 75%",
+        const char* words[] = {"Graphics", "Internal resolution", "Frame rate", "Dynamic resolution", "Bloom", "Edge smoothing (FXAA)", "Sharpening (CAS)", "Colour saturation",
+                               "Anisotropic filtering (16x)", "Clouds", "Cloud shadows", "Full-size torchlight", "Sharper text", "Down to 75%",
                                "Down to 50%", "30 fps (original)", "60 fps (generated, experimental)", "Toon (Lite)", "Toon (High)",
                                "40 fps and more add in-between frames; the game logic keeps its 30 steps. Generated: "
                                "every other frame made on the graphics chip."};
         for (const char* w : words)
             for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
         assert(game_settings_text::tr("Graphics", 3) == "Grafik");
+        // #584: the Controls tab's Face button colours choice and the text option's help are translated
+        for (const char* w : {"Face button colours", "Xbox or GameCube colours (green A, red B, grey X and Y) for the Xbox and Nintendo looks.",
+                              "Coloured face button text",
+                              "Xbox, Nintendo and PlayStation action words in their button's colour; off keeps the game's white.", "Off"})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Face button colours", 3) == "Farben der Aktionstasten");
+        // #661: the Camera tab's Right stick up/down choice
+        for (const char* w : {"Right stick up/down", "Zoom (original)", "Look up and down",
+                              "Zoom: closer and lower, as in the game. Look: the camera tilts up and down at the same distance."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        // #688: Zoom while holding (with Look up and down)
+        for (const char* w : {"Zoom while holding", "ZL (targeting)",
+                              "Look up and down: while this button is held, the right stick zooms as in the game. A tap of L still turns the GamePad page."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Zoom while holding", 3) == "Zoom beim Halten");
+        // #666: the Camera tab's First-person aiming choice
+        for (const char* w : {"First-person aiming", "Right stick (HD)", "Left stick (classic)",
+                              "The stick that aims in first person. Left: as on the GameCube; the right stick then moves and zooms."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Left stick (classic)", 3) == "Linker Stick (klassisch)");
+        // the Camera tab's First-person sensitivity (the mouse camera's multiplier in first person and when aiming)
+        for (const char* w : {"First-person sensitivity",
+                              "A multiplier of the mouse sensitivity in first person and when aiming only (1.00x: the same as on foot)."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("First-person sensitivity", 3) == "Empfindlichkeit Ich-Perspektive");
+        // #694: the Screen tab's Song list while conducting (Automatic picture-in-picture)
+        for (const char* w : {"Song list while conducting", "Show", "Hide",
+                              "Automatic picture-in-picture: Hide keeps the song list off the TV; the PiP shortcut still shows it."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Song list while conducting", 3) == "Liedliste beim Dirigieren");
+        // #696: the Camera tab's Mouse wheel choice (First person / Zoom / Bindings)
+        for (const char* w : {"Mouse wheel", "First person", "Zoom", "Bindings",
+                              "Zoom: forward brings the camera closer, back further, as the game's zoom. Bindings: Wheel up / down."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Mouse wheel", 3) == "Mausrad" && game_settings_text::tr("Bindings", 2) == "Assignations");
+        assert(!game_settings_text::table().count("First person on R3 / wheel"));  // the old switch is gone from the page
+        // ... and its Wheel zoom smoothing (Off / 0.15 s / 0.3 s / 0.5 s / 1 s; decimal commas)
+        for (const char* w : {"Wheel zoom smoothing", "0.15 s", "0.3 s", "0.5 s", "1 s",
+                              "How long the camera takes to catch up with the wheel's zoom. Off: at once."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("0.3 s", 3) == "0,3 s");
+        // ... and its Wheel zoom (Original / Distance only)
+        for (const char* w : {"Wheel zoom", "Original", "Distance only",
+                              "Distance only: closer or further, same height and angle. Original: the game's zoom, lower as it comes closer."})
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
+        assert(game_settings_text::tr("Distance only", 3) == "Nur Abstand" && game_settings_text::tr("Wheel zoom", 2) == "Zoom à la molette");
     }
     std::puts("game_settings_page_test: ok");
 }

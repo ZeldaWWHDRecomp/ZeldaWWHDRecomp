@@ -64,11 +64,15 @@ TOOL_FILES = [
     "tools/story_mods/actor_model.py",  # original static GLB models using the player's own materials
     "tools/story_mods/multi_material.py",  # several materials and cut-outs for original static GLB models
     "tools/story_mods/game_piece_model.py",  # island buildings from the player's own room archives (material copier)
+    "tools/story_mods/game_skeleton.py",  # a game character's skeleton from the player's own files, as a local PRIVATE glTF for authoring clips
+    "tools/story_mods/game_clips.py",  # a game character's archive copied with a mod's own clips (model kind game_clips), from the player's own files
     "tools/story_mods/island_texture.py",  # a water body's banks painted with the island's own ground texture
     "tools/story_mods/kit_materials.py",  # kit materials (a game room's materials by name) for mod stages and world objects
     "tools/story_mods/kit_model.py",  # kit models: own GLBs drawn with a game room's materials (the editor's import_model with kit)
     "tools/story_mods/stage_builder.py",  # mod stages, list_kit_materials and stage templates from the player's own files
+    "tools/story_mods/stage_events.py",  # mod stages: the gates' camera events (event_list.dat) that stage_builder writes
     "tools/story_mods/export_glb.py",  # the editor's export_glb: a game room or piece as a GLB in the player's own exports folder
+    "tools/story_mods/actor_textures.py",  # the mod-stage pieces' game textures as PNGs to paint actor_textures over (player's own files)
     "tools/story_mods/skinned_actor_model.py",  # original rigged GLB and player-local skin material
     "tools/story_mods/actor_animation.py",  # original skeletal clips in the native format
     "tools/savegame/gc2hd.py",
@@ -276,7 +280,7 @@ DECOMP_TOOLS = ["tools/decomp_build/gen.py", "tools/decomp_build/port_sites.py",
                 "tools/decomp_build/native_returns.py", "tools/decomp_build/native_rules.py",
                 "tools/decomp_build/native_cache.py", "tools/decomp_build/decl_table.py", "tools/decomp_build/decl_cache.py",
                 "tools/decomp_build/decl_lint_run.py", "tools/decomp_build/unit_ir.py", "tools/decomp_build/glue.cpp",
-                "tools/decomp_build/elf_localize.py",
+                "tools/decomp_build/elf_localize.py", "tools/decomp_build/longpaths.py",
                 "tools/decomp_build/decomp_mod_hooks_default.txt",
                 "tools/decomp_build/frames_vis.h",
                 # the capstone stand-in (Android; WWHD_DECOMP_CAPSTONE_SHIM=1 elsewhere): decomp_setup.fetch_capstone
@@ -353,6 +357,22 @@ def on(v):
     return (v or "").upper() in ("ON", "1", "TRUE", "YES")
 
 
+def decomp_compile_flags(dbuild, ddir, hooks=True):
+    """How setup compiles a game unit and the hooks (the manifest's "unit_flags", "hooks_flags"): the decomp build
+    DBUILD's compile commands of tools/decomp_build/flags_probe.cpp and hooks_none.cpp, with the paths as placeholders
+    ({sdk}, {tools}, {out}, {decomp}: tools/installer/decomp_setup.py). Also tools/decomp_build/windows_compile_check.py
+    (hooks False: a WWHD_DECOMP_FLAGS_ONLY build, unit flags only)."""
+    mapping = {os.path.join(ROOT, "runtime", "include"): "{sdk}/include",
+               os.path.join(ROOT, "runtime", "src"): "{sdk}/decomp/include",
+               os.path.join(ROOT, "tools", "decomp_build"): "{tools}/decomp_build",
+               os.path.join(dbuild, "decomp"): "{out}",
+               ddir: "{decomp}"}
+    unit_flags = portable_flags(*compile_entry(dbuild, "tools/decomp_build/flags_probe.cpp"), mapping)
+    if not hooks:
+        return unit_flags, None
+    return unit_flags, portable_flags(*compile_entry(dbuild, "tools/decomp_build/hooks_none.cpp"), mapping)
+
+
 def decomp_parts(pkg, dbuild, linkonly, sub, fast):
     """One runtime-only decomp build's part of the release: its link line ({decomp_glue}: setup's hooks and units), how
     setup compiles a game unit and the hooks, its own runtime objects in sdk/SUB/obj. fast: the build must be (and
@@ -391,13 +411,7 @@ def decomp_parts(pkg, dbuild, linkonly, sub, fast):
     shutil.rmtree(stage_tmp, ignore_errors=True)
     if "{decomp_glue}" not in recipe:
         sys.exit("%s: %s is not on the decomp build's link line" % (dbuild, DECOMP_HOOKS_NONE[0]))
-    mapping = {os.path.join(ROOT, "runtime", "include"): "{sdk}/include",
-               os.path.join(ROOT, "runtime", "src"): "{sdk}/decomp/include",
-               os.path.join(ROOT, "tools", "decomp_build"): "{tools}/decomp_build",
-               os.path.join(dbuild, "decomp"): "{out}",
-               ddir: "{decomp}"}
-    unit_flags = portable_flags(*compile_entry(dbuild, "tools/decomp_build/flags_probe.cpp"), mapping)
-    hooks_flags = portable_flags(*compile_entry(dbuild, "tools/decomp_build/hooks_none.cpp"), mapping)
+    unit_flags, hooks_flags = decomp_compile_flags(dbuild, ddir)
     print("decomp version (%s): %d own runtime objects" % ("fast mode" if fast else "plain build", own))
     return ddir, {"link": recipe, "unit_flags": unit_flags, "hooks_flags": hooks_flags}
 
@@ -441,7 +455,10 @@ def decomp_source_pin(ddir):
     """The decompilation's source as setup downloads it: {"revision", "tree_sha256", "url", "download_bytes"} and the
     number of its files (the Android runtime SDK uses it too: tools/android/package_runtime.py)"""
     # the decompilation's source: its commit and the SHA-256 of the files setup downloads (decomp_setup.py
-    # SOURCE_PATHS as git tracks them), from a temporary copy; not shipped
+    # SOURCE_PATHS as git tracks them), from a temporary copy; not shipped. The copy is made the way setup makes its own:
+    # a git archive of the commit, unpacked by decomp_setup.unpack_source. Not from the working tree: a Windows checkout
+    # has CRLF line endings, GitHub's archive LF, and v0.5.2/v0.5.3's Windows pin was the CRLF hash (issue #678).
+    # (core.autocrlf off: git archive applies it too, which GitHub's archive does not)
     sys.path.insert(0, os.path.join(ROOT, "tools", "installer"))
     import decomp_setup
     paths = decomp_setup.SOURCE_PATHS
@@ -452,16 +469,17 @@ def decomp_source_pin(ddir):
         sys.exit("--decomp-build: %s is not a clean checkout of the decompilation" % ddir)
     # (in the system's temporary folder: a file browser showing the output folder writes .DS_Store files into new
     # folders, which tree_digest leaves out but which made removing a copy there fail)
+    rev = subprocess.run(["git", "-C", ddir, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    git_archive = ["git", "-c", "core.autocrlf=false", "-C", ddir, "archive", "--prefix=wwhd-%s/" % rev]
     tmp = tempfile.mkdtemp(prefix="wwhd-decomp-tree-")
     tree = os.path.join(tmp, "tree")
-    for rel in tracked:
-        copy(os.path.join(ddir, rel), os.path.join(tree, rel))
+    with open(os.path.join(tmp, "src.tar"), "wb") as f:
+        subprocess.run(git_archive + ["--format=tar", rev, "--"] + paths, stdout=f, check=True)
+    decomp_setup.unpack_source(os.path.join(tmp, "src.tar"), tree)
     digest = decomp_setup.tree_digest(tree)
     shutil.rmtree(tmp, ignore_errors=True)
-    rev = subprocess.run(["git", "-C", ddir, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    # about the size of GitHub's archive of the commit (shown before setup downloads it)
-    size = len(subprocess.run(["git", "-C", ddir, "archive", "--format=tar.gz", "HEAD"], capture_output=True,
-                              check=True).stdout)
+    # about the size of GitHub's archive of the commit (shown before setup downloads it; an estimate, setup.download)
+    size = len(subprocess.run(git_archive + ["--format=tar.gz", rev], capture_output=True, check=True).stdout)
     return {"revision": rev, "tree_sha256": digest, "url": decomp_setup.ARCHIVE_URL % rev, "download_bytes": size}, len(tracked)
 
 

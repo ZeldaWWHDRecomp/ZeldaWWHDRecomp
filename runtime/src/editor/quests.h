@@ -65,9 +65,8 @@ struct ModFlag {
 };
 std::vector<ModFlag> mod_flags(const std::string& mod, const Value& manifest);
 
-// The quest's step record key and the key of an item (as story_notebook and story_items use them).
+// The quest's step record key (as story_notebook uses it).
 uint16_t quest_key(const std::string& mod, const std::string& quest);
-uint16_t mod_item_key(const std::string& mod, const std::string& item);
 // "Lighthouse quest: step 3 of 6" for a saved step value (0 not started, 255 done).
 std::string quest_progress_text(const Value& quest, int saved);
 

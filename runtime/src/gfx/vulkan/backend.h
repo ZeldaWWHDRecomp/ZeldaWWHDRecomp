@@ -55,6 +55,11 @@ struct Surface {
  bool artisticMips=false; // hand-drawn mip levels (gfx/artistic_mips.h): resolution-aware bias, no forced anisotropy
  uint64_t passReadyFor=0; // made ready before render pass number N (draw.cpp prefetch_pass_reads, pass_reuse.h)
  uint32_t dataSize=0; FormatInfo fmt;
+ // FXAA before the HUD (#587, reproj.cpp smooth_scene): the frame whose scene was smoothed in this TV picture;
+ // smoothed: a scan (or in-between picture) made from such a picture, which the composition does not smooth again
+ uint64_t smoothedFrame=~0ull; bool smoothed=false;
+ // sharpening and colour saturation (#746, reproj.cpp color_scene): the frame they were applied in to this picture
+ uint64_t postFrame=~0ull;
  mutable std::shared_ptr<CachedGuestLayout> guestLayout;
  float scale=1,sx=1,sy=1;
  float ax=1,ay=1; // aspect-ratio factors of screen-shaped targets (surfaces.cpp)
@@ -253,6 +258,7 @@ struct Renderer {
   uint64_t serial=0; // Submission order on the single graphics queue.
   uint64_t recordedFrame=0; // R.frame when sealed: frames in flight (WWHD_VK_STATS)
   uint64_t recordWorkerSerial=0; // CPU acknowledgment before ANY fence query or pool reuse.
+  uint64_t activation=0; // R.submissionGeneration at this slot's last activation (cheapib b1's hold users)
   std::vector<UploadBlock> uploadBlocks;
   std::vector<std::function<void()>> completions;
   std::vector<Buffer> garbageBuffers;
@@ -344,6 +350,19 @@ void request_tv_dump(const std::string&, int);
 void create_surface_image(Surface*,bool forRendering,VkExtent3D explicitExtent = {},
                           uint32_t sharedQueueFamily = VK_QUEUE_FAMILY_IGNORED);
 void reset_ao_private_cache();
+// depth-aware shadow softening (draw.cpp shadow_twin): G and B of a step of the sun shadow mask's chain from its
+// twin, averaged over each pixel of the game's target; its R and A stay (surfaces.cpp). When orig and guide are
+// provided (Hybrid), composites untouched Original orig with the depth-aware merge using the cached front pyramid.
+void draw_shadow_merge(Surface* twin, Surface* dst, uint32_t dstSlice, Surface* orig = nullptr,
+                       Surface* guide = nullptr, bool sharpLevel = false, uint64_t frontKey = 0);
+// the full-resolution shadow read's stand-in (draw.cpp full_shadow_image): src (the chain's 240x135 twin) per pixel
+// of dst from dstX on, guided by the light buffer's twin's key and the scene depth; in Hybrid mode (hybridMode > 0),
+// composites untouched Original shadows (origSoft, and origL0 when available) with depth-aware softening where a
+// nearer foreground silhouette of matching sign would cast an outer halo.
+void draw_shadow_upsample(Surface* src, Surface* guide, Surface* dst, uint32_t dstSlice, uint32_t dstX = 0,
+                          float hybridMode = 0.0f, Surface* depth = nullptr, Surface* origSoft = nullptr,
+                          Surface* origL0 = nullptr, uint64_t frontKey = 0);
+void release_shadow_upsample_scratch(int eye = -1);
 void destroy_surface_image(Surface*);
 // once per frame (swap): the texture budget's sweep (WWHD_VK_TEXTURE_BUDGET)
 void texture_budget_step();
@@ -355,6 +374,11 @@ void release_texture_image(Surface* s);
 extern int g_texture_staging_override;
 VkImageView layer_view(Surface*,uint32_t slice);
 VkImageView make_sampled_view(Surface*,uint32_t key); // a sampled view by its key (surfaces.cpp sampled_texture_view)
+// whether a Surface::sampledViews key is one make_sampled_view stands for (view type << 12 | four 3-bit selectors).
+// The map also holds views of other kinds under keys with high bits set (depth_copy_source_view, the cloud
+// shadows' depth_view): copying a surface's views to another image (dynamic resolution's kept images) takes only
+// these; the others are made at their first use (issue #728: a cloud key read as a view type crashed NVIDIA)
+inline bool texture_view_key(uint32_t key) { return (key >> 12) <= uint32_t(VK_IMAGE_VIEW_TYPE_CUBE_ARRAY); }
 void touch_image(Surface*); // dynamic resolution: clear an image made ahead once (surfaces.cpp)
 VkImageView sampled_texture_view(Surface*,const uint32_t* texWords);
 Surface* find_or_create_surface(const SurfaceDesc&,bool forRendering);
@@ -364,6 +388,9 @@ Surface* surface_from_color_buffer(uint32_t,uint32_t* firstSlice=nullptr,uint32_
 Surface* surface_from_depth_buffer(uint32_t,uint32_t* firstSlice=nullptr,uint32_t* numSlices=nullptr);
 // maxLevels: the mip levels the sampler can reach; a rendered picture's mip chain is built that far
 Surface* sampled_texture(const uint32_t*,bool,uint32_t maxLevels=16);
+// read-only check for console-grid shaders: true only when every cached surface at this texture
+// descriptor's address has exact whole k x k host texels per guest texel
+bool sampled_texture_whole_grid(const uint32_t*);
 void upload_surface(Surface*);
 void resample(Surface*,Surface*,uint32_t slices,float uMax=1,float vMax=1,uint32_t dstW=0,uint32_t dstH=0);
 // scaled depth copies: blitted where the device can, else drawn (surfaces.cpp, issue #72);

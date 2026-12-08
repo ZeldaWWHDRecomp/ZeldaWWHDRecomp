@@ -54,6 +54,7 @@ struct Location {
     int point = kFirstSpawn;  // >= 0: that spawn point of the stage
     WorldPoint position;
     int angle = 0;
+    bool play = false;  // the warp command's "play": Link gets the controls once he has arrived (a script's walk)
 };
 
 // A record of the story area (story_mail_book.h): what a mod's progress is made of.
@@ -134,12 +135,19 @@ public:
         (void)mod, (void)group;
         return why = "mod stages can't be reset here", false;
     }
+    // Test mode: a switch (0..127) of the mod's stage Link is in turned on or off in the working record.
+    virtual bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) {
+        (void)mod, (void)no, (void)on;
+        return why = "mod stage switches can't be set here", false;
+    }
     virtual bool warp(const Location& to, std::string& why) = 0;
     virtual Place link() = 0;
     // A cutscene, event, dialogue, menu or stage change is running: no warp, no fly camera.
     virtual bool busy(std::string& why) = 0;
     virtual bool fly(bool on, bool place_link, std::string& why) = 0;
     virtual Value fly_state() = 0;  // {"on", "position", "target", "speed", "room"}
+    // Link's hearts in the loaded save, in quarter hearts (a test's evidence: fall damage, a hit); false without a save
+    virtual bool link_life(unsigned& life, unsigned& max) { return life = max = 0, false; }
     virtual bool set_test_mode(bool on, std::string& why) = 0;
     virtual bool test_mode() = 0;
     // Test mode only: erase `own` from the loaded Quest Log's story area, never a record in `shared`.
@@ -182,6 +190,21 @@ public:
     }
     // The fly camera's place: its position, heading and the room under it (invalid while it is off).
     virtual Place camera() { return {}; }
+    // the time of day the game's own way (dKy_instant_timechg(hour * 15)): night and day for play-testing
+    virtual bool set_time(float hour, std::string& why) { (void)hour; return why = "the game is not running", false; }
+    // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
+    // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
+    virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
+    // a scene preview's message or choice answered as a player does (test_input.h): option 0 presses A (the message
+    // goes on), option n moves the choice cursor right n - 1 times (the window lays the options side by side), then A
+    virtual bool answer_scene(unsigned option, std::string& why) { (void)option; return why = "the game is not running", false; }
+    virtual Value walk_state() { return Value(); }  // {"to", "within", "status": walking | arrived | stopped, "why"}
+    // the enemies (actor group 2) in Link's room within `radius` of him (0: the whole room): the game's light-arrow death
+    // each (editor_game strike), or with `remove` only fopAcM_delete (no drop, no death switch); the count found
+    virtual bool defeat_enemies(float radius, bool remove, unsigned& count, std::string& why) { (void)radius, (void)remove, count = 0; return why = "the game is not running", false; }
+    virtual Value defeat_state() { return Value(); }  // {"status": striking | done | stopped, "enemies", "hit", "defeated", "why"}
+    virtual bool give_item(uint8_t item, std::string& why) { (void)item; return why = "the game is not running", false; }
     // A placed actor's route in the game: {"declared", "live", "status"} for a walking resident (its copy
     // follows its route; walking, skipped a blocked point, stopped, finished); null when the game has none.
     virtual Value route_state(const std::string& mod, const std::string& id) { (void)mod, (void)id; return Value(); }
@@ -219,6 +242,23 @@ public:
     virtual std::string model_failure(const std::string& mod, const std::string& model) {
         (void)mod, (void)model;
         return {};
+    }
+    // What the mod manager says about a package (check_package on a code-only package): {"kind", "status", "reason",
+    // "enabled", "active", "compatible", "native_confirmed", "dependencies": [{"id", "version", "installed",
+    // "installed_version", "active"}]}. Null: the host has no mod manager (tests, tools).
+    virtual Value package_state(const std::string& mod) {
+        (void)mod;
+        return Value();
+    }
+
+    // A "game_clips" model (its clips .glb `glb`, the game's archive and model) against the game's model: each clip's
+    // joints are the model's, no clip is named like one of the game's (game_clips.py --check). 0 fine (`info`: joints,
+    // clips), 1 a problem (`why`), -1 not checked on this host (`why`: no game files or mod tools).
+    virtual int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
+                                 std::string& why) {
+        (void)glb, (void)archive, (void)game_model, (void)info;
+        why = "the game's model is not available here";
+        return -1;
     }
     // Whether the collision of a model of `mod` is being prepared (prepare_model with "collision"): a world object on it
     // is placed and the game checks its place when the collision is ready, as for an island building being made.
@@ -323,6 +363,11 @@ public:
         (void)out;
         return why = "the game is not running", false;
     }
+    // a mod's data searchlights now (optional): [{"id", "spot", "mode" (dark, sweeping, found), "light" 0..1, "eye_inside"}]
+    virtual bool searchlights(const std::string& mod, Value& out, std::string& why) {
+        (void)mod, (void)out;
+        return why = "the game is not running", false;
+    }
 
     // ---- new mods (optional) ----
     // A new, empty mod package (new_mod): the mod manager installs `manifest` as a new package in its
@@ -380,6 +425,10 @@ struct LogEntry {
     std::string source;  // "" the editor's own UI or a script; "MCP" a tool client (editor/mcp.h)
 };
 
+// A guest or native mod without world content (actors, models, scenes, quests, letters, charts, items, paths, stages):
+// the editor opens it for check_package only (Session::code_only_refusal)
+bool code_only_manifest(const Value& manifest);
+
 class Session {
 public:
     explicit Session(Host* host = nullptr) : host_(host) {}
@@ -431,7 +480,11 @@ private:
         Value manifest, saved;
         Value started;  // the manifest the game started with (its scenes are the ones the game declared)
         Value layout, layout_saved;  // the editor's own sidecar (editor/quest-layout.json): graph node places
+        // a code-only package (a guest or native mod without world content, e.g. a test bot): openable for check_package
+        // (its manifest, its code module's state, its dependencies); the editor can't edit it (Session::run refuses)
+        bool code_only = false;
     };
+    std::string code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const;
     struct Step {
         std::string mod, label;
         Value before, after;
@@ -462,6 +515,15 @@ private:
     Package* package(const Value& params, std::string& why);
     const Package* find(const std::string& mod) const;
     Value dispatch(const std::string& command, const Value& params, std::string& why, bool& ok);
+    // editor MCP gap 5: an own mod stage in a parameter ("stage:<mod>/<id>", "stage:<id>" or the stage's id) -> its game
+    // name now (empty when it isn't one); and the manifest's form of a game name of one of `mod`'s built stages
+    std::string own_stage_game_name(const std::string& mod, const std::string& stage) const;
+    std::string own_stage_reference_of(const std::string& mod, const std::string& game_name) const;
+    // a batch (editor MCP gap 4): its commands' changes go into this mod's manifest unchecked; batch_command
+    // validates the result once at the end, as one undo step (or puts everything back)
+    std::string batch_mod_;
+    bool batching_ = false;
+    Value batch_command(const Value& params, std::string& why, bool& ok);
     // Applies `edit` to a copy of the mod's manifest; kept only when the copy validates.
     bool change(Package& p, const std::string& label, const std::function<bool(Value&, std::string&)>& edit, Value& result,
                 std::string& why);
@@ -494,6 +556,8 @@ private:
     Value dispatch_water(const std::string& command, const Value& params, std::string& why, bool& ok, bool& handled);
     // the mod's stages: list, add, set, check, rebuild (commands_stages.cpp)
     Value dispatch_stages(const std::string& command, const Value& params, std::string& why, bool& ok, bool& handled);
+    // check_stage's problems of a package's stages (all, or `only`): {severity, stage, field, message} (commands_stages.cpp)
+    Value stage_problems(const Package& pkg, const std::string& only) const;
 };
 
 // One problem of a package, with what it is about (for the editor's problem list: a click selects it).
@@ -566,6 +630,10 @@ Value duplicate_actor(const Value& a, const std::string& id);
 // Whether a model's GLB has collision of its own: a mesh, or the node drawing it, named "<name>_col".
 bool model_has_collision_mesh(const std::string& dir, const Value& manifest, const std::string& model);
 bool check_model_file(const std::string& path, Value& info, std::string& why);
+// A "game_clips" model's file (kind game_clips, docs/mod-sdk-v3.md "Own clips on a game character"): animations only,
+// no meshes, skins or pictures, 1 to 64 uniquely named clips, up to 8 MiB (game_clips_source.h). info: kind
+// "game_clips", clips, joints (the nodes the clips move). Not the static model's checks: the model is the game's.
+bool check_game_clips_file(const std::string& path, Value& info, std::string& why);
 bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::string& why);
 // A .glb to import: made to fit the game's rules where it can be (model_import.h), then checked as check_model_file
 // does. `bytes` is the file the package keeps; info["import_fixes"] lists what was changed (absent: nothing).

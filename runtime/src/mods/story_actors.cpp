@@ -5,7 +5,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "game_archive_copies.h"
 #include "story_actors.h"
+#include "../overlay/startup_notices.h"
+#include "mod_actor_clip.h"
 #include "story_scene_needs.h"
 #include "story_world_visuals.h"
 #include "story_world_arrival.h"
@@ -29,6 +32,11 @@
 #include "story_treasure_chest.h"
 #include "story_resident_types.h"
 #include "story_game_objects.h"
+#include "light_spot.h"
+#include "mod_searchlight.h"
+#include "search_find.h"
+#include "mod_stages.h"
+#include "../savestate.h"
 #include "story_room_paths.h"
 #include "story_enemies_summons.h"
 #include "story_resident_routes.h"
@@ -50,7 +58,7 @@ std::function<void()> mod_talked(const std::string& mod,const std::string& id);
 mod_actor::TalkProvider mod_talk_provider(const std::string&,const std::string&);
 namespace {
 using story_notebook::ManifestActor;
-struct Actor {std::string mod; ManifestActor spec; uint32_t process=0xFFFFFFFFu; bool deleting=false; uint32_t mod_token=0; bool restore_talk=false;uint32_t prop_token=0,switch_token=0,switch_source=0,enemy_token=0;story_items::EnemyMarkerHandle combat_marker{};story_items::PropMarkerHandle carry_marker=0;identity::Fingerprint fingerprint{};bool restore_quarantined=false;bool respawn=false;bool removed=false;uint32_t resident_event_token=0;bool redeclare=false;uint32_t held_started=0xFFFFFFFFu;/* editor: the process whose first Execute a held pose ran */
+struct Actor {std::string mod; ManifestActor spec; uint32_t process=0xFFFFFFFFu; bool deleting=false; uint32_t mod_token=0; bool restore_talk=false;uint32_t prop_token=0,switch_token=0,switch_source=0,enemy_token=0;story_items::EnemyMarkerHandle combat_marker{};story_items::PropMarkerHandle carry_marker=0;identity::Fingerprint fingerprint{};bool restore_quarantined=false;bool respawn=false;bool removed=false;bool enemy_left_out=false;uint32_t resident_event_token=0;bool redeclare=false;uint32_t held_started=0xFFFFFFFFu;/* editor: the process whose first Execute a held pose ran */
     // a game object (story_game_objects.h): created on the retail profile, tracked by process id, read back once made
     bool game=false,game_batch=false,game_checked=false,game_mismatch=false;uint8_t game_attempts=0;uint32_t game_planted=0,game_room=0;/* the room process a game object was made in */story_game_objects::Native game_native{};
     int route_slot=-1;/* a walking resident's route record (story_resident_routes) */};
@@ -69,6 +77,8 @@ uint32_t(*g_call)(Cpu*,uint32_t,std::initializer_list<uint32_t>)=nullptr;
 uint32_t g_scratch=0; bool g_installed=false,g_resident_hooks=false,g_ym1_hooks=false,g_goron_hooks=false;
 std::function<bool(const std::string&,const std::string&)> g_scene;
 std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> g_stage;  // mod_stages::enter_stage
+std::function<std::string(const std::string&)> g_stage_name;  // mod_stages::resolve ("stage:<mod>/<id>" -> game name)
+std::function<bool(const std::string&,std::vector<unsigned>&)> g_stage_rooms;  // a built mod stage's rooms (mod_stages::find)
 std::function<bool(const std::string&)> g_appearance;  // link_appearance::request_page
 const uint32_t kRoom=GC(0x025C2E8C),kCreate=GC(0x025D5834),kSearch=GC(0x025D54C4),kSearchName=GC(0x025C109C);
 const uint32_t kPlay=GC(0x025200D4),kDelete=GC(0x025D57E0),kCreateChild=GC(0x025D5A20);
@@ -223,8 +233,10 @@ bool bind_talk(Actor* a,uint32_t npc,bool terminal=false,bool restored=false){
     else if(ld16(npc+0xF8)==1)story_mail::say_owned(kCarrier,&g_talk.text,{npc,a->process,uint32_t(a-g_actors.data())+1,ld32(GD(0x1046F0B0)+0x529C)});
     else story_mail::say(kCarrier,&g_talk.text);talk_latch(a,terminal?2:1);return true;
 }
+std::string g_enemies_out_note;  // the native enemies left out this start (install)
 bool eligible(const Actor& a) {
     if(a.removed)return false;  // removed by the world editor (deleted from the game, kept for undo)
+    if(a.enemy_left_out)return false;  // its kind is left out this start (install)
     if(a.spec.combat_enabled&&story_items::enemy_defeated(a.combat_marker))return false;
     if(a.spec.carry_break_on_impact&&story_items::prop_broken(a.carry_marker))return false;
     if(!matches(a,a.spec))return false;
@@ -530,11 +542,13 @@ bool check_specs(const std::string& mod,const std::vector<ManifestActor>& actors
     for(size_t i=0;i<actors.size();++i){if(!replacing)for(const auto&old:g_actors)if(old.mod==mod&&old.spec.id==actors[i].id)return why="duplicate enabled actor identity",false;for(size_t j=0;j<i;++j)if(actors[j].id==actors[i].id)return why="duplicate actor identity",false;}
     if(!replacing&&g_actors.size()+actors.size()>128)return why="enabled mods exceed 128 actors overall",false;
     for(const auto& a:actors) {
-        // a summoner's pool is its own allowance (the overall capacity), not the room's 16
+        // a summoner's pool is its own allowance (the overall capacity), not the room's points
         if(!a.summon_of.empty())continue;
-        unsigned count=0;for(const auto& old:g_actors)if((!replacing||old.mod!=mod)&&old.spec.stage==a.stage&&old.spec.room==a.room&&old.spec.summon_of.empty())++count;
-        for(const auto& other:actors)if(other.stage==a.stage&&other.room==a.room&&other.summon_of.empty())++count;
-        if(count>story_notebook::kMaxActorsPerRoom)return why="enabled mods exceed 16 actors per room",false;
+        // (rats and riders are actors of their own here: each counts its own kind)
+        room_budget::Room room;const auto add=[&](const ManifestActor& b){if(b.stage==a.stage&&b.room==a.room&&b.summon_of.empty())room.add(b.kind.empty()?b.actor:"mod");};
+        for(const auto& old:g_actors)if(!replacing||old.mod!=mod)add(old.spec);
+        for(const auto& other:actors)add(other);
+        if(room.over())return why="the enabled mods' actors in "+a.stage+" room "+std::to_string(a.room)+" take "+room.text(),false;
     }
     size_t logical=actors.size(),visual=0;std::array<unsigned,50> views{};
     auto count_visual=[&](const ManifestActor&a){visual+=story_notebook::visual_variant_count(a);if(a.stage!="sea"||a.room<1||a.room>49)return;const int col=(int(a.room)-1)%7,row=(int(a.room)-1)/7;if(!a.shoreline.model.empty())++views[a.room];if(!a.distant.model.empty())for(int z=std::max(0,row-1);z<=std::min(6,row+1);++z)for(int x=std::max(0,col-1);x<=std::min(6,col+1);++x)if(x!=col||z!=row)++views[1+z*7+x];};
@@ -605,8 +619,17 @@ mod_actor::TalkProvider mod_talk_provider(const std::string&mod,const std::strin
 }
 bool load(const std::string& mod,const std::vector<ManifestActor>& actors,std::string& why) {return load(mod,actors,why,{});}
 bool load(const std::string& mod,const std::vector<ManifestActor>& declared,std::string& why,const std::vector<std::string>& scene_flags) {
-    const std::vector<ManifestActor> actors=expand_rat_holes(declared);
+    std::vector<ManifestActor> actors=expand_rat_holes(declared);
     if(g_installed)return why="world actors require startup declaration",false;
+    // "stage": "stage:<id>": an actor in one of the package's own mod stages, by the stage's game name from now on
+    for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
+        const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
+        if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        if(std::vector<unsigned> rooms;g_stage_rooms&&g_stage_rooms(name,rooms))
+            if(const auto text=story_notebook::world_manifest::missing_room(a.id,a.room,a.stage.substr(6)+" ("+name+")",rooms);!text.empty())
+                LOG("[actors] warning: %s: %s",mod.c_str(),text.c_str());
+        a.stage=name;
+    }
     if(!check_specs(mod,actors,false,why))return false;
     if(g_actors.capacity()<128)g_actors.reserve(128);  // the world editor adds actors later: their addresses stay put
     std::vector<std::string> flags=scene_flags;
@@ -642,14 +665,13 @@ bool register_flags(const std::string& mod,const std::vector<std::string>& flags
     g_flag_names=std::move(names);return true;
 }
 bool declared(){return !g_actors.empty();}
-bool mod_declared(){return std::any_of(g_actors.begin(),g_actors.end(),[](const Actor& a){return a.spec.kind=="mod";});}
 bool register_model(const std::string& mod,const std::string& model,const std::string& archive,int index,std::string& why,story_notebook::WorldPoint minimum,story_notebook::WorldPoint maximum,bool skinned,std::vector<std::string> clips,mod_actor::ModelRig rig){
     if(g_installed)return why="actor models must be registered before hooks are installed",false;
     if(mod.empty()||model.empty()||archive.empty()||archive.size()>63||index<0||index>16)return why="invalid prepared actor model resource",false;
     const float lo[]={minimum.x,minimum.y,minimum.z},hi[]={maximum.x,maximum.y,maximum.z};for(unsigned i=0;i<3;++i)if(!std::isfinite(lo[i])||!std::isfinite(hi[i])||lo[i]>hi[i])return why="invalid prepared model bounds",false;
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||(!skinned&&!rig.joint_names.empty()))return why="invalid prepared model rig",false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>mod_actor::kMaxBones||(!skinned&&!rig.joint_names.empty()))return why="invalid prepared model rig",false;
     for(size_t i=0;i<rig.joint_parents.size();++i)if(rig.joint_parents[i]>=int(i)||(i&&rig.joint_parents[i]<0)||rig.joint_parents[i]<-1)return why="invalid prepared joint hierarchy",false;
-    if(clips.size()>8||(!skinned&&!clips.empty()))return why="invalid prepared animation list",false;
+    if(clips.size()>mod_actor::clip::kMaxClips||(!skinned&&!clips.empty()))return why="invalid prepared animation list",false;
     for(size_t i=0;i<clips.size();++i)if(!story_mail::valid_id(clips[i])||std::find(clips.begin(),clips.begin()+i,clips[i])!=clips.begin()+i)return why="invalid prepared animation name",false;
     const auto key=std::make_pair(mod,model);if(g_models.contains(key))return why="duplicate prepared actor model",false;
     for(const auto& entry:g_models)if(entry.second.archive==archive)return why="actor model archive identity collision",false;
@@ -664,7 +686,7 @@ bool editor_register_model(const std::string& mod,const std::string& model,const
     if(!actor_model_cache::bounds_for(archive,minimum,maximum))return why="the prepared model has no bounds",false;
     for(const auto& entry:g_models)if(entry.second.archive==archive)return why="actor model archive identity collision",false;
     auto clips=actor_model_cache::clips_for(archive);auto rig=actor_model_cache::rig_for(archive);
-    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>32||clips.size()>8||(!skinned&&(!clips.empty()||!rig.joint_names.empty())))return why="invalid prepared model rig or clips",false;
+    if(rig.joint_names.size()!=rig.joint_parents.size()||rig.joint_names.size()>mod_actor::kMaxBones||clips.size()>mod_actor::clip::kMaxClips||(!skinned&&(!clips.empty()||!rig.joint_names.empty())))return why="invalid prepared model rig or clips",false;
     g_models.insert_or_assign(std::make_pair(mod,model),ModelResource{archive,1,minimum,maximum,skinned,std::move(clips),std::move(rig)});
     LOG("[actors] %s:%s model %s for the editor (%s)",mod.c_str(),model.c_str(),replaced?"replaced":"prepared",archive.c_str());
     return true;
@@ -689,6 +711,8 @@ void set_game_calls(void(*original)(Cpu*,uint32_t),uint32_t(*call)(Cpu*,uint32_t
 void set_scratch_memory(uint32_t guest){g_scratch=guest;story_mail::set_say_restore_record(guest?guest+0x320:0,128);for(size_t i=0;i<g_actors.size();++i)st32(g_scratch+128+uint32_t(i)*4,0xFFFFFFFFu);std::memset(mem::ptr(g_scratch+0x300),0,28);std::memset(mem::ptr(g_scratch+0x400),0,256);std::memset(mem::ptr(g_scratch+kIdentityScratchOffset),0,128*identity::kRecordBytes);std::memset(mem::ptr(g_scratch+kEnemyProfilesScratchOffset),0,kScratchBytes-kEnemyProfilesScratchOffset);for(size_t i=0;i<g_actors.size();++i)if(g_actors[i].enemy_token)st32(g_scratch+kEnemyEpochScratchOffset+uint32_t(i)*4,1);}
 void set_scene_start(std::function<bool(const std::string&,const std::string&)> start){g_scene=std::move(start);}
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter){g_stage=std::move(enter);}
+void set_stage_names(std::function<std::string(const std::string&)> resolve){g_stage_name=std::move(resolve);}
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)> rooms){g_stage_rooms=std::move(rooms);}
 void set_appearance_open(std::function<bool(const std::string&)> open){g_appearance=std::move(open);}
 void native_room_loaded(Cpu* c,int room){
     if(!g_scratch||room<0||room>63)return;
@@ -767,7 +791,7 @@ void room_loaded(Cpu* c,int room) {
     Cpu room_probe=*c;const uint32_t room_scene=g_call(&room_probe,GC(0x025DC80C),{ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C)});
     if(!room_scene||scene_is_deleting(room_scene))return; // Never enqueue new children into a draining room/stage.
     const uint32_t room_layer=room_scene+0xC0;
-    unsigned count=0;
+    unsigned points=0;
     for(auto& a:g_actors) {
         if(a.restore_quarantined||a.spec.room!=unsigned(room)||std::strncmp(stage,a.spec.stage.c_str(),8)!=0||!eligible(a))continue;
         if(a.process!=0xFFFFFFFFu) {
@@ -782,7 +806,7 @@ void room_loaded(Cpu* c,int room) {
         }
         if(a.game&&!a.game_batch&&a.game_planted){const uint32_t now=ld32(GD(0x1047E8F0)+uint32_t(room)*0x22C);
             if(a.game_planted==story_game_objects::planted_mark(now)&&a.game_room==now)continue;a.game_planted=0;}  // gone this visit; a new visit makes it again
-        if(++count>story_notebook::kMaxActorsPerRoom)break;
+        if((points+=room_budget::points(a.spec.kind.empty()?a.spec.actor:"mod"))>room_budget::kSdkRoomPoints)break;
         std::string reserved_flag=a.spec.flag;
         if(a.switch_token){const Actor* source=nullptr;for(const auto& candidate:g_actors)if(candidate.spec.actor=="switch"&&candidate.switch_token==a.switch_source&&candidate.mod==a.mod)source=&candidate;if(!source)continue;reserved_flag=source->spec.switch_flag;}
         if(!reserved_flag.empty()){
@@ -819,7 +843,7 @@ void room_loaded(Cpu* c,int room) {
             if(!a.game_batch){++a.game_attempts;a.game_checked=false;story_game_objects::trace_before_create(c,g_call,a.mod,a.spec.id);}
         }
         story_enemies::Kind enemy{};(void)enemy_kind(a.spec,enemy);
-        uint32_t proc=a.game?uint32_t(a.game_native.process):a.enemy_token?story_enemy_ownership::descriptor(enemy).profile:a.switch_token?(a.spec.actor=="switch"?story_switches::kSwitchProfile:story_switches::kDoorProfile):a.prop_token?story_props::kProfile:a.spec.kind=="mod"?(a.spec.world_object()?mod_actor::kWorldProfile:mod_actor::kProfile):a.spec.actor=="sign"?0xB6u:uint32_t(story_resident_types::profile(uint8_t(a.spec.resident)));
+        uint32_t proc=a.game?uint32_t(a.game_native.process):a.enemy_token?story_enemy_ownership::descriptor(enemy).profile:a.switch_token?(a.spec.actor=="switch"?story_switches::kSwitchProfile:story_switches::kDoorProfile):a.prop_token?story_props::kProfile:a.spec.kind=="mod"?(a.spec.world_profile()?mod_actor::kWorldProfile:mod_actor::kProfile):a.spec.actor=="sign"?0xB6u:uint32_t(story_resident_types::profile(uint8_t(a.spec.resident)));
         if(a.spec.actor=="chest"&&!a.spec.item_mod.empty()&&!story_treasure_chest::item_hook_ready()){
             static bool told=false;if(!told)LOG("[actors] %s:%s holds a mod item: it appears after a restart",a.mod.c_str(),a.spec.id.c_str());told=true;continue;
         }
@@ -910,9 +934,178 @@ void apply_defeat_switches(){
         if(set_flag(book,sw.mod,sw.spec.switch_flag,true))LOG("[actors] %s:%s set: every enemy naming it is defeated",sw.mod.c_str(),sw.spec.id.c_str());
     }
 }
+// game lamps' lit spots ("light_spot" on a game object, light_spot.h): each step from the live object's place and turn
+// (its shape angle, pitch then yaw, as mod lamps and the game's searchlights turn theirs)
+void game_lamp_spots(Cpu* c){
+    for(auto& a:g_actors){
+        if(!a.game||!a.spec.light_spot.enabled||a.removed||a.process==0xFFFFFFFFu)continue;
+        if(light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+        Cpu call=*c;st32(g_scratch+0x40,0);g_call(&call,kSearch,{a.process,g_scratch+0x40});const uint32_t at=ld32(g_scratch+0x40);
+        if(!at||ld32(at+4)!=a.process)continue;
+        const auto& ls=a.spec.light_spot;
+        const std::array<float,3> o={u32_as_f32(ld32(at+0x314)),u32_as_f32(ld32(at+0x318)),u32_as_f32(ld32(at+0x31C))};
+        const int16_t pitch=int16_t(ld16(at+0x328)),yaw=int16_t(ld16(at+0x32A));
+        light_spot::Spot spot;
+        if(light_spot::make(light_spot::from_actor(o,pitch,yaw,{ls.lens.x,ls.lens.y,ls.lens.z}),light_spot::from_actor(o,pitch,yaw,{ls.spot.x,ls.spot.y,ls.spot.z}),ls.radius,ls.rgb,spot,ls.strength))
+            light_spot::queue().next.push_back(spot);
+    }
+}
+// mod lamps that work as the fortress's searchlight (mod_searchlight.h, "searchlight"): each step the spot sweeps its path, the
+// lamp turns to it, the game's light lights it (light_spot.h), the beam model stretches from the lens to it, and Link found
+// in it for 15 steps is caught as the fortress catches him (search_find, the stage's catch events). Dark by day (16:00 to
+// 4:00, as the fortress's) and while its stops_on switch or flag is on: no spot, the beam put away, no catch.
+std::map<std::pair<std::string,std::string>,mod_searchlight::Sweep> g_sweeps;
+// what each searchlight did in its last step, for wwhd_searchlight_state and the editor (another thread)
+std::mutex g_searchlight_mu;
+std::map<std::pair<std::string,std::string>,SearchlightState> g_searchlight_states;
+void note_searchlight(const std::string& mod,const std::string& id,const mod_searchlight::Sweep& sw,const std::array<float,3>& start){
+    // (not swept yet: the spot is its path's start)
+    SearchlightState st;st.spot=sw.started?sw.at:start;st.mode=sw.mode<0?0:sw.mode;st.light=sw.light<0?0.f:float(sw.light)/255.f;st.eye_inside=sw.eye_inside;
+    std::lock_guard<std::mutex> lk(g_searchlight_mu);g_searchlight_states[{mod,id}]=st;
+}
+uint32_t live_address(Cpu* c,const Actor& a){if(a.removed||a.process==0xFFFFFFFFu)return 0;Cpu call=*c;st32(g_scratch+0x40,0);g_call(&call,kSearch,{a.process,g_scratch+0x40});const uint32_t at=ld32(g_scratch+0x40);return at&&ld32(at+4)==a.process?at:0;}
+// the camera's eye (play_c mCameraInfo[0]'s camera, its eye at +0x264, as daPy_lk_c reads it)
+bool camera_eye(std::array<float,3>& eye){
+    const uint32_t cam=ld32(GD(0x1046F0B0)+GI(0x5AF8));
+    if(cam<0x10000000u||cam>=0x50000000u)return false;
+    for(unsigned k=0;k<3;++k)eye[k]=u32_as_f32(ld32(cam+0x264+k*4));
+    return std::isfinite(eye[0])&&std::isfinite(eye[1])&&std::isfinite(eye[2]);
+}
+void mod_searchlights(Cpu* c){
+    const bool event_runs=ld8(GD(0x1046F0B0)+GI(0x5292))!=0;  // dComIfGp_event_runCheck
+    const uint32_t save=ld32(kSave);
+    const float hour=save?u32_as_f32(ld32(save+0x44))/15.0f:12;
+    const ss::LinkPlace link=ss::link_place();
+    for(auto& a:g_actors){
+        const auto& sl=a.spec.searchlight;
+        if(!sl.enabled||a.game)continue;
+        const uint32_t at=live_address(c,a);
+        if(!at){g_sweeps.erase({a.mod,a.spec.id});std::lock_guard<std::mutex> lk(g_searchlight_mu);g_searchlight_states.erase({a.mod,a.spec.id});continue;}
+        mod_actor::Identity lamp;if(!mod_actor::identify(c,at,lamp))continue;
+        // its beam model (another of the mod's actors)
+        mod_actor::Identity beam;bool has_beam=false;
+        if(!sl.beam.empty())for(const auto& b:g_actors)if(b.mod==a.mod&&b.spec.id==sl.beam){if(const uint32_t ba=live_address(c,b))has_beam=mod_actor::identify(c,ba,beam);break;}
+        // its light, the game's way: d_a_obj_search chases its mAlpha to 255 in its hours and to 0 out of them (or when it is
+        // stopped), 20 a step, and draws its beam and spot only while it is above 0. Also off while an event or a demo runs
+        // (its catch aside, and a demo that keeps the lights), and for a calm second after one, so its beam doesn't cross a
+        // cutscene's camera; a light stopped by its stops_on switch or flag stays dark.
+        bool stopped=false;
+        if(!sl.stops_switch.empty()){bool on=false;std::string why;stopped=mod_stages::switch_state(a.mod,sl.stops_switch,-1,on,why)&&on;}
+        if(!stopped&&!sl.stops_flag.empty())stopped=flag(story_store::book(),a.mod,sl.stops_flag);
+        const std::array<float,3> o={u32_as_f32(ld32(at+0x314)),u32_as_f32(ld32(at+0x318)),u32_as_f32(ld32(at+0x31C))};
+        auto& sw=g_sweeps[{a.mod,a.spec.id}];
+        if(sw.catching&&!search_find::active())sw.catching=false;
+        const bool in_event=event_runs&&!sw.catching&&!mod_searchlight::g_demo_keeps_lights;
+        if(in_event)sw.calm=mod_searchlight::kCalmSteps;else if(sw.calm)--sw.calm;
+        const bool on=mod_searchlight::shines(sl,hour)&&!stopped&&!in_event&&!sw.calm;
+        sw.light=sw.light<0?(on?255:0):mod_searchlight::light_step(sw.light,on);
+        const float light=float(sw.light)/255.f;
+        if(!sl.glass.empty()&&sw.glass>-1.5f){  // its glass glows with its light (-2: its model has no such material)
+            const float g=sl.glass_glow*light;
+            if(std::fabs(g-sw.glass)>0.001f){
+                if(mod_actor::material_glow(c,lamp,sl.glass,g))sw.glass=g;
+                else{LOG("[searchlight] %s:%s: its model has no material \"%s\" to glow",a.mod.c_str(),a.spec.id.c_str(),sl.glass.c_str());sw.glass=-2;}
+            }
+        }
+        const int mode=!sw.light?mod_searchlight::Dark:(sw.in_light||sw.catching)?mod_searchlight::Found:mod_searchlight::Sweeping;
+        if(mode!=sw.mode){
+            const auto& where=sw.started?sw.at:sl.path[0];  // (not swept yet: its path's start)
+            LOG("[searchlight] %s:%s: %s (spot %.0f,%.0f,%.0f; %s)",a.mod.c_str(),a.spec.id.c_str(),mod_searchlight::mode_name(mode),where[0],where[1],where[2],
+                stopped?"stopped by its stops_on":in_event?"an event or a demo runs":sw.calm?"the calm after an event":!mod_searchlight::shines(sl,hour)?"out of its hours":"lit");
+            sw.mode=mode;sw.since_log=0;
+        }
+        note_searchlight(a.mod,a.spec.id,sw,sl.path[0]);
+        if(!sw.light){  // the beam out of sight (as the try-4 lamps put theirs away), the count from nothing
+            if(has_beam)mod_actor::set_position(c,beam,{o[0],o[1]-30000.f,o[2]});
+            sw.in_light=0;continue;
+        }
+        if(++sw.since_log>=60){sw.since_log=0;LOG("[searchlight] %s:%s: spot %.0f,%.0f,%.0f light %.2f %s",a.mod.c_str(),a.spec.id.c_str(),sw.at[0],sw.at[1],sw.at[2],light,mod_searchlight::mode_name(mode));}
+        mod_searchlight::step(sw,sl);
+        // the lamp turns to the spot from its lens (the game's searchlight turns its head to the path point)
+        const std::array<float,3> lens0=light_spot::from_actor(o,int16_t(ld16(at+0x328)),int16_t(ld16(at+0x32A)),{sl.lens[0],sl.lens[1],sl.lens[2]});
+        const auto turn=mod_searchlight::aim(lens0,sw.at);
+        if(sl.turn&&sl.head.empty())mod_actor::set_rotation(c,lamp,{turn[0],turn[1],0});
+        else if(!sl.head.empty()){  // only the head turns (as try-4's beacon): its pose in the lamp's own space, the body stays
+            const unsigned bone=mod_actor::bone_index(c,lamp,sl.head);
+            if(!bone){static std::set<std::pair<std::string,std::string>> told;if(told.insert({a.mod,a.spec.id}).second)LOG("[searchlight] %s:%s: its model has no bone \"%s\": the head stays still",a.mod.c_str(),a.spec.id.c_str(),sl.head.c_str());}
+            else{
+                const float own_yaw=float(int16_t(ld16(at+0x32A)))*180.f/32768;
+                const unsigned yoke=sl.yoke.empty()?0:mod_actor::bone_index(c,lamp,sl.yoke);
+                if(yoke){  // the yoke turns about its +y, the head tilts about its +x in it (each in its own bone's space, as try-4's lamps)
+                    mod_actor::pose::Bone y,h;y.flags=h.flags=mod_actor::pose::Rotate|mod_actor::pose::Replace;y.weight=h.weight=1;
+                    const auto qy=mod_searchlight::about_y(turn[1]-own_yaw),qh=mod_searchlight::about_x(turn[0]);
+                    y.rotation={qy[0],qy[1],qy[2],qy[3]};h.rotation={qh[0],qh[1],qh[2],qh[3]};
+                    mod_actor::set_pose(c,lamp,{{yoke-1,y},{bone-1,h}});
+                }else{
+                    mod_actor::pose::Bone b;b.flags=mod_actor::pose::Rotate|mod_actor::pose::Replace|mod_actor::pose::ActorSpace;b.weight=1;
+                    const auto q=mod_searchlight::head_turn(turn[1]-own_yaw,turn[0]);b.rotation={q[0],q[1],q[2],q[3]};
+                    mod_actor::set_pose(c,lamp,{{bone-1,b}});
+                }
+            }
+        }
+        const int16_t pitch=int16_t(std::lround(turn[0]*32768/180)),yaw=int16_t(std::lround(turn[1]*32768/180));
+        const std::array<float,3> lens=sl.turn?light_spot::from_actor(o,pitch,yaw,{sl.lens[0],sl.lens[1],sl.lens[2]}):lens0;
+        light_spot::Spot spot;
+        if(light_spot::queue().next.size()<light_spot::kMaxQueued&&light_spot::make(lens,sw.at,sl.radius,sl.rgb,spot,std::max(sl.strength*light,light_spot::kMinStrength)))light_spot::queue().next.push_back(spot);
+        // the beam put away while the camera's eye is inside it (its model would fill the view from inside, pale), as the
+        // game culls its beam models against the view (fopAcM_checkCullingBox)
+        bool eye_inside=false;
+        if(has_beam){std::array<float,3> eye;if(camera_eye(eye))eye_inside=mod_searchlight::eye_in_beam(lens,sw.at,sl.radius,eye);}
+        if(eye_inside!=sw.eye_inside){sw.eye_inside=eye_inside;LOG("[searchlight] %s:%s: the camera is %s its beam%s",a.mod.c_str(),a.spec.id.c_str(),eye_inside?"inside":"out of",eye_inside?": the beam is put away":"");}
+        if(has_beam&&eye_inside)mod_actor::set_position(c,beam,{o[0],o[1]-30000.f,o[2]});
+        else if(has_beam){  // the beam: at the lens, turned to the spot, its length to it (its model's +z)
+            const float dx=sw.at[0]-lens[0],dy=sw.at[1]-lens[1],dz=sw.at[2]-lens[2],len=std::sqrt(dx*dx+dy*dy+dz*dz);
+            const auto bt=mod_searchlight::aim(lens,sw.at);
+            mod_actor::set_position(c,beam,{lens[0],lens[1],lens[2]});
+            mod_actor::set_rotation(c,beam,{bt[0],bt[1],0});
+            mod_actor::set_scale(c,beam,{1,1,std::clamp(len/sl.beam_length,0.01f,25.5f)});
+        }
+        // the catch: Link in the spot for 15 steps, not near the lamp
+        if(sw.rearm){--sw.rearm;continue;}
+        if(!on||!sl.catches||!link.valid||search_find::active())continue;
+        if(mod_searchlight::finds(sl,sw.at,o,{link.pos[0],link.pos[1],link.pos[2]})){
+            if(++sw.in_light==1)LOG("[searchlight] %s:%s: Link is in its spot",a.mod.c_str(),a.spec.id.c_str());
+        }else sw.in_light=0;
+        if(sw.in_light<mod_searchlight::kFindSteps)continue;
+        sw.in_light=0;sw.rearm=mod_searchlight::kRearmSteps;
+        std::string stage=sl.caught_stage.empty()?link.stage:sl.caught_stage;
+        if(stage.rfind("stage:",0)==0)stage=mod_stages::resolve(stage.find('/')==std::string::npos?"stage:"+a.mod+"/"+stage.substr(6):stage);
+        if(stage.empty()||stage.size()>7){LOG("[searchlight] %s:%s: its caught stage \"%s\" is not a built stage",a.mod.c_str(),a.spec.id.c_str(),sl.caught_stage.c_str());continue;}
+        search_find::Request r;r.lamp=at;r.pid=ld32(at+4);r.lens[0]=lens[0];r.lens[1]=lens[1];r.lens[2]=lens[2];r.stage=stage;r.room=sl.caught_room;r.point=sl.caught_point;
+        std::string why;
+        if(search_find::start(c,r,why)){sw.catching=true;LOG("[searchlight] %s:%s: Link is found: the fortress's catch, then %s room %u point %u",a.mod.c_str(),a.spec.id.c_str(),stage.c_str(),r.room,r.point);}
+        else LOG("[searchlight] %s:%s: the catch is refused: %s",a.mod.c_str(),a.spec.id.c_str(),why.c_str());
+    }
+}
+// mod models that move on a stage switch (mod_switch_move.h): toward their place plus "move" while the switch is on (and
+// the off_switch isn't), back otherwise, at the move's steady pace; the game's sound as a move starts
+struct SwitchMove{float at=0;bool moving=false,placed=false;};
+std::map<std::pair<std::string,std::string>,SwitchMove> g_switch_moves;
+void switch_moves(Cpu* c){
+    for(auto& a:g_actors){
+        const auto& sm=a.spec.switch_move;
+        if(!sm.enabled||a.game)continue;
+        const uint32_t at=live_address(c,a);
+        if(!at){g_switch_moves.erase({a.mod,a.spec.id});continue;}
+        mod_actor::Identity id;if(!mod_actor::identify(c,at,id))continue;
+        bool on=false,off=false;std::string why;
+        if(!mod_stages::switch_state(a.mod,sm.on,-1,on,why))continue;  // Link not in its stage
+        if(!sm.off.empty())mod_stages::switch_state(a.mod,sm.off,-1,off,why);
+        auto& st=g_switch_moves[{a.mod,a.spec.id}];
+        const bool moved=on&&!off;
+        if(!st.placed){st.placed=true;st.at=moved?1.f:0.f;}  // a room entered with the switch on: there at once, as the game's open gates
+        if(mod_switch_move::step(st.at,moved,sm,st.moving)){
+            LOG("[switch-move] %s:%s: moves %s (switch %s %s)",a.mod.c_str(),a.spec.id.c_str(),moved?"out":"back",sm.on.c_str(),on?"on":"off");
+            if(sm.sound){Cpu k=*c;g_call(&k,GC(0x025E1A40),{sm.sound,at+0x314,0,0});}  // mDoAud_seStart at the model
+        }
+        const auto& p=a.spec.position;
+        mod_actor::set_position(c,id,{p.x+sm.move[0]*st.at,p.y+sm.move[1]*st.at,p.z+sm.move[2]*st.at});
+    }
+}
 void service(Cpu* c){
     if(!g_installed||!g_scratch)return;
     close_rat_holes();apply_defeat_switches();
+    game_lamp_spots(c);mod_searchlights(c);switch_moves(c);
     if(pose_trace()){static unsigned n=0;if(n++%20==0)for(const auto& a:g_actors)if(!a.removed&&a.process!=0xFFFFFFFFu)trace_drawn(c,a,"step");}
     refresh_link();
     if(g_talk.actor&&g_talk.actor->spec.actor=="resident"){
@@ -1156,6 +1349,19 @@ bool route_in_place(Cpu* c,const std::string& mod,Actor& a,const ManifestActor& 
 }
 bool editor_restart_only(const ManifestActor& a){return restart_kind(a)!=nullptr;}
 bool borrowed_walk_declared(unsigned kind){return std::any_of(g_actors.begin(),g_actors.end(),[kind](const Actor& a){if(!walks(a.spec)||a.spec.actor!="resident"||a.spec.resident>255)return false;const auto*w=story_resident_types::borrowed_walk(uint8_t(a.spec.resident));return w&&unsigned(w-story_resident_types::kBorrowedWalks)==kind;});}
+bool searchlights_declared(){return std::any_of(g_actors.begin(),g_actors.end(),[](const Actor& a){return a.spec.searchlight.enabled;});}
+bool searchlight_state(const std::string& mod,const std::string& id,SearchlightState& out){
+    std::lock_guard<std::mutex> lk(g_searchlight_mu);
+    const auto it=g_searchlight_states.find({mod,id});
+    if(it==g_searchlight_states.end())return false;
+    out=it->second;return true;
+}
+std::vector<std::pair<std::string,SearchlightState>> searchlight_states(const std::string& mod){
+    std::lock_guard<std::mutex> lk(g_searchlight_mu);
+    std::vector<std::pair<std::string,SearchlightState>> out;
+    for(const auto& [key,st]:g_searchlight_states)if(key.first==mod)out.push_back({key.second,st});
+    return out;
+}
 bool resident_routes_declared(){return std::any_of(g_actors.begin(),g_actors.end(),[](const Actor& a){return walks(a.spec);});}
 bool resident_route(const std::string& mod,const std::string& id,ResidentRoute& out){
     out={};for(const auto& a:g_actors)if(a.mod==mod&&a.spec.id==id&&!a.removed){
@@ -1176,7 +1382,13 @@ bool editor_kind_live(const std::string& type,bool fallback){
     return fallback&&g_installed;
 }
 bool editor_update(const std::string& mod,const std::vector<ManifestActor>& declared,const std::vector<std::string>& changed_declared,std::string& why,std::vector<std::string>* pending,Cpu* cpu){
-    const std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    std::vector<ManifestActor> actors=expand_rat_holes(declared);std::vector<std::string> changed=changed_declared;
+    // "stage": "stage:<id>" (the editor stores an own mod stage so, editor MCP gap 5): its game name, as load() does
+    for(auto& a:actors)if(story_notebook::world_manifest::own_stage_reference(a.stage)){
+        const std::string name=g_stage_name?g_stage_name("stage:"+mod+"/"+a.stage.substr(6)):std::string();
+        if(name.empty())return why="actor "+a.id+": the package has no built stage "+a.stage.substr(6),false;
+        a.stage=name;
+    }
     for(const auto& a:actors)if(!a.hole.empty()&&std::find(changed.begin(),changed.end(),a.hole)!=changed.end())changed.push_back(a.id);  // a changed hole: its rats too
     for(const auto& a:actors)if(!a.rider_of.empty()&&std::find(changed.begin(),changed.end(),a.rider_of)!=changed.end())changed.push_back(a.id);  // a changed Kargaroc: its rider too
     for(const auto& a:actors)if(!a.summon_of.empty()&&std::find(changed.begin(),changed.end(),a.summon_of)!=changed.end())changed.push_back(a.id);  // a changed summoner: its pool too
@@ -1645,7 +1857,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: the mod actor profile also without a declared model actor, so the first one (or the first
     // island building) placed in the editor appears at once; without --editor nothing changes
     if(g_live_kinds&&!has_mod)mod_actor::editor_enable();
-    if((has_mod||g_live_kinds)&&!mod_actor::install(replaced_by,replace)){if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
+    if((has_mod||g_live_kinds||game_archive_copies::any())&&!mod_actor::install(replaced_by,replace)){  // (a game archive's copy: its table hook)
+    if(has_mod)exception_report::raise("Cannot install generic mod actor profile");LOG("[actors] the mod actor profile is not available for the editor: model actors appear after a restart");}
     if(has_mod){mod_actor_shadow_proof::configure(g_original,g_call);mod_actor_shadow_proof::install(replaced_by,replace);}
     const bool props=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.prop_token!=0;});
     const bool switches=std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.switch_token!=0;});
@@ -1654,13 +1867,35 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
     // --editor: installed without declarations too (live placement); a failure means "after a restart"
     if(g_live_kinds&&!props&&!story_props::install(replaced_by,replace))LOG("[actors] the editor's live props are not available (they appear after a restart)");
     if(g_live_kinds&&!switches){std::string why;if(!story_switches::install(replaced_by,replace,&why))LOG("[actors] the editor's live switches and doors are not available (they appear after a restart): %s",why.c_str());}
-    if(has_enemies&&!story_enemies::install(replaced_by,replace))exception_report::raise("Cannot install isolated native enemy profiles");
+    // a clash leaves out only the native enemies whose kind another mod's code needs, never the other code mods (one mod must
+    // not stop every other). A kind is left out whole (story_enemies::install); with it every actor that goes with one of its
+    // actors (a Kargaroc and its rider, a summoner and its summons, a rat hole and its rats)
+    if(has_enemies){
+        std::string why;const bool any=story_enemies::install(replaced_by,replace,&why);
+        std::map<story_enemies::Kind,std::string> reasons;for(const auto&[k,r]:story_enemies::left_out())reasons[k]=r;
+        auto out_kind=[&](const Actor&a,std::string&reason){story_enemies::Kind k;if(!enemy_kind(a.spec,k))return false;
+            if(!any){reason=why.empty()?std::string("the game's enemy tables aren't as expected"):why;return true;}
+            if(story_enemies::kind_installed(k))return false;const auto it=reasons.find(k);reason=it==reasons.end()?std::string("it isn't offered"):it->second;return true;};
+        std::vector<std::string> because(g_actors.size());
+        for(size_t i=0;i<g_actors.size();++i)if(g_actors[i].enemy_token&&!g_actors[i].removed&&out_kind(g_actors[i],because[i]))g_actors[i].enemy_left_out=true;
+        auto lead=[](const Actor&a){return !a.spec.rider_of.empty()?a.spec.rider_of:!a.spec.summon_of.empty()?a.spec.summon_of:!a.spec.hole.empty()?a.spec.hole:a.spec.id;};
+        for(bool more=true;more;){more=false;for(auto&a:g_actors){if(!a.enemy_token||a.enemy_left_out)continue;
+            for(const auto&b:g_actors)if(b.enemy_left_out&&b.mod==a.mod&&lead(b)==lead(a)){a.enemy_left_out=true;more=true;break;}}}
+        std::map<std::string,std::map<std::string,unsigned>> by_reason;  // reason -> "<mod> <kind>" -> actors
+        for(size_t i=0;i<g_actors.size();++i){const auto&a=g_actors[i];if(!a.enemy_left_out)continue;
+            by_reason[because[i].empty()?"it goes with an enemy left out":because[i]][a.mod+" "+a.spec.actor]++;}
+        for(const auto&[reason,who]:by_reason){std::string list;for(const auto&[w,n]:who)list+=(list.empty()?"":", ")+w+(n>1?" ("+std::to_string(n)+")":"");
+            const std::string note="Native enemies left out: "+list+" ("+reason+").";g_enemies_out_note+=(g_enemies_out_note.empty()?"":"\n")+note;
+            LOG("[actors] %s The other enemies and code mods run.",note.c_str());startup_notices::add(note);}
+    }
     // walking residents (only with their record memory: a declared route, or the editor)
     const bool patrol=g_live_kinds||std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);});
     if((g_resident_hooks||patrol)&&story_resident_routes::memory()){story_resident_routes::configure(g_original,g_call);if(!story_resident_routes::install(replaced_by,replace))LOG("[actors] resident routes unavailable: residents with a path stand");}
     if(patrol&&story_resident_routes::installed()&&true){
         story_enemies::set_route_provider([](story_enemies::Token t)->uint32_t{for(const auto&a:g_actors)if(a.enemy_token==t&&patrols(a.spec)&&a.route_slot>=0)return story_resident_routes::route_address(unsigned(a.route_slot));return 0;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
+        // (the editor asks for the hooks too, for enemies it may add: only a declared patrol makes it worth a line)
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return patrols(a.spec);}))
+            LOG("[actors] Bokoblin patrols unavailable: patrolling Bokoblins wait");
     }
     // Kargaroc riders: the Kargaroc's own request for its rider becomes the rider declaration ("<id>.rider"), bound
     // like a created actor (its process, identity row and ownership binding)
@@ -1708,7 +1943,8 @@ void install(const std::function<std::string(uint32_t)>& replaced_by,const std::
                 return story_room_paths::answer(a.mod,a.spec.room_path,number,room,std::string(reinterpret_cast<const char*>(mem::ptr(kStage)),strnlen(reinterpret_cast<const char*>(mem::ptr(kStage)),8)));
             return 0;});
         story_enemies::set_next_path_provider([](uint32_t path,int room,uint32_t& out){if(!story_room_paths::is_record(path))return false;out=story_room_paths::next_record(path,room);return true;});
-        if(!story_enemies::install_routes(replaced_by,replace))LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
+        if(!story_enemies::install_routes(replaced_by,replace)&&std::any_of(g_actors.begin(),g_actors.end(),[](const Actor&a){return a.enemy_token&&!a.spec.room_path.empty();}))
+            LOG("[actors] mod paths unavailable: enemies on a mod path are not placed");
     }
     for(const auto& h:hooks)replace(h.first,h.second);g_installed=true;
 }

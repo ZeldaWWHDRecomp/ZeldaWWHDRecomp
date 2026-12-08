@@ -25,8 +25,8 @@ Value demo_point(const WorldPoint& p) {
     v["z"] = std::round(p.z * 10) / 10;
     return v;
 }
-const char* const kLists[] = {"messages", "sounds", "particles", "attach", "detach", "time", "weather"};
-const char* const kActorLists[] = {"clips", "modes", "data"};
+const char* const kLists[] = {"messages", "sounds", "particles", "attach", "detach", "time", "weather", "doors"};
+const char* const kActorLists[] = {"clips", "modes", "data", "look_at", "faces"};  // look_at: Link's, whom or where his head follows; faces: Link's face changes
 bool step_list(const std::string& l) { return std::any_of(std::begin(kLists), std::end(kLists), [&](const char* n) { return l == n; }); }
 bool actor_list(const std::string& l) { return std::any_of(std::begin(kActorLists), std::end(kActorLists), [&](const char* n) { return l == n; }); }
 
@@ -77,7 +77,16 @@ Value* event_list(Value& step, const std::string& list, const std::string& actor
         holder = actor_by_id(step, actor);
         if (!holder) return fail(why, list + " belong to an actor: give \"actor\" (an id of the demo's actors)"), nullptr;
     } else if (step_list(list)) holder = &step;
-    else return fail(why, "event lists are clips, modes, data (an actor's), messages, sounds, particles, attach, detach, time and weather"), nullptr;
+    else return fail(why, "event lists are clips, modes, data, look_at, faces (an actor's), messages, sounds, particles, attach, detach, time, weather and doors"), nullptr;
+    if (list == "look_at" && holder->get("actor").string() != "Link") return fail(why, "look_at is Link's (whom his head follows)"), nullptr;
+    if (list == "faces" && holder->get("actor").string() != "Link") return fail(why, "faces are Link's (his face while his clip runs on)"), nullptr;
+    if (list == "look_at" && holder->get(list).type == Value::String) {  // the whole demo's: as a list from frame 0
+        Value e;
+        e["frame"] = 0.0;
+        e["actor"] = holder->get(list);
+        (*holder)[list] = arr();
+        (*holder)[list].array.push_back(e);
+    }
     if (holder->get(list).type != Value::Array) {
         if (!create) return fail(why, "no " + list + " here"), nullptr;
         (*holder)[list] = arr();
@@ -140,6 +149,7 @@ bool track_at(const Value& track, bool number, double f, double out[3]) {
 std::string lane_kind_label(const Value& a) {
     if (a.get("model").type == Value::Object) return "model";
     if (a.get("character").type == Value::String) return "character";
+    if (a.get("resident").type == Value::String) return "resident";
     return a.get("actor").string() == "Link" ? "link" : "game";
 }
 std::string event_label(const std::string& list, const Value& e) {
@@ -150,9 +160,24 @@ std::string event_label(const std::string& list, const Value& e) {
         return "clip " + e.get("clip").text + once + (e.get("btp").type == Value::String ? " +face" : "") +
                (e.get("blend").type == Value::Number ? " blend " + std::to_string(int(e.get("blend").number)) : "");
     if (list == "modes") return e.get("mode").type == Value::String ? e.get("mode").text : "mode " + std::to_string(int(e.get("mode").number));
+    if (list == "look_at") {
+        if (e.get("actor").type == Value::String) return "looks at " + e.get("actor").text;
+        if (e.get("position").type == Value::Object) {
+            char t[64];
+            std::snprintf(t, sizeof t, "looks at %.0f,%.0f,%.0f", e.get("position").get("x").number, e.get("position").get("y").number, e.get("position").get("z").number);
+            return t;
+        }
+        return "looks ahead";
+    }
+    if (list == "faces") {
+        if (e.get("btp").type == Value::String) return "face " + e.get("btp").text + " + " + e.get("btk").string();
+        if (e.get("face").type == Value::String) return "his own face";
+        return "his face " + std::to_string(int(e.get("face").number));
+    }
     if (list == "messages") return e.get("text").string();
     if (list == "sounds") return "sound " + std::to_string(long(e.get("id").number));
     if (list == "particles") return "particle " + std::to_string(long(e.get("id").number));
+    if (list == "doors") return "door " + e.get("actor").text + " " + e.get("action").text;
     if (list == "attach") return e.get("actor").string() + " on " + e.get("to").string() + (e.get("joint").type == Value::String ? ":" + e.get("joint").text : "") +
                                  (e.get("blend").type == Value::Number && e.get("blend").number > 0 ? " blend " + std::to_string(int(e.get("blend").number)) : "");
     if (list == "detach") return e.get("actor").string() + " off";
@@ -162,10 +187,63 @@ std::string event_label(const std::string& list, const Value& e) {
 }
 }  // namespace
 
+// What a viewer would find wrong at a spoken line ("speaker" of a message), in the demo's own frame at its frame: the
+// speaker out of the camera's view (16:9, the camera's fovy; its head about 1 m up), the speaker turned away from the
+// camera (more than 90 degrees), Link not facing the speaker (more than 45 degrees). Lines without a speaker, and
+// what has no keys to tell (a speaker without a position track, Link pinned where he stands), are not judged.
+std::vector<std::string> speaker_warnings(const Value& step) {
+    std::vector<std::string> out;
+    auto warn = [&](const Value& m, size_t i, const std::string& what) {
+        out.push_back("frame " + std::to_string(int(m.get("frame").number)) + ", message " + std::to_string(i + 1) + ": " + what);
+    };
+    const Value& cam = step.get("camera");
+    const Value* link = nullptr;
+    for (const auto& a : step.get("actors").array)
+        if (a.get("actor").string() == "Link" && !a.get("position_relative").boolean) link = &a;
+    const auto& messages = step.get("messages").array;
+    for (size_t i = 0; i < messages.size(); ++i) {
+        const Value& m = messages[i];
+        const std::string who = m.get("speaker").string();
+        const Value* a = who.empty() ? nullptr : actor_by_id(step, who);
+        if (!a) continue;
+        const double f = m.get("frame").number;
+        double e[3], t[3], p[3], r[3], n[3];
+        if (!track_at(a->get("position"), false, f, p)) continue;
+        if (track_at(cam.get("eye"), false, f, e) && track_at(cam.get("target"), false, f, t)) {
+            const double fovy = track_at(cam.get("fovy"), true, f, n) ? n[0] : 60.0;
+            double d[3] = {t[0] - e[0], t[1] - e[1], t[2] - e[2]}, v[3] = {p[0] - e[0], p[1] + 100 - e[1], p[2] - e[2]};
+            const double dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dl > 1e-3) {
+                for (double& c : d) c /= dl;
+                double right[3] = {d[2], 0, -d[0]};  // up (0,1,0) x forward
+                const double rl = std::hypot(right[0], right[2]);
+                if (rl > 1e-6) right[0] /= rl, right[2] /= rl;
+                const double up[3] = {d[1] * right[2] - d[2] * right[1], d[2] * right[0] - d[0] * right[2], d[0] * right[1] - d[1] * right[0]};
+                const double z = v[0] * d[0] + v[1] * d[1] + v[2] * d[2], x = v[0] * right[0] + v[2] * right[2], y = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+                const double tv = std::tan(fovy * 3.14159265358979 / 360), th = tv * 16.0 / 9.0;
+                if (z <= 0 || std::fabs(x) / z > th || std::fabs(y) / z > tv) warn(m, i, who + " (the speaker) is out of the camera's view");
+            }
+            if (track_at(a->get("rotation"), false, f, r)) {
+                const double yaw = r[1] * 3.14159265358979 / 180, fx = std::sin(yaw), fz = std::cos(yaw), cx = e[0] - p[0], cz = e[2] - p[2];
+                const double cl = std::hypot(cx, cz);
+                if (cl > 1 && (fx * cx + fz * cz) / cl < 0) warn(m, i, who + " (the speaker) is turned away from the camera");
+            }
+        }
+        if (link && link != a && track_at(link->get("position"), false, f, n) && track_at(link->get("rotation"), false, f, r)) {
+            const double yaw = r[1] * 3.14159265358979 / 180, fx = std::sin(yaw), fz = std::cos(yaw), sx = p[0] - n[0], sz = p[2] - n[2];
+            const double sl = std::hypot(sx, sz);
+            if (sl > 1 && (fx * sx + fz * sz) / sl < std::cos(45 * 3.14159265358979 / 180)) warn(m, i, "Link is not facing " + who + " (more than 45 degrees off)");
+        }
+    }
+    return out;
+}
+
 Value demo_lanes(const Value& manifest, const Value& step) {
     Value out;
     out["frames"] = step.get("frames").number;
     out["origin"] = step.get("origin");
+    for (const char* f : {"fade_in", "fade_out"})  // the demo's fades (frames, hold or frame, colour) for the timeline
+        if (step.get(f).type == Value::Object) out[f] = step.get(f);
     Value lanes = arr(), events = arr(), actors = arr();
     auto lane = [&](const std::string& name, const std::string& actor, const Value& track, bool number) {
         if (track.type != Value::Object) return;
@@ -203,10 +281,21 @@ Value demo_lanes(const Value& manifest, const Value& step) {
         ac["id"] = id;
         ac["kind"] = lane_kind_label(a);
         ac["name"] = a.get("model").type == Value::Object ? a.get("model").get("archive").string() + "/" + a.get("model").get("file").string()
-                     : a.get("character").type == Value::String ? a.get("character").text : a.get("actor").string();
+                     : a.get("character").type == Value::String ? a.get("character").text
+                     : a.get("resident").type == Value::String ? a.get("resident").text : a.get("actor").string();
         actors.array.push_back(ac);
         for (const char* f : {"position", "rotation", "scale"}) lane(id + "." + f, id, a.get(f), false);
-        for (const char* l : kActorLists) list(l, id, a.get(l));
+        for (const char* l : kActorLists) {
+            if (std::string(l) == "look_at" && a.get(l).type == Value::String) {  // the whole demo's: one event at frame 0
+                Value one = arr(), e;
+                e["frame"] = 0.0;
+                e["actor"] = a.get(l);
+                one.array.push_back(e);
+                list(l, id, one);
+            } else
+                list(l, id, a.get(l));
+        }
+        if (a.get("position_relative").boolean) actors.array.back()["position_relative"] = true;  // Link's keys: offsets from where he stands
     }
     for (const char* l : kLists) list(l, "", step.get(l));
     out["lanes"] = lanes;
@@ -223,23 +312,21 @@ Value demo_lanes(const Value& manifest, const Value& step) {
     return out;
 }
 
-std::vector<std::string> demo_warnings(const Value& step) {
+std::vector<std::string> demo_warnings(const Value& step, const WorldPoint* standing) {
     std::vector<std::string> out;
     if (step.get("type").string() != "demo") return out;
     const double frames = std::max(0.0, step.get("frames").number);
-    const bool at_link = step.get("origin").type == Value::String;
-    // the demo's own geometry: an origin "link" demo is placed at Link, which doesn't change what the
-    // camera sees of it
-    const WorldPoint origin{};
+    // the demo's own geometry: an origin "link" demo is placed at Link, which doesn't change what the camera sees of
+    // it; Link's own place (where he stands when it starts: the game's, when the editor has one) places him where the
+    // game does: pinned there without position keys, his keys offsets from there with "position_relative"
+    const WorldPoint origin = standing ? *standing : WorldPoint{};
     for (const auto& a : step.get("actors").array) {
         const std::string id = a.get("id").string();
         const bool link = a.get("actor").string() == "Link";
-        if (a.get("position").get("keys").array.empty()) {
-            if (link && !at_link)
-                out.push_back(id + " has no position key: he stays where he stands when the demo starts, which may be out of the camera's view "
-                                   "(Add key on " + id + ".position puts one at Link)");
-            continue;
-        }
+        const bool pinned = link && a.get("position").get("keys").array.empty();
+        // Link where only the game knows his place: not judged (no warning that would be wrong)
+        if (link && !standing && (pinned || a.get("position_relative").boolean)) continue;
+        if (!pinned && a.get("position").get("keys").array.empty()) continue;
         if (step.get("camera").get("eye").get("keys").array.empty() || step.get("camera").get("target").get("keys").array.empty()) continue;
         // seen at some frame: inside the camera's picture (16:9, its fovy, a margin for the actor's size)
         // and nearer than the game draws actors
@@ -252,7 +339,8 @@ std::vector<std::string> demo_warnings(const Value& step) {
             WorldPoint e, t, p;
             const Value* me = nullptr;
             for (const auto& x : pose.get("actors").array) if (x.get("id").string() == id) me = &x;
-            if (!me || !point_of(pose.get("camera").get("eye"), e) || !point_of(pose.get("camera").get("target"), t) || !point_of(me->get("position"), p)) continue;
+            if (pinned) p = *standing;  // he stays where he stands
+            if (!me || !point_of(pose.get("camera").get("eye"), e) || !point_of(pose.get("camera").get("target"), t) || (!pinned && !point_of(me->get("position"), p))) continue;
             const double fx = t.x - e.x, fy = t.y - e.y, fz = t.z - e.z, fl = std::sqrt(fx * fx + fy * fy + fz * fz);
             const double dx = p.x - e.x, dy = p.y - e.y, dz = p.z - e.z, dl = std::sqrt(dx * dx + dy * dy + dz * dz);
             const double to_target = std::sqrt((p.x - t.x) * (p.x - t.x) + (p.y - t.y) * (p.y - t.y) + (p.z - t.z) * (p.z - t.z));
@@ -267,6 +355,7 @@ std::vector<std::string> demo_warnings(const Value& step) {
             out.push_back(id + " is never in the demo camera's view: its position keys are " + std::to_string(int(std::lround(nearest))) +
                           " units from where the camera looks (move its keys, or the camera)");
     }
+    for (auto& w : speaker_warnings(step)) out.push_back(std::move(w));  // the spoken lines' checks (a message's "speaker")
     return out;
 }
 
@@ -292,7 +381,22 @@ bool demo_pose(const Value& step, double frame, const WorldPoint& link, double l
         Value x;
         x["id"] = ac.get("id");
         double v[3];
-        if (track_at(ac.get("position"), false, frame, v)) x["position"] = demo_point(world(v));
+        if (track_at(ac.get("position"), false, frame, v)) {
+            WorldPoint p = world(v);
+            if (ac.get("actor").string() == "Link" && ac.get("position_relative").boolean) {  // offsets from where he stands
+                const double zero[3] = {0, 0, 0};
+                const WorldPoint at = world(zero);
+                p = {float(p.x + link.x - at.x), float(p.y + link.y - at.y), float(p.z + link.z - at.z)};
+            }
+            x["position"] = demo_point(p);
+        }
+        if (ac.get("look_at").type == Value::String) x["look_at"] = ac.get("look_at");  // whom Link's head follows now
+        else if (ac.get("look_at").type == Value::Array) {
+            Value now;
+            for (const auto& l : ac.get("look_at").array)
+                if (l.get("frame").number <= frame) now = l.get("actor");
+            if (now.type == Value::String) x["look_at"] = now;
+        }
         if (track_at(ac.get("rotation"), false, frame, v)) { v[1] += angle; x["rotation"] = demo_point({float(v[0]), float(v[1]), float(v[2])}); }
         if (track_at(ac.get("scale"), false, frame, v)) x["scale"] = demo_point({float(v[0]), float(v[1]), float(v[2])});
         actors.array.push_back(x);
@@ -318,6 +422,29 @@ bool demo_set_key(Value& step, const std::string& lane, unsigned frame, const Va
     if (it != keys.end()) *it = key;
     else {
         keys.insert(std::upper_bound(keys.begin(), keys.end(), double(frame), [](double f, const Value& k) { return f < k.get("frame").number; }), key);
+    }
+    return true;
+}
+bool demo_set_keys(Value& step, const Value& lanes, bool replace, unsigned& count, std::string& why) {
+    count = 0;
+    if (lanes.type != Value::Object || lanes.object.empty())
+        return fail(why, "\"lanes\" is {lane: [{frame, value}, ...]} (camera.eye, camera.target, camera.fovy, camera.roll, <actor>.position, ...)");
+    for (const auto& [lane, given] : lanes.object) {
+        const Value& keys = given.type == Value::Object ? given.get("keys") : given;
+        if (keys.type != Value::Array || keys.array.empty()) return fail(why, "lane " + lane + ": a list of keys {frame, value}");
+        if (replace) {
+            bool number = false;
+            std::string ignore;
+            if (Value* t = lane_track(step, lane, false, number, ignore)) (*t)["keys"].array.clear();
+        }
+        for (const auto& k : keys.array) {
+            if (k.get("frame").type != Value::Number || k.get("frame").number < 0 || std::floor(k.get("frame").number) != k.get("frame").number)
+                return fail(why, "lane " + lane + ": each key has a whole \"frame\" (0 or more)");
+            if (++count > kDemoKeysMax) return fail(why, "more than " + std::to_string(kDemoKeysMax) + " keys in one call");
+            std::string w;
+            if (!demo_set_key(step, lane, unsigned(k.get("frame").number), k.get("value"), w)) return fail(why, "lane " + lane + " frame " + std::to_string(int(k.get("frame").number)) + ": " + w);
+        }
+        if (given.type == Value::Object && given.get("curve").type == Value::String && !demo_set_curve(step, lane, given.get("curve").text, why)) return false;
     }
     return true;
 }
@@ -367,6 +494,31 @@ bool demo_add_event(Value& step, const std::string& list, const std::string& act
     // its place after sorting (the last of equal frames: it was added last)
     index = 0;
     for (size_t i = 0; i < l->array.size(); ++i) if (l->array[i].get("frame").number <= event.get("frame").number) index = i;
+    return true;
+}
+bool demo_add_events(Value& step, const Value& events, bool replace, unsigned& count, std::string& why) {
+    count = 0;
+    if (events.type != Value::Array || events.array.empty()) return fail(why, "\"events\" is a list of {list, actor?, event}");
+    if (events.array.size() > kDemoEventsMax) return fail(why, "more than " + std::to_string(kDemoEventsMax) + " events in one call");
+    for (const auto& e : events.array)
+        if (e.type != Value::Object || e.get("list").type != Value::String || e.get("event").type != Value::Object)
+            return fail(why, "each of \"events\" is {list, actor?, event} (the event with its frame)");
+    if (replace) {  // each (list, actor) named: its old events go first
+        std::set<std::pair<std::string, std::string>> done;
+        for (const auto& e : events.array) {
+            const std::string list = e.get("list").text, actor = e.get("actor").string();
+            if (!done.insert({list, actor}).second) continue;
+            std::string ignore;
+            if (Value* l = event_list(step, list, actor, false, ignore)) l->array.clear();
+        }
+    }
+    for (size_t i = 0; i < events.array.size(); ++i) {
+        const Value& e = events.array[i];
+        size_t at = 0;
+        std::string w;
+        if (!demo_add_event(step, e.get("list").text, e.get("actor").string(), e.get("event"), at, w)) return fail(why, "event " + std::to_string(i + 1) + " (" + e.get("list").text + "): " + w);
+        ++count;
+    }
     return true;
 }
 bool demo_edit_event(Value& step, const std::string& list, const std::string& actor, size_t index, const Value& fields, std::string& why) {

@@ -18,11 +18,15 @@
 #include <utility>
 #include <vector>
 #include "commands.h"
+#include "../mods/mod_stages_scenes.h"
+#include "../test_input.h"
+#include "../mods/mod_stages_puzzle.h"
 #include "../mods/mod_stages_manifest.h"
 
 
 #include "../mods/story_items_core.h"
 #include "../mods/story_mail_book.h"
+#include "../mods/story_record_keys.h"
 #include "../mods/story_manifest.h"
 #include "../mods/story_reload.h"
 
@@ -34,7 +38,7 @@ using story_notebook::ManifestActor;
 // ---------------------------------------------------------------- the command list
 const std::vector<CommandInfo> kCommands = {
     {"help", "The command list with each command's parameters, or one command.", {{"command", "string", "a command name"}}},
-    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests).", {}},
+    {"list_mods", "The active mods the editor can open (each with placed actors, models, scenes or quests); a code-only package (a guest or native mod without world content) is listed with code_only: it opens for check_package, the editor can't change it.", {}},
     {"open_mod", "Opens a mod: later commands without \"mod\" act on it.", {{"mod", "string", "the mod's id", true}}},
     {"new_mod", "Creates a new, empty mod (a package of its own in the mod manager's mods folder), turns it on in the current mod profile and opens it. Refused when a mod with that id exists; other mods are not touched. Not an undo step: remove a mod you don't want in Settings > Mods (turn it off, then Remove).",
      {{"id", "string", "the new mod's id: up to 64 of a-z, 0-9, '-', '_' and '.' (not starting with '.')", true}, {"name", "string", "the name players see (up to 128 characters)", true},
@@ -43,21 +47,23 @@ const std::vector<CommandInfo> kCommands = {
      false, true},
     {"list_actors", "The open mod's placed actors (game actors and mod models).", {{"mod", "string", "another mod than the open one"}}},
     {"get_actor", "One placed actor as the manifest declares it.", {{"id", "string", "the actor's id", true}, {"mod", "string", ""}}},
-    {"set_actor", "Sets one property of a placed actor (null removes it): position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: rupee_green (1), rupee_blue (5), rupee_yellow (10), rupee_red (20), rupee_purple (50), rupee_orange (100, the default), rupee_silver (200), heart_piece, heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
+    {"set_actor", "Sets one property of a placed actor (null removes it): light_spot (a lamp's lit spot each step, a mod lamp's or a game object's such as game:lamp, the game's own light: {spot: {x,y,z} in the actor's frame, lens, radius 20..5000, strength 0.1..4, color \"#rrggbb\"}; a lamp that turns sweeps it), searchlight (a mod lamp that works as the Forsaken Fortress's: {path: [points it sweeps], path_closed, speed_m, lens, radius, strength, color, hours night|always, turn, caught: {room, point, stage?} where its catch sends Link, stops_on: {switch | flag}, beam: a mod actor stretched from the lens to the spot, beam_length}), emitter (a mod model's continuous game particle effect: {effect: smoke, torch-flame, fire or sparks; offset {x,y,z} in the actor's frame; rate 0.1..4 times the effect's own; scale 0.1..8; direction {x,y,z} where it blows; alpha 0..255}), switch_move (a mod model that moves while a switch of its mod stage is on: {switch, move: {x, y, z}, seconds, off_switch (sends it back), sound}; the court's bars, a grate, a bridge), cull_far (a mod model's draw distance, 1..64 in the game's cull units of about 50 m; the game's windmill 3, its ferris wheel 10; default 1, an animated mod actor 4), position, rotation, scale, model, lines, collision, behaviour, buoyancy, drift, anchor, grapple_points, distant, shoreline, chart_marker, arrival, calm_water, attention, animation, flag, stage, room, when, then, talks, look_at, path, parameters, defeated_flag, broken_flag, drops, native_drops, combat, carry, switch_flag, switch, texture, variant (a game object's). when: {quest, step, quests: [{quest, step}] (all must hold), item, time, flag, not_flag (a flag id)}. talks: up to 8 [{when?, lines, then?}], the first that matches is said (one without when last; not with lines or then). A chest's parameters: {item: green_rupee (1), blue_rupee (5), yellow_rupee (10), red_rupee (20), purple_rupee (50), orange_rupee (100, the default), silver_rupee (200), heart_piece (rupee_green ... and piece_of_heart are read too), heart_container, or item:<id> (one of the mod's items; with hold_up Link holds its model up)}.",
      {{"id", "string", "the actor's id", true}, {"property", "string", "the manifest field", true}, {"value", "any", "the new value; null removes the field", true}, {"mod", "string", ""}},
      true},
     {"move_actor", "Moves a placed actor.", {{"id", "string", "", true}, {"position", "point", "{x, y, z} in world units", true}, {"mod", "string", ""}}, true},
     {"rotate_actor", "Turns a placed actor.", {{"id", "string", "", true}, {"rotation", "point", "{x, y, z} in degrees", true}, {"mod", "string", ""}}, true},
-    {"scale_actor", "Scales a placed actor.", {{"id", "string", "", true}, {"scale", "point", "{x, y, z}, each above 0 and up to 10", true}, {"mod", "string", ""}}, true},
+    {"scale_actor", "Scales a placed actor.", {{"id", "string", "", true}, {"scale", "point", "{x, y, z}, each above 0 and up to 25.5", true}, {"mod", "string", ""}}, true},
     {"set_dialogue", "Sets what a placed actor says (up to three lines).", {{"id", "string", "", true}, {"lines", "any", "a string or a list of up to three strings", true}, {"mod", "string", ""}}, true},
     {"list_models", "The open mod's models and the actors that use them.", {{"mod", "string", ""}}},
-    {"list_scenes", "The open mod's scenes.", {{"mod", "string", ""}}},
-    {"get_scene", "One scene as the manifest declares it.", {{"id", "string", "the scene's id", true}, {"mod", "string", ""}}},
-    {"set_scene", "Sets one property of a scene (trigger, steps or native; null removes trigger or native).", {{"id", "string", "", true}, {"property", "string", "trigger, steps or native", true}, {"value", "any", "", true}, {"mod", "string", ""}}, true},
+    {"list_scenes", "The open mod's scenes: its data scenes (source data) and the shots its stages play by their own code (source stage_event: a gate's, the water's, a crystal's; read-only, get_scene shows one, preview_scene plays one through what orders it).", {{"mod", "string", ""}}},
+    {"get_scene", "One scene as the manifest declares it.", {{"id", "string", "the scene's id (or give it as scene)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}},
+    {"set_scene", "Sets one property of a scene (trigger, steps or native; null removes trigger or native).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"property", "string", "trigger, steps or native", true}, {"value", "any", "", true}, {"mod", "string", ""}}, true},
     {"list_quests", "The open mod's quests and their steps.", {{"mod", "string", ""}}},
     {"set_quest_step", "Sets one property of a quest step (text, where, place, npc, available, sail_line, find...). place: {x, z} at sea, or inside {stage, room, sea: {x, z}, point} (or x, y, z instead of point). available may use flag / not_flag (a flag id or a list) and needs a text.",
      {{"quest", "string", "the quest's id", true}, {"step", "integer", "the step's n", true}, {"property", "string", "", true}, {"value", "any", "null removes the field", true}, {"mod", "string", ""}},
      true},
+    {"batch", "Runs several changes of the open mod as one: each command as on its own, the package's rules checked once on the result, one undo step; on any error nothing is kept. For states that only exist as a whole: a small-key door and its key chest, a switch and the gate it opens renamed together (several fields at once), a scene step that branches are pointed to. Only changes that need no confirmation and no file.",
+     {{"commands", "array", "[{command, params}] in order, 1 to 64", true}, {"mod", "string", ""}}, true},
     {"undo", "Takes back the last change.", {}},
     {"redo", "Does the last undone change again.", {}},
     {"history", "The undo and redo steps.", {}},
@@ -70,10 +76,20 @@ const std::vector<CommandInfo> kCommands = {
     {"list_locations", "Warp destinations: the islands, the game's stages and rooms, the installed packages' stages, and the open mod's actors and quest places.", {{"group", "string", "Islands, Rooms, Mod stages or Quest"}}},
     {"warp", "Warps Link with the game's own stage change. Not during a cutscene, dialogue or menu.",
      {{"stage", "string", "the stage name (sea, M_NewD2, ...), or a package's stage: stage:<mod>/<id>", true}, {"room", "integer", "0..63", true}, {"point", "integer", "a spawn point; without it: the room's first spawn point, or \"position\""},
-      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}}},
+      {"position", "point", "stand here instead of at a spawn point"}, {"angle", "integer", "heading with position, the game's 16-bit angle"}, {"play", "boolean", "hand Link the controls once he has arrived (Play), as a script's walk needs"}}},
     {"warp_to", "Warps to an entry of list_locations.", {{"location", "string", "the location's id", true}}},
     {"warp_back", "Back to where Link was before the last warp.", {}},
-    {"read_state", "Link's stage, room and position, the fly camera, test mode and the open mod's state.", {}},
+    {"read_state", "Link's stage, room and position (and his hearts: life and max_life in quarter hearts), the fly camera, test mode and the open mod's state.", {}},
+    {"set_time", "Play-testing: sets the time of day the game's own way (dKy_instant_timechg), to see a place at night or by day.", {{"hour", "number", "0..24 (0 midnight, 12 noon)", true}}},
+    {"press", "Play-testing: holds the game's controller buttons and/or the left stick for some TV frames (60 a second), as a player would: the title screen and its menus, a message's A, a choice (up/down then A), sword (B), items (X, Y, R). Answers at once; the presses run in the game's next frames.",
+     {{"buttons", "any", "a button or a list: A, B, X, Y, L, R, ZL, ZR, plus, minus, up, down, left, right"}, {"stick", "object", "the left stick {x, y}, each -1..1 (y 1: away from the camera)"},
+      {"frames", "integer", "how long it is held (1..600, default 6)"}}},
+    {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
+     {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
+    {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
+     {{"radius", "number", "around Link (0 or none: his whole room)"}, {"how", "string", "defeat (default) or remove"}}},
+    {"give_item", "Play-testing: gives Link an item the game's own way (execItemGet), as a chest or a shop would: rupees, hearts, a piece of heart, ammo, the small key of the stage he is in, an inventory item.",
+     {{"item", "string", "the item's name (small_key, green_rupee, piece_of_heart or heart_piece, boomerang, ...)", true}}},
     {"fly_camera", "The free camera: Link stays where he is and gets no input; fly with the mouse, WASD, Q/E, Shift (faster), or the controller's sticks and shoulder buttons.",
      {{"on", "boolean", "", true}, {"place_link", "boolean", "when turning it off: Link moves to the camera's position"}}},
     {"test_mode", "Test mode: in-game saves go to a separate test save, and the test commands are allowed.", {{"on", "boolean", "", true}}},
@@ -114,12 +130,31 @@ const std::vector<CommandInfo> kCommands = {
     // ---- the mod's stages (commands_stages.cpp, docs/mod-stages.md): new places built from the package's models
     {"import_ground", "Copies a room's .glb (from Blender, say) into the package (assets/<name>.glb, or \"as\") for add_stage, add_room or a rebuild; reports its parts, the parts without UVs and its material names.",
      {{"file", "string", "the .glb", true}, {"as", "string", "its path in the package"}, {"confirm", "boolean", "replace a different file of that name"}, {"mod", "string", ""}}},
-    {"place_in_stage", "Places something of a stage where Link (or the fly camera, or a position) is: a spawn (\"point\" moves one), an exit box on the floor (\"to\": where it leads), a door facing his way (\"to_room\", \"lock\"), a return warp, a chest 1.5 m ahead facing him (\"item\"), an enemy (\"actor\", \"variant\"), a pot, the game's lava floor at his feet (\"size\" {x, z}, default 10 m square) or the heat haze over it; or, standing in a game room, an entry (the way in, \"to_room\", \"to_point\").",
-     {{"stage", "string", "", true}, {"what", "string", "spawn, exit, door, warp, entry, chest, enemy, pot, big_pot, lava or heat_shimmer", true}, {"at", "string", "link (default), camera or position"},
+    {"import_texture", "Copies a picture (an 8-bit RGB or RGBA .png, 64..1024 texels wide in steps of 64, 8..1024 high in steps of 8) into the package (assets/<name>.png, or \"as\") for a room's \"textures\" (set_stage_field rooms/<n>/textures {\"<kit texture>\": \"assets/<name>.png\"}): it replaces that kit texture's picture in this stage's room only; or for a room's \"extra_materials\" (a copy of a kit material that samples the picture, for a surface of its own).",
+     {{"file", "string", "the .png", true}, {"as", "string", "its path in the package"}, {"confirm", "boolean", "replace a different file of that name"}, {"mod", "string", ""}}},
+    {"place_in_stage", "Places something of a stage where Link (or the fly camera, or a position) is: a spawn (\"point\" moves one), an exit box on the floor (\"to\": where it leads), a door facing his way (\"to_room\", \"lock\"), a return warp, a checkpoint (where a fall brings Link back once he has stood in it), a chest 1.5 m ahead facing him (\"item\"), an enemy (\"actor\", \"variant\"), a pot (\"drops\": what is in it), the game's lava floor at his feet (\"size\" {x, z}, default 10 m square) or the heat haze over it, a piece of the puzzle kit or decoration (crystal_switch, floor_switch, torch, fire, lava_flame 1.5 m ahead; and_switch, area_switch, enemies_dead_switch (the game's ALLdie: \"sets\" its switch when the room's enemies, or a \"group\"'s, are defeated), light at his feet; their fields as in the manifest: sets, inputs, seconds, brightness, ...); one of the game's decorative props (\"what\": \"decoration\", \"variant\": knight_statue, tapestry, crate, water_jar, ice_block, ..., \"scale\") 1.5 m ahead or an ambient effect (\"what\": \"ambient\", \"variant\": snow, dust or fireflies; \"radius_m\", \"height_m\", \"count\") at his feet; a moving platform or trap (moving_platform, elevator, rotating_platform, floor_spikes, spike_wall at his feet; blade_trap, beamos 3 m ahead; their fields as in the manifest: switch, path_points, speed, ...); a gate that opens on a \"switch\" with the game's camera shot (shutter, big_gate, drop_ladder, rising_stairs, light_bridge) 3 m ahead, its front towards him (\"variant\", \"camera\", \"cutscene\", \"length_m\", \"tall\"); or, standing in a game room, an entry (the way in, \"to_room\", \"to_point\").",
+     {{"stage", "string", "", true}, {"what", "string", "spawn, exit, door, warp, checkpoint, entry, chest, enemy, pot, big_pot, lava, heat_shimmer, crystal_switch, floor_switch, torch, light, and_switch, area_switch, enemies_dead_switch, fire, lava_flame, decoration, ambient, moving_platform, elevator, rotating_platform, floor_spikes, blade_trap, spike_wall, beamos, shutter, big_gate, drop_ladder, rising_stairs or light_bridge", true}, {"at", "string", "link (default), camera or position: with position the thing stands exactly there (not ahead)"}, {"angle", "number", "the way it faces, in degrees (default: as Link or the camera faces)"},
       {"position", "point", "with at = position"}, {"room", "integer", "with at = position"}, {"id", "string", "its id"}, {"point", "integer", "a spawn's point"},
-      {"to", "object", "an exit's or warp's place"}, {"to_room", "integer", "a door's other room, an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
-      {"lock", "string", "none, small_key, boss or shutter"}, {"switch", "integer", "a shutter's switch"}, {"item", "string", "a chest's: small_key, map, compass, boss_key, heart_container"},
-      {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut"}, {"variant", "string", ""}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
+      {"start", "string", "a spawn's arrival: stand (default), fall (from above) or door (through a door into this room: he dashes in from its doorway; the spawn is the other room's)"},
+      {"door", "integer", "a door spawn's door (its index in the stage's doors; default: the room's nearest)"},
+      {"to", "object", "an exit's or warp's place; a blade_trap's far end {x, y, z}"}, {"to_room", "integer", "a door's other room (its own room: a door of one room, as a keep's way in or a sealed door), an entry's room"}, {"to_point", "integer", "an entry's spawn point"},
+      {"lock", "string", "none, small_key, boss, shutter, enemies or sealed (to_room: this room)"}, {"switch", "any", "a shutter's switch, or the switch that drives an elevator, rotating_platform, floor_spikes or spike_wall (a name or 0..63); a gate's (shutter, big_gate, drop_ladder, rising_stairs, light_bridge)"},
+      {"camera", "object", "a gate's shot: {position, target} in the room and/or seconds; a crystal_switch's, when it is struck (once per save): {position, target, seconds}"}, {"cutscene", "boolean", "false: a ladder or the stairs without the shot"},
+      {"length_m", "number", "a drop ladder's: 4.5, 6, 9, 12 or 15"}, {"tall", "boolean", "the rising stairs: 31 steps up 8 m"}, {"opens_when_enemies_dead", "boolean|string", "an earth shutter (variant earth): shut while its room has enemies (true) or a group's (its name), open when they are defeated, without a switch"}, {"caught", "object", "a searchlight's (enemy, actor searchlight): the place {room, point[, stage]} its catch sends Link (the game's catch shot first)"},
+      {"path_closed", "boolean", "an enemy's path_points go round (a patrol, a searchlight's sweep)"}, {"sight_m", "number", "a patrolling Bokoblin's sight (1 to 25 m)"}, {"stops_on", "any", "a fire's switch that puts it out; a searchlight's that keeps it still and dark"}, {"operator", "string", "a searchlight's bokoblin: the id of one of its room within 6 m, with path_points (its way from its post), that works it (the lamp goes still when it leaves its post or is defeated)"},
+      {"speed", "any", "a moving_platform's (m/s, 0.5 to 4.5) or a blade_trap's (normal, fast, fastest)"}, {"loop", "boolean", "a moving_platform goes round its path"},
+      {"smooth", "boolean", "a moving_platform glides through its points"}, {"dwell_s", "number", "a moving_platform's rest at each stop (seconds, 0 to 10)"}, {"starts", "string", "an elevator's: down or up"}, {"axis", "string", "a rotating_platform's: vertical or horizontal"},
+      {"range_m", "number", "a beamos's sight, 5 to 30 m"}, {"sound", "boolean", "floor spikes' sound"},
+      {"back_switch", "any", "a door's back bars: the switch that opens them"}, {"item", "string", "a chest's: small_key, map, compass, boss_key, heart_container or a game item (docs/mod-stages.md)"},
+      {"appears_on_switch", "any", "a chest's, a wizzrobe's or a star_gyre's"}, {"appears_when_enemies_dead", "boolean", "a chest's"}, {"locked_until_switch", "any", "a chest's"},
+      {"sets", "any", "the switch a puzzle piece sets; an enemy's: its defeat turns it on; a searchlight's (enemy, actor searchlight) it turns on when it finds Link, instead of caught"}, {"group", "string", "an enemy's group, or the group an enemies_dead_switch waits for (default: its whole room)"}, {"time", "string", "day or night: there only by day (6:00 to 18:00) or by night, the game's layers (an enemy, pot, piece of the puzzle kit or decoration)"}, {"inputs", "array", "an and_switch's switches"}, {"seconds", "number", "a timed crystal switch or torch"},
+      {"hold", "any", ""}, {"weight", "string", "a floor switch: light or heavy"}, {"stays_down", "boolean", ""}, {"lit", "boolean", ""}, {"mode", "string", "an and_switch: once or while"},
+      {"radius", "number", "an area switch's"}, {"once", "boolean", ""}, {"timing", "string", "a lava flame's: a, b or steady"},
+      {"scale", "number", "a decoration's size (its variant's range)"}, {"radius_m", "number", "a snow or dust area's radius (m)"},
+      {"height_m", "number", "that area's height (m); a push block's height (m)"}, {"width_m", "number", "a push block's width (m)"}, {"count", "integer", "fireflies: 1 to 16"}, {"drops", "string", "what a pot or a decoration that breaks holds: none, random (by Link's health), supplies, heart, rupee, magic, arrows or bombs"}, {"brightness", "number", "a light's: 0.5 to 3"},
+      {"actor", "string", "an enemy: chuchu, bokoblin, keese, darknut, armos, peahat or wizzrobe"}, {"variant", "string", "an enemy's (rime, star_gyre and astromancer: for a guest mod); a shutter's: tower, wind or earth"},
+      {"wake_radius", "number", "an armos's, metres"}, {"wakes_on_switch", "any", "an armos sleeps until this switch"}, {"notice_m", "number", "a peahat's, metres across"},
+      {"notice_height_m", "number", "a peahat's, metres up or down"}, {"leash_m", "number", "a star_gyre's (its guest mod)"}, {"path_points", "array", "a wizzrobe's or moving_platform's path: points {x, y, z} (the manifest's \"path\")"}, {"size", "object", "a box's size {x, y, z}; lava's area {x, z}"},
       {"style", "string", "an entry's: walk (default), updraft (the wind lifts Link first) or hole (Link falls in; the spawn is a fall spawn)"}, {"height", "number", "an updraft's lift in units (200..5000, default 1500)"}, {"after", "string", "a warp's: the chest (its id) that must be open first"}, {"angle", "number", ""}, {"mod", "string", ""}},
      true},
     {"notebook_page", "Opens (or closes) the Story Notebook's page over the game, as the player opens it from the Delivery Bag: the quests, their steps and where; take a screenshot to see it.",
@@ -135,14 +170,16 @@ const std::vector<CommandInfo> kCommands = {
       {"max_texture", "integer", "halve textures larger than this (128..2048; default: full size)"}}},
     {"list_stage_templates", "The stages of the player's game files a mod stage can take as its template: their rooms (kit rooms), whether they have a sky (an open-air stage), the kinds of door they have models of (knob, boss, small_key, shutter), and whether their music can be borrowed (music_like). Filter with sky and door.",
      {{"sky", "boolean", "only stages with (true) or without (false) a sky"}, {"door", "string", "only stages with this kind of door: knob, boss, small_key, shutter"}}},
-    {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, and how to warp in.",
+    {"get_stage", "One of the mod's stages as the manifest declares it, with every element (spawns, actors, exits, cameras, doors, joins, entries, warps) and its path for set_stage_field (rooms/0/actors/2, doors/1), each room's ground bounds (game units) and whether the stage passes its checks now (problem).",
+     {{"stage", "string", "the stage's id", true}, {"mod", "string", ""}}},
+    {"list_stages", "The mod's stages: id, template, kind, map, save group, rooms (ground, kit, floor, spawn points, exits, actors), doors, entries, whether the game has it built, its switches by name, the switches the game sets itself (game_switches: doors and enemies, by number) and how to warp in.",
      {{"mod", "string", ""}}},
     {"add_stage", "Adds a stage with one room whose ground is a .glb in the package (named materials and UVs, see the docs). The spawn is the model's middle on its lowest point unless \"spawn\" is given. Then rebuild_stage and warp in.",
      {{"id", "string", "the stage's id", true}, {"ground", "string", "the room's .glb in the package (assets/hall.glb)", true}, {"template", "string", "the game stage it takes its light, camera, doors and kit room from (default Cave01)"},
-      {"kind", "string", "cave or dungeon (default dungeon)"}, {"kit", "integer", "the template's room whose materials the ground uses (default 0)"},
+      {"kind", "string", "cave or dungeon (default dungeon)"}, {"kit", "integer|object", "the template's room whose materials the ground uses (default 0), or {stage, room} of any stage"},
       {"materials", "object", "the model's material names -> kit materials"}, {"material", "string", "the kit material for the rest"},
       {"spawn", "point", "where Link stands in the room"}, {"angle", "number", "the way he faces (degrees)"}, {"title", "string", "the dungeon map's title (gives the stage a map)"},
-      {"music_like", "string", "a game stage whose music it plays"}, {"entrance", "object", "{stage, room, point}: where a save made in it continues without the package (default sea 34 point 1)"},
+      {"music_like", "string", "a game stage whose music it plays"}, {"light", "object", "{stage, room}: lit as that place of the game is, through the day (the sea's: {stage: sea, room: 44}); default the template's light"}, {"entrance", "object", "{stage, room, point}: where a save made in it continues without the package (default sea 34 point 1)"},
       {"entry", "object", "a way in: {stage, room, position} of a box in a game room (size 200, into room 0 point 0)"}, {"mod", "string", ""}},
      true},
     {"add_room", "Adds a room to a stage: ground a .glb in the package (or \"kit\" with \"kit\": a game room as it is); join it with a door or a join.",
@@ -150,7 +187,7 @@ const std::vector<CommandInfo> kCommands = {
       {"floor", "integer", "its floor on the map (1, 2, -1, ...)"}, {"materials", "object", ""}, {"material", "string", ""}, {"spawn", "point", "where Link stands in it"},
       {"angle", "number", ""}, {"mod", "string", ""}},
      true},
-    {"set_stage_field", "Sets one field of a stage by its path, e.g. map, entrance, music_like, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors, rooms/0/spawns/0/position, rooms/2/materials; a list index one past the end adds, null removes. The value follows the manifest's format (docs/mod-stages.md).",
+    {"set_stage_field", "Sets one field of a stage by its path, e.g. map, entrance, music_like, search_events (true: the Forsaken Fortress's searchlight catch events in its list, for wwhd_search_find), light, lights, doors, joins, entries, warps, rooms/1/exits, rooms/0/actors, rooms/0/spawns/0/position, rooms/2/materials, rooms/2/surfaces/<material> (the game's collision attributes for that material's triangles: {\"wall\": \"no_grab\"} for a wall or roof edge Link doesn't grab, \"climb\", \"ladder\", \"ground\": \"abyss\", \"pass\": [\"camera\", ...], \"shadows\": false, docs/mod-stages.md \"Surfaces\"), rooms/2/light (a name of the stage's lights or a light of its own); a list index one past the end adds, null removes. The value follows the manifest's format (docs/mod-stages.md).",
      {{"stage", "string", "", true}, {"field", "string", "the path in the stage", true}, {"value", "any", "the new value (null removes)"}, {"mod", "string", ""}},
      true},
     {"remove_stage", "Removes a stage from the mod.", {{"stage", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
@@ -158,6 +195,8 @@ const std::vector<CommandInfo> kCommands = {
      {{"stage", "string", ""}, {"mod", "string", ""}}},
     {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. The stage Link is in loads again where he stands; others from their next way in. Reports each stage's problems from the builder.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
+    {"set_stage_switch", "Test mode: turns one of the stage's switches on or off (its name in the manifest, as list_stages shows them, or its number), in the stage Link is in: to try a puzzle's later part. The game's log names every switch of a mod stage that changes. In the editor's view the game is held still: the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the result says whether it is playing.",
+     {{"switch", "any", "a switch name or number", true}, {"on", "boolean", "default true"}, {"stage", "string", "the stage the name is in"}, {"mod", "string", ""}}},
     {"reset_stage_save", "Test mode: forgets what the loaded Quest Log keeps of the mod's stages (opened chests and doors, keys, map, compass) for a fresh run.",
      {{"stage", "string", "only its save group"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},
     // ---- the mod's room paths (commands_paths.cpp): lines and areas its actors name by id ("path": "<id>")
@@ -254,14 +293,21 @@ const std::vector<CommandInfo> kCommands = {
     {"check_model", "Checks a .glb file for the game: size, triangles, texture, bones, clips and material; import_fixes lists what the import changes to make it fit (several objects merged, strips and loose edges, vertex colours, blended materials, texture sizes). With kit, it is checked as import_model with kit checks it and kit_report says which of its materials are the room's (game), have their own texture (own) or are neither (unknown: import_model refuses those).",
      {{"file", "string", "the .glb file", true},
       {"kit", "object", "{stage, room}: check it as a model with that room's materials"},
+      {"archive", "string", "check it as clips for this game character's model (kind game_clips: no meshes; the joints against the game's model)"},
+      {"game_model", "string", "with archive: the archive's model, when it has several"},
       {"materials", "object", "a kit model's material names -> the kit room's materials"},
       {"material", "string", "the kit room's material for a texture-free material that names none"}}},
-    {"import_model", "Copies a .glb file into the open mod's models folder (fixed where it breaks a rule the editor can repair; fixes says what changed), adds it to the package and prepares it for the game. A model made away from its origin (on an island export) is placed at the room's origin by add_actor. With kit, its texture-free materials are game materials of that room (docs/world-objects.md#game-materials), built from your game files.",
+    {"import_model", "Copies a .glb file into the open mod's models folder (fixed where it breaks a rule the editor can repair; fixes says what changed), adds it to the package and prepares it for the game. A model made away from its origin (on an island export) is placed at the room's origin by add_actor. With kit, its texture-free materials are game materials of that room (docs/world-objects.md#game-materials), built from your game files. With kind game_clips (and archive), the file is clips for a game character (a demo's model actor with archive <archive>M plays them), copied as it is.",
      {{"file", "string", "the .glb file", true}, {"id", "string", "the model's id (default: the file name)"}, {"confirm", "boolean", "replace a different file of the same name"},
       {"kit", "object", "{stage, room}: the room of the game whose materials the model's texture-free materials name (a kit model)"},
-      {"materials", "object", "a kit model's material names -> the kit room's materials (default: a material's own name)"},
-      {"material", "string", "a kit model's kit material for its other texture-free materials"}, {"mod", "string", ""}},
+      {"materials", "object", "a kit model's material names -> the kit room's materials (default: a material's own name); a skinned model's look per material {name: {glow 0..4, color [r, g, b] 0..4}} (a lamp's glass that glows)"},
+      {"material", "string", "a kit model's kit material for its other texture-free materials"},
+      {"kind", "string", "game_clips: clips (animations only) for a game character's model, which a demo's model actor with archive <archive>M plays; checked like check_model with archive"},
+      {"archive", "string", "kind game_clips: the game character's archive (\"Ah\")"},
+      {"game_model", "string", "kind game_clips: the archive's model when it has several (\"ah\")"}, {"mod", "string", ""}},
      true},
+    {"set_model_materials", "Sets a skinned model's look per material: {name: {glow 0..4 (it shines in the dark), color [r, g, b] 0..4, 1 as painted}}, null removes one; the lamp's glass of a searchlight, a beam that glows.",
+     {{"model", "string", "the model's id", true}, {"materials", "object", "{name: {glow, color} or null}", true}, {"mod", "string", ""}}, true},
     {"set_model_kit", "Changes a kit model's kit room and material names, and builds it again from your game files; the actors drawing it take it while the game runs.",
      {{"model", "string", "the model's id", true}, {"kit", "object", "{stage, room}"}, {"materials", "object", "material names -> kit materials (null: none)"},
       {"material", "string", "the kit material for its other texture-free materials (\"\": none)"}, {"mod", "string", ""}},
@@ -278,7 +324,7 @@ const std::vector<CommandInfo> kCommands = {
     {"model_clips", "A model's animation clips (for a route's walk and idle clips).", {{"model", "string", "the model's id", true}, {"mod", "string", ""}}},
     {"check_package", "Every problem of the open mod's package, each with the actor, model, scene or quest it is about.", {{"mod", "string", ""}}},
     {"export_package", "Checks the open mod and writes its package (manifest and its own files) into a new or empty folder.",
-     {{"path", "string", "the folder", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},
+     {{"path", "string", "the folder (over MCP: default a new folder <mod>-<date> in the editor's export folder; a relative path is inside it)"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, false, true},
     {"focus", "Points the fly camera at a placed actor (a world object: its whole extent), or at a place.",
      {{"id", "string", "the actor (or give position instead)"}, {"position", "point", "a place to look at instead of an actor"}, {"distance", "number", "how far back the camera goes (default: the object's size, at least 700)"},
       {"yaw", "number", "the direction it looks, degrees (0: towards +z; default: its own)"},
@@ -322,6 +368,8 @@ const std::vector<CommandInfo> kCommands = {
     {"start_at_step", "Test mode (turned on first): starts the quest at a step. Sets this mod's quest step and the mod flags and items the earlier steps hand out, warps there and plays from Link. Never sets the game's own event or save bits.",
      {{"quest", "string", "", true}, {"step", "integer", "", true}, {"warp", "string", "next (in front of the actor that moves it on, the default), place or none"},
       {"play", "boolean", "play from Link afterwards (default true)"}, {"mod", "string", ""}}},
+    {"searchlight_state", "The open mod's data searchlights now (read-only): each one's spot, mode (dark: out of its hours, stopped, or an event or a demo runs; sweeping; found: Link in its spot or its catch), light 0..1 (it fades in and out) and whether the camera is inside its beam.",
+     {{"id", "string", "only this actor"}, {"mod", "string", ""}}},
     {"list_villagers", "The game's own villagers the NPC catalogue knows that are loaded now, each with its catalogue id (for a quest step's npc talk), name and place. Read-only.", {}},
     {"pick_villager", "The game villager a ray meets first (for clicking into the picture): its catalogue id, name and place.",
      {{"origin", "point", "where the ray starts", true}, {"direction", "point", "its direction", true}, {"range", "number", "default 20000"}}},
@@ -351,20 +399,22 @@ const std::vector<CommandInfo> kCommands = {
     {"move_actors", "Moves several actors by an offset (one undo step).", {{"ids", "array", "", true}, {"offset", "point", "", true}, {"mod", "string", ""}}, true},
     {"remove_actors", "Removes several actors (one undo step).", {{"ids", "array", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
     // ---- scenes: steps, camera keys, timeline, preview (commands_scene.cpp)
-    {"add_scene", "Adds a scene to the open mod (with its end step).", {{"id", "string", "the scene's id (default: scene, scene-2...)"}, {"mod", "string", ""}}, true},
-    {"remove_scene", "Removes a scene (refused while an actor or another scene starts it).", {{"id", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
-    {"duplicate_scene", "Copies a scene under a new id (without its trigger).", {{"id", "string", "", true}, {"new_id", "string", "default: from the id"}, {"mod", "string", ""}}, true},
-    {"set_scene_trigger", "Sets what starts a scene: none, talk (an actor), quest_step, room or area (where Link or the camera is, or a given place) or salvage (a chart).",
-     {{"scene", "string", "", true}, {"type", "string", "none, talk, quest_step, room, area or salvage", true}, {"actor", "string", "talk: the actor"},
+    {"add_scene", "Adds a scene to the open mod (with its end step).", {{"id", "string", "the scene's id (default: scene, scene-2...)"}, {"scene", "string", "the same as id"}, {"mod", "string", ""}}, true},
+    {"remove_scene", "Removes a scene (refused while an actor or another scene starts it).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
+    {"duplicate_scene", "Copies a scene under a new id (without its trigger).", {{"id", "string", "the scene (or give it as scene)"}, {"scene", "string", "the same as id"}, {"new_id", "string", "default: from the id"}, {"mod", "string", ""}}, true},
+    {"set_scene_trigger", "Sets what starts a scene: none, talk (an actor), quest_step, room or area (where Link or the camera is, or a given place), salvage (a chart) or code (the mod's code plays it with wwhd_scene_play).",
+     {{"scene", "string", "", true}, {"type", "string", "none, talk, quest_step, room, area, salvage or code (the mod's code plays it: wwhd_scene_play)", true}, {"actor", "string", "talk: the actor"},
       {"quest", "string", "quest_step: the quest"}, {"step", "integer", "quest_step: the step"}, {"chart", "string", "salvage: the chart"},
       {"at", "string", "room / area: link (default) or camera"}, {"stage", "string", "room / area"}, {"room", "integer", "room / area"},
       {"position", "point", "area: its centre"}, {"radius", "number", "area: its radius (default 500)"}, {"again", "boolean", "area: plays again once Link has left the area"}, {"mod", "string", ""}},
      true},
+    {"list_game_music", "The game's own music tracks a scene's music step can play by name (its \"bgm\"), as the game's events start them: name and id.",
+     {{"has", "string", "only names containing this, e.g. BATTLE"}}},
     {"add_scene_step", "Adds a step to a scene, with defaults that fit (a camera takes the fly camera's view; a choice comes with its two branches).",
-     {{"scene", "string", "", true}, {"type", "string", "camera, say, move, face, wait, sound, fade, end, camera_path, camera_follow, animation, walk, choice, music, particle or demo", true},
+     {{"scene", "string", "", true}, {"type", "string", "camera, say, move, face, wait, sound, fade, end, camera_path, camera_follow, animation, walk, choice, music (fields: bgm, a game track by name from list_game_music, or the mod's cue), particle, demo or switch (a stage switch on or off: the game's actors watching it react, a gate orders its own shot when the scene ends); or branch (on to its \"on\" or \"off\" step by a stage switch or a mod flag, no box; it comes with its two steps)", true},
       {"at", "integer", "the place it takes (1 = first; default: before the scene's last step)"}, {"fields", "object", "fields to set over the defaults (null removes one)"}, {"mod", "string", ""}},
      true},
-    {"edit_scene_step", "Sets several fields of a scene step at once (null removes one).",
+    {"edit_scene_step", "Sets several fields of a scene step at once (null removes one). A demo's fades: fade_in {frames, hold, color [r, g, b] 0..1} and fade_out {frame, frames, color}. A camera, camera_path or camera_follow's fovy: its field of view, 5 to 120 degrees. A camera's target_ease (with target_actor): the fraction of the way to the moving actor its target moves each game step. A camera's target_joint (a camera_follow's joint): a bone of its skinned mod actor to aim at or follow.",
      {{"scene", "string", "", true}, {"step", "any", "the step's number (1 = first) or id", true}, {"fields", "object", "{field: value}", true}, {"mod", "string", ""}}, true},
     {"remove_scene_step", "Removes a scene step (refused while another step leads to it).", {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"mod", "string", ""}}, true},
     {"move_scene_step", "Moves a scene step to another place in the list.", {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"to", "integer", "its new place, 1 = first", true}, {"mod", "string", ""}}, true},
@@ -384,36 +434,50 @@ const std::vector<CommandInfo> kCommands = {
      true},
     {"scene_timeline", "A scene on a time axis: each step's start and duration on the default path (each choice's default answer), branches, camera keys.",
      {{"scene", "string", "", true}, {"mod", "string", ""}}},
-    {"demo_lanes", "A demo step's timeline: its lanes (camera and each actor's position, rotation, scale) with their key frames, its events (clips, modes, messages, sounds, particles, attach, detach, time, weather), its actors, and why the game would refuse it.",
+    {"demo_lanes", "A demo step's timeline: its lanes (camera and each actor's position, rotation, scale) with their key frames, its events (clips, modes, messages, sounds, particles, attach, detach, time, weather), its actors, and why the game would refuse it. \"warnings\": for each message with a \"speaker\" (a demo actor), the speaker out of the camera's view, turned away from it, or Link not facing them.",
      {{"scene", "string", "", true}, {"step", "any", "the demo step (number or id)", true}, {"mod", "string", ""}}},
-    {"demo_pose", "The demo at a frame (30 a second) without playing it: the camera and every actor's position, rotation and scale in the world (an origin \"link\" demo is placed at Link); the fly camera shows the demo camera unless move is false.",
+    {"demo_pose", "The demo at a frame (30 a second) without playing it: the camera and every actor's position, rotation and scale in the world (an origin \"link\" demo is placed at Link, and Link's keys with position_relative from where he stands), and whom Link looks at (look_at); the fly camera shows the demo camera unless move is false.",
      {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"frame", "number", "frames from the demo's start", true}, {"move", "boolean", "move the fly camera (default true)"}, {"mod", "string", ""}}},
     {"set_demo_key", "Sets a key of a demo lane (added when the lane has none at that frame): lanes camera.eye, camera.target, camera.fovy, camera.roll, <actor>.position, <actor>.rotation, <actor>.scale.",
      {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"lane", "string", "", true}, {"frame", "integer", "0..the demo's frames", true},
       {"value", "any", "{x, y, z} in the demo's own coordinates, or a number (fovy, roll)"}, {"from", "string", "camera (the fly camera's eye for camera.eye, its target for camera.target) or link (Link's position): instead of value (given both, value is used when that isn't available)"},
       {"curve", "string", "linear, smooth, bspline or step"}, {"mod", "string", ""}},
      true},
+    {"set_demo_keys", "Sets many keys of a demo's lanes in one change (one undo step): {lanes: {lane: [{frame, value}, ...] or {keys: [...], curve}}}; lanes as set_demo_key's (camera.eye, camera.target, camera.fovy, camera.roll, <actor>.position, .rotation, .scale). replace: each named lane's old keys go first. All or nothing; up to 5000 keys.",
+     {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"lanes", "object", "{lane: [{frame, value}, ...]} or {lane: {keys, curve}}"}, {"events", "array", "events too, as set_demo_events's [{list, actor?, event}]"},
+      {"replace", "boolean", "clear each named lane first (default false: keys are added or replaced at their frames)"}, {"mod", "string", ""}},
+     true},
+    {"set_demo_events", "Adds many events to a demo in one change (one undo step): [{list, actor?, event}, ...], each as add_demo_event's (clips, modes, data with their actor; messages, sounds, particles, attach, detach, time, weather, doors). replace: each list (and actor) named loses its old events first. All or nothing; up to 2000.",
+     {{"scene", "string", "", true}, {"step", "any", "number or id", true}, {"events", "array", "[{list, actor?, event}]", true}, {"replace", "boolean", "clear each named list first (default false)"}, {"mod", "string", ""}},
+     true},
+    {"import_demo_camera", "Imports a camera animated in Blender (or another glTF tool) into a demo step: the GLB's camera node (unparented), its animated place and turn as camera.eye and camera.target keys at its keyframes (30 frames a second; GLB metres are 100 game units), the target \"distance\" ahead along its view, and its field of view as camera.fovy. One undo step; the camera lanes' old keys go (replace false keeps them).",
+     {{"scene", "string", "", true}, {"step", "any", "the demo step (number or id)", true}, {"file", "string", "the .glb (export with the camera selected, Cameras and Animation ticked)", true},
+      {"camera", "string", "the camera node's name (default: the first camera)"}, {"start", "integer", "the demo frame its time 0 lands on (default 0)"},
+      {"distance", "number", "how far ahead of the eye the target is (10..100000 game units, default 1000)"},
+      {"origin", "point", "where the GLB's origin is in the demo's coordinates (default 0, 0, 0)"},
+      {"curve", "string", "the lanes' curve: linear (default), smooth, bspline or step"}, {"replace", "boolean", "default true"}, {"mod", "string", ""}},
+     true},
     {"move_demo_key", "Moves a demo key to another frame.", {{"scene", "string", "", true}, {"step", "any", "", true}, {"lane", "string", "", true}, {"frame", "integer", "", true}, {"to", "integer", "", true}, {"mod", "string", ""}}, true},
     {"remove_demo_key", "Removes a demo key (a lane goes with its last key).", {{"scene", "string", "", true}, {"step", "any", "", true}, {"lane", "string", "", true}, {"frame", "integer", "", true}, {"mod", "string", ""}}, true},
     {"set_demo_curve", "A demo lane's curve: linear, smooth (through the keys), bspline (rounder) or step.",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"lane", "string", "", true}, {"curve", "string", "", true}, {"mod", "string", ""}}, true},
-    {"add_demo_event", "Adds an event to a demo list in frame order: clips, modes, data (an actor's: give actor), messages, sounds, particles, attach, detach, time, weather.",
+    {"add_demo_event", "Adds an event to a demo list in frame order: clips, modes, data, look_at, faces (an actor's: give actor; look_at is Link's: {frame, actor} or {frame, position}, whom or where his head and eyes turn, also during his clips, null: ahead; faces are Link's: {frame, btp, btk} his cutscene face, or {frame, face: n} one of his own faces (demo_choices link_faces) or \"own\", while his clip runs on), messages ({frame, text, voice, speaker: the demo actor who says it}), sounds, particles (a particle's emitter the game's way: frames how long it emits, 1..600, a one-shot; life each particle's, 1..600; rate particles a frame; fade_out {frame, frames}: it fades out and ends there), attach, detach, time, weather, doors (a room's door10 opened or closed at a demo frame: {frame, actor, params?, action: open | close}).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", "the actor (clips, modes, data)"}, {"event", "object", "the event's fields, with frame", true}, {"mod", "string", ""}},
      true},
     {"edit_demo_event", "Sets fields of a demo event (null removes one).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", ""}, {"index", "integer", "0-based, as demo_lanes lists them", true}, {"fields", "object", "", true}, {"mod", "string", ""}},
      true},
     {"remove_demo_event", "Removes a demo event.", {{"scene", "string", "", true}, {"step", "any", "", true}, {"list", "string", "", true}, {"actor", "string", ""}, {"index", "integer", "", true}, {"mod", "string", ""}}, true},
-    {"add_demo_actor", "Adds an actor to a demo: {id, and actor (a game actor's stage name or Link), model {archive, file} or character (one of the mod's placed actors)}.",
+    {"add_demo_actor", "Adds an actor to a demo: {id, and actor (a game actor's stage name or Link), model {archive, file}, character (one of the mod's placed actors) or resident (the room's own game character by its stage name, Ho Ho is \"Ah\": the demo takes it over as it stands, its clips play on its own model (its archive's, or a game_clips copy's: {archive: \"AhM\", file: \"arms_out.bck\"}), and it goes back to its routine after)}.",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"actor", "object", "", true}, {"mod", "string", ""}}, true},
-    {"edit_demo_actor", "Sets fields of a demo actor (spawn, params, model, character, ...; null removes one; its id stays).",
+    {"edit_demo_actor", "Sets fields of a demo actor (spawn, params, model, character, ground (a character kept on the floor under its position track), btp (a model actor's texture pattern animation from its archive, {archive, file}: Ho Ho's blink is AhM maba.btp), moves_through_hold (true: its position, rotation and scale tracks go on while a demo message waits for the press), ...; null removes one; its id stays).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"id", "string", "the actor's id in the demo", true}, {"fields", "object", "{field: value}", true}, {"mod", "string", ""}}, true},
     {"remove_demo_actor", "Removes an actor from a demo (refused while a sound, particle or attachment names it).",
      {{"scene", "string", "", true}, {"step", "any", "", true}, {"id", "string", "", true}, {"mod", "string", ""}}, true},
     {"scrub_scene", "The scene's camera at a time (frames on the default path); the fly camera shows it unless move is false.",
      {{"scene", "string", "", true}, {"time", "number", "frames from the start", true}, {"move", "boolean", "move the fly camera there (default true)"}, {"mod", "string", ""}}},
     {"set_scene_choice", "Changes a choice step: an option's label and the step it leads to, or the default answer.",
-     {{"scene", "string", "", true}, {"step", "any", "the choice step (number or id)", true}, {"option", "integer", "1 or 2"}, {"label", "string", "the option's text (up to 32 characters)"},
+     {{"scene", "string", "", true}, {"step", "any", "the choice step (number or id)", true}, {"option", "integer", "1 or 2"}, {"label", "string", "the option's text (up to 32 characters)"}, {"text", "string", "the same as label"},
       {"next", "any", "the step the option leads to (a later step's number or id)"}, {"default", "integer", "the answer the cursor starts on: 1 or 2"}, {"mod", "string", ""}},
      true},
     {"add_walk_point", "Adds a point to a walk step's path: where the fly camera looks (on the ground), at Link, or at a position.",
@@ -425,14 +489,16 @@ const std::vector<CommandInfo> kCommands = {
     {"native_scene", "The scene's native version (the game's own event: two uo2 residents turn, the camera holds and moves): made from its steps, set, or removed; says whether it would play.",
      {{"scene", "string", "", true}, {"from_steps", "boolean", "make it from the scene's face, camera and wait steps"}, {"value", "any", "the native block to set (null removes it)"}, {"mod", "string", ""}},
      true},
-    {"preview_scene", "Test mode: plays a scene (or steps from..to of it) in the game from the editor's view; the editor's view comes back when it ends. Not while playing.",
+    {"answer_scene", "Test mode: answers a previewed scene where it waits for the player, as a player does: without option, A (a line or a demo message goes on); with option n, the choice's cursor right n - 1 times (the options stand side by side), then A. scene_state says the step's kind and a choice's options.",
+     {{"option", "integer", "a choice's option (1 = first)"}}},
+    {"preview_scene", "Test mode: plays a scene (or steps from..to of it) in the game from the editor's view; the editor's view comes back when it ends. Not while playing. A scene whose trigger names a stage (and room) is refused while Link is elsewhere, with the warp to use.",
      {{"scene", "string", "", true}, {"from", "any", "the first step (number or id)"}, {"to", "any", "the last step (default: from, or the scene's end)"},
       {"restore", "boolean", "afterwards the world goes back to how it was (default true)"}, {"mod", "string", ""}}},
     {"skip_scene", "Skips the scene that plays (as Plus / Start does): its end actions don't run.", {}},
     {"stop_scene", "Stops the scene preview at once and goes back to the editor's view.", {}},
     {"scene_state", "Whether a scene preview plays, which scene and step.", {}},
-    {"demo_choices", "Names for a demo step's pickers: sound effects or particles (id and a readable name), actors (stage actor name, a readable name, its archive, a suggested id), Link's demo modes, the game's object archives, an archive's files or its models' joints.",
-     {{"what", "string", "sounds, particles, actors, link_modes, archives, files or joints", true}, {"query", "string", "only those whose name contains these words"}, {"archive", "string", "with files and joints: the object archive"}}},
+    {"demo_choices", "Names for a demo step's pickers: sound effects or particles (id and a readable name), actors (stage actor name, a readable name, its archive, a suggested id), Link's demo modes, Link's own faces (link_faces: their daPyFace numbers for a demo's faces), the game's object archives, an archive's files or its models' joints.",
+     {{"what", "string", "sounds, particles, actors, link_modes, link_faces, archives, files or joints", true}, {"query", "string", "only those whose name contains these words"}, {"archive", "string", "with files and joints: the object archive"}}},
     {"play_sound", "Plays a sound effect with the game's own sound playback (a demo sound's preview).", {{"id", "number", "the sound effect id", true}}},
     // ---- letters on their own, treasure charts, items (commands_story.cpp)
     {"list_letters", "The open mod's letters on their own (not a quest's letter): id, sender, text, encloses, when, after_days. The Rito postbox hands each out while the mod is on; once read, Link has what it encloses.",
@@ -924,6 +990,9 @@ std::vector<Location> build_locations(const std::vector<std::pair<std::string, s
                 l.label = a.id + "  (" + a.stage + " room " + std::to_string(a.room) + ")";
                 l.group = "Quest";
                 l.stage = a.stage;
+                if (a.stage.rfind("stage:", 0) == 0)  // an own mod stage ("stage:<id>"): its game name
+                    for (const auto& ms : mod_stages)
+                        if (ms.mod == mod && a.stage == "stage:" + ms.id) l.stage = ms.name;
                 l.room = int(a.room);
                 l.point = kAtPosition;
                 // two metres in front of it, facing it
@@ -956,43 +1025,8 @@ std::vector<Location> build_locations(const std::vector<std::pair<std::string, s
 
 // ---------------------------------------------------------------- story records
 std::vector<Record> mod_records(const std::string& mod, const Value& manifest) {
-    using namespace story_mail;
     std::vector<Record> out;
-    auto add = [&](uint8_t kind, uint16_t key) {
-        Record r{kind, key};
-        if (std::find(out.begin(), out.end(), r) == out.end()) out.push_back(r);
-    };
-    auto flag = [&](const std::string& id) {
-        if (!id.empty()) add(kRecordActorFlag, letter_key(mod, "actor-flag:" + id));
-    };
-    auto actions = [&](const Value& then) {
-        for (const auto& a : then.array)
-            if (a.get("action").string() == "flag") flag(a.get("id").string());
-    };
-    for (const auto& a : manifest.get("actors").array) {
-        flag(a.get("flag").string());
-        actions(a.get("then"));
-        for (const auto& talk : a.get("talks").array) actions(talk.get("then"));
-    }
-    for (const auto& s : manifest.get("scenes").array)
-        for (const auto& st : s.get("steps").array) actions(st.get("then"));
-    for (const auto& q : manifest.get("quests").array) {
-        const uint16_t key = letter_key(mod, q.get("id").string());  // story_notebook_list.h quest_key
-        for (uint8_t kind : {kRecordQuest, kRecordTracked, kRecordCarried, kRecordQuestFlags, kRecordSailLine, kRecordQuestOrder,
-                             kRecordQuestActionReward, story_items::kRecordQuestRewardItem}) add(kind, key);
-        if (q.get("letter").get("id").type == Value::String) {
-            add(kRecordLetter, letter_key(mod, q.get("letter").get("id").text));
-            add(kRecordLetterEnclosures, letter_key(mod, q.get("letter").get("id").text));
-        }
-    }
-    for (const auto& l : manifest.get("letters").array)
-        for (uint8_t kind : {kRecordLetter, kRecordLetterEnclosures, kRecordLetterDayLow, kRecordLetterDayHigh}) add(kind, letter_key(mod, l.get("id").string()));
-    // the mod's charts (owned, opened, finished: story_chart.h) and items (how many, their place in the bag,
-    // the game number lent to them, their buttons: story_items_core.h)
-    for (const auto& c : manifest.get("charts").array) add(kRecordMarker, letter_key(mod, c.get("id").string()));
-    for (const auto& it : manifest.get("items").array)
-        for (uint8_t kind : {story_items::kRecordItemCount, story_items::kRecordItemPlace, story_items::kRecordItemNumber, story_items::kRecordItemButtons})
-            add(kind, story_items::item_key(mod, it.get("id").string()));
+    for (const auto& k : story_record_keys::story_keys(mod, manifest)) out.push_back(Record{k.kind, k.key});
     return out;
 }
 
@@ -1010,9 +1044,18 @@ unsigned reset_records(story_mail::Book& book, const std::vector<Record>& own, c
 }
 
 // ---------------------------------------------------------------- session
+bool code_only_manifest(const Value& manifest) {
+    const std::string kind = manifest.get("kind").string();
+    if (kind != "guest" && kind != "native") return false;
+    for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"})
+        if (manifest.get(k).type != Value::Null) return false;
+    return true;
+}
+
 void Session::add_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     if (find(mod)) return;
     packages_.push_back({mod, name, dir, manifest, manifest, manifest});
+    packages_.back().code_only = code_only_manifest(manifest);
     // the editor's own sidecar in the package (quest graph places); the game never reads it
     if (!dir.empty()) {
         std::ifstream f(fs::path(dir) / "editor" / "quest-layout.json", std::ios::binary);
@@ -1026,8 +1069,11 @@ void Session::add_package(const std::string& mod, const std::string& name, const
         }
     }
     // open the first mod that places actors (a quest-only package like a shared notebook comes first otherwise)
+    // (never a code-only package on its own: open_mod opens one)
     const Package* current = find(open_);
-    if (open_.empty() || (current && current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())) open_ = mod;
+    if (!packages_.back().code_only &&
+        (open_.empty() || (current && (current->code_only || (current->manifest.get("actors").array.empty() && !manifest.get("actors").array.empty())))))
+        open_ = mod;
 }
 const Session::Package* Session::find(const std::string& mod) const {
     for (const auto& p : packages_)
@@ -1068,18 +1114,61 @@ std::vector<std::pair<std::string, Value>> Session::all_manifests() const {
     return out;
 }
 
-Value Session::run(const std::string& command, const Value& params, bool log, const std::string& source) {
+// Other names a parameter is given by (editor MCP gap 7): the scene commands that name their scene "id" also take
+// "scene", as the step and trigger commands call it; a choice's "label" is the step's "text". The command's own name
+// wins when both are given.
+const std::vector<std::pair<std::string, std::string>>* param_aliases(const std::string& command) {
+    static const std::map<std::string, std::vector<std::pair<std::string, std::string>>> kAliases = {
+        {"get_scene", {{"scene", "id"}}},    {"set_scene", {{"scene", "id"}}},       {"remove_scene", {{"scene", "id"}}},
+        {"duplicate_scene", {{"scene", "id"}}}, {"add_scene", {{"scene", "id"}}}, {"set_scene_choice", {{"text", "label"}}},
+    };
+    const auto it = kAliases.find(command);
+    return it == kAliases.end() ? nullptr : &it->second;
+}
+
+// A code-only package (a guest or native mod with no world content: its game code is a module built from its source)
+// opens for check_package; the commands that would change it or its files are refused, saying what to do instead.
+std::string Session::code_only_refusal(const std::string& command, const CommandInfo& info, const Value& params) const {
+    static const std::set<std::string> writes = {"import_model", "reload_model", "replace_model", "watch_model", "save_package",
+                                                 "revert_package", "export_package", "prepare_collision"};
+    if (!info.changes_package && !writes.contains(command)) return {};
+    const std::string mod = params.get("mod").type == Value::String ? params.get("mod").text : open_;
+    const Package* p = find(mod);
+    if (!p || !p->code_only) return {};
+    return mod + " is a code-only package (a " + p->manifest.get("kind").string() +
+           " mod: its game code is a module built from its source, no actors, models, scenes or quests): the editor checks it "
+           "(check_package: its manifest, its module and its dependencies) but can't change it. Edit its source and manifest "
+           "in its own folder and rebuild it; " + command + " works on a content mod (new_mod makes one).";
+}
+
+Value Session::run(const std::string& command, const Value& given, bool log, const std::string& source) {
     Value out;
     std::string why;
     bool ok = false;
+    Value params = given;
+    if (const auto* aliases = param_aliases(command); aliases && params.type == Value::Object)
+        for (const auto& [alias, name] : *aliases)
+            if (params.object.contains(alias) && !params.object.contains(name)) {
+                params[name] = params.get(alias);
+                params.object.erase(alias);
+            }
+    if ((command == "get_scene" || command == "set_scene" || command == "remove_scene" || command == "duplicate_scene") &&
+        (params.type != Value::Object || !params.object.contains("id"))) {
+        out["ok"] = false;
+        out["error"] = "missing parameter \"scene\" (or \"id\"): the scene";
+        if (log) note(command, params, out, source);
+        return out;
+    }
     try {
         const CommandInfo* info = find_command(command);
         if (!info) why = "unknown command \"" + command + "\"";
         else if (check_params(*info, params, why)) {
             if (info->destructive && !params.get("confirm").boolean) why = command + " needs \"confirm\": true";
+            else if (const std::string refused = code_only_refusal(command, *info, params); !refused.empty()) why = refused;
             else {
                 Value result = dispatch(command, params, why, ok);
                 if (ok) out["result"] = result;
+                else if (result.get("retry_after_frames").type == Value::Number) out["retry_after_frames"] = result.get("retry_after_frames");  // try again then
             }
         }
     } catch (const std::exception& e) {
@@ -1243,6 +1332,8 @@ void Session::apply_paths(const Package& p, Value& result) {
         result["paths_live"] = false;
         return;
     }
+    for (auto& path : paths)  // an own mod stage ("stage:<id>"): the game knows it by its game name now
+        if (const std::string game = own_stage_game_name(p.mod, path.stage); !game.empty()) path.stage = game;
     const bool live = host_->apply_paths(p.mod, paths, why);
     result["paths_live"] = live;
     if (!live) add_note(result, "Path changes take effect when the game starts again (save the package first)" + (why.empty() ? std::string(".") : ": " + why + "."));
@@ -1292,6 +1383,32 @@ bool Session::change(Package& p, const std::string& label, const std::function<b
     if (!edit(next, why)) return false;
     if (next == p.manifest) {
         result["changed"] = false;
+        return true;
+    }
+    // an actor in one of the mod's own built stages is stored as "stage:<id>": its game name ("Z8xsp0m") comes from a
+    // hash that another installed mod's stage can push aside, so it isn't the same on every computer
+    // (the same for room paths and a scene's room or area trigger: their readers take "stage:<id>" as the actors' do)
+    std::function<void(Value&)> stable = [&](Value& v) {
+        if (v.type == Value::Object) {
+            for (auto& [k, child] : v.object) {
+                if (k == "stage" && child.type == Value::String) {
+                    const std::string ref = own_stage_reference_of(p.mod, child.text);
+                    if (!ref.empty()) child = Value(ref);
+                } else
+                    stable(child);
+            }
+        } else if (v.type == Value::Array)
+            for (auto& child : v.array) stable(child);
+    };
+    for (const char* list : {"actors", "paths"})
+        if (next.get(list).type == Value::Array) stable(next[list]);
+    if (next.get("scenes").type == Value::Array)
+        for (auto& scene : next["scenes"].array)  // a room or area trigger's place
+            if (scene.get("trigger").type == Value::Object) stable(scene["trigger"]);
+    if (batching_ && p.mod == batch_mod_) {  // in a batch: checked once at its end (batch_command)
+        p.manifest = std::move(next);
+        result["changed"] = true;
+        result["batched"] = true;
         return true;
     }
     auto all = all_manifests();
@@ -1391,9 +1508,86 @@ bool Session::warp_to(const Location& place, std::string& why) {
     return true;
 }
 
+std::string Session::own_stage_game_name(const std::string& mod, const std::string& stage) const {
+    if (!host_ || stage.empty()) return {};
+    for (const auto& b : host_->mod_stages()) {
+        if (stage == "stage:" + b.mod + "/" + b.id) return b.name;
+        if (b.mod == mod && (stage == "stage:" + b.id || stage == b.id)) return b.name;
+    }
+    return {};
+}
+std::string Session::own_stage_reference_of(const std::string& mod, const std::string& game_name) const {
+    if (!host_ || game_name.empty()) return {};
+    for (const auto& b : host_->mod_stages())
+        if (b.mod == mod && b.name == game_name) return "stage:" + b.id;
+    return {};
+}
+
+// batch: several changes of one mod checked together at the end (editor MCP gap 4). Some states only exist as a whole:
+// a small-key door and its key chest, a switch and the gate it opens renamed together, a
+// scene step that branches lead to. Each command runs as on its own (its own errors stop the batch); the package
+// rules run once on the result. One undo step; on any error the mod is as it was.
+Value Session::batch_command(const Value& p, std::string& why, bool& ok) {
+    Value r;
+    ok = false;
+    if (batching_) return why = "a batch can't hold a batch", r;
+    Package* pkg = package(p, why);
+    if (!pkg) return r;
+    const Value& list = p.get("commands");
+    if (list.type != Value::Array || list.array.empty() || list.array.size() > 64) return why = "\"commands\" is a list of 1 to 64 {command, params}", r;
+    // only changes of the package that need no confirmation and no file outside it (an MCP client's Allow / Deny
+    // and file checks stay with the commands on their own)
+    for (size_t i = 0; i < list.array.size(); ++i) {
+        const Value& c = list.array[i];
+        const std::string name = c.get("command").string(), at = "commands[" + std::to_string(i) + "]";
+        const CommandInfo* info = find_command(name);
+        if (!info) return why = at + ": unknown command \"" + name + "\"", r;
+        if (!info->changes_package || info->destructive)
+            return why = at + ": " + name + " can't be in a batch (only changes of the package that need no confirmation: run it on its own)", r;
+        if (c.get("params").type != Value::Null && c.get("params").type != Value::Object) return why = at + ": \"params\" is an object", r;
+        for (const char* k : {"file", "icon_file", "path"})
+            if (c.get("params").get(k).type != Value::Null) return why = at + ": " + name + " with \"" + k + "\" can't be in a batch (a file: run it on its own)", r;
+        const Value& mod = c.get("params").get("mod");
+        if (mod.type == Value::String && mod.text != pkg->mod) return why = at + ": a batch changes one mod (" + pkg->mod + ")", r;
+    }
+    const Value start = pkg->manifest;
+    batching_ = true;
+    batch_mod_ = pkg->mod;
+    Value results;
+    results.type = Value::Array;
+    for (size_t i = 0; i < list.array.size(); ++i) {
+        const Value& c = list.array[i];
+        Value params = c.get("params").type == Value::Object ? c.get("params") : Value();
+        if (params.type != Value::Object) params.type = Value::Object;
+        params["mod"] = pkg->mod;
+        const Value sub = run(c.get("command").string(), params, false);
+        if (!sub.get("ok").boolean) {
+            batching_ = false;
+            pkg->manifest = start;
+            r["done"] = double(i);
+            return why = "commands[" + std::to_string(i) + "] (" + c.get("command").string() + "): " + sub.get("error").string() +
+                         "; nothing of the batch was kept", r;
+        }
+        results.array.push_back(sub.get("result"));
+    }
+    batching_ = false;
+    Value result = pkg->manifest;
+    pkg->manifest = start;
+    std::string label = "Batch of " + std::to_string(list.array.size()) + " (" + list.array[0].get("command").string() + ", ...)";
+    ok = change(*pkg, label, [&](Value& m, std::string&) { m = result; return true; }, r, why);
+    if (!ok) {
+        why = "the batch's result doesn't pass the package rules: " + why + "; nothing of the batch was kept";
+        return r;
+    }
+    r["results"] = results;
+    r["count"] = double(list.array.size());
+    return r;
+}
+
 Value Session::dispatch(const std::string& command, const Value& p, std::string& why, bool& ok) {
     Value r;
     ok = false;
+    if (command == "batch") return batch_command(p, why, ok);
     auto actor_edit = [&](const std::string& label, const std::function<bool(Value&, std::string&)>& set) -> Value {
         Package* pkg = package(p, why);
         if (!pkg) return r;
@@ -1440,6 +1634,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             v["open"] = pk.mod == open_;
             v["dirty"] = !(pk.manifest == pk.saved);
             for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items"}) v[k] = int(pk.manifest.get(k).array.size());
+            if (pk.code_only) {
+                v["code_only"] = true;
+                v["editable"] = false;  // check_package only (code_only_refusal)
+            }
             r.array.push_back(v);
         }
         ok = true;
@@ -1449,6 +1647,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (!find(text(p, "mod"))) return why = "no active mod \"" + text(p, "mod") + "\"", r;
         open_ = text(p, "mod");
         r["mod"] = open_;
+        if (find(open_)->code_only) {
+            r["code_only"] = true;
+            r["note"] = "a code-only package: check_package checks its manifest, its module and its dependencies; the editor can't change it";
+        }
         ok = true;
         return r;
     }
@@ -1485,6 +1687,10 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
                 v["actor"] = a.get("kind").string() == "mod" ? Value(std::string("mod")) : a.get("actor");
                 if (a.get("model").type == Value::String) v["model"] = a.get("model");
                 v["stage"] = a.get("stage");
+                {  // an own mod stage ("stage:<id>"): its game name now (warp takes either)
+                    const std::string game = own_stage_game_name(pkg->mod, a.get("stage").string());
+                    if (!game.empty()) v["game_stage"] = game;
+                }
                 v["room"] = a.get("room");
                 v["position"] = a.get("position");
                 r.array.push_back(v);
@@ -1497,14 +1703,24 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
                     if (a.get("model") == md.get("id")) v["used_by"].array.push_back(a.get("id"));
                 r.array.push_back(v);
             }
-        else if (command == "list_scenes")
+        else if (command == "list_scenes") {
             for (const auto& s : m.get("scenes").array) {
                 Value v;
                 v["id"] = s.get("id");
+                v["source"] = "data";
                 v["trigger"] = s.get("trigger");
+                if (s.get("trigger").get("type").string() == "code") v["played_by"] = "code";  // wwhd_scene_play
                 v["steps"] = int(s.get("steps").array.size());
                 r.array.push_back(v);
             }
+            // the shots the mod's stages play by their own code (a gate's, the water's, a crystal's: the game's event
+            // manager plays them from the stage's event list): read-only, previewed through what orders them
+            std::vector<mod_stages::Stage> stages;
+            std::string ignored;
+            if (m.get("stages").type == Value::Array && mod_stages::parse(m, stages, ignored))
+                for (const auto& st : stages)
+                    for (const auto& sc : mod_stages::stage_scenes(st)) r.array.push_back(mod_stages::stage_scene_value(sc, false));
+        }
         else
             for (const auto& q : m.get("quests").array) {
                 Value v;
@@ -1525,6 +1741,14 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
     if (command == "get_actor" || command == "get_scene") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
+        if (command == "get_scene" && text(p, "id").rfind("stage:", 0) == 0) {  // a stage's own shot (list_scenes)
+            std::vector<mod_stages::Stage> stages;
+            if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+            for (const auto& st : stages)
+                for (const auto& sc : mod_stages::stage_scenes(st))
+                    if (sc.id == text(p, "id")) return ok = true, mod_stages::stage_scene_value(sc, true);
+            return why = "no stage scene \"" + text(p, "id") + "\" (list_scenes lists them)", r;
+        }
         const Value* v = find_by_id(pkg->manifest.get(command == "get_actor" ? "actors" : "scenes"), text(p, "id"));
         if (!v) return why = "no " + std::string(command == "get_actor" ? "placed actor" : "scene") + " \"" + text(p, "id") + "\"", r;
         ok = true;
@@ -1534,7 +1758,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         static const std::set<std::string> allowed = {"actor", "kind", "model", "animation", "look_at", "path", "collision", "attention",
                                                       "stage", "room", "position", "rotation", "scale", "params", "parameters", "flag",
                                                       "when", "lines", "then", "talks", "defeated_flag", "broken_flag", "drops",
-                                                      "native_drops", "combat", "carry", "switch_flag", "switch", "defeat_switch", "texture", "variant", "behaviour", "buoyancy", "drift", "anchor", "grapple_points", "distant", "shoreline", "chart_marker", "arrival", "calm_water"};
+                                                      "native_drops", "combat", "carry", "switch_flag", "switch", "defeat_switch", "texture", "variant", "behaviour", "buoyancy", "drift", "anchor", "grapple_points", "distant", "shoreline", "chart_marker", "arrival", "calm_water", "light_spot", "searchlight", "switch_move", "cull_far", "emitter"};
         const std::string property = text(p, "property");
         if (!allowed.contains(property)) return why = "\"" + property + "\" is not an actor property the editor sets", r;
         if (property == "model" && p.get("value").type == Value::String) {
@@ -1786,7 +2010,18 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             to.position = last_place_.position;
             to.angle = last_place_.angle;
         }
-        if (!warp_to(to, why)) return r;  // warp_back twice: back and forth between the two places
+        to.play = p.get("play").type == Value::Bool && p.get("play").boolean;
+        if (!warp_to(to, why)) {  // warp_back twice: back and forth between the two places
+            // what the game is doing: when it has finished, the warp goes (a script waits and asks again)
+            if (why.find("a stage change is in progress") != std::string::npos) {
+                why += ": a stage is loading (a rebuild_stage, a warp or a door): retry after about 60 frames (1 second), or once read_state has no \"busy\"";
+                r["retry_after_frames"] = 60;
+            } else if (why.find("a cutscene or event is running") != std::string::npos) {
+                why += ": wait until it ends (read_state's \"busy\"; a gate's or door's shot takes a few seconds), or end a previewed scene with stop_scene";
+                r["retry_after_frames"] = 120;
+            }
+            return r;
+        }
         r["requested"] = true;
         r["to"] = location_value(to);
         ok = true;
@@ -1800,14 +2035,107 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         r["last_place"] = place_value(last_place_);
         if (host_) {
             r["link"] = place_value(host_->link());
+            if (unsigned life = 0, max = 0; host_->link_life(life, max)) r["link"]["life"] = double(life), r["link"]["max_life"] = double(max);  // quarter hearts
             r["fly"] = host_->fly_state();
             r["test_mode"] = host_->test_mode();
             const auto loaded=host_->load_state_result();
             if(loaded.type!=Value::Null)r["state_load"]=loaded;
             std::string busy;
             if (host_->busy(busy)) r["busy"] = busy;
+            if (const Value w = host_->walk_state(); w.type != Value::Null) r["walk"] = w;
+            if (const Value d = host_->defeat_state(); d.type != Value::Null) r["defeat"] = d;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
+        ok = true;
+        return r;
+    }
+    if (command == "set_time") {
+        if (!host_) return why = "the game is not running", r;
+        const Value& h = p.get("hour");
+        if (h.type != Value::Number || !(h.number >= 0 && h.number < 24)) return why = "hour is 0..24 (0: midnight, 12: noon; the game's night is from 18 to 6)", r;
+        if (!host_->set_time(float(h.number), why)) return r;
+        r["hour"] = h.number;
+        ok = true;
+        return r;
+    }
+    if (command == "press") {
+        // the game's controller from MCP: buttons and the left stick held for some frames (title screen, menus, play)
+        if (!host_) return why = "the game is not running", r;
+        uint32_t bits = 0;
+        const Value& b = p.get("buttons");
+        if (b.type == Value::String) {
+            uint32_t bit;
+            if (!test_input::button_bit(b.string(), bit)) return why = "unknown button \"" + b.string() + "\" (" + test_input::kButtonNames + ")", r;
+            bits |= bit;
+        } else if (b.type == Value::Array) {
+            for (const auto& n : b.array) {
+                uint32_t bit;
+                if (n.type != Value::String || !test_input::button_bit(n.string(), bit)) return why = "unknown button " + mods::json::dump(n) + " (" + test_input::kButtonNames + ")", r;
+                bits |= bit;
+            }
+        } else if (b.type != Value::Null)
+            return why = "buttons is a name or a list of names (" + std::string(test_input::kButtonNames) + ")", r;
+        float lx = 0, ly = 0;
+        if (const Value& st = p.get("stick"); st.type != Value::Null) {
+            const Value &x = st.get("x"), &y = st.get("y");
+            if (st.type != Value::Object || x.type != Value::Number || y.type != Value::Number || std::fabs(x.number) > 1 || std::fabs(y.number) > 1)
+                return why = "stick is {x, y}, each -1..1 (y 1: up, forward from the camera)", r;
+            lx = float(x.number), ly = float(y.number);
+        }
+        if (!bits && !lx && !ly) return why = "press needs buttons or a stick", r;
+        const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
+        if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
+        if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
+        r["requested"] = true;
+        r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "walk_to") {
+        if (!host_) return why = "the game is not running", r;
+        if (!host_->playing()) return why = "walk_to plays Link: start playing first (play, or warp with play: true)", r;
+        WorldPoint to;
+        {
+            const Value& v = p.get("position");
+            const Value &x = v.get("x"), &y = v.get("y"), &z = v.get("z");
+            if (v.type != Value::Object || x.type != Value::Number || y.type != Value::Number || z.type != Value::Number) return why = "position is {x, y, z}", r;
+            to = {float(x.number), float(y.number), float(z.number)};
+        }
+        const double within = p.get("within").type == Value::Number ? p.get("within").number : 60;
+        const double seconds = p.get("seconds").type == Value::Number ? p.get("seconds").number : 20;
+        if (!(within >= 20 && within <= 2000)) return why = "within is 20..2000 units", r;
+        if (!(seconds >= 1 && seconds <= 120)) return why = "seconds is 1..120", r;
+        if (!host_->walk_to(to, float(within), unsigned(seconds * 60), why)) return r;
+        r["requested"] = true;
+        r["next"] = "read_state: its \"walk\" says walking, arrived or stopped (and why)";
+        ok = true;
+        return r;
+    }
+    if (command == "defeat_enemies") {
+        if (!host_) return why = "the game is not running", r;
+        const double radius = p.get("radius").type == Value::Number ? p.get("radius").number : 0;
+        if (!(radius >= 0 && radius <= 100000)) return why = "radius is 0..100000 units (0: Link's whole room)", r;
+        const std::string how = p.get("how").string("defeat");
+        if (how != "defeat" && how != "remove") return why = "how is defeat (the game's own death: drops, death switch, the room's enemies-dead check) or remove (deleted only)", r;
+        unsigned count = 0;
+        if (!host_->defeat_enemies(float(radius), how == "remove", count, why)) return r;
+        r["enemies"] = int(count);
+        r["how"] = how;
+        if (!count) r["note"] = "no enemy in Link's room" + std::string(radius > 0 ? " within that radius" : "");
+        else if (how == "defeat") r["next"] = "read_state: its \"defeat\" says striking, done or stopped (each dies the light arrow's death, about 3 s)";
+        ok = true;
+        return r;
+    }
+    if (command == "give_item") {
+        if (!host_) return why = "the game is not running", r;
+        std::string name = text(p, "item");
+        if (name == "heart_piece") name = "piece_of_heart";
+        uint8_t number = 0;
+        if (name == "small_key") number = 0x15;
+        else if (const auto* g = ::mod_stages::game_item(name)) number = g->number;
+        if (!number) return why = "unknown item \"" + name + "\" (small_key, " + ::mod_stages::game_item_names() + ")", r;
+        if (!host_->give_item(number, why)) return r;
+        r["given"] = name;
         ok = true;
         return r;
     }

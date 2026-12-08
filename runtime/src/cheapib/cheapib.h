@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+struct Cpu;
 namespace cheapib {
 int mode();  // WWHD_CHEAPIB (0 off)
 inline bool on() { return mode() != 0; }
@@ -117,13 +118,17 @@ void b1_src_reg(const void* base, uint32_t dst, uint32_t reg, uint32_t words);
 // starts with it, so a replay rebuilds the entries of the packet's other blocks and inherited registers too
 void b1_src_keep(const void* from, const void* to);
 void b1_src_inherit(const void* key, const void* base);
-// gx2_core.cpp: ALU constants the executed call writes (FIRST..+N, register indices; all of them on a context load)
+// gx2_core.cpp: registers the executed call writes (FIRST..+N, register indices: every register, not only ALU constants;
+// on a context load all ALU constants and the blocks it changed). A replay applies them as they were after the call
+// (b1_reg_net.h, issue #720)
 void b1_alu_written(uint32_t first, uint32_t n);
+void b1_context(uint32_t ctx);  // (a context load: the context a replay leaves active)
 // (debug count) a captured call read a uniform block's bytes from guest memory at render time (not in its snapshot):
 // PATH 0 instance entries, 1 packet blocks, 2 pack_uniforms_into, 3 packet support, 4 J3D description support
 void b1_guest_read(int path, uint32_t addr, uint32_t size);
 #define CHEAPIB_B1_GUEST(path, addr, size) if (::cheapib::g_b1_capturing) ::cheapib::b1_guest_read(path, addr, size);
 #define CHEAPIB_B1_ALU_WRITTEN(first, n) if (::cheapib::g_b1_capturing) ::cheapib::b1_alu_written(first, n);
+#define CHEAPIB_B1_CONTEXT(ctx) if (::cheapib::g_b1_capturing) ::cheapib::b1_context(ctx);
 // backend.cpp peek_retire: true while SLOT (a logic pass's, held for its in-betweens) must stay as it is (not cleaned)
 bool b1_hold(const void* slot);
 // backend.cpp retire_submission, after SLOT's fence: true keeps it as it is (held). A held slot's release (its
@@ -134,6 +139,9 @@ bool b1_retire(void* slot, bool activating);
 // backend.cpp next_submission_slot (WWHD_CHEAPIB_B1_SKIP=1): true passes SLOT over (the current logic pass's held slot,
 // its in-betweens still to replay), so the ring need not outlast a step
 bool b1_skip(const void* slot);
+// backend.cpp, the submission ring's size at start: b1 runs with WWHD_CHEAPIB_B1_SKIP, so one slot is held out of the
+// rotation (submission_pool.h with_held: one more slot is created)
+bool b1_holds_slot();
 // backend.cpp transition_image (render thread, while a logic pass's call is captured): the surface's layout and use
 // before the call changes them
 void b1_note_image(void* surface);
@@ -154,6 +162,14 @@ void b2_ext(uint32_t code, const std::byte* bytes, size_t size, bool execute);
 // outside the replay emits the withheld part first
 extern bool g_b2_guard;
 void b2_guard(const void* stream, uint32_t opcode);
+
+// the HD shadow prepass's camera on replayed in-betweens (cheapib_shadow.cpp, #745; stage 1, WWHD_CHEAPIB_SHADOW):
+// interp_fx hook_02736C10 notes each painted drawShadowPass(layer, info) (PASS: info->mPass); cheapib_models.h
+// replay() runs pass 2 again for the layers whose view moved
+bool shadow_on();
+void shadow_note(uint32_t layer, uint32_t pass);
+void shadow_rerun(Cpu* c);
+std::string shadow_report();
 
 // debug (hang hunt, part 5; any mode, fast build, WWHD_CHEAPIB_QNOTE=1): the J3D pipeline queue's worker queues noted at pass points (WHERE:
 // 0 pass entry, 1 frame begin, 2 frame end, 3 before the patch's drain, 4 after it); the watchdog prints the last notes

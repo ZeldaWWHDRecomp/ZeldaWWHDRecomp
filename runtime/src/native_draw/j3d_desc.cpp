@@ -4,7 +4,9 @@
 // the site's draw and what that draw resolved), and the inventory counters.
 #include "../../third_party/cemu/cemu_shim.h"  // (as the gx2 sources get it: -include; for gx2_regs.h)
 #include "gx2/native_j3d_desc.h"
+#include "render_prof.h"  // (stats_logs: the periodic statistics lines)
 #include "gx2/native_j3d_desc_draw.h"
+#include "native_draw/j3d_desc_lists.h"
 #include "gx2/native_draw.h"
 #include "gx2/gx2_cmd.h"
 #include "gx2/gx2_regs.h"
@@ -51,7 +53,7 @@ enum Count : uint32_t {
     // game side: the inventory
     cHook, cDescribed, cSkip0, cDescribedPass0 = cSkip0 + kReasons, cDescribedPass1, cDescribedPass2,
     cDefines, cDefNew, cDefShader, cDefDrawState, cDefStatePart, cDefProjection, cDefFetch, cDefSamplerTable,
-    cDefVariable, cDefContent, cDefRefresh, cDefSame, cEnvCaptures, cEnvNew, cEnvKey, cEnvFrame, cEnvSame, cEnvVersions,
+    cDefVariable, cDefContent, cDefRefresh, cDefList, cDefSame, cEnvCaptures, cEnvNew, cEnvKey, cEnvFrame, cEnvSame, cEnvVersions,
     cMeshes, cRecording, cBlocks, cListBindsCount,
     // render side: verify
     cDraws, cUnknown, cVerifyDue, cSiteDraws, cInterrupted, cMeshMismatch, cImageMismatch, cEnvMismatch,
@@ -72,7 +74,8 @@ const char* count_name(uint32_t c) {
         "hook calls", "described", nullptr, "described pass 0", "described pass 1", "described pass 2",
         "defines", "define: new", "define: shader", "define: draw state", "define: state part",
         "define: projection flags", "define: fetch", "define: sampler table", "define: streams/samplers",
-        "define: texture/sampler content", "define: refresh", "define: same image (kept)", "env captures", "env: new",
+        "define: texture/sampler content", "define: refresh",
+        "define: program list bytes", "define: same image (kept)", "env captures", "env: new",
         "env: key", "env: texture/projection content", "env: same image (kept)", "env versions", "meshes", "recording", "blocks",
         "list binds", "desc draws", "unknown records", "verify due", "site draws", "interrupted",
         "verify: mesh mismatches", "verify: image mismatches", "verify: env mismatches", "verify: block mismatches",
@@ -239,6 +242,7 @@ struct TlDesc {
     std::vector<uint32_t> key;
     std::vector<std::pair<GameObject*, uint32_t>> objects;
     GameDesc* desc = nullptr;
+    const Desc* rec = nullptr;  // the record it found valid (immutable: its list bytes)
     uint16_t id = 0, version = 0;
 };
 struct TlEnv {
@@ -693,6 +697,13 @@ extern "C" void wwhd_j3ddesc_skip(unsigned reason) {
     t_capturing = false;
     count(cSkip0 + (reason < kReasons ? reason : 0));
 }
+// the description's program list against guest memory now (j3d_desc_lists.h; WWHD_NATIVE_J3D_DESC_LISTCHECK=0: off)
+static bool list_holds(const Desc* rec, const unsigned* key, unsigned words) {
+    static const bool on = native_draw::switch_value("WWHD_NATIVE_J3D_DESC_LISTCHECK", 1) != 0;
+    if (!on || !rec || words <= kKeyListBytesWord) return true;
+    const uint32_t addr = key[kKeyListWord], bytes = key[kKeyListBytesWord];
+    return program_list_holds(key, words, rec->lists, readable(addr, bytes) ? mem::ptr(addr) : nullptr);
+}
 extern "C" unsigned wwhd_j3ddesc_begin(const unsigned* key, unsigned words) {
     Current& c = t_cur;
     if (!c.open || words < kKeyFixed) return 0;
@@ -706,7 +717,7 @@ extern "C" unsigned wwhd_j3ddesc_begin(const unsigned* key, unsigned words) {
         if (it != t_descs.end() && it->second.key.size() == words &&
             !std::memcmp(it->second.key.data(), key, words * 4)) {
             const uint64_t tc = t ? now_ns() : 0;
-            const bool hold = objects_hold(it->second.objects, frame);
+            const bool hold = objects_hold(it->second.objects, frame) && list_holds(it->second.rec, key, words);
             if (tc) g_contentNs.fetch_add(now_ns() - tc, std::memory_order_relaxed);
             if (hold) {
                 c.desc = it->second.desc;
@@ -736,6 +747,7 @@ extern "C" unsigned wwhd_j3ddesc_begin(const unsigned* key, unsigned words) {
                     why = cDefContent;
                     break;
                 }
+            if (!why && !list_holds(d.rec, key, words)) why = cDefList;
             if (tc) g_contentNs.fetch_add(now_ns() - tc, std::memory_order_relaxed);
         }
         if (why) {
@@ -750,7 +762,7 @@ extern "C" unsigned wwhd_j3ddesc_begin(const unsigned* key, unsigned words) {
         } else {
             c.descId = d.id;
             c.descVersion = d.version;
-            if (tlcache_on()) t_descs[k4] = TlDesc{d.key, d.objects, &d, d.id, d.version};
+            if (tlcache_on()) t_descs[k4] = TlDesc{d.key, d.objects, &d, d.rec, d.id, d.version};
         }
     }
     if (t) g_keyNs.fetch_add(now_ns() - t, std::memory_order_relaxed);
@@ -852,7 +864,7 @@ extern "C" unsigned wwhd_j3ddesc_define(void) {
     c.descId = d.id;
     c.descVersion = d.version;
     if (tlcache_on())
-        t_descs[Key4{c.key[0], c.key[1], c.key[2], c.key[5]}] = TlDesc{c.key, c.objects, &d, d.id, d.version};
+        t_descs[Key4{c.key[0], c.key[1], c.key[2], c.key[5]}] = TlDesc{c.key, c.objects, &d, d.rec, d.id, d.version};
     if (t) g_defineNs.fetch_add(now_ns() - t, std::memory_order_relaxed);
     return 1;
 }
@@ -1141,15 +1153,6 @@ const Effect& env_effect(const Env* e) {
         net(all, it->second);
     }
     return it->second;
-}
-// the ambient register classes (counters cAmbP0.. / cAmbD0..)
-uint32_t amb_class(uint32_t r) {
-    if (in(r, mmSQ_VTX_ATTRIBUTE_BLOCK_START, 16 * 7)) return 0;
-    if (block_reg(r)) return 2;
-    if (texture_reg(r) || in(r, 0xA400, 0x100)) return 1;  // (resources, samplers, border colours)
-    if (in(r, mmSQ_ALU_CONSTANT0_0, 0x800)) return 3;
-    if (in(r, mmSQ_VTX_SEMANTIC_0, 32) || r == mmSQ_VTX_SEMANTIC_CLEAR) return 4;
-    return 5;
 }
 // mismatch lines (capped)
 // (capped per kind: the first word of the text)
@@ -1499,6 +1502,7 @@ void frame_end() {
     static uint64_t frames = 0;
     if (++frames % 300) return;
     if (!mode()) return;
+    const bool log = rprof::stats_logs();  // (counters and histograms are reset either way)
     char buf[3000];
     int k = std::snprintf(buf, sizeof buf, "[j3d-desc] last 300 frames, per frame:");
     for (uint32_t c = 0; c < cCounts; ++c) {
@@ -1517,7 +1521,7 @@ void frame_end() {
     if (siteTimed && k < int(sizeof buf) - 200)
         k += std::snprintf(buf + k, sizeof buf - k, " the site's own calls (hook to draw) %.0f ns/draw %.3f ms/frame,",
                            double(siteNs) / siteTimed, siteNs / 300.0 / 1e6);
-    LOG("%s descs seen %zu, envs seen %zu", buf, g_descEffects.size(), g_envEffects.size());
+    if (log) LOG("%s descs seen %zu, envs seen %zu", buf, g_descEffects.size(), g_envEffects.size());
     if (sitecap_on()) {
         std::lock_guard<std::mutex> lk(g_siteMu);
         {
@@ -1552,7 +1556,7 @@ void frame_end() {
                               h == &g_ambientHist ? "ambient" : "ambient refused (differs for the same desc and env)");
         for (size_t i = 0; i < v.size() && i < 40 && j < int(sizeof buf) - 40; ++i)
             j += std::snprintf(buf + j, sizeof buf - j, " %04X %.2f", v[i].second, v[i].first / 300.0);
-        LOG("%s", buf);
+        if (log) LOG("%s", buf);
         h->clear();
     }
 }

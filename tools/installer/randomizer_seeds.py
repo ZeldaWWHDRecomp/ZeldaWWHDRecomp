@@ -6,7 +6,8 @@ game code (a code_mods variant: switching between the game as it is and the seed
 game reads at its next start, no build when the variant is cached):
 
   <data>/randomizer/settings/       the randomizer's settings for the next seed (config.yaml, preferences.yaml)
-  <data>/randomizer/seeds.json      the seeds made: id, seed hash words, permalink, RPX SHA-256, ...
+  <data>/randomizer/seeds.json      the seeds made: id, seed hash words, permalink, RPX SHA-256, the settings
+                                    against the presets (describe_settings), ...
   <data>/randomizer/seeds/<id>/     one seed: its settings, logs (spoiler log), last.json, out/ (changed files)
   <data>/randomizer/places.tsv      the spoiler map's places, from the player's own stage files (places.py)
 
@@ -22,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -217,6 +219,87 @@ def configure(setup, data_dir, preset=None, permalink=None, settings_file=None, 
     return call(setup, work, "permalink")["permalink"]
 
 
+def value_text(s):
+    """a setting's value as the randomizer's settings command describes it, for the player"""
+    v = s.get("value", 0)
+    if s.get("kind") == "bool":
+        return "on" if v else "off"
+    choices = s.get("choices") or []
+    if s.get("kind") == "choice" and 0 <= v < len(choices):
+        return choices[v]
+    return str(v)
+
+
+def gear_text(gear):
+    """the starting gear (the settings command's starting_gear) in a few words, as randomizer_settings.h gear_text"""
+    out = [g["name"] + (" x%d" % g["count"] if g["count"] > 1 else "") for g in gear if g.get("count", 0) > 0]
+    return ", ".join(out) or "nothing"
+
+
+def describe_settings(setup, work, scratch):
+    """the settings of the config.yaml in `work` (a seed's own folder: the settings it was made with) against the
+    presets, as the randomizer itself reads them (its settings and preset commands, on copies in `scratch`):
+    {"preset": the preset they are ("" none), "closest": the preset with the fewest differences, "changed":
+    [[name, value text], ...] where they differ from "closest", "values": {name: value index}}. Shown by the game's
+    Settings > Randomizer (randomizer_tab.cpp), so a game made from a permalink says what its settings are."""
+    def settings(preset=None):
+        w = Path(tempfile.mkdtemp(dir=str(scratch)))
+        for f in ("config.yaml", "preferences.yaml"):
+            if (Path(work) / f).is_file():
+                shutil.copyfile(Path(work) / f, w / f)
+        if preset:
+            call(setup, w, "preset", preset, log=False)
+        r = call(setup, w, "settings", log=False)
+        s = dict(r["settings"])
+        # the two lists (a randomizer before them: none), as one value each: "Starting Gear" its text,
+        # "Excluded Locations" how many
+        if "starting_gear" in r:
+            s["Starting Gear"] = {"text": gear_text(r["starting_gear"])}
+        if "locations" in r:
+            s["Excluded Locations"] = {"text": str(sum(1 for l in r["locations"] if l.get("excluded")) +
+                                                   len(r.get("other_excluded", []))),
+                                       "set": sorted([l["name"] for l in r["locations"] if l.get("excluded")] +
+                                                     list(r.get("other_excluded", [])))}
+        return s
+    same = lambda a, b: a.get("set", a.get("text", a.get("value"))) == b.get("set", b.get("text", b.get("value")))
+    Path(scratch).mkdir(parents=True, exist_ok=True)
+    now = settings()
+    best = None
+    for p in ("standard", "beginner", "everything"):  # (a tie: the first)
+        ref = settings(p)
+        diff = [n for n in now if n in ref and not same(ref[n], now[n])]
+        if best is None or len(diff) < len(best[1]):
+            best = (p, diff)
+    return {"preset": "" if best[1] else best[0], "closest": best[0],
+            "changed": [[n, now[n]["text"] if "text" in now[n] else value_text(now[n])] for n in best[1]],
+            "values": {n: now[n].get("value", 0) for n in now if "text" not in now[n]}}
+
+
+def describe_missing(setup, data_dir):
+    """adds describe_settings to the seeds made before it existed (not imported ones: they have no settings of
+    their own); a seed whose settings can't be read gets an empty description, so it is not tried again"""
+    reg = load(data_dir)
+    todo = [s for s in reg["seeds"] if "settings" not in s and not s.get("imported")]
+    if not todo:
+        return
+    scratch = rando_dir(data_dir) / (".describe-%d" % os.getpid())
+    try:
+        for s in todo:
+            d = seed_dir(data_dir, s["id"])
+            try:
+                s["settings"] = describe_settings(setup, d, scratch) if (d / "config.yaml").is_file() else {}
+            except setup.SetupError:
+                s["settings"] = {}
+    finally:
+        shutil.rmtree(str(scratch), ignore_errors=True)
+    fresh = load(data_dir)
+    known = {s["id"]: s["settings"] for s in todo}
+    for s in fresh["seeds"]:
+        if s["id"] in known and "settings" not in s:
+            s["settings"] = known[s["id"]]
+    save(data_dir, fresh)
+
+
 def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None, seed=None, new_seed=False):
     """a new randomized game from the installed game; returns its registry entry (not built yet)"""
     check_base(setup, ctx)
@@ -227,7 +310,7 @@ def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None,
         call(setup, settings_dir(data_dir), "new-seed")
     link = configure(setup, data_dir, preset, permalink, settings_file, seed)
     for s in load(data_dir)["seeds"]:
-        if s.get("permalink") == link and seed_dir(data_dir, s["id"]).is_dir():
+        if s.get("permalink") == link and has_files(data_dir, s["id"]):
             say("  These settings and seed made %s already (%s)." % (s["id"], s.get("hash", "")))
             return s
     if setup.free_space(str(data_dir)) < OUTPUT_ROOM + (2 << 30):
@@ -251,10 +334,12 @@ def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None,
         final = seed_dir(data_dir, seed_id)
         # the port's compatibility check of the randomized code (randomizer_compat.py), before anything is built
         setup.check_game_version(str(tmp / "out"))
-        if final.exists():
+        if final.exists() and has_files(data_dir, seed_id):
             shutil.rmtree(setup.longpath(str(tmp)))  # (made by this run)
             tmp = None
         else:
+            if final.exists():  # what was left of it after its files were deleted by hand
+                shutil.rmtree(setup.longpath(str(final)))
             os.replace(tmp, final)
             tmp = None
         spoiler = res.get("spoiler_log") or ""
@@ -267,7 +352,12 @@ def make(setup, ctx, say=print, preset=None, permalink=None, settings_file=None,
         say("  Randomized game %s (%s) made in %d s; %d unchanged files left out (%d MB)." % (
             seed_id, entry["hash"], time.time() - t0, n, size >> 20))
         ensure_places(setup, data_dir, ctx.game_dir)
-        return entry
+        # what its settings are (and those of seeds made before the description existed), for the game's page
+        try:
+            describe_missing(setup, data_dir)
+        except (setup.SetupError, OSError, ValueError) as e:
+            say("  (the settings summary of the randomized games was not written: %s)" % e)
+        return next((s for s in load(data_dir)["seeds"] if s["id"] == seed_id), entry)
     finally:
         if tmp is not None and tmp.exists():
             shutil.rmtree(setup.longpath(str(tmp)), ignore_errors=True)  # (made by this run, failed)
@@ -407,14 +497,45 @@ def select(setup, ctx, which, hooks, status_file=None, cancel_file=None):
     return result
 
 
-def delete(setup, ctx, which):
-    """removes a seed's files and its entry (its saves stay: they are the player's); not the one being played"""
+def has_files(data_dir, seed_id):
+    """a seed's files are there (out/code/cking.rpx); False for a folder deleted by hand or an id that is no seed's"""
+    try:
+        return (seed_dir(data_dir, seed_id) / "out" / "code" / "cking.rpx").is_file()
+    except (ValueError, OSError):
+        return False
+
+
+def playing(data_dir):
+    """the game the next start plays as setup chose it: "vanilla" or a seed id. A seed whose files are gone (its folder
+    deleted by hand) plays the normal game: the game's start switches to it (runtime/src/mods/randomizer_fallback.h)"""
+    try:
+        which = load(data_dir).get("playing", "vanilla") or "vanilla"
+    except ValueError:
+        return "vanilla"
+    return which if which == "vanilla" or has_files(data_dir, which) else "vanilla"
+
+
+def default_hooks(ctx):
+    try:
+        return bool(ctx.state().get("code_mods"))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def delete(setup, ctx, which, hooks=None):
+    """removes a seed's files and its entry (its saves stay: they are the player's); not the one being played. One whose
+    files are gone already (deleted by hand) can go even when it is the one being played: the normal game becomes the
+    one the game starts first (select "vanilla", with the install's code-mod support unless `hooks` says). The game's own
+    Settings > Randomizer > Remove... does the same to the same files (runtime/src/mods/randomizer_remove.h)."""
     s = find(ctx.data_dir, which)
     if not s:
         raise setup.SetupError("no randomized game %s" % which)
     reg = load(ctx.data_dir)
     if reg.get("playing") == s["id"]:
-        raise setup.SetupError("randomized game %s is the one the game starts; choose another one first" % s["id"])
+        if has_files(ctx.data_dir, s["id"]):
+            raise setup.SetupError("randomized game %s is the one the game starts; choose another one first" % s["id"])
+        select(setup, ctx, "vanilla", default_hooks(ctx) if hooks is None else hooks)
+        reg = load(ctx.data_dir)
     d = seed_dir(ctx.data_dir, s["id"])
     if d.exists():
         shutil.rmtree(setup.longpath(str(d)))
@@ -434,9 +555,18 @@ def listing(data_dir, hooks=None):
     reg = load(data_dir)
     out = []
     for i, s in enumerate(reg["seeds"], 1):
-        d = seed_dir(data_dir, s["id"])
-        out.append(dict(s, number=i, files=(d / "out" / "code" / "cking.rpx").is_file(),
+        # files: False when the seed's folder was deleted by hand ("missing"): it can only be deleted (or made / imported
+        # again); its spoiler log went with it
+        files = has_files(data_dir, s.get("id", ""))
+        try:
+            d = seed_dir(data_dir, s["id"])
+            log = d / s["spoiler_log"] if s.get("spoiler_log") else None
+        except (KeyError, ValueError, TypeError):
+            d = log = None
+        out.append(dict(s, number=i, files=files, missing=not files,
                         built=built(data_dir, s.get("builds"), hooks),
-                        spoiler_log=str(d / s["spoiler_log"]) if s.get("spoiler_log") else ""))
+                        spoiler_log=str(log) if log is not None and log.is_file() else ""))
     places = rando_dir(data_dir) / "places.tsv"
-    return {"seeds": out, "playing": reg.get("playing", "vanilla"), "places": str(places) if places.is_file() else ""}
+    which = reg.get("playing", "vanilla") or "vanilla"
+    return {"seeds": out, "playing": which, "playing_missing": which != "vanilla" and not has_files(data_dir, which),
+            "places": str(places) if places.is_file() else ""}

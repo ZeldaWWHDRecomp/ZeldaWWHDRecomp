@@ -82,6 +82,12 @@ int main() {
     protect(heap, region, PROT_READ);
     set(0x1049EC00, 0, 1);
     assert(observed.menu); // read the bag lifecycle independently of scene transitions
+    // #958: Off-TV Play, the menu left from inside the bag (its selector still 2): back in play no touch menu, so the
+    // mouse camera captures again; the menu state itself still is one
+    set(0x1049ECB0, 0, 2);
+    assert(observed.touch_menu);
+    set(0x1049EC00, 0, 2);
+    assert(observed.off_tv && !observed.touch_menu && !observed.menu);
     protect(heap, region, PROT_READ | PROT_WRITE);
     st32(heap + 0x2054, 3);
     protect(heap, region, PROT_READ);

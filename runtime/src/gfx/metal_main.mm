@@ -1,5 +1,6 @@
 #include "background_shaders.h"
 #include "perf_metrics.h"
+#include "render_prof.h"
 #include "gfx/capture_schedule.h"
 #include "savestate.h"
 #include "interp.h"
@@ -16,6 +17,7 @@
 #include "gx2/gx2.h"
 #include "gx2_texture_regs.h"
 #include "metal.h"
+#include "renderer.h"
 #include "runtime.h"
 #include "dynres.h"
 #include "input.h"
@@ -25,6 +27,8 @@
 namespace mods { void draw_overlay(id<MTLCommandBuffer> cmd, id<MTLTexture> tex); }
 
 namespace gfx {
+// display.mm: sharpening and colour saturation (and FXAA first, fxaa) on a TV scan without a HUD layout (#746)
+bool color_scan(id<MTLTexture> tex, bool fxaa);
 Renderer R;
 // GPU depth peeks for the game's sun visibility test (fork 73b54e1, Metal adaptation).
 // Peek command buffers committed early, with their answer, for peek_retire (render thread only).
@@ -371,11 +375,17 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
     }
     if (!dynres::on() && !scr.scanSpares.empty()) scr.scanSpares.clear();
     scr.dyn = s->dyn;  // the layout uses the size at the full internal resolution
+    scr.smoothed = (target & 1) && s->smoothedFrame == R.frame;  // (FXAA before the HUD, display.mm hud_layout)
     id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
     [b copyFromTexture:s->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
             sourceSize:MTLSizeMake(w, h, 1) toTexture:scr.tex destinationSlice:0 destinationLevel:0
      destinationOrigin:MTLOriginMake(0, 0, 0)];
     [b endEncoding];
+    // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
+    // title) gets them on its scan, the whole picture, after FXAA (done here too, then)
+    if ((target & 1) && render::post_color_active() && s->postFrame != R.frame &&
+        color_scan(scr.tex, render::fxaa_before_hud() && !scr.smoothed))
+        scr.smoothed = true;
     if (!(target & 1)) gamepad_backdrop_scan(s);
     if (target & 1) ::mods::draw_overlay(command_buffer(), scr.tex);  // HUD of gameplay mods (stamina wheel)
 }
@@ -564,7 +574,10 @@ void swap() {
     if (log_this_frame()) LOG("[frame] end %llu", (unsigned long long)R.frame);
     R.frame++;
     latch_res_scale();
-    if (const uint64_t scripted = fixed_seed::script_frame(R.frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
+    static const bool passDumps = capture_schedule::pass_select(getenv("WWHD_DUMP_PASS")) != -2;
+    if (passDumps) {  // test aid WWHD_DUMP_PASS: the pass the swap named (gx2_core.cpp)
+        if (capture_schedule::g_pass_dump) dump_tv(capture_schedule::stem(capture_schedule::g_pass_dump - 1, false));
+    } else if (const uint64_t scripted = fixed_seed::script_frame(R.frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
         capture_schedule::contains(g_dump_frames, scripted))
         dump_tv(capture_schedule::stem(scripted, false));
     const uint64_t loaded = g_dump_load_frames.empty() ? 0 : ss::last_load_frame();
@@ -599,11 +612,14 @@ void swap() {
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
         static uint64_t lastCpu = 0;
         uint64_t cpu = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-        LOG("[gfx] frame %llu, %llu draws so far, GPU %.1f ms/frame, render thread CPU %.2f ms/frame", (unsigned long long)R.frame,
-            (unsigned long long)R.drawCount, g_gpu_ns.exchange(0) / 1e6 / 300.0, lastCpu ? (cpu - lastCpu) / 1e6 / 300.0 : 0.0);
+        const bool log = rprof::stats_logs();  // (the counters are reset either way)
+        const uint64_t gpuNs = g_gpu_ns.exchange(0);
+        if (log)
+            LOG("[gfx] frame %llu, %llu draws so far, GPU %.1f ms/frame, render thread CPU %.2f ms/frame", (unsigned long long)R.frame,
+                (unsigned long long)R.drawCount, gpuNs / 1e6 / 300.0, lastCpu ? (cpu - lastCpu) / 1e6 / 300.0 : 0.0);
         lastCpu = cpu;
-        void report_skips();
-        report_skips();
+        void report_skips(bool log);
+        report_skips(log);
     }
 }
 

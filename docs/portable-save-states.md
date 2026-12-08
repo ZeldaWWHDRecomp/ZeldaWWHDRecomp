@@ -6,7 +6,7 @@ Save states come in two kinds that share the five slots:
 |---|---|---|
 | File | `slotN.wwstate` | `slotN.bin` |
 | Size | a few KB (refused above 64 KB) | about 270–300 MB |
-| Holds | the save data of the current Quest Log, Link's place, a header | all guest memory (game code, decompressed assets), threads, HLE state |
+| Holds | the save data of the current Quest Log, Link's place, a header; beside it the mod progress (`slotN.wwstate.records`) | all guest memory (game code, decompressed assets), threads, HLE state |
 | Shareable | yes, attach it to bug reports | **never**: it contains game code and data |
 | Loads into | any session of the same game, any build | only the same build, exactly where it was saved |
 | Exact | no (see below) | yes |
@@ -71,17 +71,23 @@ slots 1–5 and Crash Recovery's automatic states are not touched.
 - **Auto save every** Off (default), 2, 5 or 10 minutes writes Auto save 1 to 3 in turn
   (`autosave/autosave1.wwstate` ...), the oldest first. During a cutscene or dialogue it tries
   again a few seconds later. Auto saves are quiet: no message on screen.
-- **At start**: *Intro as usual* (default), *Continue last session* or a slot. The state is loaded
-  as soon as you continue a Quest Log on the title screen, like any portable state. An empty slot
-  starts the game as usual.
+- **At start**: *Intro as usual* (default), *Continue last session* or a slot. A portable state is
+  loaded on the title screen itself: once the title has faded in, the game goes straight into the
+  saved place, in the Quest Log the state was made in (saving in game writes to that log), with no
+  file select or intro. A full state (`slotN.bin`) still waits until you continue a Quest Log. An
+  empty slot starts the game as usual. A portable state loaded on the title screen by its hotkey or
+  the menu goes straight in the same way. While a Quest Log is being played, a state always goes into
+  that Quest Log (with a notice when it was made in another one).
 
 Test switches: `WWHD_LAST_SESSION=0|1` (scripted runs with `WWHD_NO_HOST_INPUT` take no last
-session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start.
+session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start, `WWHD_DIRECT_START=0`
+to load a portable state asked for on the title screen the old way (once a Quest Log is being played).
 
 ## Bug reports
 
-The Saves tab's **Copy save for bug report** copies the paths of the newest portable state and of
-`cking.sav`. The issue template asks for both. A developer loads a received state by copying it
+The Saves tab's **Copy save for bug report** copies the paths of the newest portable state, of its
+mod progress file when there is one (see [Mod progress](#mod-progress)) and of `cking.sav`. The issue
+template asks for the state and the save file. A developer loads a received state by copying it
 into the states folder as `slotN.wwstate` and loading slot N, or with
 `WWHD_PORTABLE_LOAD=<file>` (applied as soon as a Quest Log is being played). `tools/savegame/wwstate.py info <file>`
 shows what a state holds (place, hearts, items, songs, ...) and `wwstate.py to-sav <file> -o <dir>`
@@ -109,6 +115,49 @@ A UTF-8 text file of `key = value` lines (`runtime/src/portable_state.h`):
 
 Weather is not recorded: it follows from the progress, the place and the time of day.
 
+## Mod progress
+
+Story mods keep their progress per Quest Log in the story block of `cking.sav`
+([mod-sdk-v2.md](mod-sdk-v2.md#where-story-progress-is-saved)): mod items (how many, their place in the
+Delivery Bag, their buttons), quests, letters, charts, actor flags, a mod stage's save group record
+(opened chests, doors, switches, small keys, map, compass and big key) and where the Quest Log continues
+in a mod stage. A portable state keeps all of it as it is at that moment, saved or not, in a second file
+beside the state: `slotN.wwstate.records` (also `last_session.wwstate.records`,
+`autosave/autosaveN.wwstate.records`). The state file itself keeps its format, so older builds still load
+it (without the mod progress).
+
+- **Writing** (`runtime/src/portable_mod_progress.h`): the state is made after the game's `putSave` of
+  the current stage, so in a mod stage its live working record (`dSv_info_c` +0x778: what Link opened in
+  the room he is in) is already in the loaded Quest Log's story area. Every record of that area goes into
+  the file except the save file's own (its long name, Link's look). Records keep their keys (16-bit hashes
+  of the package id and the item, stage or save group id; versions are not part of them) and are listed
+  under the installed package that owns them (from its manifest: `runtime/src/mods/story_record_keys.h`);
+  records of no installed package go under `other`. The file names the CRC-32 of the state's text, so a
+  file left beside another state is not used. Both files are written to temporary files first: if either
+  fails, the slot keeps its previous pair. In a session without story mods no file is written (an old one
+  beside the slot is removed).
+- **Loading**: after the state's `card_to_memory` and before `getSave` of the current stage, the loaded
+  Quest Log's story area becomes the file's records (the save file's own records stay). A mod stage's
+  working record, the mod items and quests are then those of the moment of the save; the log says
+  `[savestate] portable load: mod progress loaded (<mod> <version>: N records, ...)` and, entering the
+  stage, `[mod-stages] <stage>: record of save group <group> loaded (chests ..., keys ..., dungeon items ...)`.
+- **The Quest Log on the card** is not written: the story areas the game saves (`memory_to_card`) only
+  take the progress with the next in-game save, exactly as the game's own progress from a portable state.
+  Quitting without saving leaves `cking.sav` as it was.
+- **A mod that isn't installed**: its records are kept in the Quest Log's area (as a Quest Log keeps them
+  for a removed mod) and the notice says "Mod progress of <mod> is kept aside: that mod isn't installed".
+  Saving in game keeps them in the Quest Log; they work again once the mod is installed.
+- **No file** (a state made before this, or in a session without story mods): the state still loads,
+  and the mod progress is the Quest Log's as last saved (also when the state is loaded on the title
+  screen). Once per session the notice says "This state has no mod progress (made by an older version):
+  mod progress is as last saved in Quest Log N". A file of another state, or one that can't be read, is
+  not used either, with its own notice.
+
+`runtime/tools/portable_mod_progress_test.cpp` tests the file (owners, round trip, the guard, the area a
+state makes); `runtime/tools/story_mail_test.cpp` makes the round trip with the story areas (a save group
+record and a mod item set, written, cleared, loaded, compared; the saved copy untouched; a state without
+the file).
+
 **Guard**: the writer and the reader accept only these fields, the binary ones at exactly these
 sizes, text values up to 128 characters and files up to 64 KB; a file that breaks any of this is
 not written, and not read. A state can therefore never carry a memory dump.
@@ -118,9 +167,13 @@ checksums, the size guard, unknown or repeated fields).
 ## Loading
 
 At the frame boundary on the game's main thread, once a Quest Log is being played (the title
-screen and file select wait):
+screen and file select wait; a portable load asked for on the title screen is the exception: it is
+applied there, in the state's own Quest Log, the title's static sound waves are loaded
+(`JAIZelBasic::loadStaticWaves`, which the title's create phase normally does) and the title then
+changes to the play scene with `fopScnM_ChangeReq` as the file select does):
 
-1. `dSv_info_c::card_to_memory` (025BA7B0) puts the save data into the game;
+1. `dSv_info_c::card_to_memory` (025BA7B0) puts the save data into the game, then the mod progress
+   beside the state goes into the loaded Quest Log's story area ([Mod progress](#mod-progress));
    `dSv_info_c::getSave` of the current stage makes the stage memory the loaded one (the stage
    change puts it back), the dungeon bits (`dSv_danBit_c::init(-1)`) and temporary flags start
    fresh, the HD sections are copied in, and the SaveMgr's refresh (02721880) sets the item buttons
@@ -164,6 +217,12 @@ has the boat (gametest `ghost`): swim to the boat, climb aboard, set sail, save 
 load, Link is on the boat and the boat at its place and heading; with gametest `helm`: a portable
 save while the King of Red Lions talks is refused and writes nothing, a full save at the same
 moment works, a portable save after the dialogue works. Last, full save states still save and load.
+
+`tools/gametest/state_load_music.sh <wwhd> <game> <state.wwstate> <out>` checks the music after a load from the title screen:
+the state is loaded there and once more from the running game, and both times the place's own music must run. The title is no
+play scene, so the loader starts the play scene itself and has to tell the sound the next stage, as the file select does
+(`mDoAud_setSceneName`); a load from the running game gets that from the play scene. Without it many places, for example Dragon
+Roost and Windfall, stayed without music; a state at sea had its music all the same.
 
 ## Repeatable comparison runs
 

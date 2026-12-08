@@ -1,4 +1,4 @@
-# Decomp build (experimental)
+# Decomp build
 
 The decomp build is a second way to build the port. In the normal build, every function of the game
 is translated from your own copy of the game (`cking.rpx`) into C by the static recompiler. In the
@@ -22,7 +22,7 @@ your own copy of the game when the build is configured, as the decompilation's o
 in the build directory. The decomp build
 needs the **USA** game (version 0), the build the decompilation was made from.
 
-The decomp build is **opt-in and experimental**: the normal (recompiled) build is the default and
+The decomp build is **opt-in**: the normal (recompiled) build is the default and
 recommended way to play. The decomp build plays the same game; it exists to run, test and improve the
 decompiled source in the real game, and to make the game code readable and changeable as source.
 
@@ -159,11 +159,11 @@ version of the game, the one you choose:
 
 - **Recompiled version (default)**: the original game code from your copy, translated and compiled; the recommended way
   to play and the fastest setup;
-- **Decomp version (experimental)**: the decomp version described here.
+- **Decomp version**: the decomp version described here.
 
 Only the chosen version is built and started; nothing of the other one is built or kept.
 
-- in the setup window: choose **Decomp version (experimental)** under "Which version of the game to build" (shown with
+- in the setup window: choose **Decomp version** under "Which version of the game to build" (shown with
   the other build options; Android: below), then install, repair or update;
 - in a terminal: `tools/Setup in Terminal.command --decomp` (macOS), `tools/setup-in-terminal.sh --decomp` (Linux),
   `tools\Setup in a console window.bat --decomp` (Windows); `--recomp` (or `--no-decomp`) chooses the recompiled
@@ -235,7 +235,8 @@ On Linux and Windows setup uses the compiler it already downloads for the normal
   `zig ld.lld -r` and its hidden symbols are made local by `tools/decomp_build/elf_localize.py` (what
   `llvm-objcopy --localize-hidden` does; zig has no llvm-objcopy). Fast mode always links each unit on its own (zig has
   no tool for the whole-image link). The declaration table's `clang++` is a small script in the work folder that runs
-  `zig c++`.
+  `zig c++`; for its `-fsyntax-only` checks it drops the `<source>:1:1: error: FileNotFound` that zig 0.16 adds after
+  every such check (zig looks for an object file the check does not write; #178).
 - **Windows**: the pinned llvm-mingw. Windows object files have no relocatable link, so every game unit source is
   compiled to LLVM bitcode and each unit is linked and isolated in the IR (`tools/decomp_build/unit_ir.py --libllvm`,
   through llvm-mingw's own `libLLVM-23.dll`), then compiled to one object; each unit on its own (no whole-image link
@@ -248,7 +249,7 @@ On Linux and Windows setup uses the compiler it already downloads for the normal
 ## In setup (Android)
 
 The Android app's setup offers the same choice: under **Which version of the game to build** on the setup screen (next
-to **Code mods**), **Recompiled version (default)** or **Decomp version (experimental)**. Only the chosen version is
+to **Code mods**), **Recompiled version (default)** or **Decomp version**. Only the chosen version is
 built on the phone and started; the decomp version in fast mode, with the Code mods choice (switching Code mods, on the
 setup screen or in Settings > Mods, rebuilds only it). Choosing the other version on a finished setup builds it now; the
 game built before stays playable meanwhile and, if the build fails, stays the one that starts (the setup screen says why;

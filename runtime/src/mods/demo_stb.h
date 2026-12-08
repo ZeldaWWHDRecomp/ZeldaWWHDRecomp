@@ -62,7 +62,7 @@ enum Op : uint32_t { kVoid = 1, kImmediate = 2, kTime = 3, kCurveName = 0x10, kC
 namespace actor {
 enum : uint32_t { TX = 9, TY = 10, TZ = 11, TXYZ = 12, RX = 13, RY = 14, RZ = 15, RXYZ = 16, SX = 17, SY = 18, SZ = 19, SXYZ = 20,
                   Parent = 48, ParentNode = 49, ParentEnable = 50, Relation = 51, RelationNode = 52, RelationEnable = 53,
-                  Shape = 57, Animation = 58, AnimationFrame = 59, AnimationMode = 67, TextureFrame = 75, Texture = 76, TextureMode = 78 };
+                  Shape = 57, Animation = 58, AnimationFrame = 59, AnimationTransition = 60, AnimationMode = 67, TextureFrame = 75, Texture = 76, TextureMode = 78 };
 }
 namespace camera {
 enum : uint32_t { EyeX = 21, EyeY = 22, EyeZ = 23, Eye = 24, TargetX = 25, TargetY = 26, TargetZ = 27, Target = 28,
@@ -73,7 +73,7 @@ enum : uint32_t { X = 21, Y = 22, Z = 23, XYZ = 24, Volume = 46, Pan = 47, Locat
 }
 namespace particle {
 enum : uint32_t { TX = 9, TY = 10, TZ = 11, TXYZ = 12, RXYZ = 16, SXYZ = 20, R = 29, G = 30, B = 31, A = 32,
-                  Parent = 48, ParentNode = 49, ParentEnable = 50, Particle = 68 };
+                  Parent = 48, ParentNode = 49, ParentEnable = 50, BeginFadeIn = 46, EndFadeOut = 47, Particle = 68 };
 }
 namespace message {
 enum : uint32_t { Message = 66 };
@@ -100,7 +100,6 @@ public:
     void data(size_t object, uint32_t frame, uint32_t id, const Bytes& payload);  // reserved paragraph 0x81
     void end(size_t object, uint32_t frame);  // the object's sequence ends at this frame
     void suspend(uint32_t frame);             // the demo waits here until the port resumes it
-    size_t function_count() const { return functions_.size(); }
     Bytes finish() const;
 
 private:

@@ -14,6 +14,7 @@
 
 #include "move_speed.h"  // MoveMode (the run/swim speed mod's public vocabulary)
 #include "fast_forward.h"
+#include "../menu_pointer.h"  // the pointer in the game's menus (issue #733)
 
 struct Cpu;
 namespace input { struct PadState; }
@@ -31,11 +32,23 @@ bool letterbox_while_targeting();
 void set_letterbox_while_targeting(bool on);
 void set_direct_camera(bool on);
 float camera_speed();  // direct camera: multiplier of the game's own top turning speed
+bool invert_camera_x_available();  // Invert camera left/right works in this build (decomp: once wired; #604)
+bool invert_camera_x_on();         // ... and is on (input_map::invert_camera_x)
 void set_camera_speed(float s);
 bool mouse_camera();
 void set_mouse_camera(bool on);
 float mouse_sensitivity();  // degrees per mouse point
 void set_mouse_sensitivity(float s);
+// First-person sensitivity: a multiplier of mouse_sensitivity() in first person and the item aims only (R3 look, bow,
+// hookshot, boomerang, grappling hook, telescope, Picto Box)
+float mouse_first_person_scale();
+void set_mouse_first_person_scale(float s);
+// Mouse wheel (Controls > Camera, issue #696): mouse_wheel::Mode (First person, Zoom, Bindings: the default). The
+// built-in mod "first-person" (the old First-person shortcut switch) is on exactly with First person; switching it off
+// leaves Zoom alone. Saved by mods::manager::set_mouse_wheel.
+int mouse_wheel_mode();
+void set_mouse_wheel_mode(int mode);
+bool mouse_wheel_owned();  // First person or Zoom: the wheel's events go to mouse_wheel(), not to the wheel bindings
 bool first_person_wheel();
 void set_first_person_wheel(bool on);
 // One press readies and automatically uses an item against a locked enemy.
@@ -201,7 +214,6 @@ int item_ring_pace();            // item_ring::Pace: 0 normal, 1 slow motion (de
 void set_item_ring_pace(int pace);
 int item_button_names();         // item_ring::Names: 0 X Y R, 1 A1 A2 A3, 2 auto (default)
 void set_item_button_names(int names);
-const char* item_button_name(int button);  // as the names are now: "X" or "A1" ...
 bool item_names_on_hud();                  // A1 A2 A3 now: the HUD's X, Y and R show them (button_glyphs.cpp)
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
@@ -235,7 +247,6 @@ void guest_pad_filter(Cpu* c, input::PadState& p, bool repeat);
 void guest_gamepad_touch(input::PadState& p, bool repeat);
 // a finger on the TV picture (Finger::Kind: 0 down, 1 move, 2 up, 3 cancel), layout units (centre, +y up)
 void touch_talk_finger(int kind, float x, float y);
-bool touch_talk_claims();  // a finger landing on the picture is the talk's now
 bool touch_talk_claims_at(float x, float y);  // ... or a code mod's at this point (Android: nativeFreeTouch)
 bool guest_touch_claimed_at(float x, float y);
 bool touch_talk_mod_pinch(int phase, float scale, float x, float y);  // Android: two fingers, the first a code mod's  // a code mod's claim alone (Android: a finger the hidden controls pass on)
@@ -254,6 +265,21 @@ bool direct_boat_speed();          // the direct camera as fast on the boat as o
 void set_direct_boat_speed(bool on);
 bool pinch_fov_on();               // Android: a pinch changes the field of view (default on)
 void set_pinch_fov_on(bool on);
+bool camera_stick_pitch();         // Right stick up/down: false Zoom (original, default), true Look up and down (#661)
+void set_camera_stick_pitch(bool look);
+int camera_zoom_hold();            // Zoom while holding (#688): camera_zoom_hold::Choice (Off, L default, ZL)
+void set_camera_zoom_hold(int choice);
+bool camera_zoom_held();           // the zoom button is held now (Look up and down): the stick zooms (controller_play.cpp)
+void camera_zoom_used();           // camera.cpp: the camera zoomed through it (no page turn on L's release)
+int wheel_zoom_smoothing();        // Mouse wheel: Zoom's ease (#696): mouse_wheel::Smoothing (0 Off .. 4; 2 default)
+void set_wheel_zoom_smoothing(int choice);
+int wheel_zoom_style();            // Mouse wheel: Zoom's style (#696): mouse_wheel::Style (0 Original, 1 Distance only, default)
+void set_wheel_zoom_style(int choice);
+bool aim_left_stick();             // First-person aiming: false Right stick (HD, default), true Left stick (classic) (#666)
+void set_aim_left_stick(bool left);
+// the Switch first-person aiming shortcut (input_map::kAimStick): flips and saves the choice, as Controls ›
+// Camera does; returns its notice in the game's language (aim_stick::notice)
+std::string switch_aim_stick();
 float steer_swing_degrees(bool player_camera);  // camera.cpp, once per logic step
 bool steer_pinch(int phase, float d);           // 0 begin (true: on), 1 move, 2 end
 void steer_reset();                // a state load
@@ -269,6 +295,9 @@ bool one_screen_hidden_pane(const char* name);   // the GamePad's slide-conducti
 // ---- HUD fades (hud_fade.cpp; rules in hud_fade.h): the game's hearts, rupees, magic bar ----
 bool hud_fade_on(int element);  // hudfade::Element
 void set_hud_fade_on(int element, bool on);
+bool hud_minimal_on();                // Minimal HUD (#453): every HUD fade on
+void set_hud_minimal_on(bool on);     // turns every HUD fade on or off (each saved as its own option)
+void hud_show_all();                  // the Show HUD shortcut (input_map::kShowHud): everything back for 5 s
 void hud_fade_step(const playctx::PlayContext& c);  // each logic step, after the context was read
 float hud_fade_alpha_of(uint32_t pane);  // Pane::CalculateMtx: the alpha factor of a faded pane (1: none)
 int hud_pane_hide(uint32_t pane);
@@ -315,6 +344,9 @@ MoveHud move_hud_drawn();
 // ---- input (input.mm) ----
 // called at the end of input::read(): synthetic stick and buttons (mouse camera, R3 pulses)
 void filter_pad(input::PadState& s);
+// in input::read(), on the controllers' sticks before the keyboard is merged in: First-person aiming, Left stick
+// (classic) swaps the sticks while Link looks or aims in first person (camera.cpp, aim_stick.h; issue #666)
+void aim_stick_filter(input::PadState& s);
 // a key went down in the game window (before the game's own mapping); true = consumed
 bool host_key_down(uint16_t code);
 
@@ -328,6 +360,12 @@ void mouse_button(int button, bool down);  // 0 left, 1 right
 bool mouse_captured();
 void mouse_init(void* tv_window);  // NSWindow* of the TV picture (menu.mm, main thread)
 void mouse_release();  // mouse.mm: release the pointer (also called when the mod is switched off)
+// Issue #733 (menu_pointer.h), both hosts (mouse.mm, platform/mouse_sdl.cpp):
+void mouse_suspend();      // release the pointer for the settings overlay: play captures it again after (any thread)
+bool mouse_bindings_on();  // mouse buttons bound to game buttons apply: captured, or released for a game menu
+menu_pointer::Cursor mouse_menu_cursor();  // kShow while a game menu keeps the pointer shown (the idle hide waits)
+void note_controller_input(bool active);   // the host's controller state each tick (a press names the device in use)
+void update_mouse();       // main thread, each input tick: the menus' release and capture, the mouse gyro's capture
 
 // ---- logic (interp.cpp: fpcEx_Handler) ----
 // after a normal logic step: runs extra steps while a door event or a scene change is in progress

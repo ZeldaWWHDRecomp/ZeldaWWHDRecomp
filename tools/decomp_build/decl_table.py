@@ -30,14 +30,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import decl_cache  # noqa: E402
+from longpaths import longpath  # noqa: E402
 
 
 def tree_files(root, exts=None):
-    for dp, ds, fs in os.walk(root):
+    """the files under root (sorted walk, hidden names left out), as paths below root as given (walked through longpath)"""
+    top = longpath(root)
+    for dp, ds, fs in os.walk(top):
         ds[:] = sorted(d for d in ds if not decl_cache.hidden(d))
+        below = os.path.relpath(dp, top)
         for f in sorted(x for x in fs if not decl_cache.hidden(x)):
             if exts is None or f.endswith(exts):
-                yield os.path.join(dp, f)
+                yield os.path.join(root, f) if below == "." else os.path.join(root, below, f)
 
 
 # decl_lint's reader of the runtime (its _import_reads: the HLE(lib, name) bodies of runtime/src/**/*.cpp) and the
@@ -95,8 +99,8 @@ def inputs_hash(decomp, gen, image, rpx, root=None):
     root = root or ROOT
     h = hashlib.sha256(b"decl_table-4\n")
     v = os.path.join(decomp, "tools", "verify")
-    named = [("decomp/tools/verify/" + f, os.path.join(v, f)) for f in sorted(os.listdir(v))
-             if os.path.isfile(os.path.join(v, f)) and not decl_cache.hidden(f)]
+    named = [("decomp/tools/verify/" + f, os.path.join(v, f)) for f in sorted(os.listdir(longpath(v)))
+             if os.path.isfile(longpath(os.path.join(v, f))) and not decl_cache.hidden(f)]
     for base, label, sub, exts in ((decomp, "decomp", "wwhd_src", None),
                                    (decomp, "decomp", os.path.join("tools", "verify", "include"), None),
                                    (decomp, "decomp", os.path.join("tools", "verify", "src"), None),
@@ -111,9 +115,9 @@ def inputs_hash(decomp, gen, image, rpx, root=None):
     for name, p, data in [(n, p, None) for n, p in named] + runtime_inputs(decomp, root):
         if data is not None:
             h.update(name.encode() + b"\0" + data + b"\n")
-        elif os.path.isfile(p):
+        elif os.path.isfile(longpath(p)):  # (longpath: the deepest unit specs exceed MAX_PATH below a deep Windows folder)
             h.update(name.encode() + b"\0")
-            with open(p, "rb") as fh:
+            with open(longpath(p), "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
             h.update(b"\n")
@@ -189,7 +193,9 @@ def main():
             store.get_file("targets", tk, tpath)
     # through decl_lint_run.py: autoglue gets the zero-filled sections of RPX, not of the decompilation's own
     # game/code/cking.rpx (a link it does not ship); with the cache, its per-unit entries
-    cmd = [sys.executable, os.path.join(HERE, "decl_lint_run.py"), "-j", str(a.jobs), "--gen", a.gen, "--image", a.image, "--rpx", a.rpx,
+    # -X utf8: the compile audit's multiprocessing workers start with -I, which ignores PYTHONUTF8, and would write the
+    # decompilation's sources (Japanese comments) with Windows' ANSI code page; an explicit -X utf8 reaches the workers
+    cmd = [sys.executable, "-X", "utf8", os.path.join(HERE, "decl_lint_run.py"), "-j", str(a.jobs), "--gen", a.gen, "--image", a.image, "--rpx", a.rpx,
            "--runtime", os.path.join(ROOT, "runtime"), "--tools", os.path.join(ROOT, "tools"), "--out-dir", work,
            "--handoff", table + ".tmp"]
     with open(logf, "w") as log:

@@ -1,12 +1,17 @@
 // Original GLB skin/clip validation. No player template resources are needed here.
 #pragma once
 #include "static_model_validation.h"
+#include "mod_actor_clip.h"
 #include <algorithm>
 #include <set>
 #include <map>
 namespace skinned_models {
 struct Clip {std::string name;unsigned frames=0;};
-struct ModelInfo:static_models::ModelInfo {unsigned joints=0;std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;std::vector<Clip> clips;};
+// A skinned model without clips gets one, "rest": its bind pose, two frames (actor_animation.py REST_CLIP, REST_END). The
+// game's animation player (mDoExt_McaMorf) poses a model's joints only while it plays a clip; without one, code's poses
+// (wwhd_actor_pose) and the searchlight's head never reached the picture.
+inline constexpr const char* kRestClip="rest";inline constexpr unsigned kRestFrames=2;
+struct ModelInfo:static_models::ModelInfo {unsigned joints=0;float reach=0;std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;std::vector<Clip> clips;};
 namespace detail {
 using mods::json::Value;
 using Matrix=std::array<double,16>;
@@ -24,20 +29,20 @@ inline bool bone_name(const std::string&s){if(s.empty()||s.size()>31||!((s[0]>='
 inline bool clip_name(const std::string&s){if(s.empty()||s.size()>32)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;return true;}
 inline void word(std::vector<uint8_t>&b,uint32_t n){for(unsigned k=0;k<4;++k)b.push_back(uint8_t(n>>(8*k)));}
 }
-inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&why){
+inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&why,const static_models::Limits&limit=static_models::kStandard){
     using namespace detail;using static_models::integer;info={};auto fail=[&](const char*s){why=s;return false;};
     if(b.size()<28||b.size()>static_models::kMaxSourceBytes||std::memcmp(b.data(),"glTF",4)||static_models::le32(b.data()+4)!=2||static_models::le32(b.data()+8)!=b.size())return fail("invalid skinned GLB header");
     const size_t jl=static_models::le32(b.data()+12);if(jl%4||jl>b.size()-28||static_models::le32(b.data()+16)!=0x4E4F534A)return fail("invalid skinned GLB JSON");const size_t base=28+jl,bl=static_models::le32(b.data()+20+jl);
     if(bl%4||bl!=b.size()-base||static_models::le32(b.data()+24+jl)!=0x004E4942)return fail("invalid skinned GLB BIN");
     Value doc;try{doc=mods::json::parse(std::string(reinterpret_cast<const char*>(b.data()+20),jl));}catch(...){return fail("invalid skinned GLB JSON");}
     if(!no_extensions(doc))return fail("skinned GLB extensions unsupported");
-    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>64)return fail("one skin and bounded nodes required");
-    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>32)return fail("skin joints must be 1..32");
+    const auto& skins=doc.get("skins");const auto& nodes=doc.get("nodes");if(skins.type!=Value::Array||skins.array.size()!=1||nodes.type!=Value::Array||nodes.array.empty()||nodes.array.size()>128)return fail("one skin and bounded nodes required");
+    const auto& skin=skins.array[0];const auto& joints=skin.get("joints");if(joints.type!=Value::Array||joints.array.empty()||joints.array.size()>mod_actor::kMaxBones)return fail("skin joints must be 1..80");
     const auto& buffers=doc.get("buffers");if(buffers.type!=Value::Array||buffers.array.size()!=1||buffers.array[0].object.contains("uri")||!integer(buffers.array[0].get("byteLength"),bl>=3?bl-3:0,bl))return fail("invalid skin buffer");const size_t used=size_t(buffers.array[0].get("byteLength").number);
     struct Access {size_t count=0,width=0;std::vector<double> data;};
     auto accessor=[&](const Value&index,const char*type,size_t width,std::initializer_list<unsigned>components,Access&out){
         const auto& list=doc.get("accessors");if(list.type!=Value::Array||list.array.empty()||!integer(index,0,list.array.size()-1))return false;const auto&a=list.array[size_t(index.number)];
-        if(a.get("type").string()!=type||!integer(a.get("count"),1,4096)||a.object.contains("sparse")||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean))||!integer(a.get("componentType"),0,65535))return false;
+        if(a.get("type").string()!=type||!integer(a.get("count"),1,limit.vertices)||a.object.contains("sparse")||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean))||!integer(a.get("componentType"),0,65535))return false;
         const unsigned component=unsigned(a.get("componentType").number);if(std::find(components.begin(),components.end(),component)==components.end())return false;const size_t size=component==5121?1:component==5123?2:4;
         const auto& views=doc.get("bufferViews");if(views.type!=Value::Array||views.array.empty()||!integer(a.get("bufferView"),0,views.array.size()-1))return false;const auto&v=views.array[size_t(a.get("bufferView").number)];
         if((v.get("buffer").type!=Value::Null&&!integer(v.get("buffer"),0,0))||!integer(v.get("byteLength"),1,used)||(v.get("byteOffset").type!=Value::Null&&!integer(v.get("byteOffset"),0,used)))return false;
@@ -63,13 +68,15 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
     // Every triangle primitive is skinned to the one skeleton (one primitive per material; up to 32, as for rigid models).
     const auto& meshes=doc.get("meshes");if(meshes.type!=Value::Array||meshes.array.size()!=1||meshes.array[0].get("primitives").type!=Value::Array||meshes.array[0].get("primitives").array.empty())return fail("one skinned mesh with triangle primitives required");
     if(meshes.array[0].get("primitives").array.size()>static_models::kMaxPrimitives)return fail("the visible mesh has more than 32 primitives");
+    // blended materials (soft glows) are for rigid models, as tools/story_mods/skinned_actor_model.py says
+    if(doc.get("materials").type==Value::Array)for(const auto& m:doc.get("materials").array)if(m.get("alphaMode").type==Value::String&&m.get("alphaMode").text=="BLEND")return fail("blended transparency (alphaMode BLEND) is for rigid models");
     struct Skin {Access indices,weights,positions;};std::vector<Skin> skinned;
     for(const auto&primitive:meshes.array[0].get("primitives").array){const auto&attrs=primitive.get("attributes");if(attrs.type!=Value::Object||attrs.object.size()!=5)return fail("invalid skinned attributes");
         Skin s;if(!accessor(attrs.get("JOINTS_0"),"VEC4",4,{5121,5123},s.indices)||!accessor(attrs.get("WEIGHTS_0"),"VEC4",4,{5126},s.weights)||!accessor(attrs.get("POSITION"),"VEC3",3,{5126},s.positions)||s.indices.count!=s.weights.count||s.positions.count!=s.weights.count)return fail("invalid skin vertex attributes");
         for(size_t n=0;n<s.weights.count;++n){double sum=0;std::set<unsigned> positive;for(size_t k=0;k<4;++k){const double j=s.indices.data[n*4+k],w=s.weights.data[n*4+k];if(j>=world.size()||w<0)return fail("invalid skin weights or joints");sum+=w;if(w>0&&!positive.insert(unsigned(j)).second)return fail("duplicate positive skin influence");}if(positive.empty()||positive.size()>2||std::fabs(sum-1)>=1e-4)return fail("skin needs one or two normalized influences");}
         skinned.push_back(std::move(s));
     }
-    const auto& animations=doc.get("animations");if((doc.object.contains("animations")&&animations.type!=Value::Array)||animations.array.size()>8)return fail("at most eight clips allowed");std::set<std::string> clips_seen;std::vector<Clip> clips;uint64_t sampled_bytes=0;
+    const auto& animations=doc.get("animations");if((doc.object.contains("animations")&&animations.type!=Value::Array)||animations.array.size()>mod_actor::clip::kMaxClips)return fail("at most 64 clips allowed");std::set<std::string> clips_seen;std::vector<Clip> clips;uint64_t sampled_bytes=0;
     for(const auto&animation:animations.array){const auto name=animation.get("name").string();if(!clip_name(name)||!clips_seen.insert(name).second)return fail("invalid or duplicate clip name");const auto&channels=animation.get("channels");const auto&samplers=animation.get("samplers");if(channels.type!=Value::Array||channels.array.empty()||channels.array.size()>2*world.size()||samplers.type!=Value::Array||samplers.array.empty())return fail("invalid clip channels");std::set<std::pair<size_t,std::string>> targets;double last=0;size_t component_count=0;
         for(const auto&channel:channels.array){if(!integer(channel.get("sampler"),0,samplers.array.size()-1))return fail("invalid animation sampler");const auto&sampler=samplers.array[size_t(channel.get("sampler").number)];const auto interpolation=sampler.get("interpolation").string("LINEAR");if(interpolation!="LINEAR"&&interpolation!="STEP")return fail("animation interpolation unsupported");const auto&target=channel.get("target");const auto path=target.get("path").string();if(!integer(target.get("node"),0,nodes.array.size()-1)||lookup[size_t(target.get("node").number)]<0||(path!="rotation"&&path!="translation")||!targets.insert({size_t(target.get("node").number),path}).second)return fail("invalid or duplicate clip joint target");
             Access times,values;const size_t width=path=="rotation"?4:3;if(!accessor(sampler.get("input"),"SCALAR",1,{5126},times)||!accessor(sampler.get("output"),width==4?"VEC4":"VEC3",width,{5126},values)||times.count!=values.count)return fail("invalid clip keyframes");
@@ -78,18 +85,19 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
         }
         if(last<=0||last>31)return fail("clip duration invalid");const double rounded=std::ceil(last*30-1e-5);if(rounded<1||rounded>900)return fail("clip exceeds 900 frame duration");const unsigned end=unsigned(rounded);sampled_bytes+=uint64_t(end+2)*component_count*4;if(sampled_bytes>2*1024*1024)return fail("sampled clips exceed 2 MiB");clips.push_back({name,end+1});
     }
+    if(clips.empty())clips.push_back({kRestClip,kRestFrames});
     for(const auto&image:doc.get("images").array)if(image.object.contains("uri"))return fail("embedded skin texture required");
     // Validate every static field using the existing strict parser. Skin/clip fields
     // are removed only after independent checks; the original BIN remains unchanged.
     auto clean=doc;clean.object.erase("skins");clean.object.erase("animations");for(auto&node:clean["nodes"].array)node.object.erase("skin");for(auto&primitive:clean["meshes"].array[0]["primitives"].array){auto&ca=primitive["attributes"];ca.object.erase("JOINTS_0");ca.object.erase("WEIGHTS_0");}auto text=mods::json::dump(clean);while(text.size()%4)text+=' ';std::vector<uint8_t> projection;word(projection,0x46546C67);word(projection,2);word(projection,uint32_t(28+text.size()+bl));word(projection,uint32_t(text.size()));word(projection,0x4E4F534A);projection.insert(projection.end(),text.begin(),text.end());word(projection,uint32_t(bl));word(projection,0x004E4942);projection.insert(projection.end(),b.begin()+base,b.end());
-    static_models::ModelInfo geometry;if(!static_models::validate_glb(projection,geometry,why))return false;
+    static_models::ModelInfo geometry;if(!static_models::validate_glb(projection,geometry,why,false,limit))return false;
     // Several materials, cut-outs, double-sided faces and the texture budget: the rigid model rules above.
     // The BIN chunk is unchanged: move every image offset from the projection back into the original file.
     for(auto&image:geometry.images)image.offset=base+(image.offset-(28+text.size()));geometry.image_offset=geometry.images.front().offset;
     // Unit-scale skeleton rotations (including future look-at) preserve norm. Sum
     // maximal authored translation lengths along each chain and bound each inverse
     // bound vertex; normalized nonnegative skinning is a convex combination.
-    double radius=0;for(const auto&[indices,weights,positions]:skinned)for(size_t v=0;v<positions.count;++v)for(size_t k=0;k<4;++k)if(weights.data[v*4+k]>0){const size_t j=size_t(indices.data[v*4+k]);double norm=0;for(size_t r=0;r<3;++r){double value=inverse.data[j*16+12+r];for(size_t c=0;c<3;++c)value+=inverse.data[j*16+c*4+r]*positions.data[v*3+c];norm+=value*value;}double bound=std::sqrt(norm);for(int n=int(j);n>=0;n=bone_parent[size_t(n)])bound+=translation_max[size_t(n)];radius=std::max(radius,bound*100);}
-    radius=radius*(1.0002+1e-5*world.size())+0.01;if(!std::isfinite(radius)||radius>1000000)return fail("animated model bounds exceed coordinate range");geometry.minimum.fill(-float(radius));geometry.maximum.fill(float(radius));static_cast<static_models::ModelInfo&>(info)=geometry;info.joints=unsigned(world.size());info.joint_names=std::move(joint_names);info.joint_parents=std::move(bone_parent);info.joint_look_compatible=std::move(look_compatible);info.clips=std::move(clips);return true;
+    double radius=0,reach=0;for(const auto&[indices,weights,positions]:skinned)for(size_t v=0;v<positions.count;++v)for(size_t k=0;k<4;++k)if(weights.data[v*4+k]>0){const size_t j=size_t(indices.data[v*4+k]);double norm=0;for(size_t r=0;r<3;++r){double value=inverse.data[j*16+12+r];for(size_t c=0;c<3;++c)value+=inverse.data[j*16+c*4+r]*positions.data[v*3+c];norm+=value*value;}double bound=std::sqrt(norm);reach=std::max(reach,bound*100);for(int n=int(j);n>=0;n=bone_parent[size_t(n)])bound+=translation_max[size_t(n)];radius=std::max(radius,bound*100);}
+    radius=radius*(1.0002+1e-5*world.size())+0.01;if(!std::isfinite(radius)||radius>1000000)return fail("animated model bounds exceed coordinate range");geometry.minimum.fill(-float(radius));geometry.maximum.fill(float(radius));static_cast<static_models::ModelInfo&>(info)=geometry;info.joints=unsigned(world.size());info.reach=float(reach);info.joint_names=std::move(joint_names);info.joint_parents=std::move(bone_parent);info.joint_look_compatible=std::move(look_compatible);info.clips=std::move(clips);return true;
 }
 }

@@ -348,6 +348,33 @@ class GenTest(unittest.TestCase):
         self.run_gen("--game-build")
         self.assertNotIn(moved, self.read("decomp_hooks.txt"))
 
+    def test_port_sites_option_moved_unwired(self):
+        """port_sites.py OPTION sites (Invert camera left/right, #604): moved whenever the function is decompiled (game
+        build), so they never keep it recompiled; without the marker hooks.cpp lists them in kUnwiredSites (the option is
+        off), with it not"""
+        import port_sites
+        site = next(s for s in port_sites.SITES if s.get("option"))
+        os.makedirs(os.path.join(self.src, os.path.dirname(site["path"])), exist_ok=True)
+        with open(os.path.join(self.src, "tools/verify/units/opt.txt"), "w") as f:
+            f.write("src %s\n" % site["path"])
+        moved = "# moved-site %08X" % site["site"]
+        unwired = "kUnwiredSites[] = {0x%08Xu" % site["site"]
+        with open(os.path.join(self.src, site["path"]), "w") as f:
+            f.write("VERIFY(0x%08X, updatePad)\n" % site["func"])
+        self.run_gen()
+        self.assertNotIn(moved, self.read("decomp_hooks.txt"))  # not a game build: as before
+        self.assertIn("kNumUnwiredSites = 0;", self.read("hooks.cpp"))
+        self.run_gen("--game-build")
+        self.assertIn(moved, self.read("decomp_hooks.txt"))
+        self.assertIn("unwired:", self.read("decomp_hooks.txt"))
+        self.assertIn(unwired, self.read("hooks.cpp"))
+        with open(os.path.join(self.src, site["path"]), "w") as f:
+            f.write("VERIFY(0x%08X, updatePad)\nx = %s, this, y);\n" % (site["func"], site["marker"]))
+        self.run_gen("--game-build")
+        self.assertIn(moved, self.read("decomp_hooks.txt"))
+        self.assertNotIn("unwired:", self.read("decomp_hooks.txt"))
+        self.assertIn("kNumUnwiredSites = 0;", self.read("hooks.cpp"))
+
     def test_port_sites_empty_moved_with_function(self):
         """port_sites.EMPTY: a retired empty site moves whenever its function is decompiled (game build), marker or not"""
         import port_sites
@@ -432,6 +459,127 @@ class FastRewriteTest(unittest.TestCase):
         self.assertIn("gabi::do_call_sa<0x025580FC>(gabi::cpu, p, 2);", got)
         self.assertIn("gabi::do_call(gabi::cpu, args, 0x02011D30, 0);", got)
         self.assertIn("gabi::do_call(c, args, 0x02011D2C, 0);", got)
+
+
+class LongPathsTest(unittest.TestCase):
+    """longpaths.longpath (Windows extended-length paths) and the decomp build's reads of the decompilation through it:
+    the decompilation's deepest unit specs exceed MAX_PATH below a deep Windows folder (a release in Downloads)"""
+
+    def test_rules(self):
+        import longpaths
+        lp = lambda p: longpaths.longpath(p, windows=True)  # noqa: E731
+        P = "\\\\?\\"
+        self.assertEqual(lp("C:\\Users\\u\\Downloads\\x.txt"), P + "C:\\Users\\u\\Downloads\\x.txt")
+        self.assertEqual(lp("C:/Games/WindWakerHD/data"), P + "C:\\Games\\WindWakerHD\\data")
+        self.assertEqual(lp("C:\\a\\.\\b\\\\c\\..\\d\\"), P + "C:\\a\\b\\d")
+        self.assertEqual(lp("C:\\"), P + "C:\\")
+        self.assertEqual(lp("\\\\server\\share\\wwhd\\x"), P + "UNC\\server\\share\\wwhd\\x")
+        self.assertEqual(lp("//server/share/x"), P + "UNC\\server\\share\\x")
+        self.assertEqual(lp("\\\\server\\share"), P + "UNC\\server\\share\\")
+        # never a double prefix; a device path stays; a relative path cannot take the prefix
+        for p in (P + "C:\\a\\b", P + "UNC\\server\\share\\x", "\\\\.\\pipe\\x", "units\\a.txt"):
+            self.assertEqual(lp(p), p)
+        self.assertEqual(lp(lp("C:\\a\\..\\b")), P + "C:\\b")
+        self.assertEqual(longpaths.longpath("C:\\a", windows=False), "C:\\a")
+        if not longpaths.native_windows():
+            self.assertEqual(longpaths.longpath("/x/../y"), "/x/../y")
+
+    def test_same_as_setup(self):
+        # tools/installer/setup.py longpath, which setup's own file operations use, gives the same absolute paths
+        import longpaths
+        sys.path.insert(0, os.path.join(ROOT, "tools", "installer"))
+        import setup
+        for p in ("C:\\Users\\u\\Downloads\\W\\W\\data\\decomp-src\\0123456789ab\\tools\\verify\\units\\x.txt",
+                  "D:/a/./b/../c", "C:\\", "\\\\server\\share\\d\\e", "\\\\server\\share", "\\\\?\\C:\\x"):
+            self.assertEqual(longpaths.longpath(p, windows=True), setup.longpath(p, windows=True), p)
+
+    def deep_tree(self, root):
+        """a decompilation whose one unit spec has the deepest name of the real one (tools/verify/units/lib2_agl_18/...)
+        -> that spec's path below root"""
+        name = "nulltrap_witness_077_parameter_spatial_frame_camera_colors_tilted_modes_027CEB24_s1_i1_n1000"
+        files = {"wwhd_src/a.cpp": "VERIFY(0x02000100, f_one)\n", "tools/verify/include/gabi.h": "",
+                 "tools/verify/units/lib2_agl_18/%s.txt" % name: "src wwhd_src/a.cpp\n"}
+        for rel, text in files.items():
+            p = os.path.join(root, *rel.split("/"))  # (no "/" in a \\?\ path)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(text)
+        return os.path.join(root, *("tools/verify/units/lib2_agl_18/%s.txt" % name).split("/"))
+
+    def test_reads_go_through_longpath(self):
+        # simulated Windows: the decompilation is reached only through longpath (a mapping from a folder that does not
+        # exist, standing for one deeper than MAX_PATH, to the real one). A unit spec's content then reaches gen.py's
+        # inputs stamp and decl_table.py's / decl_cache.py's hashes (before: hashed as missing, so a changed spec did not
+        # make gen.py run again)
+        from unittest import mock
+        import decl_cache
+        import decl_table
+        import gen
+        with tempfile.TemporaryDirectory() as tmp:
+            real, virt = os.path.join(tmp, "real"), os.path.join(tmp, "virtual-deeper-than-max-path")
+            spec = self.deep_tree(real)
+
+            def mapped(p, windows=None):
+                p = os.fspath(p)
+                return real + p[len(virt):] if p.startswith(virt) else p
+            img, rpx, gdir = (os.path.join(tmp, n) for n in ("image.bin", "cking.rpx", "gen"))
+            os.makedirs(gdir)
+            for n in (img, rpx):
+                open(n, "wb").close()
+
+            def hashes():
+                decl_cache._DIGESTS.clear()
+                with mock.patch.object(gen, "longpath", mapped), mock.patch.object(decl_cache, "longpath", mapped), \
+                        mock.patch.object(decl_table, "longpath", mapped):
+                    units = os.path.join(virt, "tools", "verify", "units")
+                    return (gen.inputs_stamp([], virt, os.path.join(tmp, "out"), None),
+                            decl_table.inputs_hash(virt, gdir, img, rpx),
+                            decl_cache.tree_files(units),
+                            [os.path.relpath(p, virt) for p in decl_table.tree_files(units)],
+                            decl_cache.file_digest(os.path.join(virt, os.path.relpath(spec, real))))
+            first = hashes()
+            rel = os.path.relpath(spec, os.path.join(real, "tools", "verify", "units"))
+            self.assertEqual(first[2], [rel])  # (names below the root as given: no prefix, no mapping)
+            self.assertEqual(first[3], [os.path.join("tools", "verify", "units", rel)])
+            self.assertNotEqual(first[4], b"-")
+            with open(spec, "a") as f:
+                f.write("# changed\n")
+            second = hashes()
+            for k in (0, 1, 4):
+                self.assertNotEqual(first[k], second[k], k)
+
+    def test_gen_from_a_deep_folder(self):
+        # natively, the reported case: a data folder of 150 characters (C:\\Users\\<user>\\Downloads\\<release>\\<release>\\data
+        # is about 130), within what setup accepts for the decomp version (decomp_platform.DEEPEST_DECOMP_PATH), so the
+        # sources stay within MAX_PATH while the deepest unit spec does not (on Windows without LongPathsEnabled gen.py
+        # stopped there with "spec include not found"). The decompilation's specfile.py when the submodule has one that
+        # opens the specs through its longpath, else (not on Windows) the stub
+        import longpaths
+        real = os.path.join(ROOT, "decomp", "tools", "verify", "specfile.py")
+        stub = SPECFILE_STUB
+        if os.path.isfile(real):
+            with open(real) as f:
+                stub = f.read()
+        if longpaths.native_windows() and "def longpath" not in stub:
+            self.skipTest("the decompilation's specfile.py has no longpath (an older pin)")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            data = os.path.join(tmp, "x" * (150 - len(tmp) - 1 - len("\\WindWakerHD\\data")), "WindWakerHD", "data")
+            self.assertEqual(len(data), 150)
+            src = os.path.join(data, "decomp-src", "78fc1fc0043b")
+            spec = self.deep_tree(longpaths.longpath(src))
+            with open(os.path.join(longpaths.longpath(src), "tools", "verify", "specfile.py"), "w") as f:
+                f.write(stub)
+            spec = os.path.join(src, os.path.relpath(spec, longpaths.longpath(src)))
+            self.assertGreater(len(spec), 259)
+            self.assertLess(len(os.path.join(src, "wwhd_src", "a.cpp")), 259)
+            out = os.path.join(tmp, "out")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "gen.py"), src, out, "--no-game"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "units.json")) as f:
+                self.assertEqual([u["name"] for u in json.load(f)["units"]],
+                                 ["lib2_agl_18__" + os.path.basename(spec)[:-4]])
 
 
 if __name__ == "__main__":

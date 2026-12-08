@@ -356,6 +356,49 @@ class NativeRulesTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertEqual(subprocess.run([exe]).returncode, 0)
 
+    def test_sub_shape_positional_abi(self):
+        """gabi.h sub-shape native entries (GABI_PTR_SUB, lcall_sub_shape): with separate integer / float register
+        sequences (SysV, AAPCS64) an entry that takes fewer registers reads the call's leading ones; on Windows x86-64
+        (positional slots, GABI_POSITIONAL_ARGS) only a prefix shape may be called so. bindAnimation's
+        call_ptr<f32>(clampFrame, receiver, frame, start, end) to clampFrame(f32, f32, f32) read every float one slot
+        off there (the decomp build's non-looping animations held their first frame on Windows)"""
+        root = os.path.dirname(os.path.dirname(HERE))
+        inc = [os.path.join(root, "runtime", "include"), os.path.join(root, "decomp", "tools", "verify", "include")]
+        if not all(os.path.isdir(d) for d in inc) or not os.path.isfile(os.path.join(inc[1], "gabi.h")):
+            self.skipTest("no decomp submodule")
+        import shutil
+        import subprocess
+        cxx = shutil.which("c++") or shutil.which("clang++")
+        if not cxx:
+            self.skipTest("no C++ compiler")
+        src = os.path.join(self.tmp.name, "sub_shape.cpp")
+        open(src, "w").write(
+            '#include "gabi.h"\n'
+            "void ppc_trap(Cpu*, uint32_t) {} /* (gmem_trap needs it; nothing here traps) */\n"
+            "extern \"C\" uint8_t g_decomp_ptr_sub = 1;\n"
+            "using namespace gabi;\n"
+            "int main() {\n"
+            "    const u32 clamp = ptr_call_sig<f32, f32, f32, f32>();        /* clampFrame(f32, f32, f32) */\n"
+            "    const u32 head = ptr_call_sig<u32, u32, u32>();              /* takes two of three integers */\n"
+            "    const u32 lessf = ptr_call_sig<f32, u32, f32>();             /* the call's integer, one of its floats */\n"
+            "    int bad = 0;\n"
+            "    bad |= ptr_sig_ok<f32, u32, f32, f32, f32>(clamp) != !GABI_POSITIONAL_ARGS ? 1 : 0;\n"
+            "    bad |= lcall_sub_shape<f32, u32, f32, f32, f32>(clamp | 0x4000u) != !GABI_POSITIONAL_ARGS ? 2 : 0;\n"
+            "    bad |= !ptr_sig_ok<u32, u32, u32, u32>(head) ? 4 : 0;              /* no float: a prefix */\n"
+            "    bad |= !lcall_sub_shape<u32, u32, u32, u32>(head | 0x4000u) ? 8 : 0;\n"
+            "    bad |= !ptr_sig_ok<f32, u32, f32, f32>(lessf) ? 16 : 0;            /* same integers: a prefix */\n"
+            "    bad |= !lcall_sub_shape<f32, u32, f32, f32>(lessf | 0x4000u) ? 32 : 0;\n"
+            "    return bad;\n"
+            "}\n")
+        for positional in ("0", "1"):
+            exe = os.path.join(self.tmp.name, "sub_shape" + positional)
+            r = subprocess.run([cxx, "-std=c++20", "-O1", "-w", "-I" + inc[0], "-I" + inc[1], "-DGABI_GAME_BUILD=1",
+                                "-DGABI_FAST=1", "-DGABI_SHARED_TLS=1", "-DGABI_SLIM_SCOPE=1", "-DGABI_LEAN_ENTRY=1",
+                                "-DGABI_NATIVE_ENTRIES=1", "-DGABI_PTR_SUB=1", "-DGABI_POSITIONAL_ARGS=" + positional,
+                                src, "-o", exe], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertEqual(subprocess.run([exe]).returncode, 0, positional)
+
     def test_a3_fn_flag(self):
         """unit_headers: "(a3fn)" on a caller=ok line sets NativeInfo bit 19 (gabi.h GABI_A3_FN), not on a caller=guest one"""
         lines = native_rules.rules(self.src, self.out, self.gen, False, None)

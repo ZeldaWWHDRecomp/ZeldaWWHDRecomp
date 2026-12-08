@@ -25,11 +25,13 @@ and `last.json`.
 | Command | What it does |
 |---|---|
 | `version` | `1.2.0` |
-| `settings` | every plain setting by its randomizer name: its value index, kind (bool, count, choice), range and choice names as the PC randomizer's window offers them; the seed and the permalink |
-| `get NAME`, `set NAME INDEX` | one setting (names as in `options.cpp`, e.g. `Progress Dungeons`); values outside that range are refused |
+| `settings` | every plain setting by its randomizer name: its value index, kind (bool, count, choice), range and choice names as the PC randomizer's window offers them, and whether it is in the permalink (`in_permalink`; the others are preferences: camera, HUD, ...); the two list settings: `starting_gear` (every item the starting gear can hold, with its `group`, `count` and `max`) and `locations` (every location that can be excluded, with its `group`, the place before " - ", and `excluded`; `other_excluded`: excluded ones no group offers); the seed, the permalink and the preset the settings are (`preset`, "" for custom; preferences don't count, the starting gear and the excluded locations do) |
+| `set-gear ITEM COUNT`, `gear default\|none` | the starting gear: one item's count, 0 to its `max`, or all of it (the randomizer's default, or nothing). The items are those the randomizer accepts as starting gear (`getSupportedStartingItems`, at most as many as there) that a permalink can carry: not the Wind Waker and Wind's Requiem, which every game starts with. Swordless: no sword and no Hurricane Spin (their `max` is 0) |
+| `exclude 1\|0 LOCATION...`, `exclusions default\|none` | excluded locations (they hold no progress item): exclude some, include them again, or all of them (the randomizer's default: Beedle's membership rewards and the Orca's 500 hits, or none). Defeat Ganondorf (always progress) and Old Man Ho Ho's hints (no item) are in no group |
+| `get NAME`, `set NAME INDEX` | one setting, by the names `settings` gives (options.cpp's `settingToName`, plus `Required Boss Items` and `Pig Color`, which its tables can't round-trip; `PigColor` is accepted too); values outside that range are refused. Swordless (`Remove Swords` 1) also takes the sword and the Hurricane Spin out of the starting gear, as the PC randomizer's window does (the randomizer refuses to read such settings back otherwise) |
 | `seed`, `set-seed TEXT`, `new-seed` | the seed name |
 | `defaults`, `preset beginner\|standard\|everything` | the randomizer's defaults, optionally with a few changes; the seed name stays |
-| `permalink`, `load-permalink TEXT` | the same permalink as the PC randomizer 1.2.0 |
+| `permalink`, `load-permalink TEXT` | the same permalink as the PC randomizer 1.2.0, the starting gear and the excluded locations included. A permalink whose starting gear the randomizer would not read back (a sword in a swordless game, more of an item than it allows) is refused |
 | `generate --game GAME --out OUT` | one randomized game; only the changed files go to `OUT` |
 | `locations` | every location with the game files and offsets it changes (for `places.py`; no `--work` needed) |
 

@@ -2,6 +2,7 @@
 // registry (renderer_ext.h).
 #include "renderer.h"
 #include "renderer_ext.h"
+#include "post_color.h"
 #include "../screenshot.h"
 #include "../audio_out.h"
 #include "../mods/save_folder_writes.h"
@@ -65,7 +66,21 @@ std::atomic<int> g_grass{[] {
     const char* e = std::getenv("WWHD_GRASS_DISTANCE");
     return e ? std::clamp(std::atoi(e), 0, 100000) : 0;
 }()};
+// sharpening (CAS) 0..1 and colour saturation (1 original), #746: WWHD_SHARPEN, WWHD_VIBRANCE (gfx/post_color.h)
+std::atomic<float> g_sharpen{[] {
+    const char* e = std::getenv("WWHD_SHARPEN");
+    return post_color::clamp_sharpen(e ? std::strtof(e, nullptr) : 0.0f);
+}()};
+std::atomic<float> g_vibrance{[] {
+    const char* e = std::getenv("WWHD_VIBRANCE");
+    return post_color::clamp_vibrance(e ? std::strtof(e, nullptr) : 1.0f);
+}()};
 }  // namespace
+float sharpen() { return g_sharpen.load(std::memory_order_relaxed); }
+void set_sharpen(float v) { g_sharpen.store(post_color::clamp_sharpen(v), std::memory_order_relaxed); }
+float vibrance() { return g_vibrance.load(std::memory_order_relaxed); }
+void set_vibrance(float v) { g_vibrance.store(post_color::clamp_vibrance(v), std::memory_order_relaxed); }
+bool post_color_active() { return post_color::sharpen_on(sharpen()) || post_color::vibrance_on(vibrance()); }
 int grass_distance() { return g_grass.load(std::memory_order_relaxed); }
 void set_grass_distance(int d) { g_grass.store(std::clamp(d, 0, 100000), std::memory_order_relaxed); }
 std::atomic<bool> g_cloud_shadows{[] {
@@ -92,6 +107,25 @@ std::atomic<bool> g_full_light{[] {
 }()};
 bool full_light() { return g_full_light.load(std::memory_order_relaxed); }
 void set_full_light(bool on) { g_full_light.store(on, std::memory_order_relaxed); }
+// Sharper text: on by default; a saved choice or WWHD_SHARP_TEXT wins (gfx/sharp_text.h)
+std::atomic<bool> g_sharp_text{[] {
+    const char* e = std::getenv("WWHD_SHARP_TEXT");
+    return e ? std::strcmp(e, "0") != 0 : true;
+}()};
+bool sharp_text() { return g_sharp_text.load(std::memory_order_relaxed); }
+void set_sharp_text(bool on) { g_sharp_text.store(on, std::memory_order_relaxed); }
+std::atomic<bool> g_shadow_edges{[] {
+    const char* e = std::getenv("WWHD_SHADOW_EDGES");
+    return e && std::strcmp(e, "0") != 0;  // original by default
+}()};
+bool shadow_edges() { return g_shadow_edges.load(std::memory_order_relaxed); }
+void set_shadow_edges(bool on) { g_shadow_edges.store(on, std::memory_order_relaxed); }
+std::atomic<bool> g_shadow_rims{[] {
+    const char* e = std::getenv("WWHD_SHADOW_RIMS");
+    return !e || std::strcmp(e, "0") != 0;
+}()};
+bool shadow_rims() { return g_shadow_rims.load(std::memory_order_relaxed); }
+void set_shadow_rims(bool on) { g_shadow_rims.store(on, std::memory_order_relaxed); }
 void set_cloud_shadows(bool on) { g_cloud_shadows.store(on, std::memory_order_relaxed); }
 float horizon_haze() { return g_haze.load(std::memory_order_relaxed); }
 void set_horizon_haze(float v) {
@@ -115,6 +149,16 @@ void scale_bloom_uniforms(void* remapped, size_t size) {
 }
 
 const Backend* g_backend = nullptr;
+
+bool fxaa_over_hud() {
+    static const bool on = [] {
+        const char* e = std::getenv("WWHD_FXAA_HUD");
+        const bool v = e && *e && std::atoi(e) != 0;
+        if (v) LOG("[gfx] WWHD_FXAA_HUD=1: FXAA smooths the whole picture, the HUD too");
+        return v;
+    }();
+    return on;
+}
 
 // ---------------------------------------------------------------- platform backend (renderer_ext.h)
 namespace ext {
@@ -312,12 +356,14 @@ void init() {
                 gfxvk::drivers::request_install(true);
                 for (;;) SDL_Delay(1000);  // WwhdActivity ends the app once the driver is installed
             }
+            log_flush();
             fflush(stderr);
             _Exit(1);
         }
 #endif
         if (!hidden || !*hidden || !strcmp(hidden, "0"))
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Wind Waker HD", text.c_str(), nullptr);
+        log_flush();
         fflush(stderr);
         _Exit(1);
 #else

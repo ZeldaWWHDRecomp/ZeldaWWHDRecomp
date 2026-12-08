@@ -3,6 +3,7 @@
 //   /vol/code/...     -> <game>/code/...
 //   /vol/meta/...     -> <game>/meta/...
 //   /vol/save/...     -> <save dir>/...
+#include "../mods/game_archive_copies.h"
 #include "../mods/story_mail.h"
 #include "../mods/actor_model_cache.h"
 #include "../mods/game_layouts.h"
@@ -30,6 +31,7 @@
 #include "../runtime.h"
 #include "../write_watch.h"
 #include "../mods/content.h"
+#include "../mods/text_merge.h"
 #include "../mods/mod_stages_files.h"
 #include "../game_languages.h"
 #include "../randomizer_identity.h"
@@ -182,16 +184,38 @@ std::string overlay_path(const std::string& guest) {
     return {};
 }
 
+// A content mod's 2D language pack (permanent_2d_*.pack) is merged per message over the pack the game would read
+// without it (text_merge.h, #740): an in-app randomized game's (overlay_path), the active language source's, or the
+// installed game's. The game also asks for the pack in another folder than Common/Pack (Cafe/JP/Pack, its "local"
+// device), where only the content mod has it; the base is then the Common/Pack file of the same name.
+std::string merged_language_pack(const std::string& guest, const std::string& mod_pack) {
+    const size_t slash = guest.find_last_of('/');
+    const std::string file = slash == std::string::npos ? guest : guest.substr(slash + 1);
+    if (mods::content::pack_language(file).empty()) return mod_pack;
+    const std::string common = "/vol/content/Common/Pack/" + file;
+    std::error_code ec;
+    auto exists = [&](const std::string& p) { return !p.empty() && std::filesystem::is_regular_file(p, ec); };
+    std::string original = game_lang::redirect(guest);
+    if (!exists(original)) original = game_lang::redirect(common);
+    if (!exists(original)) original = host_path(common);
+    if (!exists(original)) original.clear();
+    std::string base = overlay_path(common);
+    if (!exists(base)) base = original;
+    return mods::text_merge::pack_for(mod_pack, base, original);
+}
+
 // Optional content mods affect read-only content access only. A content mod's file comes first, then
 // an in-app randomized game's changed file (overlay_path), then the pack of the active language source (game_languages.h: the European or Japanese pack the player
 // chose, read under the name the game asks for), then the installed game.
 std::string read_path(const std::string& guest,const std::string& mode="rb") {
     if(const char* trace=std::getenv("WWHD_MOD_ACTOR_HEAPS");trace&&std::string(trace)=="1"&&guest.find("/mod")!=std::string::npos)LOG("[mod_actor_fs] %s mode=%s override=%s",guest.c_str(),mode.c_str(),actor_model_cache::archive_for(guest).c_str());
     if(mode=="r"||mode=="rb")if(auto model=actor_model_cache::archive_for(guest);!model.empty())return model;
+    if(mode=="r"||mode=="rb")if(auto copy=game_archive_copies::path_for(guest);!copy.empty())return copy;  // a game archive's renamed copy (game_archive_copies.h)
     if(mode=="r"||mode=="rb")if(auto model=story_mail::model_override(guest);!model.empty())return model;  // the story notebook's model
     if(mode=="r"||mode=="rb")if(auto lyt=story_lyt_screen::archive_for(guest);!lyt.empty())return lyt;  // a story layout (story_lyt_screen.h)
     if(mode=="r"||mode=="rb")if(auto stage=mod_stages::archive_for(guest);!stage.empty())return stage;  // a mod stage (mod_stages.h)
     auto override=mods::content::replacement(guest,mode);
+    if(!override.empty())override=merged_language_pack(guest,override);  // a text mod over the seed's or game's text (#740)
     if(override.empty()&&(mode=="r"||mode=="rb"))override=overlay_path(guest);
     if(!override.empty())if(const char* trace=std::getenv("WWHD_TEST_CONTENT_TRACE");trace&&std::string(trace)=="1")LOG("[content-mod] read %s -> %s",guest.c_str(),override.c_str());
     if(override.empty()&&(mode=="r"||mode=="rb"))override=game_lang::redirect(guest);

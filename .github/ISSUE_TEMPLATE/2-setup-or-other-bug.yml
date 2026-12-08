@@ -75,3 +75,4 @@ body:
       label: Logs
       description: |
         If the game crashed: the newest `crash-<date>-<time>.log` from `data/captures/` (release) or `captures/` (built from source). If the setup failed: `data/setup.log`. Drag the file in here.
+        For anything else (the game gets stuck, something looks or acts wrong): the log of a session where it happens. It is off on computers: turn on **Settings › Graphics › Bug reports › Write a log file**, start the game again, make the problem happen, then attach `data/captures/wwhd.log` (the session before is `wwhd-previous.log`). The file is written while you play, so it is complete even if you have to close a stuck game; don't start the game again before you copy it, or that session becomes `wwhd-previous.log`.

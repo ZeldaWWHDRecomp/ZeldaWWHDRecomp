@@ -13,10 +13,15 @@ namespace story_game_pieces {struct BuiltSet;}
 #include "story_native_manager_cancel_dispatch_guard.h"
 struct Cpu;
 namespace input { struct PadState; }
+namespace story_record_keys { struct Owner; }
 namespace story_native_event_depth {class Tracker;struct Call;}
 namespace story_native_outer_return {class OuterReturn;}
 namespace story_native_restore_resume {class Boundary;}
 namespace guestmods {
+// The editor's check of a "game_clips" model against the game's model (guest_mods.cpp; game_clips.py --check):
+// 0 fine (result: the tool's JSON), 1 a problem (why), -1 not checked here (why).
+int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, std::string& result,
+                     std::string& why);
 // Internal observer capability only; registration does not install hooks, change
 // owners, publish native events or enable any public route. Immutable once set.
 // Resolver is pure/noexcept and supplies a persistent Tracker and fresh native
@@ -72,6 +77,9 @@ bool touch_claims();                      // a mod claims some part of the pictu
 void pad_filter(Cpu* c, input::PadState& p, bool repeat);
 inline constexpr uint32_t kRegionStart=0x7F000000,kRegionSize=0x01000000;
 std::vector<ModIdentity> enabled_mods();
+// the installed packages with story records or stages (story_record_keys.h: their record keys, from the manifest),
+// in load order; portable save states say with it whose progress they hold
+std::vector<story_record_keys::Owner> story_record_owners();
 void init(); // after dispatch::init, before guest threads start
 // Called for each loaded package with world content or quests (the world editor's inspector); set before init.
 using PackageObserver=void(*)(const std::string& mod,const std::string& name,const std::string& dir,const mods::json::Value& manifest);
@@ -79,8 +87,14 @@ void set_package_observer(PackageObserver observer);
 // What a package's start-up couldn't prepare ("Model pond-s1: is not ready: <reason>"): those models' actors are not in the
 // game; the game goes on.
 std::vector<std::string> world_model_notes(const std::string& mod);
+// A code mod has stopped the game's camera for a shot of its own (dCamera_c::Stop; Start gives it back): which mod and
+// which call. False: none.
+bool code_camera(std::string& mod,std::string& call);
 // World editor: prepares an imported model of `mod` (its manifest entry) for the game; `archive` names it.
 bool editor_prepare_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& model,std::string& archive,std::string& why);
+// World editor: makes an imported "game_clips" model's copy of the game's archive (game_clips.py) and registers it
+// (game_archive_copies.h), so a demo's model actor plays its clips without a restart. Any thread but the game's.
+bool editor_prepare_game_clips(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry,std::string& why);
 // The world editor's island building (any thread but the game's: it runs the building converter): the
 // set of piece `id` built into `cache_dir` (story_game_pieces::build); throws with a player-facing reason.
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std::string& id,const std::string& cache_dir);
@@ -88,6 +102,7 @@ std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std:
 // it; any thread but the game's. Throws std::runtime_error with the converter's reason.
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_kit_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry);
 void logic_service(Cpu* cpu); // once per game logic pass, never interpolation-only
+void light_spots_draw(Cpu* cpu); // at Link's draw: the mods' light spots of the last step (wwhd_light_spot)
 void frame(uint64_t step); // original full-step clock
 void draw_frame(Cpu* cpu,uint64_t executed_step); // once per actual logic pass
 void state_loaded(); // discard host HUD lists and texture handles after a full state load

@@ -50,6 +50,10 @@ import zlib
 VERSION = b"decl_cache-1\n"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from longpaths import longpath  # noqa: E402
+
 NAMESPACES = ("parse", "tu", "stub", "cfg", "livein", "targets", "handoff")
 
 
@@ -77,8 +81,8 @@ def file_digest(path):
     d = _DIGESTS.get(path)
     if d is None:
         h = hashlib.sha256()
-        try:
-            with open(path, "rb") as fh:
+        try:  # (longpath: the decompilation's deepest unit specs exceed MAX_PATH below a deep Windows folder)
+            with open(longpath(path), "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
             d = h.digest()
@@ -97,10 +101,11 @@ def hidden(name):
 def tree_files(root, keep=None):
     """files under root (sorted walk), relative to root, hidden names left out; keep(rel) filters"""
     out = []
-    for dp, ds, fs in os.walk(root):
+    top = longpath(root)  # (the relative names are taken below it: no \\?\ prefix in them)
+    for dp, ds, fs in os.walk(top):
         ds[:] = sorted(d for d in ds if not hidden(d))
         for f in sorted(x for x in fs if not hidden(x)):
-            rel = os.path.relpath(os.path.join(dp, f), root)
+            rel = os.path.relpath(os.path.join(dp, f), top)
             if keep is None or keep(rel):
                 out.append(rel)
     return out

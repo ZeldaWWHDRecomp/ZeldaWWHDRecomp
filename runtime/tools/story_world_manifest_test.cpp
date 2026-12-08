@@ -1,3 +1,4 @@
+#include <cmath>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -10,6 +11,8 @@
 #include <vector>
 #include "mods/story_world_manifest.h"
 #include "mods/story_actor_identity.h"
+#include "mods/mod_stages_puzzle.h"
+#include "mods/story_manifest.h"
 using namespace story_notebook;
 using mods::json::Value;
 static Value example() {
@@ -17,6 +20,73 @@ static Value example() {
 }
 int main() {
     std::string why;std::vector<ManifestActor> actors;std::vector<ManifestScene> scenes;
+    { // "emitter": a mod model's continuous game effect, by name, with its ranges; refused on a game actor
+        auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"stack","source":"assets/stack.glb"}],"actors":[)"+actor+"]}");};
+        const std::string chimney=R"({"id":"chimney","kind":"mod","model":"stack","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
+        std::vector<ManifestActor> a;std::string w;
+        assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"smoke","offset":{"x":0,"y":420,"z":0},"rate":0.5,"scale":2,"direction":{"x":1,"y":2,"z":0},"alpha":200}})"),a,w));
+        const auto& e=a[0].emitter;
+        assert(e.enabled&&e.effect&&e.effect->id==0x2027&&e.effect->group==2&&e.offset.y==420&&e.rate==0.5f&&e.scale==2&&e.has_direction&&e.alpha==200);
+        a.clear();assert(parse_actors(with(chimney+R"(,"emitter":{"effect":"torch-flame"}})"),a,w)&&a[0].emitter.rate==1&&a[0].emitter.scale==1&&!a[0].emitter.has_direction&&a[0].emitter.effect->id==0x01EA);
+        for(const char* bad:{R"({"effect":"steam"})",R"({"effect":"smoke","rate":5})",R"({"effect":"smoke","scale":0})",R"({"effect":"smoke","direction":{"x":0,"y":0,"z":0}})",R"({"effect":"smoke","alpha":300})",R"({"effect":"smoke","wind":1})"}){
+            a.clear();assert(!parse_actors(with(chimney+R"(,"emitter":)"+bad+"}"),a,w)&&w.find("emitter")!=std::string::npos);
+        }
+        a.clear();assert(!parse_actors(with(R"({"id":"note","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"emitter":{"effect":"smoke"}})"),a,w)&&w.find("not a game actor")!=std::string::npos);
+        // the emitter's point and direction turn with the actor (yaw 90 degrees: +x in its frame is -z in the world)
+        const auto p=particle_emitter::place({100,0,200},16384,{50,10,0});
+        assert(std::fabs(p.x-100)<1e-3&&p.y==10&&std::fabs(p.z-150)<1e-3);
+        particle_emitter::Vec d;assert(particle_emitter::direction(0,{0,2,0},d)&&std::fabs(d.y-1)<1e-6&&!particle_emitter::direction(0,{0,0,0},d));
+    }
+    { // "cull_far": a mod model's draw distance (1..64), refused on a game actor; the create default by kind
+        auto with=[](const std::string& actor){return mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[)"+actor+"]}");};
+        const std::string eel=R"({"id":"eel","kind":"mod","model":"creature","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"})";
+        std::vector<ManifestActor> a;std::string w;
+        assert(parse_actors(with(eel+R"(,"cull_far":10})"),a,w)&&a.size()==1&&a[0].cull_far==10.f);
+        assert(cull_far_of(a[0],true,16.f)==10.f);
+        a.clear();assert(parse_actors(with(eel+"}"),a,w)&&a[0].cull_far==0);
+        assert(cull_far_of(a[0],true,16.f)==kCreatureCullFar&&cull_far_of(a[0],false,16.f)==0);
+        for(const char* bad:{R"(,"cull_far":0})",R"(,"cull_far":65})",R"(,"cull_far":"far"})"}){a.clear();assert(!parse_actors(with(eel+bad),a,w)&&w.find("cull_far is 1..64")!=std::string::npos);}
+        a.clear();assert(!parse_actors(with(R"({"id":"note","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"cull_far":3})"),a,w)&&w.find("not a game actor")!=std::string::npos);
+    }
+    { // a scene's room trigger in the package's own mod stage keeps "stage:<id>" for the loader to resolve
+        auto m=mods::json::parse(R"({"scenes":[{"id":"intro","trigger":{"type":"room","stage":"stage:rime","room":5},"steps":[{"type":"wait","frames":30},{"type":"end"}]}]})");
+        std::vector<ManifestScene> sc;std::string w;
+        assert(parse_scenes(m,sc,w)&&sc.size()==1&&sc[0].stage=="stage:rime"&&sc[0].room==5);
+    }
+    { // up to 16 models a package (kMaxModelsPerMod)
+        auto list=[](unsigned n){std::string j=R"({"models":[)";for(unsigned i=0;i<n;++i)j+=(i?",":"")+std::string(R"({"id":"m)")+std::to_string(i)+R"(","source":"assets/m.glb"})";return mods::json::parse(j+"]}");};
+        std::vector<ManifestModel> models;std::string reason;
+        assert(parse_models(list(16),models,reason)&&models.size()==16);
+        assert(!parse_models(list(17),models,reason)&&reason.find("up to 16")!=std::string::npos);
+    }
+    { // a skinned model's details
+        std::vector<ManifestModel> models;std::string reason;
+        auto parse=[&](const std::string& fields,const char* kind="skinned"){return parse_models(mods::json::parse(R"({"models":[{"id":"wyrm","source":"assets/wyrm.glb","kind":")"+std::string(kind)+"\""+(fields.empty()?"":","+fields)+"}]}"),models,reason);};
+        assert(parse("")&&!models[0].high&&models[0].textures.empty()&&models[0].looks.empty());
+        assert(parse(R"("detail":"high","textures":{"hurt":"assets/hurt.png"},"materials":{"gem":{"glow":1.5},"hide":{"color":[1,0.5,2]}})")&&models[0].high&&models[0].textures.size()==1&&models[0].textures[0].second=="assets/hurt.png"&&models[0].looks.size()==2);
+        assert(models[0].looks[0].material=="gem"&&models[0].looks[0].glow==1.5f&&models[0].looks[0].red==1&&models[0].looks[1].green==.5f&&models[0].looks[1].blue==2);
+        assert(parse(R"("detail":"standard","materials":{"gem":{"glow":1}})")&&!models[0].high);
+        for(const char* bad:{R"("detail":"best")",R"("detail":true)",R"("textures":{"hurt":"a.png"})",R"("detail":"high","textures":{})",R"("detail":"high","textures":{"hurt":"a.jpg"})",R"("detail":"high","textures":{"hurt":"../a.png"})",R"("detail":"high","textures":{"hurt":"/a.png"})",
+            R"("detail":"high","textures":{"Hurt!":"a.png"})",R"("materials":{"gem":{"glow":5}})",R"("materials":{"gem":{"glow":-1}})",R"("materials":{"gem":{"color":[1,1]}})",R"("materials":{"gem":{"shine":1}})",R"("materials":{"gem":1})",R"("kit":{"stage":"sea","room":1})"})assert(!parse(bad)&&!reason.empty());
+        for(const char* bad:{R"("textures":{"hurt":"a.png"})",R"("materials":{"gem":{"glow":1}})",R"("detail":"best")"})assert(!parse(bad,"static"));
+        assert(parse(R"("detail":"high")","static")&&models[0].high&&models[0].kind=="static");  // a detailed static model
+        assert(parse(R"("detail":"standard")","static")&&!models[0].high);
+        assert(!parse(R"("detail":"high","kit":{"stage":"sea","room":1})","kit")&&reason.find("static and skinned")!=std::string::npos);
+    }
+    { // "stage": "stage:<id>" names one of the package's own mod stages (kept as written; story_actors resolves it)
+        using story_notebook::world_manifest::own_stage_reference;
+        assert(own_stage_reference("stage:lab")&&own_stage_reference("stage:rime-observatory.r_7"));
+        assert(!own_stage_reference("stage:")&&!own_stage_reference("stage:Lab")&&!own_stage_reference("stage:a/b")&&!own_stage_reference("sea"));
+        auto m=mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[{"id":"eel","kind":"mod","model":"creature","stage":"stage:lab","room":0,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"}}]})");
+        assert(parse_actors(m,actors,why)&&actors.size()==1&&actors[0].stage=="stage:lab"&&actors[0].room==0);
+        auto bad=mods::json::parse(R"({"models":[{"id":"creature","source":"assets/creature.glb","kind":"skinned"}],"actors":[{"id":"eel","kind":"mod","model":"creature","stage":"stage:Lab!","room":0,"position":{"x":0,"y":0,"z":0}}]})");
+        assert(!parse_actors(bad,actors,why));actors.clear();
+        // an actor in a room its stage doesn't have: the warning names the actor, the room and the stage
+        using story_notebook::world_manifest::missing_room;
+        assert(missing_room("eel",1,"lab",{0,1}).empty());
+        assert(missing_room("eel",3,"lab",{0,1})=="actor eel is in room 3 of stage lab, which has no room 3 (its rooms: 0, 1): the actor never appears");
+        assert(missing_room("eel",0,"lab",{}).find("(its rooms: none)")!=std::string::npos);
+    }
     { // Completion actions share the same strict parser in actor and scene lists.
         auto m=mods::json::parse(R"({"quests":[{"id":"delivery"}]})");
         auto action=mods::json::parse(R"([{"action":"quest_done","id":"delivery"}])");
@@ -184,8 +254,9 @@ int main() {
          {auto two=data;auto hole=two["actors"].array[0];hole["id"]="h2";hole["defeated_flag"]="h2.closed";two["actors"].array.push_back(hole);assert(parse_actors(two,actors,why));
           hole["id"]="h3";hole["defeated_flag"]="h3.closed";two["actors"].array.push_back(hole);assert(!parse_actors(two,actors,why)&&why.find("two rat holes")!=std::string::npos);
           two["actors"].array.back()["room"]=12;assert(parse_actors(two,actors,why));}
-         {auto full=data;for(int i=0;i<12;++i)full["actors"].array.push_back(chu("c"+std::to_string(i),"c"+std::to_string(i)+".d"));assert(parse_actors(full,actors,why));
-          full["actors"].array.push_back(chu("c12","c12.d"));assert(!parse_actors(full,actors,why)&&why.find("16 per room")!=std::string::npos);}
+         // the room's points (room_actor_budget.h): the hole and its three rats 4 each, a ChuChu 2
+         {auto full=data;for(int i=0;i<24;++i)full["actors"].array.push_back(chu("c"+std::to_string(i),"c"+std::to_string(i)+".d"));assert(parse_actors(full,actors,why));
+          full["actors"].array.push_back(chu("c24","c24.d"));assert(!parse_actors(full,actors,why)&&why.find("in sea room 11 take 66 points of the 64 a room holds")!=std::string::npos&&why.find("25 chuchu x 2")!=std::string::npos&&why.find("3 rat x 4")!=std::string::npos);}
          ManifestActor rat=actors.empty()?ManifestActor{}:actors[0];rat.actor="rat";rat.hole="enemy";const auto plain=story_actors::identity::fingerprint("m",rat);rat.rat_bomb=true;assert(plain!=story_actors::identity::fingerprint("m",rat));rat.hole="other";rat.rat_bomb=false;assert(plain!=story_actors::identity::fingerprint("m",rat));}
         // defeat_switch: an enemy names one of the mod's switch actors; anything else is refused
         {auto data=fixture();data["actors"].array.push_back(mods::json::parse(R"({"id":"gate-switch","actor":"switch","stage":"sea","room":11,"position":{"x":5,"y":0,"z":0},"switch_flag":"gate.open"})"));
@@ -261,6 +332,9 @@ int main() {
     v=example();v["actors"].array[1].object.erase("flag");assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["position"]["x"]=350001;assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["scale"]["x"]=-1;assert(!parse_actors(v,actors,why));
+    // up to the game's own largest placement scale (25.5) on each axis, not beyond
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":25.5,"y":12,"z":25.5})");assert(parse_actors(v,actors,why)&&actors[0].scale.x==25.5f&&actors[0].scale.y==12);
+    v=example();v["actors"].array[0]["scale"]=mods::json::parse(R"({"x":1,"y":25.6,"z":1})");assert(!parse_actors(v,actors,why)&&why=="invalid actor scale");
     v=example();v["actors"].array[0]["params"]=0;assert(!parse_actors(v,actors,why));
     v=example();auto actor=v["actors"].array[0];for(int i=0;i<15;++i){actor["id"]="extra"+std::to_string(i);v["actors"].array.push_back(actor);}assert(!parse_actors(v,actors,why));
     v=example();v["actors"].array[0]["then"].array[0]["id"]="missing";assert(!parse_actors(v,actors,why));
@@ -385,6 +459,10 @@ int main() {
      assert(holds(nullptr,0x06,""));  // as before: an orange rupee
      assert(holds("rupee_green",0x01,"")&&holds("rupee_red",0x04,"")&&holds("rupee_orange",0x06,""));
      assert(holds("rupee_silver",0x0F,"")&&holds("heart_piece",0x07,"")&&holds("heart_container",0x08,""));
+     // editor MCP gap 7: one name for both chests: green_rupee ... and piece_of_heart read as the same items
+     assert(holds("green_rupee",0x01,"")&&holds("silver_rupee",0x0F,"")&&holds("piece_of_heart",0x07,""));
+     assert(mod_stages::game_item("heart_piece")&&mod_stages::game_item("piece_of_heart")&&mod_stages::game_item("rupee_green")==mod_stages::game_item("green_rupee"));
+     assert(story_notebook::chart_game_item("piece_of_heart")==0x07&&story_notebook::chart_game_item("rupee_purple")==0x05);
      assert(holds("item:crystal",kChestModItem,"crystal"));
      for(const char* bad:{"item:nothing","triforce","game:heart_piece","rupee_gold","",})
          {assert(!parse_actors(with(bad),actors,why));}
@@ -397,7 +475,7 @@ int main() {
     v=example();v["scenes"].array[0]["steps"].array[0]["duration"]=100;assert(!parse_scenes(v,scenes,why));
     v=example();v["scenes"].array[0]["steps"].array[3]["event_bit"]=1;assert(!parse_scenes(v,scenes,why));
     auto package=[](unsigned count,unsigned stage_index){Value m;m["actors"].type=Value::Array;for(unsigned i=0;i<count;++i){auto a=mods::json::parse(R"({"id":"actor","actor":"resident","stage":"stage","room":0,"position":{"x":0,"y":0,"z":0}})");a["id"]="actor"+std::to_string(i);a["stage"]="stage"+std::to_string(stage_index);a["room"]=int(i/16);m["actors"].array.push_back(a);}return m;};
-    auto nine=package(9,0),eight=package(8,0);assert(!world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why)&&why.find("16 actors")!=std::string::npos);
+    auto nine=package(9,0),eight=package(8,0);assert(!world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why)&&why.find("in stage0 room 0 take 68 points of the 64 a room holds (17 resident x 4)")!=std::string::npos);
     eight["actors"].array.pop_back();assert(world_manifest::validate_world_packages({{"one",nine},{"two",eight}},why));
     assert(!world_manifest::validate_world_packages({{"one",package(48,0)},{"two",package(48,1)},{"three",package(48,2)}},why)&&why.find("128 actors")!=std::string::npos);
     std::map<uint16_t,std::string> flag_names;std::string one_flag,two_flag;
@@ -423,6 +501,115 @@ int main() {
         a["then"]=mods::json::parse("[]");assert(!parse_actors(talks,actors,why));
     }
 
+    { // a lamp's lit spot ("light_spot", light_spot.h): from data, in the actor's frame; its ranges; not on a world object
+        auto lamp=valid_mod;auto&a=lamp["actors"].array[0];
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":1500},"radius":460,"strength":2,"color":"#fff2d0"})");
+        assert(parse_actors(lamp,actors,why)&&actors[0].light_spot.enabled&&actors[0].light_spot.radius==460&&actors[0].light_spot.strength==2&&
+               actors[0].light_spot.rgb==0xFFF2D0&&actors[0].light_spot.spot.y==-2500&&actors[0].light_spot.lens.x==0);
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":0},"lens":{"x":0,"y":120,"z":0}})");  // the defaults: 3 m, strength 1
+        assert(parse_actors(lamp,actors,why)&&actors[0].light_spot.radius==300&&actors[0].light_spot.strength==1&&actors[0].light_spot.lens.y==120);
+        for(const char* bad:{R"({"spot":{"x":0,"y":-2500}})",R"({"spot":{"x":0,"y":-2500,"z":0},"radius":10})",R"({"spot":{"x":0,"y":-2500,"z":0},"strength":5})",
+                             R"({"spot":{"x":0,"y":-2500,"z":0},"color":"white"})",R"({"spot":{"x":0,"y":0,"z":0}})",R"({"spot":{"x":0,"y":-2500,"z":0},"cone":1})"}){
+            a["light_spot"]=mods::json::parse(bad);assert(!parse_actors(lamp,actors,why));}
+        // a lamp that turns sweeps its spot: the spot follows the actor's yaw and pitch (the game's order: pitch, then yaw)
+        const auto at=light_spot::from_actor({100,2000,0},0,16384,{0,-2000,1000});  // yaw 90 degrees: its +z is the world's +x
+        assert(std::fabs(at[0]-1100)<0.5f&&std::fabs(at[1]-0)<0.5f&&std::fabs(at[2])<0.5f);
+        const auto down=light_spot::from_actor({0,0,0},8192,0,{0,0,1000});  // pitched 45 degrees about x
+        assert(std::fabs(down[1]+707.1f)<0.5f&&std::fabs(down[2]-707.1f)<0.5f);
+    }
+    { // a mod lamp that works as the fortress's searchlight ("searchlight", mod_searchlight.h): its fields, its beam (another
+      // mod actor), the refusals; the sweep at the game's pace, the turn, the catch capsule, the hours
+        auto lamp=valid_mod;auto& acts=lamp["actors"].array;
+        mods::json::Value beam=acts[0];beam["id"]="lamp-beam";acts.push_back(beam);
+        auto& a=acts[0];
+        a["searchlight"]=mods::json::parse(R"({"path":[{"x":0,"y":0,"z":1000},{"x":1000,"y":0,"z":1000},{"x":1000,"y":0,"z":0}],"lens":{"x":0,"y":150,"z":0},
+            "caught":{"room":0,"point":7,"stage":"stage:isle"},"stops_on":{"switch":"lamp-off"},"beam":"lamp-beam","beam_length":400,"color":"#ffe6b4"})");
+        if(!parse_actors(lamp,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(lamp,actors,why));
+        const auto& sl=actors[0].searchlight;
+        assert(sl.enabled&&sl.path.size()==3&&sl.closed&&std::fabs(sl.speed-20)<1e-4f&&sl.lens[1]==150&&sl.catches&&sl.caught_point==7&&sl.caught_stage=="stage:isle"&&
+               sl.stops_switch=="lamp-off"&&sl.beam=="lamp-beam"&&sl.beam_length==400&&sl.night_only&&sl.radius==460);
+        for(const char* bad:{R"({"path":[{"x":0,"y":0,"z":0}]})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"speed_m":100})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"hours":"dusk"})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"caught":{"room":0}})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"stops_on":{"timer":3}})",R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"beam":"nobody"})",
+                             R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}],"sweep":1})"}){
+            a["searchlight"]=mods::json::parse(bad);if(parse_actors(lamp,actors,why))std::cerr<<"accepted: "<<bad<<"\n";assert(!parse_actors(lamp,actors,why));}
+        a["searchlight"]=mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":1,"y":0,"z":0}]})");
+        a["light_spot"]=mods::json::parse(R"({"spot":{"x":0,"y":-2500,"z":0}})");assert(!parse_actors(lamp,actors,why));  // not both
+        // the sweep: 20 units a step toward the next point, round the corner, back to the start on a closed path
+        mod_searchlight::Spec spec;std::string w;
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0},{"x":30,"y":0,"z":30}]})"),spec,w));
+        mod_searchlight::Sweep sw;mod_searchlight::step(sw,spec);assert(std::fabs(sw.at[0]-20)<1e-3f&&sw.next==1);
+        mod_searchlight::step(sw,spec);assert(std::fabs(sw.at[0]-30)<1e-3f&&std::fabs(sw.at[2]-10)<1e-3f&&sw.next==2);
+        for(int k=0;k<5;++k)mod_searchlight::step(sw,spec);  // 100 more: to (30,0,30), back to the start, along to (30,0,0), 7.6 on
+        assert(sw.next==2&&std::fabs(sw.at[0]-30)<1e-2f&&std::fabs(sw.at[2]-7.574f)<1e-2f);  // round again
+        spec.closed=false;sw={};for(int k=0;k<10;++k)mod_searchlight::step(sw,spec);assert(sw.dir==-1||sw.next<2);  // back and forth
+        // the turn: straight down is pitch 90, ahead (+z) yaw 0, to +x yaw 90
+        const auto down=mod_searchlight::aim({0,100,0},{0,0,0});assert(std::fabs(down[0]-90)<1e-3f);
+        const auto east=mod_searchlight::aim({0,0,0},{100,0,0});assert(std::fabs(east[1]-90)<1e-3f&&std::fabs(east[0])<1e-3f);
+        // the catch capsule: inside 460 and 250 up or down, not within 20 m of the lamp
+        spec.radius=460;
+        assert(mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3200,100,0})&&!mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3500,0,0})&&
+               !mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3000,400,0})&&!mod_searchlight::finds(spec,{500,0,0},{0,1000,0},{500,0,0}));
+        assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
+        spec.night_only=false;assert(mod_searchlight::shines(spec,12));
+        // the game's hours at their edges (time >= 240 or <= 60 degrees: 16:00 and 4:00 included), a mod's own over midnight
+        // or by day, and the refusals
+        spec.night_only=true;assert(mod_searchlight::shines(spec,16)&&mod_searchlight::shines(spec,4)&&!mod_searchlight::shines(spec,15.9f)&&!mod_searchlight::shines(spec,4.1f));
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":{"from":18,"to":5}})"),spec,w)&&
+               mod_searchlight::shines(spec,23)&&mod_searchlight::shines(spec,2)&&!mod_searchlight::shines(spec,17)&&!mod_searchlight::shines(spec,12));
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":{"from":9,"to":15}})"),spec,w)&&
+               mod_searchlight::shines(spec,12)&&!mod_searchlight::shines(spec,20));
+        for(const char* bad:{R"({"from":5,"to":5})",R"({"from":5})",R"({"from":25,"to":5})",R"("noon")"})
+            assert(!mod_searchlight::parse(mods::json::parse(std::string(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"hours":)")+bad+"}"),spec,w));
+        // its glass and its light: the fade of 13 steps (the game's 20 a step), and the camera in its beam
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":{"material":"glass","glow":2}})"),spec,w)&&spec.glass=="glass"&&spec.glass_glow==2);
+        assert(mod_searchlight::parse(mods::json::parse(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":{"material":"glass"}})"),spec,w)&&spec.glass_glow==1);
+        for(const char* bad:{R"({"glow":2})",R"({"material":"glass","glow":5})",R"({"material":"glass","shine":1})",R"("glass")"})
+            assert(!mod_searchlight::parse(mods::json::parse(std::string(R"({"path":[{"x":0,"y":0,"z":0},{"x":30,"y":0,"z":0}],"glass":)")+bad+"}"),spec,w));
+        int l=0,steps=0;while(l<255){l=mod_searchlight::light_step(l,true);++steps;}
+        assert(steps==13&&mod_searchlight::light_step(255,true)==255&&mod_searchlight::light_step(10,false)==0);
+        assert(mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,100})&&!mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,800})&&
+               !mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,1500,0})&&mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{400,20,0}));
+        assert(std::string(mod_searchlight::mode_name(mod_searchlight::Found))=="found");
+    }
+    { // a searchlight's head (try-4's beacon): a bone of a skinned lamp turns instead of the whole lamp; its turn in the lamp's
+      // own space: yaw about +y, then pitch about +x (down positive), from a rest pose along +z
+        auto m=mods::json::parse(R"({"models":[{"id":"beacon","source":"assets/beacon.glb","kind":"skinned"},{"id":"stack","source":"assets/stack.glb"}],
+          "actors":[{"id":"lamp","kind":"mod","model":"beacon","stage":"stage:isle","room":0,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"},
+          "searchlight":{"path":[{"x":0,"y":0,"z":0},{"x":100,"y":0,"z":0}],"head":"head"}}]})");
+        if(!parse_actors(m,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(m,actors,why)&&actors[0].searchlight.head=="head");
+        auto bad=m;bad["actors"].array[0]["searchlight"]["turn"]=false;assert(!parse_actors(bad,actors,why));
+        bad=m;bad["actors"].array[0]["model"]="stack";assert(!parse_actors(bad,actors,why)&&why.find("skinned")!=std::string::npos);
+        auto turn=[](const std::array<float,4>& q,std::array<float,3> v){  // v' = q v q*
+            const float x=q[0],y=q[1],z=q[2],w=q[3];
+            const float cx=y*v[2]-z*v[1],cy=z*v[0]-x*v[2],cz=x*v[1]-y*v[0];
+            return std::array<float,3>{v[0]+2*(w*cx+y*cz-z*cy),v[1]+2*(w*cy+z*cx-x*cz),v[2]+2*(w*cz+x*cy-y*cx)};
+        };
+        const auto east=turn(mod_searchlight::head_turn(90,0),{0,0,1});assert(std::fabs(east[0]-1)<1e-4f&&std::fabs(east[2])<1e-4f);
+        const auto down=turn(mod_searchlight::head_turn(0,90),{0,0,1});assert(std::fabs(down[1]+1)<1e-4f);
+        const auto both=turn(mod_searchlight::head_turn(90,45),{0,0,1});assert(std::fabs(both[0]-0.7071f)<1e-3f&&std::fabs(both[1]+0.7071f)<1e-3f);
+    }
+    { // a mod model that moves on a stage switch ("switch_move", mod_switch_move.h): the field, its refusals, the steady pace
+        auto bars=valid_mod;auto& a=bars["actors"].array[0];a["stage"]="stage:isle";
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","off_switch":"court-clear","move":{"x":0,"y":720,"z":0},"seconds":1.5,"sound":10345})");
+        if(!parse_actors(bars,actors,why))std::cerr<<why<<"\n";
+        assert(parse_actors(bars,actors,why)&&actors[0].switch_move.enabled&&actors[0].switch_move.on=="dial"&&actors[0].switch_move.off=="court-clear"&&
+               actors[0].switch_move.move[1]==720&&actors[0].switch_move.seconds==1.5f&&actors[0].switch_move.sound==10345);
+        for(const char* bad:{R"({"switch":"dial"})",R"({"switch":"Dial","move":{"x":0,"y":1,"z":0}})",R"({"switch":"dial","move":{"x":0,"y":0,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":60})",R"({"switch":"dial","off_switch":"dial","move":{"x":0,"y":100,"z":0}})",
+                             R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"speed":3})"}){
+            a["switch_move"]=mods::json::parse(bad);assert(!parse_actors(bars,actors,why));}
+        a["switch_move"]=mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0}})");a["stage"]="sea";assert(!parse_actors(bars,actors,why));  // a mod stage's
+        // the pace: 1 s is 30 steps out; it starts moving once (its sound), arrives, and goes back as steadily
+        mod_switch_move::Spec sm;std::string w;assert(mod_switch_move::parse(mods::json::parse(R"({"switch":"dial","move":{"x":0,"y":100,"z":0},"seconds":1})"),sm,w));
+        float at=0;bool moving=false;unsigned starts=0;
+        for(int k=0;k<29;++k)starts+=mod_switch_move::step(at,true,sm,moving);
+        assert(starts==1&&moving&&at<1&&at>0.9f);
+        mod_switch_move::step(at,true,sm,moving);mod_switch_move::step(at,true,sm,moving);assert(at==1&&!moving);
+        assert(mod_switch_move::step(at,false,sm,moving)&&at<1);
+    }
     { // Public static collision is explicit and cannot inherit mobile actor behaviour.
         auto island=valid_mod;auto&a=island["actors"].array[0];a.object.erase("attention");a.object.erase("lines");a["behaviour"]="static";a["collision"]=mods::json::parse(R"({"mesh":"post"})");
         assert(parse_actors(island,actors,why)&&actors[0].world_object()&&actors[0].collision_mesh=="post"&&actors[0].collision_shape.empty());
@@ -655,6 +842,11 @@ int main() {
     ]}])");
     assert(parse_scenes(extended,scenes,why)&&scenes[0].steps[0].frames==90&&scenes[0].steps[0].camera_keys.size()==3&&scenes[0].steps[4].successors==std::vector<size_t>({5,7})&&scenes[0].steps[4].choices[1].next_step==7&&scenes[0].steps[4].default_choice==1&&scenes[0].steps[5].successors==std::vector<size_t>({6}));
     auto bad_scene=[&](Value data){assert(!parse_scenes(data,scenes,why)&&scenes.empty()&&!why.empty());};
+    // a music step with the game's own track (bgm, mod_game_bgm.h): by name, not with a cue, and only a name the game has
+    v=extended;v["scenes"].array[0]["steps"].array[5]=mods::json::parse(R"({"id":"left","type":"music","bgm":"MBOSS","action":"start","next":"left-end"})");
+    assert(parse_scenes(v,scenes,why)&&scenes[0].steps[5].bgm==0x80000019u&&scenes[0].steps[5].cue.empty()&&mod_game_bgm::find("TETRA_MEET")==0x80000012u);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="BOSS_THEME";bad_scene(v);
+    v["scenes"].array[0]["steps"].array[5]["bgm"]="MBOSS";v["scenes"].array[0]["steps"].array[5]["cue"]="calm";bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.back()["frames"]=1;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array[0]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[0]["points"].array.resize(1);bad_scene(v);
@@ -685,6 +877,83 @@ int main() {
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"branch-duration","steps":[{"id":"choose","type":"choice","text":"Choose","frames":1,"options":[{"text":"A","next":"a"},{"text":"B","next":"b"}]},{"id":"a","type":"wait","frames":10000,"next":"a-end"},{"id":"a-end","type":"end"},{"id":"b","type":"wait","frames":10000,"next":"b-end"},{"id":"b-end","type":"end"}]}])");assert(parse_scenes(v,scenes,why));v["scenes"].array[0]["steps"].array[1]["frames"]=18000;bad_scene(v);
     v=extended;v["scenes"].array[0]["steps"].array[1]["actor"]="link";assert(parse_scenes(v,scenes,why));
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"mod-move","steps":[{"type":"move","actor":"post","position":{"x":100,"y":0,"z":0},"frames":60},{"type":"face","actor":"post","target_actor":"link"},{"type":"end"}]}])");assert(parse_scenes(v,scenes,why));
+    {   // a camera's field of view (fovy, 5..120 degrees): camera, camera_path and camera_follow only
+        auto f=moving;f["scenes"]=mods::json::parse(R"([{"id":"wide","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target":{"x":0,"y":0,"z":0},"fovy":50,"frames":60},
+          {"type":"camera_path","fovy":30,"points":[{"eye":{"x":0,"y":100,"z":100},"target":{"x":0,"y":0,"z":0},"frames":30},{"eye":{"x":100,"y":100,"z":100},"target":{"x":0,"y":0,"z":0}}]},
+          {"type":"camera_follow","actor":"post","fovy":80,"eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(f,scenes,why)&&scenes[0].steps[0].fovy==50&&scenes[0].steps[1].fovy==30&&scenes[0].steps[2].fovy==80);
+        auto g=f;g["scenes"].array[0]["steps"].array[0].object.erase("fovy");assert(parse_scenes(g,scenes,why)&&scenes[0].steps[0].fovy==0);  // the game's own
+        for(double bad:{4.,121.}){g=f;g["scenes"].array[0]["steps"].array[0]["fovy"]=bad;assert(!parse_scenes(g,scenes,why));}
+        g=f;g["scenes"].array[0]["steps"].array.insert(g["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"wait","frames":10,"fovy":50})"));assert(!parse_scenes(g,scenes,why));
+    }
+    {   // a camera target that eases toward its moving actor (target_ease, cLib_addCalc's fraction a step)
+        auto e=moving;e["scenes"]=mods::json::parse(R"([{"id":"ease","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_ease":0.12,"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(e,scenes,why)&&std::fabs(scenes[0].steps[0].target_ease-0.12f)<1e-6);
+        auto both=e;both["scenes"].array[0]["steps"].array[0]["fovy"]=50;assert(parse_scenes(both,scenes,why)&&scenes[0].steps[0].fovy==50&&scenes[0].steps[0].target_ease>0);  // with a field of view
+        for(double bad:{0.,1.5}){auto b=e;b["scenes"].array[0]["steps"].array[0]["target_ease"]=bad;assert(!parse_scenes(b,scenes,why));}
+        auto b=e;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));
+    }
+    {   // a branch step: on to "on" or "off" by a stage switch or a mod flag (no box)
+        auto br=moving;br["scenes"]=mods::json::parse(R"([{"id":"fork","steps":[{"id":"which","type":"branch","switch":"gate-open","on":"yes","off":"no"},
+          {"id":"yes","type":"wait","frames":10,"next":"done"},{"id":"no","type":"wait","frames":20,"next":"done"},{"id":"done","type":"end"}]}])");
+        assert(parse_scenes(br,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Branch&&scenes[0].steps[0].switch_name=="gate-open");
+        assert(scenes[0].steps[0].successors==std::vector<size_t>({1,2})&&scenes[0].steps[0].choices[0].next_step==1&&scenes[0].steps[0].choices[1].next_step==2);
+        auto f=br;f["scenes"].array[0]["steps"].array[0].object.erase("switch");f["scenes"].array[0]["steps"].array[0]["flag"]="met-hoho";
+        assert(parse_scenes(f,scenes,why)&&scenes[0].steps[0].branch_flag=="met-hoho");
+        for(const char* bad:{R"({"id":"which","type":"branch","on":"yes","off":"no"})",R"({"id":"which","type":"branch","switch":1,"flag":"a","on":"yes","off":"no"})",
+                             R"({"id":"which","type":"branch","switch":1,"on":"yes"})",R"({"id":"which","type":"branch","switch":1,"on":"yes","off":"nowhere"})",
+                             R"({"id":"which","type":"branch","switch":1,"on":"yes","off":"no","next":"done"})"}){
+            auto b=br;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    }
+    {   // a switch step: a stage switch by name or number, on (default) or off
+        auto sw=moving;sw["scenes"]=mods::json::parse(R"([{"id":"open-up","steps":[{"type":"switch","switch":"gate-open"},{"type":"switch","switch":12,"on":false},{"type":"end"}]}])");
+        assert(parse_scenes(sw,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Switch&&scenes[0].steps[0].switch_name=="gate-open"&&scenes[0].steps[0].switch_on);
+        assert(scenes[0].steps[1].switch_no==12&&scenes[0].steps[1].switch_name.empty()&&!scenes[0].steps[1].switch_on);
+        for(const char* bad:{R"({"type":"switch","switch":128})",R"({"type":"switch"})",R"({"type":"switch","switch":"a b"})",R"({"type":"switch","switch":1,"on":1})",R"({"type":"switch","switch":1,"frames":5})"}){
+            auto b=sw;b["scenes"].array[0]["steps"].array[0]=mods::json::parse(bad);assert(!parse_scenes(b,scenes,why));}
+    }
+    {   // a bone to aim at or follow (target_joint / joint): a skinned mod actor's, as the game's cameras aim at a joint
+        auto j=moving;j["scenes"]=mods::json::parse(R"([{"id":"look","steps":[{"type":"camera","eye":{"x":0,"y":300,"z":300},"target_actor":"post","target_joint":"Head","frames":60},
+          {"type":"camera_follow","actor":"post","joint":"Head","eye_offset":{"x":0,"y":100,"z":200},"target_offset":{"x":0,"y":0,"z":0},"frames":60},{"type":"end"}]}])");
+        assert(parse_scenes(j,scenes,why)&&scenes[0].steps[0].target_joint=="Head"&&scenes[0].steps[1].target_joint=="Head");
+        auto b=j;b["scenes"].array[0]["steps"].array[0].object.erase("target_actor");b["scenes"].array[0]["steps"].array[0]["target"]=mods::json::parse(R"({"x":0,"y":0,"z":0})");assert(!parse_scenes(b,scenes,why));  // no actor
+        b=j;b["scenes"].array[0]["steps"].array[0]["target_actor"]="link";assert(!parse_scenes(b,scenes,why));  // not a mod actor
+        b=j;b["models"].array[0]["kind"]="static";assert(!parse_scenes(b,scenes,why));  // no bones
+        b=j;b["scenes"].array[0]["steps"].array[1]["joint"]="a b";assert(!parse_scenes(b,scenes,why));
+        auto bj=j;bj["scenes"].array[0]["steps"].array[0]["target_ease"]=0.2;bj["scenes"].array[0]["steps"].array[1]["fovy"]=60;
+        assert(parse_scenes(bj,scenes,why)&&scenes[0].steps[0].target_joint=="Head"&&scenes[0].steps[0].target_ease>0&&scenes[0].steps[1].fovy==60);  // with an eased target and a field of view
+    }
+    {   // gap 6 (b): a villager's walk along points is a demo of it (its position and turning tracks, at its pace)
+        auto stroll=example();stroll["actors"].array[0]["parameters"]["resident"]="uo2";
+        stroll["scenes"]=mods::json::parse(R"([{"id":"stroll","steps":[{"type":"walk","actor":"guide","points":[{"x":0,"y":0,"z":0},{"x":300,"y":0,"z":0},{"x":300,"y":0,"z":300}]},{"type":"end"}]}])");
+        assert(parse_scenes(stroll,scenes,why));
+        const auto& w=scenes[0].steps[0];
+        assert(w.kind==SceneStep::Kind::Demo&&w.demo&&w.demo->actors.size()==1);
+        // no view before it: one of the whole walk (beside it, looking at its middle), never the game's own behind Link
+        assert(w.demo->eye.keys.size()==1&&w.demo->target.keys.size()==1&&w.demo->target.keys[0].value.x==150&&w.demo->target.keys[0].value.z==150&&w.demo->eye.keys[0].value.y>w.demo->target.keys[0].value.y);
+        const auto& a=w.demo->actors[0];
+        assert(a.kind==demo_scene::Actor::Kind::Character&&a.character=="guide"&&a.clips.empty()&&a.ground);  // on the floor between its points
+        assert(w.demo->frames==608);  // uo2 at its own 30 units a second: 300 units a stretch, 10 s each (30 frames a second), 8 still frames
+        assert(a.position.keys.size()==3&&a.position.keys[1].frame==300&&a.position.keys[2].frame==600&&a.position.keys[2].value.z==300);
+        assert(a.rotation.keys.size()==3&&a.rotation.keys[0].value.y==90&&a.rotation.keys[1].frame==296&&a.rotation.keys[1].value.y==90&&a.rotation.keys[2].frame==304&&a.rotation.keys[2].value.y==0);
+        {   // a camera step before it: its view holds through the walk
+            auto c=stroll;c["scenes"].array[0]["steps"].array.insert(c["scenes"].array[0]["steps"].array.begin(),mods::json::parse(R"({"type":"camera","eye":{"x":0,"y":500,"z":900},"target":{"x":150,"y":50,"z":0},"frames":30})"));
+            assert(parse_scenes(c,scenes,why));
+            const auto& d=*scenes[0].steps[1].demo;
+            assert(d.eye.keys.size()==1&&d.eye.keys[0].value.z==900&&d.target.keys[0].value.x==150);
+        }
+        auto x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=60;assert(parse_scenes(x,scenes,why)&&scenes[0].steps[0].demo->frames==308);
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["speed"]=61;assert(!parse_scenes(x,scenes,why)&&why.find("15 to 60")!=std::string::npos);  // 0.5 to 2 times its pace
+        // turning the short way round: from 170 to -170 degrees is 20 degrees on, not 340 back
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"]=mods::json::parse(R"([{"x":0,"y":0,"z":0},{"x":52,"y":0,"z":-295},{"x":0,"y":0,"z":-590}])");
+        assert(parse_scenes(x,scenes,why));
+        {const auto& r=scenes[0].steps[0].demo->actors[0].rotation.keys;assert(r.size()==3&&std::fabs(r[0].value.y-170)<0.1&&std::fabs(r[2].value.y-190)<0.1);}
+        x=stroll;x["actors"].array[0]["parameters"]["resident"]="ub1";assert(!parse_scenes(x,scenes,why)&&why.find("no walk of its own")!=std::string::npos);  // a borrowed walk only on routes
+        x=stroll;x["scenes"].array[0]["steps"].array[0].object.erase("points");x["scenes"].array[0]["steps"].array[0]["quest_place"]="destination";x["quests"]=mods::json::parse("[{\"id\":\"destination\"}]");assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array.resize(1);assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array[1]=x["scenes"].array[0]["steps"].array[0]["points"].array[0];assert(!parse_scenes(x,scenes,why));
+        x=stroll;x["scenes"].array[0]["steps"].array[0]["points"].array[1]["x"]=60000;x["scenes"].array[0]["steps"].array[0]["speed"]=15;assert(!parse_scenes(x,scenes,why)&&why.find("five minutes")!=std::string::npos);
+    }
     v=moving;v["scenes"]=mods::json::parse(R"([{"id":"sparkle","steps":[{"type":"particle","effect":"auction-sparkle","actor":"post","scale":1.5,"alpha":180},{"type":"particle","effect":"auction-sparkle","position":{"x":1,"y":2,"z":3}},{"type":"end"}]}])");
     assert(parse_scenes(v,scenes,why)&&scenes[0].steps[0].kind==SceneStep::Kind::Particle&&scenes[0].steps[1].particle_has_position);
     auto beacon_particle=v;beacon_particle["scenes"].array[0]["steps"].array[0]["effect"]="beacon-sparkle";assert(parse_scenes(beacon_particle,scenes,why)&&scenes[0].steps[0].particle=="beacon-sparkle");
@@ -727,6 +996,20 @@ int main() {
         assert(world_manifest::known_flag(data,"box.broken"));
         {auto bad=data;bad["actors"].array[0]["drops"].array[0]["item"]="item:foreign";rejects(bad);}
         {auto bad=data;auto second=bad["actors"].array[0];second["id"]="other";bad["actors"].array.push_back(second);rejects(bad);}
+    }
+    { // "body" (boss bodies, mod_actor_body_manifest.h): mod actors only, not world objects or carried actors
+        auto m=mods::json::parse(R"({"models":[{"id":"beast","kind":"skinned","source":"assets/beast.glb"},{"id":"slab","source":"assets/slab.glb"}],
+            "actors":[{"id":"beast","kind":"mod","model":"beast","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":100,"mode":"solid"},
+            "body":{"hit_zones":[{"bone":"head","radius":40}],"freeze":{"clip":"frozen"},"shared":true}},
+            {"id":"slab","kind":"mod","model":"slab","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"collision":{"radius":30,"height":50,"mode":"solid"},
+            "body":{"ride":{"shape":"box","size":{"x":600,"y":40,"z":600}}}}]})");
+        std::vector<ManifestActor> placed;assert(parse_actors(m,placed,why));
+        assert(placed.size()==2&&placed[0].body.zones.size()==1&&placed[0].body.shared&&!placed[0].world_profile()&&placed[1].body.ride.enabled&&placed[1].world_profile());
+        {auto bad=m;bad["actors"].array[1]["body"]["hit_zones"]=mods::json::parse(R"([{"bone":"head","radius":10}])");placed.clear();assert(!parse_actors(bad,placed,why));}  // static model: no bones
+        {auto bad=m;bad["actors"].array[0]["body"]["spin"]=true;placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;bad["actors"].array[1]["carry"]=mods::json::parse(R"({"break_on_impact":false})");placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;bad["actors"].array[1]["behaviour"]="static";bad["actors"].array[1]["collision"]=mods::json::parse(R"({"shape":"box","size":{"x":1,"y":1,"z":1}})");placed.clear();assert(!parse_actors(bad,placed,why));}
+        {auto bad=m;auto& sign=bad["actors"].array[0];sign=mods::json::parse(R"({"id":"sign","actor":"sign","stage":"sea","room":11,"position":{"x":0,"y":0,"z":0},"lines":["Hi"],"body":{"freeze":true}})");placed.clear();assert(!parse_actors(bad,placed,why));}
     }
     std::cout<<"story world manifest tests passed\n";
 }

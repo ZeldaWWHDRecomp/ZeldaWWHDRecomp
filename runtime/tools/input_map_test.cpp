@@ -1,6 +1,8 @@
 // Unit tests for the controls mapping (runtime/src/input_map.cpp).
 //   make -C build/cmake input_map_test && ./build/cmake/input_map_test
 #include "platform/keycodes.h"
+#include <tuple>
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <chrono>
@@ -14,6 +16,7 @@
 #include <utility>
 
 #include "input_map.h"
+#include "platform/gaming_mode.h"
 #include "mouse_bindings.h"
 #include "camera_invert.h"
 #include "controller_selection.h"
@@ -483,7 +486,8 @@ static void test_prompts() {
     CHECK(pad_family_from_labels(none) == PadFamily::kUnknown);
 
     Mapping m = Mapping::defaults();
-    CHECK(m.prompts == Mapping::Prompts::kAuto && m.shoulder_names == Mapping::ShoulderNames::kAuto && m.prompt_colours && m.prompt_text_colours);
+    CHECK(m.prompts == Mapping::Prompts::kAuto && m.shoulder_names == Mapping::ShoulderNames::kAuto && m.face_colours == Mapping::FaceColours::kXbox &&
+          m.prompt_text_colours);
     // Full layout x appearance x family matrix. Automatic layout is resolved from labels.
     for (int layout = 0; layout < 4; ++layout)
         for (auto prompts : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal,
@@ -519,10 +523,17 @@ static void test_prompts() {
                     CHECK(actual.spots[i] == (expected == FaceStyle::kOriginal || expected == FaceStyle::kGameCube ? i : (candidate.pad[kA+i] - kPadA) ^ 1));
                     if (labels && expected != FaceStyle::kOriginal && expected != FaceStyle::kGameCube) CHECK(actual.spots[i] == (i ^ 1));
                 }
-                // Every invalid/ambiguous face set falls back together.
+                // An ambiguous face set falls back together to the game's own complete icon set,
+                // whatever Button prompts says (it cannot describe a four-button picture).
                 for (int invalid : {int(kPadNone), int(kPadLB), candidate.pad[kB]}) {
                     auto bad = candidate; bad.pad[kA] = invalid;
-                    CHECK(prompt_style(bad, family).face == FaceStyle::kOriginal);
+                    for (auto choice : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox,
+                                        Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube}) {
+                        bad.prompts = choice;
+                        const auto style = prompt_style(bad, family);
+                        CHECK(style.face == FaceStyle::kOriginal && !style.positions);
+                        CHECK(style.buttons == (std::array<int, 4>{0, 1, 2, 3}));
+                    }
                 }
             }
     // hud_spots: the game draws A east, B south, X north, Y west
@@ -560,10 +571,28 @@ static void test_prompts() {
     s = prompt_style(m, PadFamily::kPlayStation);
     CHECK(s.face == FaceStyle::kPlayStation && s.colours && s.positions && s.shoulders == ShoulderStyle::kNumbered);
     // white buttons at the Xbox positions (#143 a)
-    m.prompt_colours = false;
+    m.face_colours = Mapping::FaceColours::kOff;
     s = prompt_style(m, PadFamily::kXbox);
-    CHECK(s.face == FaceStyle::kXbox && !s.colours && s.positions);
-    m.prompt_colours = true;
+    CHECK(s.face == FaceStyle::kXbox && !s.colours && !s.gamecube_colours && s.positions);
+    // #584: Face button colours: GameCube keeps the Xbox letters and positions in the GameCube palette;
+    // the PlayStation shapes keep their own colours (on, no palette), the GameCube look its own
+    m.face_colours = Mapping::FaceColours::kGameCube;
+    s = prompt_style(m, PadFamily::kXbox);
+    CHECK(s.face == FaceStyle::kXbox && s.colours && s.gamecube_colours && s.positions && s.shoulders == ShoulderStyle::kXbox);
+    {
+        Mapping x = m;
+        x.face_colours = Mapping::FaceColours::kXbox;
+        const PromptStyle xs = prompt_style(x, PadFamily::kXbox);  // the same letters and spots as the Xbox colours
+        CHECK(s.buttons == xs.buttons && s.spots == xs.spots && s != xs && !face_colours_shapes(m, s));
+    }
+    s = prompt_style(m, PadFamily::kPlayStation);
+    CHECK(s.face == FaceStyle::kPlayStation && s.colours && !s.gamecube_colours && face_colours_shapes(m, s));
+    m.face_colours = Mapping::FaceColours::kXbox;
+    s = prompt_style(m, PadFamily::kXbox);
+    CHECK(s.colours && !s.gamecube_colours && !face_colours_shapes(m, prompt_style(m, PadFamily::kPlayStation)));
+    CHECK(std::string(face_colours_label(Mapping::FaceColours::kOff)) == "Off" &&
+          std::string(face_colours_label(Mapping::FaceColours::kXbox)) == "Xbox" &&
+          std::string(face_colours_label(Mapping::FaceColours::kGameCube)) == "GameCube");
     // fixed choices
     m.prompts = Mapping::Prompts::kPlayStation;
     CHECK(prompt_style(m, PadFamily::kXbox).face == FaceStyle::kPlayStation);
@@ -572,6 +601,28 @@ static void test_prompts() {
     m.prompts = Mapping::Prompts::kOriginal;
     s = prompt_style(m, PadFamily::kXbox);
     CHECK(!s.active() && !s.positions && !s.colours);
+    // the colour options are dimmed where the resolved look ignores them (#584); the saved choice stays
+    CHECK(!face_colours_apply(s) && !text_colours_apply(s) && m.face_colours == Mapping::FaceColours::kXbox && m.prompt_text_colours);
+    {
+        Mapping c = m;
+        for (auto [p, icons, text] : {std::tuple{Mapping::Prompts::kXbox, true, true}, std::tuple{Mapping::Prompts::kPlayStation, true, true},
+                                      std::tuple{Mapping::Prompts::kNintendo, true, true},
+                                      std::tuple{Mapping::Prompts::kGameCube, false, false}, std::tuple{Mapping::Prompts::kKeyboard, false, false},
+                                      std::tuple{Mapping::Prompts::kOriginal, false, false}}) {
+            c.prompts = p;
+            const PromptStyle r = prompt_style(c, PadFamily::kXbox);
+            CHECK(face_colours_apply(r) == icons && text_colours_apply(r) == text);
+            // where they apply they change the look (GameCube keeps the icon flag, its art ignores it)
+            Mapping off = c;
+            off.face_colours = Mapping::FaceColours::kOff;
+            off.prompt_text_colours = false;
+            const PromptStyle o = prompt_style(off, PadFamily::kXbox);
+            CHECK((r.colours != o.colours) == (icons || p == Mapping::Prompts::kGameCube));
+            CHECK((r.text_colours != o.text_colours) == text);
+        }
+        c.prompts = Mapping::Prompts::kAuto;  // automatic: follows the pad
+        CHECK(face_colours_apply(prompt_style(c, PadFamily::kPlayStation)));
+    }
     m.shoulder_names = Mapping::ShoulderNames::kNumbered;  // today's R1/R2 names, kept on request
     CHECK(prompt_style(m, PadFamily::kXbox).shoulders == ShoulderStyle::kNumbered);
     m.shoulder_names = Mapping::ShoulderNames::kNintendo;
@@ -582,33 +633,63 @@ static void test_prompts() {
     m.shoulder_names = Mapping::ShoulderNames::kXbox;
     s = prompt_style(m, PadFamily::kXbox);
     CHECK(s.face == FaceStyle::kXbox && !s.positions && s.shoulders == ShoulderStyle::kXbox && s.active());
-    // custom face bindings: the game's face prompts
+    // custom face bindings that cannot describe four buttons: the game's prompts
     apply_face_layout(m, FaceLayout::kLabels);
     m.pad[kX] = kPadLB;
-    CHECK(prompt_style(m, PadFamily::kXbox).face == FaceStyle::kOriginal);
+    const auto custom = prompt_style(m, PadFamily::kXbox);
+    CHECK(custom.face == FaceStyle::kOriginal && !custom.positions);
+    CHECK(custom.buttons == (std::array<int, 4>{0, 1, 2, 3}));
+    CHECK(prompt_style(m, PadFamily::kNintendo).face == FaceStyle::kOriginal);
 
     // controls.json: defaults are not written; every choice comes back
     const Mapping d = Mapping::defaults();
     const std::string plain = to_json(d);
     CHECK(plain.find("button_prompts") == std::string::npos && plain.find("shoulder_names") == std::string::npos &&
           plain.find("button_colours") == std::string::npos && plain.find("button_text_colours") == std::string::npos);
-    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube})
+    for (auto p : {Mapping::Prompts::kAuto, Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube,
+                   Mapping::Prompts::kNintendo})
         for (auto n : {Mapping::ShoulderNames::kAuto, Mapping::ShoulderNames::kNintendo, Mapping::ShoulderNames::kNumbered,
                        Mapping::ShoulderNames::kXbox})
-            for (bool c : {true, false}) for (bool text : {true, false}) {
+            for (auto c : {Mapping::FaceColours::kOff, Mapping::FaceColours::kXbox, Mapping::FaceColours::kGameCube})
+            for (bool text : {true, false}) {
                 Mapping w = d, r;
                 w.prompts = p;
                 w.shoulder_names = n;
-                w.prompt_colours = c;
+                w.face_colours = c;
                 w.prompt_text_colours = text;
                 const auto style = prompt_style(w, PadFamily::kXbox);
-                // Original prompts keep the game's words whatever the setting, and stay inactive.
-                CHECK(style.text_colours == (text && style.face != FaceStyle::kOriginal));
+                // Original and GameCube prompts keep the game's words whatever the setting.
+                CHECK(style.text_colours == (text && (style.face == FaceStyle::kXbox || style.face == FaceStyle::kPlayStation)));
                 if (style.face == FaceStyle::kOriginal)
                     CHECK(style.active() == (style.shoulders != ShoulderStyle::kOriginal));
+                // the GameCube palette only on the Xbox look's letters (Xbox and Nintendo)
+                CHECK(style.gamecube_colours == (c == Mapping::FaceColours::kGameCube && style.face == FaceStyle::kXbox));
                 std::string err;
                 CHECK(from_json(to_json(w), r, &err) && err.empty() && r == w);
             }
+    // #584: controls files from before the choice: "button_colours" true reads as Xbox, false as Off;
+    // "face_colours" wins over it; Off still writes the old key (an older build reads it as off), the
+    // default writes neither
+    {
+        CHECK(plain.find("face_colours") == std::string::npos);
+        Mapping old;
+        std::string e;
+        CHECK(from_json("{\"options\": {\"button_colours\": false}}", old, &e) && e.empty() &&
+              old.face_colours == Mapping::FaceColours::kOff);
+        CHECK(from_json("{\"options\": {\"button_colours\": true}}", old, &e) && e.empty() &&
+              old.face_colours == Mapping::FaceColours::kXbox);
+        CHECK(from_json("{\"options\": {\"button_colours\": false, \"face_colours\": \"gamecube\"}}", old, &e) && e.empty() &&
+              old.face_colours == Mapping::FaceColours::kGameCube);
+        CHECK(from_json("{\"options\": {\"face_colours\": \"neon\"}}", old, &e) && !e.empty() &&
+              old.face_colours == Mapping::FaceColours::kXbox);
+        Mapping w = d;
+        w.face_colours = Mapping::FaceColours::kOff;
+        const std::string off = to_json(w);
+        CHECK(off.find("\"face_colours\": \"off\"") != std::string::npos && off.find("\"button_colours\": false") != std::string::npos);
+        w.face_colours = Mapping::FaceColours::kGameCube;
+        const std::string gc = to_json(w);
+        CHECK(gc.find("\"face_colours\": \"gamecube\"") != std::string::npos && gc.find("button_colours") == std::string::npos);
+    }
     Mapping r;
     std::string err;
     CHECK(from_json("{\"options\": {\"button_prompts\": \"sega\", \"shoulder_names\": 3}}", r, &err));
@@ -737,6 +818,15 @@ static void test_json_roundtrip() {
     CHECK(press(r, {kVK_ANSI_J}).buttons == input::kA);
     CHECK(press(r, {kVK_ANSI_H}).buttons == 0);
     CHECK(press(r, {kVK_UpArrow}).ry == 1);   // issue #167: the stick stays as it is (the camera inverts)
+    // issue #604: Invert camera left/right round-trips, is written only when on (older files unchanged)
+    CHECK(j.find("invert_camera_x") == std::string::npos);
+    m.invert_camera_x = true;
+    j = to_json(m);
+    CHECK(j.find("\"invert_camera_x\": true") != std::string::npos);
+    CHECK(from_json(j, r, &err) && err.empty() && r == m && r.invert_camera_x);
+    CHECK(press(r, {kVK_RightArrow}).rx == 1);  // the stick stays as it is (the camera inverts)
+    m.invert_camera_x = false;
+    j = to_json(m);
     CHECK(press(r, {kVK_ANSI_W}).ly == 1);    // move stick not inverted
     // the Automatic preset is the one face state that is stored
     CHECK(to_json(Mapping::defaults()).find("face_layout") == std::string::npos);
@@ -758,7 +848,7 @@ static void test_json_partial_and_bad() {
     CHECK(r.keys[kB][0] == kVK_ANSI_K && r.keys[kB][1] == kVK_Space);
     CHECK(r.keys[kX] == Mapping::defaults().keys[kX]);
     CHECK(r.pad[kHome] == kPadNone && r.pad[kA] == kPadB);
-    CHECK(r.deadzone == 0.15f && !r.invert_camera_y);
+    CHECK(r.deadzone == 0.15f && !r.invert_camera_y && !r.invert_camera_x);
     // unknown names and app shortcuts are dropped with a warning, the rest still loads
     CHECK(from_json(R"({"keyboard": {"A": ["R", "K"], "Jump": ["J"], "B": ["Bogus"]}, "options": {"stick_deadzone": 5}})", r, &err));
     CHECK(!err.empty());
@@ -820,6 +910,9 @@ static void test_deadzone() {
     v[kPadLSRight] = 0; v[kPadRSDown] = 0.6f;
     m.invert_camera_y = true;
     CHECK(std::fabs(controller_state(m, v).ry + 0.5f) < 1e-6);  // issue #167: not inverted here
+    v[kPadRSDown] = 0; v[kPadRSRight] = 0.6f;
+    m.invert_camera_x = true;
+    CHECK(std::fabs(controller_state(m, v).rx - 0.5f) < 1e-6);  // issue #604: not inverted here either
 }
 
 // issue #167: Invert camera up/down is camera only (camera_invert.h): the mapping hands the game the
@@ -873,6 +966,35 @@ static void test_camera_invert() {
         }
     }
     set_current(previous_mapping, false);
+    // issue #604: left/right, the same way, independent of up/down
+    v[kPadRSUp] = 0; v[kPadRSRight] = 1.0f;
+    for (bool inv : {false, true}) {
+        m = Mapping::defaults();
+        m.invert_camera_x = inv;
+        const float rx = controller_state(m, v).rx;
+        CHECK(rx == 1.0f);                                                  // controller: raw either way
+        CHECK(camera_invert::stick_x(rx, inv, Use::kBaton) == 1.0f);        // baton: conducts right
+        CHECK(camera_invert::stick_x(rx, inv, Use::kCamera) == (inv ? -1.0f : 1.0f));  // camera inverted
+        CHECK(camera_invert::stick_y(1.0f, m.invert_camera_y, Use::kCamera) == 1.0f);  // up/down untouched
+        CHECK(camera_invert::mouse_yaw_sign(inv) == (inv ? -1.0f : 1.0f));
+        // the camera swing behind Link is pre-signed: after the inverted read it turns as before
+        CHECK(camera_invert::stick_x(camera_invert::mouse_yaw_sign(inv), inv, Use::kCamera) == 1.0f);
+        CHECK(camera_invert::mouse_yaw_sign(inv) * camera_invert::mouse_yaw_sign(inv) == 1.0f);
+    }
+    int camera_x = 0, baton_x = 0;
+    for (const auto& site : camera_invert::kSitesX) {
+        camera_x += site.use == Use::kCamera;
+        baton_x += site.use == Use::kBaton;
+        CHECK(site.use != Use::kFigureZoom);  // the figure viewer reads no X
+    }
+    CHECK(camera_x == 6 && baton_x == 1);
+    for (bool inv : {false, true, false}) {
+        m = Mapping::defaults();
+        m.invert_camera_x = inv;
+        set_current(m, false);
+        CHECK(invert_camera_x() == inv && !invert_camera_y());  // publishes immediately, on its own
+    }
+    set_current(previous_mapping, false);
     CHECK(!std::signbit(camera_invert::manual_pitch_delta(0.0, 10.0, -10.0)));
     CHECK(std::signbit(camera_invert::manual_pitch_delta(-0.0, 10.0, -10.0)));
     CHECK(camera_invert::manual_pitch_delta(1.0, 5.0, 5.0) == 1.0);
@@ -885,6 +1007,7 @@ static void test_live_camera_invert_publication() {
     const Mapping previous = current();
     auto on = Mapping::defaults(), off = on;
     on.invert_camera_y = true;
+    on.invert_camera_x = true;
     constexpr unsigned rounds = 2048;
     std::barrier phase(3);
     auto writer = [&](Mapping m) {
@@ -899,6 +1022,7 @@ static void test_live_camera_invert_publication() {
         phase.arrive_and_wait();
         phase.arrive_and_wait();
         CHECK(current().invert_camera_y == invert_camera_y());
+        CHECK(current().invert_camera_x == invert_camera_x());
     }
     first.join();
     second.join();
@@ -1352,6 +1476,77 @@ static void test_shortcuts() {
     raw[kPadDUp] = 1; CHECK(poll.poll(m, raw, game) == std::vector<int>{kPhoto});
     m.shortcuts[kMute].hold = kPadDUp; m.shortcuts[kMute].button = kPadOptions;
     CHECK(shortcut_conflict(m, kPhoto) && shortcut_conflict(m, kMute));
+    {
+        // #666 follow-up: Switch first-person aiming, unbound by default (no key, no button: nothing changes)
+        const Mapping d = Mapping::defaults();
+        CHECK(std::string(shortcut_info(kAimStick).id) == "AimStick" && kAimStick == kShowHud - 1);
+        CHECK(d.shortcuts[kAimStick] == ShortcutBinding{});
+        CHECK(shortcut_defaults()[kAimStick] == ShortcutBinding{});
+        CHECK(to_json(d).find("\"AimStick\": {\"keys\": [{\"key\": null, \"modifiers\": 0}, {\"key\": null, "
+                              "\"modifiers\": 0}], \"hold\": \"\", \"button\": \"\"}") != std::string::npos);
+        // a file from before it: unbound, the rest as saved
+        Mapping old = d; old.shortcuts[kMute].keys[0] = {kVK_ANSI_K};
+        std::string text = to_json(old);
+        const size_t at = text.find(",\n    \"AimStick\"");
+        CHECK(at != std::string::npos);
+        text.erase(at, text.find('}', text.find("\"button\"", at)) + 1 - at);
+        CHECK(text.find("AimStick") == std::string::npos);
+        Mapping back;
+        CHECK(from_json(text, back) && back == old);
+        // bound to L3 (the Wii U's left stick click keeps its own L3 binding: no conflict), a key and a combination:
+        // the round trip keeps them
+        Mapping a = d;
+        CHECK(a.pad[kStickLClick] == kPadL3);
+        a.shortcuts[kAimStick].button = kPadL3;
+        a.shortcuts[kAimStick].keys = {ShortcutKey{kVK_F7}, ShortcutKey{kVK_ANSI_J, kModCtrl}};
+        CHECK(!shortcut_conflict(a, kAimStick));
+        CHECK(shortcut_for_key(a, kVK_F7, 0) == kAimStick && shortcut_for_key(a, kVK_ANSI_J, kModCtrl) == kAimStick);
+        CHECK(shortcut_for_key(a, kVK_ANSI_J, 0) != kAimStick);
+        CHECK(from_json(to_json(a), back) && back == a && back.shortcuts[kAimStick].button == kPadL3);
+        Mapping combo = d;
+        combo.shortcuts[kAimStick].hold = kPadLB; combo.shortcuts[kAimStick].button = kPadL3;
+        CHECK(!shortcut_conflict(combo, kAimStick));
+        CHECK(from_json(to_json(combo), back) && back == combo);
+        // L3 alone: one activation per press, and the game does not get L3 while it is held
+        float r[kPadCount]{}, g[kPadCount]{}; ShortcutPoll p;
+        r[kPadL3] = 1; r[kPadA] = 1; std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g) == std::vector<int>{kAimStick});
+        CHECK(g[kPadL3] == 0 && g[kPadA] == 1);
+        std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g).empty() && g[kPadL3] == 0);  // held: no repeat
+        r[kPadL3] = 0; std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g).empty());
+        r[kPadL3] = 1; CHECK(p.poll(a, r, g) == std::vector<int>{kAimStick});
+        // the hold-and-press combination: LB alone reaches the game, LB + L3 switches and takes both
+        ShortcutPoll pc; float rc[kPadCount]{}, gc[kPadCount]{};
+        rc[kPadLB] = 1; std::copy(std::begin(rc), std::end(rc), gc);
+        CHECK(pc.poll(combo, rc, gc).empty() && gc[kPadLB] == 1);
+        rc[kPadL3] = 1; std::copy(std::begin(rc), std::end(rc), gc);
+        CHECK(pc.poll(combo, rc, gc) == std::vector<int>{kAimStick} && gc[kPadLB] == 0 && gc[kPadL3] == 0);
+        // a binding another shortcut has is a conflict, as for the others
+        a.shortcuts[kMute].button = kPadL3;
+        CHECK(shortcut_conflict(a, kAimStick) && shortcut_conflict(a, kMute));
+    }
+    {
+        // #453: Show HUD, unbound by default. The right-stick click the request suggested is not free (the game's R3
+        // toggles first person, and a shortcut's button doesn't reach the game while held); D-pad down is (the game
+        // doesn't use it while Link plays): bound there it keeps the game's own binding, no conflict
+        const Mapping d = Mapping::defaults();
+        CHECK(std::string(shortcut_info(kShowHud).id) == "ShowHud" && kShowHud == kShortcutCount - 1);
+        CHECK(d.shortcuts[kShowHud] == ShortcutBinding{} && shortcut_defaults()[kShowHud] == ShortcutBinding{});
+        CHECK(free_in_play(kDDown) && d.pad[kDDown] == kPadDDown);
+        for (int other = 0; other < kShortcutCount; ++other) CHECK(d.shortcuts[other].button != kPadDDown && d.shortcuts[other].hold != kPadDDown);
+        Mapping a = d;
+        a.shortcuts[kShowHud].button = kPadDDown;
+        CHECK(!shortcut_conflict(a, kShowHud));
+        Mapping back;
+        CHECK(from_json(to_json(a), back) && back == a && back.shortcuts[kShowHud].button == kPadDDown);
+        float r[kPadCount]{}, g[kPadCount]{}; ShortcutPoll p;
+        r[kPadDDown] = 1; std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g) == std::vector<int>{kShowHud} && g[kPadDDown] == 0);
+        std::copy(std::begin(r), std::end(r), g);
+        CHECK(p.poll(a, r, g).empty());  // held: once per press
+    }
 }
 
 // Settings sizes by screen (mobile_ui.h): phones a compact layout, tablets and handhelds as before, desktop as before
@@ -1434,6 +1629,361 @@ static void test_virtual_actions() {
     a.buttons = input::kA; a.lx = .2f; b.virt = input::kVirtJump; b.lx = -.9f; b.ry = .5f;
     auto s = combine(a, b);
     CHECK(s.buttons == input::kA && s.virt == input::kVirtJump && s.lx == -.9f && s.ry == .5f);
+}
+
+// issue #626: the slow walk, a third virtual action that scales the left stick while held
+static void test_stick_readout() {
+    // issue #854: a receiver that delivers 0.91 up: the preview says so, and the length after the 15% dead zone
+    Mapping m = Mapping::defaults();
+    float v[kPadCount] = {};
+    CHECK(stick_readout(v, false, 0, 0).empty());  // at rest: nothing
+    v[kPadLSUp] = 0.9072f;
+    v[kPadLSRight] = 0.01f;  // drift below 0.02: left out
+    input::PadState s = controller_state(m, v);
+    CHECK(std::fabs(s.ly - 0.8908f) < 1e-3f);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 0.89");
+    v[kPadLSRight] = 0.42f;  // two directions: both raw, then the length
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly).rfind("\u21910.91 \u21920.42 \u00B7 ", 0) == 0);
+    CHECK(stick_readout(v, true, 0, 0).empty());  // the right stick rests
+    // with Left stick range 112% the same stick reaches full
+    m.left_range = 1.12f;
+    v[kPadLSRight] = 0;
+    s = controller_state(m, v);
+    CHECK(stick_readout(v, false, s.lx, s.ly) == "\u21910.91 \u00B7 1.00");
+}
+
+static void test_slow_walk() {
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    Mapping m = Mapping::defaults();
+    CHECK(is_virtual(kSlowWalk) && !is_jump(kSlowWalk) && is_jump(kJump) && is_jump(kMoonJump));
+    CHECK(action_bit(kSlowWalk) == 0 && action_virtual(kSlowWalk) == input::kVirtSlowWalk);
+    CHECK(action_from_id("SlowWalk") == kSlowWalk && std::string(action_label(kSlowWalk)) == "Slow walk (hold)");
+    // unbound by default: Left Shift, the usual walk key, is the keyboard's ZL
+    CHECK(m.keys[kZL][0] == kVK_Shift);
+    CHECK(m.keys[kSlowWalk][0] == kNoKey && m.keys[kSlowWalk][1] == kNoKey && m.pad[kSlowWalk] == kPadNone);
+    CHECK(m.slow_walk_share == kDefaultSlowWalk && kDefaultSlowWalk == 0.3f);
+    // bound to G: a full-tilt keyboard diagonal ends at the share (0.3 of length 1), direction kept
+    m.keys[kSlowWalk] = {kVK_ANSI_G, kNoKey};
+    CHECK(!has_conflict(m, kSlowWalk) && conflict_count(m) == 0);
+    auto k = press(m, {kVK_ANSI_W, kVK_ANSI_D, kVK_ANSI_G});
+    CHECK(k.buttons == 0 && k.virt == input::kVirtSlowWalk);
+    apply_slow_walk(k, m.slow_walk_share);
+    CHECK(near(std::sqrt(k.lx * k.lx + k.ly * k.ly), 0.3f) && near(k.lx, k.ly));
+    k = press(m, {kVK_ANSI_W});
+    apply_slow_walk(k, m.slow_walk_share);  // not held: unchanged
+    CHECK(k.ly == 1 && k.lx == 0);
+    // a controller at full tilt, after its dead zone and range: the share too
+    m.pad[kSlowWalk] = kPadRB;  // (R1 is the Wii U's R: a conflict, but it still works)
+    m.left_range = 1.5f;
+    float v[kPadCount] = {};
+    v[kPadLSLeft] = 1.0f;
+    v[kPadRB] = 1.0f;
+    auto c = controller_state(m, v);
+    CHECK(c.virt == input::kVirtSlowWalk && c.lx == -1.0f);
+    apply_slow_walk(c, m.slow_walk_share);
+    CHECK(near(c.lx, -0.3f) && c.ly == 0);
+    // a half tilt walks at the share of that; the right stick is never touched
+    v[kPadLSLeft] = 0.5f;
+    v[kPadRSUp] = 1.0f;
+    m.left_range = 1.0f;
+    m.deadzone = 0;
+    c = controller_state(m, v);
+    apply_slow_walk(c, 0.5f);
+    CHECK(near(c.lx, -0.25f) && c.ry == 1.0f);
+    // the share is clamped to 10..90 %
+    input::PadState s;
+    s.virt = input::kVirtSlowWalk; s.lx = 1;
+    apply_slow_walk(s, 0.01f);
+    CHECK(near(s.lx, kMinSlowWalk));
+    s.lx = 1; apply_slow_walk(s, 2.0f);
+    CHECK(near(s.lx, kMaxSlowWalk));
+    // its bit rides with keyboard and controllers like the jumps (combine), never a game button
+    input::PadState a, b;
+    a.lx = 1; b.virt = input::kVirtSlowWalk;
+    auto both = combine(a, b);
+    apply_slow_walk(both, 0.3f);
+    CHECK(near(both.lx, 0.3f) && both.buttons == 0);
+    // it shares no input with the jumps (holding it would also jump) but may share L or d-pad down
+    Mapping j = Mapping::defaults();
+    j.keys[kSlowWalk] = {kVK_ANSI_Q, kNoKey};
+    CHECK(has_conflict(j, kSlowWalk));
+    j.keys[kJump] = j.keys[kMoonJump] = {kVK_ANSI_G, kNoKey};
+    CHECK(!has_conflict(j, kSlowWalk));  // alone with the Wii U's L on Q
+    j.pad[kSlowWalk] = kPadDDown;
+    CHECK(!has_conflict(j, kSlowWalk));
+    // in play a held slow walk on L's input keeps L back (it acts whenever held), as a jump does
+    CHECK(play_buttons(j, input::kL, true, input::kVirtSlowWalk) == 0);
+    CHECK(play_buttons(j, input::kL, false, input::kVirtSlowWalk) == input::kL);
+    // moving Jump off L1 does not take the slow walk along (only the moon jump follows the jump)
+    Mapping f = Mapping::defaults();
+    f.pad[kSlowWalk] = kPadLB;
+    CHECK(bind_virtual(f, kJump, kPadR3, Displace::kTakeOff));
+    CHECK(f.pad[kSlowWalk] == kPadLB);
+    // a slow walk on a face button leaves the prompt look alone (it reads only A, B, X, Y)
+    Mapping p = Mapping::defaults(), q = p;
+    q.pad[kSlowWalk] = kPadA;  // shared with the Wii U's B: a conflict the page shows, not a new look
+    for (PadFamily fam : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo})
+        CHECK(prompt_style(q, fam) == prompt_style(p, fam));
+    CHECK(hud_spots(q) == hud_spots(p) && face_layout(q) == face_layout(p));
+    // JSON: the share only when not the default; older files keep 30 %; out of range is clamped
+    std::string err;
+    Mapping r, w = Mapping::defaults();
+    std::string text = to_json(w);
+    CHECK(text.find("slow_walk_share") == std::string::npos);
+    CHECK(text.find("\"SlowWalk\": []") != std::string::npos && text.find("\"SlowWalk\": null") != std::string::npos);
+    w.slow_walk_share = 0.45f;
+    w.keys[kSlowWalk] = {kVK_ANSI_G, kNoKey};
+    w.pad[kSlowWalk] = kPadR3;
+    text = to_json(w);
+    CHECK(text.find("\"slow_walk_share\": 0.45") != std::string::npos);
+    CHECK(from_json(text, r, &err) && err.empty() && r == w);
+    CHECK(from_json(R"({"version":2,"options":{"format":2}})", r, &err) && r.slow_walk_share == kDefaultSlowWalk);
+    CHECK(r.keys[kSlowWalk][0] == kNoKey && r.pad[kSlowWalk] == kPadNone);
+    CHECK(from_json(R"({"version":2,"options":{"format":2,"slow_walk_share":5}})", r, &err) && r.slow_walk_share == kMaxSlowWalk);
+    CHECK(from_json(R"({"version":2,"options":{"format":2,"slow_walk_share":0}})", r, &err) && r.slow_walk_share == kMinSlowWalk);
+    // format 1: Jump and the moon jump take L's inputs; the slow walk stays unbound
+    CHECK(from_json(R"({"keyboard":{"L":["R"]}})", r, &err));
+    CHECK(r.keys[kJump][0] == r.keys[kL][0] && r.keys[kSlowWalk][0] == kNoKey && r.pad[kSlowWalk] == kPadNone);
+    // a GameCube preset saved before the slow walk (one action less in "previous") still restores
+    Mapping g = Mapping::defaults();
+    apply_gamecube(g);
+    std::string saved = to_json(g);
+    const std::string tail = ", \"" + std::string(pad_id(kPadNone)) + "\"]";
+    // (three actions less: the slow walk and the two menu bindings of issue #858 came later)
+    for (int i = 0; i < 3; i++) {
+        const size_t at = saved.find(tail, saved.find("\"previous\""));
+        CHECK(at != std::string::npos);
+        saved.replace(at, tail.size(), "]");
+    }
+    CHECK(from_json(saved, r, &err) && r.preset.saved);
+    CHECK(restore_pad_preset(r) && r.pad == Mapping::defaults().pad);
+}
+
+// issue #858: Menu confirm / Menu back, the menus' A and B on inputs of their own
+static void test_menu_bindings() {
+    const uint32_t A = input::kA, B = input::kB, X = input::kX, Y = input::kY;
+    CHECK(is_menu(kMenuConfirm) && is_menu(kMenuBack) && !is_menu(kA) && !is_virtual(kMenuConfirm));
+    CHECK(menu_target(kMenuConfirm) == kA && menu_target(kMenuBack) == kB);
+    CHECK(action_bit(kMenuConfirm) == 0 && action_virtual(kMenuBack) == 0);
+    CHECK(action_from_id("MenuConfirm") == kMenuConfirm && action_from_id("MenuBack") == kMenuBack);
+    CHECK(std::string(action_label(kMenuConfirm)) == "Menu confirm" && std::string(action_label(kMenuBack)) == "Menu back");
+    // defaults: unbound, and every input gives the menus exactly what it gives play (no change)
+    const Mapping d = Mapping::defaults();
+    CHECK(d.pad[kMenuConfirm] == kPadNone && d.pad[kMenuBack] == kPadNone);
+    CHECK(d.keys[kMenuConfirm][0] == kNoKey && d.keys[kMenuBack][1] == kNoKey);
+    CHECK(conflict_count(d) == 0);
+    for (int p = 1; p < kPadCount; p++) {
+        float v[kPadCount] = {};
+        v[p] = 1;
+        const auto s = controller_state(d, v);
+        CHECK(s.menu_on == 0 && s.menu_off == 0 && menu_buttons(s) == s.buttons);
+    }
+    for (int k = 0; k < 256; k++) {
+        const auto s = press(d, {k});
+        CHECK(s.menu_on == 0 && s.menu_off == 0);
+    }
+    // the issue's set-up on an Xbox pad by position (south = Wii U B, east = A, west = Y, north = X): the sword
+    // (B) on north instead, X on south; menus confirm on south and go back on east
+    Mapping m = d;
+    m.pad[kB] = kPadY;   // north: the sword in play
+    m.pad[kX] = kPadA;   // south: an item in play
+    m.pad[kMenuConfirm] = kPadA;
+    m.pad[kMenuBack] = kPadB;
+    CHECK(!has_conflict(m, kMenuConfirm) && !has_conflict(m, kMenuBack) && conflict_count(m) == 0);
+    auto pad = [&](const Mapping& mm, std::initializer_list<int> held) {
+        float v[kPadCount] = {};
+        for (int p : held) v[p] = 1;
+        return controller_state(mm, v);
+    };
+    auto south = pad(m, {kPadA}), east = pad(m, {kPadB}), north = pad(m, {kPadY});
+    CHECK(south.buttons == X && menu_buttons(south) == A);   // play: the item; menus: confirm only
+    CHECK(east.buttons == A && menu_buttons(east) == B);     // play: A (action); menus: back
+    CHECK(north.buttons == B && menu_buttons(north) == X);   // play: the sword; menus: X, moved off south (item menu)
+    {
+        const auto v = menu_view(m.pad);
+        CHECK(v[kA] == kPadA && v[kB] == kPadB && v[kX] == kPadY && v[kY] == kPadX);
+        CHECK(v[kMenuConfirm] == kPadNone && v[kMenuBack] == kPadNone);
+        for (int a = kL; a < kScreenshot; a++) CHECK(v[a] == m.pad[a]);  // the rest unchanged
+        CHECK(menu_view(d.pad) == ([&] { auto x = d.pad; return x; })());  // no menu bindings: unchanged
+    }
+    CHECK(menu_buttons(pad(m, {kPadX})) == Y);               // west stays Y in both
+    CHECK(menu_buttons(pad(m, {kPadA, kPadB})) == (A | B));
+    // a confirm on a button no game action uses: only the menus read it
+    Mapping p = d;
+    p.pad[kMenuConfirm] = kPadRightPaddle1;
+    auto paddle = pad(p, {kPadRightPaddle1});
+    CHECK(paddle.buttons == 0 && menu_buttons(paddle) == A);
+    CHECK(menu_buttons(pad(p, {kPadB})) == 0 && pad(p, {kPadB}).buttons == A);  // A's own input: play only
+    CHECK(menu_buttons(pad(p, {kPadA})) == B);  // Menu back unbound: B's input still goes back
+    // keyboard: the same per key; an unbound key slot leaves A's keys confirming
+    Mapping k = d;
+    k.keys[kMenuConfirm] = {kVK_ANSI_I, kNoKey};  // I: the Wii U's Y in play
+    auto i = press(k, {kVK_ANSI_I});
+    CHECK(i.buttons == Y && menu_buttons(i) == A);
+    auto kk = press(k, {kVK_ANSI_K});
+    CHECK(kk.buttons == A && menu_buttons(kk) == Y);  // A's freed key carries Y (moved off I) in menus
+    CHECK(menu_key_view(k)[kY][0] == kVK_ANSI_K && menu_key_view(k)[kA][0] == kVK_ANSI_I);
+    CHECK(menu_buttons(press(k, {kVK_ANSI_J})) == B);
+    // the keyboard's binding does not change a controller's (and the other way round)
+    CHECK(menu_buttons(pad(k, {kPadB})) == A && menu_buttons(press(m, {kVK_ANSI_K})) == A);
+    // combine / merge_buttons: each device's own menu buttons add up
+    {
+        const auto both = combine(south, pad(d, {kPadY}));  // a second pad (default) holds its X (north)
+        CHECK(both.buttons == X && menu_buttons(both) == (A | X));
+        input::PadState s = pad(m, {kPadA});
+        merge_buttons(s, press(d, {kVK_ANSI_L}));  // the keyboard's X
+        CHECK(s.buttons == X && menu_buttons(s) == (A | X));
+        input::PadState t = press(d, {kVK_ANSI_K});
+        merge_buttons(t, east);
+        CHECK(t.buttons == A && menu_buttons(t) == (A | B));
+    }
+    // Start as a modifier (GameCube chords) holds the menu buttons back alike
+    {
+        Mapping g = d;
+        g.pad[kMenuConfirm] = kPadMenu;
+        g.pad[kHome] = kPadStartRight;
+        StartGate gate;
+        float v[kPadCount] = {};
+        v[kPadMenu] = 1;
+        auto s = gate.read(g, v, 1.0);
+        CHECK(s.buttons == 0 && menu_buttons(s) == 0);  // held: a modifier
+        v[kPadMenu] = 0;
+        s = gate.read(g, v, 1.05);
+        CHECK(s.buttons == input::kPlus && menu_buttons(s) == A);  // the tap: Plus in play, confirm in menus
+    }
+    // MenuGate: menus read the menu buttons, play the buttons
+    {
+        MenuGate g;
+        CHECK(g.apply(south, false) == A);
+        // the message closes with south still held: play does not get its item until it is let go
+        CHECK(g.apply(south, true) == 0);
+        CHECK(g.apply(south, true) == 0);
+        input::PadState none;
+        CHECK(g.apply(none, true) == 0);
+        CHECK(g.apply(south, true) == X);  // pressed again: the item
+        // an item held when a menu opens does not confirm in it until let go
+        CHECK(g.apply(south, false) == 0);
+        CHECK(g.apply(none, false) == 0 && g.apply(south, false) == A);
+        // a button the bindings do not change is never held back
+        MenuGate h;
+        auto west = pad(m, {kPadX});
+        CHECK(h.apply(west, true) == Y && h.apply(west, false) == Y && h.apply(west, true) == Y);
+        // defaults: nothing held back at any change
+        MenuGate z;
+        auto a = pad(d, {kPadB});
+        CHECK(z.apply(a, false) == A && z.apply(a, true) == A && z.apply(a, false) == A);
+        // a fresh press on the very poll of a change counts when the bindings do not move it
+        MenuGate f;
+        CHECK(f.apply(none, false) == 0 && f.apply(a, true) == A);
+    }
+    // the overlay's confirm / back / X / Y inputs
+    CHECK(menu_faces(d.pad) == (std::array<int, 4>{kPadB, kPadA, kPadY, kPadX}));
+    CHECK(menu_faces(m.pad) == (std::array<int, 4>{kPadA, kPadB, kPadY, kPadX}));  // X's south moves to the freed north
+    {
+        // only confirm bound, on B's input (south by position): back takes A's input (east), the two swap
+        Mapping o = d;
+        o.pad[kMenuConfirm] = kPadA;
+        CHECK(menu_pads(o.pad) == (std::array<int, 2>{kPadA, kPadB}));
+        CHECK(menu_faces(o.pad) == (std::array<int, 4>{kPadA, kPadB, kPadY, kPadX}));
+        CHECK(menu_buttons(pad(o, {kPadA})) == A && menu_buttons(pad(o, {kPadB})) == B);
+        CHECK(pad(o, {kPadA}).buttons == B && pad(o, {kPadB}).buttons == A);  // play unchanged
+        Mapping ob = d;  // the same from the other side: back on A's input
+        ob.pad[kMenuBack] = kPadB;
+        CHECK(menu_pads(ob.pad) == (std::array<int, 2>{kPadA, kPadB}));
+        CHECK(menu_buttons(pad(ob, {kPadA})) == A && menu_buttons(pad(ob, {kPadB})) == B);
+        // keyboard: confirm on J (B's key) gives back K and Space (A's keys)
+        Mapping ok = d;
+        ok.keys[kMenuConfirm] = {kVK_ANSI_J, kNoKey};
+        CHECK(menu_keys(ok)[1] == ok.keys[kA]);
+        CHECK(menu_buttons(press(ok, {kVK_ANSI_J})) == A && menu_buttons(press(ok, {kVK_Space})) == B);
+        CHECK(menu_buttons(press(ok, {kVK_ANSI_K})) == B && press(ok, {kVK_ANSI_K}).buttons == A);
+        // confirm elsewhere: no swap, back stays B's
+        CHECK(menu_pads(p.pad) == (std::array<int, 2>{kPadRightPaddle1, kPadNone}));
+        Mapping q = d;
+        q.pad[kMenuConfirm] = kPadY;  // confirm on north, X's input: X moves to the freed east (A's input)
+        CHECK(menu_faces(q.pad) == (std::array<int, 4>{kPadY, kPadA, kPadB, kPadX}));
+        Mapping n;
+        n.pad.fill(kPadNone);
+        CHECK(menu_faces(n.pad) == (std::array<int, 4>{kPadB, kPadA, kPadY, kPadX}));  // unbound: by position
+    }
+    // conflicts: a menu binding shares with play's buttons, not with the other menu binding or the screenshot
+    {
+        Mapping c = d;
+        c.pad[kMenuConfirm] = c.pad[kMenuBack] = kPadRB;
+        CHECK(has_conflict(c, kMenuConfirm) && has_conflict(c, kMenuBack));
+        c.pad[kMenuBack] = kPadNone;
+        CHECK(!has_conflict(c, kMenuConfirm));
+        c.keys[kMenuConfirm] = c.keys[kScreenshot];
+        CHECK(has_conflict(c, kMenuConfirm));
+        c.keys[kMenuConfirm] = {kVK_Return, kNoKey};  // Plus's key: fine (only the menus read it as confirm)
+        CHECK(!has_conflict(c, kMenuConfirm));
+    }
+    // JSON: saved and read back; older files (no entries) keep them unbound; GameCube's preset clears them
+    {
+        std::string err;
+        Mapping r, w = m;
+        w.keys[kMenuBack] = {kVK_ANSI_G, kVK_Escape};
+        const std::string text = to_json(w);
+        CHECK(text.find("\"MenuConfirm\": \"" + std::string(pad_id(kPadA)) + "\"") != std::string::npos);
+        CHECK(from_json(text, r, &err) && err.empty() && r == w);
+        CHECK(from_json(R"({"version":2,"options":{"format":2}})", r, &err) && r.pad[kMenuConfirm] == kPadNone &&
+              r.keys[kMenuBack][0] == kNoKey);
+        Mapping g = w;
+        apply_gamecube(g);
+        CHECK(g.pad[kMenuConfirm] == kPadNone && g.pad[kMenuBack] == kPadNone);
+        CHECK(restore_pad_preset(g) && g.pad == w.pad);
+        // a GameCube preset saved before the menu bindings (two actions less) restores, menus unbound
+        Mapping h = d;
+        apply_gamecube(h);
+        std::string saved = to_json(h);
+        const std::string tail = ", \"" + std::string(pad_id(kPadNone)) + "\"]";
+        for (int i = 0; i < 2; i++) {
+            const size_t at = saved.find(tail, saved.find("\"previous\""));
+            CHECK(at != std::string::npos);
+            saved.replace(at, tail.size(), "]");
+        }
+        CHECK(from_json(saved, r, &err) && r.preset.saved && restore_pad_preset(r) && r.pad == d.pad);
+        // a controller's own bindings carry them too
+        Mapping pr = d;
+        Mapping::Controller c;
+        c.guid = "03000000de280000ff11000001000000";
+        c.name = "Pad";
+        c.pad = m.pad;
+        pr.controllers.push_back(c);
+        CHECK(from_json(to_json(pr), r, &err) && r.controllers.size() == 1 && r.controllers[0].pad[kMenuConfirm] == kPadA);
+    }
+    // the button pictures: in play the menu bindings change nothing; in menus (menu_prompt_view) the A picture is
+    // Menu confirm's button
+    {
+        Mapping q = d;
+        q.pad[kMenuConfirm] = kPadA;
+        q.pad[kMenuBack] = kPadB;
+        for (PadFamily fam : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo})
+            CHECK(prompt_style(q, fam) == prompt_style(d, fam));
+        const auto play = prompt_style(d, PadFamily::kXbox), menus = prompt_style(menu_prompt_view(q), PadFamily::kXbox);
+        CHECK(play.buttons[0] == 1 && play.buttons[1] == 0);    // play: A is the right button, B the bottom one
+        CHECK(menus.buttons[0] == 0 && menus.buttons[1] == 1);  // menus: A (confirm) bottom, B (back) right
+        CHECK(prompt_style(menu_prompt_view(d), PadFamily::kXbox) == play);  // no menu bindings: the same
+        Mapping kq = d;
+        kq.keys[kMenuConfirm] = {kVK_ANSI_G, kNoKey};
+        CHECK(prompt_key_label(menu_prompt_view(kq), kA) == "G" && prompt_key_label(kq, kA) == "K");
+        // the hosts report the context; only a set with menu bindings rebuilds the prompts
+        set_current(d, false);
+        uint32_t g0 = generation();
+        set_menu_context(true);
+        CHECK(menu_context() && generation() == g0);
+        set_menu_context(false);
+        set_current(q, false);
+        g0 = generation();
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);
+        set_menu_context(true);
+        CHECK(generation() == g0 + 1);  // no change: no rebuild
+        set_menu_context(false);
+        CHECK(generation() == g0 + 2 && !menu_context());
+        set_current(Mapping::defaults(), false);
+    }
 }
 
 static void test_play_buttons() {
@@ -1528,6 +2078,189 @@ static void test_displace_rules() {
     Mapping a = Mapping::defaults();
     a.face_auto = true;
     CHECK(bind_virtual(a, kJump, a.pad[kA], Displace::kMove) && !a.face_auto);
+}
+
+// Jump anywhere / the moon jump on a face button: the game action there moves off the faces (L1,
+// d-pad down, or off). The prompts must look exactly as they did before the remap: style, colours,
+// letters and by-label placement, for any explicit choice.
+// #584: Nintendo prompts: the letters printed on a pad with A right, B bottom, X top and Y left, each in
+// its place there, in the chosen colours.
+static void test_nintendo_prompts() {
+    using A4 = std::array<int, 4>;
+    constexpr A4 same = {0, 1, 2, 3}, swapped = {1, 0, 3, 2};
+    const auto families = {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo};
+    Mapping m = Mapping::defaults();
+    m.prompts = Mapping::Prompts::kNintendo;
+    CHECK(std::string(prompts_label(m.prompts)) == "Nintendo");
+    for (PadFamily f : families) {
+        // by position: A (roll) on the right, B (sword) at the bottom, as the game draws them
+        apply_face_layout(m, FaceLayout::kPosition);
+        PromptStyle s = prompt_style(m, f);
+        CHECK(s.face == FaceStyle::kXbox && s.active() && s.buttons == same && s.spots == same && !s.positions);
+        CHECK(s.shoulders == ShoulderStyle::kOriginal && s.colours && !s.gamecube_colours && s.text_colours);
+        // by label: a pad that names its inputs by the printed letters shows the same; on a pad known as a
+        // Nintendo one the bottom button (printed B) is the Wii U's A, and the prompt says so
+        apply_face_layout(m, FaceLayout::kLabels);
+        s = prompt_style(m, f);
+        const A4 want = f == PadFamily::kNintendo ? swapped : same;
+        CHECK(s.face == FaceStyle::kXbox && s.buttons == want && s.spots == want && !s.positions);
+        CHECK(s.shoulders == ShoulderStyle::kOriginal);
+        CHECK(recovered_face_layout(m) == FaceLayout::kPosition);  // the Controls drawings: A right, B bottom
+        // custom: the sword on the left button (printed Y), the Y item on the bottom one (printed B)
+        apply_face_layout(m, FaceLayout::kPosition);
+        std::swap(m.pad[kB], m.pad[kY]);
+        s = prompt_style(m, f);
+        CHECK(s.buttons == (A4{0, 3, 2, 1}) && s.spots == s.buttons);
+        // any four faces: the letter and its place are those of the bound button's position
+        A4 order = same;
+        do {
+            if (order == same) continue;  // by label, above
+            for (int i = 0; i < 4; ++i) m.pad[kA + i] = kPadA + order[i];
+            s = prompt_style(m, f);
+            for (int i = 0; i < 4; ++i) CHECK(s.buttons[i] == (order[i] ^ 1) && s.spots[i] == hud_spots(m)[i]);
+        } while (std::next_permutation(order.begin(), order.end()));
+        // Jump anywhere on a face button leaves the look as it was
+        for (FaceLayout l : {FaceLayout::kPosition, FaceLayout::kLabels}) {
+            apply_face_layout(m, l);
+            const PromptStyle before = prompt_style(m, f);
+            Mapping j = m;
+            j.pad[kJump] = j.pad[kX];
+            j.pad[kX] = kPadLB;
+            CHECK(prompt_style(j, f) == before);
+        }
+        // bindings that cannot describe four buttons: the game's own icons, the colour options dimmed
+        apply_face_layout(m, FaceLayout::kPosition);
+        Mapping bad = m;
+        bad.pad[kX] = kPadLB;
+        s = prompt_style(bad, f);
+        CHECK(!s.active() && s.buttons == same && s.spots == same && !face_colours_apply(s) && !text_colours_apply(s));
+        // the device in use does not matter: only Automatic follows it
+        CHECK(prompt_style(m, f, InputDevice::kKeyboardMouse) == prompt_style(m, f));
+    }
+    // the colour choices: the palette and the words follow them, letters and places stay
+    for (auto c : {Mapping::FaceColours::kOff, Mapping::FaceColours::kXbox, Mapping::FaceColours::kGameCube})
+        for (bool text : {true, false}) {
+            m.face_colours = c;
+            m.prompt_text_colours = text;
+            const PromptStyle s = prompt_style(m, PadFamily::kXbox);
+            CHECK(s.buttons == same && s.spots == same);
+            CHECK(s.colours == (c != Mapping::FaceColours::kOff) && s.gamecube_colours == (c == Mapping::FaceColours::kGameCube));
+            CHECK(s.text_colours == text && face_colours_apply(s) && text_colours_apply(s) && !face_colours_shapes(m, s));
+        }
+    for (const char* note : {face_colours_note(), text_colours_note()})  // shown where the options are dimmed
+        CHECK(std::string(note) == "Xbox, Nintendo and PlayStation looks only");
+    // a fixed shoulder choice still wins
+    m.shoulder_names = Mapping::ShoulderNames::kXbox;
+    CHECK(prompt_style(m, PadFamily::kUnknown).shoulders == ShoulderStyle::kXbox);
+    // controls.json
+    m = Mapping::defaults();
+    m.prompts = Mapping::Prompts::kNintendo;
+    const std::string text = to_json(m);
+    CHECK(text.find("\"button_prompts\": \"nintendo\"") != std::string::npos);
+    Mapping r;
+    std::string err;
+    CHECK(from_json(text, r, &err) && err.empty() && r == m);
+    // older files keep their look: every value saved before reads as it did
+    for (auto [id, p] : {std::pair{"auto", Mapping::Prompts::kAuto}, std::pair{"original", Mapping::Prompts::kOriginal},
+                         std::pair{"xbox", Mapping::Prompts::kXbox}, std::pair{"playstation", Mapping::Prompts::kPlayStation},
+                         std::pair{"gamecube", Mapping::Prompts::kGameCube}, std::pair{"keyboard", Mapping::Prompts::kKeyboard}}) {
+        CHECK(from_json(std::string("{\"options\": {\"button_prompts\": \"") + id + "\"}}", r, &err) && err.empty() && r.prompts == p);
+    }
+    CHECK(from_json("{\"options\": {}}", r, &err) && r.prompts == Mapping::Prompts::kAuto);
+    // Automatic never picks it
+    for (PadFamily f : families) {
+        const PromptStyle s = prompt_style(Mapping::defaults(), f);
+        CHECK(s.face == (f == PadFamily::kXbox ? FaceStyle::kXbox : f == PadFamily::kPlayStation ? FaceStyle::kPlayStation : FaceStyle::kOriginal));
+    }
+}
+
+static void test_prompt_after_jump_remap() {
+    for (auto layout : {FaceLayout::kPosition, FaceLayout::kLabels}) {
+        Mapping base = Mapping::defaults();
+        apply_face_layout(base, layout);
+        base.prompts = Mapping::Prompts::kXbox;
+        const PromptStyle expected = prompt_style(base, PadFamily::kXbox);
+        CHECK(recovered_face_layout(base) == layout);
+        for (int host = kPadA; host <= kPadY; ++host)
+            for (auto how : {Displace::kMove, Displace::kMoveToL1, Displace::kMoveToDDown, Displace::kTakeOff}) {
+                Mapping m = base;
+                CHECK(bind_virtual(m, kJump, host, how));
+                const PromptStyle got = prompt_style(m, PadFamily::kXbox);
+                CHECK(got.face == expected.face && got.buttons == expected.buttons && got.spots == expected.spots &&
+                      got.positions == expected.positions && got.colours == expected.colours &&
+                      got.text_colours == expected.text_colours);
+                m.face_colours = Mapping::FaceColours::kOff;
+                CHECK(prompt_style(m, PadFamily::kXbox).colours == false);
+                m.face_colours = Mapping::FaceColours::kXbox;
+                m.prompts = Mapping::Prompts::kPlayStation;
+                const PromptStyle ps = prompt_style(m, PadFamily::kXbox);
+                CHECK(ps.face == FaceStyle::kPlayStation && ps.buttons == expected.buttons &&
+                      ps.spots == expected.spots && ps.positions == expected.positions);
+                m.prompts = Mapping::Prompts::kGameCube;
+                CHECK(prompt_style(m, PadFamily::kXbox).face == FaceStyle::kGameCube);
+                m.prompts = Mapping::Prompts::kAuto;
+                CHECK(prompt_style(m, PadFamily::kXbox).face == FaceStyle::kXbox);
+                CHECK(recovered_face_layout(m) == layout);  // the Controls drawings keep it
+                Mapping n = base;
+                CHECK(bind_virtual(n, kMoonJump, host, how));
+                const PromptStyle moon = prompt_style(n, PadFamily::kXbox);
+                CHECK(moon.face == expected.face && moon.buttons == expected.buttons && moon.positions == expected.positions);
+                CHECK(recovered_face_layout(n) == layout);
+            }
+    }
+    // a face really gone, with no virtual action on the free button: the bindings cannot describe
+    // a four-button picture, so the game's own icons are used even with an explicit choice
+    Mapping off = Mapping::defaults();
+    off.prompts = Mapping::Prompts::kXbox;
+    off.pad[kA] = kPadLB;
+    CHECK(face_layout(off) == FaceLayout::kCustom);
+    const PromptStyle off_style = prompt_style(off, PadFamily::kXbox);
+    CHECK(off_style.face == FaceStyle::kOriginal && !off_style.positions &&
+          off_style.buttons == (std::array<int, 4>{0, 1, 2, 3}));
+    // duplicate bindings: the same
+    Mapping dup = Mapping::defaults();
+    dup.prompts = Mapping::Prompts::kXbox;
+    CHECK(bind_virtual(dup, kJump, kPadB, Displace::kMoveToL1));
+    dup.pad[kB] = dup.pad[kX];  // the same host face twice
+    CHECK(face_layout(dup) == FaceLayout::kCustom);
+    CHECK(prompt_style(dup, PadFamily::kXbox).face == FaceStyle::kOriginal);
+    CHECK(recovered_face_layout(off) == FaceLayout::kCustom);
+    CHECK(recovered_face_layout(dup) == FaceLayout::kCustom);
+    // two game actions off the faces (Jump anywhere and the moon jump each on a face button of its
+    // own): no single button can be put back, so the original icons are used even with an explicit
+    // choice
+    Mapping two = Mapping::defaults();
+    two.prompts = Mapping::Prompts::kXbox;
+    CHECK(bind_virtual(two, kJump, kPadA, Displace::kTakeOff));
+    CHECK(bind_virtual(two, kMoonJump, kPadB, Displace::kTakeOff));
+    CHECK(face_layout(two) == FaceLayout::kCustom);
+    const PromptStyle two_style = prompt_style(two, PadFamily::kXbox);
+    CHECK(two_style.face == FaceStyle::kOriginal && !two_style.positions &&
+          two_style.buttons == (std::array<int, 4>{0, 1, 2, 3}));
+    CHECK(recovered_face_layout(two) == FaceLayout::kCustom);
+    // moving the jump between two face buttons displaces a second game action, so two game actions
+    // are off the faces: the original icons too
+    Mapping moved = Mapping::defaults();
+    moved.prompts = Mapping::Prompts::kXbox;
+    CHECK(bind_virtual(moved, kJump, kPadA, Displace::kMove));
+    CHECK(bind_virtual(moved, kJump, kPadB, Displace::kMove));
+    CHECK(!(moved.pad[kA] >= kPadA && moved.pad[kA] <= kPadY) &&
+          !(moved.pad[kB] >= kPadA && moved.pad[kB] <= kPadY));  // both game actions left the faces
+    CHECK(face_layout(moved) == FaceLayout::kCustom);
+    const PromptStyle moved_style = prompt_style(moved, PadFamily::kXbox);
+    CHECK(moved_style.face == FaceStyle::kOriginal && !moved_style.positions &&
+          moved_style.buttons == (std::array<int, 4>{0, 1, 2, 3}));
+    CHECK(recovered_face_layout(moved) == FaceLayout::kCustom);
+    // the Controls drawings follow the recovered bindings, not the prompt style
+    Mapping drawn = Mapping::defaults();
+    apply_face_layout(drawn, FaceLayout::kLabels);
+    CHECK(recovered_face_layout(drawn) == FaceLayout::kLabels);
+    CHECK(bind_virtual(drawn, kJump, kPadY, Displace::kMoveToL1));
+    CHECK(recovered_face_layout(drawn) == FaceLayout::kLabels);
+    drawn.prompts = Mapping::Prompts::kOriginal;
+    CHECK(recovered_face_layout(drawn) == FaceLayout::kLabels);
+    drawn.pad[kJump] = drawn.pad[kMoonJump] = kPadNone;  // nothing holds the free face: no single answer
+    CHECK(recovered_face_layout(drawn) == FaceLayout::kCustom);
 }
 
 static void test_profiles() {
@@ -1717,6 +2450,130 @@ static void test_auto_prompts_follow_pad_in_use() {
     set_current(previous, false);
 }
 
+// #731: Automatic prompts follow the keyboard and mouse or the controller, whichever was used last
+static void test_input_device() {
+    using D = InputDevice;
+    // the tracker: a press names the device; held input, both at once and quick switches do not flicker
+    {
+        DeviceTracker t;
+        CHECK(!t.update(false, false, 0) && t.device == D::kNone);
+        CHECK(t.update(true, false, 10) && t.device == D::kKeyboardMouse);  // the first press: at once
+        CHECK(!t.update(true, false, 20));                                   // held: nothing new
+        // a pad press while a key is still held is the only new press: the pad
+        CHECK(t.update(true, true, 1000) && t.device == D::kController);
+        CHECK(!t.update(true, false, 1010) && t.device == D::kController);  // the held key is not a new press
+    }
+    {
+        DeviceTracker t;
+        CHECK(t.update(false, true, 0) && t.device == D::kController);
+        CHECK(!t.update(false, false, 10));
+        CHECK(t.update(true, false, 1000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 1010));
+        // a controller press inside the dwell waits for it...
+        CHECK(!t.update(false, true, 1100) && t.device == D::kKeyboardMouse && t.pending == D::kController);
+        CHECK(!t.update(false, true, 1300) && t.device == D::kKeyboardMouse);
+        CHECK(t.update(false, true, 1000 + DeviceTracker::kDwellMs) && t.device == D::kController);
+        // ...unless the first device pressed again meanwhile
+        CHECK(!t.update(false, false, 1500));
+        CHECK(!t.update(true, false, 1600) && t.pending == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 1650));
+        CHECK(!t.update(false, true, 1700) && t.pending == D::kNone);
+        CHECK(!t.update(false, false, 3000) && t.device == D::kController);
+        // a press of both at once keeps the device in use
+        CHECK(!t.update(true, true, 5000) && t.device == D::kController);
+        CHECK(!t.update(false, false, 5010));
+        CHECK(!t.update(true, true, 6000) && t.device == D::kController);
+    }
+    {
+        DeviceTracker t;  // a stick held from before a key press does not take the prompts back
+        CHECK(t.update(false, true, 0));
+        CHECK(t.update(true, true, 1000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, true, 2000) && t.device == D::kKeyboardMouse);
+        CHECK(!t.update(false, false, 2100));
+        CHECK(t.update(false, true, 2200) && t.device == D::kController);  // let go and pressed again: the pad
+    }
+    // what counts as a press: buttons, Jump-style keys, a stick past half way (not drift or a resting thumb)
+    {
+        input::PadState s;
+        CHECK(!device_input_active(s));
+        s.lx = 0.3f; s.ry = -0.45f;
+        CHECK(!device_input_active(s));
+        s.ry = -0.8f;
+        CHECK(device_input_active(s));
+        s = {}; s.buttons = input::kA;
+        CHECK(device_input_active(s));
+        s = {}; s.virt = input::kVirtJump;
+        CHECK(device_input_active(s));
+        s = {}; s.touch = true;  // the GamePad screen is neither
+        CHECK(!device_input_active(s));
+    }
+    // the look: Automatic with the keyboard in use is the keyboard / mouse look, with any pad family
+    {
+        Mapping m = Mapping::defaults();
+        apply_face_layout(m, FaceLayout::kLabels);
+        for (auto family : {PadFamily::kUnknown, PadFamily::kXbox, PadFamily::kPlayStation, PadFamily::kNintendo}) {
+            const PromptStyle k = prompt_style(m, family, D::kKeyboardMouse);
+            CHECK(k.face == FaceStyle::kKeyboard && !k.colours && !k.positions && k.shoulders == ShoulderStyle::kOriginal);
+            CHECK(prompt_style(m, family, D::kController) == prompt_style(m, family));
+            Mapping fixed = m;
+            fixed.prompts = Mapping::Prompts::kKeyboard;
+            CHECK(prompt_style(fixed, family, D::kNone) == k);  // the same look as the explicit choice
+        }
+        // explicit controller looks ignore the device
+        for (auto p : {Mapping::Prompts::kOriginal, Mapping::Prompts::kXbox, Mapping::Prompts::kPlayStation, Mapping::Prompts::kGameCube}) {
+            Mapping fixed = m;
+            fixed.prompts = p;
+            CHECK(prompt_style(fixed, PadFamily::kXbox, D::kKeyboardMouse) == prompt_style(fixed, PadFamily::kXbox));
+        }
+    }
+    // live: the hosts' note_device_input switches active_prompt_style and bumps the generation
+    {
+        const Mapping previous = current();
+        Mapping m = Mapping::defaults();
+        apply_face_layout(m, FaceLayout::kLabels);
+        set_current(m, false);
+        set_active_controller("0300fa67c82d00000b31000014017801", "XInput Controller #1", PadFamily::kXbox, false);
+        set_input_device_for_test(D::kNone);
+        CHECK(active_prompt_style().face == FaceStyle::kXbox);
+        bool keys[256] = {};
+        keys[m.keys[kB][0]] = true;
+        const input::PadState k = keyboard_state(m, keys), none{};
+        uint32_t gen = generation();
+        note_device_input(k, none);
+        CHECK(input_device() == D::kKeyboardMouse && generation() != gen);
+        CHECK(active_prompt_style().face == FaceStyle::kKeyboard);
+        gen = generation();
+        note_device_input(none, none);
+        note_device_input(k, none);  // the same device again: no rebuild
+        CHECK(generation() == gen);
+        // a stick resting past the drift but under half way never takes the prompts back
+        input::PadState drift;
+        drift.lx = 0.35f;
+        note_device_input(none, drift);
+        CHECK(input_device() == D::kKeyboardMouse);
+        // a controller press does (the tracker above covers the dwell; a fresh one has none)
+        set_input_device_for_test(D::kNone);
+        input::PadState pad;
+        pad.buttons = input::kA;
+        note_device_input(none, pad);
+        CHECK(input_device() == D::kController && active_prompt_style().face == FaceStyle::kXbox);
+        // rebinding updates the keyboard captions (the cached look follows set_current's generation)
+        Mapping rebound = m;
+        rebound.keys[kB] = {key_from_id("Space"), kNoKey};
+        rebound.keys[kA] = {kMouse1, kNoKey};
+        rebound.keys[kZL] = {key_from_id("LeftShift"), kNoKey};
+        gen = generation();
+        set_current(rebound, false);
+        CHECK(generation() != gen);
+        CHECK(prompt_key_label(current(), kB) == "Space");
+        CHECK(prompt_key_label(current(), kA) == "M1");
+        CHECK(prompt_key_label(current(), kZL) == "LShift");
+        set_input_device_for_test(D::kNone);
+        set_active_controller("", "");
+        set_current(previous, false);
+    }
+}
+
 static void test_v1_migration() {
     // a format 1 file: no profiles; Jump and the moon jump on whatever pressed the Wii U's L
     const char* v1 = R"({"version":1,"keyboard":{"L":["U"]},"controller":{"L":"LeftTrigger","ZL":"LeftShoulder"},"options":{"format":2}})";
@@ -1753,7 +2610,7 @@ static void test_gamecube() {
         kPadA,kPadX,kPadB,kPadY,kPadStartLeft,kPadRB,kPadGCL,kPadGCR,
         kPadMenu,kPadStartDown,kPadStartRight,kPadDUp,kPadDDown,kPadDLeft,kPadDRight,
         kPadNone,kPadStartUp,kPadLSUp,kPadLSDown,kPadLSLeft,kPadLSRight,
-        kPadRSUp,kPadRSDown,kPadRSLeft,kPadRSRight,kPadNone,kPadNone,kPadNone};
+        kPadRSUp,kPadRSDown,kPadRSLeft,kPadRSRight,kPadNone,kPadNone,kPadNone,kPadNone};
     CHECK(m.pad == expected); CHECK(m.keys == original.keys); CHECK(m.shortcuts == original.shortcuts);
     for (int p=kPadGCL;p<kPadCount;++p) {
         CHECK(pad_from_id(pad_id(p))==p); CHECK(pad_label(p)[0]); CHECK(pad_short_label(p)[0]);
@@ -1865,6 +2722,7 @@ int main() {
         CHECK(prompt_key_label(loaded,kA) == "M");
     }
     test_gamecube();
+    test_input_device();
     // Old controls files default to showing Quit; an explicit choice round-trips.
     {
         auto mapping = input_map::Mapping::defaults();
@@ -1924,6 +2782,7 @@ int main() {
     test_face_layout();
     test_face_auto();
     test_prompts();
+    test_nintendo_prompts();
     test_touch_face();
     test_face_label_text();
     test_names();
@@ -1977,10 +2836,49 @@ int main() {
     CHECK(background_controllers());
     set_current(Mapping::defaults(), false);
     CHECK(!background_controllers());
+    // issue #757: the Home / Guide button: Automatic (default) sets it aside in Steam's Gaming Mode only,
+    // saved only when not Automatic
+    {
+        using H = Mapping::HomeButton;
+        static_assert(home_button_read(H::kAuto, false) && !home_button_read(H::kAuto, true));
+        static_assert(home_button_read(H::kOn, false) && home_button_read(H::kOn, true));
+        static_assert(!home_button_read(H::kOff, false) && !home_button_read(H::kOff, true));
+        // Gaming Mode as the hosts detect it (gaming_mode.h): the Steam Deck's Gaming Mode session
+        // (XDG_CURRENT_DESKTOP=gamescope), Proton there (WINE_HOST_XDG_CURRENT_DESKTOP), the Deck's desktop
+        // (KDE Plasma on Wayland) and a non-Linux platform
+        using gaming_mode::Platform;
+        auto read = [](H h, Platform p, gaming_mode::Environment e) { return home_button_read(h, gaming_mode::detect(p, e) != nullptr); };
+        CHECK(!read(H::kAuto, Platform::Linux, {"gamescope", "gamescope-0", "gamescope-0"}));
+        CHECK(!read(H::kAuto, Platform::Linux, {nullptr, nullptr, "gamescope-0"}));
+        CHECK(!read(H::kAuto, Platform::Windows, {nullptr, nullptr, nullptr, "gamescope"}));
+        CHECK(read(H::kAuto, Platform::Linux, {"KDE", "wayland-0", nullptr}));
+        CHECK(read(H::kAuto, Platform::Windows, {}));
+        CHECK(read(H::kAuto, Platform::Other, {"gamescope", "gamescope-0", "gamescope-0"}));
+        CHECK(read(H::kOn, Platform::Linux, {"gamescope", nullptr, nullptr}));
+        CHECK(!read(H::kOff, Platform::Linux, {"KDE", nullptr, nullptr}));
+        Mapping home = Mapping::defaults();
+        CHECK(home.home_button == H::kAuto && home_button() == H::kAuto);
+        CHECK(to_json(home).find("home_button") == std::string::npos);
+        CHECK(from_json("{\"options\":{}}", parsed) && parsed.home_button == H::kAuto);
+        for (H h : {H::kOn, H::kOff}) {
+            home.home_button = h;
+            CHECK(to_json(home).find(h == H::kOn ? "\"home_button\": \"on\"" : "\"home_button\": \"off\"") != std::string::npos);
+            CHECK(from_json(to_json(home), parsed) && parsed == home);
+            set_current(home, false);
+            CHECK(home_button() == h);
+        }
+        CHECK(from_json("{\"options\":{\"home_button\":\"sometimes\"}}", parsed) && parsed.home_button == H::kAuto);
+        set_current(Mapping::defaults(), false);
+        CHECK(home_button() == H::kAuto);
+    }
     test_files();
     test_virtual_actions();
+    test_slow_walk();
+    test_menu_bindings();
+    test_stick_readout();
     test_play_buttons();
     test_displace_rules();
+    test_prompt_after_jump_remap();
     test_profiles();
     test_binding_capture_resting_inputs();
     test_binding_choice();

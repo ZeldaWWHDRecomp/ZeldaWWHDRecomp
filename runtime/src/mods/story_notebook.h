@@ -114,6 +114,9 @@ bool open_page_from_button(unsigned button);
 bool open_page(const char* how = "by the port");  // how: for the log
 // an item's caption (story_items.h: Info, use "show", a get); false while the page or a caption is open
 bool show_info(const std::string& title, const std::string& text, const char* how);
+// The caption of an item Link was just given in play: he stays the player's, a new press of A or B or a tap closes it
+// (story_notebook_caption.h ItemNote). False while a page or caption is open.
+bool show_get(const std::string& title, const std::string& text, const char* how);
 // a manifest quest reaches a step without changing its texts (an item's use action); the step, or < 0
 int32_t reach(const std::string& mod, const std::string& quest, uint32_t step);
 void close_page();
@@ -125,6 +128,7 @@ bool item_menu_shown();
 // the port's icons over the window's places (the notebook, a letter, mod items) are not drawn
 void set_bag_cover(bool (*covered)());
 bool page_open();     // the page or the sealed letter's caption has the controller
+bool note_open();     // an item get's caption is there (also while it waits for an event to end)
 bool caption_open();  // the sealed letter's caption (A or a touch on the letter in the Delivery Bag)
 void pad(input::PadState& p, Cpu* c = nullptr);  // c: the reading thread (the game's fonts and sounds)
 void mute(input::PadState& p);  // other controller reads (the Pro Controller): idle while open, held buttons after

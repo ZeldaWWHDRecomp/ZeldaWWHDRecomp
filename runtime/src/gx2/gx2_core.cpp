@@ -1,4 +1,6 @@
 #include "gfx/depth_peek.h"
+#include "gfx/capture_schedule.h"
+#include "../fixed_seed.h"
 #include "platform/present_observer.h"
 #include "platform/r5_slow_render.h"
 #include "gfx/display_modes.h"
@@ -20,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
+#include "render_gate.h"
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -272,7 +275,7 @@ static void apply_regs(uint32 first, const uint32* v, uint32 n) {
     if (first >= kNumRegs || n > kNumRegs - first) return;
 #ifdef WWHD_DECOMP_FAST
     static_assert(cheapib::kB1Alu0 == mmSQ_ALU_CONSTANT0_0, "cheapib b1: ALU constant base");
-    if (first < mmSQ_ALU_CONSTANT0_0 + 0x1000 && first + n > mmSQ_ALU_CONSTANT0_0) CHEAPIB_B1_ALU_WRITTEN(first, n)
+    CHEAPIB_B1_ALU_WRITTEN(first, n)  // (cheapib b1: every register a captured call writes, ALU constants included)
 #endif
     apply_regs_now(first, v, n);
     forward::note(first, &g_regs[first], n);
@@ -490,6 +493,11 @@ static submitted::Snapshot* submit_snapshot(uint32 list, uint32 size) {
 static auto ib_readable = [](uint32 a, uint32 n) { return snapshot_readable(a, n); };
 const submitted::Snapshot* active_snapshot() { return g_snap_active; }  // (render thread; cheapib b1)
 void apply_alu_regs(uint32_t first, const uint32_t* values, uint32_t count) { apply_regs(first, values, count); }
+void activate_context(uint32_t ctx) {
+    if (!ctx) { g_shadow = nullptr; return; }
+    auto it = g_contexts.find(ctx);
+    g_shadow = it == g_contexts.end() ? nullptr : it->second.data();
+}
 #endif
 static void set_active_snapshot(submitted::Snapshot* s) {  // render thread
     if (g_snap_active) {
@@ -538,7 +546,7 @@ static void render_thread_main() {
                 const uint64_t idle = rprof::enabled() ? rprof::now_ns() : 0;
                 // even frame delivery: a held frame is presented at its time while no commands come
                 // (a timed wait wakes up to a millisecond late: it ends 0.3 ms early, the rest yields)
-                for (int64_t due; g_q_pending.empty() && (due = render::present_due()) != 0;) {
+                for (int64_t due; g_q_pending.empty() && !render_gate::closed() && (due = render::present_due()) != 0;) {
                     const int64_t now = steady_ns();
                     if (now < due - 300'000) {
                         g_q_cv.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::nanoseconds(due - 300'000)));
@@ -558,7 +566,7 @@ static void render_thread_main() {
                     lk.lock();
                 }
                 // the game waits at its swap for depth-peek answers: retire their copy now (depth_peek.h)
-                while (g_q_pending.empty() && gfx::depth_peek::wanted()) {
+                while (g_q_pending.empty() && !render_gate::closed() && gfx::depth_peek::wanted()) {
                     lk.unlock();
                     {
                         std::lock_guard<std::recursive_mutex> ex(g_exec_mutex);
@@ -567,7 +575,7 @@ static void render_thread_main() {
                     lk.lock();
                     if (gfx::depth_peek::wanted()) g_q_cv.wait_for(lk, std::chrono::microseconds(200));
                 }
-                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || gfx::depth_peek::wanted(); });
+                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || (!render_gate::closed() && gfx::depth_peek::wanted()); });
                 if (g_q_pending.empty()) { lk.unlock(); continue; }  // woken for depth-peek answers: retire them
                 if (idle) rprof::add_idle(rprof::now_ns() - idle);
             }
@@ -824,12 +832,13 @@ void quiesce_quest_presentation() {
 }
 #endif
 void checkpoint_present_observer() {
-    if (!present_observer::enabled()) return;
+    if (!present_observer::enabled() || render_gate::closed()) return;
     render_sync();
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([] { gfxvk::flush_present_observer(); });
 }
 void checkpoint_vulkan_caches() {
+    if (render_gate::closed()) return;
     render_sync();
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([] { gfxvk::save_renderer_caches(); });
@@ -839,8 +848,16 @@ void shutdown_vulkan_caches() {
     gfxvk::disable_background_renderer_caches();
     background_cache_checkpoint().stop();
     render_sync();
-    std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
-    host::with_autorelease_pool([] { gfxvk::shutdown_renderer_caches(); });
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
+        // from here the render thread runs only fences and presents nothing: the game goes on sending frames until the
+        // process ends (Android: the activity closes it seconds later), and the caches below are gone (issue #849)
+        render_gate::close();
+        host::with_autorelease_pool([] { gfxvk::shutdown_renderer_caches(); });
+    }
+    // tests: the game runs on for this long after the shutdown, sending frames, as on Android while the activity
+    // closes (every quit path comes here: Quit Game, the file select's Quit, closing the window, Cmd+Q)
+    if (const char* linger = getenv("WWHD_QUIT_LINGER_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::strtoul(linger, nullptr, 10)));
 }
 #endif
 
@@ -902,6 +919,9 @@ void execute(const uint32* words, uint32 count) {
 }
 
 static void set_context(uint32 ctx) {
+#ifdef WWHD_DECOMP_FAST
+    CHEAPIB_B1_CONTEXT(ctx)  // (cheapib b1: a replay makes the call's last context active again)
+#endif
     if (!ctx) {
         g_shadow = nullptr;
         return;
@@ -920,7 +940,12 @@ static void set_context(uint32 ctx) {
     ensure_reg_tables();
     if (g_register_blocks.restore(g_regs, g_shadow, [](uint32 reg, uint32 old, uint32 value) {
         return !(g_reg_class[reg] & kRcShaderIrrelevant) && g_key_bits.changed(reg, old, value);
-    }, forward::note)) ++g_shader_state_gen;
+    }, [](uint32 first, const uint32* values, uint32 count) {
+        forward::note(first, values, count);
+#ifdef WWHD_DECOMP_FAST
+        CHEAPIB_B1_ALU_WRITTEN(first, count)  // (cheapib b1: and the other registers of the blocks it changed)
+#endif
+    })) ++g_shader_state_gen;
     note_full_state_change();
     rprof::g_reg_dirty |= 2;  // draw classifier: a context load counts as a full state change
 }
@@ -951,6 +976,7 @@ static void execute_op(Op op, const uint32* p, uint32 n);
 // every op is counted and (sampled) timed for the render-thread profiler (render_prof.h); display-list
 // calls are not timed themselves: their ops are
 static void execute_one(Op op, const uint32* p, uint32 n) {
+    if (!render_gate::runs(op == OP_FENCE)) [[unlikely]] return;  // the renderer is shut down (quitting: render_gate.h)
 #ifdef WWHD_DECOMP_FAST
     if (drawoff::g_census) drawoff::g_tag = op;  // (the census notes which command read a range)
 #endif
@@ -1016,6 +1042,11 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
 #ifdef WWHD_NATIVE_DRAW
     case OP_PACKET_DRAW: kind = rprof::kOpDraw; rprof::classify_draw(); break;
+    // a described J3D draw is a draw (D1: native_j3d_desc_draw.h); the other modes only describe it, the draw follows
+    case OP_J3D_DESC_DRAW:
+        if (native_draw::j3ddesc::d1::on()) { kind = rprof::kOpDraw; rprof::classify_draw(); }
+        else kind = rprof::kOpOther;
+        break;
 #endif
     case OP_CLEAR_COLOR: case OP_CLEAR_DEPTH: case OP_CLEAR_BUFFERS: kind = rprof::kOpClear; break;
     case OP_COPY_SURFACE: kind = rprof::kOpCopy; break;
@@ -1038,6 +1069,16 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
             ++due_ticks::g_converted;  // (logged once per mark: 1 -> 2, 1000 -> 1001)
         }
     }
+    rprof::g_op_code = op;
+#ifdef WWHD_NATIVE_DRAW
+    rprof::g_draw_kind = op == OP_J3D_DESC_DRAW ? rprof::kDrawKindJ3dDesc
+                         : op != OP_PACKET_DRAW ? rprof::kDrawKindTranslated
+                         : n >= 2 && p[1] != native_draw::kNoDraw ? rprof::kDrawKindPacket : rprof::kDrawKindPacketNoDraw;
+    if (rprof::g_draw_kind == rprof::kDrawKindPacket && rprof::enabled()) {
+        const native_draw::Packet* pk = native_draw::packet(p[0]);
+        rprof::g_draw_site = pk ? pk->site : 0;
+    }
+#endif
     const uint64_t started = rprof::op_begin(kind);
     execute_op(op, p, n);
     rprof::op_end(kind, started);
@@ -1183,6 +1224,7 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
             static uint64_t swaps = 0;
             latency_test::render_swap(++swaps, render::frame_count());
         }
+        gfx::capture_schedule::g_pass_dump = n >= 7 ? p[6] : 0u;  // (WWHD_DUMP_PASS)
         render::swap();
 #ifdef WWHD_DECOMP_FAST
         if (drawoff::flip_time()) ::note_frames_done();
@@ -1247,9 +1289,9 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     case OP_FRAMEGEN_CAMERA:
         if (render::g_backend->framegen_camera) render::g_backend->framegen_camera(p, n);
         break;
-    case OP_FRAMEGEN_LAYOUT:
-        if (render::g_backend->framegen_layout)
-            render::g_backend->framegen_layout(g_regs[mmCB_COLOR0_BASE], g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG],
+    case OP_HUD_LAYOUT:  // (60 fps (generated), FXAA before the HUD: hud_layout.h)
+        if (render::g_backend->hud_layout)
+            render::g_backend->hud_layout(g_regs[mmCB_COLOR0_BASE], g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG],
                                                g_regs[mmDB_DEPTH_BASE]);
         break;
 #ifdef WWHD_NATIVE_DRAW
@@ -1398,7 +1440,7 @@ static bool g_c2_swapped = false;  // drawoff c2: no GX2WaitForVsync since the l
 #endif
 namespace gx2 { uint64_t flips_presented() { return __atomic_load_n(&g_flip_count, __ATOMIC_RELAXED); } }  // live fps in the title
 static uint32 g_swap_interval = 1;  // as set by the game (frame interpolation halves it)
-namespace interp { uint32_t effective_swap_interval(uint32_t game); uint64_t logic_steps(); uint32_t vsync_granule_ticks(); uint64_t step_ticks(uint32_t game); bool paced_step_schedule(); int64_t frame_interval_ns(); int mode(); }
+namespace interp { uint32_t effective_swap_interval(uint32_t game); uint64_t logic_steps(); uint32_t vsync_granule_ticks(); uint64_t step_ticks(uint32_t game); bool paced_step_schedule(); int64_t frame_interval_ns(); int mode(); bool dump_pass_take(int want, uint64_t* step); }
 static std::mutex g_flip_mutex;
 static const auto g_vsync_epoch = std::chrono::steady_clock::now();
 static constexpr std::chrono::nanoseconds kVsyncPeriod(16683333);  // 59.94 Hz
@@ -1423,7 +1465,7 @@ static int64_t vsync_clock_now() {  // ns since the epoch on the vsync's clock (
 static uint64_t vsync_index() {  // in ticks
     return kVsyncClock.index(vsync_clock_now(), g_vsync_shift.load(std::memory_order_relaxed));
 }
-static uint64_t vsync_granule() {  // ticks per vsync at the current rate: 4 (30/60 fps), 6 (40), 2 (120), 1 (240)
+static uint64_t vsync_granule() {  // ticks per vsync at the current rate: 4 (30/60 fps), 6 (40), 2 (90, 120), 1 (240)
     return interp::vsync_granule_ticks();
 }
 static std::chrono::steady_clock::time_point tick_time(uint64_t tick) {
@@ -1976,8 +2018,10 @@ HLE(gx2, GX2CopySurface) {
         render_sync(kSyncCopySurface);
     }
 }
+namespace interp { void dump_pass_copy(uint32_t lr, uint32_t target); }
 HLE(gx2, GX2CopyColorBufferToScanBuffer) {
     NATIVE_COVERAGE(kCopy, c->lr, 1, 1);
+    interp::dump_pass_copy(c->lr, arg(c, 1));  // (test aid WWHD_DUMP_PASS: the TV image's pass)
     std::vector<uint32> p;
     put_struct(p, arg(c, 0), kColorBufferWords);
     p.push_back(arg(c, 1));
@@ -2006,6 +2050,7 @@ HLE(gx2, GX2DrawDone) {
     ret(c, 1);
 }
 namespace dtrace { void on_swap(uint64_t swap, uint64_t steps); }
+namespace test_aids { uint64_t origin_step(); }  // test_aids.cpp: the scenario origin (0 before it)
 HLE(gx2, GX2SwapScanBuffers) {
 #ifdef WWHD_DECOMP_FAST
     if (drawoff::g_trace || drawoff::g_census) drawoff::note_swap();
@@ -2042,7 +2087,7 @@ HLE(gx2, GX2SwapScanBuffers) {
         }
         LOG("%s", buf);
     }
-    gfx::display_read_gamepad_ui(); // read-only; no guest reads outside auto or a pending pause view
+    gfx::display_read_gamepad_ui(); // read-only; no guest reads outside auto, a pending pause view or the mouse hosts' menu watch
     float a = aspect::on_swap();  // aspect ratio of the next frame (game projections, render targets)
     uint32 ab;
     memcpy(&ab, &a, 4);
@@ -2082,11 +2127,31 @@ HLE(gx2, GX2SwapScanBuffers) {
     // previous one travels with its swap (ns; 0: present it as soon as it is ready)
     const uint32_t interval = uncapped_benchmark() ? 0u : uint32_t(std::clamp<int64_t>(interp::frame_interval_ns(), 0, 1'000'000'000));
     if (observeSwap) {
-        {
-            std::lock_guard<std::mutex> lk(g_flip_mutex);
-            if (g_swap_count == UINT64_MAX) present_observer::fail("diagnostic swap ID overflow");
-            else observedSwap = g_swap_count + 1;
+        std::lock_guard<std::mutex> lk(g_flip_mutex);
+        if (g_swap_count == UINT64_MAX) present_observer::fail("diagnostic swap ID overflow");
+        else observedSwap = g_swap_count + 1;
+    }
+    // test aid WWHD_DUMP_PASS (gfx/capture_schedule.h): the frame dump is chosen here, on the pass that drew it,
+    // and travels with the swap (word 6: step + 1); the renderers then dump only this
+    static const int dumpPass = gfx::capture_schedule::pass_select(getenv("WWHD_DUMP_PASS"));
+    if (dumpPass != -2) {
+        static const auto dumpSteps = gfx::capture_schedule::parse(getenv("WWHD_DUMP_FRAMES"));
+        // WWHD_DUMP_PASS_ORIGIN=1: steps counted from the scenario origin (nothing before it): the same steps of the
+        // scenario in every run, wherever a state load lands
+        static const bool fromOrigin = fixed_seed::enabled_value(getenv("WWHD_DUMP_PASS_ORIGIN"));
+        uint64_t drawn = 0, at = 0;
+        bool due = interp::dump_pass_take(dumpPass, &drawn);  // (the image's pass and step: interp.cpp)
+        if (due && fromOrigin) {
+            const uint64_t origin = test_aids::origin_step();
+            due = origin && drawn >= origin;
+            at = drawn - origin;
+        } else if (due) {
+            at = fixed_seed::step_clock() ? fixed_seed::script_frame(0) - (steps - drawn) : drawn;
         }
+        due = due && gfx::capture_schedule::contains(dumpSteps, at);
+        emit_host(OP_SWAP, {ab, hold ? 1u : 0u, capture ? 1u : 0u, uint32_t(observedSwap), uint32_t(observedSwap >> 32),
+                            interval, due ? uint32_t(at + 1) : 0u});
+    } else if (observeSwap) {
         // Explicit ID travels with this command; never sample mutable producer
         // counters or drawable-acquisition timing on the render thread.
         emit_host(OP_SWAP, {ab, hold ? 1u : 0u, capture ? 1u : 0u,

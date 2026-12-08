@@ -15,9 +15,11 @@
 // start of every game function body (PPC_MOD_HOOK in ppc.h).
 //
 // The mod manager builds and loads its frozen, trusted guest set before guest code runs.
+#include "game_archive_copies.h"
 #include "link_appearance.h"
 #include "../editor/editor_game.h"
 #include "story_native_canonical_code_id.h"
+#include "story_record_keys.h"
 #include "../exception_report.h"
 #include "guest_mods.h"
 #include "mods.h"
@@ -56,6 +58,7 @@
 #include "../gfx/renderer.h"
 #include "../overlay/hostui.h"
 #include "game_layouts.h"
+#include "mod_hud_font.h"
 #include <fstream>
 #include <filesystem>
 #include "guest_audio.h"
@@ -78,6 +81,7 @@
 #include "story_kit_models.h"
 #include "mod_stages.h"
 #include "mod_actor.h"
+#include "mod_actor_body_manifest.h"
 #include "mod_actor_behavior_core.h"
 #include "actor_model_cache.h"
 #include "story_scenes.h"
@@ -87,6 +91,9 @@
 #include "story_item_get_icon.h"
 #include "story_actor_textures.h"
 #include "story_prop_textures.h"
+#include "guest_actor_textures.h"
+#include "guest_actor_textures_manifest.h"
+#include "native_texture_refresh.h"
 #include "story_props.h"
 #include "story_particles.h"
 #include "mod_hash.h"
@@ -94,6 +101,7 @@
 #include "story_bag.h"
 #include "story_manifest.h"
 #include "story_store.h"
+#include "story_actors_core.h"
 #include "story_takeover.h"
 #include "story_treasure_chest.h"
 #include "mod_json.h"
@@ -122,6 +130,8 @@
 #include "runtime.h"
 #include "../platform/host.h"
 #include "wwhd_guest_abi.h"
+#include "light_spot.h"
+#include "search_find.h"
 
 namespace {std::recursive_mutex&native_hook_mutex(){static std::recursive_mutex mutex;return mutex;}
 std::atomic<bool> native_hooks_sealed{false},native_hooks_fault{false},guest_init_started{false};
@@ -201,10 +211,49 @@ bool g_world_scenes=false;
 bool g_native_scenes=false;  // native scene playback can run (set once in init): the game-thread binding
 bool g_actor_profile_import=false;
 thread_local bool g_actor_profile_entry=false;
-bool g_particle_import=false;  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
+bool g_particle_import=false;bool g_search_import=false;  // a loaded code mod imports wwhd_search_find
+  // a loaded code mod imports wwhd_actor_particle or wwhd_particle_at
 std::mutex g_hud_mutex;
 thread_local bool g_map_hud_draw=false;
 uint32_t map_hud_owner(const Loaded& mod){return uint32_t(&mod-g_loaded.data())+1;}
+// A code mod holding the game's camera with its own shot (dCamera_c::Stop, as the Rime Observatory's staged round end;
+// Start gives it back): the editor's scene_state says which mod and which call. The caller is the mod whose guest
+// region holds the return address. Port entries on the two functions; game thread.
+int ordinal_of(uint32_t addr);
+struct CodeCamera { std::string mod, call; uint64_t step = 0; bool held = false; };
+CodeCamera g_code_camera;
+std::mutex g_code_camera_mutex;
+std::string mod_at(uint32_t address) {
+    for (const auto& m : g_loaded)
+        if (m.m && address >= m.m->mem_base && address - m.m->mem_base < m.region_size) return m.id;
+    return {};
+}
+void code_camera_stop(Cpu* c) {
+    const std::string mod = mod_at(c->lr);
+    if (mod.empty()) return;  // the game's own or the port's
+    std::lock_guard lock(g_code_camera_mutex);
+    if (!g_code_camera.held || g_code_camera.mod != mod) LOG("[guestmods] %s holds the game's camera (dCamera_c::Stop)", mod.c_str());
+    g_code_camera = {mod, "dCamera_c::Stop", g_logic_step.load(), true};
+}
+void code_camera_start(Cpu*) {
+    std::lock_guard lock(g_code_camera_mutex);
+    if (g_code_camera.held) LOG("[guestmods] %s gave the game's camera back", g_code_camera.mod.c_str());
+    g_code_camera.held = false;
+}
+void install_code_camera_watch() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    for (const auto& [addr, fn] : {std::pair<uint32_t, PpcFunc>{GC(0x02514F2C), code_camera_stop}, {GC(0x02514F38), code_camera_start}}) {
+        const int ordinal = ordinal_of(addr);
+        if (ordinal < 0) continue;
+        Chain& ch = g_chains[addr];
+        ch.addr = addr;
+        ch.ordinal = uint32_t(ordinal);
+        ch.entry.push_back(fn);
+        set_mod_hook_flag(ch.ordinal);
+    }
+}
 Loaded& owner(Cpu* c) {
     for(auto& mod:g_loaded)
         if(c->pc>=mod.m->mem_base&&c->pc-mod.m->mem_base<mod.m->mem_size)return mod;
@@ -496,10 +545,78 @@ bool prop_texture_binding_valid(const story_actor_textures::Binding& binding){
         ld32(binding.actor+0x790),binding.private_begin,binding.private_end};
     return prop_texture_context_valid(context)&&binding.no_pattern_animation;
 }
+// The one owner verifier of story_actor_textures: owned props (their reserved profile) or a guest-bound native actor.
+bool texture_binding_valid(const story_actor_textures::Binding& binding){
+    if(binding.actor<mem::kMem2Start||binding.actor>mem::kMem2End-0x10)return false;
+    return ld16(binding.actor+0xE)==story_props::kProfile?prop_texture_binding_valid(binding):guest_actor_textures::binding_valid(binding);
+}
+// A mod's "actor_textures" (guest_actor_textures_manifest.h): each PNG declared once at start-up for its
+// target. All of the package's declarations or none; a refusal is logged and its binds answer "unknown texture".
+// A code mod's Obj_Magmarock textures are bound by the mod; the mod-stage pieces' (code or content mods) by the port.
+void declare_actor_textures(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir){
+    if(manifest.get("actor_textures").type==mods::json::Value::Null)return;
+    std::vector<guest_actor_textures::ManifestTexture> textures;std::string why;
+    if(!guest_actor_textures::parse(manifest,textures,why,mod)){LOG("[actor_textures] %s: not declared: %s",mod.c_str(),why.c_str());return;}
+    if(textures.empty())return;
+    const size_t cache=story_actor_textures::checkpoint(),own=guest_actor_textures::checkpoint();
+    auto refuse=[&](const std::string& texture,const std::string& reason){story_actor_textures::rollback(cache);guest_actor_textures::rollback(own);LOG("[actor_textures] %s:%s: not declared: %s",mod.c_str(),texture.c_str(),reason.c_str());};
+    namespace fs=std::filesystem;
+    for(const auto& t:textures){
+        fs::path path=package_dir;bool linked=false;
+        for(const auto& part:fs::path(t.png)){path/=part;if(fs::is_symlink(path))linked=true;}
+        if(linked)return refuse(t.id,"symlink path denied");
+        std::error_code error;
+        if(!fs::is_regular_file(path,error)||fs::file_size(path,error)>2u*1024u*1024u)return refuse(t.id,"PNG missing or larger than 2 MiB");
+        std::ifstream file(path,std::ios::binary);std::vector<uint8_t> bytes(size_t(fs::file_size(path)));
+        if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))return refuse(t.id,"PNG read failed");
+        const uint32_t token=story_actor_textures::declare_png(mod+":actor-texture:"+t.id+":"+t.target+":"+t.texture+":"+t.png,bytes,why);
+        if(!token)return refuse(t.id,why);
+        if(guest_actor_textures::automatic(t.target)?!guest_actor_textures::declare_piece(mod,t.id,t.target,t.texture,t.scope_mod,t.scope_id,token,why)
+                                                    :!guest_actor_textures::declare(mod,t.id,t.target,t.sampler,token,why))return refuse(t.id,why);
+    }
+    LOG("[actor_textures] %s: %zu texture(s) declared",mod.c_str(),textures.size());
+}
 // models a content package's start-up couldn't prepare (mod, words), for the editor's status
 std::mutex g_world_model_notes_mutex;
 std::vector<std::pair<std::string,std::string>> g_world_model_notes;
+// the packages' story record keys (story_record_owners)
+std::mutex g_owners_mu;
+std::vector<story_record_keys::Owner> g_owners;
+void note_record_owner(const std::string& mod,const mods::json::Value& manifest) {
+    story_record_keys::Owner owner=story_record_keys::owner(mod,manifest);
+    std::lock_guard lock(g_owners_mu);
+    for(auto& o:g_owners)if(o.mod==mod){o=std::move(owner);return;}
+    g_owners.push_back(std::move(owner));
+}
+// A "game_clips" model's copy of the game's archive with its clips (game_clips.py, game_archive_copies.h): made at a
+// package's load and by the editor's import_model; registered, so a demo's model actor plays the clips from it
+static bool prepare_game_clips_copy(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const story_notebook::ManifestModel& model,std::string& why){
+    try {
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
+        const std::string name=game_archive_copies::copy_name(model.game_archive);
+        if(name.empty())throw std::runtime_error("the archive name "+model.game_archive+" is too long for its copy");
+        const auto source=std::filesystem::path(package_dir)/model.source;
+        const auto out=std::filesystem::path(data_dir)/"game_copies"/(name+".szs");
+        std::filesystem::create_directories(out.parent_path());
+        auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",model.game_archive,"--glb",source.string(),"--out",out.string()});
+        if(!model.game_model.empty())command.insert(command.end(),{"--game-model",model.game_model});
+        const auto process=host::run_process(command);
+        if(!process.error.empty()||process.code!=0){std::string reason=process.error;if(reason.empty())reason=process.output;while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();const auto nl=reason.rfind('\n');throw std::runtime_error(nl==std::string::npos?reason:reason.substr(nl+1));}
+        const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
+        const auto result=mods::json::parse(process.output.substr(line==std::string::npos?0:line+1));
+        game_archive_copies::Copy copy{mod,model.id,result.get("copy").string(),model.game_archive,out.string(),result.get("game_model").string(),{},{}};
+        for(const auto& c:result.get("clips").array)copy.clips.push_back(c.string());
+        for(const auto& t:result.get("textures").array)copy.textures.push_back(t.string());
+        for(const auto& t:result.get("btps").array)copy.btps.push_back(t.string());
+        if(!game_archive_copies::add(copy,why))throw std::runtime_error(why);
+        LOG("[world] %s: model %s: %s, the copy of %s with %zu clips of its own",mod.c_str(),model.id.c_str(),copy.name.c_str(),copy.archive.c_str(),result.get("own_clips").array.size());
+        return true;
+    } catch(const std::exception& e) {return why=e.what(),false;}
+}
+
 void load_world(const std::string& mod,const mods::json::Value& manifest,const std::string& package_dir,const std::string& data_dir) {
+    note_record_owner(mod,manifest);
     mod_actor::configure_world_objects(config::game_dir);
     // Mod stages (mod_stages.h): built from the player's game files into the stage cache (or taken from it) and
     // served to the game; a stage the player's files can't make is left out with a line in the log
@@ -519,7 +636,12 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
         exception_report::raise("World manifest "+mod+": "+why);
     // the mod's room paths: declared now, written to their records once the record memory is there
     {std::vector<story_room_path::Path> paths;
-     if(!story_notebook::parse_room_paths(manifest,paths,why)||!story_room_paths::declare(mod,paths,why))exception_report::raise("World paths "+mod+": "+why);}
+     const bool parsed=story_notebook::parse_room_paths(manifest,paths,why);
+     if(parsed)for(auto& p:paths)if(story_notebook::world_manifest::own_stage_reference(p.stage)){
+         const std::string name=mod_stages::resolve("stage:"+mod+"/"+p.stage.substr(6));  // a path in the package's own mod stage
+         if(name.empty())exception_report::raise("World paths "+mod+": path "+p.id+": the package has no built stage "+p.stage.substr(6));
+         p.stage=name;}
+     if(!parsed||!story_room_paths::declare(mod,paths,why))exception_report::raise("World paths "+mod+": "+why);}
     for(auto& actor:actors)if(!actor.texture.empty()) {
         namespace fs=std::filesystem;
         if(!mods::archive::relative_path(actor.texture))exception_report::raise("World texture "+mod+":"+actor.id+": invalid path");
@@ -559,6 +681,17 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     // rest of the mod and the game go on
     std::vector<std::string> failed_models;
     for(const auto& model:models) {
+        // a game character's clips (kind game_clips): a renamed player-local copy of the game's archive with them
+        // (game_clips.py, game_archive_copies.h), which a demo's model actor plays
+        if(model.kind=="game_clips") {
+            std::string w;
+            if(!prepare_game_clips_copy(mod,package_dir,data_dir,model,w)) {
+                LOG("[world] %s: model %s is not ready: %s",mod.c_str(),model.id.c_str(),w.c_str());
+                {std::lock_guard guard(g_world_model_notes_mutex);g_world_model_notes.push_back({mod,"Model "+model.id+" is not ready: "+w});}
+                failed_models.push_back(model.id);
+            }
+            continue;
+        }
         const bool actor_uses=std::any_of(actors.begin(),actors.end(),[&](const auto& actor){return actor.kind=="mod"&&actor.model==model.id;});
         const bool item_uses=std::any_of(model_items.begin(),model_items.end(),[&](const auto& item){return item.held_model==model.id;});
         const bool collision_uses=std::any_of(actors.begin(),actors.end(),[&](const auto& actor){return actor.collision_mesh==model.id;});
@@ -620,6 +753,14 @@ void load_world(const std::string& mod,const mods::json::Value& manifest,const s
     std::vector<std::string> flags;
     for(const auto& scene:scenes)for(const auto& step:scene.steps)for(const auto& action:step.then)
         if(action.kind==story_notebook::StoryAction::Kind::Flag)flags.push_back(action.id);
+    story_actors::set_stage_names(mod_stages::resolve);  // "stage:<id>" actors: the package's stages are declared above
+    story_actors::set_stage_rooms([](const std::string& name,std::vector<unsigned>& rooms){mod_stages::Info i;if(!mod_stages::find(name,i))return false;rooms=i.rooms;return true;});
+    // a scene's room or area trigger in one of the package's own stages ("stage": "stage:<id>"), by the stage's game name
+    for(auto& scene:scenes)if(story_notebook::world_manifest::own_stage_reference(scene.stage)){
+        const std::string name=mod_stages::resolve("stage:"+mod+"/"+scene.stage.substr(6));
+        if(name.empty())exception_report::raise("World content "+mod+": scene "+scene.id+": the package has no built stage "+scene.stage.substr(6));
+        scene.stage=name;
+    }
     if(!story_scenes::declare(mod,scenes,why)||
        !story_actors::load(mod,actors,why,flags))
         exception_report::raise("World content "+mod+": "+why);
@@ -764,6 +905,32 @@ void svc_input(Cpu* c) {
     st32(a,p.buttons);stf32(a+4,p.lx);stf32(a+8,p.ly);stf32(a+12,p.rx);stf32(a+16,p.ry);
     st32(a+20,p.touch);stf32(a+24,p.tx);stf32(a+28,p.ty);
 }
+// ---- light spots (light_spot.h; docs/mod-sdk-v3.md "Light spots"): a mod's spots of one step are drawn until its next
+// step, through HD's directed lights as the Forsaken Fortress's searchlights draw theirs (d_a_obj_search _draw)
+std::map<std::string,unsigned> g_spots_counted;
+void light_spot_call(Cpu* c,float strength) {
+    const uint32_t rgb=c->r[3];
+    c->r[3]=0;
+    auto& mod=owner(c);
+    light_spot::Spot s;
+    if(!light_spot::make({float(c->f[1].ps0),float(c->f[2].ps0),float(c->f[3].ps0)},{float(c->f[4].ps0),float(c->f[5].ps0),float(c->f[6].ps0)},float(c->f[7].ps0),rgb,s,strength)){
+        static std::set<std::string> told;
+        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot refused: the lens on the spot or more than 300 m from it, a radius outside 20..5000 or a strength outside 0.1..4",mod.id.c_str());
+        return;
+    }
+    unsigned& n=g_spots_counted[mod.id];
+    if(n>=light_spot::kMaxSpots){
+        static std::set<std::string> told;
+        if(told.insert(mod.id).second)LOG("[guestmod:%s] wwhd_light_spot: more than %u spots in one step (the rest are left out)",mod.id.c_str(),light_spot::kMaxSpots);
+        return;
+    }
+    ++n;
+    if(light_spot::queue().next.size()>=light_spot::kMaxQueued)return;
+    light_spot::queue().next.push_back(s);
+    c->r[3]=1;
+}
+void svc_light_spot(Cpu* c) {light_spot_call(c,1.f);}
+void svc_light_spot_strength(Cpu* c) {light_spot_call(c,float(c->f[8].ps0));}  // the strength in f8, after the radius
 void svc_logic_dt(Cpu* c) {c->f[1].ps0=1.0/30.0;}  // one 30 Hz logic step (every mode)
 void svc_logic_step(Cpu* c) {uint64_t step=g_logic_step.load(std::memory_order_relaxed);c->r[3]=uint32_t(step>>32);c->r[4]=uint32_t(step);}
 bool setting_buffer(const Loaded& mod,uint32_t address,uint32_t bytes) {
@@ -804,6 +971,30 @@ void query_layout_pane(Cpu* c, const std::string& key, uint32_t address) {
     for (uint32_t i = 0; i < 32; ++i) st8(address + 32 + i, i < pane.texture.size() && i < 31 ? uint8_t(pane.texture[i]) : 0);
     c->r[3] = 64;
 }
+// the game's fonts for the mods' HUD texts (mod_hud_font.h); game thread only. g_fonts_stale: a save state was loaded, whose
+// fonts may be others at the same places. A mod that gives up its HUD gives back its lines, one that stops using such text too.
+mod_hud_font::Fonts g_game_fonts;
+std::map<std::string,mod_hud_font::Mod> g_mod_fonts;
+std::atomic<bool> g_fonts_stale{false};
+void check_game_fonts() {
+    if(g_fonts_stale.exchange(false)){g_game_fonts.forget();g_mod_fonts.clear();}
+    const auto& ui=story_notebook::game_ui();for(int slot=0;slot<2;++slot)g_game_fonts.now(slot,ui.font?ui.font(slot):0);
+}
+mod_hud_font::Reader game_glyphs(Cpu* c) {
+    return [c](int slot,const std::vector<uint32_t>& cps,story_notebook::font::Face& face){const auto& ui=story_notebook::game_ui();return ui.glyphs&&ui.glyphs(c,slot,cps,face);};
+}
+void resolve_hud_fonts(Cpu* c,const std::string& mod,uint32_t list,uint32_t screen) {
+    std::vector<hud::Command> commands;auto& store=hud::store();
+    if(!store.take(mod,list,commands)){if(!g_mod_fonts.empty())if(const auto it=g_mod_fonts.find(mod);it!=g_mod_fonts.end())it->second.rest();return;}
+    {
+        check_game_fonts();auto& fonts=g_mod_fonts[mod];
+        const float tv=store.pixels(0),pad=store.pixels(1);  // pixels per unit: a list for both screens is laid out in TV units
+        const float pixels=screen==0?tv:screen==1?pad:std::max(tv,pad*854.f/1280.f);
+        if(!mod_hud_font::resolve(commands,g_game_fonts,fonts,game_glyphs(c),pixels)&&!fonts.told){fonts.told=true;
+            LOG("[guestmods] %s: more text in the game's font than %u lines of %zu bytes in one HUD list: the rest is drawn in the port's font",mod.c_str(),mod_hud_font::kMaxLines,mod_hud_font::kMaxLineBytes);}
+    }
+    store.put(mod,list,std::move(commands));
+}
 void svc_setting_get(Cpu* c) {
     auto& mod=owner(c);auto key=setting_key(mod,c->r[3]);
     uint32_t expected=c->r[4],destination=c->r[5],capacity=c->r[6];
@@ -818,6 +1009,20 @@ void svc_setting_get(Cpu* c) {
         if (!destination && !capacity) { c->r[3] = 64; return; }
         if (capacity >= 64) query_layout_pane(c, key, destination);
         return;
+    }
+    // Enemy variants for guest mods (structured type 8, 224 bytes: wwhd_stage_actor_tag_v1 in wwhd_guest.h): which
+    // actor of a mod stage's manifest the game's actor at `actor` is (mod_stages::actor_tag). Names only, copied into
+    // the mod's own buffer; no game pointer is handed out.
+    if(key=="mod-stage.actor-tag.v1"&&expected==8){
+        c->r[3]=0;constexpr uint32_t kBytes=224;
+        if(!destination&&!capacity){c->r[3]=kBytes;return;}
+        if(capacity<kBytes||!setting_buffer(mod,destination,kBytes)||ld32(destination)!=kBytes||ld32(destination+4)!=1)return;
+        mod_stages::ActorTag tag;const bool found=mod_stages::actor_tag(ld32(destination+8),tag);
+        auto text=[&](uint32_t at,uint32_t room,const std::string& s){for(uint32_t i=0;i<room;++i)st8(destination+at+i,i+1<room&&i<s.size()?uint8_t(s[i]):0);};
+        st32(destination+12,found?1u:0u);st32(destination+16,found?tag.room:0xFFFFFFFFu);
+        st32(destination+20,tag.appears_on_switch);st32(destination+24,tag.wakes_on_switch);stf32(destination+28,float(tag.leash_m));
+        text(32,24,tag.kind);text(56,24,tag.variant);text(80,36,tag.id);text(116,36,tag.stage);text(152,72,tag.mod);
+        c->r[3]=kBytes;return;
     }
     if(key=="native-map-hud.v1"&&expected==7){
         c->r[3]=0;
@@ -844,6 +1049,24 @@ void svc_setting_get(Cpu* c) {
         if(!destination&&!capacity){c->r[3]=4;return;}
         if(capacity<4||!setting_buffer(mod,destination,4))return;
         st32(destination,key[0]=='h'?hud::kMirroredImagesVersion:game_layouts::kMessageVersion);c->r[3]=4;return;
+    }
+    if(key=="hud.game-font.version"){  // a HUD text's `image` may name a font of the game (wwhd_guest.h WWHD_HUD_FONT_*)
+        c->r[3]=0;if(expected!=settings::Unsigned)return;
+        if(!destination&&!capacity){c->r[3]=4;return;}
+        if(capacity<4||!setting_buffer(mod,destination,4))return;
+        st32(destination,mod_hud_font::kVersion);c->r[3]=4;return;
+    }
+    // The width of a line in one of the game's fonts (structured type 9, 28 bytes: wwhd_hud_text_width in wwhd_guest.h): size,
+    // version 1, font, text, its bytes, text size; the width is written last, 0 when the line would be drawn in the port's font
+    if(key=="hud.text-width.v1"&&expected==9){
+        c->r[3]=0;constexpr uint32_t kBytes=28;
+        if(!destination&&!capacity){c->r[3]=kBytes;return;}
+        if(capacity<kBytes||!setting_buffer(mod,destination,kBytes)||ld32(destination)!=kBytes||ld32(destination+4)!=1)return;
+        const uint32_t text=ld32(destination+12),bytes=ld32(destination+16);const float size=ldf32(destination+20);
+        if(bytes>mod_hud_font::kMaxLineBytes||!setting_buffer(mod,text,bytes)||!std::isfinite(size)||size<0||size>1024)return;
+        const std::string line(reinterpret_cast<const char*>(mem::ptr(text)),bytes);
+        check_game_fonts();const Cpu saved=*c;const float width=g_game_fonts.width(ld32(destination+8),line,game_glyphs(c));*c=saved;
+        stf32(destination+24,width*size);c->r[3]=kBytes;return;
     }
     // "layout-message:<Layout>/<label>": the game's own text of a label of a layout's message file, in the
     // language the game runs in (game_layouts::message). Only names reach the pack reader; the text is copied
@@ -928,7 +1151,7 @@ void svc_hud_register(Cpu* c) {
     }
     if(mod.hud_callback!=callback||mod.hud_screen!=screen)mod.hud_called=false;
     mod.hud_callback=callback;mod.hud_screen=screen;
-    if(!callback)hud::store().drop(mod.id);
+    if(!callback){hud::store().drop(mod.id);g_mod_fonts.erase(mod.id);}
     bool any=false;for(const auto& loaded:g_loaded)any|=loaded.hud_callback!=0;
     g_hud_callbacks.store(any,std::memory_order_release);c->r[3]=1;
 }
@@ -993,6 +1216,7 @@ void svc_hud_record(Cpu* c,bool clip_only) {
     if(command.kind==hud::Command::Text) {
         if(bytes>hud::kMaxText||!setting_buffer(mod,text,bytes)){hud::store().fail(mod.id,list,"HUD draw list dropped: invalid text buffer");return;}
         command.text.assign(reinterpret_cast<const char*>(mem::ptr(text)),bytes);
+        if(mod_hud_font::known(image))command.font=image;  // in the game's font (older ports ignore the field)
     }
     c->r[3]=command.kind==hud::Command::Picture?hud::store().picture(mod.id,list,image,std::move(command)):
               hud::store().append(mod.id,list,std::move(command));
@@ -1135,6 +1359,7 @@ void svc_item_used(Cpu* c) {
     c->r[3]=uint32_t(mod_string(mod,c->r[3],story_mail::kMaxIdBytes,id)?story_items::used(mod.id,id):story_items::kResultInvalid);
 }
 #include "guest_actor_services.inc"
+#include "guest_actor_body_services.inc"
 void svc_native_actor_profile_register(Cpu*c){
     if(!g_actor_profile_entry){c->r[3]=uint32_t(-3);LOG("[guestmods] native actor profiles register only from a GameMain entry hook");return;}
     auto& mod=owner(c);std::string why;
@@ -1172,11 +1397,18 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_native_actor_profile_register",svc_native_actor_profile_register},
     {"wwhd_actor_register",svc_actor_register},{"wwhd_actor_find",svc_actor_find},{"wwhd_actor_get",svc_actor_get},
     {"wwhd_actor_combat_get",svc_actor_combat_get},{"wwhd_actor_attack_begin",svc_actor_attack_begin},{"wwhd_actor_attack_cancel",svc_actor_attack_cancel},
-    {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},
-    {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},
+    {"wwhd_search_find",svc_search_find},
+    {"wwhd_light_spot",svc_light_spot},{"wwhd_light_spot_strength",svc_light_spot_strength},
+    {"wwhd_actor_userdata",svc_actor_userdata},{"wwhd_actor_set_position",svc_actor_set_position},{"wwhd_actor_set_rotation",svc_actor_set_rotation},{"wwhd_actor_set_scale",svc_actor_set_scale},
+    {"wwhd_actor_set_collision",svc_actor_set_collision},{"wwhd_actor_set_animation",svc_actor_set_animation},{"wwhd_actor_camera_frame",svc_actor_camera_frame},
+    {"wwhd_actor_play",svc_actor_play},{"wwhd_actor_play_speed",svc_actor_play_speed},{"wwhd_actor_clip_get",svc_actor_clip_get},{"wwhd_actor_clip_passed",svc_actor_clip_passed},
+    {"wwhd_actor_material_color",svc_actor_material_color},{"wwhd_actor_material_glow",svc_actor_material_glow},{"wwhd_actor_material_texture",svc_actor_material_texture},{"wwhd_actor_material_show",svc_actor_material_show},
+    {"wwhd_actor_bone",svc_actor_bone},{"wwhd_actor_pose",svc_actor_pose},{"wwhd_actor_pose_clear",svc_actor_pose_clear},{"wwhd_actor_bone_matrix",svc_actor_bone_matrix},{"wwhd_searchlight_state",svc_searchlight_state},
     {"wwhd_actor_walk",svc_actor_walk},{"wwhd_actor_walk_quest",svc_actor_walk_quest},{"wwhd_actor_stop",svc_actor_stop},
-    {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},
-    {"wwhd_scene_music_register",svc_scene_music_register},
+    {"wwhd_actor_freeze",svc_actor_freeze},{"wwhd_actor_freeze_as",svc_actor_freeze_as},{"wwhd_actor_attack_zones",svc_actor_attack_zones},{"wwhd_actor_attack_result",svc_actor_attack_result},{"wwhd_actor_frozen",svc_actor_frozen},{"wwhd_actor_hit_zones",svc_actor_hit_zones},
+    {"wwhd_actor_zone_listen",svc_actor_zone_listen},{"wwhd_actor_freeze_shared",svc_actor_freeze_shared},
+    {"wwhd_actor_particle",svc_actor_particle},{"wwhd_particle_at",svc_particle_at},{"wwhd_actor_texture_bind",svc_actor_texture_bind},
+    {"wwhd_scene_music_register",svc_scene_music_register},{"wwhd_scene_play",svc_scene_play},{"wwhd_scene_playing",svc_scene_playing},
     {"wwhd_audio_epoch",svc_audio_epoch},{"wwhd_audio_open",svc_audio_open},
     {"wwhd_audio_available",svc_audio_available},{"wwhd_audio_submit",svc_audio_submit},{"wwhd_audio_close",svc_audio_close},
     {"wwhd_log", svc_log},       {"wwhd_log_int", svc_log_int}, {"wwhd_log_hex", svc_log_hex},
@@ -1212,6 +1444,7 @@ PpcFunc service(const char* name) {
     }
     if (!strcmp(name,"wwhd_native_actor_profile_register")) g_actor_profile_import=true;
     if (!strcmp(name, "wwhd_actor_particle") || !strcmp(name, "wwhd_particle_at")) g_particle_import = true;  // particle scratch
+    if (!strcmp(name, "wwhd_search_find")) g_search_import = true;  // its scratch (search_find::configure)
     if (!strncmp(name, "wwhd_mail_", 10)) story_mail::note_import();  // the postbox hooks are needed
     if (!strncmp(name, "wwhd_chart_", 11)) {  // the sea chart hooks are needed, and the chart list's captions
         story_chart::note_import();
@@ -1364,6 +1597,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
         LOG("[guestmods] %s %08X", h.kind == WWHD_GUEST_REPLACE ? "replace" : h.kind == WWHD_GUEST_HOOK_ENTRY ? "entry hook" : "return hook",
             h.target);
     }
+    install_code_camera_watch();  // which code mod stops the game's camera (the editor's scene_state)
     // story quests declared in the manifest (story_notebook.h): known without running the mod's code.
     // The story system runs only with its required package, the Story Notebook (it brings the notebook
     // and its look); without it no mod's quests are declared.
@@ -1402,6 +1636,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
             LOG("[items] %s: %zu item(s) from the manifest",loaded.id.c_str(),items.size());
         }
         load_world(loaded.id,manifest,pkg.path,pkg.data_path);
+        declare_actor_textures(loaded.id,manifest,pkg.path);
     } catch(const std::exception& e) {LOG("[guestmods] %s: manifest quests not read: %s",loaded.id.c_str(),e.what());}
     g_loaded.push_back(std::move(loaded));
     guard.handle = nullptr; // module functions remain resident for the process lifetime
@@ -1548,6 +1783,22 @@ void init() {
         }
         return ids;
     });
+    // the enabled packages' mod stages that the stage cache can't give start building now (mod_stages.h prebuild),
+    // in the background while the code mods below compile; each package's load_world then finds them built or nearly
+    try{
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto python=bridge.tool_python();
+        const auto tool=(std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"stage_builder.py").string();
+        for(const auto& view:packages::list()){
+            if(!view.enabled||!view.compatible||!view.native_confirmed||(view.kind!="guest"&&view.kind!="content"))continue;
+            const auto dir=std::filesystem::path(packages::directory())/view.id;
+            std::ifstream file(dir/"manifest.json",std::ios::binary);
+            const std::string text{std::istreambuf_iterator<char>(file),{}};
+            if(text.find("\"stages\"")==std::string::npos)continue;
+            try{mod_stages::prebuild(view.id,mods::json::parse(text),dir.string(),packages::package_data_directory(view.id),python,tool,config::game_dir);}
+            catch(const std::exception& e){LOG("[mod-stages] %s: the stages aren't built ahead: %s",view.id.c_str(),e.what());}
+        }
+    }catch(const std::exception&){}  // no builder: each package's load_world says so
     packages::start_guests(inspect,[build](const packages::GuestPackage& pkg,uint32_t base) {
         auto result=build(pkg,base);std::string error;
         if(result.module.empty()||!load_one(result.module,error,pkg,base,result.allocation_size))
@@ -1569,6 +1820,7 @@ void init() {
             story_scene_needs::story_off().insert(pkg.id);
             LOG("[world] %s: the Story Notebook isn't installed: its quests and letters wait for it; its stages and scenes play",pkg.id.c_str());
             load_world(pkg.id,manifest,path.string(),packages::package_data_directory(pkg.id));
+            declare_actor_textures(pkg.id,manifest,path.string());
             continue;
         }
         if(manifest.get("quests").type!=mods::json::Value::Null||manifest.get("charts").type!=mods::json::Value::Null||
@@ -1582,6 +1834,7 @@ void init() {
             exception_report::raise("World items "+pkg.id+": "+why);
         if(!items.empty()){story_items::note_import();story_notebook::note_import();story_mail::note_import();}
         load_world(pkg.id,manifest,path.string(),packages::package_data_directory(pkg.id));
+        declare_actor_textures(pkg.id,manifest,path.string());
     }
     // The world editor (--editor, #270): mod items and chests that hold them work while the game runs. The item
     // hooks and the chest item hook are there from the start even when no package declared an item or such a
@@ -1723,11 +1976,12 @@ void init() {
     // residents, props, switches, doors and enemies live even when no package declares one at start-up).
     // Without --editor and without declarations nothing here runs or allocates.
     const bool world_actors=story_actors::declared()||editor::launch_mode();
+    if(story_actor_textures::declared()&&!story_actor_textures::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},
+         [](const story_actor_textures::Texture&){return false;},texture_binding_valid))
+        exception_report::raise("Owned texture binding unavailable");
     if(world_actors) {
         if(story_actor_textures::declared()){
-            if(!story_actor_textures::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},
-                 [](const story_actor_textures::Texture&){return false;},prop_texture_binding_valid)||
-               !story_prop_textures::configure(prop_texture_context_valid))
+            if(!story_prop_textures::configure(prop_texture_context_valid))
                 exception_report::raise("Owned prop texture binding unavailable");
             story_props::set_texture_apply([](Cpu* c,uint32_t prop_token,uint32_t actor,uint32_t pid,uint32_t texture_token,uint32_t begin,uint32_t end,bool ready_only){
                 uint32_t owner=0,epoch=0,generation=0;
@@ -1754,6 +2008,10 @@ void init() {
            else if(!story_resident_routes::set_clip(k,clip.fska))LOG("[actors] the borrowed walk %s does not fit its memory (%zu bytes); those villagers stand",w.name,clip.fska.size());
            else LOG("[actors] borrowed walk %s: %s's %s on %s, %u frames, stride %.1f, %zu bytes",w.name,w.lender,w.clip,w.target,clip.frames,clip.stride,clip.fska.size());}}}
         story_actors::set_scene_start(story_scenes::request);
+        story_scenes::set_stage_switch_hook(mod_stages::scene_switch);
+        story_scenes::set_condition_hook([](const std::string& mod,const std::string& flag,const std::string& name,int number,bool& on,std::string& why){
+            if(!flag.empty()){on=story_actors::flag(story_store::book(),mod,flag);return true;}
+            return mod_stages::switch_state(mod,name,number,on,why);});
         story_actors::set_stage_enter(mod_stages::enter_stage);
         story_actors::set_appearance_open([](const std::string& mod){std::string why;
             if(!link_appearance::request_page(why)){LOG("[actors] %s: the colour page can't open: %s",mod.c_str(),why.c_str());return false;}
@@ -1772,6 +2030,40 @@ void init() {
             set_mod_hook_flag(ordinal);
         });
     }
+    // The looks code gives the materials of a mod's skinned models (mod_actor_look.h) are written at the same place.
+    if(mod_actor::skinned_declared()||editor::launch_mode()){
+        native_texture_refresh::configure(call_original);
+        auto refresh_owner=[](uint32_t addr){auto it=g_chains.find(addr);return it==g_chains.end()?std::string():it->second.replace_mod;};
+        if(!native_texture_refresh::add(mod_actor::material_refreshed)||!native_texture_refresh::install(refresh_owner,[](uint32_t addr,PpcFunc fn){
+            int ordinal=ordinal_of(addr);
+            if(ordinal<0)fatal("[guestmods] model materials: %08X is not a game function",addr);
+            Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's mod model materials";
+            set_mod_hook_flag(ordinal);
+        }))LOG("[mod_actor] the native material refresh is taken by %s: the materials of mod models keep their look",refresh_owner(native_texture_refresh::address()).c_str());
+    }
+    // Textures a code mod binds to native actors it spawns: re-bound after each native material refresh of an
+    // admitted instance (native_texture_refresh.h, shared with owned props). Nothing installs without a declaration.
+    if(guest_actor_textures::declared()){
+        native_texture_refresh::configure(call_original);
+        auto texture_owner=[](uint32_t addr){auto it=g_chains.find(addr);return it==g_chains.end()?std::string():it->second.replace_mod;};
+        if(!native_texture_refresh::add(guest_actor_textures::refreshed)||!native_texture_refresh::install(texture_owner,[](uint32_t addr,PpcFunc fn){
+            int ordinal=ordinal_of(addr);
+            if(ordinal<0)fatal("[guestmods] actor textures: %08X is not a game function",addr);
+            Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's native actor textures";
+            set_mod_hook_flag(ordinal);
+        }))LOG("[actor_textures] the native material refresh is taken by %s: guest actor textures stay off",texture_owner(native_texture_refresh::address()).c_str());
+        // the mod-stage pieces: the port binds them when their create completes in a mod stage in scope
+        else if(guest_actor_textures::pieces_declared()){
+            guest_actor_textures::set_stage_query([](std::string& mod,std::string& id){return mod_stages::current(mod,id);});
+            guest_actor_textures::configure_create(call_original);
+            if(!guest_actor_textures::install_create(texture_owner,[](uint32_t addr,PpcFunc fn){
+                int ordinal=ordinal_of(addr);
+                if(ordinal<0)fatal("[guestmods] actor textures: %08X is not a game function",addr);
+                Chain& ch=g_chains[addr];ch.addr=addr;ch.ordinal=uint32_t(ordinal);ch.replace=fn;ch.replace_mod="the port's mod-stage piece textures";
+                set_mod_hook_flag(ordinal);
+            }))LOG("[actor_textures] the native actor create is taken by %s: mod-stage piece textures stay off",texture_owner(guest_actor_textures::create_address()).c_str());
+        }
+    }
     if(story_actor_textures::declared()&&!story_actor_textures::allocate_session())exception_report::raise("Owned prop texture snapshot cache allocation failed");
     // 8152/8153 have native visual and finite-emitter proof. Door debris remains a
     // private probe until a loaded bank and independent expiry proof admit it.
@@ -1789,6 +2081,8 @@ void init() {
         if(!story_particles::configure([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},particle_scratch,story_particles::kScratchBytes,particle_mask))
             exception_report::raise("Curated particle scratch unavailable");
     }
+    // its scratch: a code mod's wwhd_search_find, or a mod lamp that catches from data ("searchlight"; the editor may add one)
+    if(g_search_import||(world_actors&&(story_actors::searchlights_declared()||editor::launch_mode())))search_find::configure(mem::runtime_alloc(0x40,16));
     story_scenes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(g_world_scenes)story_scenes::set_scratch_memory(mem::runtime_alloc(story_scenes::kScratchBytes,16));
     // Mod demos (story_demo.h): their guest record and data, only when a declared scene has a demo step.
@@ -1842,7 +2136,7 @@ void init() {
     // loaded mod declares items.
     story_items::set_game_calls(call_original,[](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(editor::launch_mode())item_icons::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},story_lyt_screen::safe_string("BtnItemIcon_00"));
-    story_items::set_presenter(story_notebook::show_info);
+    story_items::set_presenter(story_notebook::show_info,story_notebook::show_get);
     if(story_items::imported())story_mail::set_item_get_next(story_items::hooks::exec_item_get);
     // a mod treasure chart's chest (story_treasure_chest.h): its stand-in's execItemGet, before the mod items'
     // pool numbers; inert unless a chest of a mod item is pending
@@ -1945,6 +2239,11 @@ void init() {
     seal_startup();
 }
 
+bool code_camera(std::string& mod,std::string& call){
+    std::lock_guard lock(g_code_camera_mutex);
+    if(!g_code_camera.held)return false;
+    mod=g_code_camera.mod;call=g_code_camera.call;return true;
+}
 std::vector<std::string> world_model_notes(const std::string& mod){
     std::lock_guard guard(g_world_model_notes_mutex);std::vector<std::string> out;
     for(const auto&[m,words]:g_world_model_notes)if(m==mod)out.push_back(words);
@@ -1958,6 +2257,10 @@ bool editor_prepare_model(const std::string& mod,const std::string& package_dir,
     story_notebook::ManifestModel model;model.id=entry.get("id").string();model.source=entry.get("source").string();model.kind=entry.get("kind").string("static");
     if(model.id.empty()||model.source.empty())return why="the model has no id or source",false;
     if(model.kind=="kit")return why="a kit model is prepared with editor_build_kit_model",false;
+    if(model.kind=="skinned"){  // its details (textures, materials) as the manifest's rules read them
+        mods::json::Value manifest;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(story_notebook::model_declaration(entry));
+        std::vector<story_notebook::ManifestModel> models;if(!story_notebook::parse_models(manifest,models,why))return false;model=models.at(0);
+    }
     const bool collision=entry.get("collision").boolean;
     if(collision&&model.kind!="static")return why="collision requires a static model",false;
     // a shoreline (preparation option, never a manifest field): "foam" or a water surface's material
@@ -1971,6 +2274,13 @@ bool editor_prepare_model(const std::string& mod,const std::string& package_dir,
         archive=actor_model_cache::prepare(mod,model,package_dir,data_dir,bridge.tool_python(),tool.string(),config::game_dir,collision,shoreline,shoreline?shore.text:std::string(),generation);
         return true;
     } catch(const std::exception& e) {return why=e.what(),false;}
+}
+
+bool editor_prepare_game_clips(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry,std::string& why){
+    mods::json::Value manifest;manifest["models"].type=mods::json::Value::Array;manifest["models"].array.push_back(story_notebook::model_declaration(entry));
+    std::vector<story_notebook::ManifestModel> models;if(!story_notebook::parse_models(manifest,models,why))return false;
+    if(models.size()!=1||models[0].kind!="game_clips")return why="not a game_clips model",false;
+    return prepare_game_clips_copy(mod,package_dir,data_dir,models[0],why);
 }
 
 std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_kit_model(const std::string& mod,const std::string& package_dir,const std::string& data_dir,const mods::json::Value& entry){
@@ -1989,6 +2299,11 @@ std::shared_ptr<const story_game_pieces::BuiltSet> editor_build_piece(const std:
     const auto bridge=BuildBridge::installed(std::string(),false);
     const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_piece_model.py";
     return story_game_pieces::build(id,cache_dir,bridge.tool_python(),tool.string(),config::game_dir);
+}
+
+std::vector<story_record_keys::Owner> story_record_owners() {
+    std::lock_guard lock(g_owners_mu);
+    return g_owners;
 }
 
 std::vector<ModIdentity> enabled_mods() {
@@ -2187,16 +2502,39 @@ void draw_frame(Cpu* c,uint64_t step) {
         if(!list){maphud::revoke(map_hud_owner(mod));hud::store().drop(mod.id);continue;}
         Cpu saved=*c;
         g_map_hud_draw=true;
-        try {guest_call(c,callback,{list});if(!hud::store().commit(mod.id,list))maphud::revoke(map_hud_owner(mod));}
+        try {guest_call(c,callback,{list});resolve_hud_fonts(c,mod.id,list,screen);if(!hud::store().commit(mod.id,list))maphud::revoke(map_hud_owner(mod));}
         catch(...) {maphud::revoke(map_hud_owner(mod));hud::store().fail(mod.id,list,"HUD callback failed; draw list dropped");hud::store().commit(mod.id,list);}
         g_map_hud_draw=false;
         *c=saved;
     }
 }
+// at Link's draw (game_hooks.cpp, fpcM_Draw): the spots of the last step into HD's directed lights, as Search's _draw
+// does in its own draw: hdRenderCommandMgr_c::enqueueExtra(manager, apex, direction, colour, 0, sead's black, inner,
+// outer, intensity 0, attenuation)
+void light_spots_draw(Cpu* c) {
+    static const uint32_t kManager=GD(0x101F8A20),kEnqueueExtra=GC(0x027386D4),kBlack=GD(0x104A01CC);
+    const auto& shown=light_spot::queue().shown;
+    if(shown.empty())return;
+    const uint32_t manager=ld32(kManager);
+    if(!manager)return;
+    static uint32_t scratch=0;  // apex, direction, colour
+    if(!scratch)scratch=mem::runtime_alloc(0x30,16);
+    if(!scratch)return;
+    for(const auto& s:shown){
+        for(unsigned k=0;k<3;++k){st32(scratch+k*4,f32_as_u32(s.apex[k]));st32(scratch+0xC+k*4,f32_as_u32(s.direction[k]));}
+        for(unsigned k=0;k<4;++k)st32(scratch+0x18+k*4,f32_as_u32(s.color[k]));
+        Cpu k=*c;
+        k.f[1].ps0=k.f[1].ps1=s.inner;k.f[2].ps0=k.f[2].ps1=s.outer;k.f[3].ps0=k.f[3].ps1=0;k.f[4].ps0=k.f[4].ps1=light_spot::kAttenuation;
+        guest_call(&k,kEnqueueExtra,{manager,scratch,scratch+0xC,scratch+0x18,0,kBlack});
+    }
+}
 void logic_service(Cpu* c) {
+    light_spot::end_step();  // this step's spots (the mods' actors ran in it) are drawn until the next
+    g_spots_counted.clear();
     // Reached only from the game's completed logic Execute hook. Native event
     // admission may later use this live thread binding; it grants no lease.
     if(g_native_scenes)story_native_event_game_thread::observe_logic(c);
+    search_find::tick(c);  // a lamp's catch (wwhd_search_find): after the actors' execute, as the searchlight's own
     const bool beacon=std::getenv("WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK")!=nullptr;
     const bool sparkle=!beacon&&std::getenv("WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK")!=nullptr;
     const char* probe=beacon?"WWHD_TEST_PARTICLE_BEACON_SPARKLE_TICK":sparkle?"WWHD_TEST_PARTICLE_AUCTION_SPARKLE_TICK":"WWHD_TEST_PARTICLE_DOOR_DEBRIS_TICK";
@@ -2225,13 +2563,14 @@ void state_loaded() {
     story_native_wait_runtime::state_loaded();
     std::lock_guard lock(g_hud_mutex);
     g_actor_registry.invalidate_all();g_actor_identities.clear();
-    hud::store().reset();
+    hud::store().reset();g_fonts_stale=true;
     pcm::store().reset();
     story_item_models::state_loaded();
     story_item_get_icon::state_loaded();
     story_mail::state_loaded();
     story_scenes::state_loaded();
     story_actors::state_loaded();
+    guest_actor_textures::state_loaded();
     story_treasure_chest::state_loaded();
     story_chart::state_loaded();
     story_notebook::state_loaded();
@@ -2239,6 +2578,32 @@ void state_loaded() {
     story_lyt_screen::state_loaded();
     story_actors::restore_talk_text(); // Hydrate only after every old host text owner has been cleared.
     for(auto& mod:g_loaded)mod.hud_called=false;
+}
+
+// The editor's check of a "game_clips" model (check_package, check_model with archive): game_clips.py --check runs
+// every check the preparation does (the clips' joints against the game model's, the clip names) and writes nothing.
+// 0: fine (`result`: the tool's JSON line), 1: a problem (`why`), -1: not checked here (`why`: no tools or game files).
+int check_game_clips(const std::string& glb,const std::string& archive,const std::string& game_model,std::string& result,std::string& why){
+    try{
+        if(config::game_dir.empty())return why="the game's files are not known here",-1;
+        const auto bridge=BuildBridge::installed(std::string(),false);
+        const auto tool=std::filesystem::path(bridge.builder).parent_path().parent_path()/"story_mods"/"game_clips.py";
+        if(!std::filesystem::is_regular_file(tool))return why="the mod tools (game_clips.py) are not installed",-1;
+        auto command=bridge.tool_python();command.insert(command.end(),{tool.string(),"--game",config::game_dir,"--archive",archive,"--glb",glb,"--check"});
+        if(!game_model.empty())command.insert(command.end(),{"--game-model",game_model});
+        const auto process=host::run_process(command);
+        if(!process.error.empty())return why=process.error,-1;
+        if(process.code!=0){
+            std::string reason=process.output;
+            while(!reason.empty()&&(reason.back()=='\n'||reason.back()=='\r'))reason.pop_back();
+            const auto nl=reason.rfind('\n');reason=nl==std::string::npos?reason:reason.substr(nl+1);
+            if(reason.starts_with("game_clips: "))reason=reason.substr(12);
+            return why=reason.empty()?"the clips can't be put on the game's model":reason,1;
+        }
+        const auto end=process.output.find_last_not_of("\r\n");const auto line=end==std::string::npos?std::string::npos:process.output.rfind('\n',end);
+        result=process.output.substr(line==std::string::npos?0:line+1);
+        return 0;
+    }catch(const std::exception& e){return why=e.what(),-1;}
 }
 
 }  // namespace guestmods

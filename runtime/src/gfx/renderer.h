@@ -86,11 +86,13 @@ struct Backend {
     // buffer, whose pass is the open one; `seq` names the cloud snapshot. Draws the horizon-haze grade.
     void (*sky_clouds_begin)(const uint32_t* regs, uint32_t seq);
     // optional, render thread, 60 fps (generated) (framegen.h; Vulkan: gfx/vulkan/reproj.cpp): the
-    // frame's camera (OP_FRAMEGEN_CAMERA payload), and a layout root about to be drawn into the colour
-    // target at `colorBase` (guest width x height) with the depth buffer at `depthBase` bound
-    // (OP_FRAMEGEN_LAYOUT). Only called while framegen::requested().
+    // frame's camera (OP_FRAMEGEN_CAMERA payload). Only called while framegen::requested().
     void (*framegen_camera)(const uint32_t* words, uint32_t n);
-    void (*framegen_layout)(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
+    // optional, render thread: a layout root about to be drawn into the colour target at `colorBase`
+    // (guest width x height) with the depth buffer at `depthBase` bound (OP_HUD_LAYOUT). The first one
+    // on the TV picture ends its scene: 60 fps (generated) copies it aside, FXAA smooths it there
+    // (fxaa_before_hud). Only called while hud_layout::marked() (hud_layout.h).
+    void (*hud_layout)(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
     // Optional: bracket ONLY P_BgPattern_00 DrawSelf. Duplicate its original GPU
     // draws into an isolated transparent backdrop; never redirect or alter the
     // original draw. Source target recognition and texture lifetime are backend-owned.
@@ -98,7 +100,7 @@ struct Backend {
     void (*gamepad_backdrop_scope)(const uint32_t* regs, bool begin) = nullptr;
 };
 enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, kFeatureScaleFilter, kFeatureCapture,
-                     kFeatureShaderHeadStart };
+                     kFeatureShaderHeadStart, kFeatureShadowBlur };
 
 extern const Backend* g_backend;
 #ifdef WWHD_HAS_METAL
@@ -177,6 +179,14 @@ inline void set_aniso(bool v) { g_backend->set_aniso(v); }
 // Bloom intensity multiplier: 0 off, 1 original, 2 double. Shared by both renderers.
 float bloom_strength();
 void set_bloom_strength(float strength);
+// Sharpening (#746): contrast-adaptive sharpening of the TV picture's scene before the HUD, 0 off (default)
+// .. 1 full; WWHD_SHARPEN=0..1. Colour saturation: 1 the original (default), 0 grey, 1.3 "Vivid", 2 at most;
+// WWHD_VIBRANCE=0..2. Both renderers, after FXAA (gfx/post_color.h). post_color_active: either is on.
+float sharpen();
+void set_sharpen(float strength);
+float vibrance();
+void set_vibrance(float saturation);
+bool post_color_active();
 // Tall grass draw distance (Vulkan): patches farther than this from the camera are not drawn; 0 draws all, as the original.
 int grass_distance();
 void set_grass_distance(int distance);
@@ -194,11 +204,34 @@ void set_cloud_shadows(bool on);
 // gfx/area_sample.h.
 bool full_light();
 void set_full_light(bool on);
+// Sharper text: the game's glyphs keep crisp edges at internal resolutions above 1x instead of being
+// magnified soft (on by default; no change at 1x; off: the original game). WWHD_SHARP_TEXT=0|1. gfx/sharp_text.h.
+bool sharp_text();
+void set_sharp_text(bool on);
+// Shadow blur, the Graphics menu's original / depth-aware / hybrid. shadow_edges: the game's blur of the sun shadow
+// mask skips taps at another depth, so lit foreground objects leave no unshadowed border on what is behind
+// them, the outer halo (gfx/area_sample.h). Off by default, the console's blur (original);
+// WWHD_SHADOW_EDGES=1 turns it on.
+bool shadow_edges();
+void set_shadow_edges(bool on);
+// shadow_rims: with shadow edges, hybrid mode keeps the game's original blur on interiors and near sides
+// of outlines (exact inner halos) while substituting depth-aware softening where a nearer silhouette would
+// cast an outer halo. On by default; WWHD_SHADOW_RIMS=0 keeps every surface to its own shadow both ways
+// (depth-aware).
+bool shadow_rims();
+void set_shadow_rims(bool on);
 void set_horizon_haze(float haze);
 // The bloom extract shader's remapped[2].z is cThresholdParam.z (intensity).
 void scale_bloom_uniforms(void* remapped, size_t size);
 inline bool fxaa() { return g_backend->fxaa(); }
 inline void set_fxaa(bool v) { g_backend->set_fxaa(v); }
+// FXAA (#587): with it on, the TV picture's scene is smoothed at the first HUD layout drawn into it
+// (OP_HUD_LAYOUT, hud_layout.h), so the HUD and text stay sharp, and the window composition does not
+// smooth that picture again; a picture without a HUD layout (cutscenes, title 2D) is smoothed when
+// it is shown, as before. WWHD_FXAA_HUD=1 (read once): the old way, FXAA over the whole picture
+// when it is shown.
+bool fxaa_over_hud();
+inline bool fxaa_before_hud() { return g_backend && g_backend->fxaa && g_backend->fxaa() && !fxaa_over_hud(); }
 inline bool feature_available(Feature f) { return g_backend->feature_available(f); }
 inline std::string device() { return g_backend && g_backend->device ? g_backend->device() : std::string(); }
 

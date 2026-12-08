@@ -201,13 +201,19 @@ typedef u32 wwhd_actor_handle;
 enum { WWHD_ACTOR_NEW=0, WWHD_ACTOR_RESTORED=1 };
 enum { WWHD_ACTOR_TALK_BEGIN=0, WWHD_ACTOR_TALK_END=1, WWHD_ACTOR_TALK_CANCEL=2 };
 enum { WWHD_ACTOR_SOURCE_LINK=1, WWHD_ACTOR_SOURCE_MOD=2, WWHD_ACTOR_SOURCE_OTHER=3 };
-enum { WWHD_ACTOR_COLLISION_ENABLED=1, WWHD_ACTOR_PUSHABLE=2, WWHD_ACTOR_SCENE_OWNED=4 };
+enum { WWHD_ACTOR_COLLISION_ENABLED=1, WWHD_ACTOR_PUSHABLE=2, WWHD_ACTOR_SCENE_OWNED=4, WWHD_ACTOR_FROZEN=8 };
+enum { WWHD_WEAPON_OTHER=0, WWHD_WEAPON_SWORD=1, WWHD_WEAPON_BOOMERANG=2, WWHD_WEAPON_ARROW=3, WWHD_WEAPON_BOMB=4,
+       WWHD_WEAPON_HOOKSHOT=5, WWHD_WEAPON_HAMMER=6, WWHD_WEAPON_GRAPPLE=7, WWHD_WEAPON_FIRE=8, WWHD_WEAPON_WIND=9 };
+enum { WWHD_HIT_FROZEN=1, /* the actor was frozen when hit */ WWHD_HIT_ICE=2, /* ice bit 0x80000 (ice arrow, frost throw) */
+       WWHD_HIT_FIRE=4, WWHD_HIT_LIGHT=8, WWHD_HIT_LINK=16 /* Link or one of his items */ };
 typedef struct { f32 x,y,z; } wwhd_actor_vec3;
 typedef struct {
     u32 size,version,sequence,attack_type,attack_power,source_kind;
     wwhd_actor_handle source_handle;
     wwhd_actor_vec3 position,reaction;
-    u32 reserved[3];
+    u32 zone;   /* 0 = the body cylinder, 1..8 = a "body" hit zone (formerly reserved, zero on older hosts) */
+    u32 weapon; /* WWHD_WEAPON_* from the attack type bits */
+    u32 flags;  /* WWHD_HIT_* */
 } wwhd_actor_hit_v1; /* 64 bytes; informational native hit, no combat damage API. */
 typedef struct {
     u32 size,version,userdata_size;
@@ -246,20 +252,173 @@ u32 wwhd_actor_get(wwhd_actor_handle,wwhd_actor_state_v1* state);
 void* wwhd_actor_userdata(wwhd_actor_handle); /* valid only while the handle is live */
 u32 wwhd_actor_set_position(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_rotation(wwhd_actor_handle,f32 x,f32 y,f32 z);
+/* The model's scale from code, each axis 0.01..25.5, until it is set again (each step if it changes: a beam stretched to a
+ * moving spot). 0 for an actor whose bodies follow its declared size (a world object, a fighter, a carried prop, one with
+ * grapple points; the log says why) and while a scene or a carry has it. Its collision cylinder stays as set
+ * (wwhd_actor_set_collision). docs/mod-sdk-v3.md "Scale from code". */
+u32 wwhd_actor_set_scale(wwhd_actor_handle,f32 x,f32 y,f32 z);
 u32 wwhd_actor_set_collision(wwhd_actor_handle,f32 radius,f32 height,u32 flags);
+/* A lamp's lit spot, as the Forsaken Fortress's searchlights light the ground (the game's own directed light: the ground,
+ * walls and Link inside the beam are lit, with their shading). The beam goes from the lens (x, y, z) to the spot on the
+ * ground; `radius` (20..5000 units) is the lit disc's radius there; `rgb` 0xRRGGBB. Call it each step for each lamp: a
+ * spot shows until the mod's next step. Up to 8 a step. 0 when refused (the log says why once).
+ * docs/mod-sdk-v3.md "Light spots". */
+u32 wwhd_light_spot(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,u32 rgb);
+/* The same with a strength (0.1..4, 1 as wwhd_light_spot): how bright the pool is; the game's light takes its colour in
+ * floats, so 2 lights twice as much. One call a lamp instead of two for a brighter pool. */
+u32 wwhd_light_spot_strength(f32 lens_x,f32 lens_y,f32 lens_z,f32 spot_x,f32 spot_y,f32 spot_z,f32 radius,f32 strength,u32 rgb);
+/* A data searchlight's state now (one of this mod's actors with a "searchlight", docs/mod-sdk-v3.md "Searchlights of
+ * your own"): where its spot is, what it does (0 dark: out of its hours, stopped by its stops_on, or an event or demo runs;
+ * 1 sweeping; 2 found: Link in its spot, or its catch runs) and its light 0..1 (it fades in and out over 13 steps, as the
+ * fortress's lamps do). flags bit 0: the camera's eye is inside its beam (the beam is put away). Read-only, any time.
+ * Set size and version; 0 for an actor without a searchlight or one not lit yet. */
+typedef struct {
+    u32 size,version;
+    wwhd_actor_vec3 spot;
+    u32 mode;
+    f32 light;
+    u32 flags;
+} wwhd_searchlight_v1; /* size=32, version=1 */
+u32 wwhd_searchlight_state(wwhd_actor_handle,wwhd_searchlight_v1* state);
+/* A lamp's catch, as the Forsaken Fortress's searchlight catches Link (d_a_obj_search modeFind): the lamp (one of
+ * this mod's actors) orders the fortress's catch event (Search_Light_Find; _With_Barrel with Link in a barrel, _Wall
+ * with his back to a wall) with its camera; Link turns to face the lens; when the event ends the alarm SE 0x834 stops
+ * (start it yourself when the light finds him) and Link goes to `stage` ("stage:<id>" of this mod's own stages, or a
+ * game stage name) room / point. The stage needs the catch events: "search_events": true on a mod stage (or a caught
+ * searchlight in it). Returns 0 (and logs why) when a catch or event already runs, Link isn't in the world, the lamp
+ * isn't this mod's, or the stage has no catch events; 1 when the catch starts. */
+u32 wwhd_search_find(wwhd_actor_handle lamp,f32 lens_x,f32 lens_y,f32 lens_z,const char* stage,u32 room,u32 point);
 u32 wwhd_actor_set_animation(wwhd_actor_handle,const char* clip,f32 blend_seconds,u32 loop);
+/* Clips from code (docs/mod-sdk-v3.md "Clips from code"). Frames count from 0, 30 to a second at speed 1, as authored.
+ * wwhd_actor_play starts a clip at start_frame, blending from the pose shown now over blend_seconds (0..2); speed 0 holds,
+ * below 0 plays backwards (from the end unless start_frame is above 0), -8..8. The clip that plays already goes on where it
+ * is, at the new speed; WWHD_PLAY_RESTART starts it again. Refused (0) as wwhd_actor_set_animation is. The clip moves on
+ * after execute: clip_get and clip_passed describe the last whole step. clip_passed is 1 in exactly one step each time the
+ * clip reaches or passes `frame` (a loop's last frame is its frame 0); frames before start_frame don't count. */
+#define WWHD_PLAY_LOOP 1u
+#define WWHD_PLAY_RESTART 2u
+u32 wwhd_actor_play(wwhd_actor_handle,const char* clip,f32 blend_seconds,f32 speed,f32 start_frame,u32 flags);
+u32 wwhd_actor_play_speed(wwhd_actor_handle,f32 speed);
+#define WWHD_CLIP_LOOP 1u
+#define WWHD_CLIP_ENDED 2u    /* played once and standing on its last frame (backwards: its first) */
+#define WWHD_CLIP_BLENDING 4u
+typedef struct {
+    u32 size,version; /* 64, 1 */
+    f32 frame,last_frame,speed;
+    u32 flags;
+    char clip[40];
+} wwhd_actor_clip_v1;
+u32 wwhd_actor_clip_get(wwhd_actor_handle,wwhd_actor_clip_v1* state);
+u32 wwhd_actor_clip_passed(wwhd_actor_handle,f32 frame);
+/* Bones from code (docs/mod-sdk-v3.md "Bones from code"), for an actor of a skinned model. wwhd_actor_bone gives a bone's
+ * number by its name (0: no such bone). wwhd_actor_pose sets up to 64 of them at once: each stays until it is set again
+ * (flags 0 gives it back to the clip) or wwhd_actor_pose_clear, also in a scene, a freeze and a full state. Return 0 and change
+ * nothing when a value is out of range. The poses must lie in the mod's own memory (static or wwhd_malloc), not on its stack.
+ * Lengths are game units; wwhd/pose.h has the mathematics. */
+#define WWHD_BONE_ROTATE 1u       /* rotation counts: a quaternion x, y, z, w */
+#define WWHD_BONE_MOVE 2u         /* translation counts (within 10000) */
+#define WWHD_BONE_SCALE 4u        /* scale counts (0..8); children are scaled with it, 0 hides them all */
+#define WWHD_BONE_REPLACE 8u      /* instead of the clip's values; without it on top of them */
+#define WWHD_BONE_ACTOR_SPACE 16u /* in the actor's own space (+z ahead, +y up); without it in the bone's own (a move: its parent's) */
+typedef struct {
+    u32 bone,flags;
+    f32 weight;           /* 0 (only the clip) to 1 */
+    f32 rotation[4];
+    f32 translation[3];
+    f32 scale;
+} wwhd_bone_pose; /* 44 bytes */
+u32 wwhd_actor_bone(wwhd_actor_handle,const char* name);
+u32 wwhd_actor_pose(wwhd_actor_handle,const wwhd_bone_pose* poses,u32 count);
+u32 wwhd_actor_pose_clear(wwhd_actor_handle);
+/* A bone's place in the world: 3 rows of 4 (the last column is its position). In a `posed` callback it is this step's, with the
+ * clip, the pose and the actor's place of this step; in execute it is the last step's. */
+u32 wwhd_actor_bone_matrix(wwhd_actor_handle,u32 bone,f32 matrix[12]);
+/* A behaviour with one more callback: `posed` is called every step after execute and after the bones are in place, before the
+ * hit zones and the ride body are put on them: for what rides on a bone (a lamp, a switch, another actor). Don't move the actor
+ * itself there. Register it with wwhd_actor_register(id,(const wwhd_actor_behavior_v1*)&behavior). */
+typedef struct {
+    wwhd_actor_behavior_v1 base; /* size=36, version=2 */
+    void (*posed)(wwhd_actor_handle,void* userdata);
+} wwhd_actor_behavior_v2;
+/* Materials from code (docs/mod-sdk-v3.md "Detailed models"), for this actor of a skinned model only; `material` as it is
+ * named in the GLB. Cheap enough for every step. They stay until changed, also in a scene, a freeze and a full state.
+ * Return 0 for an unknown name, a value out of range or during draw.
+ * color multiplies the texture (0..4 each, 1 as painted). glow: 0 lit by the room, 1 the texture's own colours whatever the
+ * light, up to 4 brighter. texture: one of the model's manifest "textures" by its id; 0 gives the material its own back.
+ * show 0 hides everything drawn with the material, and its shadow. */
+u32 wwhd_actor_material_color(wwhd_actor_handle,const char* material,f32 red,f32 green,f32 blue);
+u32 wwhd_actor_material_glow(wwhd_actor_handle,const char* material,f32 glow);
+u32 wwhd_actor_material_texture(wwhd_actor_handle,const char* material,const char* texture_id);
+u32 wwhd_actor_material_show(wwhd_actor_handle,const char* material,u32 shown);
+/* Boss camera: this step the camera takes the game's camera type `camera_type` (its boss types "Boss01", "Boss02",
+ * "Boss03", "WindBoss", "Amoss", ... follow from further away; NULL or "" keeps the room's) with this actor as its
+ * target, and with WWHD_CAMERA_LOCK the game's forced lock-on keeps Link and the actor in view; the camera looks at
+ * (x, y, z) in the actor's own space (game units; +z ahead, +y up; within 5000). Call it on every execute step to
+ * keep it (a step without a call ends it); NULL type without WWHD_CAMERA_LOCK ends it now. Link's own lock-on (Z)
+ * still wins while he holds it. Not during draw or a scene; 0 for an unknown type. */
+#define WWHD_CAMERA_LOCK 1u
+u32 wwhd_actor_camera_frame(wwhd_actor_handle,const char* camera_type,f32 x,f32 y,f32 z,u32 flags);
 /* Points/state buffers must lie in this mod's region or its live actor userdata.
  * Paths use game units, 2..16 points, speed>0..1500, loop=0/1. Native collision
  * and ground checks can refuse movement. A quest place uses current-room X/Z. */
 u32 wwhd_actor_walk(wwhd_actor_handle,const wwhd_actor_vec3* points,u32 count,f32 speed,u32 loop);
 u32 wwhd_actor_walk_quest(wwhd_actor_handle,const char* quest_id,f32 speed);
 u32 wwhd_actor_stop(wwhd_actor_handle);
+/* Boss bodies (manifest "body", docs/mod-sdk-v3.md "Boss bodies"). Freeze stops the actor's runtime path,
+ * look-at and animation (a declared freeze clip plays instead), tints it and makes a "when": "frozen" ride mesh
+ * solid. seconds 0 thaws; otherwise 0 < seconds <= the declared max_seconds (default 60); a freeze never shortens
+ * a longer running one. While frozen, walk and
+ * set_animation are refused; set_position/set_rotation still work (the director moves a frozen body).
+ * Mutations deny draw and scene-owned actors. Hit zones: bit i of mask = zone i+1 (all on at creation). */
+u32 wwhd_actor_freeze(wwhd_actor_handle,f32 seconds);
+/* As wwhd_actor_freeze, with this time's look instead of the manifest's "clip": a clip that plays in a loop while it is frozen,
+ * or 0 to hold the pose it is in (its clip goes on from there at the thaw); the blend into the clip (0..2 s) and how long the frost
+ * tint takes to come in (0..5 s). When it is frozen already only the time counts. */
+u32 wwhd_actor_freeze_as(wwhd_actor_handle,f32 seconds,const char* clip,f32 blend_seconds,f32 tint_seconds);
+/* Hit zones that hurt Link: from now on the zones of `mask` (bit i = zone i+1) are attack shapes too, damage 1..4 quarter hearts,
+ * until it is called again; mask 0 ends it. They follow their bones, and don't attack while the actor is frozen or in a scene.
+ * wwhd_actor_attack_result: what they did in the last step, the touched zones' bits and WWHD_ATTACK_BLOCKED when Link's shield
+ * stopped it. Link is safe for a moment after a hit, as always. */
+#define WWHD_ATTACK_BLOCKED 0x100u
+u32 wwhd_actor_attack_zones(wwhd_actor_handle,u32 mask,u32 damage);
+u32 wwhd_actor_attack_result(wwhd_actor_handle);
+u32 wwhd_actor_frozen(wwhd_actor_handle); /* remaining frozen 30 Hz logic frames, 0 = not frozen */
+u32 wwhd_actor_hit_zones(wwhd_actor_handle,u32 mask);
+/* Zone events of other mods' bodies declared "shared": true (e.g. an item mod reacting to its throw). The event
+ * lives only during the call. actor is the native actor address, valid only for wwhd_actor_freeze_shared during the
+ * call or the same logic step. One listener per mod; 0 removes it. */
+typedef struct {
+    u32 size,version; /* 48, 1 */
+    u32 actor,zone,weapon,attack_type,flags,sequence;
+    wwhd_actor_vec3 position;
+    u32 reserved;
+} wwhd_actor_zone_event_v1;
+u32 wwhd_actor_zone_listen(void (*listener)(const wwhd_actor_zone_event_v1* event));
+u32 wwhd_actor_freeze_shared(u32 actor,f32 seconds);
 /* One-shot native particles from the curated named list. The actor call takes
  * the current position of a live owned handle; the place call takes explicit
  * world XYZ in Link's current room. Neither follows the actor after emission.
  * Return 1 only when the native bank accepts the emitter. Both refuse Draw. */
 u32 wwhd_actor_particle(wwhd_actor_handle,const char* effect,f32 scale,u32 alpha);
 u32 wwhd_particle_at(const char* effect,f32 x,f32 y,f32 z,f32 scale,u32 alpha);
+/* Shows one of this mod's manifest "actor_textures" (by its id) on one live native
+ * actor the mod spawned, for that instance only. Admitted: Obj_Magmarock (0x2A)
+ * whose parameter word has (params & 0x00FFFF00) == 0x00F10E00 or 0x00F10F00; the
+ * texture replaces its declared sampler ("sampler": "_a0", the base colour, by
+ * default; "_a1" the rock's second texture, the lava glow its material adds) in
+ * all 12 materials, one texture
+ * per sampler, called once per texture. Call it in the actor's
+ * create, after the game's create returned 4 (cPhs_COMPLEATE) and before its first
+ * execute/draw. The port re-binds it on every draw while the instance lives; after
+ * a full-state load an instance restored from the state draws the game's texture.
+ * Returns WWHD_ACTOR_TEXTURE_BOUND (1) or a refusal below; nothing is changed then.
+ * Textures for the moving pieces and gates of mod stages (a target other than
+ * Obj_Magmarock) are bound by the port itself; this call answers UNKNOWN for them. */
+enum { WWHD_ACTOR_TEXTURE_BOUND=1, WWHD_ACTOR_TEXTURE_NOT_ADMITTED=0,
+       WWHD_ACTOR_TEXTURE_UNKNOWN=-1, WWHD_ACTOR_TEXTURE_OUTSIDE_WINDOW=-2,
+       WWHD_ACTOR_TEXTURE_LAYOUT=-3, WWHD_ACTOR_TEXTURE_UNAVAILABLE=-4,
+       WWHD_ACTOR_TEXTURE_BUSY=-5 };
+s32 wwhd_actor_texture_bind(u32 actor,const char* texture_id);
 /* Combat is opt-in immutable manifest configuration. These additions preserve v1
  * behavior/hit/state layouts. on_hit remains informational; execute may poll. */
 enum { WWHD_COMBAT_ALIVE=0, WWHD_COMBAT_FLINCH=1, WWHD_COMBAT_STUNNED=2,
@@ -296,6 +455,12 @@ u32 wwhd_actor_attack_cancel(wwhd_actor_handle);
  * or authored game bindings; return nonzero only after handling the event. */
 enum { WWHD_SCENE_MUSIC_START=0, WWHD_SCENE_MUSIC_STOP=1, WWHD_SCENE_MUSIC_RESTORE=2 };
 u32 wwhd_scene_music_register(u32 (*callback)(const char* cue,u32 phase,u32 fade_frames,u32 stop_reason));
+/* Plays one of this mod's data scenes (manifest "scenes", by id) from code, as the game's actors order an event
+ * (fopAcM_orderOtherEvent): it waits for a talk, an event or another scene to end, then plays. 1 when it is queued;
+ * 0 for an unknown id, a full queue or while a state loads. wwhd_scene_playing: 1 while one of this mod's scenes plays
+ * or waits (id NULL: any of them; else that one). */
+u32 wwhd_scene_play(const char* scene_id);
+u32 wwhd_scene_playing(const char* scene_id);
 void* memcpy(void* dst, const void* src, unsigned long n);
 void* memmove(void* dst, const void* src, unsigned long n);
 void* memset(void* dst, int v, unsigned long n);
@@ -339,6 +504,23 @@ typedef struct {
 static inline u32 wwhd_hud_mirrored_images(void) {
     static u32 version;
     return wwhd_setting_get("hud.mirrored-images.version", WWHD_SETTING_U32, &version, 4) == 4 ? version : 0;
+}
+/* Text in the game's own fonts: set a text element's `image` to one of these (0: the port's font). The letters are read from the
+ * running game, in its language. A text whose font lacks a character (or isn't loaded yet) is drawn in the port's font as a
+ * whole, and so are lines past 16 different ones in one list or 256 bytes. Older ports ignore the field and draw every text in their own font:
+ * wwhd_hud_game_font() is nonzero where the fonts work. */
+enum { WWHD_HUD_FONT_PORT=0,WWHD_HUD_FONT_MESSAGE=0x464F4E01,WWHD_HUD_FONT_MENU=0x464F4E02 };
+static inline u32 wwhd_hud_game_font(void) {
+    static u32 version;
+    return wwhd_setting_get("hud.game-font.version", WWHD_SETTING_U32, &version, 4) == 4 ? version : 0;
+}
+/* The width of one line of text (UTF-8, static or in this mod's heap) at a text size, in the units of the element; 0 when it
+ * would be drawn in the port's font (a missing character, the font not loaded yet, an older port). From a game hook or the HUD
+ * callback. */
+static inline f32 wwhd_hud_text_width(u32 font,const char* text,u32 bytes,f32 size) {
+    static struct { u32 size,version,font; const char* text; u32 bytes; f32 text_size,width; } q;
+    q.size=sizeof q; q.version=1; q.font=font; q.text=text; q.bytes=bytes; q.text_size=size; q.width=0;
+    return wwhd_setting_get("hud.text-width.v1", 9, &q, sizeof q) == sizeof q ? q.width : 0;
 }
 u32 wwhd_hud_register(void (*callback)(u32 list),u32 screen);
 u32 wwhd_hud_emit(u32 list,const wwhd_hud_element* element);
@@ -586,6 +768,33 @@ static inline s32 wwhd_map_chart_cancel(void){return wwhd_map_hud_request(5,0,0)
 static_assert(sizeof(wwhd_dungeon_room) == 808, "wwhd_dungeon_room layout");
 #else
 _Static_assert(sizeof(wwhd_dungeon_room) == 808, "wwhd_dungeon_room layout");
+#endif
+/* Enemy variants for guest mods v1 (docs/mod-stages.md "Enemy variants for guest mods"): which actor of a mod stage's
+ * manifest a game actor is, so a mod that changes an enemy finds its own variant ("rime" ChuChu, "astromancer"
+ * Wizzrobe, "star_gyre" Peahat) where the parameter word has no free byte. Pass the actor's address (the `this` of its
+ * create or execute hook). Returns 1 (found: the fields are filled), 0 (not an actor of a mod stage's manifest, or Link
+ * isn't in one), -1 (an older host). Names are NUL-terminated; switches 0xFF none. Game thread (hooks). */
+typedef struct {
+    u32 size, version;          /* 224, 1 */
+    u32 actor;                  /* in: the actor's address */
+    s32 result;                 /* out: 1 found */
+    s32 room;                   /* its room */
+    u32 appears_on_switch;      /* its "appears_on_switch" (a Star Gyre's, a Wizzrobe's) */
+    u32 wakes_on_switch;        /* an Armos's "wakes_on_switch" */
+    f32 leash_m;                /* a Star Gyre's "leash_m" (0 none) */
+    char kind[24], variant[24]; /* "chuchu", "rime" (the kind's default when the manifest names none) */
+    char id[36], stage[36];     /* the manifest's actor id, its stage's id */
+    char mod[72];               /* the package that declares the stage */
+} wwhd_stage_actor_tag_v1;
+static inline s32 wwhd_stage_actor_tag(u32 actor, wwhd_stage_actor_tag_v1* out) {
+    out->size = sizeof(*out); out->version = 1; out->actor = actor; out->result = 0;
+    if (wwhd_setting_get("mod-stage.actor-tag.v1", 8, out, sizeof(*out)) != sizeof(*out)) return -1;
+    return out->result;
+}
+#ifdef __cplusplus
+static_assert(sizeof(wwhd_stage_actor_tag_v1) == 224, "wwhd_stage_actor_tag_v1 layout");
+#else
+_Static_assert(sizeof(wwhd_stage_actor_tag_v1) == 224, "wwhd_stage_actor_tag_v1 layout");
 #endif
 /* Structured query type 5 on the existing optional settings/query transport.
  * Hosts predating this key/type return zero without touching the output. */

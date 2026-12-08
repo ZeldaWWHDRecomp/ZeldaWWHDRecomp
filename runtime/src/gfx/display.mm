@@ -48,11 +48,14 @@
 #include "../mods/fast_forward.h"
 #include "display.h"
 #include "display_modes.h"
+#include "auto_pip_options.h"
 #include "headless_compose.h"
 #include "gx2/gx2.h"
 #include "input.h"
 #include "metal.h"
 #include "renderer.h"
+#include "post_color.h"
+#include "../hud_layout.h"
 #include "runtime.h"
 #include "../interp.h"
 #include "../savestate.h"
@@ -93,7 +96,8 @@ static void set_dock_icon() {
     NSApp.applicationIconImage = image;
 }
 
-namespace mods { bool mouse_captured(); bool mouse_camera(); }
+#include "../menu_pointer.h"
+namespace mods { bool mouse_captured(); bool mouse_camera(); menu_pointer::Cursor mouse_menu_cursor(); }
 
 namespace gfx {
 // the picture's size at the full internal resolution (dynamic resolution renders it smaller; the layout stays)
@@ -282,7 +286,7 @@ static void load_options() {
     // mouse camera's event monitor, mods/mouse.mm, sees the click first and normally keeps it from here)
     const bool bound = tv_pointer::left_button_bound();
     const bool picture = tv_pointer::picture_takes_click(bound, mods::mouse_camera());
-    if (!tv_pointer::gamepad_takes_click(bound, mods::mouse_captured())) {
+    if (!tv_pointer::gamepad_takes_click(bound, tv_pointer::left_binding_owns_click(mods::mouse_captured(), mods::mouse_camera(), gfx::gamepad_ui_menu()))) {
         [super mouseDown:e];
         return;
     }
@@ -367,10 +371,25 @@ static bool screen_visible(NSWindow* win) { return (win.occlusionState & NSWindo
 // The TV window's screen refresh rate for frame interpolation (interp::output_fps caps 120/240 fps to
 // it): NSScreen.maximumFramesPerSecond, 120 on ProMotion displays (whose CAMetalLayers present at up
 // to 120 Hz), 60 on most external ones. Main thread; again whenever the window changes screens.
+// Variable refresh (90 fps, interp::display_vrr) is not taken from the screen's refresh-interval range: on a ProMotion
+// MacBook Pro (M3 Max, macOS 26; 8.33-41.67 ms) every TV frame was shown on the 120 Hz grid (MTLDrawable presentedTime
+// always a multiple of 8.33 ms, windowed and in full screen, with plain, afterMinimumDuration and atTime presents), so
+// 90 fps there would be 1, 1 and 2 refreshes. The range is logged; a player with an external display that does
+// refresh when a frame comes says so in the settings (interp::set_vrr_chosen), as on Windows and Linux.
 static void report_refresh_rate(NSWindow* win) {
     NSScreen* sc = win.screen ?: NSScreen.mainScreen;
     int hz = 0;
-    if (@available(macOS 12.0, *)) hz = sc ? (int)sc.maximumFramesPerSecond : 0;
+    if (@available(macOS 12.0, *)) {
+        hz = sc ? (int)sc.maximumFramesPerSecond : 0;
+        const double lo = sc ? sc.minimumRefreshInterval : 0, hi = sc ? sc.maximumRefreshInterval : 0;
+        static double loggedLo = -1, loggedHi = -1;
+        if (sc && (lo != loggedLo || hi != loggedHi)) {
+            loggedLo = lo, loggedHi = hi;
+            LOG("[display] TV screen %s: up to %d Hz, refresh interval %.2f-%.2f ms (%s)", sc.localizedName.UTF8String, hz,
+                lo * 1e3, hi * 1e3, lo > 0 && hi > lo * 1.2 ? "adaptive (ProMotion / Adaptive-Sync), frames still on its refresh grid"
+                                                          : "fixed refresh");
+        }
+    }
     interp::set_display_hz(hz);
 }
 
@@ -592,7 +611,8 @@ static void create_windows() {
         dispatch_async(dispatch_get_main_queue(), ^{ if (!is_fullscreen(g_drc_window)) [g_drc_window toggleFullScreen:nil]; });
 
     // hide the pointer after 2 s without movement while the game window is active, in a window too
-    // (issue #109); not while the settings overlay is open or the mouse camera holds it
+    // (issue #109); not while the settings overlay is open or the mouse camera holds it, nor while a game menu
+    // keeps it shown for the mouse (issue #733, mods/mouse.mm)
     [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer*) {
         static NSPoint last = {-1, -1};
         static double moved = 0;
@@ -600,7 +620,7 @@ static void create_windows() {
         NSPoint p = [NSEvent mouseLocation];
         if (!NSEqualPoints(p, last)) { last = p; moved = display_now(); hidden = false; }
         if (!hidden && NSApp.active && g_tv_window.keyWindow && !mods::mouse_captured() && !overlay::is_open() && !overlay::pointer_layer_active() &&
-            display_now() - moved > 2.0) {
+            mods::mouse_menu_cursor() != menu_pointer::Cursor::kShow && display_now() - moved > 2.0) {
             [NSCursor setHiddenUntilMouseMoves:YES];
             hidden = true;
         }
@@ -694,6 +714,14 @@ fragment float4 present_fs(VOut in [[stage_in]], texture2d<float> tex [[texture(
     return float4(c, 1.0);
 }
 fragment float4 solid_fs(VOut in [[stage_in]], constant float4& color [[buffer(0)]]) { return color; }
+// FXAA before the HUD (#587, hud_layout below): the TV picture's scene smoothed from a copy of it, back
+// into it, as present_fs smooths a picture when it is shown; alpha as it was
+fragment float4 fxaa_fs(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
+    return float4(fxaa(tex, s, in.uv), tex.sample(s, in.uv).a);
+}
+// sharpening (CAS) and colour saturation (#746, gfx/post_color.h), after FXAA: k.x the strength (0: none),
+// k.y the saturation (1: unchanged); from a copy of the picture, back into it, same size; alpha as it was
+)" WWHD_POST_COLOR_MSL R"(
 )";
 
 static id<MTLLibrary> g_lib;
@@ -722,6 +750,108 @@ static id<MTLRenderPipelineState> pipeline(MTLPixelFormat fmt, bool solid, bool 
     if (!p) fatal("present pipeline: %s", err.localizedDescription.UTF8String);
     cache[key] = p;
     return p;
+}
+
+// FXAA before the HUD (#587; render::fxaa_before_hud, hud_layout.h): at the first layout root drawn into
+// the TV picture of a frame (OP_HUD_LAYOUT) its scene is complete; it is smoothed there (copied aside, FXAA
+// back into it), the open encoder ends and the HUD's draws start a new one, so the HUD and text stay sharp.
+// The picture is marked (Surface::smoothedFrame): its scan is not smoothed again when shown (Screen::smoothed).
+// Frames without a layout on the TV picture keep FXAA when shown. Sharpening and colour saturation (#746,
+// render::post_color_active) follow FXAA there (Surface::postFrame); a picture without a layout gets them
+// on its scan (color_scan, metal_main.mm copy_to_scan).
+static id<MTLRenderPipelineState> filter_pipeline(MTLPixelFormat fmt, NSString* fragment) {
+    static std::map<std::pair<int, bool>, id<MTLRenderPipelineState>> cache;
+    const auto key = std::make_pair((int)fmt, [fragment isEqualToString:@"fxaa_fs"]);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [g_lib newFunctionWithName:@"present_vs"];
+    d.fragmentFunction = [g_lib newFunctionWithName:fragment];
+    d.colorAttachments[0].pixelFormat = fmt;
+    NSError* err = nil;
+    id<MTLRenderPipelineState> p = [R.device newRenderPipelineStateWithDescriptor:d error:&err];
+    if (!p) LOG("[gfx] %s: no pipeline for format %d: %s", fragment.UTF8String, (int)fmt, err.localizedDescription.UTF8String);
+    cache[key] = p;  // (nil: not tried again; FXAA stays at the present)
+    return p;
+}
+// `tex` filtered in place by `fragment`: copied aside, drawn back (k: the fragment's buffer 0, or none)
+static bool filter_in_place(id<MTLTexture> tex, NSString* fragment, const float* k, size_t kSize) {
+    if (!g_lib || !(tex.usage & MTLTextureUsageRenderTarget)) return false;
+    id<MTLRenderPipelineState> pipe = filter_pipeline(tex.pixelFormat, fragment);
+    if (!pipe) return false;
+    static id<MTLTexture> src = nil;
+    if (!src || src.width != tex.width || src.height != tex.height || src.pixelFormat != tex.pixelFormat) {
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:tex.pixelFormat width:tex.width
+                                                                                    height:tex.height mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        src = [R.device newTextureWithDescriptor:d];
+        if (!src) return false;
+    }
+    end_encoder();
+    id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
+    [b copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+            sourceSize:MTLSizeMake(tex.width, tex.height, 1) toTexture:src destinationSlice:0 destinationLevel:0
+     destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [b endEncoding];
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = tex;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;  // (every pixel is written)
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
+    const float rect[4] = {0, 0, 1, 1};
+    [e setRenderPipelineState:pipe];
+    [e setVertexBytes:rect length:sizeof rect atIndex:0];
+    [e setFragmentTexture:src atIndex:0];
+    [e setFragmentSamplerState:R.linearClamp atIndex:0];
+    if (k) [e setFragmentBytes:k length:kSize atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+    return true;
+}
+// sharpening and colour saturation on `tex` (render::post_color_active), after FXAA
+static bool color_in_place(id<MTLTexture> tex, const char* what) {
+    const float k[2] = {post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f,
+                        post_color::vibrance_on(render::vibrance()) ? render::vibrance() : 1.0f};
+    if (!filter_in_place(tex, @"post_color_fs", k, sizeof k)) return false;
+    static int logged = 0;
+    if (logged < 2) {
+        logged++;
+        LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %lux%lu format %d", k[0] * 100.0f, k[1] * 100.0f, what,
+            (unsigned long)tex.width, (unsigned long)tex.height, (int)tex.pixelFormat);
+    }
+    return true;
+}
+bool color_scan(id<MTLTexture> tex, bool fxaa) {
+    const bool smoothed = fxaa && filter_in_place(tex, @"fxaa_fs", nullptr, 0);
+    if (render::post_color_active()) color_in_place(tex, "whole picture");
+    return smoothed;
+}
+void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
+    static uint64_t seenFrame = ~0ull;
+    const bool aa = render::fxaa_before_hud(), color = render::post_color_active();
+    if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
+    // the TV picture: the newest colour surface of that guest size at that address
+    Surface* s = nullptr;
+    auto range = R.surfaces.equal_range(colorBase);
+    for (auto it = range.first; it != range.second; ++it) {
+        Surface* c = it->second.get();
+        if (c->isDepth || !c->tex || c->width != width || c->height != height || c->tex.textureType != MTLTextureType2D) continue;
+        if (!s || c->writeSeq > s->writeSeq) s = c;
+    }
+    if (!s || s->fmt.depth || s->fmt.kind != FormatInfo::FLOAT || s->fmt.compressed || !(s->tex.usage & MTLTextureUsageRenderTarget)) return;
+    seenFrame = R.frame;
+    if (aa && filter_in_place(s->tex, @"fxaa_fs", nullptr, 0)) {
+        s->smoothedFrame = R.frame;
+        static int logged = 0;
+        if (logged < 2) {
+            logged++;
+            LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%lux%lu) format %d", s->addr, s->width, s->height,
+                (unsigned long)s->tex.width, (unsigned long)s->tex.height, (int)s->tex.pixelFormat);
+        }
+    }
+    if (color && color_in_place(s->tex, "before the HUD")) s->postFrame = R.frame;
+    mark_gpu_written(s);
 }
 
 static void create_present_pipeline() {
@@ -775,7 +905,6 @@ void display_detach() {
         g_layers[i] = nil;
     }
 }
-CAMetalLayer* display_layer(int i) { return g_layers[i]; }
 
 // the main thread's event loop, for either renderer
 void run_appkit_loop() {
@@ -788,6 +917,7 @@ void run_appkit_loop() {
         // leave without running static destructors: the GX2 render thread and the game threads may
         // still be using them (exit() here crashed in the renderer's caches, Metal and Vulkan alike)
         fflush(stdout);
+        log_flush();
         fflush(stderr);
         std::_Exit(0);
     }];
@@ -849,15 +979,16 @@ static bool is_srgb(MTLPixelFormat f) { return f == MTLPixelFormatBGRA8Unorm_sRG
 // draw `tex` into the target rectangle (pixels); src_linear: the image holds linear values (sRGB scan buffer)
 // dyn: the picture's dynamic resolution factor (Screen::dyn; below 1: always scaled filtered, as the Vulkan
 // presentation: integer scaling becomes smooth, sharp scaling takes its sharpness from the full size)
+// smoothed: the picture's scene was smoothed at its HUD point already (FXAA before the HUD): no FXAA here
 static void draw_image(id<MTLRenderCommandEncoder> e, MTLPixelFormat fmt, float dw, float dh, id<MTLTexture> tex,
-                       bool src_linear, Box b, float alpha, float dyn = 1.0f) {
+                       bool src_linear, Box b, float alpha, float dyn = 1.0f, bool smoothed = false) {
     if (!tex || b.w <= 0 || b.h <= 0) return;
     float rect[4] = {b.x / dw, b.y / dh, b.w / dw, b.h / dh};
     bool blend = alpha < 0.999f;
     [e setRenderPipelineState:pipeline(fmt, false, blend)];
     if (blend) [e setBlendColorRed:0 green:0 blue:0 alpha:alpha];
     struct { int aa, conv; float sharp, foot; } p;
-    p.aa = fxaa_enabled() ? 1 : 0;
+    p.aa = fxaa_enabled() && !smoothed ? 1 : 0;
     bool dst_linear = is_srgb(fmt);
     p.conv = src_linear == dst_linear ? 0 : dst_linear ? 1 : 2;
     float scale = std::min(b.w / tex.width, b.h / tex.height);  // target pixels per source texel
@@ -898,7 +1029,7 @@ static void compose_tv(id<MTLTexture> target, const Layout& L) {
     id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
     float dw = target.width, dh = target.height;
     MTLPixelFormat fmt = target.pixelFormat;
-    draw_image(e, fmt, dw, dh, R.tv.tex, R.tv.srgb, L.tv, 1.0f, R.tv.dyn);
+    draw_image(e, fmt, dw, dh, R.tv.tex, R.tv.srgb, L.tv, 1.0f, R.tv.dyn, R.tv.smoothed);
     if (L.pip_on && R.drc.tex) {
         float op = L.drc_only ? 1.0f : g_pip_opacity.load(), bw = std::max(1.0f, roundf(L.pip.w / 200.0f));
         float frame[4] = {0, 0, 0, 0.6f * op};
@@ -951,6 +1082,58 @@ static id<MTLTexture> offscreen(NSUInteger w, NSUInteger h, bool srgb) {
     return [R.device newTextureWithDescriptor:d];
 }
 
+// Even frame delivery on Metal (interp::frame_interval_ns, render::set_present_interval; 90 fps on every platform,
+// other rates with WWHD_INTERP_EVEN_PACING=1): the game flips 90 fps frames on the 120 fps virtual vsync (8.3, 8.3
+// and 16.7 ms apart); the TV drawable is presented at least the frame interval after the previous one
+// (presentDrawable:afterMinimumDuration:), so a variable-refresh screen (one the player says has it) shows them 11.1 ms
+// apart. On a fixed screen
+// faster than the frames (180 Hz) half a refresh less, so the present lands on the refresh at the interval; on one
+// at the frame rate (90 Hz) or slower its vsync paces them already. Render thread.
+static std::atomic<uint32_t> g_tv_present_interval{0};
+void set_present_interval(uint32_t ns, bool) { g_tv_present_interval.store(ns, std::memory_order_relaxed); }
+static double tv_minimum_duration() {
+    const uint32_t ns = g_tv_present_interval.load(std::memory_order_relaxed);
+    if (!ns || present_observer::enabled()) return 0;
+    const double interval = ns / 1e9;
+    if (interp::display_vrr()) return interval;
+    const int hz = interp::display_hz();
+    if (hz <= 0 || 1.0 / hz > interval * 0.9) return 0;
+    return interval - 0.5 / hz;
+}
+// WWHD_INTERP_PASS_STATS=1 / WWHD_LOG_FLIP_PACING=1: every 5 s the TV frames' intervals on screen (MTLDrawable
+// presentedTime): mean, spread and a histogram, for checking 90 fps on a ProMotion screen (11.1 ms each)
+static void note_tv_present(id<CAMetalDrawable> drawable, double minimum) {
+    static const bool on = getenv("WWHD_INTERP_PASS_STATS") || getenv("WWHD_LOG_FLIP_PACING");
+    if (!on) return;
+    [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+        static std::mutex mu;
+        static double last = 0, start = 0, sum = 0, sum2 = 0, lo = 1e9, hi = 0;
+        static unsigned n = 0, missed = 0, buckets[6] = {};  // <7, <10, <12.5, <15, <20, >=20 ms
+        const double t = d.presentedTime;
+        std::lock_guard<std::mutex> lk(mu);
+        if (t <= 0) {
+            missed++;
+            return;
+        }
+        if (last > 0 && t > last) {
+            const double ms = (t - last) * 1e3;
+            sum += ms, sum2 += ms * ms, lo = std::min(lo, ms), hi = std::max(hi, ms), n++;
+            buckets[ms < 7 ? 0 : ms < 10 ? 1 : ms < 12.5 ? 2 : ms < 15 ? 3 : ms < 20 ? 4 : 5]++;
+        }
+        last = t;
+        if (start <= 0) start = t;
+        if (t - start >= 5 && n) {
+            const double mean = sum / n, sd = std::sqrt(std::max(0.0, sum2 / n - mean * mean));
+            LOG("[display] TV presents on screen: %.1f/s, interval mean %.2f ms, sd %.2f, %.2f-%.2f ms; <7 %u, 7-10 %u, "
+                "10-12.5 %u, 12.5-15 %u, 15-20 %u, >=20 %u; not shown %u (minimum duration %.2f ms, %d Hz%s)",
+                n / (t - start), mean, sd, lo, hi, buckets[0], buckets[1], buckets[2], buckets[3], buckets[4], buckets[5], missed,
+                minimum * 1e3, interp::display_hz(), interp::display_vrr() ? ", VRR" : "");
+            start = t, sum = sum2 = 0, lo = 1e9, hi = 0, n = missed = 0;
+            for (unsigned& b : buckets) b = 0;
+        }
+    }];
+}
+
 static void present_to_layer(Screen& scr, void (^draw)(id<MTLTexture>)) {
     if (!scr.layer || !scr.tex) return;
     MTLPixelFormat want = scr.srgb ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
@@ -965,7 +1148,18 @@ static void present_to_layer(Screen& scr, void (^draw)(id<MTLTexture>)) {
     id<CAMetalDrawable> drawable = scr.visible ? [scr.layer nextDrawable] : nil;
     if (!drawable) return;
     draw(drawable.texture);
-    [command_buffer() presentDrawable:drawable];
+    const double minimum = &scr == &R.tv && sync ? tv_minimum_duration() : 0;
+    if (&scr == &R.tv) note_tv_present(drawable, minimum);
+    // debug WWHD_METAL_EVEN_PRESENT=0 (plain presents), 1 (afterMinimumDuration, the default), 2 (atTime: the previous
+    // present + the interval)
+    static const int how = [] { const char* e = getenv("WWHD_METAL_EVEN_PRESENT"); return e && *e ? atoi(e) : 1; }();
+    static double lastAt = 0;
+    if (minimum > 0 && how == 2) {
+        const double now = CACurrentMediaTime(), at = std::max(now, lastAt + minimum);
+        lastAt = at;
+        [command_buffer() presentDrawable:drawable atTime:at];
+    } else if (minimum > 0 && how == 1) [command_buffer() presentDrawable:drawable afterMinimumDuration:minimum];
+    else [command_buffer() presentDrawable:drawable];
 }
 
 // Screenshot (screenshot.h): the picture at its own size, drawn as compose_tv draws it (FXAA, sRGB
@@ -990,7 +1184,7 @@ static void screenshot_screen(Screen& scr, const std::string& path, bool tv) {
     rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
-    draw_image(e, t.pixelFormat, w, h, scr.tex, scr.srgb, Box{0, 0, (float)w, (float)h}, 1.0f, scr.dyn);
+    draw_image(e, t.pixelFormat, w, h, scr.tex, scr.srgb, Box{0, 0, (float)w, (float)h}, 1.0f, scr.dyn, scr.smoothed);
     [e endEncoding];
     id<MTLBuffer> buf = [R.device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
     id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
@@ -1164,6 +1358,7 @@ bool drc_overlay_hit(void* window, double wx, double wy) {
 - (void)setFilter:(NSMenuItem*)item { gfx::g_filter = (int)item.tag; gfx::save_options(); }
 - (void)setMode:(NSMenuItem*)item { gfx::set_drc_mode((int)item.tag); }
 - (void)toggleDrc:(NSMenuItem*)item { gfx::toggle_drc_screen(); }
+- (void)toggleSongList:(NSMenuItem*)item { gfx::auto_pip_options::set_option(!gfx::g_auto_song_list); }
 - (void)setAnchor:(NSMenuItem*)item { gfx::g_pip_anchor = (int)item.tag; gfx::save_options(); }
 - (void)setSize:(NSMenuItem*)item { gfx::g_pip_size = gfx::pip_clamp_size(item.tag / 100.0f); gfx::save_options(); }
 - (void)setOpacity:(NSMenuItem*)item { gfx::g_pip_opacity = gfx::pip_clamp_opacity(item.tag / 100.0f); gfx::save_options(); }
@@ -1204,6 +1399,10 @@ bool drc_overlay_hit(void* window, double wx, double wy) {
         item.title = gfx::g_mode == gfx::kDrcAuto ? @"Pin GamePad Picture-in-Picture" : @"Show GamePad Screen";
         on(gfx::drc_window_shown());
         return gfx::g_mode != gfx::kDrcOff && gfx::drc_window_available();
+    }
+    if (a == @selector(toggleSongList:)) {  // #694: Automatic only
+        on(gfx::g_auto_song_list);
+        return gfx::g_mode == gfx::kDrcAuto;
     }
     if (a == @selector(setAnchor:)) on(gfx::g_pip_anchor == item.tag);
     if (a == @selector(setSize:)) on(fabsf(gfx::g_pip_size * 100 - item.tag) < 0.5f);
@@ -1256,6 +1455,8 @@ void install_display_menu(NSMenu* bar) {
     add(m, @"    Picture-in-picture in the TV window", @selector(setMode:), kDrcPip).toolTip = @"Click the overlay to touch";
     add(m, @"    Automatic picture-in-picture", @selector(setMode:), kDrcAuto).toolTip =
         @"Shows GamePad menus and the Wind Waker song list while open; follows Off-TV Play. Cmd+G pins the overlay";
+    add(m, @"        Song list while conducting", @selector(toggleSongList:)).toolTip =
+        @"Automatic: the Wind Waker song list in picture-in-picture while Link conducts. Off: only menus open it; Cmd+G shows or hides it while you conduct";
     add(m, @"    Off", @selector(setMode:), kDrcOff).toolTip = @"Not shown; the game keeps drawing it";
     add(m, @"    GamePad only", @selector(setMode:), kDrcGamePad).toolTip =
         @"Only the GamePad picture in the TV window (click it to touch); in the game, Minus switches to Off-TV Play";

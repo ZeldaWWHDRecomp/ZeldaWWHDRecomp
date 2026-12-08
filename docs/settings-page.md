@@ -37,14 +37,24 @@ same values.
 
 ## What is on it
 
-- **Camera:** invert up/down, direct camera and its speed, mouse camera and its sensitivity,
-  first person on R3 or the mouse wheel, letterbox while targeting.
-- **Controls:** face buttons, button prompts, shoulder names, coloured face buttons and their text,
-  rumble, stick dead zone, skip controller selection.
-- **Screen:** gameplay field of view, the boost bar. On Android also the touch buttons and the
-  on-screen controls.
-- **Graphics:** internal resolution, frame rate (30, 40, 60, 120 or 240 fps), dynamic
-  resolution, bloom, edge smoothing (FXAA), anisotropic filtering, clouds, cloud shadows and
+- **Camera:** invert up/down, right stick up/down (Zoom (original) / Look up and down; `camera.stick-pitch`, #661) and
+  zoom while holding (Off / L / ZL; `camera.zoom-hold`, #688, dimmed with Zoom),
+  first-person aiming (Right stick (HD) / Left stick (classic); `camera.aim-stick`, #666), direct camera and its
+  speed, mouse camera and its sensitivity, mouse wheel (First person / Zoom / Bindings; `camera.mouse-wheel`, #696),
+  wheel zoom (Original / Distance only; `camera.wheel-zoom`, dimmed unless Zoom) and
+  wheel zoom smoothing (Off / 0.15 s / 0.3 s / 0.5 s / 1 s; `camera.wheel-smoothing`, dimmed unless Zoom),
+  letterbox while targeting.
+- **Controls:** face buttons, button prompts (Nintendo is the last choice, so the values of the others stay as
+  they were; #584), shoulder names, face button colours (Off / Xbox / GameCube, for the Xbox and Nintendo looks;
+  `controls.prompt-colours`, a choice whose values 0 and 1 are the former toggle's off and on) and coloured face
+  button text, rumble, stick dead zone, slow walk speed (#626), skip controller selection.
+- **Screen:** gameplay field of view, the boost bar, song list while conducting (Show / Hide;
+  `screen.auto-pip-song-list`, #694, dimmed unless the GamePad screen is Automatic picture-in-picture),
+  Minimal HUD (`screen.minimal-hud`, #453: all HUD fades at once) and the fades one by one
+  (`screen.hud-fade-hearts`, `screen.hud-fade-rupees`, `screen.hud-fade-magic`, `screen.hud-fade-buttons`).
+  On Android also the touch buttons and the on-screen controls.
+- **Graphics:** internal resolution, frame rate (30, 40, 60, 90, 120 or 240 fps), dynamic
+  resolution, bloom, edge smoothing (FXAA), sharpening (CAS), colour saturation, sharper text, anisotropic filtering, clouds, cloud shadows and
   full-size torchlight. They apply at once. The rest (renderer, aspect ratio, HDR, ambient occlusion
   and more) is in the Settings window's Graphics tab.
 - **Game:** *Change Link's name* gives the save file being played a new name of up to 16 characters.

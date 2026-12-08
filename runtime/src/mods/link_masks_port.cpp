@@ -14,7 +14,6 @@
 // a setting and not saved.
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -31,10 +30,9 @@
 namespace link_masks {
 namespace {
 std::mutex g_mu;
-std::condition_variable g_cv;
 std::string g_pack3d;                                // host path of the 3D pack the game opened
 std::shared_ptr<const std::vector<Mask>> g_masks;    // set once ready
-bool g_started = false, g_done = false;
+bool g_started = false;
 struct Last { const uint8_t* image = nullptr; uint32_t image_size = 0, mip_size = 0; uint64_t head = 0; const Mask* m = nullptr; };
 Last g_last;
 
@@ -93,8 +91,6 @@ void work(std::string pack) {
     LOG("[link-masks] %zu masks ready in %.0f ms (%s)", masks->size(), ms, cache.string().c_str());
     std::lock_guard<std::mutex> lk(g_mu);
     if (!masks->empty()) g_masks = masks;
-    g_done = true;
-    g_cv.notify_all();
 }
 
 std::shared_ptr<const std::vector<Mask>> ready() {
@@ -148,13 +144,6 @@ const Mask* find(const uint8_t* image, uint32_t image_size, const uint8_t* mips,
         return &m;
     }
     return nullptr;
-}
-
-bool wait_ready(int timeout_ms) {
-    prepare();
-    std::unique_lock<std::mutex> lk(g_mu);
-    g_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [] { return g_done; });
-    return g_masks != nullptr;
 }
 
 // ---- test aid WWHD_LINK_COLOURS ----

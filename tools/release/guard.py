@@ -326,7 +326,7 @@ def open_sealed_template(data, key):
 
 def check_entry(name, data, problems):
     n = name.replace("\\", "/")
-    if n.rsplit("/", 1)[-1].lower() in ("wwhd.exe", "wind waker hd.exe"):
+    if n.rsplit("/", 1)[-1].lower() in ("wwhd.exe", "wind waker hd.exe", "wwhd-extract.exe", "wwhd-rando.exe"):
         check_windows_manifest(name, data, problems)
     safe_template = False
     if data.startswith(SEALED_TEMPLATE_MAGIC):

@@ -28,6 +28,7 @@ import os
 import struct
 import sys
 import zlib
+from itertools import accumulate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -38,6 +39,38 @@ ARCHIVE = "content/Common/Object/Vbeso.szs"
 TEXTURE = "koni_BessoKenrosyo_128x128"  # the template's colour texture (its toon ramp ZAtoon is kept)
 FMT_RGBA8_SRGB, TILE_LINEAR_ALIGNED = 0x41A, 1
 
+
+
+def replace_file(temporary, path, attempts=100, wait=0.01):
+    """os.replace that waits out Windows sharing: there, renaming over a file that another process is renaming over
+    or reading at that moment fails with PermissionError (access denied) for a moment; elsewhere it never does"""
+    import time
+    for attempt in range(attempts):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(wait)
+
+
+def atomic_write(path, data):
+    """Writes `data` (bytes or str) to `path` through a temporary file of this process's own (unique name, same folder)
+    and an atomic rename: several games converting the same model into one cache never remove each other's files, and
+    a reader sees the old file or the new one whole."""
+    import tempfile
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=os.path.basename(path) + '.', suffix='.tmp', dir=folder)
+    try:
+        with os.fdopen(handle, 'wb') as target:
+            target.write(data.encode('utf-8') if isinstance(data, str) else data)
+        replace_file(temporary, path)
+        temporary = None
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.remove(temporary)
 
 class BuildError(Exception):
     pass
@@ -94,23 +127,57 @@ def decode_png(data):
             idat += body
         o += 12 + n
     bpp = 4 if ctype == 6 else 3
-    raw, stride = zlib.decompress(idat), w * bpp
-    out, prev = bytearray(), bytearray(stride)
-    for y in range(h):
-        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - bpp] if i >= bpp else 0
-            c = prev[i - bpp] if i >= bpp else 0
-            if f == 1: line[i] = (line[i] + a) & 255
-            elif f == 2: line[i] = (line[i] + prev[i]) & 255
-            elif f == 3: line[i] = (line[i] + ((a + prev[i]) >> 1)) & 255
-            elif f == 4:
-                p = a + prev[i] - c
-                pa, pb, pc = abs(p - a), abs(p - prev[i]), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else prev[i] if pb <= pc else c)) & 255
-        out += line if bpp == 4 else b"".join(bytes(line[i:i + 3]) + b"\xff" for i in range(0, stride, 3))
-        prev = line
+    raw = zlib.decompress(idat)
+    if len(raw) < h * (w * bpp + 1):
+        raise ValueError("the PNG's image data is truncated")
+    lines = unfilter_png(raw, w, h, bpp)
+    if bpp == 4:
+        return w, h, bytes(lines)
+    out = bytearray(b"\xff" * (4 * w * h))
+    for c in range(3):
+        out[c::4] = lines[c::3]
     return w, h, bytes(out)
+
+
+def unfilter_png(raw, w, h, bpp):
+    """The PNG scanlines without their filters (raw: the inflated image data, a filter byte before each row):
+    the rows' bytes, top to bottom. Whole-row operations where a filter allows them (Sub per channel, Up), one
+    loop over the row's bytes for Average and Paeth; a filter type above 4 leaves its row as it is."""
+    stride = w * bpp
+    out = bytearray(h * stride)
+    prev = bytes(stride)
+    pos = 0
+    for y in range(h):
+        f = raw[pos]
+        line = bytearray(raw[pos + 1:pos + 1 + stride])
+        pos += stride + 1
+        if f == 1:
+            for c in range(bpp):
+                line[c::bpp] = bytes([v & 255 for v in accumulate(line[c::bpp])])
+        elif f == 2:
+            line = bytearray([(x + b) & 255 for x, b in zip(line, prev)])
+        elif f == 3:
+            for i in range(bpp):
+                line[i] = (line[i] + (prev[i] >> 1)) & 255
+            for i in range(bpp, stride):
+                line[i] = (line[i] + ((line[i - bpp] + prev[i]) >> 1)) & 255
+        elif f == 4:
+            for i in range(bpp):
+                line[i] = (line[i] + prev[i]) & 255  # Paeth with nothing to the left: the byte above
+            for i in range(bpp, stride):
+                a, b, c = line[i - bpp], prev[i], prev[i - bpp]
+                pa, pb = b - c, a - c  # |p - a|, |p - b| and |p - c| for p = a + b - c
+                pc = pa + pb
+                if pa < 0:
+                    pa = -pa
+                if pb < 0:
+                    pb = -pb
+                if pc < 0:
+                    pc = -pc
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out[y * stride:(y + 1) * stride] = line
+        prev = line
+    return out
 
 
 # ---- the template (the player's own Vbeso.bfres) ----
@@ -270,12 +337,14 @@ def sarc(files, align=0x2000):
 
 def yaz0_stored(data):
     """Yaz0 without compression (every group of eight bytes stored as literals): valid for any reader."""
-    out = bytearray(b"Yaz0" + struct.pack(">I", len(data)) + b"\0" * 8)
-    for i in range(0, len(data), 8):
-        chunk = data[i:i + 8]
-        out.append(0xFF)
-        out += chunk
-    return bytes(out)
+    groups, tail = divmod(len(data), 8)
+    body = bytearray(9 * groups)
+    body[0::9] = b"\xff" * groups  # each group's flag byte: eight literals
+    for k in range(8):
+        body[1 + k::9] = data[k:8 * groups:8]
+    if tail:
+        body += b"\xff" + data[8 * groups:]
+    return b"Yaz0" + struct.pack(">I", len(data)) + b"\0" * 8 + bytes(body)
 
 
 def build(game, out, glb_path, scale=None):
@@ -289,10 +358,7 @@ def build(game, out, glb_path, scale=None):
     bfres, s = build_bfres(files["Vbeso.bfres"], read_glb(glb_path), scale)
     archive = yaz0_stored(sarc({"Vbeso.bfres": bfres, "vbeso.sharcfb": files["vbeso.sharcfb"]}))
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    tmp = out + ".tmp"
-    with open(tmp, "wb") as fh:
-        fh.write(archive)
-    os.replace(tmp, out)
+    atomic_write(out, archive)
     return s
 
 

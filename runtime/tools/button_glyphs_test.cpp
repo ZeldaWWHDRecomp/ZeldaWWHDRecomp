@@ -43,6 +43,7 @@ void log_msg(const char* fmt, ...) {
     if (std::strstr(fmt,"key captions unavailable")) ++missing_caption_logs;
 }
 namespace framegen { bool requested() { return false; } }  // 60 fps (generated): off in this test
+namespace hud_layout { bool marked() { return false; } }  // (no layout marker in this test)
 namespace gx2 {
 bool recording = false;
 std::vector<std::vector<uint32_t>> layoutCommands;
@@ -67,7 +68,7 @@ extern "C" void f_026F8CD0_orig(Cpu*) {}
 namespace {
 constexpr uint32_t base = 0x15000000, writer = base, list = base + 0x100, picture = base + 0x1000, text_box = base + 0x2000;
 constexpr uint32_t first_quad = list + 0xA4;
-constexpr uint32_t kArena = 0x1000000;  // synthetic guest memory, including the expanded composed atlas
+constexpr uint32_t kArena = 0x4000000;  // synthetic guest memory, including the expanded composed atlas
 constexpr std::array<uint32_t, 2> authored = {0xFFFFFFFF, 0xB0804042};
 constexpr std::array<uint32_t, 2> shoulder_word_ink = {0x3B91E5FF,0x174B8042};
 constexpr std::array<uint32_t, 4> corners = {0xFFFFFFFF, 0x80A0C042, 0x00000000, 0xFFFFFF80};
@@ -79,12 +80,15 @@ int expected_plain = -1;
 int expected_action = -1;
 bool expect_xbox;      // Xbox positions (the HUD cluster moves)
 bool expect_tint;      // Xbox colours on face icons and pictures
+bool expect_gc_palette;  // ... in the GameCube palette (Face button colours: GameCube, #584)
 bool expect_gamecube_picture_texture;
 uint32_t gamecube_material = base + 0xB000;
 uint32_t stock_picture_texture = base + 0xB100;
 int expect_names = 0;  // shoulder labels: 0 stock, 1 L1/R1/L2/R2, 2 LB/RB/LT/RT
 int expect_shapes = -1;  // PlayStation shapes: -1 none, 0 without colours, 1 coloured
 bool hud_letter = false;  // the text box under test is a HUD face letter (T_A_00 on P_A_00)
+bool expect_ring = false;  // ... and the GameCube cluster's A with its ring
+bool expect_star = false;  // ... the GameCube parry A's star
 std::array<int, 4> expected_buttons = {0, 1, 2, 3};
 std::array<int, 4> expected_spots = {0, 1, 2, 3};  // where each face's HUD group is drawn
 std::array<float, 4> drawn_quad{};  // the first quad's size and position as vertex generation saw it
@@ -99,6 +103,7 @@ void expect_current() {
     expected_spots = look.spots;
     expect_xbox = look.positions;
     expect_tint = look.face == input_map::FaceStyle::kXbox && look.colours;
+    expect_gc_palette = look.gamecube_colours;
     expect_names = (int)look.shoulders;
     expect_shapes = look.face == input_map::FaceStyle::kPlayStation ? (look.colours ? 1 : 0)
                   : look.face == input_map::FaceStyle::kGameCube ? 2 : -1;
@@ -109,7 +114,14 @@ std::atomic<unsigned> picture_draws{0};  // also drawn from two threads (concurr
 std::atomic<bool> yield_in_draw{false};  // let the other thread run while a picture is drawn
 bool reenter_build = false;  // each text build first runs a second one of the same text inside it
 bool inside_build = false;
-uint32_t atlas = 0;
+// The composed atlases (sheet info objects): the GameCube look's, with its rows, and the other looks'.
+// `atlas` reads as the one the current look draws with.
+struct LiveAtlas {
+    uint32_t plain = 0, gamecube = 0;
+    operator uint32_t() const {
+        return input_map::active_prompt_style().face == input_map::FaceStyle::kGameCube ? gamecube : plain;
+    }
+} atlas;
 bool expect_frame = true;
 bool font_available = true;
 float label_centre = 0;
@@ -135,7 +147,7 @@ constexpr uint32_t cluster = base + 0x3000;
 constexpr std::array<uint32_t, 5> groups = {base + 0x3200, base + 0x3600, base + 0x3800,
                                          base + 0x3A00, base + 0x3400};  // A/B/X/Y/special A
 constexpr std::array<uint32_t, 4> face_panes = {base + 0x3C00, groups[1], base + 0x4000, base + 0x4200};
-constexpr uint32_t special_a = base + 0x3E00, item_x = base + 0x4600, trigger = base + 0x4800;
+constexpr uint32_t special_a = base + 0x3E00, item_x = base + 0x4600, trigger = base + 0x4800, trigger_word = base + 0x4400;
 
 struct Point { float x, y; };
 
@@ -217,11 +229,13 @@ void build_cluster() {
     pane(groups[4], "P_SetSeatASpecial_00", 40, -35);
     for (auto node : groups) child(cluster, node);
     pane(face_panes[0], "P_A_00", 0, -1.19055f); child(groups[0], face_panes[0]);
+    stf32(face_panes[0] + 0x3C, 64); stf32(face_panes[0] + 0x40, 64);
     pane(face_panes[2], "P_X_00", -19, 14); child(groups[2], face_panes[2]);
     pane(face_panes[3], "P_Y_00", -67, -35); child(groups[3], face_panes[3]);
     pane(special_a, "P_ASpecial_00", 0, -1.5f); child(groups[4], special_a);
     pane(item_x, "L_XItemIcon_00", -2, 12); child(face_panes[2], item_x);
     pane(trigger, "P_ZR_00", 66, 96); child(cluster, trigger);
+    pane(trigger_word, "T_CommandZR_00", -60, 0); child(trigger, trigger_word);
     // Current aspect anchoring recognises world-positioned roots by their floating prompt.
     pane(base + 0x4A00, "L_CommandA_00", 0, -247); child(cluster, base + 0x4A00);
 }
@@ -310,6 +324,15 @@ void positions_test() {
     assert(arranged[1].x < arranged[0].x && arranged[1].y < arranged[0].y); // B down-left
     assert(arranged[2].x > arranged[0].x);                                  // X right
     assert(arranged[3].y > arranged[0].y);                                  // Y above
+    // spaced in A disc radii (the A picture's size), as on the GameCube
+    const float r = 64 * button_glyphs::kGameCubeADisc;
+    same_point(arranged[1], {arranged[0].x - 1.562f*r, arranged[0].y - 1.164f*r});
+    same_point(arranged[2], {arranged[0].x + 1.969f*r, arranged[0].y - 0.127f*r});
+    same_point(arranged[3], {arranged[0].x - 0.150f*r, arranged[0].y + 1.960f*r});
+    // the ZR plate (the GameCube's R) up and right beyond Z
+    same_point(position(trigger), {arranged[0].x + 2.737f*r, arranged[0].y + 3.483f*r});
+    // its word over the plate's left half
+    same_point(position(trigger_word), {position(trigger).x + 0.04f*r, position(trigger).y - 0.17f*r});
     // The special A and item art move with their face groups.
     same_point(position(special_a), original_special);
     const Point moved_item=position(item_x);
@@ -476,9 +499,11 @@ void positions_test() {
 // draws the pane, then each child through Pane::Draw again, which in the game is the hooked entry
 // (aspect.cpp), so every child passes draw_pane too.
 std::vector<std::string> drawn_panes;
+int plate_frame = -1;  // the ZR plate's own frame as drawn (+0x46, 0 hidden)
 void draw_tree(Cpu* c) {
     assert(c->r[4] == 0x1234);  // the DrawInfo, passed through unchanged (also to the held-back words)
     drawn_panes.push_back((const char*)mem::ptr(c->r[3] + 0x80));
+    if (drawn_panes.back() == "P_ZR_00") plate_frame = ld8(c->r[3] + 0x46);
     const uint32_t sentinel = c->r[3] + 0x14;
     for (uint32_t node = ld32(sentinel); node != sentinel; node = ld32(node)) {
         Cpu child = *c;
@@ -537,6 +562,19 @@ void draw_order_test() {
     run();
     assert(at("T_CommandA_00") < at("P_B_00"));
     std::strcpy((char*)mem::ptr(group[3] + 0x80), "N_Y_00");
+    // GameCube: A's group first, whatever its place in the tree, then the other groups over its
+    // ring in the game's order, then every word
+    pane(root, "N_All_00", 509, 238);
+    for (int i : {3, 1, 2, 0}) child(root, group[i]);
+    auto gamecube = input_map::Mapping::defaults();
+    gamecube.prompts = input_map::Mapping::Prompts::kGameCube;
+    input_map::set_current(gamecube, false);
+    run();
+    assert(at("W_SetSeatA_00") < at("N_Y_00") && at("P_A_00") < at("N_Y_00"));
+    assert(at("N_Y_00") < at("P_B_00") && at("P_B_00") < at("N_X_00"));
+    for (const char* w : words)
+        for (const char* b : buttons) assert(at(w) > at(b));
+    layout(input_map::FaceLayout::kLabels);
 }
 
 void layout(input_map::FaceLayout choice) {
@@ -591,6 +629,24 @@ void gamecube_start_test() {
     assert(!button_glyphs::marked_start(ld8(first_quad + 0x2F)));
 }
 
+// The parry prompt's A in message text (U+E0A8, HD's green star): the GameCube look's star badge; any
+// other look but the keyboard's leaves the game's glyph.
+void gamecube_parry_text_test() {
+    using P = input_map::Mapping::Prompts;
+    for (auto prompts : {P::kGameCube, P::kXbox, P::kOriginal}) {
+        auto mapping = input_map::Mapping::defaults();
+        mapping.prompts = prompts;
+        input_map::set_current(mapping, false);
+        expect_current();
+        st32(writer + 0x2C, list); st32(text_box + 0xFC, list);
+        st32(list, 8); st16(list + 4, 0); st8(list + 6, 0);
+        print(0xE0A8);
+        assert((button_glyphs::marked_input(ld8(first_quad + 0x2F)) == button_glyphs::kParryInput) == (prompts == P::kGameCube));
+        draw();
+        assert(drawn_sheet == (prompts == P::kGameCube ? atlas : base + 0xD000));
+    }
+}
+
 void unchanged_quads(const std::array<uint8_t, 7 * 0x30>& stock) {
     for (uint32_t i = 0; i < stock.size(); i++) {
         const uint8_t want = stock[i];
@@ -624,35 +680,135 @@ void shoulders_test() {
     const uint32_t image = ld32(atlas + 0x10 + 0x24);
     // Lettering comes from the queried font masks, including partial edge coverage. Changing
     // those masks changes the composed result: no hard-coded lettering or fallback bitmap.
-    assert(font_queries == button_glyphs::kAtlasGlyphs);
+    // every glyph queried once per composed atlas (the GameCube look's has its own)
+    assert(font_queries && font_queries % button_glyphs::kAtlasGlyphs == 0);
     const auto composed = button_glyphs::button_atlas(font_records);
     assert(composed.size() == button_glyphs::kAtlasWidth*button_glyphs::kAtlasHeight*4);
+    // The GameCube rows have larger cells; the rows every look shares keep one texel to the art's unit.
+    for (int row = 0; row < button_glyphs::kAtlasRows; ++row) for (bool frame : {true, false}) {
+        const auto cell = button_glyphs::atlas_cell(row, frame);
+        const float size = row < 20 ? 64.f : 128.f;
+        assert(std::fabs((cell.u1-cell.u0)*button_glyphs::kAtlasWidth-size) < 0.01f &&
+               std::fabs((cell.v1-cell.v0)*button_glyphs::kAtlasHeight-size) < 0.01f &&
+               std::fabs(cell.v0*button_glyphs::kAtlasHeight-button_glyphs::atlas_row_top(row)) < 0.01f);
+    }
+    // Other looks compose the same atlas without the GameCube rows (20-31), which stay empty.
+    {
+        const auto plain = button_glyphs::button_atlas(font_records, false);
+        const size_t split = size_t(button_glyphs::atlas_row_top(20)) * button_glyphs::kAtlasWidth * 4;
+        assert(plain.size() == composed.size() && !std::memcmp(plain.data(), composed.data(), split));
+        assert(std::all_of(plain.begin() + split, plain.end(), [](uint8_t v) { return v == 0; }));
+    }
+    // A font without one of the GameCube's own letters (X Y Z S) keeps the atlas for every look: the
+    // GameCube cells draw a stroke letter there, the other rows are unchanged.
+    for (int missing = 8; missing < button_glyphs::kAtlasGlyphs; ++missing) {
+        const uint32_t sheet = ld32(font_records[missing] + 0x14);
+        st32(font_records[missing] + 0x14, 0);
+        const auto without = button_glyphs::button_atlas(font_records);
+        st32(font_records[missing] + 0x14, sheet);
+        const size_t others = size_t(button_glyphs::atlas_row_top(20)) * button_glyphs::kAtlasWidth * 4;  // rows 0-19
+        assert(without.size() == composed.size() && !std::memcmp(without.data(), composed.data(), others));
+    }
+    // A font letter without a full-coverage core (an empty glyph in a modded font) draws the stroke
+    // letter too, as a missing one does, never a blank button.
+    {
+        const uint32_t sheet = ld32(font_records[8] + 0x14), cell_y = ld16(font_records[8] + 14);
+        st16(font_records[8] + 14, 20);  // an empty part of the sheet
+        const auto faint = button_glyphs::button_atlas(font_records);
+        st16(font_records[8] + 14, cell_y);
+        st32(font_records[8] + 0x14, 0);
+        const auto without = button_glyphs::button_atlas(font_records);
+        st32(font_records[8] + 0x14, sheet);
+        assert(!faint.empty() && faint == without);
+        // the font's stand-in for a letter it lacks counts as missing too
+        assert(button_glyphs::button_atlas(font_records, true, font_records[8]) == without);
+        assert(button_glyphs::button_atlas(font_records, true, font_records[11]) != composed);
+        // A, B, L and R as well, in the GameCube cells only: the shared rows keep the font's glyph
+        // (A given a mask with a full-coverage core here, so its font letter differs from the stroke)
+        // (and a left bearing of its own, which the letter shape ignores, so A's record matches no other)
+        const uint16_t a_x = ld16(font_records[6] + 12);
+        const uint8_t a_left = ld8(font_records[6] + 4);
+        st16(font_records[6] + 12, ld16(font_records[11] + 12));
+        st8(font_records[6] + 4, 7);
+        const auto a_font = button_glyphs::button_atlas(font_records);
+        const auto a_stroke = button_glyphs::button_atlas(font_records, true, font_records[6]);
+        st16(font_records[6] + 12, a_x);
+        st8(font_records[6] + 4, a_left);
+        const size_t shared = size_t(button_glyphs::atlas_row_top(20)) * button_glyphs::kAtlasWidth * 4;
+        assert(!std::memcmp(a_font.data(), a_stroke.data(), shared) && a_font != a_stroke);
+    }
+    constexpr int C = button_glyphs::atlas_cell_size(20);  // a GameCube cell
     auto row_has = [&](int row, uint32_t rgba) {
-        for (int y=0; y<64; ++y) for (int x=0; x<64; ++x) {
-            const size_t p=(size_t(row*64+y)*button_glyphs::kAtlasWidth+x)*4;
+        for (int y=0; y<C; ++y) for (int x=0; x<C; ++x) {
+            const size_t p=(size_t(button_glyphs::atlas_row_top(row)+y)*button_glyphs::kAtlasWidth+x)*4;
             if (composed[p]==(rgba>>24) && composed[p+1]==((rgba>>16)&255) &&
                 composed[p+2]==((rgba>>8)&255) && composed[p+3]==(rgba&255)) return true;
         }
         return false;
     };
-    assert(row_has(button_glyphs::gamecube_row(0),0x58BE36FF));
-    assert(row_has(button_glyphs::gamecube_row(1),0xE34B49FF));
-    assert(row_has(button_glyphs::gamecube_row(2),0xA9ADB1FF));
-    assert(row_has(button_glyphs::gamecube_shoulder_row(1),0x6754C8FF));
-    assert(row_has(button_glyphs::gamecube_cstick_row(),0xE8C72AFF));
-    assert(row_has(button_glyphs::gamecube_start_row(),0x737A80FF));
-    assert(!std::memcmp(composed.data(),mem::ptr(image),composed.size()));
-    auto shoulder_pixel = [&](int row, int x, int y) {
-        const size_t p=(size_t(row*64+y)*button_glyphs::kAtlasWidth+64+x)*4; // bare shoulder cell
-        return uint32_t(composed[p])<<24|uint32_t(composed[p+1])<<16|uint32_t(composed[p+2])<<8|composed[p+3];
+    // The GameCube cells hold their colours linearised (the game shows the sheet through an sRGB
+    // encode); black, white and alpha are unchanged by that.
+    using button_glyphs::sheet_colour;
+    assert(sheet_colour(0x42C7A3FF) == 0x0E925DFF && sheet_colour(0xFFFFFF66) == 0xFFFFFF66 && sheet_colour(0x00000073) == 0x00000073);
+    assert(row_has(button_glyphs::gamecube_row(0),sheet_colour(button_glyphs::kGameCubeA)));
+    assert(row_has(button_glyphs::gamecube_row(1),sheet_colour(button_glyphs::kGameCubeB)));
+    assert(row_has(button_glyphs::gamecube_row(2),sheet_colour(button_glyphs::kGameCubeItem)));
+    assert(row_has(button_glyphs::gamecube_shoulder_row(1),sheet_colour(button_glyphs::kGameCubeZ)));
+    // the cluster's A: its disc inside a see-through white ring
+    assert(row_has(button_glyphs::gamecube_ring_row(),sheet_colour(button_glyphs::kGameCubeA)) &&
+           row_has(button_glyphs::gamecube_ring_row(),0xFFFFFF66));
+    // column 1 of the GameCube rows: the text badges, in the GameCube's text-icon colours (the
+    // C-stick and Start rows are badges in both columns)
+    auto badge_has = [&](int row, uint32_t rgba) {
+        for (int y=0; y<C; ++y) for (int x=C; x<2*C; ++x) {
+            const size_t p=(size_t(button_glyphs::atlas_row_top(row)+y)*button_glyphs::kAtlasWidth+x)*4;
+            if (composed[p]==(rgba>>24) && composed[p+1]==((rgba>>16)&255) &&
+                composed[p+2]==((rgba>>8)&255) && composed[p+3]==(rgba&255)) return true;
+        }
+        return false;
     };
-    // L, Z and R strokes are dark against the bare white disc; ZR must be R, R must be Z.
-    assert(shoulder_pixel(button_glyphs::gamecube_shoulder_row(0),26,32)==0x292D31FF);
-    assert(shoulder_pixel(button_glyphs::gamecube_shoulder_row(1),32,23)==0xFFFFFFFF); // R plate: white Z
-    assert(shoulder_pixel(button_glyphs::gamecube_shoulder_row(3),37,39)==0x292D31FF); // ZR plate: dark R
+    using button_glyphs::kGameCubeBadgeColour;
+    for (int face = 0; face < 4; ++face) {
+        assert(badge_has(button_glyphs::gamecube_row(face),sheet_colour(kGameCubeBadgeColour[face])));
+        assert(badge_has(button_glyphs::gamecube_row(face),0x000000FF));  // outline, letter and shadow
+    }
+    assert(!badge_has(button_glyphs::gamecube_row(0),sheet_colour(button_glyphs::kGameCubeA)));
+    assert(badge_has(button_glyphs::gamecube_shoulder_row(1),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeZ])));
+    assert(badge_has(button_glyphs::gamecube_shoulder_row(3),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeR])) &&
+           !badge_has(button_glyphs::gamecube_shoulder_row(3),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeZ])));
+    assert(row_has(button_glyphs::gamecube_cstick_row(),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeCStick])) &&
+           badge_has(button_glyphs::gamecube_cstick_row(),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeCStick])));
+    assert(row_has(button_glyphs::gamecube_start_row(),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeStart])));
+    assert(row_has(button_glyphs::gamecube_flat_z_row(),sheet_colour(button_glyphs::kGameCubeZ)));
+    assert(badge_has(button_glyphs::gamecube_star_row(true),sheet_colour(kGameCubeBadgeColour[button_glyphs::kBadgeStar])) &&
+           badge_has(button_glyphs::gamecube_star_row(true),0x000000FF));
+    // the parry A's star: mint with a black edge, with the cluster's ring around it or without
+    for (bool ring : {true, false}) {
+        const int row = button_glyphs::gamecube_star_row(ring);
+        assert(row_has(row,0x000000FF) && row_has(row,0xFFFFFF66) == ring);
+        assert(!row_has(row,sheet_colour(button_glyphs::kGameCubeA)));
+        const auto pixel = [&](float x, float y) { return button_glyphs::gamecube_star(ring,x,y); };
+        const uint32_t centre_left = pixel(22,32);  // beside the letter
+        assert((centre_left & 255) == 255 && (centre_left >> 24) > 0x80 && ((centre_left >> 16) & 255) > 0xD0);
+        // a spike reaches past the ring (26.3); a valley beside it doesn't
+        const float a = 3.14159265f / 8;
+        assert((pixel(31.5f+28.f,31.5f) & 255) == 255);
+        assert((pixel(31.5f+28.f*std::cos(a),31.5f+28.f*std::sin(a)) & 255) == 0);
+        // lit from the upper left: that side's bevel is brighter than the lower right's
+        assert(((pixel(19,19) >> 16) & 255) > ((pixel(44,44) >> 16) & 255) + 60);
+    }
+    // the live atlas, this look's: the rows other than the GameCube's
+    assert(!std::memcmp(composed.data(),mem::ptr(image),size_t(button_glyphs::atlas_row_top(20))*button_glyphs::kAtlasWidth*4));
+    // ZR must be R (a grey plate), R must be Z (the purple bar); their letters come from the font
+    assert(row_has(button_glyphs::gamecube_shoulder_row(3),sheet_colour(button_glyphs::kGameCubeShoulder)) &&
+           !row_has(button_glyphs::gamecube_shoulder_row(3),sheet_colour(button_glyphs::kGameCubeZ)));
+    // both plates carry their dark letter
+    assert(row_has(button_glyphs::gamecube_shoulder_row(0),sheet_colour(0x34363BFF)) &&
+           row_has(button_glyphs::gamecube_shoulder_row(3),sheet_colour(0x34363BFF)));
+    // the bare shoulder cells (rows 0-3, column 1) have antialiased edges
     bool antialias = false;
-    for (uint32_t y = 0; y < 256; y++) for (uint32_t x = 64; x < 128; x++) {
-        const uint8_t alpha = composed[(y*128+x)*4+3];
+    for (int y = 0; y < 4*64; y++) for (int x = 64; x < 2*64; x++) {
+        const uint8_t alpha = composed[(size_t(y)*button_glyphs::kAtlasWidth+x)*4+3];
         antialias |= alpha > 0 && alpha < 255;
     }
     assert(antialias);
@@ -670,7 +826,7 @@ void shoulders_test() {
         st8(base+0x5000+8192+(23+y)*256+glyph*8+x,20+x*20+y*12);
     const auto oriented = button_glyphs::button_atlas(font_records);
     assert(oriented.size() == composed.size());
-    auto alpha_at = [&](uint32_t x, uint32_t y) { return oriented[((192+y)*128+64+x)*4+3]; };
+    auto alpha_at = [&](uint32_t x, uint32_t y) { return oriented[((button_glyphs::atlas_row_top(3)+y)*button_glyphs::kAtlasWidth+64+x)*4+3]; };
     assert(alpha_at(8,10) > alpha_at(8,52));  // top samples high native Y
     assert(alpha_at(20,10) > alpha_at(8,10)); // right samples high native X
     std::memcpy(mem::ptr(base+0x5000),image_data.data(),image_data.size());
@@ -694,8 +850,10 @@ void shoulders_test() {
     const auto bc4 = button_glyphs::button_atlas(font_records);
     assert(bc4.size() == composed.size());
     bool bc4_edges = false;
-    for (uint32_t y = 0; y < 256; y++) for (uint32_t x = 64; x < 128; x++)
-        bc4_edges |= bc4[(y*128+x)*4+3] > 0 && bc4[(y*128+x)*4+3] < 255;
+    for (int y = 0; y < 4*64; y++) for (int x = 64; x < 2*64; x++) {
+        const uint8_t alpha = bc4[(size_t(y)*button_glyphs::kAtlasWidth+x)*4+3];
+        bc4_edges |= alpha > 0 && alpha < 255;
+    }
     assert(bc4_edges);
     st32(base+0xD010+4,32); st32(base+0xD010+0x14,1); st32(base+0xD010+0x84,0x05050500);
     st32(base+0xD010+0x3C,256); st32(base+0xD010+0x20,16384);
@@ -834,6 +992,28 @@ void automatic_test() {
     c.r[3] = picture;
     hook_02874D54(&c);
     assert(c.r[3] == 0xC003);
+    // #584: Face button colours: GameCube keeps the Xbox letters and spots; the pictures take the
+    // GameCube palette (the stub checks each corner against tint(..., true)), and the change rebuilds
+    {
+        auto gc = mapping;
+        gc.face_colours = input_map::Mapping::FaceColours::kGameCube;
+        input_map::set_current(gc, false);
+        expect_current();
+        assert(expect_xbox && expect_tint && expect_gc_palette);
+        for (int f = 0; f < 4; ++f) {
+            constexpr const char* names[] = {"P_A_00", "P_B_00", "P_X_00", "P_Y_00"};
+            std::strcpy((char*)mem::ptr(picture + 0x80), names[f]);
+            picture_face = f;
+            for (uint32_t i = 0; i < 4; i++) st32(picture + 0xA8 + i * 4, corners[i]);
+            Cpu g{};
+            g.r[3] = picture;
+            hook_02874D54(&g);
+            for (uint32_t i = 0; i < 4; i++) assert(ld32(picture + 0xA8 + i * 4) == corners[i]);  // restored after the draw
+        }
+        input_map::set_current(mapping, false);
+        expect_current();
+        assert(!expect_gc_palette);
+    }
 
     // A Nintendo pad on Automatic resolves to by position: the prompts keep the stock colours.
     input_map::note_face_labels(nintendo);
@@ -944,7 +1124,7 @@ void set_options(input_map::FaceLayout face, input_map::Mapping::Prompts prompts
     input_map::apply_face_layout(mapping, face);
     mapping.prompts = prompts;
     mapping.shoulder_names = names;
-    mapping.prompt_colours = colours;
+    mapping.face_colours = colours ? input_map::Mapping::FaceColours::kXbox : input_map::Mapping::FaceColours::kOff;
     input_map::set_current(mapping, false);
     expect_current();
 }
@@ -1016,6 +1196,25 @@ void options_test() {
     set_options(F::kLabels, P::kOriginal, N::kAuto, true);  // the game's look entirely
     assert(!expect_xbox && !expect_tint && !expect_names && expect_shapes < 0);
     dialog_draw_counts_once();
+
+    // Nintendo (#584): the game's letters at the game's places and its shoulder names, tinted or white.
+    // The pad here is a Nintendo one, so by label puts the Wii U's A on its bottom button, printed B.
+    set_options(F::kPosition, P::kNintendo, N::kAuto, true);
+    assert(expect_tint && expect_names == 0 && expect_shapes < 0 && (expected_buttons == std::array<int, 4>{0, 1, 2, 3}));
+    dialog_draw_counts_once();
+    calculate(true);
+    const Point game_a = position(face_panes[0]);
+    set_options(F::kPosition, P::kOriginal, N::kAuto, true);
+    dialog_draw_counts_once();
+    calculate(true);
+    same_point(position(face_panes[0]), game_a);
+    set_options(F::kPosition, P::kNintendo, N::kAuto, false);
+    assert(!expect_tint && expect_names == 0);
+    dialog_draw_counts_once();
+    set_options(F::kLabels, P::kNintendo, N::kAuto, true);
+    assert((expected_buttons == std::array<int, 4>{1, 0, 3, 2}) && expected_spots == expected_buttons);
+    calculate(true);
+    same_point(position(face_panes[0]), moved);  // where the Xbox look by label draws A: the bottom
 
     // c) PlayStation shapes, coloured and plain; the HUD pictures keep their own colours
     set_options(F::kLabels, P::kPlayStation, N::kAuto, true);
@@ -1131,7 +1330,8 @@ void options_test() {
     // plain, a light disc for dialogs, and independent of the game's font data
     const auto composed = button_glyphs::button_atlas(font_records);
     auto pixel = [&](const std::vector<uint8_t>& a, int row, int column, int x, int y) {
-        const uint8_t* p = &a[((row*64+y)*button_glyphs::kAtlasWidth+column*64+x)*4];
+        const int C = button_glyphs::atlas_cell_size(row), S = C / 64;  // 64-unit coordinates in the cell
+        const uint8_t* p = &a[((button_glyphs::atlas_row_top(row)+y*S)*button_glyphs::kAtlasWidth+column*C+x*S)*4];
         return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
     };
     std::array<std::vector<uint32_t>, 4> cells;
@@ -1190,7 +1390,7 @@ void options_test() {
     st8(mask, saved_mask ^ 0x55);
     const auto other_font = button_glyphs::button_atlas(font_records);
     st8(mask, saved_mask);
-    const size_t shapes = 8 * 64 * button_glyphs::kAtlasWidth * 4;
+    const size_t shapes = size_t(button_glyphs::atlas_row_top(8)) * button_glyphs::kAtlasWidth * 4;
     assert(!std::memcmp(other_font.data() + shapes, composed.data() + shapes, shapes));
 
     layout(F::kPosition);  // leave the manual default for later tests
@@ -1248,9 +1448,11 @@ void shoulder_colour_source_test() {
                         assert(drawn_sheet == atlas && ld8(atlas + 0x0E) == 0);
                         assert((drawn_flags & 1) == 0);  // HUD R uses the RGBA caption path
                         const uint32_t image = ld32(atlas + 0x10 + 0x24);
-                        const size_t p = (size_t(button_glyphs::gamecube_shoulder_row(3)*64+39)*128+64+37)*4;
+                        constexpr int row = button_glyphs::gamecube_shoulder_row(3), S = button_glyphs::atlas_cell_size(row) / 64;
+                        const size_t p = (size_t(button_glyphs::atlas_row_top(row)+40*S)*button_glyphs::kAtlasWidth+44*S)*4;  // framed R plate
                         const auto* pixels = mem::ptr(image);
-                        assert(pixels[p] == 0x29 && pixels[p+1] == 0x2D && pixels[p+2] == 0x31 && pixels[p+3] == 0xFF);
+                        const uint32_t ink = button_glyphs::sheet_colour(button_glyphs::kGameCubeShoulder);
+                        assert(pixels[p] == (ink >> 24) && pixels[p+1] == ((ink >> 16) & 255) && pixels[p+2] == ((ink >> 8) & 255) && pixels[p+3] == 0xFF);
                     } else if (expect_names) {
                         assert(drawn_sheet == atlas + 0x100 && ld8(atlas + 0x100 + 0x0E) == 1);
                         assert((drawn_flags & 1) == 1);
@@ -1306,10 +1508,15 @@ uint32_t host_alloc(uint32_t size, uint32_t align) {
 extern "C" void imp_gx2_GX2InitTextureRegs(Cpu* c) {
     assert(ld32(c->r[3]) == 5 && ld32(c->r[3] + 12) == 1);
     const uint32_t width = ld32(c->r[3] + 4), height = ld32(c->r[3] + 8);
-    assert((width == 128 && height == button_glyphs::kAtlasHeight) || (width == 64 && height == 64) || (width == 1024 && height == 1088));
+    assert((width == button_glyphs::kAtlasWidth && height == button_glyphs::kAtlasHeight) || (width == 64 && height == 64) || (width == 1024 && height == 1088));
     assert(ld32(c->r[3] + 0x14) == 0x1A && ld32(c->r[3] + 0x30) == 1);
     assert(ld32(c->r[3] + 0x3C) == width && ld32(c->r[3] + 0x84) == 0x00010203);
-    if (width == 128) atlas = c->r[3] - 16;
+    if (width == button_glyphs::kAtlasWidth && height == button_glyphs::kAtlasHeight) {
+        // the GameCube look's atlas has its rows from 20 on
+        const uint8_t* rows = mem::ptr(ld32(c->r[3] + 0x24)) + size_t(button_glyphs::atlas_row_top(20)) * width * 4;
+        const size_t size = size_t(height) * width * 4 - size_t(button_glyphs::atlas_row_top(20)) * width * 4;
+        (std::any_of(rows, rows + size, [](uint8_t v) { return v != 0; }) ? atlas.gamecube : atlas.plain) = c->r[3] - 16;
+    }
 }
 
 extern "C" void imp_gx2_GX2DrawDone(Cpu*) { ++diagram_drains; }
@@ -1319,11 +1526,19 @@ extern "C" void imp_gx2_GX2Invalidate(Cpu* c) {
 }
 extern "C" void ppc_dispatch(Cpu* c) {
     assert(c->pc == 0x0286F7BC && c->r[3] == base + 0xE100);
-    constexpr uint32_t characters[] = {'L','R','1','2','B','T','A','3'};
+    constexpr uint32_t characters[] = {'L','R','1','2','B','T','A','3','X','Y','Z','S'};
+    if (c->r[5] == 0xFFFF) {  // the font's stand-in for a character it lacks: an empty part of the sheet
+        const uint32_t record = c->r[4];
+        st8(record + 5,6); st8(record + 6,8); st8(record + 7,9);
+        st16(record + 8,32); st16(record + 10,32); st16(record + 12,0); st16(record + 14,20);
+        st8(record + 0x13,1); st32(record + 0x14,base + 0xD000);
+        c->r[3] = 0xF001; c->r[4] = 0xDEAD;
+        return;
+    }
     uint32_t index = 0;
-    while (index < 8 && characters[index] != c->r[5]) index++;
-    if (input_map::current().prompts == input_map::Mapping::Prompts::kKeyboard) index = c->r[5] % 8;
-    assert(index < 8);
+    while (index < button_glyphs::kAtlasGlyphs && characters[index] != c->r[5]) index++;
+    if (input_map::active_prompt_style().face == input_map::FaceStyle::kKeyboard) index = c->r[5] % 8;
+    assert(index < button_glyphs::kAtlasGlyphs);
     const uint32_t record = c->r[4];
     font_records[index] = record;
     font_queries++;
@@ -1334,6 +1549,14 @@ extern "C" void ppc_dispatch(Cpu* c) {
     st8(record + 0x13,1); st32(record + 0x14,base + 0xD000);
     if (missing_keyboard_glyph && (c->r[5]=='Q' || c->r[5]=='?')) st32(record+0x14,0);
     c->r[3] = 0xF001; c->r[4] = 0xDEAD;  // cloned CPU changes cannot corrupt the draw caller
+}
+
+
+// Whether a pane sits under a pane named N_All_00 (the gameplay cluster's root).
+bool in_cluster_tree(uint32_t pane) {
+    for (unsigned depth = 0; pane && depth < 16; ++depth, pane = ld32(pane + 0x0C))
+        if (!std::strcmp((const char*)mem::ptr(pane + 0x80), "N_All_00")) return true;
+    return false;
 }
 
 // Simulate the original writer, including a full list and heap reuse that resets quad flags.
@@ -1371,7 +1594,7 @@ extern "C" void f_028F7C7C_orig(Cpu* c) {
         hook_028F7C7C(&other);
         inside_build = false;
     }
-    if (input_map::current().prompts == input_map::Mapping::Prompts::kKeyboard) {
+    if (input_map::active_prompt_style().face == input_map::FaceStyle::kKeyboard) {  // explicit, or Automatic (#731)
         keycap_sheets.clear();
         for (uint32_t i=0;i<ld16(c->r[4]+4);++i) {
             const uint32_t quad=c->r[4]+0xA4+i*0x30;
@@ -1418,24 +1641,20 @@ extern "C" void f_028F7C7C_orig(Cpu* c) {
         const int shoulder = button_glyphs::marked_shoulder(ld8(quad + 0x2F));
         const bool cstick = button_glyphs::marked_cstick(ld8(quad + 0x2F));
         const bool start = button_glyphs::marked_start(ld8(quad + 0x2F));
+        const bool star = expect_shapes == 2 && button_glyphs::marked_input(ld8(quad + 0x2F)) == button_glyphs::kParryInput;
         for (uint32_t j = 0; j < 2; j++) {
             uint32_t want = expected_action>=4 ? shoulder_word_ink[j] :
-                expect_tint && face >= 0 && !hud_letter ? button_glyphs::tint(authored[j], expected_buttons[face]) : authored[j];
+                expect_tint && face >= 0 && !hud_letter ? button_glyphs::tint(authored[j], expected_buttons[face], expect_gc_palette) : authored[j];
             if (expected_action >= 0) {
                 const auto look = input_map::prompt_style(input_map::current(), input_map::pad_family());
-                if (look.text_colours && (expected_action<4 || (look.face==input_map::FaceStyle::kGameCube &&
-                    look.shoulders==input_map::ShoulderStyle::kGameCube))) {
-                    const bool shoulder=expected_action>=4;
-                    const int button=shoulder ? expected_action-4 : expected_buttons[expected_action];
-                    const uint32_t rgb=shoulder ? (button==1?0x6754C8FF:0xE5E5E5FF)
-                        : look.face == input_map::FaceStyle::kXbox ? button_glyphs::colour(button)
-                        : look.face == input_map::FaceStyle::kGameCube ? button_glyphs::gamecube_colour(button)
+                assert(!(look.text_colours && look.face == input_map::FaceStyle::kGameCube));
+                if (look.text_colours && expected_action<4) {
+                    const int button=expected_buttons[expected_action];
+                    const uint32_t rgb=look.face == input_map::FaceStyle::kXbox ? button_glyphs::colour(button, look.gamecube_colours)
                         : button_glyphs::kShapeColours[button];
-                    const uint32_t ink=shoulder ? shoulder_word_ink[j] : authored[j];
-                    want=ink&255;
-                    const uint32_t shade=std::max({(ink>>24)&255,(ink>>16)&255,(ink>>8)&255});
+                    want=authored[j]&255;
                     for (int shift=24;shift>0;shift-=8)
-                        want|=((shoulder?shade:(ink>>shift)&255)*((rgb>>shift)&255)/255)<<shift;
+                        want|=(((authored[j]>>shift)&255)*((rgb>>shift)&255)/255)<<shift;
                 }
             }
             // coloured shapes carry their own colour (white vertices); plain ones keep the letter's
@@ -1451,17 +1670,25 @@ extern "C" void f_028F7C7C_orig(Cpu* c) {
         // the game's own letter colours (dark on the white shoulder plates) and its dimming.
         const bool coverage = (shape && hud_letter && expect_shapes == 0) ||
                               (shoulder_label && !expect_frame && expect_names != 3);
-        assert((ld8(quad + 0x2F) & 1) == (coverage ? 1 : shoulder_label || shape || cstick || start ? 0 : (i & 1)));
-        if (shoulder_label || shape || cstick || start) {
+        assert((ld8(quad + 0x2F) & 1) == (coverage ? 1 : shoulder_label || shape || cstick || start || star ? 0 : (i & 1)));
+        if (shoulder_label || shape || cstick || start || star) {
             // the composed atlas: an RGBA picture (#141), one layer, the style's cell
             const int row = cstick ? button_glyphs::gamecube_cstick_row()
                           : start ? button_glyphs::gamecube_start_row()
-                          : shape ? expect_shapes == 2 ? button_glyphs::gamecube_row(face)
+                          : star ? button_glyphs::gamecube_star_row(true)
+                          : shape ? expect_shapes == 2 ? (expect_star ? button_glyphs::gamecube_star_row(expect_ring)
+                                             : expect_ring ? button_glyphs::gamecube_ring_row() : button_glyphs::gamecube_row(face))
                                              : button_glyphs::shape_row(expected_buttons[face], expect_shapes == 1)
-                          : expect_names == 3 ? button_glyphs::gamecube_shoulder_row(shoulder)
+                          : expect_names == 3 ? (expect_shapes == 2 && !expect_frame && shoulder == 1 && !in_cluster_tree(text_box)
+                                                     ? button_glyphs::gamecube_flat_z_row()  // a Z outside the cluster lies level
+                                                     : button_glyphs::gamecube_shoulder_row(shoulder))
                           : expect_names == 2 ? button_glyphs::xbox_row(shoulder) : button_glyphs::numbered_row(shoulder);
             const bool kidney = shape && expect_shapes == 2 && hud_letter;
-            const auto cell = button_glyphs::atlas_cell(row, kidney || (shape ? !hud_letter : expect_frame || (expect_shapes==2 && expect_names==3)));
+            // GameCube message text takes the text badges in column 1; the HUD keeps its pictures
+            const bool frame = cstick || start ? true : star ? button_glyphs::kGameCubeBadgeColumn : shape ? (expect_shapes == 2 ? kidney : !hud_letter)
+                             : expect_names == 3 ? !expect_frame
+                             : expect_frame;
+            const auto cell = button_glyphs::atlas_cell(row, frame);
             assert(ld8(quad + 0x2E) == 0);
             assert(ld32(quad + 0x28) == (coverage ? atlas + 0x100 : atlas));
             assert(ld8(atlas + 0x0E) == 0);
@@ -1501,7 +1728,7 @@ extern "C" void f_02874D54_orig(Cpu* c) {
                 continue;
             }
             uint32_t want = corners[i];
-            if (expect_tint && picture_face >= 0) want = button_glyphs::tint(corners[i], expected_buttons[picture_face]);
+            if (expect_tint && picture_face >= 0) want = button_glyphs::tint(corners[i], expected_buttons[picture_face], expect_gc_palette);
             assert(ld32(c->r[3] + 0xA8 + i * 4) == want);
         }
     }
@@ -1597,10 +1824,19 @@ void concurrent_draw_test() {
     layout(input_map::FaceLayout::kPosition);
 }
 
-// #355: full GC discs/shoulders replace native plates and remain above item art.
+// #355: full GC discs/shoulders replace native plates; #669: X, Y and Z stay below their item art.
 void gamecube_hud_plate_test() {
-    assert(button_glyphs::gamecube_shoulder_icon(1,true,32,32)==0xFFFFFFFF); // white Z ink
-    assert(button_glyphs::gamecube_shoulder_icon(1,true,20,32)==0x6754C8FF); // purple plate
+    // the file select's Quit prompt: X and Y on an opaque disc, otherwise the HUD's picture
+    for (int face = 0; face < 4; ++face) for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+        const uint32_t hud = button_glyphs::gamecube_icon(face,true,x,y);
+        const uint32_t solid = button_glyphs::gamecube_icon(face,true,x,y,true,false,nullptr,1.f,true);
+        if (face < 2 || hud == 0) assert(solid == hud);
+        else if (std::hypot(x-31.5f,y-31.5f) < 25.f) assert((solid & 255) == 255);
+    }
+    assert(button_glyphs::gamecube_icon(2,true,12,24)==0x00000066u);
+    assert(button_glyphs::gamecube_icon(2,true,12,24,true,false,nullptr,1.f,true)==0x2A2E35FFu);
+    assert(button_glyphs::gamecube_shoulder_icon(1,32,32)==0xE3C8F2FF); // light Z ink on the tilted bar
+    assert(button_glyphs::gamecube_shoulder_icon(1,40,40)==button_glyphs::kGameCubeZ); // purple bar
 
     set_options(input_map::FaceLayout::kPosition,input_map::Mapping::Prompts::kGameCube,
                 input_map::Mapping::ShoulderNames::kAuto,true);
@@ -1636,21 +1872,103 @@ void gamecube_hud_plate_test() {
         hud_letter=false;
         assert(drawn_quad[0]==80 && drawn_quad[1]==80 && drawn_sheet==atlas);
     }
-    // Keep the Y bean visible when a large telescope picture follows its letter.
+    // #669: the X, Y and Z (R item) glyphs stay below their own item picture, in the game's tree
+    // order, as the Wii U disc and the Xbox / PlayStation looks do. A's group is drawn first, under
+    // the other buttons as on the GameCube; the ZR shoulder plate outside the item buttons is still
+    // drawn above the rest of the cluster.
+    // The CommandGuide tree as the game builds it: N_Y_00 > P_Y_00 > {T_Y_00, L_YItemIcon_00},
+    // N_R_00 > P_R_00 > {T_R_00, L_RItemIcon_00}, W_SetSeatA_00 > P_A_00 > T_A_00, P_ZR_00 > T_ZR_00.
     constexpr uint32_t root=base+0x6000, ygroup=base+0x6800, ypic=base+0x7000,
-                       ytext=base+0x7800, telescope=base+0x7A00;
+                       ytext=base+0x7800, telescope=base+0x7A00, agroup=base+0x6200,
+                       apic=base+0x7C00, atext=base+0x7E00, rgroup=base+0x8000, rplate=base+0x8200,
+                       rtext=base+0x8400, ritem=base+0x8600, zrplate=base+0x8800, zrtext=base+0x8A00;
     pane(root,"N_All_00",0,0);
     const char* groups[]={"W_SetSeatA_00","P_B_00","N_X_00","N_Y_00"};
-    for (int i=0;i<4;++i) { const uint32_t g=base+0x6200+i*0x200;pane(g,groups[i],0,0);child(root,g); }
+    pane(ygroup,"N_Y_00",0,0);child(root,ygroup);  // the game's child order: Y first, then R, B, A, X
+    pane(rgroup,"N_R_00",0,0);child(root,rgroup);
+    for (int i : {1,0,2}) { const uint32_t g=base+0x6200+i*0x200;pane(g,groups[i],0,0);child(root,g); }
+    pane(zrplate,"P_ZR_00",0,0);child(root,zrplate);
     pane(ypic,"P_Y_00",0,0);child(ygroup,ypic);
     pane(ytext,"T_Y_00",0,0);child(ypic,ytext);
     st32(ytext+0xA4,base+0xB000);st16(base+0xB000,'Y');st16(ytext+0xCE,1);
-    pane(telescope,"P_ItemY_00",0,0);child(ypic,telescope);
-    drawn_panes.clear();Cpu tree{};tree.r[3]=root;tree.r[4]=0x1234;
-    button_glyphs::draw_pane(&tree,draw_tree);
-    assert(at("T_Y_00")>at("P_ItemY_00"));
-    assert(std::count(drawn_panes.begin(),drawn_panes.end(),"T_Y_00")==1);
-    // Defend follows GC's grey R rather than multiplying grey into the old blue ink.
+    pane(telescope,"L_YItemIcon_00",0,0);child(ypic,telescope);
+    pane(rplate,"P_R_00",0,0);child(rgroup,rplate);
+    pane(rtext,"T_R_00",0,0);child(rplate,rtext);
+    st32(rtext+0xA4,base+0x9A10);st16(base+0x9A10,'R');st16(rtext+0xCE,1);
+    pane(ritem,"L_RItemIcon_00",0,0);child(rplate,ritem);
+    pane(apic,"P_A_00",0,0);child(agroup,apic);
+    pane(atext,"T_A_00",0,0);child(apic,atext);
+    st32(atext+0xA4,base+0x9A20);st16(base+0x9A20,'A');st16(atext+0xCE,1);
+    pane(zrtext,"T_ZR_00",0,0);child(zrplate,zrtext);
+    st32(zrtext+0xA4,base+0x9A30);st16(base+0x9A30,'Z');st16(base+0x9A32,'R');st16(zrtext+0xCE,2);
+    {
+        // (keyboard keycaps stay above the item pictures: the keyboard R item check in main)
+        drawn_panes.clear();Cpu tree{};tree.r[3]=root;tree.r[4]=0x1234;
+        button_glyphs::draw_pane(&tree,draw_tree);
+        for (const char* name : {"T_Y_00","T_R_00","T_A_00","T_ZR_00","L_YItemIcon_00","L_RItemIcon_00"})
+            assert(std::count(drawn_panes.begin(),drawn_panes.end(),name)==1);
+        assert(at("T_Y_00")<at("L_YItemIcon_00"));  // the item picture over its Y glyph
+        assert(at("T_R_00")<at("L_RItemIcon_00"));  // ... and over the Z plate
+        assert(at("L_YItemIcon_00")<at("N_R_00"));  // each in its own button's place in the tree
+        for (const char* other : {"N_Y_00","N_R_00","P_B_00","N_X_00","P_ZR_00"}) assert(at("T_A_00")<at(other));
+        for (const char* other : {"L_YItemIcon_00","L_RItemIcon_00","P_ZR_00","P_A_00","T_A_00"})
+            assert(at("T_ZR_00")>at(other));
+    }
+    {
+        // Only the buttons wait for A, wherever they are in the tree, the ZR plate included; another
+        // pane a layout puts in front of A's group (a backdrop, say) stays under it.
+        constexpr uint32_t backdrop=base+0x9C00;
+        pane(root,"N_All_00",0,0); pane(backdrop,"P_Backdrop_00",0,0);
+        for (uint32_t part : {backdrop,zrplate,ygroup,rgroup,base+0x6400,agroup,base+0x6600}) child(root,part);
+        drawn_panes.clear();Cpu tree{};tree.r[3]=root;tree.r[4]=0x1234;
+        st8(zrplate+0x46,173); plate_frame=-1;
+        button_glyphs::draw_pane(&tree,draw_tree);
+        assert(plate_frame==0 && ld8(zrplate+0x46)==173);  // the Wii U plate stays hidden behind the GameCube one
+        assert(at("P_Backdrop_00")<at("W_SetSeatA_00"));
+        for (const char* other : {"N_Y_00","N_R_00","P_B_00","N_X_00","P_ZR_00"}) assert(at("T_A_00")<at(other));
+        assert(std::count(drawn_panes.begin(),drawn_panes.end(),"T_ZR_00")==1);
+    }
+    // A's ring goes wherever the cluster draws A, whatever the guide shows (as on the GameCube: the
+    // full HUD, the menus' A + B pair, a lone A).
+    stf32(apic+0x3C,80); stf32(apic+0x40,80);
+    for (uint8_t buttons : {0x3F, 0x00, 3, 1}) {
+        constexpr uint32_t guide = base + 0xC600;
+        st32(guide + 4, 0x100EE5F8u); st8(guide + 0xDD, buttons);
+        Cpu parts{}; parts.r[3] = guide;
+        button_glyphs::calculate_parts(&parts, [](Cpu*) {
+            Cpu g{}; g.r[3] = base + 0x6200;  // the cluster's A group
+            button_glyphs::calculate_pane(&g, [](Cpu*) {});
+        });
+        st32(atext+0xFC,list); st32(writer+0x2C,list); st16(list+4,0); st8(list+6,0); print('A');
+        stf32(first_quad,20); stf32(first_quad+4,40);
+        hud_letter=true; expect_ring=true;
+        Cpu c{}; c.r[3]=atext; button_glyphs::draw_text_box(&c,[](Cpu*) { draw(); });
+        hud_letter=false; expect_ring=false;
+        assert(drawn_sheet==atlas && std::fabs(drawn_quad[0] - 80*button_glyphs::kGameCubeRingScale) < 0.01f);
+    }
+    {
+        // the cluster's parry A: the star over the ring, sized by the ordinary A, not its own larger picture
+        constexpr uint32_t sgroup=base+0x9400, spic=base+0x9600, stext=base+0x9800;
+        pane(sgroup,"P_SetSeatASpecial_00",0,0);child(root,sgroup);
+        pane(spic,"P_ASpecial_00",0,0);stf32(spic+0x3C,104);stf32(spic+0x40,104);child(sgroup,spic);
+        pane(stext,"T_A_01",0,0);child(spic,stext);
+        st32(stext+0xA4,base+0x9A20);st16(stext+0xCE,1);
+        st32(stext+0xFC,list); st32(writer+0x2C,list); st16(list+4,0); st8(list+6,0); print('A');
+        stf32(first_quad,20); stf32(first_quad+4,40);
+        hud_letter=true; expect_ring=true; expect_star=true;
+        Cpu c{}; c.r[3]=stext; button_glyphs::draw_text_box(&c,[](Cpu*) { draw(); });
+        hud_letter=false; expect_ring=false; expect_star=false;
+        assert(drawn_sheet==atlas && std::fabs(drawn_quad[0] - 80*button_glyphs::kGameCubeRingScale*button_glyphs::kGameCubeStarScale) < 0.01f);
+        // the floating prompt's parry A: the star alone, at its picture's size
+        st32(spic+0x0C,0); st32(stext+0xFC,list); st16(list+4,0); st8(list+6,0); print('A');
+        stf32(first_quad,20); stf32(first_quad+4,40);
+        hud_letter=true; expect_star=true;
+        c=Cpu{}; c.r[3]=stext; button_glyphs::draw_text_box(&c,[](Cpu*) { draw(); });
+        hud_letter=false; expect_star=false;
+        assert(drawn_sheet==atlas && drawn_quad[0]==104);
+    }
+    // Defend keeps the game's ink and blue ramp with GameCube prompts (as on the GameCube), whatever
+    // Coloured face button text says, as with the original look.
     for (auto prompts : {input_map::Mapping::Prompts::kGameCube,input_map::Mapping::Prompts::kOriginal})
       for (bool colours : {false,true}) {
         auto mapping=input_map::Mapping::defaults();mapping.prompts=prompts;mapping.prompt_text_colours=colours;
@@ -1667,16 +1985,13 @@ void gamecube_hud_plate_test() {
         button_glyphs::draw_text_box(&word,[](Cpu*) { draw(); });expected_action=-1;
         word.r[3]=text_box;
         button_glyphs::draw_pane(&word,[](Cpu* c) {
-            const auto look=input_map::active_prompt_style();
-            const bool gc=look.face==input_map::FaceStyle::kGameCube && look.text_colours;
             const uint32_t material=ld32(c->r[3]+0xF8);
-            assert(ld32(material)==(gc?0x34343400:0x0032E600));
+            assert(ld32(material)==0x0032E600);
             assert(ld32(material+4)==0xFFFFFFFF);
             assert(ld32(c->r[3]+0xE8)==0x000000FF && ld32(c->r[3]+0xEC)==0x00000042);
         });
         assert(ld32(material)==0x0032E600 && ld32(material+4)==0xFFFFFFFF);
-        const bool tinted=prompts==input_map::Mapping::Prompts::kGameCube && colours;
-        assert(drawn_ink==(tinted?0xCDCDCDFF:shoulder_word_ink[0]));
+        assert(drawn_ink==shoulder_word_ink[0]);
         for (int j=0;j<2;++j)assert(ld32(first_quad+0x10+j*4)==shoulder_word_ink[j]);
       }
     st32(text_box+0x0C,0);std::memset(mem::ptr(text_box+0x80),0,24);
@@ -1713,35 +2028,50 @@ void foreign_sheet_test() {
 
 int main() {
     {
-        const auto gc = button_glyphs::gamecube_cluster({10,0},{0,-10},{10,10},{0,0});
+        // y up: the Wii U's B below A and Y left of it; spaced in A radii (here 5)
+        const auto gc = button_glyphs::gamecube_cluster({10,0},{0,-10},{0,0},5);
         assert(gc[0].x == 10 && gc[0].y == 0);          // A remains central-right
         assert(gc[1].x < gc[0].x && gc[1].y < gc[0].y); // B down-left
-        assert(gc[1].x > -1.0f);                       // B is pulled closer to A
         assert(gc[2].x > gc[0].x);                      // X to the right
         assert(gc[3].y > gc[0].y);                      // Y above
-        assert(gc[3].y - gc[0].y > 10.0f);              // enough room to separate Y from A
-        int face_area[4]{};
+        assert(gc[3].y - gc[0].y > 9.0f);               // about two A radii: room to separate Y from A
+        // y down: the same arrangement
+        const auto down = button_glyphs::gamecube_cluster({10,0},{0,10},{0,0},5);
+        assert(down[1].x < 10 && down[1].y > 0 && down[2].x > 10 && down[3].y < 0);
+        int face_area[4]{};  // A's solid disc outsizes B's and the X and Y beans
         for (int face=0; face<4; ++face) for (int py=0; py<64; ++py) for (int px=0; px<64; ++px)
-            face_area[face] += button_glyphs::gamecube_icon(face, false, px, py) != 0;
+            face_area[face] += (button_glyphs::gamecube_icon(face, false, px, py) & 255) == 255;
         assert(face_area[0] > face_area[1] && face_area[0] > face_area[2] && face_area[0] > face_area[3]);
-        int x_min=64,x_max=-1,x_min_y=64,x_max_y=-1,y_min=64,y_max=-1,y_min_y=64,y_max_y=-1;
+        // Each bean lies on its disc's outer side: X's to the right, Y's above (their centroids)
+        float x_sum=0, y_sum=0; int x_count=0, y_count=0;
         for (int py=0; py<64; ++py) for (int px=0; px<64; ++px) {
-            if (button_glyphs::gamecube_icon(2,false,px,py,false)) {
-                x_min=std::min(x_min,px); x_max=std::max(x_max,px); x_min_y=std::min(x_min_y,py); x_max_y=std::max(x_max_y,py);
-            }
-            if (button_glyphs::gamecube_icon(3,false,px,py,false)) {
-                y_min=std::min(y_min,px); y_max=std::max(y_max,px); y_min_y=std::min(y_min_y,py); y_max_y=std::max(y_max_y,py);
-            }
+            if (button_glyphs::gamecube_icon(2,false,px,py,false) == button_glyphs::kGameCubeItem) { x_sum+=px; ++x_count; }
+            if (button_glyphs::gamecube_icon(3,false,px,py,false) == button_glyphs::kGameCubeItem) { y_sum+=py; ++y_count; }
         }
-        assert(x_max_y-x_min_y > x_max-x_min); // X is the taller, narrow bean
-        assert(y_max-y_min > y_max_y-y_min_y); // Y is the wider bean
-        assert(button_glyphs::gamecube_icon(2,true,16,32) == 0); // long inward curve faces left toward A
-        assert(button_glyphs::gamecube_icon(2,true,45,32) != 0); // keep a solid right lobe
-        assert(button_glyphs::gamecube_icon(2,false,25,9,false) != 0); // X stays closed at the top
-        assert(button_glyphs::gamecube_icon(3,false,32,43,false) == 0); // lower Y concavity faces down toward A
-        assert(button_glyphs::gamecube_icon(3,true,32,24) != 0); // broad upper lobe
-        assert(button_glyphs::gamecube_icon(3,false,18,42,false) != 0); // Y closes into its lower side lobes
-        assert(button_glyphs::gamecube_icon(2,true,40,32) == 0x24282CFF); // high-contrast ink
+        assert(x_count && y_count && x_sum/x_count > 38 && y_sum/y_count < 26);
+        assert(button_glyphs::gamecube_icon(2,true,47,32) == button_glyphs::kGameCubeItem);  // a solid right lobe
+        assert(button_glyphs::gamecube_icon(3,true,32,18) == button_glyphs::kGameCubeItem);  // a broad upper lobe
+        // the concave sides face A, where the dark see-through disc shows
+        assert(button_glyphs::gamecube_icon(3,false,32,40,false) == 0x00000066);
+        assert(button_glyphs::gamecube_icon(2,false,18,32,false) == 0x00000066);
+        // the white letters sit on the disc toward A: X on its left, Y below its bean
+        assert(button_glyphs::gamecube_icon(2,true,22,36) == 0xFFFFFFFF && button_glyphs::gamecube_icon(2,false,22,36,false) == 0x00000066);
+        assert(button_glyphs::gamecube_icon(3,true,36,47) == 0xFFFFFFFF && button_glyphs::gamecube_icon(3,false,36,47,false) == 0x00000066);
+        // the cluster's A ring: see-through white with a brighter edge
+        assert(button_glyphs::gamecube_icon(0,false,32,6,true,true) == 0xFFFFFF66 && button_glyphs::gamecube_icon(0,false,32,1,true,true) == 0xFFFFFF99);
+        // the Z bar falls 45 degrees to the right, its letter along it
+        assert(button_glyphs::gamecube_shoulder_icon(1,40,40) == button_glyphs::kGameCubeZ && (button_glyphs::gamecube_shoulder_icon(1,52,20) & 255) == 0);
+        // the level Z outside the cluster: the bar reaches along x, not up the diagonal
+        assert(button_glyphs::gamecube_shoulder_icon(1,47,34,nullptr,1.f,true) == button_glyphs::kGameCubeZ &&
+               (button_glyphs::gamecube_shoulder_icon(1,44,52,nullptr,1.f,true) & 255) == 0);
+        // the text badges: A's fill left of its letter, a black outline at its rim, and no shadow
+        // beyond it (down and right or up and left); L and R round only their outer top corner
+        using namespace button_glyphs;
+        assert(gamecube_badge(kBadgeA,10,32) == kGameCubeBadgeColour[kBadgeA] && gamecube_badge(kBadgeA,7,32) == 0x000000FF);
+        assert(gamecube_badge(kBadgeA,51,51) == 0 && gamecube_badge(kBadgeA,11,11) == 0);
+        assert(gamecube_badge(kBadgeL,55,10) == 0x000000FF && gamecube_badge(kBadgeL,9,10) == 0);
+        assert(gamecube_badge(kBadgeR,9,10) == 0x000000FF && gamecube_badge(kBadgeR,55,10) == 0);
+        assert(gamecube_badge(kBadgeZ,12,33) == kGameCubeBadgeColour[kBadgeZ] && gamecube_badge(kBadgeCStick,12,33) == kGameCubeBadgeColour[kBadgeCStick]);
     }
 #ifdef _WIN32
     auto memory = VirtualAlloc(mem::ptr(base), kArena, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1805,6 +2135,10 @@ int main() {
     assert(button_glyphs::tint(0xFFFFFFFF, 2) == 0x3B91E5FF);
     assert(button_glyphs::tint(0xFFFFFFFF, 3) == 0xEBC52EFF);
     assert(button_glyphs::tint(0x000000A0, 0) == 0x000000A0);
+    // #584: the GameCube palette on the Xbox letters: the controller's green A, red B, grey X and Y
+    assert(button_glyphs::tint(0xFFFFFFFF, 0, true) == 0x58BE36FF && button_glyphs::tint(0xFFFFFFFF, 1, true) == 0xE34B49FF);
+    assert(button_glyphs::tint(0xFFFFFFFF, 2, true) == 0xA9ADB1FF && button_glyphs::tint(0xFFFFFFFF, 3, true) == 0xA9ADB1FF);
+    assert(button_glyphs::tint(0x000000A0, 2, true) == 0x000000A0 && button_glyphs::colour(3, false) == 0xEBC52EFF);
     assert(button_glyphs::tint(0xFEDCBA00, -1) == 0xFEDCBA00);
     for (uint32_t code : {uint32_t('A'), uint32_t('B'), 0xE081u, 0x2665u, 0xE0030u})
         assert(button_glyphs::face_character(code) == -1);
@@ -1970,7 +2304,7 @@ int main() {
     // Position and all 24 custom permutations: letters, colours and shapes share one identity.
     std::array<int, 4> permutation = {0, 1, 2, 3};
     do {
-        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation,
+        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation, input_map::Mapping::Prompts::kNintendo,
                                 input_map::Mapping::Prompts::kGameCube, input_map::Mapping::Prompts::kOriginal}) {
             auto mapping = input_map::Mapping::defaults();
             for (int i = 0; i < 4; ++i) mapping.pad[input_map::kA+i] = input_map::kPadA + permutation[i];
@@ -1996,12 +2330,13 @@ int main() {
     } while (std::next_permutation(permutation.begin(), permutation.end()));
     // Action words follow every face permutation even when icon colours are disabled.
     do {
-        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation,
+        for (auto appearance : {input_map::Mapping::Prompts::kXbox, input_map::Mapping::Prompts::kPlayStation, input_map::Mapping::Prompts::kNintendo,
                                 input_map::Mapping::Prompts::kGameCube, input_map::Mapping::Prompts::kOriginal})
-            for (bool colours : {true, false}) for (bool text_colours : {true, false})
+            for (auto colours : {input_map::Mapping::FaceColours::kXbox, input_map::Mapping::FaceColours::kOff,
+                                 input_map::Mapping::FaceColours::kGameCube}) for (bool text_colours : {true, false})
             for (int face = 0; face < 4; ++face) {
                 auto mapping = input_map::Mapping::defaults(); mapping.prompts = appearance;
-                mapping.prompt_colours = colours;
+                mapping.face_colours = colours;
                 mapping.prompt_text_colours = text_colours;
                 for (int i = 0; i < 4; ++i) mapping.pad[input_map::kA+i] = input_map::kPadA + permutation[i];
                 input_map::set_current(mapping, false); expect_current();
@@ -2014,7 +2349,9 @@ int main() {
                 for (bool word : {false, true}) {
                     std::strcpy((char*)mem::ptr(text_box + 0x80), word ? words[face] : letters[face]);
                     expected_action = word ? face : -1; hud_letter = !word;
-                    expected_plain = !word && appearance == input_map::Mapping::Prompts::kXbox
+                    const bool letters_look = appearance == input_map::Mapping::Prompts::kXbox ||
+                                              appearance == input_map::Mapping::Prompts::kNintendo;
+                    expected_plain = !word && letters_look
                         ? "ABXY"[expected_buttons[face]] : -1;
                     st16(list + 4, 0); st8(list + 6, 0);
                     Cpu c{}; c.r[3] = text_box;
@@ -2027,14 +2364,18 @@ int main() {
                         constexpr uint32_t xbox[] = {0x58BE36FF, 0xE34B49FF, 0x3B91E5FF, 0xEBC52EFF};
                         constexpr uint32_t ps[] = {0x3C7DD9FF, 0xD9413CFF, 0xD05FB0FF, 0x2AA67DFF};
                         constexpr uint32_t gc[] = {0x58BE36FF, 0xE34B49FF, 0xA9ADB1FF, 0xA9ADB1FF};
-                        // Off, or with Original prompts, the words keep the game's own colours.
-                        const bool restyled = appearance != input_map::Mapping::Prompts::kOriginal;
+                        // Off, or with Original or GameCube prompts, the words keep the game's own colours.
+                        const bool restyled = letters_look ||
+                                              appearance == input_map::Mapping::Prompts::kPlayStation;
                         const uint32_t want = !text_colours || !restyled ? authored[0]
-                            : appearance == input_map::Mapping::Prompts::kXbox ? xbox[permutation[face]]
-                            : appearance == input_map::Mapping::Prompts::kGameCube ? gc[face] : ps[permutation[face]];
+                            // #584: the Xbox letters in the GameCube palette with Face button colours: GameCube
+                            // (the Nintendo look: the colour of the letter it shows)
+                            : letters_look
+                                ? (colours == input_map::Mapping::FaceColours::kGameCube ? gc : xbox)[expected_buttons[face]]
+                            : ps[permutation[face]];
                         assert(drawn_ink == want);
                         // A text-only setting change rebuilds cached vertices immediately, except with
-                        // Original prompts, where it changes nothing.
+                        // Original and GameCube prompts, where it changes nothing.
                         mapping.prompt_text_colours = !text_colours;
                         input_map::set_current(mapping, false); expect_current();
                         const unsigned before = text_draws;
@@ -2127,6 +2468,27 @@ int main() {
         c.r[4]=list; hook_028F7C7C(&c);
         assert(drawn_sheet==tab && keycap_u==tab_u && keycap_v==tab_v); // immutable cell reused after rebinding
         assert(ld32(first_quad+0x28)==stock_sheet);
+        // #731: Automatic with the keyboard / mouse in use draws the same keycaps, and a controller press
+        // takes them back (the explicit Keyboard / mouse choice ignores the device)
+        mapping.prompts=input_map::Mapping::Prompts::kAuto;
+        input_map::set_current(mapping,false);
+        input_map::set_input_device_for_test(input_map::InputDevice::kKeyboardMouse);
+        assert(input_map::active_prompt_style().face==input_map::FaceStyle::kKeyboard);
+        c.r[4]=list; hook_028F7C7C(&c);
+        assert(drawn_sheet==tab && keycap_u==tab_u && keycap_v==tab_v);
+        assert(ld32(first_quad+0x28)==stock_sheet);
+        {
+            input::PadState pad, none;
+            pad.buttons=input::kA;
+            input_map::set_input_device_for_test(input_map::InputDevice::kNone);
+            input_map::note_device_input(none,pad);
+            assert(input_map::input_device()==input_map::InputDevice::kController);
+            assert(input_map::active_prompt_style().face!=input_map::FaceStyle::kKeyboard);
+            mapping.prompts=input_map::Mapping::Prompts::kKeyboard;
+            input_map::set_current(mapping,false);
+            assert(input_map::active_prompt_style().face==input_map::FaceStyle::kKeyboard);
+        }
+        input_map::set_input_device_for_test(input_map::InputDevice::kNone);
         st32(list,24); st16(list+4,0);
         for (int i=0;i<int(std::size(button_glyphs::kInputCharacters));++i) {
             print(button_glyphs::kInputCharacters[i]);
@@ -2202,6 +2564,7 @@ int main() {
         input_map::set_current(mapping,false);
     }
     gamecube_start_test();
+    gamecube_parry_text_test();
     shared_patch_test();
     concurrent_draw_test();
 

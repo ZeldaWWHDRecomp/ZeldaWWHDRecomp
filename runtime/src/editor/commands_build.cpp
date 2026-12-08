@@ -10,6 +10,7 @@
 #include <set>
 #include <system_error>
 
+#include "../mods/game_clips_source.h"
 #include "../mods/mod_stages_manifest.h"
 #include "../mods/skinned_model_validation.h"
 #include "../mods/static_model_validation.h"
@@ -92,20 +93,21 @@ std::string field_of(const std::string& why) {
 // a validator message in words for people
 std::string model_message(const std::string& why) {
     static const std::pair<const char*, const char*> kinds[] = {
-        {"oversized", "Size: the file is larger than a model may be (8 MB) or is not a GLB 2.0 file."},
-        {"texture exceeds", "Texture: the texture is larger than 512 x 512 pixels."},
+        {"oversized", "Size: the file is larger than a model may be (64 MB) or is not a GLB 2.0 file."},
+        {"texture exceeds", "Texture: the texture is larger than 512 x 512 pixels (2048 x 2048 with \"detail\": \"high\")."},
         {"PNG", "Texture: the texture must be an embedded PNG (RGB or RGBA, not interlaced)."},
-        {"1 MiB", "Texture: all textures of one model together take at most 1 MiB (one 512 x 512, four 256 x 256 or sixteen 128 x 128)."},
-        {"alphaMode BLEND", "Material: blended transparency is not supported; use MASK (cut-out) or OPAQUE."},
+        {"1 MiB", "Texture: all textures of one model together take at most 1 MiB (one 512 x 512, four 256 x 256 or sixteen 128 x 128); \"detail\": \"high\" takes 23 MiB compressed."},
+        {"extras blend", "Material: extras blend is \"alpha\" or \"add\", on a material with alphaMode BLEND."},
+        {"alphaMode BLEND", "Material: blended transparency (alphaMode BLEND) is for rigid models; a skinned model takes MASK or OPAQUE."},
         {"base colour", "Material: every material needs an embedded base colour PNG on UV0."},
-        {"material", "Material: up to 16 simple materials, each with one base colour texture (opaque or MASK cut-out), no extensions."},
+        {"material", "Material: up to 16 simple materials, each with one base colour texture (opaque, MASK cut-out or BLEND), no extensions."},
         {"primitives", "Mesh: the visible mesh has 1 to 32 triangle primitives."},
-        {"skin joints", "Bones: a skinned model has 1 to 32 bones."},
+        {"skin joints", "Bones: a skinned model has 1 to 80 bones."},
         {"bone", "Bones: bone names are letters, digits and _ (up to 31), each once."},
         {"joint", "Bones: the skeleton must be one connected hierarchy with unit-scale joints."},
-        {"clips allowed", "Clips: a model has at most eight animation clips."},
+        {"clips allowed", "Clips: a model has at most 64 animation clips."},
         {"clip", "Clips: clips need distinct lower-case names and at most 900 frames each."},
-        {"indices", "Triangles: up to 8192 triangles and 4096 vertices, as plain triangles."},
+        {"indices", "Triangles: up to 8192 triangles and 4096 vertices (16384 and 24576 with \"detail\": \"high\"), as plain triangles."},
         {"triangles", "Triangles: plain triangles only (no morph targets or extensions)."},
         {"mesh", "Mesh: one mesh, used once in the default scene."},
         {"extensions", "Extensions: glTF extensions are not supported."}};
@@ -314,24 +316,68 @@ bool check_model_file(const std::string& path, Value& info, std::string& why) {
     if (ec || size > static_models::kMaxSourceBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(size) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 8 MB.", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 64 MB.", false;
     }
     std::ifstream f(file, std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (bytes.size() != size) return why = "cannot read " + path, false;
     return check_model_bytes(bytes, info, why);
 }
+bool check_game_clips_file(const std::string& path, Value& info, std::string& why) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path file = utf8_path(path);
+    if (!fs::is_regular_file(file, ec)) return why = "no file " + path, false;
+    constexpr uintmax_t kMaxClipsSource = 8u << 20;  // game_clips.py MAX_SOURCE
+    const auto size = fs::file_size(file, ec);
+    if (ec || size > kMaxClipsSource) return why = "the clips file can be up to 8 MB", false;
+    std::ifstream f(file, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.size() != size) return why = "cannot read " + path, false;
+    std::vector<std::string> clips;
+    if (!game_clips_source::check(bytes, why, &clips)) return false;
+    info = Value();
+    info["kind"] = "game_clips";
+    info["size"] = double(bytes.size());
+    info["clips"] = array();
+    for (const auto& c : clips) info["clips"].array.push_back(Value(c));
+    // the joints the clips move, by name (the game model's are checked against them: check_package, check_model)
+    std::set<std::string> moved;
+    try {
+        uint32_t length;
+        std::memcpy(&length, bytes.data() + 12, 4);
+        const Value doc = mods::json::parse(std::string(reinterpret_cast<const char*>(bytes.data() + 20), length));
+        const auto& nodes = doc.get("nodes").array;
+        for (const auto& a : doc.get("animations").array)
+            for (const auto& c : a.get("channels").array) {
+                const auto& n = c.get("target").get("node");
+                if (n.type == Value::Number && n.number >= 0 && size_t(n.number) < nodes.size())
+                    moved.insert(nodes[size_t(n.number)].get("name").string());
+            }
+    } catch (...) {
+    }
+    info["joints"] = array();
+    for (const auto& j : moved) info["joints"].array.push_back(Value(j));
+    return true;
+}
+
 bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::string& why) {
     if (bytes.size() > static_models::kMaxSourceBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(bytes.size()) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 8 MB.", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model can be up to 64 MB.", false;
     }
     info = Value();
     info["size"] = double(bytes.size());
     static_models::ModelInfo s;
     std::string problem;
-    if (static_models::validate_glb(bytes, s, problem)) {
+    bool static_ok = static_models::validate_glb(bytes, s, problem);
+    if (!static_ok && problem.find("skins, animations") == std::string::npos) {
+        // too much for a standard model, but fine as a detailed one ("detail": "high", docs/mod-sdk-v3.md "Detailed models")
+        std::string detailed;
+        if (static_models::validate_glb(bytes, s, detailed, false, static_models::kHigh)) static_ok = true, info["detail"] = "high";
+    }
+    if (static_ok) {
         info["kind"] = "static";
         info["vertices"] = double(s.vertex_count);
         info["triangles"] = double(s.triangle_count);
@@ -347,7 +393,12 @@ bool check_model_bytes(const std::vector<uint8_t>& bytes, Value& info, std::stri
     }
     if (problem.find("skins, animations") == std::string::npos) return why = model_message(problem), false;
     skinned_models::ModelInfo k;
-    if (!skinned_models::validate_glb(bytes, k, problem)) return why = model_message(problem), false;
+    if (!skinned_models::validate_glb(bytes, k, problem)) {
+        // too much for a standard model, but fine as a detailed one ("detail": "high", docs/mod-sdk-v3.md "Detailed models")
+        std::string detailed;
+        if (!skinned_models::validate_glb(bytes, k, detailed, static_models::kHigh)) return why = model_message(problem), false;
+        info["detail"] = "high";
+    }
     info["kind"] = "skinned";
     info["vertices"] = double(k.vertex_count);
     info["triangles"] = double(k.triangle_count);
@@ -405,7 +456,7 @@ bool import_model_file(const std::string& path, std::vector<uint8_t>& bytes, Val
     if (ec || size > kMaxImportBytes) {
         char mb[32];
         std::snprintf(mb, sizeof mb, "%.1f", double(size) / (1024 * 1024));
-        return why = std::string("Size: the file is ") + mb + " MB; a model to import can be up to 64 MB (the model in the package up to 8 MB).", false;
+        return why = std::string("Size: the file is ") + mb + " MB; a model to import can be up to 64 MB (the model in the package up to 64 MB).", false;
     }
     std::ifstream f(file, std::ios::binary);
     std::vector<uint8_t> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -730,6 +781,30 @@ std::vector<Value> Session::watch_due(int64_t now_ms) {
 }
 
 // ---------------------------------------------------------------- problems and export
+// issue: the editor's gap 7. A "game_clips" model's clips against the game's model (the host runs game_clips.py --check):
+// a clip on a joint the model doesn't have, or named like one of the game's clips, is a problem; a host that can't check
+// (no game files or mod tools) says so as an "info" note
+std::vector<Problem> game_clips_problems(Host* host, const std::string& dir, const Value& manifest, const std::vector<Problem>& found) {
+    std::vector<Problem> out;
+    if (dir.empty()) return out;
+    for (const auto& m : manifest.get("models").array) {
+        if (m.get("kind").string() != "game_clips") continue;
+        const std::string id = m.get("id").string();
+        if (std::any_of(found.begin(), found.end(), [&](const Problem& p) { return p.kind == "model" && p.id == id; })) continue;
+        const std::string glb = (fs::path(utf8_path(dir)) / utf8_path(m.get("source").string())).string();
+        Value info;
+        std::string why;
+        const int r = host ? host->check_game_clips(glb, m.get("archive").string(), m.get("game_model").string(), info, why)
+                           : (why = "no game here", -1);
+        if (r == 1) out.push_back({"model " + id + ": " + why, "model", id, "source"});
+        else if (r < 0)
+            out.push_back({"model " + id + ": its clips' joints are not checked against the game's model " + m.get("archive").string() +
+                               " here (" + why + "); the game checks them when it prepares the model",
+                           "model", id, "archive", "info"});
+    }
+    return out;
+}
+
 std::vector<Problem> package_problems(const std::string& mod, const Value& manifest, const std::vector<std::pair<std::string, Value>>& all,
                                       const std::string& dir) {
     std::vector<Problem> out;
@@ -774,9 +849,15 @@ std::vector<Problem> package_problems(const std::string& mod, const Value& manif
         if (!fs::is_regular_file(file, ec)) add({"model " + id + ": " + source + " is not in the package", "model", id, "source"});
         else if (m.get("kind").string() == "kit") {
             if (!check_kit_model_file(file.string(), m, info, why)) add({"model " + id + ": " + why, "model", id, "source"});
+        } else if (m.get("kind").string() == "game_clips") {
+            // clips for a game character's model: no mesh of their own, so not the static model's checks
+            // (their joints against the game model: check_package asks the host, check_game_clips)
+            if (!check_game_clips_file(file.string(), info, why)) add({"model " + id + ": " + why, "model", id, "source"});
         } else if (!check_model_file(file.string(), info, why)) add({"model " + id + ": " + why, "model", id, "source"});
         else if (m.get("kind").string("static") != info.get("kind").string())
             add({"model " + id + ": the file is a " + info.get("kind").string() + " model, the package says " + m.get("kind").string("static"), "model", id, "kind"});
+        else if (info.get("detail").string() == "high" && m.get("detail").string() != "high")
+            add({"model " + id + ": the file has more than a standard model may (vertices, triangles or textures): it needs \"detail\": \"high\"", "model", id, "detail"});
     }
     // the items' icons: a PNG in the package each (the game reads them when it starts)
     for (const auto& it : manifest.get("items").array) {
@@ -916,6 +997,11 @@ bool Session::where(const Value& p, Place& place, std::string& why) {
         if (!read_point(p.get("position"), place.position)) return why = "at = position needs \"position\": {x, y, z}", false;
         const Place link = host_ ? host_->link() : Place();
         place.stage = p.get("stage").type == Value::String ? p.get("stage").text : link.stage;
+        {  // one of the mod's own stages: "stage:<mod>/<id>", "stage:<id>" or its id (editor MCP gap 5) -> its game name
+            const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+            const std::string game = own_stage_game_name(mod, place.stage);
+            if (!game.empty()) place.stage = game;
+        }
         place.room = p.get("room").type == Value::Number ? int(p.get("room").number) : link.room;
         if (place.stage == "sea" && p.get("room").type != Value::Number) place.room = sea_room(place.position.x, place.position.z);
         place.angle = link.angle;
@@ -951,6 +1037,10 @@ std::string place_text(const WorldPoint& p) {
 }  // namespace
 
 // ---------------------------------------------------------------- session: the building commands
+inline constexpr const char* kStopRestores =
+    "with Play's restore (the default), the world goes back to how it was when Play began: Link's place, the switches, "
+    "the defeated enemies, a catch and the hour are undone; take a test's pictures and readings while it plays "
+    "(or play with restore false to keep what happened)";
 Value Session::dispatch_build(const std::string& command, const Value& p, std::string& why, bool& ok, bool& handled) {
     Value r;
     ok = false;
@@ -1088,6 +1178,15 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!pkg) return r;
         Place place;
         if (!where(p, place, why)) return r;
+        // at Link while the fly camera looks elsewhere (more than 20 m away): said, the actor goes where Link stands
+        Value far_note;
+        if (host_ && p.get("at").string("link") == "link") {
+            const Place cam = host_->camera();
+            const double dx = cam.position.x - place.position.x, dy = cam.position.y - place.position.y, dz = cam.position.z - place.position.z;
+            if (cam.valid && std::sqrt(dx * dx + dy * dy + dz * dz) > 2000)
+                far_note = "placed where Link stands, " + std::to_string(int(std::lround(std::sqrt(dx * dx + dy * dy + dz * dz) / 100))) +
+                           " m from the fly camera (\"at\": \"camera\" places it under the camera)";
+        }
         Value info;
         snap(place.position, info);
         const std::string type = text(p, "type");
@@ -1210,6 +1309,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (!note.empty()) r["note"] = note;
             r["state"] = host_->piece_state(pkg->mod, ref);
         }
+        if (far_note.type == Value::String) r["camera_note"] = far_note;
         return r;
     }
     if (command == "remove_actor") {
@@ -1375,6 +1475,25 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             ok = true;
             return r;
         }
+        if (p.get("archive").type != Value::Null) {
+            // a "game_clips" model: clips for a game character's model (its archive, maybe its model): the file's own
+            // checks, then its joints against the game's model
+            if (!check_game_clips_file(text(p, "file"), r, why)) return r;
+            Value info;
+            std::string w;
+            const int c = host_ ? host_->check_game_clips(text(p, "file"), text(p, "archive"), text(p, "game_model"), info, w) : (w = "no game here", -1);
+            if (c == 1) return why = w, r;
+            if (c == 0) {
+                r["game_model"] = info.get("game_model");
+                r["game_joints"] = info.get("joints");
+                r["joints_checked"] = true;
+            } else {
+                r["joints_checked"] = false;
+                r["joints_note"] = w;
+            }
+            ok = true;
+            return r;
+        }
         std::vector<uint8_t> bytes;  // what import_model would put into the package ("import_fixes": what it changes)
         if (!import_model_file(text(p, "file"), bytes, r, why)) return r;
         ok = true;
@@ -1388,7 +1507,16 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (!md) return why = "no model \"" + text(p, "model") + "\"", r;
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         Value info;
-        if (!check_model_file((fs::path(utf8_path(pkg->dir)) / utf8_path(md->get("source").string())).string(), info, why)) return r;
+        const std::string source = (fs::path(utf8_path(pkg->dir)) / utf8_path(md->get("source").string())).string();
+        if (md->get("kind").string() == "game_clips") {  // the game character's model plays them (a demo's model actor)
+            if (!check_game_clips_file(source, info, why)) return r;
+            r["clips"] = info.get("clips");
+            r["skinned"] = true;
+            r["game_clips"] = true;
+            ok = true;
+            return r;
+        }
+        if (!check_model_file(source, info, why)) return r;
         r["clips"] = info.get("clips");
         r["skinned"] = info.get("kind").string() == "skinned";
         ok = true;
@@ -1400,11 +1528,35 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         if (pkg->dir.empty()) return why = "the mod has no package folder", r;
         Value info;
         const bool kit = p.get("kit").type != Value::Null;
-        if (!kit && (p.get("materials").type != Value::Null || p.get("material").type != Value::Null)) return why = "materials and material need kit (a room of the game)", r;
+        // a game character's clips (kind game_clips, docs/mod-sdk-v3.md "Own clips on a game character"): animations
+        // only, for the game's archive (and model); checked as check_model with archive does, copied as they are
+        const std::string kind = text(p, "kind");
+        if (!kind.empty() && kind != "game_clips") return why = "kind is game_clips (a game character's clips) or left out (the file says static or skinned)", r;
+        const bool clips = kind == "game_clips";
+        if (!clips && (p.get("archive").type != Value::Null || p.get("game_model").type != Value::Null)) return why = "archive and game_model need kind game_clips", r;
+        if (clips && kit) return why = "a game_clips model has no kit room", r;
         std::vector<uint8_t> fixed;  // the model as the package keeps it (model_import.h; kit: its game materials' preview textures removed)
+        Value clips_check;  // the joints against the game's model (the host's game_clips.py --check)
+        if (clips) {
+            if (text(p, "archive").empty()) return why = "a game_clips model names the game's archive (\"Ah\")", r;
+            for (const auto& m : pkg->manifest.get("models").array)
+                if (m.get("kind").string() == "game_clips" && m.get("archive").string() == text(p, "archive"))
+                    return why = "the mod has clips for " + text(p, "archive") + " already (model " + m.get("id").string() + "): one game_clips model per archive; add the clips to its file", r;
+            if (!check_game_clips_file(text(p, "file"), info, why)) return r;
+            std::string w;
+            const int c = host_ ? host_->check_game_clips(text(p, "file"), text(p, "archive"), text(p, "game_model"), clips_check, w) : (w = "no game here", -1);
+            if (c == 1) return why = w, r;
+            if (c != 0) clips_check["joints_note"] = w;
+            std::ifstream in(utf8_path(text(p, "file")), std::ios::binary);
+            fixed.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        // without kit, "materials" is a skinned model's look per material ({glow, color}: a lamp's glass that glows, say)
+        const bool looks = !kit && p.get("materials").type == Value::Object;
+        if (!kit && ((p.get("materials").type != Value::Null && !looks) || p.get("material").type != Value::Null))
+            return why = "material and a materials map of names need kit (a room of the game); without kit, materials is a skinned model's {name: {glow, color}}", r;
         std::string unlisted;
         const Value listed = kit ? kit_room_materials(host_, p, unlisted) : Value();
-        if (kit ? !prepare_kit_model_file(text(p, "file"), p, listed, fixed, info, why) : !import_model_file(text(p, "file"), fixed, info, why)) return r;
+        if (!clips && (kit ? !prepare_kit_model_file(text(p, "file"), p, listed, fixed, info, why) : !import_model_file(text(p, "file"), fixed, info, why))) return r;
         const fs::path from = utf8_path(text(p, "file"));
         // a kit model: which of its materials are the room's (said after the import); one with no texture that the room
         // doesn't have would make the build fail later, so it is refused now with the names to choose from
@@ -1439,10 +1591,19 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         entry["id"] = id;
         entry["source"] = source;
         entry["kind"] = info.get("kind");
+        if (info.get("detail").type == Value::String) entry["detail"] = info.get("detail");
+        if (clips) {
+            entry["archive"] = text(p, "archive");
+            if (!text(p, "game_model").empty()) entry["game_model"] = text(p, "game_model");
+        }
         if (kit) {
             entry["kit"] = p.get("kit");
             if (p.get("materials").type != Value::Null) entry["materials"] = p.get("materials");
             if (p.get("material").type != Value::Null) entry["material"] = p.get("material");
+        }
+        if (looks) {
+            if (info.get("kind").string() != "skinned") return why = "a material's glow and color are a skinned model's (this one is " + info.get("kind").string() + ")", r;
+            entry["materials"] = p.get("materials");
         }
         ok = change(*pkg, "Import model " + id, [&](Value& m, std::string&) {
             if (m.get("models").type != Value::Array) m["models"] = array();
@@ -1455,6 +1616,12 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         }
         r["model"] = entry;
         r["info"] = info;
+        if (clips) {  // what the game's model said about the clips' joints (joints_checked false: no game to ask here)
+            r["joints_checked"] = clips_check.get("joints_note").type == Value::Null;
+            if (clips_check.get("game_model").type != Value::Null) r["game_model"] = clips_check.get("game_model");
+            if (clips_check.get("joints").type != Value::Null) r["game_joints"] = clips_check.get("joints");
+            if (clips_check.get("joints_note").type != Value::Null) r["joints_note"] = clips_check.get("joints_note");
+        }
         model_sources_[pkg->mod + "/" + id] = text(p, "file");  // Replace from file and Watch file start here
         if (kit_report.type == Value::Object) r["kit_report"] = kit_report;
         // what the import changed to make the file fit (model_import.h): said first, the file in the package is the fixed one
@@ -1476,6 +1643,32 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             r["warnings"] = info.get("import_warnings");
             for (const auto& n : info.get("import_warnings").array) r["note"] = r.get("note").string() + (r.get("note").string().empty() ? "" : " ") + n.string();
         }
+        return r;
+    }
+    if (command == "set_model_materials") {
+        // a skinned model's look per material (the manifest's "materials": glow 0..4, color [r, g, b] 0..4): the lamp's
+        // glass that glows; null removes one, an empty map all. The manifest's check refuses what the game can't take
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        const std::string id = text(p, "model");
+        const Value* md = by_id(pkg->manifest.get("models"), id);
+        if (!md) return why = "no model \"" + id + "\"", r;
+        if (md->get("kind").string() != "skinned") return why = "a material's glow and color are a skinned model's (" + id + " is " + md->get("kind").string("static") + ")", r;
+        if (p.get("materials").type != Value::Object) return why = "\"materials\": {name: {glow, color} or null}", r;
+        ok = change(*pkg, "Materials of " + id, [&](Value& m, std::string&) {
+            for (auto& mv : m["models"].array) {
+                if (mv.get("id").string() != id) continue;
+                Value& looks = mv["materials"];
+                if (looks.type != Value::Object) looks.type = Value::Object;
+                for (const auto& [name, look] : p.get("materials").object) {
+                    if (look.type == Value::Null) looks.object.erase(name);
+                    else looks[name] = look;
+                }
+                if (looks.object.empty()) mv.object.erase("materials");
+            }
+            return true;
+        }, r, why);
+        if (ok) r["note"] = "the actors drawing it take the new look when they are created again (reload_room), or at the next start";
         return r;
     }
     if (command == "set_model_kit" || command == "reload_model") {
@@ -1605,11 +1798,17 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
                          " on: add it in Blender, or remove those placements first", r;
         }
         if (!old_bytes.empty() && old_bytes != fixed) write(previous, old_bytes);
-        if (kind != old_kind) {
-            // a model no placement uses yet may change between static and skinned
-            ok = change(*pkg, "Model " + id + " is " + kind, [&](Value& m, std::string&) {
+        const bool detailed = info.get("detail").string() == "high" && md->get("detail").string() != "high";
+        if (kind != old_kind || detailed) {
+            // a model no placement uses yet may change between static and skinned; a file with more than a standard model
+            // may have makes it a detailed one
+            ok = change(*pkg, "Model " + id + " is " + (kind != old_kind ? kind : "detailed"), [&](Value& m, std::string&) {
                 for (auto& x : m["models"].array)
-                    if (x.get("id").string() == id) x["kind"] = kind;
+                    if (x.get("id").string() == id) {
+                        x["kind"] = kind;
+                        if (detailed) x["detail"] = "high";
+                        if (kind != "skinned") x.object.erase("detail"), x.object.erase("textures"), x.object.erase("materials");
+                    }
                 return true;
             }, r, why);
             if (!ok) {
@@ -1761,17 +1960,94 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         Package* pkg = package(p, why);
         if (!pkg) return r;
         r["problems"] = array();
+        if (pkg->code_only) {
+            // editor gap 6: a code-only package (a guest or native mod without world content): what applies to code
+            r["code_only"] = true;
+            r["editable"] = false;
+            r["cannot_edit"] = "the editor can't change a code-only package: its game code is a module built from its source "
+                               "(edit the source and manifest in its folder and rebuild); it checks the manifest, the module and "
+                               "the dependencies";
+            std::vector<Problem> found = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
+            const std::string kind = pkg->manifest.get("kind").string();
+            if (kind == "guest" && !pkg->dir.empty()) {
+                const std::string elf = pkg->manifest.get("guest").get("elf").string("mod.elf");
+                std::error_code ec;
+                r["module"] = elf;
+                if (elf.find("..") != std::string::npos || !fs::is_regular_file(fs::path(utf8_path(pkg->dir)) / utf8_path(elf), ec))
+                    found.push_back({"the guest module " + elf + " is not in the package: build it from the source", "package", "", "guest"});
+            }
+            const Value state = host_ ? host_->package_state(pkg->mod) : Value();
+            if (state.type == Value::Object && state.get("found").boolean) {
+                r["status"] = state.get("status");
+                r["active"] = state.get("active");
+                const std::string status = state.get("status").string(), reason = state.get("reason").string();
+                if (!state.get("compatible").boolean)
+                    found.push_back({"the mod manager refuses it: " + (reason.empty() ? status : reason), "package", "", ""});
+                else if (status.find("failed") != std::string::npos)
+                    found.push_back({status + (reason.empty() ? std::string() : ": " + reason), "package", "", "guest"});
+                else if (!state.get("enabled").boolean)
+                    found.push_back({"not enabled (Mods tab): its code doesn't run", "package", "", "", "info"});
+                else if (!state.get("active").boolean)
+                    found.push_back({"enabled, active after a restart" + (status.empty() ? std::string() : " (" + status + ")"), "package", "", "", "warning"});
+                if (!state.get("native_confirmed").boolean)
+                    found.push_back({"its code isn't confirmed yet (the Mods tab asks before it runs)", "package", "", "", "warning"});
+                for (const auto& d : state.get("dependencies").array) {
+                    const std::string id = d.get("id").string(), want = d.get("version").string();
+                    if (!d.get("installed").boolean)
+                        found.push_back({"needs " + id + (want.empty() ? std::string() : " " + want + " or newer") + ", which isn't installed", "package", id, "dependencies"});
+                    else if (!d.get("active").boolean)
+                        found.push_back({"needs " + id + ", which is installed but not active (enable it and restart)", "package", id, "dependencies"});
+                }
+                r["dependencies"] = state.get("dependencies");
+            } else {
+                r["dependencies"] = pkg->manifest.get("dependencies");  // no mod manager here: listed, not checked
+            }
+            bool valid = true;
+            for (const auto& pr : found) {
+                Value v;
+                v["message"] = pr.message;
+                v["kind"] = pr.kind;
+                if (!pr.id.empty()) v["id"] = pr.id;
+                if (!pr.field.empty()) v["field"] = pr.field;
+                if (!pr.severity.empty()) v["severity"] = pr.severity;
+                else valid = false;
+                r["problems"].array.push_back(v);
+            }
+            r["valid"] = valid;
+            ok = true;
+            return r;
+        }
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
+        for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems)) problems.push_back(std::move(pr));
+        bool valid = true;
         for (const auto& pr : problems) {
             Value v;
             v["message"] = pr.message;
             v["kind"] = pr.kind;
             if (!pr.id.empty()) v["id"] = pr.id;
             if (!pr.field.empty()) v["field"] = pr.field;
+            if (!pr.severity.empty()) v["severity"] = pr.severity;
+            else valid = false;
             r["problems"].array.push_back(v);
         }
-        r["valid"] = r["problems"].array.empty();
+        r["valid"] = valid;
+        // the stages' own check (check_stage): its errors make the package invalid, as the build would refuse or the game
+        // could not be played through; its warnings are listed as warnings
+        if (pkg->manifest.get("stages").type == Value::Array)
+            for (const auto& sp : stage_problems(*pkg, "").array) {
+                if (std::any_of(r.get("problems").array.begin(), r.get("problems").array.end(),
+                                [&](const Value& o) { return o.get("message").string().find(sp.get("message").string()) != std::string::npos; }))
+                    continue;  // the package's own check said it already
+                Value v;
+                v["message"] = sp.get("message");
+                v["kind"] = "stage";
+                v["id"] = sp.get("stage");
+                if (sp.get("field").type == Value::String) v["field"] = sp.get("field");
+                if (sp.get("severity").string() == "error") valid = false, r["valid"] = false;
+                else v["severity"] = "warning";
+                r["problems"].array.push_back(v);
+            }
         // models this computer could not prepare (the converter's reason): their actors are not in the game. A warning,
         // since another computer may prepare them; never "after a restart", a restart fails the same way (issue #280)
         if (host_)
@@ -1801,8 +2077,11 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
     if (command == "export_package") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
+        if (text(p, "path").empty()) return why = "export_package needs \"path\": the folder to write (over MCP it defaults to the editor's export folder)", r;
         auto problems = package_problems(pkg->mod, pkg->manifest, all_manifests(), pkg->dir);
         for (auto& pr : placement_problems(host_, pkg->mod, pkg->manifest)) problems.push_back(std::move(pr));
+        for (auto& pr : game_clips_problems(host_, pkg->dir, pkg->manifest, problems))
+            if (pr.severity.empty()) problems.push_back(std::move(pr));  // (a note that it isn't checked here never blocks)
         if (!problems.empty()) {
             why = "not exported: " + std::to_string(problems.size()) + " problem(s), the first: " + problems.front().message + " (check_package lists them)";
             return r;
@@ -1823,6 +2102,7 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
         const bool place = p.get("id").type == Value::Null && read_point(p.get("position"), at);  // a place instead of an actor
         if (!place && (!a || !read_point(a->get("position"), at))) return why = "no placed actor \"" + text(p, "id") + "\"", r;
         if (!host_) return why = "the game is not running", r;
+        if (host_->playing()) r["note"] = std::string("Play stopped: the editor's view comes back looking there; ") + kStopRestores;
         // a world object (a building, a pond, a river): its whole extent in the picture, from its middle
         float distance = 700;
         bool framed = false;
@@ -1869,8 +2149,11 @@ Value Session::dispatch_build(const std::string& command, const Value& p, std::s
             if (!host_->play(from == "camera", restore, why)) return r;
             r["from"] = from;
             r["restore"] = restore;
-        } else if (!host_->stop(why))
-            return r;
+        } else {
+            const bool was_playing = host_->playing();
+            if (!host_->stop(why)) return r;
+            if (was_playing) r["note"] = std::string("Stopped: ") + kStopRestores;
+        }
         r["requested"] = true;
         ok = true;
         return r;

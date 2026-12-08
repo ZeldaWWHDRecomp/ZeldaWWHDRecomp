@@ -3,6 +3,7 @@
 #include "controls_options.h"
 #include "gfx/display_modes.h"
 #include "gfx/gamepad_backdrop_options.h"
+#include "gfx/auto_pip_options.h"
 #include "platform/touch_options.h"
 #include <mutex>
 // In-game settings overlay: the Dear ImGui user interface (see overlay.h). The renderers draw the
@@ -15,6 +16,7 @@
 #include "window_target.h"
 #endif
 #include "gfx/shader_prebuild.h"
+#include "gfx/post_color.h"
 #include "../audio_out.h"
 #include "guest_hud.h"
 #include "setup_test.h"
@@ -88,6 +90,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../input_map.h"
 #include "../mods/climb.h"
 #include "../mods/mods.h"
+#include "../mods/camera_mouse.h"
 #include "../mods/player_name.h"
 #include "../mods/manager.h"
 #include "../mods/game_settings.h"
@@ -102,10 +105,14 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #ifdef __ANDROID__
 #include "../platform/phone_rumble.h"
 #include "../platform/heat_guard.h"
+#include "../platform/core_choice.h"
 #include "../platform/android_documents.h"
 #include "../mods/mod_archive.h"
 #endif
 #include "../interp.h"
+#if WWHD_DECOMP
+#include "../t60/t60.h"  // (Frame rate: true logic)
+#endif
 #include "../interp_pacing.h"
 #include "../runtime.h"
 #include "../savestate.h"
@@ -147,6 +154,28 @@ std::atomic<bool> g_open{false};
 std::atomic<int> g_perf{int(PerfOverlay::Off)};  // PerfOverlay
 std::atomic<bool> g_stereo_pointer_visible{false};
 PerfAverage g_average;
+#if WWHD_DECOMP
+// the decomp build's true logic: logic steps a second with every true-60 step counted (t60::steps_run; the logic
+// steps/s of g_average count 30 Hz frames: 30 while true 60 runs), over 2-second windows (sampled with g_average)
+struct T60Rate {
+    double t0 = 0, rate = 0;
+    uint64_t s0 = 0;
+    void sample(double t) {
+        const uint64_t s = t60::steps_run();
+        if (t0 == 0 || t < t0) t0 = t, s0 = s;
+        else if (t - t0 >= 2.0) rate = double(s - s0) / (t - t0), t0 = t, s0 = s;
+    }
+    // "True logic: N 2 chosen, 59.9 steps/s" (empty while N 1 is chosen and no true-60 step ran)
+    std::string line() const {
+        const int n = t60::requested_n();
+        if (n <= 1 && rate < 31) return {};
+        char b[96];
+        snprintf(b, sizeof b, "True logic: %d steps per frame chosen, %.1f logic steps/s", n, rate);
+        return b;
+    }
+};
+T60Rate g_t60_rate;
+#endif
 std::atomic<float> g_density{1.0f};
 std::atomic<float> g_android_dpi{160.0f};
 std::atomic<int> g_ui_size{0};
@@ -280,8 +309,6 @@ struct Ui {
 };
 Ui U;
 
-bool controller_down(int p) { return U.values[p] > 0.5f; }
-bool controller_pressed(int p) { return U.values[p] > 0.5f && U.prev[p] <= 0.5f; }
 bool navigation_pressed(int p) { return U.cap_action < 0 && !U.capture_completed && U.gamepad_navigation.pressed(U.nav_values.data(), U.nav_prev.data(), p); }
 int shown_builtin() { return ext::builtin_tab(U.tab); }  // the open tab's Tab, -1 for an added one
 
@@ -310,6 +337,9 @@ void setup_style() {
     s.ItemSpacing = ImVec2(10, 7);
     s.WindowBorderSize = 1;
     s.FrameBorderSize = 1;  // unchecked boxes and radio buttons stay visible on the dark background
+    // Locked controls must look locked (issue #593): ImGui's 0.6 barely dims them, the more so as
+    // sRGB targets blend in linear light.
+    s.DisabledAlpha = 0.35f;
     s.WindowTitleAlign = ImVec2(0.5f, 0.5f);
     ImVec4* c = s.Colors;
     // deep sea blue with a teal accent
@@ -857,11 +887,16 @@ std::string performance_report() {
     char frame[180];
     snprintf(frame, sizeof frame, "Output FPS %.1f (average %.1f), render interval %.2f ms (worst %.2f), average logic steps/s %.1f\n",
              U.fps, g_average.fps, sum / 120.0f, worst, g_average.logic);
-    std::string report = std::string(frame) + perf::summary();
+    std::string report = std::string(frame);
+#if WWHD_DECOMP
+    if (const std::string t60line = g_t60_rate.line(); !t60line.empty()) report += t60line + "\n";
+#endif
+    report += perf::summary();
     report += render_objects::line() + "\n";  // live shaders/pipelines, memory mappings (render_objects.h)
     report += dynres::status() + "\n";
 #ifdef __ANDROID__
     report += android_telemetry() + "\n";
+    if (bool available = false; core_choice::chosen()) report += "Keep off the fastest cores: " + core_choice::device_status(available) + "\n";
 #endif
     report += "CPU time is thread running time per output frame. GPU submission intervals may include stalls; not GPU load.\n";
     report += bgshaders::report_line();  // Shader compile level: draws left out, waits
@@ -961,22 +996,34 @@ void tab_graphics() {
     }
     heading("Frame rate");
     int m = interp::mode(), f = interp::fps();
+#if WWHD_DECOMP
+    // the decomp build's true logic (t60/t60.h): its own choices below; every other choice returns to 30 logic steps
+    const int tn = t60::requested_n();
+    static constexpr auto logic30 = [] { interp::set_true_logic(1); };
+#else
+    constexpr int tn = 1;
+    static constexpr auto logic30 = [] {};
+#endif
     // 60 fps (generated, framegen.h): Vulkan only; one choice with the others (picking another clears it)
     const bool genShown = framegen::available(), gen = genShown && m == 0 && framegen::chosen(), genFixed = framegen::env_override();
-    if (radio("30 fps (original)", m == 0 && !gen)) post_changed([] { interp::set_mode(0); framegen::set_chosen(false); });
-    for (int r : {40, 60, 120, 240}) {
+    if (radio("30 fps (original)", m == 0 && !gen && tn <= 1)) post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(false); });
+    for (int r : {40, 60, 90, 120, 240}) {
         ImGui::SameLine();
         char label[16];
         snprintf(label, sizeof label, "%d fps", r);
-        if (radio(label, m == 1 && f == r)) post_changed([r] { framegen::set_chosen(false); interp::set_fps(r); interp::set_mode(1); });
+        if (radio(label, m == 1 && f == r && tn <= 1))
+            post_changed([r] { logic30(); framegen::set_chosen(false); interp::set_fps(r); interp::set_mode(1); });
     }
-    help("40, 60, 120 and 240 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
-         "frames in between are drawn blended (1 in-between frame per step at 60 fps, 3 at 120 fps,\n"
+    help("40, 60, 90, 120 and 240 fps: frame interpolation. The game logic keeps its 30 steps a second, and the\n"
+         "frames in between are drawn blended (1 in-between frame per step at 60 fps, 2 at 90 fps, 3 at 120 fps,\n"
          "7 at 240 fps). The display shows at most its refresh rate: higher choices draw that many.\n"
+         "90 fps needs a 90 or 180 Hz display, or one with variable refresh (Adaptive-Sync,\n"
+         "FreeSync, G-Sync; phones with an adaptive refresh rate) at 90 Hz or more; elsewhere 60 fps are drawn.\n"
          "40 fps draws 4 frames for every 3 steps (1 in-between frame per 3 steps), for 40, 80 and\n"
          "120 Hz screens (a Steam Deck set to 40 Hz or 80 Hz, phones with a 120 Hz panel).");
     if (genShown) {
-        if (radio("60 fps (generated, experimental)", gen, !genFixed)) post_changed([] { interp::set_mode(0); framegen::set_chosen(true); });
+        if (radio("60 fps (generated, experimental)", gen && tn <= 1, !genFixed))
+            post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(true); });
         help("The game runs at its own 30 fps, and every other frame is made on the graphics chip from the\n"
              "frame before it: the picture moves on by half the camera's last step (and objects by half of\n"
              "their own), while the HUD stays where it is. Costs much less than frame interpolation, so it\n"
@@ -984,10 +1031,27 @@ void tab_graphics() {
              "real frames. Not with fast forward or stereo 3D (the real 30 frames are shown then).");
         if (genFixed) note("Set by WWHD_FRAMEGEN for this start.");
     }
+#if WWHD_DECOMP
+    if (radio("60 fps (true logic)", tn == 2)) post_changed([] { interp::set_true_logic(2); });
+    ImGui::SameLine();
+    if (radio("120 fps (true logic, experimental)", tn == 4)) post_changed([] { interp::set_true_logic(4); });
+    help("True logic (this build only): the game itself runs 60 (or 120) steps a second instead of 30,\n"
+         "and every frame is drawn from its own step. Takes effect at once (with the next frame). Events,\n"
+         "messages, menus and stage changes still run at 30 steps. 120 needs a 120 Hz display and a fast\n"
+         "computer (experimental).");
+    if (t60::n_from_env()) note("Set by WWHD_T60_STEPS for this start (not saved).");
+#endif
     // the display's refresh rate, and what the chosen rate draws on it (interp::output_fps)
     if (const int hz = interp::display_hz(); hz > 0) {
         const int out = interp::output_fps();
-        if (m == 1 && f == 40 && !interp::pacing::even_on_display(40, hz))
+        if (m == 1 && f == 90 && out < f)
+            note("Your display: %d Hz%s. 90 fps needs a 90 or 180 Hz display or variable refresh (VRR) at\n"
+                 "90 Hz or more: here 90 fps would be shown unevenly, so an even 60 fps is drawn.", hz,
+                 interp::display_vrr() ? " (VRR, below 90 Hz)" : "");
+        else if (m == 1 && f == 90 && interp::display_vrr())
+            note("Your display: %d Hz with variable refresh (VRR%s): 90 fps are shown evenly.", hz,
+                 interp::display_vrr_overridden() ? ", WWHD_DISPLAY_VRR" : interp::display_vrr_detected() ? ", detected" : ", as you chose");
+        else if (m == 1 && f == 40 && !interp::pacing::even_on_display(40, hz))
             note("Your display: %d Hz. 40 fps needs a 40, 80 or 120 Hz screen: here each frame stays on\n"
                  "screen for 1 or 2 refreshes in turn (uneven motion). Choose 30 or 60 fps, or set the\n"
                  "screen to 40, 80 or 120 Hz.", hz);
@@ -1000,6 +1064,22 @@ void tab_graphics() {
     } else if (m == 1 && f > 60) {
         note("Display refresh rate unknown: %d fps are drawn; frames beyond the display's rate are not shown.", f);
     }
+    // 90 fps: FreeSync / G-Sync (Vulkan cannot see them) as the player says (saved: displayVrr); hosts that detect
+    // variable refresh (Android's adaptive refresh rate) need no choice
+#ifndef __ANDROID__  // (Android detects an adaptive refresh rate itself)
+    if (m == 1 && f == 90 && !interp::display_vrr_detected()) {
+        bool vrr;
+        if (check("My display has variable refresh (FreeSync / G-Sync / Adaptive-Sync)", interp::vrr_chosen(), &vrr,
+                  !interp::display_vrr_overridden()))
+            post_changed([vrr] { interp::set_vrr_chosen(vrr); });
+        help("Turn on only if variable refresh is on for this display (in its menu and the graphics driver)\n"
+             "and the game runs in full screen: the display then refreshes when a frame comes, and 90 fps\n"
+             "are shown evenly at any refresh rate of 90 Hz or more. Without it 90 fps would be shown for\n"
+             "1 and 2 refreshes in turn (uneven), so an even 60 fps is drawn instead. A Mac's ProMotion screen\n"
+             "does not count: it shows the frames on its 120 Hz grid.");
+        if (interp::display_vrr_overridden()) note("Set by WWHD_DISPLAY_VRR for this start.");
+    }
+#endif
     if (m == 1) {
         bool paced;
         if (check("Keep game speed (recommended)", interp::paced_interpolation(), &paced, !getenv("WWHD_INTERP_PACED")))
@@ -1009,10 +1089,15 @@ void tab_graphics() {
              "Off: every logic step waits for all of its frames, so if the frame target is not reached\n"
              "(e.g. 120/240 fps at a high internal resolution) the whole game runs in slow motion.\n"
              "Saved separately for 40/60 fps (off by default; on by default on Android and Windows on ARM)\n"
-             "and 120/240 fps (on by default).");
+             "and 90/120/240 fps (on by default).");
         if (!interp::paced_interpolation())
             note("Off: if this computer cannot reach %d fps, the whole game slows down (the performance\n"
                  "overlay then shows fewer than 30 logic steps/s). Turn it on to keep the game's speed.", interp::fps());
+#if WWHD_DECOMP
+        else if (t60::requested_n() > 1)
+            note("With true logic: a frame that doesn't fit in time runs as one 30 fps step instead of %d\n"
+                 "steps, so the game keeps its speed and that moment is shown at 30 fps.", t60::requested_n());
+#endif
     }
 #ifdef WWHD_DECOMP_FAST
     // decomp build, fast mode: cheap in-between frames + c2 as one set (cheapib/render_replay.h; saved, read at start)
@@ -1051,6 +1136,19 @@ void tab_graphics() {
         help("When the device gets hot, 60 fps pauses until it cools down. Relaxed and Off keep 60 fps\n"
              "longer, but the device may slow down or get warm. Normal suits this device; Relaxed waits\n"
              "longer on any device; Off never pauses 60 fps for heat.");
+    }
+    // Android only too (platform/core_choice.cpp, #810); saved as avoidFastestCores, WWHD_AVOID_FASTEST_CORES wins
+    {
+        bool available = false, on = false;
+        const std::string state = core_choice::device_status(available);
+        if (check("Keep off the fastest cores", core_choice::chosen(), &on,
+                  (available || core_choice::chosen()) && !core_choice::env_override()))
+            hostui::post([on] { core_choice::choose(on); hostui::set("avoidFastestCores", on ? "1" : "0"); });
+        help("Off by default: the game runs on the device's fastest processor cores, which also use the most power.\n"
+             "On: it runs on the next fastest ones. That can save battery and heat where they are fast enough (try\n"
+             "it on your device). Where they aren't, you see fewer frames, and in busy places the game may slow down.\n"
+             "Applies at once.");
+        note("%s", state.c_str());
     }
 #endif
     // debug only, not saved (gx2::uncapped)
@@ -1124,6 +1222,27 @@ void tab_graphics() {
             post_changed([i] { aspect::set_mode(i); hostui::set("aspectMode", std::to_string(i)); });
     }
 
+    heading("Constrain HUD to aspect ratio");
+    {
+        const float display = aspect::requested();
+        const int hm = aspect::hud_mode();
+        // A saved choice from a wider display is inactive here; show Match as the effective choice.
+        const bool chosen = aspect::hud_mode_fits(hm, display);
+        // "21:9"/"32:9" repeat the Aspect ratio radios above: a scope keeps their IDs apart.
+        ImGui::PushID("hudAspect");
+        for (const auto i : aspect::kHudPresets) {
+            if (i) flow::next(flow::check(aspect::hud_mode_name(i)));
+            const bool enabled = aspect::hud_mode_fits(i, display);
+            if (radio(aspect::hud_mode_name(i), chosen ? hm == i : i == aspect::kHudMatch, enabled))
+                post_changed([i] { aspect::set_hud_mode(i); hostui::set("hudAspectMode", std::to_string(i)); });
+        }
+        ImGui::PopID();
+        help("Keeps gameplay HUD elements (hearts, magic, rupees, button prompts, the minimap and other\n"
+             "mod UI) at the edges of a narrower picture shape. The world, enemy health bars, menus and\n"
+             "full-screen screens keep their places. The choice cannot be wider than the picture; those\n"
+             "options are greyed out. Match display leaves the HUD where it is now.");
+    }
+
 #ifdef WWHD_HAS_VULKAN
     if (render::g_backend->api == render::Api::Vulkan) {
         heading("Stereoscopic 3D (experimental)");
@@ -1153,18 +1272,30 @@ void tab_graphics() {
         ImGui::SameLine();
         // Report the active swapchain; Auto prefers scRGB (backend.cpp make_swapchain).
         const bool pq=hdr::enabled.load()?hdr::pqOutput.load():!hdr::scrgbSupported.load()&&hdr::pqSupported.load();
+        const bool display=hdr::displayEnabled.load(),formatOk=hdr::formatSupported.load();
         if(radio(restart?"HDR (after restart)":pq?"HDR (HDR10 PQ)":"HDR (scRGB)",chosen,
-                 restart||(hdr::displayEnabled.load()&&hdr::formatSupported.load())))
+                 restart||hdr::selectable(hdr::kWindowsHost,display,formatOk)))
             post_changed([] {hdr::enabled=true;hdr::fellBackToSdr=false;hostui::set("hdrEnabled","1");});
         if(restart)note("The game is running through XWayland, which has no HDR. Choose HDR and restart the game to use Wayland.");
         else {
             if(hdr::fellBackToSdr.load())note("HDR is unavailable on this display. Using SDR output.");
 #ifdef _WIN32
-            if(!hdr::displayEnabled.load())note("Enable HDR in Windows for the display containing this window.");
+            // Issue #593: Windows' own HDR state for this window's monitor (DXGI), not SDL's flag. HDR stays
+            // selectable whenever the GPU offers an HDR format; Windows shows it as SDR until HDR is on.
+            switch(hdr::availability_note(display,formatOk)) {
+            case hdr::Note::NoFormat: note("Your GPU driver offers neither scRGB nor HDR10 output for this window, so HDR can't be chosen."); break;
+            case hdr::Note::DisplayOff:
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.80f, 0.35f, 1.0f));
+                ImGui::TextWrapped("Windows reports HDR off for the display this window is on. You can still choose HDR, but it "
+                                   "will look like SDR until \"Use HDR\" is turned on for this display in Settings > System > Display.");
+                ImGui::PopStyleColor();
+                break;
+            case hdr::Note::None: break;
+            }
 #else
             if(!hdr::displayEnabled.load())note("Enable HDR in your compositor for the display containing this window.");
-#endif
             else if(!hdr::formatSupported.load())note("This Vulkan surface supports neither scRGB nor HDR10 PQ output.");
+#endif
         }
         auto slider=[](const char* label,const char* key,std::atomic<float>& setting,float lo,float hi,const char* fmt) {
             float v=setting.load();ImGui::SetNextItemWidth(260);
@@ -1194,7 +1325,12 @@ void tab_graphics() {
         if(autoPeak) {
             ImGui::Text("Peak brightness: %.0f nits",hdr::parameters().peak);
             if(!hdr::valid_automatic_peak(hdr::paperWhite.load(),hdr::headroom.load()))
+#ifdef _WIN32
+                note("The display reports no peak brightness above the Windows SDR content brightness. Auto uses "
+                     "1025 nits; disable Auto to set Peak manually.");
+#else
                 note("HDR headroom is unavailable. Auto uses 1025 nits; disable Auto to set Peak manually.");
+#endif
         }
         else {
             slider("Peak brightness","hdrPeak",hdr::peak,200,4000,"%.0f nits");
@@ -1251,12 +1387,75 @@ void tab_graphics() {
     if (check("Full-size torchlight", render::full_light(), &v)) post_changed([v] { render::set_full_light(v); });
     help("Torches and other point lights at the screen's resolution. Off lights them at half size, as the original "
          "game does, which gives lit objects such as torches blocky, flickering outlines.");
+    // the sun shadow's softening at outlines: the game's blur, depth-aware both ways, or Hybrid
+    // (render::shadow_edges, render::shadow_rims)
+    {
+        static const char* const blur[] = {"Original", "Depth-aware", "Hybrid"};
+        static const char* const blurHelp[] = {
+            "The game's own shadow blur, with a halo on both sides of an outline: outer (on the background behind "
+            "an object) and inner (on the object's own edge).",
+            "Blurs each surface only with itself: no halos. Shading stops exactly at outlines, a little flatter on "
+            "characters. Costs extra GPU time and VRAM (about 83 MB at 3x, 150 MB at 4x), and switching on compiles "
+            "new pipelines the first time. (Vulkan)",
+            "No outer halo on backgrounds behind objects, while keeping the original inner shadow softening and "
+            "rounded character shading. Costs extra GPU time and VRAM (about 120 MB at 3x, 205 MB at 4x), and "
+            "switching on compiles new pipelines the first time. (Vulkan)"};
+        const char* label = "Shadow blur";
+        // Vulkan only: off on the Metal renderer (a disabled combo never opens, so its popup is never inside)
+        const bool blurOk = render::feature_available(render::kFeatureShadowBlur);
+        const int mode = !blurOk || !render::shadow_edges() ? 0 : render::shadow_rims() ? 2 : 1;
+        flow::next(flow::labeled(200, label), 30);
+        ImGui::SetNextItemWidth(200);
+        ImGui::BeginDisabled(!blurOk);
+        if (!blurOk) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const bool open = ImGui::BeginCombo(label, blur[mode]);
+        if (!blurOk) ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+        if (open) {
+            for (int i = 0; i < 3; i++) {
+                if (selectable(blur[i], i == mode) && i != mode)
+                    post_changed([i] {
+                        if (i) render::set_shadow_rims(i == 2);
+                        render::set_shadow_edges(i != 0);
+                    });
+                help(blurHelp[i]);
+                if (i == mode) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        help(blurHelp[mode]);
+    }
     flow::next(flow::check("16x anisotropic filtering"), 30);
     if (check("16x anisotropic filtering", render::aniso(), &v, render::feature_available(render::kFeatureAniso)))
         post_changed([v] { render::set_aniso(v); });
     flow::next(flow::check("Edge smoothing (FXAA)"), 30);
     if (check("Edge smoothing (FXAA)", render::fxaa(), &v, render::feature_available(render::kFeatureFXAA)))
         post_changed([v] { render::set_fxaa(v); });
+    // sharpening and colour saturation (#746, gfx/post_color.h): the 3D picture before the HUD, after FXAA
+    float sharpen = render::sharpen() * 100.0f;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderFloat("Sharpening (CAS)", &sharpen, 0.0f, 100.0f, sharpen < 0.5f ? "Off" : "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+        post_changed([sharpen] { render::set_sharpen(sharpen / 100.0f); });
+    flow::next(flow::button("Off##sharpen"));
+    if (ImGui::Button("Off##sharpen")) post_changed([] { render::set_sharpen(0.0f); });
+    flow::next(flow::button("50%##sharpen"));
+    if (ImGui::Button("50%##sharpen")) post_changed([] { render::set_sharpen(0.5f); });
+    help("AMD's contrast-adaptive sharpening (CAS) on the 3D picture: crisper detail at any resolution, without "
+         "halos. The HUD and text are not touched. Off by default; 30-60% suits most screens. Applies immediately.");
+    float vibrance = render::vibrance() * 100.0f;
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::SliderFloat("Colour saturation", &vibrance, 0.0f, post_color::kMaxVibrance * 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+        post_changed([vibrance] { render::set_vibrance(vibrance / 100.0f); });
+    flow::next(flow::button("Original##vibrance"));
+    if (ImGui::Button("Original##vibrance")) post_changed([] { render::set_vibrance(1.0f); });
+    flow::next(flow::button("Vivid##vibrance"));
+    if (ImGui::Button("Vivid##vibrance")) post_changed([] { render::set_vibrance(post_color::kVivid); });
+    help("Stronger or paler colours on the 3D picture. 100% is the original; Vivid (130%) boosts pale colours "
+         "more than strong ones and never clips. The HUD and text are not touched. Works in HDR too.");
+    flow::next(flow::check("Sharper text"), 30);
+    if (check("Sharper text", render::sharp_text(), &v)) post_changed([v] { render::set_sharp_text(v); });
+    help("The game's text (dialogue, the HUD's counters and button words, menus) keeps crisp edges at resolutions "
+         "above 1x instead of being scaled up soft. No change at 1x. Off matches the original game.");
     // background_shaders.h: what a draw does while its shader compiles (off / fast)
     {
         static const char* const names[] = {"Shader compile: Off (exact)", "Fast (not exact)"};
@@ -1668,7 +1867,19 @@ void tab_display() {
         if (mode == 0)
             note("Gaming Mode shows one window at a time. A separate GamePad window may make the game picture blurry.");
         if (mode == 2)
-            note("Shows GamePad menus and the Wind Waker song list while open and follows Off-TV Play.");
+            note("%s", gfx::g_auto_song_list ? "Shows GamePad menus and the Wind Waker song list while open and follows Off-TV Play."
+                                       : "Shows GamePad menus while open and follows Off-TV Play.");
+        // #694: Automatic only (the other views show the GamePad picture, song list included, as they always do)
+        if (hostui::drc_modes() >= 4) {
+            int songs = gfx::g_auto_song_list ? 0 : 1;
+            ImGui::BeginDisabled(mode != 2);
+            if (combo("Song list while conducting", &songs, "Show\0Hide\0"))
+                hostui::post([songs] { gfx::auto_pip_options::set_option(songs == 0); });
+            ImGui::EndDisabled();
+            help(mode == 2 ? "The Wind Waker's song list in picture-in-picture while Link conducts. Hide: only menus open it; "
+                             "the picture-in-picture shortcut shows or hides it while you conduct."
+                           : "Used with Automatic picture-in-picture.");
+        }
         if (mode == 4)
             note("Only the GamePad picture. In the game, Minus switches to Off-TV "
                  "Play (the game on the GamePad).");
@@ -1794,6 +2005,10 @@ void tab_display() {
 #endif
     // HUD fades (mods/hud_fade.h): every platform
     heading("Screen (HUD)");
+    if (check("Minimal HUD", mods::hud_minimal_on(), &v)) hostui::post([v] { mods::set_hud_minimal_on(v); });
+    help("Turns on all the fades below at once (hearts, rupees, magic and buttons), for a clean picture and "
+         "against burn-in on OLED screens. The Show HUD shortcut (Settings > Shortcuts) brings everything back "
+         "for a few seconds.");
     if (check("Hearts only in combat", mods::hud_fade_on(0), &v)) hostui::post([v] { mods::set_hud_fade_on(0, v); });
     help("The hearts fade out unless the sword is drawn, an enemy is locked on, Link was hit or healed in the "
          "last 5 seconds, or his life is low.");
@@ -1801,6 +2016,10 @@ void tab_display() {
     help("The rupee counter shows for a few seconds after the count changed, and in shops.");
     if (check("Magic only while used", mods::hud_fade_on(2), &v)) hostui::post([v] { mods::set_hud_fade_on(2, v); });
     help("The magic bar shows for a moment whenever magic is used or refilled.");
+    if (check("Buttons only when needed", mods::hud_fade_on(3), &v)) hostui::post([v] { mods::set_hud_fade_on(3, v); });
+    help("The button icons (A, B, X, Y, R, ZR and the d-pad's) fade out unless an enemy is locked on, an item is "
+         "in hand, an item was set on X, Y or R, or a button shows a new action such as Open, Speak or Climb: "
+         "then for a few seconds, or until the action goes away. In menus, talks and scenes they show as usual.");
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
     help("The Picto Box's finder fills the screen instead of its small window. The photo is still what the "
          "corner marks frame.");
@@ -1842,7 +2061,7 @@ void code_mod_dialog() {
 #endif
     if(popup::begin("Rebuild code-mod support",true,0,closable)) {
         // the X, a tap outside, Esc or B: Later, Hide or Cancel (never cancels a rebuild on desktop)
-        const bool back=navigation_pressed(input_map::face_input(input_map::kB));
+        const bool back=navigation_pressed(input_map::menu_input(input_map::kB));
         const bool dismissed=popup::dismissed(back);
         if(dismissed&&back)g_pad_b_used=true;
         ImGui::PushTextWrapPos(popup::wrap_pos(30));
@@ -1914,7 +2133,7 @@ void restart_notice_frame(bool draw) {
                          ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive();
     const bool open = g_restart_notice.update(g_restart_items, ImGui::GetTime(), blocked);
     if (!draw) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     auto answer = restart::dialog(g_restart_notice, open, restart_possible(code), back);
     if (answer == restart::Answer::Later && back) g_pad_b_used = true;
     if (answer == restart::Answer::RestartNow) restart_now(code.ready);
@@ -2166,8 +2385,15 @@ void builtin_options(const std::string& id) {
         help("Multiplies the speed the wind gives the boat. The jump (R) keeps its normal height.");
     } else if (id == "mouse-camera") {
         float sensitivity = mods::mouse_sensitivity();
-        if (ImGui::SliderFloat("Sensitivity", &sensitivity, .08f, .3f, "%.3f"))
+        if (ImGui::SliderFloat("Sensitivity", &sensitivity, mods::camera_mouse::kSensitivityMin,
+                               mods::camera_mouse::kSensitivityMax, "%.3f"))
             hostui::post([sensitivity] { game_settings::set_mouse_sensitivity(sensitivity); });
+        float first = mods::mouse_first_person_scale();
+        if (ImGui::SliderFloat("First-person sensitivity", &first, mods::camera_mouse::kFirstPersonMin,
+                               mods::camera_mouse::kFirstPersonMax, "%.2fx"))
+            hostui::post([first] { game_settings::set_mouse_first_person_scale(first); });
+        help("Sensitivity: degrees the camera turns per mouse point, on foot, sailing, in first person and when aiming. "
+             "First-person sensitivity multiplies it in first person and when aiming only (1.00x: the same as on foot).");
     }
 }
 
@@ -2273,7 +2499,7 @@ modsui::Host& mods_host() {
 
 void tab_mods() {
     auto& h = mods_host();
-    h.back = navigation_pressed(input_map::face_input(input_map::kB));
+    h.back = navigation_pressed(input_map::menu_input(input_map::kB));
     modsui::draw(h, restart::summary(g_restart_items));
     if (h.b_used) g_pad_b_used = true;
 }
@@ -2423,11 +2649,14 @@ void apply_capture() {
     int code = g_capture_key.exchange(-2);
     bool done = false;
     if (code >= 0 && colm != kColPad) {
-        if (const char* r = input_map::reserved_key(code)) U.cap_note = std::string("That key is used for ") + r;
-        else {
+        if (const char* r = input_map::reserved_key(code)) {
+            U.cap_note = std::string("That key is used for ") + r;
+            LOG("[controls] %s: %s refused (%s)", input_map::action_label(a), input_map::key_label(code).c_str(), U.cap_note.c_str());
+        } else {
             m.keys[a][colm == kColAny ? 0 : colm] = code;
             edit_set(m);
             done = true;
+            LOG("[controls] %s: key %d = %s", input_map::action_label(a), (colm == kColAny ? 0 : colm) + 1, input_map::key_label(code).c_str());  // #844
         }
     }
     if (!done) {
@@ -2442,6 +2671,7 @@ void apply_capture() {
             } else if (colm == kColPad || colm == kColAny) {
                 set_pad_binding(m, a, pressed);
                 edit_set(m);
+                LOG("[controls] %s: controller = %s", input_map::action_label(a), input_map::pad_label(pressed));
             }
             done = true;  // (key slots: any controller input cancels)
             g_pad_b_used = true;  // issue #111: the input just assigned (B too) does not also close the menu this frame
@@ -2516,7 +2746,7 @@ void load_gyro() {
 // the Gyro dialog (Controls > Controller > Gyro..., gyro_popup.h): what it changes is saved at once
 void gyro_window(bool& open) {
     motion::Settings g = motion::settings(), before = g;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     if (gyro::dialog(open, g, back)) g_pad_b_used = true;  // B closed the dialog: the menu stays open
     open = false;
     if (!(g == before)) save_gyro(g);
@@ -2574,7 +2804,7 @@ void controller_setup_frame() {
     io.values = pad && int(pad->values.size()) >= input_map::kPadCount ? pad->values.data() : nullptr;
     io.labels = labels;
     io.now = now_s();
-    io.back = !setup_state().takes_controller() && navigation_pressed(input_map::face_input(input_map::kB));
+    io.back = !setup_state().takes_controller() && navigation_pressed(input_map::menu_input(input_map::kB));
     const Answer a = frame(setup_state(), input_map::current(), io);
     if (io.back) g_pad_b_used = true;  // B answered the setup: the menu stays open
     // its own steps take the controller: no shortcut (hold Select closes the menu) while they run
@@ -2631,7 +2861,7 @@ void touch_question_check(bool open) {
 }
 void touch_question_frame() {
     if (!g_touch_question.load()) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const touch_question::Answer answer = touch_question::frame(back);
     if (back) g_pad_b_used = true;
     static int test_frames = 0;
@@ -2658,7 +2888,7 @@ void remote_pad_pairing_frame() {
         return;
     }
     if (!popup::begin(kTitle, code && !open_now)) return;
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const bool dismissed = popup::dismissed(back);
     if (dismissed && back) g_pad_b_used = true;
     if (!code) {
@@ -2807,7 +3037,76 @@ void controller_row(bool tools = true) {
     }
 }
 
-// Jump anywhere and the moon jump: their own inputs (they never press the game's L)
+// Slow walk (issue #626): hold its input and the left stick (keys or a controller) walks at a share of
+// its tilt. Its own line under the jumps: a controller input and a key, and the share.
+void slow_walk_row(const input_map::Mapping& m) {
+    using namespace input_map;
+    ImGui::PushID("slowwalk");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Slow walk (hold)");
+    for (int col : {(int)kColPad, (int)kColKey0}) {
+        std::string label = U.cap_action == kSlowWalk && (U.cap_col == col || U.cap_col == kColAny) ? std::string("Press...")
+                          : col == kColPad ? (m.pad[kSlowWalk] == kPadNone ? std::string("-") : std::string(pad_short_label(m.pad[kSlowWalk])))
+                                           : (m.keys[kSlowWalk][0] == kNoKey ? std::string("-") : key_short_label(m.keys[kSlowWalk][0]));
+        label += "##s" + std::to_string(col);
+        flow::next(flow::button(label.c_str()));
+        if (ImGui::Button(label.c_str()) && U.cap_action < 0) start_capture(kSlowWalk, col);
+        if (binding_clear_requested(U.cap_action >= 0 || U.capture_completed)) clear_binding(kSlowWalk, col);
+        help(col == kColPad ? "Controller input: press to change. A button the game uses asks what happens to its use."
+                            : "Key: press to change.");
+    }
+    float share = std::round(m.slow_walk_share * 100.0f);
+    const float width = flow::item_width(ImGui::GetFontSize() * 9, "Speed", ImGui::GetFontSize() * 6);
+    flow::next(flow::labeled(width, "Speed"));
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::SliderFloat("Speed", &share, kMinSlowWalk * 100.0f, kMaxSlowWalk * 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+        input_map::Mapping e = edit_current();
+        e.slow_walk_share = std::clamp(std::round(share) / 100.0f, kMinSlowWalk, kMaxSlowWalk);
+        edit_set(e);
+    }
+    help("While the slow walk's input is held, the left stick (keys or a controller) moves Link at this share "
+         "of its tilt: a full tilt walks instead of running. Unbound by default.");
+    ImGui::PopID();
+}
+
+// Menu confirm / Menu back (issue #858): the menus' A and B on inputs of their own, outside play only (the
+// title, file select, menus, talks, choices and this overlay). Unbound ("as A" / "as B"): A and B's inputs.
+void menu_rows(const input_map::Mapping& m) {
+    using namespace input_map;
+    for (int a : {(int)kMenuConfirm, (int)kMenuBack}) {
+        ImGui::PushID(a);
+        if (a == kMenuBack) flow::next(flow::text(action_label(a)), 24);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(action_label(a));
+        const char* same = a == kMenuConfirm ? "as A" : "as B";
+        // unbound, it may have the other one's swapped input (input_map::menu_pads): shown as "(swap)"
+        const int i = a == kMenuConfirm ? 0 : 1;
+        const int pad = menu_pads(m.pad)[i], key = menu_keys(m)[i][0];
+        for (int col : {(int)kColPad, (int)kColKey0}) {
+            std::string label = U.cap_action == a && (U.cap_col == col || U.cap_col == kColAny) ? std::string("Press...")
+                              : col == kColPad ? (m.pad[a] != kPadNone ? std::string(pad_short_label(m.pad[a]))
+                                                  : pad != kPadNone  ? std::string(pad_short_label(pad)) + " (swap)"
+                                                                     : std::string(same))
+                                               : (m.keys[a][0] != kNoKey ? key_short_label(m.keys[a][0])
+                                                  : key != kNoKey        ? key_short_label(key) + " (swap)"
+                                                                         : std::string(same));
+            label += "##m" + std::to_string(col);
+            flow::next(flow::button(label.c_str()));
+            if (ImGui::Button(label.c_str()) && U.cap_action < 0) start_capture(a, col);
+            if (binding_clear_requested(U.cap_action >= 0 || U.capture_completed)) clear_binding(a, col);
+            help(a == kMenuConfirm
+                     ? "Confirms in menus, talks, choices, the title and file select and in Settings, instead of A. "
+                       "Link's A in play stays as bound. Unbound (\"as A\"): A's inputs confirm, as before. "
+                       "Right-click or X clears it."
+                     : "Goes back in menus, talks, choices, the title and file select and in Settings, instead of B. "
+                       "Link's B (the sword) in play stays as bound. Unbound (\"as B\"): B's inputs go back, as before. "
+                       "Right-click or X clears it.");
+        }
+        ImGui::PopID();
+    }
+}
+
+// Jump anywhere, the moon jump and the slow walk: their own inputs (they never press the game's L)
 void jump_row(const input_map::Mapping& m) {
     using namespace input_map;
     for (int a : {(int)kJump, (int)kMoonJump}) {
@@ -2832,6 +3131,8 @@ void jump_row(const input_map::Mapping& m) {
         flow::next(flow::text(mods::jump_anywhere() ? "(moon jump: Mods > Cheats)" : "(off: Mods > Jump anywhere)"));
         ImGui::TextDisabled("%s", mods::jump_anywhere() ? "(moon jump: Mods > Cheats)" : "(off: Mods > Jump anywhere)");
     }
+    slow_walk_row(m);
+    menu_rows(m);
 }
 
 // The item ring (mods/item_ring.h): hold X, Y or R to pick an item. One switch (on for touch by default,
@@ -3092,6 +3393,8 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
     controls_options::Values o;
     o.deadzone = m.deadzone;
     o.invert_camera_y = m.invert_camera_y;
+    o.invert_camera_x = m.invert_camera_x;
+    o.invert_x_available = mods::invert_camera_x_available();
     o.rumble = rumble::enabled();
     o.rumble_available = input::has_rumble();
 #ifdef __ANDROID__
@@ -3111,6 +3414,7 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
                    controls_options::kRangeRight)) {
         m.deadzone = o.deadzone;
         m.invert_camera_y = o.invert_camera_y;
+        m.invert_camera_x = o.invert_camera_x;
         m.left_range = o.range[0];
         m.right_range = o.range[1];
         edit_set(m);
@@ -3187,6 +3491,15 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
     }
     help("Controllers always work while the TV or the GamePad window is in front. Turn this on to keep them\n"
          "working while another app is in front (streaming, remote play). Keyboard and mouse still need a game window in front.");
+    // issue #757: Automatic leaves the button to Steam in Steam's Gaming Mode (input_map.h, input_sdl.cpp)
+    int home = (int)m.home_button;
+    if (combo("Home / Guide button", &home, "Automatic\0On\0Off\0")) {
+        m.home_button = (input_map::Mapping::HomeButton)home;
+        edit_set(m);
+    }
+    help("Whether the controller's Home / Guide button opens Settings (and reaches the game). Automatic: off in\n"
+         "Steam's Gaming Mode (Steam Deck), where it is Steam's button; on elsewhere. Without it, hold Select\n"
+         "(View) or press Esc to open Settings, or bind Settings to another button in Shortcuts.");
 #endif
 }
 
@@ -3196,10 +3509,10 @@ void controls_prompts_page(input_map::Mapping& m) {
     heading("In-game button prompts");
     using P = input_map::Mapping::Prompts;
     using N = input_map::Mapping::ShoulderNames;
-    const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family());
+    const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family(), input_map::input_device());
     ImGui::TextUnformatted("Button prompts");
     ImGui::PushID("prompts"); // "automatic" is also a face-buttons choice
-    for (P p : {P::kAuto, P::kOriginal, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
+    for (P p : {P::kAuto, P::kOriginal, P::kNintendo, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
         flow::next(flow::check(input_map::prompts_label(p)));
         if (radio(input_map::prompts_label(p), m.prompts == p)) {
             m.prompts = p;
@@ -3209,11 +3522,15 @@ void controls_prompts_page(input_map::Mapping& m) {
     ImGui::PopID();
     help("Keyboard / mouse shows the first bound keyboard or mouse input; M1-M5 are mouse buttons, Wh+/Wh- are wheel "
          "directions, None means unbound. Xbox and PlayStation show the button bound to each Wii U action. GameCube "
-         "uses the classic coloured face buttons. By position on Xbox, "
-         "roll shows B and sword shows A. Automatic follows the connected pad; Nintendo "
-         "keeps the game's look. By label keeps its existing automatic Xbox fallback. "
+         "uses the classic coloured face buttons. Nintendo is for pads and handhelds with A printed on the right and "
+         "B at the bottom; if the button printed A does what the game shows on B, switch Face buttons between by "
+         "position and by label. By position on Xbox, "
+         "roll shows B and sword shows A. Automatic follows what you play with: Keyboard / mouse after a bound key "
+         "or mouse button, else the connected pad; a Nintendo pad keeps the game's look. By label keeps its existing automatic Xbox fallback. "
          "Original keeps the game's look. Custom bindings need four distinct face buttons; "
-         "otherwise the original icons are used.");
+         "otherwise the original icons are used. A face button taken by Jump anywhere, the moon jump or "
+         "Slow walk keeps the look; the moved action's prompt names the button that now carries it, and two "
+         "game actions off the faces use the original icons.");
     if (m.prompts == P::kAuto) disabled_after(std::string("Using ") +
                    (look.face == input_map::FaceStyle::kPlayStation ? "PlayStation"
                     : look.face == input_map::FaceStyle::kXbox      ? "Xbox"
@@ -3241,27 +3558,43 @@ void controls_prompts_page(input_map::Mapping& m) {
                     : look.shoulders == input_map::ShoulderStyle::kNumbered ? "L1 / R1 / L2 / R2"
                     : look.shoulders == input_map::ShoulderStyle::kGameCube ? "L / R / Z"
                                                                             : "L / R / ZL / ZR"));
-    bool colours = m.prompt_colours;
-    if (ImGui::Checkbox("Coloured face buttons", &colours)) {
-        m.prompt_colours = colours;
-        edit_set(m);
+    // dimmed where the resolved look ignores them (#584); the saved choice stays as it is
+    const bool colours_apply = input_map::face_colours_apply(look), text_apply = input_map::text_colours_apply(look);
+    using F = input_map::Mapping::FaceColours;
+    ImGui::BeginDisabled(!colours_apply);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Face button colours");
+    ImGui::PushID("face-colours");  // "Xbox" and "GameCube" are also button prompts choices
+    for (F f : {F::kOff, F::kXbox, F::kGameCube}) {
+        flow::next(flow::check(input_map::face_colours_label(f)));
+        if (radio(input_map::face_colours_label(f), m.face_colours == f)) {
+            m.face_colours = f;
+            edit_set(m);
+        }
     }
-    help("Green A, red B, blue X and yellow Y in the Xbox look; blue cross, red circle, pink "
-         "square and green triangle with the PlayStation shapes. Off: the game's white buttons, "
-         "still placed where the bound buttons sit on the pad.");
-    flow::next(flow::check("Coloured face button text"));
-    bool text_colours = m.prompt_text_colours;
+    ImGui::PopID();
+    ImGui::EndDisabled();
+    help("For the Xbox and Nintendo looks. Xbox: green A, red B, blue X and yellow Y. GameCube: the same letters and "
+         "layout in the GameCube colours (green A, red B, grey X and Y). The PlayStation shapes keep their own colours (blue cross, "
+         "red circle, pink square, green triangle) with either. Off: the game's white buttons, still placed where "
+         "the bound buttons sit on the pad.");
+    if (!colours_apply) disabled_after(input_map::face_colours_note());
+    else if (input_map::face_colours_shapes(m, look)) disabled_after(input_map::face_colours_shapes_note());
+    bool text_colours = m.prompt_text_colours;  // its own line, after the colour choice
+    ImGui::BeginDisabled(!text_apply);
     if (ImGui::Checkbox("Coloured face button text", &text_colours)) {
         m.prompt_text_colours = text_colours;
         edit_set(m);
     }
-    help("Action text follows the mapped button's prompt colour, independently of icon colours. "
-         "Off: the game's own text colours (white).");
+    ImGui::EndDisabled();
+    help("Action text follows the mapped button's prompt colour (with Face button colours: GameCube, the GameCube "
+         "colours), also with Face button colours off. Off: the game's own text colours (white).");
+    if (!text_apply) disabled_after(input_map::text_colours_note());
 }
 
 void controls_camera_page() {
     heading("Camera controls");
-    for (const char* id : {"mouse-camera", "direct-camera", "first-person"}) {
+    for (const char* id : {"mouse-camera", "direct-camera"}) {
         const auto* entry = mods::manager::find(id);
         bool enabled = entry->enabled();
         if (ImGui::Checkbox(entry->name, &enabled)) {
@@ -3272,6 +3605,58 @@ void controls_camera_page() {
         if (enabled)
             builtin_options(id);
     }
+    // issue #696: what the mouse wheel does (mods/mouse_wheel.h; the old First-person shortcut switch is First person)
+    int wheel = mods::mouse_wheel_mode();
+    if (combo("Mouse wheel", &wheel, "First person\0Zoom\0Bindings\0"))
+        hostui::post([wheel] { mods::manager::set_mouse_wheel(wheel); });
+    help("In the game window. First person: forward enters first person, back leaves it. Zoom: forward brings the "
+         "camera closer, back further, as the right stick's zoom does in the game, with its limits; not in first "
+         "person. Bindings: the wheel is the Wheel up / Wheel down bindings (Controls > Bindings).");
+    if (wheel == 1) {  // Zoom: what it zooms (mouse_wheel.h Style) and how the camera catches up (kSmoothSeconds)
+        ImGui::Indent();
+        int zstyle = mods::wheel_zoom_style();
+        if (combo("Wheel zoom", &zstyle, "Original\0Distance only\0"))
+            hostui::post([zstyle] { mods::set_wheel_zoom_style(zstyle); });
+        help("Distance only: the camera only moves closer to Link or further away and keeps its height, angle and "
+             "field of view. Original: the game's own zoom, which also lowers the camera as it comes closer and "
+             "raises it as it goes further. Both stay within the game's limits.");
+        int smooth = mods::wheel_zoom_smoothing();
+        if (combo("Wheel zoom smoothing", &smooth, "Off\0" "0.15 s\0" "0.3 s\0" "0.5 s\0" "1 s\0"))
+            hostui::post([smooth] { mods::set_wheel_zoom_smoothing(smooth); });
+        help("How long the camera takes to catch up with the wheel: it moves quickly at first and slows down as it "
+             "arrives. Off: each "
+             "notch's zoom is given at once (the game still moves the camera there over a few frames, as with the "
+             "stick). The game's limits and wall checks stay either way.");
+        ImGui::Unindent();
+    }
+    // issue #661: the right stick's up/down in the follow camera (mods/camera.cpp look_pitch; saved, applies at once)
+    int pitch = mods::camera_stick_pitch() ? 1 : 0;
+    if (combo("Right stick up/down", &pitch, "Zoom (original)\0Look up and down\0"))
+        hostui::post([pitch] { mods::set_camera_stick_pitch(pitch == 1); });
+    help("Zoom (original): up brings the camera closer and lower, down further and higher, as in the game. Look up "
+         "and down: the camera tilts up and down around Link and keeps its distance. Invert camera up/down still "
+         "applies; the mouse camera's up/down follows this too. First person, aiming and targeting are unchanged.");
+    // issue #688: with Look up and down, the original zoom while a Wii U button is held (mods/camera_zoom_hold.h)
+    if (pitch == 1) {
+        ImGui::Indent();
+        int hold = mods::camera_zoom_hold();
+        if (combo("Zoom while holding", &hold, "Off\0L\0ZL (targeting)\0"))
+            hostui::post([hold] { mods::set_camera_zoom_hold(hold); });
+        help("While this button is held, the right stick's up/down (and the mouse's) zooms as in the original game; "
+             "let go and it looks up and down again. L: L1 / LB and Q by default (as bound to the Wii U's L in "
+             "Bindings); the game uses it only to turn the GamePad screen, which a tap of L still does, when you let "
+             "go. ZL (targeting): the stick zooms while Link targets, as in the original; targeting is unchanged.");
+        ImGui::Unindent();
+    }
+    // issue #666: which controller stick aims in first person (mods/camera.cpp aim_stick_filter; saved, applies at once)
+    int aim = mods::aim_left_stick() ? 1 : 0;
+    if (combo("First-person aiming", &aim, "Right stick (HD)\0Left stick (classic)\0"))
+        hostui::post([aim] { mods::set_aim_left_stick(aim == 1); });
+    help("Right stick (HD): the right stick aims and the left stick walks and zooms, as on the Wii U. Left stick "
+         "(classic): the left stick aims, as on the GameCube, and the right stick walks and zooms the telescope and "
+         "the Picto Box. In first person (R3) and when aiming the bow, hookshot, boomerang, grappling hook, "
+         "telescope or Picto Box; elsewhere nothing changes. Invert camera up/down still applies; the keyboard, "
+         "mouse and gyro aim as before.");
     heading("Movement and sailing");
     camera_extra_rows();
 }
@@ -3353,7 +3738,7 @@ void tab_controls() {
         ImGui::EndTabBar();
     }
     // the question when Jump or the moon jump takes a game button, and Controller details
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     if (g_displace.active()) {
         input_map::Mapping view = edit_current();
         if (controller_setup::displace_dialog(g_displace, view, back))
@@ -3481,7 +3866,7 @@ void tab_about() {
     ImGui::Text("The Legend of Zelda: The Wind Waker HD - native port (%s host, %s renderer)", hostui::name(),
                 render::api_name(render::active()));
     if (*build::variant())  // the decomp build (docs/decomp-build.md)
-        ImGui::Text("%s (%s), %s build: the game code runs from the decompiled source (experimental)", build::version(),
+        ImGui::Text("%s (%s), %s build: the game code runs from the decompiled source", build::version(),
                     build::commit(), build::variant());
     if (!ext::features().keyboard) {  // a controller only
         note("Settings overlay: hold Select / press Home on a controller. B closes. L / R switch tabs. The game keeps "
@@ -3551,6 +3936,9 @@ void perf_window(bool menu_open) {
     if (ImGui::Begin("##perf", nullptr, fl)) {
         ImGui::Text("%.0f fps   Render interval %.1f ms (worst %.1f)", U.fps, sum / 120.0f, worst);
         ImGui::Text("Average %.1f fps   %.1f logic steps/s", g_average.fps, g_average.logic);
+#if WWHD_DECOMP
+        if (const std::string t60line = g_t60_rate.line(); !t60line.empty()) ImGui::TextUnformatted(t60line.c_str());
+#endif
         {
             // slow motion: frame interpolation without Keep game speed below its frame target
             // Shown from the second 2-second window in a row below 29 logic steps/s (the game's rate is
@@ -3673,7 +4061,7 @@ void quit_row(bool& open) {
         if (test == quitprompt::Answer::Quit) forced = quit::Answer::Quit;
         if (test == quitprompt::Answer::Cancel) forced = quit::Answer::Cancel;
     }
-    const bool back = navigation_pressed(input_map::face_input(input_map::kB));
+    const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced);
     if (answer == quit::Answer::None) return;
     asked = -1;
@@ -3778,7 +4166,11 @@ void settings_window() {
                     case kControls: tab_controls(); break;
                     case kShortcuts: tab_shortcuts(); break;
                     case kAbout: tab_about(); break;
-                    default: if (tabs[i].draw) tabs[i].draw(); break;  // an added tab
+                    default:  // an added tab
+                        popup::tab_back() = {navigation_pressed(input_map::menu_input(input_map::kB)), false};
+                        if (tabs[i].draw) tabs[i].draw();
+                        if (popup::tab_back().used) g_pad_b_used = true;
+                        break;
                     }
                     ImGui::EndChild();
                     ImGui::EndTabItem();
@@ -3795,7 +4187,7 @@ void settings_window() {
     ImGui::End();
     // B (not while choosing an input or in a list) or the close button closes the menu
     if (!open) set_open(false, OpenReason::CloseButton);
-    if (U.cap_action < 0 && navigation_pressed(input_map::face_input(input_map::kB)) && !g_pad_b_used && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+    if (U.cap_action < 0 && navigation_pressed(input_map::menu_input(input_map::kB)) && !g_pad_b_used && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         set_open(false, OpenReason::B);
     g_pad_b_used = false;
 }
@@ -3836,8 +4228,8 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kAniso: if (render::feature_available(render::kFeatureAniso)) render::set_aniso(!render::aniso()); break;
         case kInterpolation: interp::toggle_fps(60); break;
         case kFXAA: if (render::feature_available(render::kFeatureFXAA)) render::set_fxaa(!render::fxaa()); break;
-        case kPiP:
-            if (hostui::drc_mode() != gfx::kDrcPip) { hostui::set_drc_mode(gfx::kDrcPip); hostui::show_drc(true); }
+        case kPiP:  // as Cmd+G in picture-in-picture and Automatic (there it pins, or peeks at the song list: #694)
+            if (hostui::drc_mode() != gfx::kDrcPip && hostui::drc_mode() != gfx::kDrcAuto) { hostui::set_drc_mode(gfx::kDrcPip); hostui::show_drc(true); }
             else hostui::show_drc(!hostui::drc_shown());
             break;
         case kPerformance:  // off -> minimal -> full -> off
@@ -3851,6 +4243,8 @@ void activate_shortcut(int action, KeyOrigin origin) {
         }
         case kVolumeDown: audio::set_master_volume(std::max(0.0f, audio::master_volume() - 0.05f)); break;
         case kVolumeUp: audio::set_master_volume(std::min(1.0f, audio::master_volume() + 0.05f)); break;
+        case kAimStick: ss::notice(mods::switch_aim_stick()); break;  // #666: saved; the next pad read uses it
+        case kShowHud: mods::hud_show_all(); break;  // #453: the faded HUD for 5 s (the next logic step)
         default: break;
         }
         hostui::graphics_changed();
@@ -3941,7 +4335,7 @@ void set_open(bool open, OpenReason reason, KeyOrigin origin) {
         mods::fast_forward_reset();
         mods::lock_on_reset();
         mods::quick_use_reset();
-        mods::mouse_release();
+        mods::mouse_suspend();  // a captured mouse is captured again when play has the window back (issue #733)
         U.just_opened = true;
         U.slots_time = -1;
         g_binding_choice_due = true;  // Controls opens on the controller in use again
@@ -4092,8 +4486,8 @@ void prepare_menu_input(ImGuiIO& io, bool open, bool mouse_used) {
     const bool opening_quit = quit == QuitShortcut::PendingGame || quit == QuitShortcut::PendingSettings;
     // The opening chord must not activate a Settings control before the confirmation is drawn.
     U.capture_navigation_gate.filter(U.nav_values.data(), capturing_at_start || U.capture_completed || opening_quit);
-    const int face[4] = {input_map::face_input(input_map::kA), input_map::face_input(input_map::kB),
-                          input_map::face_input(input_map::kX), input_map::face_input(input_map::kY)};
+    const int face[4] = {input_map::menu_input(input_map::kA), input_map::menu_input(input_map::kB),
+                          input_map::menu_input(input_map::kX), input_map::menu_input(input_map::kY)};
     U.gamepad_navigation.feed(io, U.nav_values.data(), U.nav_prev.data(), open && U.cap_action < 0 && !capturing_at_start, mouse_used, face);  // the text prompt reads the controller itself
     popup::controller_nav() = (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) != 0;  // dialogs: a selection, stick scrolling
 }
@@ -4152,14 +4546,20 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
         if (!rumble::env_override() && hostui::get("rumble", v)) rumble::set_enabled(v != "0");
 #ifdef __ANDROID__
         if (!phone_rumble::env_override() && hostui::get("phoneRumble", v)) phone_rumble::choice = phone_rumble::parse(v.c_str());
+        // the saved "Keep off the fastest cores" (WWHD_AVOID_FASTEST_CORES wins)
+        if (!core_choice::env_override() && hostui::get("avoidFastestCores", v)) core_choice::choose(v == "1");
 #endif
         // the saved aspect ratio (WWHD_ASPECT wins; issue #108: it was not remembered)
-        if(hostui::get("gameplayFovScale",v))aspect::set_fov_scale(strtof(v.c_str(),nullptr));
+        if(!getenv("WWHD_FOV_SCALE")&&hostui::get("gameplayFovScale",v))aspect::set_fov_scale(strtof(v.c_str(),nullptr));
         // the saved dynamic resolution (WWHD_DYNRES_MIN wins)
         if (!dynres::min_from_env() && hostui::get("dynResMin", v)) dynres::set_min(strtof(v.c_str(), nullptr));
         if (!getenv("WWHD_ASPECT") && hostui::get("aspectMode", v)) {
             const int m = atoi(v.c_str());
             if (aspect::is_preset(m)) aspect::set_mode(m);
+        }
+        if (!getenv("WWHD_HUD_ASPECT") && hostui::get("hudAspectMode", v)) {
+            const int m = atoi(v.c_str());
+            if (m >= 0 && m < aspect::kHudModes) aspect::set_hud_mode(m);
         }
         // the saved gyro settings (WWHD_GYRO overrides the source)
         hostui::post([] { load_gyro(); });
@@ -4238,6 +4638,9 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
     g_last_frame = t;
     g_average.sample(t, gx2::flips_presented(), interp::executed_steps(), int(render::active()),
                      interp::mode(), interp::fps(), hostui::res_scale());
+#if WWHD_DECOMP
+    g_t60_rate.sample(t);
+#endif
     read_controller();
     // the game's text prompt shows unless the menu is open over it (the menu has the input then)
     const PerfOverlay perfMode = perf_mode();
@@ -4298,7 +4701,8 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
         ;
     U.linearized = false;
     // a mod install keeps running (and shows its progress) while the menu is closed
-    const bool mods_busy = !setup_run.id.empty() || (U.init && modsui::wants_background()) || modsui::startup_notice_pending();
+    const bool mods_busy = !setup_run.id.empty() || (U.init && modsui::wants_background()) || modsui::startup_notice_pending() ||
+                           mods::packages::toasts_waiting();  // a notice posted while nothing was drawn
     if (!open) gfx::g_pip_preview=false;
     if (!open && !perf && !text && toast.empty() && !guesthud::active() && !file_select_quit::visible() && !mods_busy && !stereoPointer && drawn_layers.empty()) {
         if (U.init) {  // forget events and pressed keys while nothing is shown
@@ -4382,6 +4786,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
     touch_question_check(open);
     const int layer = open ? 0 : layer_mode();
     g_wants_text = (open || layer) && io.WantTextInput;
+    guesthud::set_tv_hud_anchor_extra(aspect::hud_anchor_extra(1280.0f));
     guesthud::frame();
     if (!open && !text) file_select_quit::frame(io.DisplaySize.x, io.DisplaySize.y);
     gfx::g_pip_preview=false;
@@ -4399,7 +4804,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
             mf.activated = g.ActiveId != 0 && g.ActiveIdIsJustActivated;
             mf.edited = g.ActiveIdHasBeenEditedThisFrame;
             mf.popups = g.OpenPopupStack.Size;
-            mf.back = navigation_pressed(input_map::face_input(input_map::kB)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+            mf.back = navigation_pressed(input_map::menu_input(input_map::kB)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         }
         menu_sounds::observe(mf);
     }
@@ -4475,5 +4880,8 @@ void linearize_colors(ImDrawData* d,bool fresh_copy) {
                     table[c & 0xFF];
         }
 }
+
+// WWHD_TEST_PAD's controller inputs now (see test_pad), for the hosts' WWHD_TEST_PAD_GAME
+void test_pad_values(float* v) { test_pad(v); }
 
 }  // namespace overlay

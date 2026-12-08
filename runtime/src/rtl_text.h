@@ -30,8 +30,6 @@ uint32_t presentation_form(uint32_t cp, Form form);
 // Lam followed by alef (with madda, hamza above/below, or plain): the ligature, 0 if cp is no alef.
 uint32_t lam_alef(uint32_t alef, bool final_form);
 
-// A right-to-left letter (Arabic or Hebrew script letter, or a presentation form of one).
-bool is_rtl_letter(uint32_t cp);
 // A combining mark of a right-to-left script (Arabic harakat, Hebrew points).
 bool is_rtl_mark(uint32_t cp);
 

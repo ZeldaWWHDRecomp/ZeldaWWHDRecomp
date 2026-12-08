@@ -77,7 +77,13 @@ bool owns_actor(uint32_t actor);
 bool deny_create(uint32_t profile,uint32_t parameters);
 bool deny_carry(uint32_t actor);
 void configure(void(*original)(Cpu*,uint32_t),uint32_t(*call)(Cpu*,uint32_t,std::initializer_list<uint32_t>),const std::array<uint32_t,story_enemy_ownership::kKindCount>& profile_storage,std::function<void(Token,uint32_t)> retired={});
-bool install(const std::function<std::string(uint32_t)>& owner,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
+// why: what stopped it (a game function another part already replaces, and who; or what the game's tables lack)
+bool install(const std::function<std::string(uint32_t)>& owner,const std::function<void(uint32_t,void(*)(Cpu*))>& replace,std::string* why=nullptr);
+// Each kind is installed whole or not at all: a kind whose game functions another part replaces (its own, or a helper every
+// kind uses) is left out, the others run. install is false only when no kind is left (why: the first reason).
+bool kind_installed(Kind k);
+std::vector<std::pair<Kind,std::string>> left_out();  // the kinds left out by install, and why
+void forget_install();  // tests: as before install (the hooks a test's replace took stay its own)
 // Patrolling Bokoblins (story_enemy_variants::bokoblin_patrol): while an owned Bokoblin runs, the game's
 // room path lookup (dPath_GetRoomPath) for the port's route number answers with that enemy's route record
 // (`route` gives it, 0: none); every other lookup is untouched. Installed only with patrols or the editor.
@@ -102,7 +108,6 @@ void set_summon_provider(std::function<SummonRequest(Token,uint16_t,uint32_t)> r
 bool summon_create(Cpu*);
 void set_rider_provider(std::function<RiderRequest(Token)> request,std::function<void(Token,uint32_t)> created);
 bool install_routes(const std::function<std::string(uint32_t)>& owner,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
-uint32_t room_path_function();
 // World editor (--editor only, main game thread). editor_enable before install: the profiles install
 // even without declarations, so enemies placed while the game runs appear at once (live()).
 // editor_declare adds a declaration then (same checks as declare). editor_redeclare gives a declaration

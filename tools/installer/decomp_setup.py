@@ -1,5 +1,5 @@
 """Setup's decomp version (docs/decomp-build.md, "In setup"): the game binary built on the player's machine with the
-decompiled game functions of the public decompilation (ZeldaWWHDDecomp/wwhd) as compiled source. Experimental: setup's
+decompiled game functions of the public decompilation (ZeldaWWHDDecomp/wwhd) as compiled source. Setup's
 one choice is the recompiled version (the default) or this one, and only the chosen one is built (setup.py
 GAME_VERSIONS; an install an earlier setup built both for keeps both until setup runs with a choice). Offered on every
 OS whose release brings its parts (macOS, Linux, Windows; decomp_platform.py has what differs per OS; Android:
@@ -45,12 +45,17 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import decomp_platform  # noqa: E402
 
+# The decomp tools read the decompilation's UTF-8 sources; UTF-8 mode keeps that independent of the
+# system's ANSI code page (Chinese, Japanese or Korean Windows would decode them as GBK/Shift-JIS/UHC).
+# -X utf8 rather than PYTHONUTF8, which a Python started with -I ignores.
+PY = [sys.executable, "-X", "utf8"]
+
 # setup's one choice (setup.py GAME_VERSIONS): the two versions, one line each, then what the decomp version costs
 RECOMP_TEXT = ("The original game code from your copy, translated and compiled for this computer: the recommended way "
                "to play, and the fastest setup.")
 DECOMP_TEXT = (
     "Rebuilt from the public decompilation's source (ZeldaWWHDDecomp/wwhd): the decompiled game functions run as "
-    "compiled source instead of translated code, in its fast mode (it starts with Vulkan). Experimental. Setup takes "
+    "compiled source instead of translated code, in its fast mode (it starts with Vulkan). Setup takes "
     "about an hour longer (measured on a busy Mac; less on a quiet one), needs about 4 GB free while it builds and "
     "about 800 MB afterwards, uses up to about 4.5 GB of memory, and downloads the decompilation's source (about "
     "17 MB) from GitHub. Randomized games play in the recompiled version only.")
@@ -146,7 +151,8 @@ def fetch_source(s, data_dir, d):
     Older pins' copies are removed. Returns its folder; SetupError (FETCH_FAILED) otherwise.
     Setup's own file operations here use s.longpath (Windows extended-length paths; unchanged elsewhere): the
     source's tools\\verify\\units files are deeper than MAX_PATH below an ordinary data folder. What reads the source
-    later (gen.py, decl_lint.py, the compiler) uses ordinary paths: decomp_platform.windows_path_problem."""
+    later opens those through \\\\?\\ paths too (the decompilation's specfile.longpath, tools/decomp_build/longpaths.py);
+    the rest of it stays within MAX_PATH below an accepted data folder: decomp_platform.windows_path_problem."""
     lp = getattr(s, "longpath", lambda p: p)
     rev, want = d["revision"], d["tree_sha256"]
     root = cache_dir(data_dir, rev)
@@ -405,6 +411,19 @@ def build(s, ctx, tc, jobs, mode="fast", code_mods=False, step=None, before_prob
     return exe, rev, nunits, info
 
 
+def replace_file(src, dst, replace=os.replace):
+    """Copies src to dst through a new file renamed over it: a running game keeps the dst it has mapped (an in-game
+    rebuild; writing into it, as shutil.copyfile does, truncates the game's mapped libSDL3.so.0: SIGBUS)."""
+    tmp = dst + ".new"
+    try:
+        shutil.copyfile(src, tmp)
+        shutil.copymode(src, tmp)
+        replace(tmp, dst)
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+
+
 def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, again=False):
     """Builds the decomp version; `s` is the setup module (run_logged, Progress, compile_gamecode, link_game,
     say, LOG, SetupError, PKG). mode: "fast" (fast mode, cmake WWHD_DECOMP_FAST: the default) or "plain" (the plain
@@ -423,8 +442,8 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     if build_id is not None and not build_id.canonical:
         raise s.SetupError("the decomp version works with the USA game only (yours is the %s build)" % build_id.name)
     lp = getattr(s, "longpath", lambda p: p)
-    problem = decomp_platform.windows_path_problem(data_dir)
-    if problem:
+    problem = decomp_platform.windows_path_problem(data_dir, package=getattr(s, "PKG", None))
+    if problem:  # (setup.py's install checks this before its first step too)
         raise s.SetupError(problem)
     need = SPACE_NEEDED[mode]
     if s.free_space(data_dir) < need:
@@ -453,7 +472,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     # 1. function list, glue and units: gen.py, reading the game for the model data and the source glue
     t0 = time.time()
     s.say("  Preparing the decompiled source (decomp %s) with your game..." % (rev[:7] or "?"))
-    s.run_logged([sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "gen.py"), src,
+    s.run_logged([*PY, os.path.join(s.PKG, "tools", "decomp_build", "gen.py"), src,
                   out, "--game", rpx, "--jobs", str(jobs), "--game-build", "--hook-shard", str(HOOK_SHARD)]
                  + (FAST_GEN_ARGS if fast else []) + gen_guest,  # (units: -DGABI_GAME_BUILD, as cmake/Decomp.cmake)
                  what="preparing the decompiled source (gen.py)")
@@ -467,7 +486,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     gen_dir = os.path.join(work, "code")
     hooks_list = os.path.join(out, "decomp_hooks.txt")
     extra = (["--mod-hooks"] if code_mods else []) + ["--decomp-hooks", hooks_list]
-    cmd = [sys.executable, os.path.join(s.PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra
+    cmd = [*PY, os.path.join(s.PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra
     env = dict(os.environ, WWHD_RECOMP_MOD_HOOKS="1" if code_mods else "0")
     what = "translating the game code (decomp version)"
     if hasattr(s, "translate_cached"):  # kept by its inputs (build_cache.py): an update with the same translator reuses it
@@ -479,7 +498,7 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     # 3. native-call rules (tools/decomp_build/native_rules.py, as cmake/Decomp.cmake); fast mode first makes the
     # declaration table from this translation (decl_table.py: the decompilation's decl_lint.py, port mode)
     t0 = time.time()
-    rules = [sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "native_rules.py"), src, out, gen_dir]
+    rules = [*PY, os.path.join(s.PKG, "tools", "decomp_build", "native_rules.py"), src, out, gen_dir]
     if fast and again:  # (the first pass's table: the same translation)
         rules += ["--decl", os.path.join(data_dir, "decomp-cache", "decl-%d" % bool(code_mods), "handoff.tsv")]
     elif fast:
@@ -489,10 +508,13 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
         decl = os.path.join(data_dir, "decomp-cache", "decl-%d" % bool(code_mods))
         # (Android: decl_lint.py's `clang++` is mapped to the app's compiler by decomp_android.py)
         cxx_dir = "" if android else decomp_platform.clangxx_dir(tc, work)  # (Linux: a script running zig c++)
+        # a failed run's working files go first: decl_lint.py keeps each source's compile result in them (sites.json,
+        # by the source's size and time), errors included, and would report them again (#178: zig's FileNotFound)
+        shutil.rmtree(lp(os.path.join(decl, "work")), ignore_errors=True)
         denv = dict(tc.env or os.environ, PYTHONPATH=os.pathsep.join(
             [capstone] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])),
             PATH=os.pathsep.join([cxx_dir, os.environ.get("PATH", "")]))
-        s.run_logged([sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "decl_table.py"), src, gen_dir,
+        s.run_logged([*PY, os.path.join(s.PKG, "tools", "decomp_build", "decl_table.py"), src, gen_dir,
                       os.path.join(out, "verify", "image.bin"), rpx, decl, "--jobs", str(jobs), "--no-cache"],
                      env=denv, what="making the declaration table (decl_table.py)")
         shutil.rmtree(lp(os.path.join(decl, "work")), ignore_errors=True)  # (its working files: the table is kept)
@@ -618,14 +640,32 @@ def build_once(s, ctx, tc, jobs, mode="fast", code_mods=False, keep_work=False, 
     if lto and android:  # (ld.lld: as cmake/Decomp.cmake's Android whole-image link, one backend thread per job)
         link_extra += ["-Wl,--thinlto-jobs=%d" % jobs, "-Wl,--lto-O2"]
     s.say("  Linking the decomp version%s..." % (" (whole-image optimisation, a few minutes)" if lto else ""))
-    s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra)
+    # Linux (zig): a position-independent executable, loaded above 4 GB (decomp_platform.link_flags_extra, #178); if a
+    # runtime object of the release cannot go into one, the link is repeated as before (the decomp source keeps no raw
+    # guest addresses in host-pointer arguments, so that image works too) and the log says so
+    pie = [] if android else decomp_platform.link_flags_extra(tc)
+    try:
+        s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra + pie)
+    except s.SetupError as e:
+        if not pie:
+            raise
+        s.LOG.write("decomp version: the position-independent link failed, linking without %s:\n%s\n" % (" ".join(pie), e))
+        s.link_game(tc, manifest, objs, work, new, recipe=parts["link"], glue=hooks_objs + glue, extra=link_extra)
+    if not android and decomp_platform.elf_type(new) is not None:
+        s.LOG.write("decomp version image: %s" % ("PIE" if decomp_platform.elf_type(new) == 3 else "non-PIE executable"))
+    tls = None if android else decomp_platform.elf_static_tls(new)  # (Linux; Android's library: bionic's own TLS)
+    if tls is not None:
+        s.LOG.write("decomp version static TLS: %d bytes" % tls)
+        if tls > decomp_platform.STATIC_TLS_LIMIT:  # (glibc takes it from every thread's stack: ZeldaWWHDRecomp#178)
+            os.remove(new)
+            raise s.SetupError("the decomp version has %d KB of thread-local data, which would leave the game's helper "
+                               "threads without stack (please report this)" % (tls >> 10))
     for rf in [] if android else manifest.get("runtime_files", []):  # (Android: the app brings the runtime)
         # (portable: bin/'s, from the recompiled version; when only the decomp version is installed, its own copy)
         dst = os.path.join(os.path.dirname(exe), rf)
         if not s.PORTABLE or not os.path.isfile(dst):
-            shutil.copyfile(os.path.join(s.PKG, "sdk", "runtime", rf), dst)
-            shutil.copymode(os.path.join(s.PKG, "sdk", "runtime", rf), dst)
-    os.replace(new, exe)
+            replace_file(os.path.join(s.PKG, "sdk", "runtime", rf), dst, getattr(s, "replace_retrying", os.replace))
+    getattr(s, "replace_retrying", os.replace)(new, exe)  # (Windows: retried while the old game is still locked)
     times["link"] = time.time() - t0
     times["total"] = time.time() - t_all
     work_bytes = dir_size(work)
@@ -656,7 +696,7 @@ def merge_commands(s, tc, fast, lto, liblto):
     if is_android(s):
         t = s.DECOMP_TOOLS
         if lto:
-            unit_ir = [sys.executable, os.path.join(s.PKG, "tools", "decomp_build", "unit_ir.py")]
+            unit_ir = [*PY, os.path.join(s.PKG, "tools", "decomp_build", "unit_ir.py")]
             cc = sum((["--cc-arg", a] for a in tc.cxx[1:]), ["--cc", tc.cxx[0]])
             tools = sum((["--tool", "%s=%s" % (n, t[n])] for n in ("llvm-link", "llvm-dis", "llvm-as")), [])
             return lambda o, objs: [unit_ir + [o] + tools + cc + objs]
