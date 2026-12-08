@@ -17,6 +17,9 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Mods: a data searchlight stays lit in cutscenes.** It went dark while any event or demo ran (an island's arrival
+  scene showed its lamps out). The Forsaken Fortress's searchlights shine and sweep through its cutscenes; a mod's now
+  does too, and only stops looking for Link while the scene runs.
 - **Story Notebook: a long mod name on a quest's page.** The "From" line ran the name into the step markers and the
   "Step n of m" label (a 39-letter name made the line unreadable). The markers and the label now have a line of their
   own under the name, so the name gets the whole width; only a name longer than that is cut. A tracked step with no
