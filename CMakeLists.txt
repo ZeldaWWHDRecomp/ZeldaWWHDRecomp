@@ -4013,6 +4013,7 @@ else()
 endif()
 target_link_libraries(native_quiescence_test PRIVATE Threads::Threads)
 add_test(NAME native_quiescence COMMAND native_quiescence_test)
+set_tests_properties(native_quiescence PROPERTIES TIMEOUT 120)  # its own watchdog fails at 60 s with the section's name
 
 # Model invocation observations require the real opaque parked-thread guard.
 target_sources(story_native_people_model_graph_test PRIVATE runtime/src/native_quiescence.cpp)
