@@ -7,6 +7,10 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+## v0.6.1
+
+A small update to v0.6.0 for mods: room for larger quest mods, and an enemy's own health and speed.
+
 ### New
 - **Mods: an enemy's own health and speed** (#968). A native ReDead, Bokoblin, Moblin, Darknut, ChuChu or Keese (SDK v3 and
   a mod stage's) takes `"health"` (the game's units) and `"speed"` (a factor on the distance it covers) over the game's
