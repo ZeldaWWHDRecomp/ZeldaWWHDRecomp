@@ -891,13 +891,18 @@ def read_glb(path):
         count = a['count']
         require(count <= 4 * MAX_TRIANGLES * 3 and o + (count - 1) * stride + n * size <= len(binary), 'GLB accessor outside the file')
         scale = {'f': 1.0, 'I': 1.0, 'H': 65535.0 if a.get('normalized') else 1.0, 'B': 255.0 if a.get('normalized') else 1.0}[fmt]
-        out = []
-        for k in range(count):
-            t = struct.unpack_from('<%d%s' % (n, fmt), binary, o + k * stride)
-            if fmt == 'f':
-                require(all(math.isfinite(x) for x in t), 'non-finite GLB value')
-            out.append(tuple(x / scale for x in t) if scale != 1.0 else t if n > 1 else t[0])
-        return out
+        item = struct.Struct('<%d%s' % (n, fmt))
+        if stride == item.size:  # tightly packed (the usual): one pass over the bytes
+            values = list(item.iter_unpack(binary[o:o + count * stride]))
+        else:
+            values = [item.unpack_from(binary, o + k * stride) for k in range(count)]
+        if fmt == 'f':
+            total = sum(map(sum, values))
+            if not math.isfinite(total):  # (a sum this large of finite values can't be: one of them isn't)
+                require(all(math.isfinite(x) for t in values for x in t), 'non-finite GLB value')
+        if scale != 1.0:
+            return [tuple(x / scale for x in t) for t in values]
+        return values if n > 1 else [t[0] for t in values]
     nodes = doc.get('nodes', [])
     out = []
     seen = set()
@@ -920,13 +925,17 @@ def read_glb(path):
                 col0 = acc(at['COLOR_0'], ('VEC3', 'VEC4')) if 'COLOR_0' in at else None
                 idx = acc(p['indices'], ('SCALAR',)) if 'indices' in p else list(range(len(pos)))
                 require(len(idx) % 3 == 0 and all(i < len(pos) for i in idx), 'invalid GLB triangle indices')
-                placed = [tuple(100.0 * (sum(m[r][k] * v[k] for k in range(3)) + m[r][3]) for r in range(3)) for v in pos]
+                # (written out: the same sums in the same order as sum(), "0.0 +" first as sum's int 0, so the same bits)
+                (a0, a1, a2, a3), (b0, b1, b2, b3), (c0, c1, c2, c3) = m[0], m[1], m[2]
+                placed = [(100.0 * (0.0 + a0 * x + a1 * y + a2 * z + a3), 100.0 * (0.0 + b0 * x + b1 * y + b2 * z + b3),
+                           100.0 * (0.0 + c0 * x + c1 * y + c2 * z + c3)) for x, y, z in pos]
                 if nrm:
                     nn = []
-                    for v in nrm:
-                        w = [sum(normal_m[r][k] * v[k] for k in range(3)) for r in range(3)]
-                        ln = math.sqrt(sum(x * x for x in w)) or 1.0
-                        nn.append(tuple(x / ln for x in w))
+                    (n00, n01, n02), (n10, n11, n12), (n20, n21, n22) = normal_m
+                    for x, y, z in nrm:
+                        w0, w1, w2 = 0.0 + n00 * x + n01 * y + n02 * z, 0.0 + n10 * x + n11 * y + n12 * z, 0.0 + n20 * x + n21 * y + n22 * z
+                        ln = math.sqrt(0.0 + w0 * w0 + w1 * w1 + w2 * w2) or 1.0
+                        nn.append((w0 / ln, w1 / ln, w2 / ln))
                 else:
                     nn = None
                 tris = [tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)]
@@ -949,7 +958,8 @@ def read_glb(path):
         visit(root, identity, 0)
     require(any(not p['collision'] for p in out), 'the ground model has no visible mesh')
     for p in out:
-        require(all(abs(x) <= MAX_EXTENT for v in p['positions'] for x in v), 'the ground model reaches farther than %d units from the room origin' % MAX_EXTENT)
+        reach = max((max(map(abs, v)) for v in p['positions']), default=0.0)
+        require(reach <= MAX_EXTENT, 'the ground model reaches farther than %d units from the room origin' % MAX_EXTENT)
     return out
 
 

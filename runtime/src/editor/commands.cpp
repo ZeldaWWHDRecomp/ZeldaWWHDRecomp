@@ -72,7 +72,14 @@ const std::vector<CommandInfo> kCommands = {
     {"restart_and_return", "Saves every changed package, then starts the game again with the same arguments and puts Link back where he is now (after the Quest Log is picked on the title screen), in Play or test mode as before: for changes that take effect only after a restart.",
      {{"confirm", "boolean", "must be true: the game restarts", true}}, false, true},
     {"revert_package", "Forgets the unsaved changes (an undo step).", {{"mod", "string", ""}, {"confirm", "boolean", "must be true", true}}, true, true},
-    {"reload_room", "Leaves and enters the current room again (Link stays where he is): every actor of the room is created again.", {}},
+    {"reload_room", "Without a room: leaves and enters the current room again (Link stays where he is): every actor of the room is created again. "
+                    "With a room of the mod stage Link is in (live rooms): builds the stage again from the package's files (the open manifest, unsaved changes "
+                    "included) and swaps that room in where Link is, without a warp: its model, collision and actors are made again, the other rooms' actors and "
+                    "the camera stay. Where Link stands in it he is set on its new floor, or the swap waits until he is in another room (the log says which).",
+     {{"stage", "string", "with room: the mod stage (stage:<mod>/<id> or its game name); default the one Link is in"}, {"room", "integer", "0..63: swap this room in (live rooms)"}}},
+    {"live_rooms", "Live rooms' file watch (on with test mode): while Link is in a mod stage, a change of a file it is built from (the manifest, a room's GLB, "
+                   "a picture) builds it again and swaps the changed rooms in where he is. Without \"on\": what it did last.",
+     {{"on", "boolean", "turn the watch on or off"}}},
     {"list_locations", "Warp destinations: the islands, the game's stages and rooms, the installed packages' stages, and the open mod's actors and quest places.", {{"group", "string", "Islands, Rooms, Mod stages or Quest"}}},
     {"warp", "Warps Link with the game's own stage change. Not during a cutscene, dialogue or menu.",
      {{"stage", "string", "the stage name (sea, M_NewD2, ...), or a package's stage: stage:<mod>/<id>", true}, {"room", "integer", "0..63", true}, {"point", "integer", "a spawn point; without it: the room's first spawn point, or \"position\""},
@@ -195,7 +202,7 @@ const std::vector<CommandInfo> kCommands = {
     {"remove_stage", "Removes a stage from the mod.", {{"stage", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
     {"check_stage", "Checks the mod's stages (or one): the manifest's rules, rooms that can't be reached in play with the keys the stage gives before each locked door, missing ground files, ground models without UVs or with one material for everything. Problems: {severity, stage, field, message}.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
-    {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. The stage Link is in loads again where he stands; others from their next way in. Reports each stage's problems from the builder.",
+    {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. In the stage Link is in its changed rooms are swapped in where he stands (or the stage loads again there when its Stage archive changed); others from their next way in. Reports each stage's problems from the builder.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
     {"set_stage_switch", "Test mode: turns one of the stage's switches on or off (its name in the manifest, as list_stages shows them, or its number), in the stage Link is in: to try a puzzle's later part. The game's log names every switch of a mod stage that changes. In the editor's view the game is held still: the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the result says whether it is playing.",
      {{"switch", "any", "a switch name or number", true}, {"on", "boolean", "default true"}, {"stage", "string", "the stage the name is in"}, {"mod", "string", ""}}},
@@ -1971,8 +1978,29 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
     }
     if (command == "reload_room") {
         if (!host_) return why = "the game is not running", r;
+        if (p.get("room").type != Value::Null) {
+            const Value& room = p.get("room");
+            if (room.type != Value::Number || room.number < 0 || room.number > 63 || std::floor(room.number) != room.number) return why = "room is 0..63", r;
+            const auto open_manifest = [this](const std::string& mod) -> const Value* {
+                const Package* pkg = find(mod);
+                return pkg ? &pkg->manifest : nullptr;
+            };
+            if (!host_->reload_room_live(text(p, "stage"), unsigned(room.number), open_manifest, r, why)) return r;
+            r["requested"] = true;
+            r["note"] = "the room is swapped in at the game's next steps; read_state's live_rooms (and the log) say how it went";
+            ok = true;
+            return r;
+        }
         if (host_->busy(why) || !host_->reload_room(why)) return r;
         r["requested"] = true;
+        ok = true;
+        return r;
+    }
+    if (command == "live_rooms") {
+        if (!host_) return why = "the game is not running", r;
+        if (p.get("on").type == Value::Bool && !host_->set_live_rooms(p.get("on").boolean, why)) return r;
+        r = host_->live_rooms();
+        if (r.type != Value::Object) r = Value(), r["watch"] = false;
         ok = true;
         return r;
     }
@@ -2046,6 +2074,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             if (host_->busy(busy)) r["busy"] = busy;
             if (const Value w = host_->walk_state(); w.type != Value::Null) r["walk"] = w;
             if (const Value d = host_->defeat_state(); d.type != Value::Null) r["defeat"] = d;
+            if (const Value l = host_->live_rooms(); l.type != Value::Null) r["live_rooms"] = l;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
         ok = true;

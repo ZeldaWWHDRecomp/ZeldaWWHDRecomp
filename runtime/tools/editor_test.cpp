@@ -89,6 +89,24 @@ struct FakeHost : editor::Host {
         return true;
     }
     bool reload_room(std::string&) override { return ++reloads, true; }
+    // live rooms: what reload_room with a room asked for
+    int live_reloads = 0;
+    std::string live_stage;
+    unsigned live_room = 99;
+    const Value* live_manifest = nullptr;
+    bool reload_room_live(const std::string& stage, unsigned room, const std::function<const Value*(const std::string&)>& open_manifest, Value& answer,
+                          std::string&) override {
+        ++live_reloads, live_stage = stage, live_room = room, live_manifest = open_manifest("editor-test");
+        answer["built_seconds"] = 0.5;
+        return true;
+    }
+    bool live_watch = false;
+    bool set_live_rooms(bool on, std::string&) override { return live_watch = on, true; }
+    Value live_rooms() override {
+        Value v;
+        v["watch"] = live_watch;
+        return v;
+    }
     std::vector<std::pair<std::string, std::vector<int>>> stage_rooms() override { return {{"M_NewD2", {0, 1, 2}}, {"sea", {11}}}; }
     bool warp(const editor::Location& to, std::string&) override {
         ++warps;
@@ -231,6 +249,20 @@ void command_layer() {
     editor::Session s(&host);
     s.add_package("editor-test", "Editor test", "", json(kManifest));
     CHECK(s.open_mod() == "editor-test");
+
+    // reload_room: without a room the game's reload (a warp where Link stands); with one, live rooms (no warp), the
+    // open manifest handed over; the room checked; live_rooms turns the file watch on and off and says what it did
+    Value r0 = s.run("reload_room");
+    CHECK(ok(r0) && host.reloads == 1 && host.live_reloads == 0);
+    r0 = s.run("reload_room", json(R"({"stage": "stage:editor-test/keep", "room": 2})"));
+    CHECK(ok(r0) && host.reloads == 1 && host.live_reloads == 1 && host.live_stage == "stage:editor-test/keep" && host.live_room == 2);
+    CHECK(host.live_manifest && host.live_manifest->get("id").string() == "editor-test");
+    CHECK(r0.get("result").get("built_seconds").number == 0.5);
+    CHECK(!ok(s.run("reload_room", json(R"({"room": 64})"))) && !ok(s.run("reload_room", json(R"({"room": 1.5})"))) && host.live_reloads == 1);
+    r0 = s.run("live_rooms", json(R"({"on": true})"));
+    CHECK(ok(r0) && host.live_watch && r0.get("result").get("watch").boolean);
+    CHECK(s.run("read_state").get("result").get("live_rooms").get("watch").boolean);
+    CHECK(ok(s.run("live_rooms", json(R"({"on": false})"))) && !host.live_watch);
 
     // list and get
     Value r = s.run("list_actors");

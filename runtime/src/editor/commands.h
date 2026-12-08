@@ -89,6 +89,21 @@ public:
         return apply_actors(mod, actors, changed, note, why);
     }
     virtual bool reload_room(std::string& why) = 0;
+    // Live rooms (mod_stages.h live): room `room` of the mod stage `stage` ("stage:<mod>/<id>" or its game name; "" the
+    // one Link is in) built again and swapped in where Link is, without a warp. `open_manifest`: a package's manifest as
+    // the editor has it open (unsaved changes included), or null (its manifest on disk). The answer: the build's
+    // {stage, room, built_seconds, rooms_changed, stage_changed, notes}. Any thread but the game's.
+    virtual bool reload_room_live(const std::string& stage, unsigned room, const std::function<const Value*(const std::string& mod)>& open_manifest,
+                                  Value& answer, std::string& why) {
+        (void)stage, (void)room, (void)open_manifest, (void)answer;
+        return why = "live rooms need the game", false;
+    }
+    // the file watch of live rooms (on with test mode) and what they did last: {watch, building, queued, last, ...}
+    virtual bool set_live_rooms(bool on, std::string& why) {
+        (void)on;
+        return why = "live rooms need the game", false;
+    }
+    virtual Value live_rooms() { return Value(); }
     // Stages and the rooms each has, from the game's own files (sorted). Empty without game files.
     virtual std::vector<std::pair<std::string, std::vector<int>>> stage_rooms() = 0;
     // The installed packages' mod stages (mod_stages.h): the package, its id for the stage, the game name and the

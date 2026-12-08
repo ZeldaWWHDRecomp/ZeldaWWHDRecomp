@@ -1795,9 +1795,57 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
 The same steps are commands, for scripts and MCP clients: `list_stages` (with each stage's switch names and
 numbers and its puzzle pieces), `import_ground`, `import_texture`, `add_stage`, `add_room`, `set_stage_field`,
 `place_in_stage`, `remove_stage`, `check_stage`, `rebuild_stage`, `set_stage_switch` and `reset_stage_save`
-([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage loads it
-again where he stands. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a whole
-stage built this way, with Blender.
+([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage swaps its changed rooms in
+where he stands ([Live rooms](#live-rooms)); when the stage's own archive changed too (its room table, lights,
+events) it loads the stage again there. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a
+whole stage built this way, with Blender.
+
+### Live rooms
+
+In the editor's test mode a room of the stage Link is in can change while you play it: save the room's `.glb` in
+Blender (or a picture, or the manifest) and within a second or two the room is built again and swapped into the
+running game, without a restart, a warp or a loading screen. The game's log says what happened:
+
+```
+[mod-stages] live rooms: the files of Z5xp70w changed: built again in 1.0 s, rooms changed: 0
+[mod-stages] live rooms: Z5xp70w room 0 (rebuilt): Link is held and set on the new floor (from y 1200 to 1200; its floor read in 20 ms)
+[mod-stages] live rooms: Z5xp70w room 0 swapped in, 0.59 s after it was asked for (Link is held and set on the new floor; steps 0/3/12/3)
+```
+
+How it works, the game's own way: the port watches the files the stage is built from (the manifest, the rooms'
+ground models and pictures) while Link is in it. When one changes, the stage is built again in the background
+(only the rooms whose inputs changed: the builder's room cache), and each room whose archive changed is swapped as
+the game swaps rooms on a room change: the room gets the game's "delete" flag, its room scene removes the room's
+model, collision and actors, and the game's `loadRoom` makes the room again from the new archive, actors and all.
+
+- **Link is never left without a floor.** When he stands in the room being swapped, the new room's floor under
+  him is looked up first. If there is one within 3 m above or 5 m below his feet, he is held where he is during
+  the swap and then set on it ("Link is held and set on the new floor"). If there is none, the swap waits until
+  he is in another room ("the swap waits until Link is in another room").
+- **The rest of the world waits.** For the few steps the room is gone (about half a second) every actor made
+  before the swap, Link and the camera wait: the other rooms' actors stay where they are, the stage's doors don't
+  see the room without its enemies, and the camera keeps its view. The room's own actors are made again from
+  its new layout (an enemy you beat in it comes back, as when the game reloads a room).
+- **What a swap can't bring:** the stage's own archive (its room table, lights, events, a new room). When that
+  changed too, the rooms are swapped in all the same and the log says that the rest takes effect the next time
+  Link enters the stage (`rebuild_stage` loads the stage again in that case).
+- A room the game hasn't loaded (not in the list of rooms around Link) isn't swapped: it loads rebuilt when he
+  comes near. A file that fails to build leaves the room as it was, and the log says why.
+
+The watch is on while test mode is; `live_rooms` turns it off and on and says what it did last (also in
+`read_state` as `live_rooms`). `reload_room` with a `room` does the same for one room on request, whether or not
+its files changed:
+
+```json
+{"command": "reload_room", "params": {"stage": "stage:sky-island/isle", "room": 0}}
+```
+
+The **Settings → Editor** panel has **Swap this room in, rebuilt** and the **Live rooms** switch next to
+**Reload room**.
+
+A guest mod that counts an enemy as beaten when its actor is deleted should check that its room isn't being
+deleted: the room's status flags (`dStage_roomStatus_c`, HD `0x1047E8E8 + room * 0x22C`) have the delete flag `4`
+while a room goes, on a swap as on the game's own room changes.
 
 ## Shaders
 
