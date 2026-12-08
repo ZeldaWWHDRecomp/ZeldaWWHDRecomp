@@ -55,13 +55,14 @@ TEMPLATE = "tools/shadercache/template.bin"
 # "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway". Older gh
 # (2.86 and before) does not know the flag and prints the log as it is.
 ESCAPES_FLAG = "--allow-escape-sequences"
+GH = ["gh"]  # the gh command (the tests give a stand-in)
 
 
 def gh_api(path, raw=False):
     if not raw:
-        out = subprocess.run(["gh", "api", path], check=True, stdout=subprocess.PIPE).stdout
+        out = subprocess.run(GH + ["api", path], check=True, stdout=subprocess.PIPE).stdout
         return json.loads(out)
-    for cmd in (["gh", "api", ESCAPES_FLAG, path], ["gh", "api", path]):
+    for cmd in (GH + ["api", ESCAPES_FLAG, path], GH + ["api", path]):
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if r.returncode == 0:
             return r.stdout.decode("utf-8", "replace")

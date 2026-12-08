@@ -131,6 +131,7 @@ class RunChecks(unittest.TestCase):
         self.assertIn("no single", " ".join(problems(log="T version: v0.6.1-devel.44ed14b1, development pre-release\n")))
         two = LOG + "2026-11-26T10:16:36.0000000Z version: version=v0.6.0, publish: false\n"
         self.assertIn("no single", " ".join(problems(log=two)))
+        self.assertIn("not v0.6.1", " ".join(problems(tag="v0.6.1")))
 
     def test_unreadable_log_says_why(self):
         api = FakeApi([good_run()])
@@ -142,50 +143,6 @@ class RunChecks(unittest.TestCase):
             return api(path)
         got = " ".join(f.check_run(failing, REPO, "v0.6.0", SHA, good_run(), NOW))
         self.assertIn("version job log could not be read: HTTP 403", got)
-
-
-FAKE_GH = """#!/bin/sh
-# a stand-in for gh: MODE new (2.87+: refuses escape sequences without the flag), old (2.86: no such flag), fail
-log='2026-12-08T11:51:50.1566530Z \033[36;1mecho "version: $(grep version= "$GITHUB_OUTPUT")"\033[0m
-2026-12-08T11:51:50.5505498Z version: version=v0.6.0, publish: false'
-case "$MODE:$2" in
-  new:--allow-escape-sequences|old:repos/*) printf '%b\n' "$log" ;;
-  new:repos/*) echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2; exit 1 ;;
-  old:--allow-escape-sequences) echo "unknown flag: --allow-escape-sequences" >&2; exit 1 ;;
-  *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
-esac
-"""
-
-
-class GhLogs(unittest.TestCase):
-    """gh_api(raw=True) with a newer gh (refuses escape sequences unless --allow-escape-sequences: the v0.6.0 tag
-    run, 48077861988, could not read the dry run's log) and an older one (does not know the flag)."""
-
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        with open(os.path.join(self.dir, "gh"), "w") as out:
-            out.write(FAKE_GH)
-        os.chmod(os.path.join(self.dir, "gh"), 0o755)
-        self.env = dict(os.environ)
-        os.environ["PATH"] = self.dir + os.pathsep + os.environ["PATH"]
-
-    def tearDown(self):
-        os.environ.clear()
-        os.environ.update(self.env)
-
-    def log(self, mode):
-        os.environ["MODE"] = mode
-        return f.gh_api("repos/x/actions/jobs/1/logs", raw=True)
-
-    def test_new_and_old_gh(self):
-        for mode in ("new", "old"):
-            self.assertEqual(f.VERSION_LINE.findall(self.log(mode)), [("v0.6.0", "false")], mode)
-
-    def test_other_failures_raise_with_gh_message(self):
-        with self.assertRaises(f.subprocess.CalledProcessError) as e:
-            self.log("fail")
-        self.assertIn("HTTP 404", e.exception.stderr)
-        self.assertIn("not v0.6.1", " ".join(problems(tag="v0.6.1")))
 
     def test_artifacts(self):
         arts = [a for a in good_artifacts() if a["name"] != "release-android-x86_64"]
@@ -303,6 +260,57 @@ class Files(unittest.TestCase):
 
     def test_unknown(self):
         self.assertTrue(self.p("release-all"))
+
+
+FAKE_GH = r"""# a stand-in for gh (run by the test's Python: Windows runs no shell script): MODE new (refuses escape sequences
+# without --allow-escape-sequences), old (2.86: does not know the flag), anything else an API failure
+import os, sys
+log = ('2026-12-08T11:51:50.1566530Z \x1b[36;1mecho "version: $(grep version= "$GITHUB_OUTPUT")"\x1b[0m\n'
+       '2026-12-08T11:51:50.5505498Z version: version=v0.6.0, publish: false\n')
+mode, first = os.environ.get("MODE"), sys.argv[2]
+if (mode, first) == ("new", "--allow-escape-sequences") or (mode == "old" and first.startswith("repos/")):
+    sys.stdout.write(log)
+elif mode == "new":
+    sys.exit("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+elif mode == "old":
+    sys.exit("unknown flag: --allow-escape-sequences")
+else:
+    sys.exit("HTTP 404: Not Found")
+"""
+
+
+class GhLogs(unittest.TestCase):
+    """gh_api(raw=True) with a newer gh (refuses escape sequences unless --allow-escape-sequences: the v0.6.0 tag
+    run, 48077861988, could not read the dry run's log) and an older one (does not know the flag). The stand-in is
+    a Python script given to gh_api as its gh command (f.GH), so it runs on Windows too."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        script = os.path.join(self.dir, "fake_gh.py")
+        with open(script, "w", encoding="utf-8") as out:
+            out.write(FAKE_GH)
+        self.gh, self.mode = f.GH, os.environ.get("MODE")
+        f.GH = [sys.executable, script]
+
+    def tearDown(self):
+        f.GH = self.gh
+        if self.mode is None:
+            os.environ.pop("MODE", None)
+        else:
+            os.environ["MODE"] = self.mode
+
+    def log(self, mode):
+        os.environ["MODE"] = mode
+        return f.gh_api("repos/x/actions/jobs/1/logs", raw=True)
+
+    def test_new_and_old_gh(self):
+        for mode in ("new", "old"):
+            self.assertEqual(f.VERSION_LINE.findall(self.log(mode)), [("v0.6.0", "false")], mode)
+
+    def test_other_failures_raise_with_gh_message(self):
+        with self.assertRaises(f.subprocess.CalledProcessError) as e:
+            self.log("fail")
+        self.assertIn("HTTP 404", e.exception.stderr)
 
 
 @unittest.skipUnless(LIVE, "set WWHD_LIVE_GH=1 to ask the GitHub API (read-only, gh CLI)")
