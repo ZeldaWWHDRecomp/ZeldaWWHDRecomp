@@ -223,8 +223,8 @@ inline void add_to_room(room_budget::Room& room,const ManifestActor& a){
     if(a.actor=="rat_hole"&&a.kind.empty()&&a.hole.empty())room.add("rat",story_enemy_variants::kRatsPerHole);
     if(a.kind.empty())if(const std::string rider=story_enemy_variants::rider_kind(a.actor,a.variant);!rider.empty())room.add(rider);
 }
-inline constexpr unsigned kMaxModelsPerMod=16;  // declared; the memory of the loaded ones is budgeted per mod (mod_actor_budget.h)
-inline constexpr unsigned kMaxActorsPerMod=64,kMaxScenesPerMod=16,kMaxSceneSteps=64,kMaxSceneFrames=18000;
+inline constexpr unsigned kMaxModelsPerMod=32;  // declared; the memory of the loaded ones is budgeted per mod (mod_actor_budget.h)
+inline constexpr unsigned kMaxActorsPerMod=128,kMaxScenesPerMod=32,kMaxSceneSteps=64,kMaxSceneFrames=18000;
 // rat holes in one room: each places 1 + 3 actors (the hole and its rats)
 inline constexpr unsigned kMaxRatHolesPerRoom=2;
 // a rat's marker and flag: its hole's, with ".rat1".."rat3" added (ids are at most 32 bytes)
@@ -491,7 +491,7 @@ inline bool lines(const Value& v,std::string& text) {
 inline bool parse_models(const mods::json::Value& m,std::vector<ManifestModel>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("models");
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>kMaxModelsPerMod)return why="models must be a list of up to 16",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxModelsPerMod)return why="models must be a list of up to "+std::to_string(kMaxModelsPerMod),false;
     auto package_file=[](const std::string& s,const char* extension){
         if(s.size()<5||s.size()>240||s.front()=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.substr(s.size()-4)!=extension)return false;
         for(unsigned char c:s)if(c<32||c==127)return false;
@@ -641,7 +641,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     using namespace world_manifest;out.clear();std::vector<ManifestModel> models;if(!parse_models(m,models,why))return false;const auto& list=m.get("actors");
     std::vector<story_room_path::Path> room_paths;if(!parse_room_paths(m,room_paths,why))return false;
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>kMaxActorsPerMod)return why="actors must be a list of up to 64",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxActorsPerMod)return why="actors must be a list of up to "+std::to_string(kMaxActorsPerMod)+" (128 in all the enabled mods together)",false;
     unsigned need=0;if(m.get("requires").type==Value::Object&&!story_game_objects::required_version(m,std::max(story_game_objects::catalogue().version,story_game_pieces::catalogue().version),need,why))return false;
     unsigned chart_marker_count=0,calm_water_count=0;
     // one more actor: an id of its own, and its room's budget
@@ -967,7 +967,7 @@ inline bool parse_actors_impl(const mods::json::Value& m,std::vector<ManifestAct
     }
     // a rat hole's rats are actors and enemies of their own: "<id>.ratN" with the defeated flag "<flag>.ratN"
     unsigned placed=0;for(const auto& a:out)placed+=placed_actors(a);
-    if(placed>kMaxActorsPerMod)return why="actors exceed the 64 per mod limit (a rat hole counts 4: the hole and its three rats)",false;
+    if(placed>kMaxActorsPerMod)return why="actors exceed the "+std::to_string(kMaxActorsPerMod)+" per mod limit (a rat hole counts 4: the hole and its three rats)",false;
     for(const auto& a:out)if(a.actor=="rat_hole"){
         if(a.id.size()>kRatHoleIdBytes||a.defeated_flag.size()>kRatHoleIdBytes)return why="rat hole "+a.id+": its id and defeated_flag are at most 27 characters (its rats add .rat1 to .rat3)",false;
         unsigned holes=0;for(const auto& b:out)if(b.actor=="rat_hole"&&b.stage==a.stage&&b.room==a.room)++holes;
@@ -1065,7 +1065,7 @@ inline bool resident_walk_demo(const Value& m,const Value& st,Value& demo,std::s
 inline bool parse_scenes_impl(const mods::json::Value& m,std::vector<ManifestScene>& out,std::string& why) {
     using namespace world_manifest;out.clear();const auto& list=m.get("scenes");
     if(list.type==Value::Null)return true;
-    if(list.type!=Value::Array||list.array.size()>kMaxScenesPerMod)return why="scenes must be a list of up to 16",false;
+    if(list.type!=Value::Array||list.array.size()>kMaxScenesPerMod)return why="scenes must be a list of up to "+std::to_string(kMaxScenesPerMod),false;
     for(const auto& v:list.array){ManifestScene s;if(!keys(v,{"id","trigger","steps","native"}))return why="unknown scene field",false;if(!id(v.get("id")))return why="invalid scene id",false;s.id=v.get("id").text;
         for(const auto& old:out)if(old.id==s.id)return why="duplicate scene id",false;
         const auto& trigger=v.get("trigger");if(trigger.type!=Value::Null){s.trigger=trigger.get("type").string();
