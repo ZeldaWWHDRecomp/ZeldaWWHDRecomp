@@ -98,6 +98,10 @@ int main() {
     assert(tv_pointer::picture_takes_click(true, false) && !tv_pointer::picture_takes_click(true, true));
     assert(tv_pointer::gamepad_takes_click(false, true) && tv_pointer::gamepad_takes_click(true, false));
     assert(!tv_pointer::gamepad_takes_click(true, true));
+    // #844: a bound left button is the binding's also without the mouse camera, except on a game menu of the GamePad screen
+    assert(tv_pointer::left_binding_owns_click(true, true, false) && tv_pointer::left_binding_owns_click(false, false, false));
+    assert(!tv_pointer::left_binding_owns_click(false, true, false) && !tv_pointer::left_binding_owns_click(false, false, true));
+    assert(!tv_pointer::gamepad_takes_click(true, tv_pointer::left_binding_owns_click(false, false, false)));
     // issue #514: a left click on the GamePad picture. Two screens (picture-in-picture): a touch there, the TV
     // picture's elsewhere, whatever the game shows. One screen's Off-TV Play (the whole window is the GamePad
     // picture): with the mouse camera, in play the click goes on to its capture, in a game menu it is a touch;

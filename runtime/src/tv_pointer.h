@@ -43,6 +43,9 @@ inline bool picture_takes_click(bool left_bound, bool mouse_camera) { return !(l
 // The GamePad picture on the TV (picture-in-picture) takes a click as a touch unless that click is a bound
 // button (the captured pointer is hidden: no one aims a touch with it)
 inline bool gamepad_takes_click(bool left_bound, bool captured) { return !(left_bound && captured); }
+// Whose a bound left button is (#844): the binding's while the mouse camera holds the pointer, and without the mouse
+// camera unless a game menu is on the GamePad screen (the item menu's drags, the map: there the click stays a touch)
+inline bool left_binding_owns_click(bool captured, bool mouse_camera, bool touch_menu) { return captured || (!mouse_camera && !touch_menu); }
 // A left click on the GamePad picture in the TV window is a touch of the game's touch screen (input::set_touch),
 // else the click goes on to the TV picture's users (the pages and talks that want the pointer, then the mouse
 // camera's capture). One screen's Off-TV Play (one_screen.h) shows only the GamePad picture, so every click lands on

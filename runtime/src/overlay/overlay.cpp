@@ -2649,11 +2649,14 @@ void apply_capture() {
     int code = g_capture_key.exchange(-2);
     bool done = false;
     if (code >= 0 && colm != kColPad) {
-        if (const char* r = input_map::reserved_key(code)) U.cap_note = std::string("That key is used for ") + r;
-        else {
+        if (const char* r = input_map::reserved_key(code)) {
+            U.cap_note = std::string("That key is used for ") + r;
+            LOG("[controls] %s: %s refused (%s)", input_map::action_label(a), input_map::key_label(code).c_str(), U.cap_note.c_str());
+        } else {
             m.keys[a][colm == kColAny ? 0 : colm] = code;
             edit_set(m);
             done = true;
+            LOG("[controls] %s: key %d = %s", input_map::action_label(a), (colm == kColAny ? 0 : colm) + 1, input_map::key_label(code).c_str());  // #844
         }
     }
     if (!done) {
@@ -2668,6 +2671,7 @@ void apply_capture() {
             } else if (colm == kColPad || colm == kColAny) {
                 set_pad_binding(m, a, pressed);
                 edit_set(m);
+                LOG("[controls] %s: controller = %s", input_map::action_label(a), input_map::pad_label(pressed));
             }
             done = true;  // (key slots: any controller input cancels)
             g_pad_b_used = true;  // issue #111: the input just assigned (B too) does not also close the menu this frame
