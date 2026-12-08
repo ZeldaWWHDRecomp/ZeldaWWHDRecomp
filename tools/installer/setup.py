@@ -3187,7 +3187,7 @@ STEP_TITLES = {
     "transfer": "Bringing over your game files, saves, settings and caches",
     "app": "Building the game",
     "shaders": "Preparing shaders",
-    "decomp": "Building the decomp version (experimental; the longest step)",
+    "decomp": "Building the decomp version (the longest step)",
 }
 
 
@@ -3897,7 +3897,7 @@ def main():
                     "--play-seed)")
     ap.add_argument("--decomp", dest="decomp", action="store_const", const=True, default=None,
                     help="build and start the decomp version of the game instead of the recompiled version (its fast "
-                         "mode; experimental; docs/decomp-build.md); remembered for repairs and updates. On an "
+                         "mode; docs/decomp-build.md); remembered for repairs and updates. On an "
                          "installed game: switches to it (the recompiled version is removed)")
     ap.add_argument("--decomp-plain", action="store_true",
                     help="with --decomp (implied): the plain decomp build instead of fast mode (for testing; remembered)")

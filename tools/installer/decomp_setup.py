@@ -1,5 +1,5 @@
 """Setup's decomp version (docs/decomp-build.md, "In setup"): the game binary built on the player's machine with the
-decompiled game functions of the public decompilation (ZeldaWWHDDecomp/wwhd) as compiled source. Experimental: setup's
+decompiled game functions of the public decompilation (ZeldaWWHDDecomp/wwhd) as compiled source. Setup's
 one choice is the recompiled version (the default) or this one, and only the chosen one is built (setup.py
 GAME_VERSIONS; an install an earlier setup built both for keeps both until setup runs with a choice). Offered on every
 OS whose release brings its parts (macOS, Linux, Windows; decomp_platform.py has what differs per OS; Android:
@@ -55,7 +55,7 @@ RECOMP_TEXT = ("The original game code from your copy, translated and compiled f
                "to play, and the fastest setup.")
 DECOMP_TEXT = (
     "Rebuilt from the public decompilation's source (ZeldaWWHDDecomp/wwhd): the decompiled game functions run as "
-    "compiled source instead of translated code, in its fast mode (it starts with Vulkan). Experimental. Setup takes "
+    "compiled source instead of translated code, in its fast mode (it starts with Vulkan). Setup takes "
     "about an hour longer (measured on a busy Mac; less on a quiet one), needs about 4 GB free while it builds and "
     "about 800 MB afterwards, uses up to about 4.5 GB of memory, and downloads the decompilation's source (about "
     "17 MB) from GitHub. Randomized games play in the recompiled version only.")
