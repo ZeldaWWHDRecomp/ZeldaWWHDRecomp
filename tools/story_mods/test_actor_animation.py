@@ -116,11 +116,12 @@ class AnimationTests(unittest.TestCase):
         with self.assertRaisesRegex(actor_model.BuildError, 'more than 64 clips'):
             animation.clips(named(65))
 
-    def test_empty_clips_clears_template(self):
+    def test_no_clips_gives_rest(self):
+        # without clips of its own the model gets "rest", its bind pose: the game poses joints only while a clip plays
         data, _ = fake_bfres(); model = fixture(); model['document']['animations'] = []
         out = animation.append_clips(data, model)
-        self.assertEqual(struct.unpack_from('>I', out, 0x28)[0], 0)
-        self.assertEqual(animation.inspect_clips(model), [])
+        self.assertEqual(struct.unpack_from('>H', out, 0x54)[0], 1)
+        self.assertEqual(animation.inspect_clips(model), [{'name': 'rest', 'frames': 2}])
 
 
 if __name__ == '__main__': unittest.main()

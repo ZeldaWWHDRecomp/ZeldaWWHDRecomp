@@ -97,6 +97,20 @@ class SkinTests(unittest.TestCase):
         for _,clip in clips:
             self.assertEqual(result[clip:clip+4],b'FSKA');self.assertEqual(f.rel(clip+0x24),sk)
 
+    def test_model_without_clips_gets_rest(self):
+        # the game poses a model's joints only while a clip plays: a skinned model without clips gets "rest", its bind pose
+        import json
+        data=asset.make();n=struct.unpack_from('<I',data,12)[0];doc=json.loads(data[20:20+n]);doc.pop('animations')
+        text=json.dumps(doc,separators=(',',':')).encode();text+=b' '*(-len(text)%4);rest=data[20+n:]
+        body=struct.pack('<I4s',len(text),b'JSON')+text+rest;plain=b'glTF'+struct.pack('<II',2,12+len(body))+body
+        model,info=self.parse(plain)
+        self.assertEqual(info['clips'],[{'name':'rest','frames':2}])
+        result=skin.build_bfres(template(),model,'original_skin');f=skin.base.Bfres(result)
+        clips=f.dict(f.rel(0x28));self.assertEqual([x[0] for x in clips],['rest']);self.assertEqual(f.u16(0x54),1)
+        self.assertEqual(result[clips[0][1]:clips[0][1]+4],b'FSKA')
+        # a model with clips of its own gets no rest clip
+        model,info=self.parse(asset.make());self.assertNotIn('rest',[c['name'] for c in info['clips']])
+
     def test_joint_rotation_changes_blended_vertex(self):
         model,_=self.parse(asset.make());vertex=next(i for i,p in enumerate(model['influences']) if p[0][1]>0 and p[1][1]>0)
         p=model['geometry'][0][vertex];pair=model['influences'][vertex]

@@ -7,6 +7,10 @@
 #include <map>
 namespace skinned_models {
 struct Clip {std::string name;unsigned frames=0;};
+// A skinned model without clips gets one, "rest": its bind pose, two frames (actor_animation.py REST_CLIP, REST_END). The
+// game's animation player (mDoExt_McaMorf) poses a model's joints only while it plays a clip; without one, code's poses
+// (wwhd_actor_pose) and the searchlight's head never reached the picture.
+inline constexpr const char* kRestClip="rest";inline constexpr unsigned kRestFrames=2;
 struct ModelInfo:static_models::ModelInfo {unsigned joints=0;float reach=0;std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;std::vector<Clip> clips;};
 namespace detail {
 using mods::json::Value;
@@ -81,6 +85,7 @@ inline bool validate_glb(std::span<const uint8_t>b,ModelInfo&info,std::string&wh
         }
         if(last<=0||last>31)return fail("clip duration invalid");const double rounded=std::ceil(last*30-1e-5);if(rounded<1||rounded>900)return fail("clip exceeds 900 frame duration");const unsigned end=unsigned(rounded);sampled_bytes+=uint64_t(end+2)*component_count*4;if(sampled_bytes>2*1024*1024)return fail("sampled clips exceed 2 MiB");clips.push_back({name,end+1});
     }
+    if(clips.empty())clips.push_back({kRestClip,kRestFrames});
     for(const auto&image:doc.get("images").array)if(image.object.contains("uri"))return fail("embedded skin texture required");
     // Validate every static field using the existing strict parser. Skin/clip fields
     // are removed only after independent checks; the original BIN remains unchanged.

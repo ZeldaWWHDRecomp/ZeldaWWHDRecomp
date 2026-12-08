@@ -297,7 +297,7 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
         one = skin.build_bfres(skin_template(), model, 'repro')
         two = skin.build_bfres(skin_template(), parse(data)[0], 'repro')
         self.assertEqual(one, two)
-        # no clips and identity bind rotations: only exact float arithmetic, the same bytes on every platform
+        # no clips of its own (the rest clip only) and identity bind rotations: only exact float arithmetic, the same bytes on every platform
         self.assertEqual(hashlib.sha256(one).hexdigest(), REPRODUCIBLE_SHA256)
 
     def test_refusals_with_clear_messages(self):
@@ -372,7 +372,7 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
             self.assertEqual(json.loads(pathlib.Path(out + '.json').read_text())['archive_sha256'], hashlib.sha256(pathlib.Path(out).read_bytes()).hexdigest())
 
 
-REPRODUCIBLE_SHA256 = 'd535e98bce708bb8e94eb06818b8a2d22b5114cf7116fb7c84fe63a56e6e5f64'
+REPRODUCIBLE_SHA256 = '89992aecf851b2d06d33a5b7cb3f7c7b76b90219a0b780a04804cd69b9950864'
 
 
 def pictures_file(entries):
