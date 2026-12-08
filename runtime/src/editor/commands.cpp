@@ -115,6 +115,16 @@ const std::vector<CommandInfo> kCommands = {
      {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
     {"set_mark_checks", "Whether check_marks runs by itself after each room reload and stage rebuild (its summary goes to the log), and how long the background game waits for more checks.",
      {{"after_reload", "boolean", ""}, {"keep_minutes", "integer", "minutes the background game stays up after its last check (1..60, default 5)"}}},
+    {"background_game", "The background game for agents (the same build and mod files, hidden and muted, its own save, data and settings; the player's game and saves are never touched): start (or reuse) it, its status, stop. It has an MCP interface of its own: start answers with its url, port and token once it is ready, and every editor command works there (warp, set_time, set_stage_switch, view_mark, screenshot, read_state, open_view/snapshot_view, refresh). One agent at a time holds a claim (renewed by each call that gives it, for `seconds`); only it gets the port and token. The game stays up keep_minutes after the last agent call.",
+     {{"action", "string", "start, status or stop", true}, {"claim", "string", "the claim start gave you (status renews it, stop needs it)"},
+      {"seconds", "number", "how long the claim lasts without a call (30..3600, default 300)"}, {"mod", "string", "default: the open mod"}}},
+    {"test_background_game", "Tests the background game on this computer (Windows too): starts it fresh, sends it to where Link is for one picture, and quits it; each step (OK or FAILED, its time and what it said) goes into a report file (the answer's \"report\") and the log. Answers at once; the report fills in within a minute or two.",
+     {{"mod", "string", "default: the open mod"}}},
+    {"open_view", "A view for pictures (an agent's camera): eye, target, field of view and picture size; snapshot_view takes its picture (the editor's camera goes there and comes back). Meant for the background game (background_game), where nobody watches the screen.",
+     {{"eye", "point", "", true}, {"target", "point", "", true}, {"fovy", "number", "degrees (default: the camera's own)"}, {"w", "integer", "picture width (default 1280)"}, {"h", "integer", "picture height (default 720)"}}},
+    {"set_view", "Changes a view's eye, target or field of view.", {{"id", "integer", "", true}, {"eye", "point", ""}, {"target", "point", ""}, {"fovy", "number", ""}}},
+    {"snapshot_view", "A picture of a view now: the path of its PNG.", {{"id", "integer", "", true}}},
+    {"close_view", "Forgets a view.", {{"id", "integer", "", true}}},
     {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
      {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
     {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
@@ -1210,6 +1220,7 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
     if (!ok) out["error"] = why.empty() ? std::string("failed") : why;
     if (!log) return out;
     if (ok && host_ && (command == "reload_room" || command == "rebuild_stages")) host_->after_reload(open_);
+    if (ok && host_ && command == "open_mod") host_->mod_opened(open_);
     // wait_marks over MCP looks every quarter second: only an answer with marks (or a failure) goes into the log
     if (command == "wait_marks" && ok && out.get("result").get("marks").array.empty()) return out;
     note(command, params, out, source);
@@ -2144,6 +2155,83 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
         r["requested"] = true;
         r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "background_game") {
+        if (!host_) return why = "the game is not running", r;
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        const double seconds = p.get("seconds").type == Value::Number ? p.get("seconds").number : 300;
+        if (!(seconds >= 30 && seconds <= 3600)) return why = "seconds is 30..3600", r;
+        if (!host_->background_game(mod, p.get("action").string(), p.get("claim").string(), seconds, r, why)) return r;
+        ok = true;
+        return r;
+    }
+    if (command == "test_background_game") {
+        if (!host_) return why = "the game is not running", r;
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        if (!host_->test_background(mod, r, why)) return r;
+        ok = true;
+        return r;
+    }
+    if (command == "open_view" || command == "set_view" || command == "snapshot_view" || command == "close_view") {
+        auto point = [](const Value& v, WorldPoint& w) {
+            if (v.get("x").type != Value::Number || v.get("y").type != Value::Number || v.get("z").type != Value::Number) return false;
+            w = {float(v.get("x").number), float(v.get("y").number), float(v.get("z").number)};
+            return true;
+        };
+        WorldPoint e, t;
+        if (command == "open_view") {
+            if (!point(p.get("eye"), e) || !point(p.get("target"), t)) return why = "eye and target are points {x, y, z}", r;
+            const double w = p.get("w").type == Value::Number ? p.get("w").number : 1280, h = p.get("h").type == Value::Number ? p.get("h").number : 720;
+            if (!(w >= 16 && w <= 3840 && h >= 16 && h <= 2160)) return why = "w is 16..3840 and h 16..2160", r;
+            Value v;
+            v["eye"] = p.get("eye"), v["target"] = p.get("target"), v["fovy"] = p.get("fovy").type == Value::Number ? p.get("fovy").number : 0.0;
+            v["w"] = w, v["h"] = h, v["shots"] = 0;
+            const int id = next_view_++;
+            views_[id] = v;
+            r["id"] = id;
+            r["view"] = v;
+            ok = true;
+            return r;
+        }
+        const int id = int(p.get("id").number);
+        auto it = views_.find(id);
+        if (it == views_.end()) return why = "no view " + std::to_string(id) + " (open_view)", r;
+        Value& v = it->second;
+        if (command == "close_view") {
+            views_.erase(it);
+            ok = true;
+            return r;
+        }
+        if (command == "set_view") {
+            if (p.get("eye").type != Value::Null) {
+                if (!point(p.get("eye"), e)) return why = "eye is a point {x, y, z}", r;
+                v["eye"] = p.get("eye");
+            }
+            if (p.get("target").type != Value::Null) {
+                if (!point(p.get("target"), t)) return why = "target is a point {x, y, z}", r;
+                v["target"] = p.get("target");
+            }
+            if (p.get("fovy").type == Value::Number) v["fovy"] = p.get("fovy").number;
+            r["view"] = v;
+            ok = true;
+            return r;
+        }
+        // snapshot_view
+        if (!host_) return why = "the game is not running", r;
+        point(v.get("eye"), e), point(v.get("target"), t);
+        const std::string dir = open_.empty() ? std::string() : host_->marks_dir(open_);
+        if (dir.empty()) return why = "open a mod first (the pictures go into its data folder)", r;
+        const int n = int(v.get("shots").number) + 1;
+        const std::string path = (fs::path(dir) / "views" / ("view-" + std::to_string(id) + "-" + std::to_string(n) + ".png")).string();
+        if (!host_->snapshot(e, t, float(v.get("fovy").number), unsigned(v.get("w").number), unsigned(v.get("h").number), path, why)) return r;
+        v["shots"] = n;
+        r["picture"] = path;
+        const Place link = host_->link();
+        r["stage"] = link.stage, r["room"] = link.room;
         ok = true;
         return r;
     }

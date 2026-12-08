@@ -11,6 +11,7 @@
 #include "editor/demo_names.h"
 #include "editor/stage_files.h"
 #include "editor/marks.h"
+#include "editor/bg_game.h"
 #include "mods/story_world_manifest.h"
 
 #include <algorithm>
@@ -183,6 +184,21 @@ struct FakeHost : editor::Host {
         return true;
     }
     void set_auto_check(bool on) override { auto_on = on; }
+    // agents: background_game's answers; snapshot writes a small file where asked
+    std::string bg_action, bg_claim;
+    bool background_game(const std::string&, const std::string& action, const std::string& claim, double seconds, editor::Value& out, std::string& why) override {
+        bg_action = action, bg_claim = claim;
+        if (action == "start") return out["claim"] = "c1", out["port"] = 47800, out["claim_seconds"] = seconds, true;
+        if (claim != "c1") return why = "another agent uses the background game", false;
+        return out["ready"] = true, true;
+    }
+    std::vector<std::string> shots;
+    bool snapshot(const editor::WorldPoint&, const editor::WorldPoint&, float fovy, unsigned w, unsigned h, const std::string& path, std::string&) override {
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+        std::ofstream(path) << "png " << w << "x" << h << " fovy " << fovy;
+        shots.push_back(path);
+        return true;
+    }
     bool auto_check() override { return auto_on; }
     bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
     bool give_item(uint8_t item, std::string&) override { given = item; return true; }
@@ -1366,6 +1382,60 @@ void marks_commands() {
         const uint8_t bytes[] = {0x00, 0xA7, 0xFF};
         CHECK(editor::marks::hex(bytes, 3) == "00a7ff" && editor::marks::unhex("00a7ff", back) && back.size() == 3 && back[1] == 0xA7 && !editor::marks::unhex("0g", back));
         CHECK(editor::marks::check_state(false, 0.5) == "open" && editor::marks::check_state(true, 0.01) == "unchanged" && editor::marks::check_state(true, 0.05) == "changed");
+    }
+    // agents: background_game passes its action, claim and seconds; views: open, set, snapshot (a file each), close
+    r = s.run("background_game", params(R"({"action": "start"})"));
+    CHECK(ok(r) && host.bg_action == "start" && r.get("result").get("claim").string() == "c1" && r.get("result").get("claim_seconds").number == 300);
+    CHECK(!ok(s.run("background_game", params(R"({"action": "status", "claim": "other"})"))));
+    CHECK(ok(s.run("background_game", params(R"({"action": "status", "claim": "c1"})"))) && host.bg_claim == "c1");
+    CHECK(!ok(s.run("background_game", params(R"({"action": "start", "seconds": 5})"))));
+    r = s.run("open_view", params(R"({"eye": {"x": 0, "y": 100, "z": 500}, "target": {"x": 0, "y": 50, "z": 0}, "fovy": 50, "w": 640, "h": 360})"));
+    CHECK(ok(r) && r.get("result").get("id").number == 1);
+    CHECK(!ok(s.run("open_view", params(R"({"eye": {"x": 0}, "target": {"x": 0, "y": 0, "z": 0}})"))));
+    CHECK(ok(s.run("set_view", params(R"({"id": 1, "fovy": 40})"))));
+    r = s.run("snapshot_view", params(R"({"id": 1})"));
+    CHECK(ok(r) && r.get("result").get("picture").string().find("view-1-1.png") != std::string::npos && fs::exists(r.get("result").get("picture").string()));
+    r = s.run("snapshot_view", params(R"({"id": 1})"));
+    CHECK(ok(r) && r.get("result").get("picture").string().find("view-1-2.png") != std::string::npos);
+    {
+        std::ifstream in(host.shots.back());
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(text == "png 640x360 fovy 40");
+    }
+    CHECK(ok(s.run("close_view", params(R"({"id": 1})"))) && !ok(s.run("snapshot_view", params(R"({"id": 1})"))));
+    // the background game's Windows parts (run everywhere): quoting as the MSVC runtime reads it back, the environment
+    // block, how the manager folder is shared, the Data clone, the test report
+    {
+        namespace bg = editor::bg_game;
+        CHECK(bg::quote_argument("plain") == "\"plain\"");
+        CHECK(bg::quote_argument("C:\\Program Files\\wwhd\\") == "\"C:\\Program Files\\wwhd\\\\\"");
+        CHECK(bg::quote_argument("say \"hi\"") == "\"say \\\"hi\\\"\"");
+        CHECK(bg::quote_argument("a\\\"b") == "\"a\\\\\\\"b\"");
+        CHECK(bg::command_line({"wwhd.exe", "--save", "D:\\my saves"}) == "\"wwhd.exe\" \"--save\" \"D:\\my saves\"");
+        const std::string block = bg::environment_block({{"b", "2"}, {"A", "1"}, {"C", "x=y"}, {"bad=name", "z"}});
+        CHECK(block == std::string("A=1\0b=2\0C=x=y\0\0", 15));
+        CHECK(bg::environment_block({}) == std::string("\0\0", 2));
+        const auto plan = bg::plan_manager({{"Data", true}, {"Mods", true}, {"profiles.json", false}, {"GuestBuild", true}, {"log.txt", false}}, true);
+        CHECK(plan.size() == 5 && plan[0].how == bg::Share::kSkip && plan[1].how == bg::Share::kJunction && plan[2].how == bg::Share::kCopy &&
+              plan[3].how == bg::Share::kJunction && plan[4].how == bg::Share::kCopy);
+        CHECK(bg::plan_manager({{"Mods", true}}, false)[0].how == bg::Share::kSymlink && std::string(bg::share_name(bg::Share::kJunction)) == "junction");
+        const fs::path from = fs::temp_directory_path() / "wwhd_bg_clone_from", to = fs::temp_directory_path() / "wwhd_bg_clone_to";
+        fs::remove_all(from), fs::remove_all(to);
+        fs::create_directories(from / "story-notebook" / "layout-cache");
+        fs::create_directories(from / "editor-marks");
+        std::ofstream(from / "story-notebook" / "layout-cache" / "a.szs") << "layout";
+        std::ofstream(from / "editor-marks" / "marks.json") << "{}";
+        std::ofstream(from / "top.json") << "{}";
+        auto res = bg::clone_tree(from, to, true, {"editor-marks"});
+        CHECK(res.files == 2 && res.linked + res.copied == 2 && !res.failed && fs::exists(to / "story-notebook" / "layout-cache" / "a.szs") && !fs::exists(to / "editor-marks"));
+        res = bg::clone_tree(from, to, false, {"editor-marks"});
+        CHECK(res.files == 2 && res.copied == 0);  // kept from the last time
+        fs::remove_all(from), fs::remove_all(to);
+        const std::string rep = bg::report_text({{"start the game", true, 1200, "pid 42"}, {"ready", false, 90000, "no answer"}});
+        CHECK(rep.find("OK         1200 ms  start the game  pid 42") != std::string::npos && rep.find("FAILED") != std::string::npos &&
+              rep.find("did not work") != std::string::npos);
+        CHECK(bg::report_text({{"start the game", true, 1, ""}}, false).find("Still running") != std::string::npos);
+        CHECK(bg::report_text({{"start the game", true, 1, ""}}, true).find("works here") != std::string::npos);
     }
     // the pure parts
     CHECK(editor::marks::clean_note("  a\tb\r\nc  ") == "a b  c");
