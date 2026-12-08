@@ -89,6 +89,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../input.h"
 #include "../input_map.h"
 #include "../mods/climb.h"
+#include "../editor/editor_game.h"
 #include "../mods/mods.h"
 #include "../mods/camera_mouse.h"
 #include "../mods/player_name.h"
@@ -4245,6 +4246,7 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kVolumeUp: audio::set_master_volume(std::min(1.0f, audio::master_volume() + 0.05f)); break;
         case kAimStick: ss::notice(mods::switch_aim_stick()); break;  // #666: saved; the next pad read uses it
         case kShowHud: mods::hud_show_all(); break;  // #453: the faded HUD for 5 s (the next logic step)
+        case kMark: editor::start_mark(); break;    // the world editor's test mode: a note on the spot shown (marks.h)
         default: break;
         }
         hostui::graphics_changed();

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -640,6 +641,30 @@ bool Handler::check_paths(const std::string& command, Value& args, std::string& 
 }
 
 Value Handler::call_tool(const std::string& name, const Value& args_in) {
+    if (name == "wait_marks") {
+        // marks.h: the call waits (outside the call lock) until the mod has a mark newer than `after`, looking every quarter
+        // second; a mark from the Mark shortcut or add_mark ends it
+        const Value& s = args_in.get("seconds");
+        const double seconds = s.type == Value::Number ? s.number : 30;
+        if (!(seconds >= 1 && seconds <= 120)) return tool_result(text_content("seconds is 1..120"), true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int64_t(seconds * 1000));
+        for (;;) {
+            Value r;
+            {
+                std::lock_guard<std::mutex> lk(call_mu_);
+                ++calls_;
+                Value args = args_in;
+                if (args.type == Value::Null) args.type = Value::Object;
+                r = backend_.run(name, args);
+            }
+            const bool ok = r.get("ok").type == Value::Bool && r.get("ok").boolean;
+            if (!ok) return tool_result(text_content(r.get("error").string("failed")), true);
+            if (!r.get("result").get("marks").array.empty() || std::chrono::steady_clock::now() >= until) {
+                return tool_result(text_content(mods::json::dump(r.get("result"))), false);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    }
     std::lock_guard<std::mutex> lk(call_mu_);
     ++calls_;
     Value args = args_in;

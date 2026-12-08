@@ -6,6 +6,7 @@
 #include "../runtime.h"
 #include "../input.h"
 #include "../controller_reapply.h"
+#include "../editor/editor_game.h"
 #include "../mods/story_notebook.h"
 #include "../mods/story_bag.h"
 #include "../mods/game_settings_page.h"
@@ -132,6 +133,7 @@ HLE(vpad, VPADRead) {
 #endif
     if (!repeat) mods::one_screen_pad(p);  // One screen: Minus pauses as Plus (Off-TV Play has no TV to switch to)
     if (!repeat) mods::pad_play_rules(p);  // L and d-pad down by whether Link plays (input_map::play_buttons)
+    if (!repeat && editor::enabled()) editor::mark_touch(p.touch, p.tx, p.ty);  // the editor's test mode: a held corner marks
     mods::guest_gamepad_touch(p, repeat);  // a finger on a code mod's GamePad claim is the mod's only
     const uint32_t live_virt = p.virt;  // the virtual inputs (Jump, moon jump) as read now: not on a stale repeat
     const bool live = !repeat;
