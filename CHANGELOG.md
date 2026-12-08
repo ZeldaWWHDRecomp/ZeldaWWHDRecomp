@@ -21,6 +21,13 @@ what is on `devel` and not released yet (also in the
   "Step n of m" label (a 39-letter name made the line unreadable). The markers and the label now have a line of their
   own under the name, so the name gets the whole width; only a name longer than that is cut. A tracked step with no
   place on the chart says so beside its place's name, as the page's text promised.
+- **Mods: a data searchlight that finds Link now holds on him.** It kept sweeping its path through the catch and no
+  alarm sounded. Now it does what the Forsaken Fortress's searchlight does: it stops, turns to Link and follows him
+  while he runs, and the alarm sounds, before the catch. Its lamp also turns toward its path the fortress's way (eased,
+  rounding the corners) instead of jumping to the point. Its beam now stops at the first wall, floor or roof in its way
+  and the spot lies there, and Link is found anywhere in the beam (the fortress's 4.6 m catch capsule from the lamp to
+  the spot) rather than only around a spot at its path's height: a wall that stops the beam hides him, and standing
+  still in a barrel hides him, as the docs said.
 
 ## v0.6.1
 

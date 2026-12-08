@@ -12,7 +12,11 @@ namespace {
 // HD (d_a_obj_search.cpp's externals): dComIfGp_getPlay, fopAcM_orderOtherEvent2, the event manager's getMyStaffId,
 // endCheckOld, cutEnd and getEventIdx, mDoAud_bgmStop (the alarm, started as an SE), dComIfGp_setNextStage
 const uint32_t kGetPlay = GC(0x025200D4), kOrder = GC(0x025D77DC), kStaff = GC(0x02542D88), kEndCheck = GC(0x0254457C),
-               kCutEnd = GC(0x02543280), kEventIdx = GC(0x02543F10), kSeStop = GC(0x025E1AE0), kNextStage = GC(0x0252012C);
+               kCutEnd = GC(0x02543280), kEventIdx = GC(0x02543F10), kSeStop = GC(0x025E1AE0), kNextStage = GC(0x0252012C),
+               kBgmStart = GC(0x025E1988),  // mDoAud_bgmStart: the alarm (modeFindInit)
+               kLinChkCt = GC(0x02008FEC), kLinChkSet = GC(0x024F1AFC), kLineCross = GC(0x02008860), kLinChkDtor = GC(0x02008B4C);
+// the line check's work (a dBgS_LinChk, 0x6C bytes) and its two points, after the names in the scratch
+constexpr uint32_t kLinWork = 0x40, kLinA = 0xB0, kLinB = 0xC0;
 constexpr const char* kNames[3] = {"Search_Light_Find", "Search_Light_Find_With_Barrel", "Search_Light_Find_Wall"};
 constexpr uint32_t kAlarm = 0x834;
 // dComIfGp_getPlay gives g_dComIfG_gameInfo (its play +0x12A0): the event manager +0x52C4, the player +0x5B34 (GI: moved in
@@ -49,6 +53,30 @@ void finish(const char* why) {
 }  // namespace
 
 void configure(uint32_t scratch) { g_scratch = scratch; }
+
+bool line_cross(Cpu* c, const float a[3], const float b[3], float hit[3]) {
+    for (int k = 0; k < 3; ++k) hit[k] = b[k];
+    if (!g_scratch) return false;
+    const uint32_t play = call(c, kGetPlay, {});
+    if (!play) return false;
+    const uint32_t q = g_scratch + kLinWork;
+    for (int k = 0; k < 3; ++k) stf32(g_scratch + kLinA + uint32_t(k) * 4, a[k]), stf32(g_scratch + kLinB + uint32_t(k) * 4, b[k]);
+    // d_a_obj_search player_check: cBgS_LinChk's constructor, then the dBgS_LinChk's parts by hand (its pass checks, their
+    // vtables, nothing passes through but the camera, the background group 3), Set, LineCross; the cross point is the
+    // line's end (mLin end, +0x30) after it; the destructor with the vtables put back
+    call(c, kLinChkCt, {q});
+    st32(q + 0x00, q + 0x58), st32(q + 0x04, q + 0x64), st32(q + 0x10, GD(0x1002EF34)), st32(q + 0x20, GD(0x1002EF44));
+    st32(q + 0x58, GD(0x1002EF64));
+    for (uint32_t k = 0x5C; k <= 0x62; ++k) st8(q + k, k == 0x5D ? 1 : 0);  // mbCamThrough (0x5D) on, the rest off
+    st32(q + 0x64, GD(0x1002EF54)), st32(q + 0x68, 3);
+    call(c, kLinChkSet, {q, g_scratch + kLinA, g_scratch + kLinB, 0});
+    const bool crossed = (call(c, kLineCross, {play + GI(0x12A0), q}) & 0xFF) != 0;
+    if (crossed)
+        for (int k = 0; k < 3; ++k) hit[k] = u32_as_f32(ld32(q + 0x30 + uint32_t(k) * 4));
+    st32(q + 0x58, GD(0x1002EEE4)), st32(q + 0x64, GD(0x1002EEA4)), st32(q + 0x20, GD(0x1002EE94));
+    call(c, kLinChkDtor, {q, 0});
+    return crossed;
+}
 bool active() {
     std::lock_guard l(g_mu);
     return g_phase != Phase::Idle;
@@ -69,6 +97,9 @@ bool start(Cpu* c, const Request& r, std::string& why) {
     g_req = r;
     g_phase = Phase::Ordering, g_steps = 0;
     g_yaw = int16_t(ld16(ld32(play + GI(0x5B34)) + 0x32A));
+    // the alarm, as the fortress's lamp sounds it the moment it finds Link (modeFindInit: mDoAud_bgmStart(0x834) unless its
+    // event already runs); it stops when the catch event ends (below)
+    if (ld16(r.lamp + kEventCommand) != 2) call(c, kBgmStart, {kAlarm});
     LOG("[search_find] the lamp %08X catches Link: he goes to %s room %u point %u", r.lamp, r.stage.c_str(), r.room, r.point);
     return true;
 }
@@ -76,7 +107,7 @@ bool start(Cpu* c, const Request& r, std::string& why) {
 void tick(Cpu* c) {
     std::lock_guard l(g_mu);
     if (g_phase == Phase::Idle) return;
-    if (!lamp_alive()) return finish("the lamp is gone: the catch stops");
+    if (!lamp_alive()) return call(c, kSeStop, {kAlarm, 20}), finish("the lamp is gone: the catch stops");
     const uint32_t play = call(c, kGetPlay, {}), link = play ? ld32(play + GI(0x5B34)) : 0;
     if (!link) return finish("Link is gone: the catch stops");
     const uint32_t evm = play + GI(0x52C4), status = ld32(play + GI(0x5CD8));
@@ -85,7 +116,7 @@ void tick(Cpu* c) {
             g_phase = Phase::Event;
             LOG("[search_find] the lamp's event %s runs (after %u steps)", g_name, g_steps);
         } else {
-            if (++g_steps > 90) return finish("the catch event was not taken in 3 s (another event runs, or the stage has no catch events: \"search_events\": true)");
+            if (++g_steps > 90) return call(c, kSeStop, {kAlarm, 20}), finish("the catch event was not taken in 3 s (another event runs, or the stage has no catch events: \"search_events\": true)");
             // the game's choice: in a barrel, with his back to a wall, or plain (modeFind)
             g_name = u32_as_f32(ld32(link + kGrabOffset)) < 0.f ? kNames[1] : (status & 1) ? kNames[2] : kNames[0];
             call(c, kOrder, {g_req.lamp, scratch_string(g_name), 1, 0xFFFF});
