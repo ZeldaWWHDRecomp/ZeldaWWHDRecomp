@@ -168,6 +168,18 @@ your saves and settings (the Android device prepares the game again when an upda
    meanwhile, and **Pause setup** stops it safely.
 4. When it says the setup is complete, tap **Play current build**.
 
+**If setup keeps starting over** (it repeats the same step, or says it stopped after Android ended it several
+times): Android, or the phone maker's battery saver, ends setup's process, most often for memory while it compiles.
+Setup notices this: after the first time it compiles with one process instead of several (less memory), and after
+three times in the same step it stops and says why instead of starting over again. Then:
+- allow the app to run without restrictions: on Xiaomi/POCO/Redmi (MIUI, HyperOS) **Settings > Apps > Manage apps >
+  Wind Waker HD > Battery saver > No restrictions**, and turn **Autostart** on; on other phones turn off battery
+  optimization for the app;
+- close other apps, keep the phone charging and the setup screen open, then tap **Continue**.
+
+**Share log** in the setup app shares setup's own log (`setup.log`, the run before as `setup-previous.log`): each
+run, each step, and each time Android ended setup with the reason Android recorded.
+
 Code mods (for example the story quests) need the game built with code-mod support: turn on
 **Code mods** in the setup app, before or after the first setup. See
 [Choosing code-mod support](setup-code-mods.md#android).

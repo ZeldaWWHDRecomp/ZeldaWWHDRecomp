@@ -30,6 +30,11 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Android setup no longer starts over endlessly** (#999). When Android (or a phone maker's battery saver, as on
+  MIUI) ended setup's process, setup restarted the interrupted step from its start without a word, again and again.
+  Now it notices each end and logs it with Android's reason; after an end while compiling it compiles with one process
+  (less memory); after three ends in the same step it stops and says what to do (Continue tries again). Setup keeps
+  its own log, and **Share log** in the setup app shares it.
 - **Windows setup: switching to the decomp version no longer stops with "the compiler (llvm-mingw) has no
   bin/libLLVM-*.dll"** (#997). Setup now checks the compiler folder it downloaded before using it; when a file it needs
   is missing (most often moved to quarantine by an antivirus program after the compiler was unpacked), it says so and

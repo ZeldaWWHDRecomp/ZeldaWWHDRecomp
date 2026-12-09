@@ -154,6 +154,7 @@ public final class SetupPolicy {
 
     public static String description(String reason) {
         if ("manual".equals(reason)) return "Paused by you";
+        if ("killed".equals(reason)) return "Stopped after Android ended setup several times in a row";
         if ("heat".equals(reason)) return "Waiting for the Android device to cool down";
         if ("critical".equals(reason)) return "Paused because Android reports the device as critically hot";
         if ("battery".equals(reason)) return "Waiting for charging or at least 30% battery";
