@@ -195,11 +195,19 @@ antivirus program locking a file or moving it to quarantine, and a full disk. Th
    `data\toolchain\` and is used again, so only the unpacking repeats.
 2. Unpack the compiler yourself and point setup at it (below).
 
+### A compiler folder that lost files
+
+Setup checks the compiler it downloaded each time it uses it. When one of the files it runs is gone (an antivirus
+program moved `bin\libLLVM-*.dll` to quarantine, a removal stopped halfway), it says so and gets the compiler again
+(issue #997). If the file disappears again right after unpacking, setup stops with the antivirus hint below.
+
 ### Using a compiler you unpacked yourself (`WWHD_TOOLCHAIN_DIR`)
 
 `WWHD_TOOLCHAIN_DIR` points setup at an already unpacked copy of the **same pinned compiler**; setup then
-neither downloads nor unpacks one. CI uses it too. Setup uses that folder as it is and does not check it
-against the pin, so it must come from exactly the archive in `toolchains.json` (the `url` of the
+neither downloads nor unpacks one. CI uses it too. Setup uses that folder as it is: it only checks that the
+files it runs are there (the compiler programs, `llvm-ar` and the LLVM library `bin\libLLVM-*.dll`, which the
+decomp version needs) and stops with the missing file named otherwise. It does not check it against the pin, so
+it must come from exactly the archive in `toolchains.json` (the `url` of the
 `llvm-mingw-20260922-ucrt-x86_64` entry, or `…-aarch64` on Windows on ARM). Keep the folder afterwards:
 guest mod builds use the compiler from it.
 
