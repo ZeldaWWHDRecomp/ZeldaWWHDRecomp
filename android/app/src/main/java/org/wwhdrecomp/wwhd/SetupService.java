@@ -265,7 +265,9 @@ public class SetupService extends Service {
             SetupLog.line(this, "stage " + now + (resources == null ? "" : " (peak memory so far: setup worker " +
                 (resources.optLong("worker_peak_rss_bytes") >> 20) + " MB, largest finished child " +
                 (resources.optLong("largest_reaped_child_peak_rss_bytes") >> 20) + " MB)"));
-        } catch (Exception ignored) { }
+        } catch (Exception failure) {
+            Log.w("wwhd-setup", "setup.log: cannot read the stage", failure);  // (the emulator run logged no stage lines)
+        }
     }
 
     /** (#999) The stage the job was at when its last run ended ("" unknown): the setup worker's last event. */
@@ -309,7 +311,7 @@ public class SetupService extends Service {
         SetupStore.write(new File(active, SetupRestartPolicy.RESTARTS),
             new JSONObject().put("schema", 1).put("stage", record.stage).put("kills", record.kills));
         String[] why = SetupLog.lastExit(this, started);
-        String label = stage.isEmpty() ? "setup" : SetupPresentation.stageLabel(stage);
+        String label = stage.isEmpty() ? "getting setup ready" : SetupPresentation.stageLabel(stage);  // (no stage yet: the preparing step)
         SetupLog.line(this, "the previous setup run was ended by Android during \u201c" + label + "\u201d (" + record.kills +
             " in a row in this stage; " + (why[1].isEmpty() ? "Android kept no record of why" : why[1]) + ")");
         File stageLog = SetupLog.newestLog(new File(active, "checkpoints"));
@@ -337,7 +339,7 @@ public class SetupService extends Service {
         SetupRestartPolicy.Record chain = restarts(active);
         SetupLog.line(this, "setup run starts (app " + BuildConfig.VERSION_NAME + ", Android " + Build.VERSION.RELEASE + ", " +
             Build.MANUFACTURER + " " + Build.MODEL + (chain == null ? "" : "; after " + chain.kills + " end(s) by Android in " +
-            chain.stage) + ")");
+            (chain.stage.isEmpty() ? "the preparing step" : chain.stage)) + ")");
         host("preparing", null, null);
         running = true;
         holdWake();
