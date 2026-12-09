@@ -2,6 +2,7 @@
 #include "item_icons.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -427,6 +428,44 @@ Bytes extend_pack(const Bytes& pack, const std::vector<Bytes>& icons) {
     return pack_archive(members);
 }
 
+Bytes compose(const Bytes& game, const Bytes& overlay, uint32_t tint) {
+    const size_t n = size_t(kIconSize) * kIconSize * 4;
+    if (game.size() != n || overlay.size() != n) fail("a mode's icon needs two 128 x 128 pictures");
+    const float t[3] = {float(tint >> 16 & 0xFF), float(tint >> 8 & 0xFF), float(tint & 0xFF)};
+    Bytes out(n);
+    for (size_t i = 0; i < n; i += 4) {
+        // the game's colours turned toward the tint, their shading kept: its brightness times the tint (a quarter of its own
+        // colour left), white staying white; then the overlay over it by its alpha
+        const float l = (0.299f * game[i] + 0.587f * game[i + 1] + 0.114f * game[i + 2]) / 255.0f;
+        const float a = overlay[i + 3] / 255.0f;
+        for (unsigned k = 0; k < 3; k++) {
+            const float toward = std::min(255.0f, l * t[k] * 1.15f + l * l * 40.0f);
+            const float g = 0.25f * game[i + k] + 0.75f * toward;
+            out[i + k] = uint8_t(std::lround(std::min(255.0f, g * (1 - a) + overlay[i + k] * a)));
+        }
+        out[i + 3] = std::max(game[i + 3], overlay[i + 3]);
+    }
+    return out;
+}
+
+namespace {
+Bytes (*g_decode)(const Bytes&, uint32_t&, uint32_t&) = nullptr;
+}
+void set_decoder(Bytes (*decode)(const Bytes& flim, uint32_t& width, uint32_t& height)) { g_decode = decode; }
+Bytes game_icon(const Bytes& pack, int frame) {
+    if (!g_decode) fail("no texture decoder");
+    const std::map<std::string, Bytes> members = read_sarc(pack);
+    const auto it = members.find(kMember);
+    if (it == members.end()) fail(std::string("no ") + kMember + " in the pack");
+    const std::map<std::string, Bytes> files = read_sarc(yaz0_decode(it->second));
+    const auto f = files.find("timg/" + icon_name(frame));
+    if (f == files.end()) fail("no icon of frame " + std::to_string(frame));
+    uint32_t w = 0, h = 0;
+    Bytes rgba = g_decode(f->second, w, h);
+    if (w != uint32_t(kIconSize) || h != uint32_t(kIconSize) || rgba.size() != size_t(w) * h * 4) fail("the game's icon is not 128 x 128");
+    return rgba;
+}
+
 Bytes pack_archive(const std::map<std::string, Bytes>& members) {
     return sarc_with(members, [](const std::string&, const Bytes&) -> uint32_t { return 0x2000; });
 }
@@ -502,7 +541,7 @@ std::string pack_for(const std::string& guest, const std::string& host_path) {
         uint64_t h = fnv(0xCBF29CE484222325ull, pack.data(), pack.size());
         h = fnv(h, &kVersion, sizeof kVersion);
         for (const Item& it : g_items) {
-            icons.push_back(icon_of(it.icon_png));
+            icons.push_back(it.over >= 0 ? compose(game_icon(pack, it.over), icon_of(it.icon_png), it.tint) : icon_of(it.icon_png));
             h = fnv(h, &it.key, sizeof it.key), h = fnv(h, icons.back().data(), icons.back().size());
         }
         for (unsigned i = 0; i < g_spares; i++) {  // the spare frames: empty until an item takes one

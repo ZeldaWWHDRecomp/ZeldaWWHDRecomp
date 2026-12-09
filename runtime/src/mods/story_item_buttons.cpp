@@ -19,6 +19,8 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "guest_addr.h"
 #include "mods.h"
@@ -29,6 +31,9 @@
 
 namespace story_item_buttons {
 namespace {
+uint32_t g_guide = 0;  // the HUD's hdCommandGuide_c (seen by getButtonCommand)
+// the item menu's hdMenuItem_c objects seen by storeSelection, with their first word then (refresh_item_icons)
+std::vector<std::pair<uint32_t, uint32_t>> g_menu_items;
 
 const uint32_t kSavePtr = GD(0x101F84DC);              // save base pointer (d_com_inf_game)
 const uint32_t kPlaySelect = GD(0x1046F0B0) + GI(0x5BBB);  // g_dComIfG_gameInfo.play.mSelectItem[5]
@@ -274,6 +279,12 @@ void strip_refresh(Cpu* c) {
 
 // storeSelection(this, key, item): within the strip's refresh, the item of a button of ours
 void store_selection(Cpu* c) {
+    if (c->r[3] >= 0x10000000u && c->r[3] < 0x50000000u) {
+        bool seen = false;
+        for (auto& [obj, word] : g_menu_items)
+            if (obj == c->r[3]) seen = true, word = ld32(obj);
+        if (!seen && g_menu_items.size() < 128) g_menu_items.push_back({c->r[3], ld32(c->r[3])});
+    }
     if (g_strip)
         for (unsigned b = 0; b < kAssignable; b++)
             if (child(g_strip, b) == c->r[3]) {
@@ -294,6 +305,7 @@ void meter_probe(Cpu* c) {
 // getButtonCommand(this, button): the HUD's X/Y/R icon for ours
 void button_command(Cpu* c) {
     const uint32_t button = c->r[4];
+    g_guide = c->r[3];  // (refresh_item_icons)
     g_original(c, kButtonCommand);
     if (button < kFirstItemButton || button > kLastItemButton) return;
     const unsigned b = button - kFirstItemButton;
@@ -309,4 +321,15 @@ void button_command(Cpu* c) {
 }
 
 }  // namespace hooks
+
+void refresh_item_icons() {
+    // hdCommandGuide_c::updateItemButton re-applies a button's item (its icon through itemForSlot) only when its command
+    // differs from mPreviousButtonFrames[button] (+0x94); a value no command has makes X, Y and R take theirs again
+    if (g_guide < 0x10000000u || g_guide >= 0x50000000u) return;
+    for (uint32_t b = kFirstItemButton; b <= kLastItemButton; b++) st32(g_guide + 0x94 + 4 * b, 0xFFFFFFFEu);
+    // the item menu's icons: hdMenuItem_c::applySelection refreshes one only when its shown slot (mSlot +0xEC) differs from
+    // the stored one; a slot no item has makes each one still there (the same first word as when seen) take its icon again
+    for (const auto& [obj, word] : g_menu_items)
+        if (ld32(obj) == word) st32(obj + 0xEC, 0xFFFFFFFEu);
+}
 }  // namespace story_item_buttons

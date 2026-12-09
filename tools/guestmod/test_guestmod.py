@@ -328,7 +328,7 @@ WWHD_HOOK(0x02000000, all_services, (void)) {
                          "wwhd_mail_send","wwhd_mail_state","wwhd_chart_give","wwhd_chart_finish","wwhd_chart_state",
                          "wwhd_chart_mark","wwhd_chart_unmark","wwhd_quest_define","wwhd_quest_step","wwhd_quest_place",
                          "wwhd_quest_no_place","wwhd_quest_known","wwhd_quest_portrait","wwhd_quest_done","wwhd_quest_state","wwhd_quest_carry","wwhd_quest_talk",
-                         "wwhd_quest_set_flag","wwhd_quest_flag","wwhd_item_give","wwhd_item_take","wwhd_item_count","wwhd_item_used"):
+                         "wwhd_quest_set_flag","wwhd_quest_flag","wwhd_item_give","wwhd_item_take","wwhd_item_count","wwhd_item_used","wwhd_item_mode_is"):
                 self.assertIn(name,t.services)
             Path(d, "manifest.json").write_text(json.dumps({"kind": "guest", "id": "services", "guest": {"api_version": 1}}))
             result = builder.build(d, str(Path(d, "cache")), 0x7F000000, builder.default_cc(), str(Path(REPO, "runtime/include")))
