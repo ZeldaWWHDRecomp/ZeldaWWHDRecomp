@@ -42,6 +42,9 @@ An update to v0.6.1: true 90 fps game logic in the decomp version, the game's so
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Android: making a randomized game works again** (#1011). The translation stopped with "unexpected subprocess requested
+  by translation": the app took only the plain and code-mod translator commands, not the randomized game's (and the
+  decomp release's) extra arguments. They are now checked by their parts.
 - **The game's sound has its highs back.** The port mixed every voice with a straight line between two samples and
   went from 32 to 48 kHz the same way, which took 1-3.5 dB off at 6-14 kHz and mirrored the highs above 16 kHz (a
   gritty top). It now uses the audio DSP's own 4-tap polyphase conversion and a filtered 32->48 kHz step (#995).
