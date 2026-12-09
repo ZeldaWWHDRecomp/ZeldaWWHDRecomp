@@ -542,7 +542,16 @@ void set_game_calls(uint32_t (*)(Cpu*,uint32_t,std::initializer_list<uint32_t>),
 void service(Cpu*) {}
 int frame(uint16_t) {return -1;}
 Bytes picture(const std::string&) {return {};}
+void set_decoder(Bytes (*)(const Bytes&,uint32_t&,uint32_t&)) {}
 }
+// item modes (item_modes_test has their own tests)
+namespace item_modes {
+void set_game_calls(uint32_t (*)(Cpu*,uint32_t,std::initializer_list<uint32_t>)) {}
+int32_t mode_is(const std::string&,const std::string&) {return -1;}
+int frame_for(uint32_t) {return -1;}
+}
+namespace story_notebook { void set_mode_frame(int (*)(uint32_t)) {} }
+namespace item_ring_icons { void set_frame_override(int (*)(uint32_t)) {} }
 // the item get's icon (story_item_get_icon_test has its own tests)
 namespace story_item_get_icon {
 void configure(void (*)(Cpu*,uint32_t),Camera (*)(),Picture (*)(const std::string&)) {}

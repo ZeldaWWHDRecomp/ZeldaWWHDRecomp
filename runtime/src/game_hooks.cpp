@@ -21,6 +21,7 @@
 #include "mods/mod_stages.h"
 #include "mods/story_demo.h"
 #include "mods/guest_mods.h"
+#include "mods/item_modes.h"
 #include "mods/mods.h"
 #include "mods/native_actor_profiles.h"
 
@@ -219,6 +220,12 @@ void f_02593B10_orig(Cpu* c);  // d_meter per-step update
 // (was True 60's per-process gate)
 extern "C" void hook_025DF940(Cpu* c) {
     uint32_t proc = c->r[3];
+    // live rooms: while a room of a mod stage is swapped in, the other rooms' actors, Link and the camera wait
+    mod_stages::live::note(proc);
+    if (mod_stages::live::holding() && mod_stages::live::holds(proc, is_camera(proc))) {
+        c->r[3] = 1;
+        return;
+    }
     if (mod_stages::door_waits_for_gate(c, proc)) {  // a mod stage's barred door behind a gate that has yet to open
         c->r[3] = 1;
         return;
@@ -248,6 +255,7 @@ extern "C" void hook_025DF940(Cpu* c) {
         wwhd_t60_ran = -1.0f;
         f_025DF940_orig(c);
         if (wwhd_t60_ran <= 0.0f) return;
+        if (fn == kDaPyExecute) item_modes::after_link(c, proc);  // (item_modes.h: R swaps the Boomerang's modes)
         t60::draw::note_execute(proc);  // (its draw state is at this step's time now)
         g_rec_full = 0;
         g_rec_dt = wwhd_t60_ran;
@@ -271,6 +279,7 @@ extern "C" void hook_025DF940(Cpu* c) {
         if (dump_fn) test_aids::before_execute_link(proc);
     }
     f_025DF940_orig(c);
+    if (is_link) item_modes::after_link(c, proc);  // (item_modes.h: R swaps the Boomerang's modes)
     if (is_link && latency_test::on()) latency_test::link_execute(latencyProc, ld32(proc + kCurProc));  // (latency_test.h)
 #if WWHD_DECOMP
     g_rec_dt = wwhd_t60_ran > 0.0f ? wwhd_t60_ran : 1.0f;  // (a converted process's tick30 step: 1/N)

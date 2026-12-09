@@ -739,6 +739,10 @@ public class SetupActivity extends Activity {
                         R.string.setup_models_game_open : R.string.setup_paused_screen_detail), -2);
                     return;
                 }
+                if (reason.equals(SetupRestartPolicy.REASON)) {  // (#999) Android ended setup again and again
+                    phase(getString(R.string.setup_stopped_killed), host.optString("error"), -2);
+                    return;
+                }
                 if (reason.equals("heat")) {
                     // A heat pause waits for the user (#277): Continue anyway at any time, Continue once cooled.
                     boolean cooled = host.optBoolean("cooled");

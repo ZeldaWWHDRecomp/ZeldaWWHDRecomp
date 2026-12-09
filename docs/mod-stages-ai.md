@@ -129,8 +129,9 @@ The assistant looks at the screenshot and decides what to change. For example:
 - **The room is too dark, or the wrong shape.** It changes the model in Blender, exports it again, runs
   `import_ground` with the same file (replacing the old one), and then `rebuild_stage`.
 
-When Link is inside the stage, `rebuild_stage` loads the room again where he stands, so the next screenshot
-shows the change straight away.
+When Link is inside the stage, `rebuild_stage` swaps the changed rooms in where he stands, so the next screenshot
+shows the change straight away. In test mode even that isn't needed: saving the `.glb` again swaps the room in on
+its own ([Live rooms](mod-stages.md#live-rooms)).
 
 ### 5. Doors, keys, chests and enemies
 

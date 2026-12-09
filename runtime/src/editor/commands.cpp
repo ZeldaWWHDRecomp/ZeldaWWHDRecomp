@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 #include "commands.h"
+#include "marks.h"
 #include "../mods/mod_stages_scenes.h"
 #include "../test_input.h"
 #include "../mods/mod_stages_puzzle.h"
@@ -72,7 +73,14 @@ const std::vector<CommandInfo> kCommands = {
     {"restart_and_return", "Saves every changed package, then starts the game again with the same arguments and puts Link back where he is now (after the Quest Log is picked on the title screen), in Play or test mode as before: for changes that take effect only after a restart.",
      {{"confirm", "boolean", "must be true: the game restarts", true}}, false, true},
     {"revert_package", "Forgets the unsaved changes (an undo step).", {{"mod", "string", ""}, {"confirm", "boolean", "must be true", true}}, true, true},
-    {"reload_room", "Leaves and enters the current room again (Link stays where he is): every actor of the room is created again.", {}},
+    {"reload_room", "Without a room: leaves and enters the current room again (Link stays where he is): every actor of the room is created again. "
+                    "With a room of the mod stage Link is in (live rooms): builds the stage again from the package's files (the open manifest, unsaved changes "
+                    "included) and swaps that room in where Link is, without a warp: its model, collision and actors are made again, the other rooms' actors and "
+                    "the camera stay. Where Link stands in it he is set on its new floor, or the swap waits until he is in another room (the log says which).",
+     {{"stage", "string", "with room: the mod stage (stage:<mod>/<id> or its game name); default the one Link is in"}, {"room", "integer", "0..63: swap this room in (live rooms)"}}},
+    {"live_rooms", "Live rooms' file watch (on with test mode): while Link is in a mod stage, a change of a file it is built from (the manifest, a room's GLB, "
+                   "a picture) builds it again and swaps the changed rooms in where he is. Without \"on\": what it did last.",
+     {{"on", "boolean", "turn the watch on or off"}}},
     {"list_locations", "Warp destinations: the islands, the game's stages and rooms, the installed packages' stages, and the open mod's actors and quest places.", {{"group", "string", "Islands, Rooms, Mod stages or Quest"}}},
     {"warp", "Warps Link with the game's own stage change. Not during a cutscene, dialogue or menu.",
      {{"stage", "string", "the stage name (sea, M_NewD2, ...), or a package's stage: stage:<mod>/<id>", true}, {"room", "integer", "0..63", true}, {"point", "integer", "a spawn point; without it: the room's first spawn point, or \"position\""},
@@ -84,6 +92,39 @@ const std::vector<CommandInfo> kCommands = {
     {"press", "Play-testing: holds the game's controller buttons and/or the left stick for some TV frames (60 a second), as a player would: the title screen and its menus, a message's A, a choice (up/down then A), sword (B), items (X, Y, R). Answers at once; the presses run in the game's next frames.",
      {{"buttons", "any", "a button or a list: A, B, X, Y, L, R, ZL, ZR, plus, minus, up, down, left, right"}, {"stick", "object", "the left stick {x, y}, each -1..1 (y 1: away from the camera)"},
       {"frames", "integer", "how long it is held (1..600, default 6)"}}},
+    {"touch", "Play-testing: a finger on the GamePad's screen at a point of the GamePad picture (screenshot with screen gamepad: 854 x 480, the GamePad's own screen) for some TV frames, as a player taps: the GamePad's chart, the item buttons, a mod's GamePad page. Answers at once; the touch runs in the game's next frames.",
+     {{"x", "number", "0..854 from the picture's left", true}, {"y", "number", "0..480 from its top", true}, {"frames", "integer", "how long the finger stays (1..600, default 6)"}}},
+    {"add_mark", "Marks the spot the game shows now for later work (as the Mark shortcut does while you play in test mode): a one-line note with the stage, room, Link's place, the camera's view (eye, target, field of view), the TV picture, the time, this build and the enabled mods' versions. Stored with the mod's data, not in its package.",
+     {{"note", "string", "what should change here (one line)", true}, {"mod", "string", "default: the open mod"},
+      {"pending", "boolean", "the view the Mark shortcut took before its note box (in the game), not a new one"}}},
+    {"list_marks", "The marks of a mod (newest last): id, time, note, stage, room, whether resolved. get_mark gives one in full.",
+     {{"mod", "string", "default: the open mod"}, {"open", "boolean", "true: only those not resolved yet"}, {"after", "integer", "only marks with a higher id"}}},
+    {"get_mark", "One mark in full: its note, stage and room, Link's place and heading, the camera's eye, target and fovy, the picture's full path, the time, build and mods, and its resolution.",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"resolve_mark", "Marks a mark done with a note on what was changed (again: the note is replaced). The mark stays in the list.",
+     {{"id", "integer", "", true}, {"note", "string", "what was done (one line)", true}, {"mod", "string", "default: the open mod"}}},
+    {"view_mark", "Puts the camera at a mark's view (its eye, target and field of view) in the editor's view, for a before/after screenshot. Link must be on the mark's stage (warp there first).",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"wait_marks", "Waits until a mark newer than `after` is added (the Mark shortcut while someone plays, or add_mark), up to `seconds`; returns the newer marks (none: the time ran out). Over MCP the call waits; elsewhere it answers at once.",
+     {{"after", "integer", "the highest mark id already seen (0: all)"}, {"seconds", "number", "how long to wait (1..120, default 30)"}, {"mod", "string", "default: the open mod"}}},
+    {"check_marks", "Checks marks again (all, or ids): each mark on the stage the game has loaded gets its world back (time of day, weather, the stage's switches and event bits as they were at the mark), the camera at its view, a picture, compared with its accepted picture (accept_mark_view) or the find; then the player's world and camera exactly as before. Marks of other stages go to a background game (hidden, muted, its own save and data; check_results reads them). Per mark: state (unchanged, changed, open: not resolved yet), score (0 the same .. 1), the picture and a sheet (find | accepted | now); and a summary line.",
+     {{"ids", "array", "mark ids (default: all)"}, {"mod", "string", "default: the open mod"}, {"background", "boolean", "false: no background game for other stages (default true)"}}},
+    {"check_results", "The background game's results of a check_marks job (its \"job\"): done or still running; done, the marks' states, scores and sheets and the summary.",
+     {{"job", "string", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"accept_mark_view", "Takes a mark's latest check picture as its accepted picture: later checks compare with it (a fix that was meant to change the view). Without one a check compares with the find.",
+     {{"id", "integer", "", true}, {"mod", "string", "default: the open mod"}}},
+    {"set_mark_checks", "Whether check_marks runs by itself after each room reload and stage rebuild (its summary goes to the log), and how long the background game waits for more checks.",
+     {{"after_reload", "boolean", ""}, {"keep_minutes", "integer", "minutes the background game stays up after its last check (1..60, default 5)"}}},
+    {"background_game", "The background game for agents (the same build and mod files, hidden and muted, its own save, data and settings; the player's game and saves are never touched): start (or reuse) it, its status, stop. It has an MCP interface of its own: start answers with its url, port and token once it is ready, and every editor command works there (warp, set_time, set_stage_switch, view_mark, screenshot, read_state, open_view/snapshot_view, refresh). One agent at a time holds a claim (renewed by each call that gives it, for `seconds`); only it gets the port and token. The game stays up keep_minutes after the last agent call.",
+     {{"action", "string", "start, status or stop", true}, {"claim", "string", "the claim start gave you (status renews it, stop needs it)"},
+      {"seconds", "number", "how long the claim lasts without a call (30..3600, default 300)"}, {"mod", "string", "default: the open mod"}}},
+    {"test_background_game", "Tests the background game on this computer (Windows too): starts it fresh, sends it to where Link is for one picture, and quits it; each step (OK or FAILED, its time and what it said) goes into a report file (the answer's \"report\") and the log. Answers at once; the report fills in within a minute or two.",
+     {{"mod", "string", "default: the open mod"}}},
+    {"open_view", "A view for pictures (an agent's camera): eye, target, field of view and picture size; snapshot_view takes its picture (the editor's camera goes there and comes back). Meant for the background game (background_game), where nobody watches the screen.",
+     {{"eye", "point", "", true}, {"target", "point", "", true}, {"fovy", "number", "degrees (default: the camera's own)"}, {"w", "integer", "picture width (default 1280)"}, {"h", "integer", "picture height (default 720)"}}},
+    {"set_view", "Changes a view's eye, target or field of view.", {{"id", "integer", "", true}, {"eye", "point", ""}, {"target", "point", ""}, {"fovy", "number", ""}}},
+    {"snapshot_view", "A picture of a view now: the path of its PNG.", {{"id", "integer", "", true}}},
+    {"close_view", "Forgets a view.", {{"id", "integer", "", true}}},
     {"walk_to", "Play-testing: Link walks to a point with the left stick, steered every frame from his place and the camera's heading, until he is within reach or the time runs out (he does not jump gaps or climb; walls stop him). read_state's walk says walking, arrived or stopped and why. While playing.",
      {{"position", "point", "{x, y, z}", true}, {"within", "number", "how close counts as there (20..2000, default 60)"}, {"seconds", "number", "how long it may take (1..120, default 20)"}}},
     {"defeat_enemies", "Play-testing: the enemies in Link's room (within radius of him, or all of them) are defeated the game's own way: each takes a light arrow's hit from Link and dies its light-arrow death (its item drop, its death switch, the room's enemies-dead shutter or door). Bosses and enemies out of reach (burrowed, under water) are left; read_state's defeat says how it went. how: remove only deletes them (no drop, no death switch).",
@@ -193,7 +234,7 @@ const std::vector<CommandInfo> kCommands = {
     {"remove_stage", "Removes a stage from the mod.", {{"stage", "string", "", true}, {"confirm", "boolean", "must be true", true}, {"mod", "string", ""}}, true, true},
     {"check_stage", "Checks the mod's stages (or one): the manifest's rules, rooms that can't be reached in play with the keys the stage gives before each locked door, missing ground files, ground models without UVs or with one material for everything. Problems: {severity, stage, field, message}.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
-    {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. The stage Link is in loads again where he stands; others from their next way in. Reports each stage's problems from the builder.",
+    {"rebuild_stage", "Builds the mod's stages (or one) again from the open manifest and the package's files, in the player's stage cache. In the stage Link is in its changed rooms are swapped in where he stands (or the stage loads again there when its Stage archive changed); others from their next way in. Reports each stage's problems from the builder.",
      {{"stage", "string", ""}, {"mod", "string", ""}}},
     {"set_stage_switch", "Test mode: turns one of the stage's switches on or off (its name in the manifest, as list_stages shows them, or its number), in the stage Link is in: to try a puzzle's later part. The game's log names every switch of a mod stage that changes. In the editor's view the game is held still: the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the result says whether it is playing.",
      {{"switch", "any", "a switch name or number", true}, {"on", "boolean", "default true"}, {"stage", "string", "the stage the name is in"}, {"mod", "string", ""}}},
@@ -1178,6 +1219,10 @@ Value Session::run(const std::string& command, const Value& given, bool log, con
     out["ok"] = ok;
     if (!ok) out["error"] = why.empty() ? std::string("failed") : why;
     if (!log) return out;
+    if (ok && host_ && (command == "reload_room" || command == "rebuild_stages")) host_->after_reload(open_);
+    if (ok && host_ && command == "open_mod") host_->mod_opened(open_);
+    // wait_marks over MCP looks every quarter second: only an answer with marks (or a failure) goes into the log
+    if (command == "wait_marks" && ok && out.get("result").get("marks").array.empty()) return out;
     note(command, params, out, source);
     return out;
 }
@@ -1969,8 +2014,29 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
     }
     if (command == "reload_room") {
         if (!host_) return why = "the game is not running", r;
+        if (p.get("room").type != Value::Null) {
+            const Value& room = p.get("room");
+            if (room.type != Value::Number || room.number < 0 || room.number > 63 || std::floor(room.number) != room.number) return why = "room is 0..63", r;
+            const auto open_manifest = [this](const std::string& mod) -> const Value* {
+                const Package* pkg = find(mod);
+                return pkg ? &pkg->manifest : nullptr;
+            };
+            if (!host_->reload_room_live(text(p, "stage"), unsigned(room.number), open_manifest, r, why)) return r;
+            r["requested"] = true;
+            r["note"] = "the room is swapped in at the game's next steps; read_state's live_rooms (and the log) say how it went";
+            ok = true;
+            return r;
+        }
         if (host_->busy(why) || !host_->reload_room(why)) return r;
         r["requested"] = true;
+        ok = true;
+        return r;
+    }
+    if (command == "live_rooms") {
+        if (!host_) return why = "the game is not running", r;
+        if (p.get("on").type == Value::Bool && !host_->set_live_rooms(p.get("on").boolean, why)) return r;
+        r = host_->live_rooms();
+        if (r.type != Value::Object) r = Value(), r["watch"] = false;
         ok = true;
         return r;
     }
@@ -2044,6 +2110,7 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
             if (host_->busy(busy)) r["busy"] = busy;
             if (const Value w = host_->walk_state(); w.type != Value::Null) r["walk"] = w;
             if (const Value d = host_->defeat_state(); d.type != Value::Null) r["defeat"] = d;
+            if (const Value l = host_->live_rooms(); l.type != Value::Null) r["live_rooms"] = l;
             if (const Package* pkg = find(open_)) r["progress"] = progress(pkg->mod, pkg->manifest);
         }
         ok = true;
@@ -2086,6 +2153,283 @@ Value Session::dispatch(const std::string& command, const Value& p, std::string&
         const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
         if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
         if (!host_->press(bits, lx, ly, unsigned(frames), why)) return r;
+        r["requested"] = true;
+        r["frames"] = frames;
+        ok = true;
+        return r;
+    }
+    if (command == "background_game") {
+        if (!host_) return why = "the game is not running", r;
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        const double seconds = p.get("seconds").type == Value::Number ? p.get("seconds").number : 300;
+        if (!(seconds >= 30 && seconds <= 3600)) return why = "seconds is 30..3600", r;
+        if (!host_->background_game(mod, p.get("action").string(), p.get("claim").string(), seconds, r, why)) return r;
+        ok = true;
+        return r;
+    }
+    if (command == "test_background_game") {
+        if (!host_) return why = "the game is not running", r;
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        if (!host_->test_background(mod, r, why)) return r;
+        ok = true;
+        return r;
+    }
+    if (command == "open_view" || command == "set_view" || command == "snapshot_view" || command == "close_view") {
+        auto point = [](const Value& v, WorldPoint& w) {
+            if (v.get("x").type != Value::Number || v.get("y").type != Value::Number || v.get("z").type != Value::Number) return false;
+            w = {float(v.get("x").number), float(v.get("y").number), float(v.get("z").number)};
+            return true;
+        };
+        WorldPoint e, t;
+        if (command == "open_view") {
+            if (!point(p.get("eye"), e) || !point(p.get("target"), t)) return why = "eye and target are points {x, y, z}", r;
+            const double w = p.get("w").type == Value::Number ? p.get("w").number : 1280, h = p.get("h").type == Value::Number ? p.get("h").number : 720;
+            if (!(w >= 16 && w <= 3840 && h >= 16 && h <= 2160)) return why = "w is 16..3840 and h 16..2160", r;
+            Value v;
+            v["eye"] = p.get("eye"), v["target"] = p.get("target"), v["fovy"] = p.get("fovy").type == Value::Number ? p.get("fovy").number : 0.0;
+            v["w"] = w, v["h"] = h, v["shots"] = 0;
+            const int id = next_view_++;
+            views_[id] = v;
+            r["id"] = id;
+            r["view"] = v;
+            ok = true;
+            return r;
+        }
+        const int id = int(p.get("id").number);
+        auto it = views_.find(id);
+        if (it == views_.end()) return why = "no view " + std::to_string(id) + " (open_view)", r;
+        Value& v = it->second;
+        if (command == "close_view") {
+            views_.erase(it);
+            ok = true;
+            return r;
+        }
+        if (command == "set_view") {
+            if (p.get("eye").type != Value::Null) {
+                if (!point(p.get("eye"), e)) return why = "eye is a point {x, y, z}", r;
+                v["eye"] = p.get("eye");
+            }
+            if (p.get("target").type != Value::Null) {
+                if (!point(p.get("target"), t)) return why = "target is a point {x, y, z}", r;
+                v["target"] = p.get("target");
+            }
+            if (p.get("fovy").type == Value::Number) v["fovy"] = p.get("fovy").number;
+            r["view"] = v;
+            ok = true;
+            return r;
+        }
+        // snapshot_view
+        if (!host_) return why = "the game is not running", r;
+        point(v.get("eye"), e), point(v.get("target"), t);
+        const std::string dir = open_.empty() ? std::string() : host_->marks_dir(open_);
+        if (dir.empty()) return why = "open a mod first (the pictures go into its data folder)", r;
+        const int n = int(v.get("shots").number) + 1;
+        const std::string path = (fs::path(dir) / "views" / ("view-" + std::to_string(id) + "-" + std::to_string(n) + ".png")).string();
+        if (!host_->snapshot(e, t, float(v.get("fovy").number), unsigned(v.get("w").number), unsigned(v.get("h").number), path, why)) return r;
+        v["shots"] = n;
+        r["picture"] = path;
+        const Place link = host_->link();
+        r["stage"] = link.stage, r["room"] = link.room;
+        ok = true;
+        return r;
+    }
+    if (command == "set_mark_checks") {
+        if (!host_) return why = "the game is not running", r;
+        if (p.get("after_reload").type == Value::Bool) host_->set_auto_check(p.get("after_reload").boolean);
+        if (p.get("keep_minutes").type == Value::Number) {
+            const double k = p.get("keep_minutes").number;
+            if (!(k >= 1 && k <= 60)) return why = "keep_minutes is 1..60", r;
+            host_->set_check_keep(int(k));
+            mark_keep_ = int(k);
+        }
+        r["after_reload"] = host_->auto_check();
+        r["keep_minutes"] = mark_keep_;
+        ok = true;
+        return r;
+    }
+    if (command == "add_mark" || command == "list_marks" || command == "get_mark" || command == "resolve_mark" ||
+        command == "view_mark" || command == "wait_marks" || command == "check_marks" || command == "check_results" || command == "accept_mark_view") {
+        const std::string mod = p.get("mod").type == Value::String ? p.get("mod").text : open_;
+        if (mod.empty()) return why = "no mod is open (open_mod, or give mod)", r;
+        if (!host_) return why = "the game is not running", r;
+        const std::string dir = host_->marks_dir(mod);
+        if (dir.empty()) return why = "no data folder for mod " + mod + " (is it installed in the mod manager?)", r;
+        const Value& idv = p.get("id");
+        const int id = idv.type == Value::Number ? int(idv.number) : 0;
+        if ((command == "get_mark" || command == "resolve_mark" || command == "view_mark" || command == "accept_mark_view") && (idv.type != Value::Number || id < 1))
+            return why = "id is a mark's number (list_marks)", r;
+        r["mod"] = mod;
+        if (command == "add_mark") {
+            const std::string note = marks::clean_note(p.get("note").string());
+            if (note.empty()) return why = "note is what should change here, one line", r;
+            Value snap;
+            std::string png;
+            if (!host_->mark_snapshot(p.get("pending").boolean, snap, png, why)) return r;
+            snap["note"] = note;
+            Value stored;
+            if (!marks::add(dir, snap, png, marks::now_utc(), stored, why)) return r;
+            r["mark"] = stored;
+            if (stored.get("picture").type == Value::String) r["mark"]["picture"] = (fs::path(dir) / stored.get("picture").text).string();
+            ok = true;
+            return r;
+        }
+        Value list;
+        if (!marks::read(dir, list, why)) return r;
+        // a check's results into each mark (last_check) and the summary of them
+        auto merge = [&](const Value& results, int pending, int not_checked) {
+            int counts[3] = {0, 0, 0};
+            for (const Value& res : results.array) {
+                const int mid = int(res.get("id").number);
+                Value last = res;
+                last.object.erase("id");
+                last["time"] = marks::now_utc();
+                Value stored;
+                std::string fail;
+                marks::set_field(dir, mid, "last_check", last, stored, fail);
+                const std::string st = res.get("state").string();
+                if (st == "unchanged") counts[0]++;
+                else if (st == "changed") counts[1]++;
+                else if (st == "open") counts[2]++;
+            }
+            return marks::summary(counts[0], counts[1], counts[2], pending, not_checked);
+        };
+        if (command == "check_marks") {
+            std::vector<Value> here, elsewhere;
+            const Place link = host_->link();
+            std::set<int> want;
+            for (const Value& v : p.get("ids").array) want.insert(int(v.number));
+            int not_checked = 0;
+            const bool background = p.get("background").type != Value::Bool || p.get("background").boolean;
+            for (const Value& m : list.get("marks").array) {
+                if (!want.empty() && !want.count(int(m.get("id").number))) continue;
+                if (link.valid && m.get("stage").string() == link.stage) here.push_back(m);
+                else if (background) elsewhere.push_back(m);
+                else not_checked++;
+            }
+            if (here.empty() && elsewhere.empty() && !not_checked) return why = want.empty() ? "the mod has no marks" : "no such marks", r;
+            const std::string stamp = marks::now_utc();
+            std::string folder = stamp;
+            for (char& ch : folder)
+                if (ch == ':') ch = '-';
+            Value out;
+            if (!host_->check_marks(mod, dir, (fs::path(dir) / "checks" / folder).string(), here, elsewhere, out, why)) return r;
+            const int pending = out.get("job").type == Value::String ? int(elsewhere.size()) : 0;
+            if (!pending) not_checked += int(elsewhere.size());
+            r["results"] = out.get("results");
+            r["summary"] = merge(out.get("results"), 0, not_checked);
+            if (pending) {
+                r["job"] = out.get("job");
+                r["background"] = pending;
+                r["summary"] = r.get("summary").string() + "; " + std::to_string(pending) + " in the background game (check_results with this job)";
+            }
+            if (out.get("background_failed").type == Value::String) r["background_failed"] = out.get("background_failed");
+            ok = true;
+            return r;
+        }
+        if (command == "check_results") {
+            const std::string job = p.get("job").string();
+            if (job.empty()) return why = "job is check_marks's \"job\"", r;
+            Value out;
+            if (!host_->check_results(mod, job, out, why)) return r;
+            r["done"] = out.get("done");
+            if (!out.get("done").boolean) {
+                r["running"] = out.get("running");
+                if (out.get("note").type == Value::String) r["note"] = out.get("note");
+                ok = true;
+                return r;
+            }
+            r["results"] = out.get("results");
+            int failed = 0, checked = 0;
+            for (const Value& res : out.get("results").array) (res.get("state").string() == "failed" ? failed : checked)++;
+            r["summary"] = merge(out.get("results"), checked, failed);
+            ok = true;
+            return r;
+        }
+        if (command == "accept_mark_view") {
+            const Value* m = marks::find(list, id);
+            if (!m) return why = "mod " + mod + " has no mark " + std::to_string(id), r;
+            const std::string now = m->get("last_check").get("now").string();
+            std::error_code ec;
+            if (now.empty() || !fs::exists(now, ec)) return why = "mark " + std::to_string(id) + " has no check picture yet: check_marks first", r;
+            const std::string name = "mark-" + std::to_string(id) + "-accepted.png";
+            fs::copy_file(now, fs::path(dir) / name, fs::copy_options::overwrite_existing, ec);
+            if (ec) return why = "cannot copy " + now, r;
+            Value acc, stored;
+            acc["picture"] = name;
+            acc["time"] = marks::now_utc();
+            if (!marks::set_field(dir, id, "accepted", acc, stored, why)) return r;
+            r["mark"] = stored;
+            ok = true;
+            return r;
+        }
+        auto full = [&](Value m) {
+            if (m.get("picture").type == Value::String) m["picture"] = (fs::path(dir) / m.get("picture").text).string();
+            return m;
+        };
+        if (command == "list_marks" || command == "wait_marks") {
+            const int after = p.get("after").type == Value::Number ? int(p.get("after").number) : 0;
+            const bool open_only = p.get("open").boolean;
+            Value& out = r["marks"];
+            out.type = Value::Array;
+            for (const Value& m : list.get("marks").array) {
+                if (int(m.get("id").number) <= after || (open_only && m.get("resolved").type != Value::Null)) continue;
+                Value row;
+                for (const char* k : {"id", "time", "note", "stage", "room"}) row[k] = m.get(k);
+                row["resolved"] = m.get("resolved").type != Value::Null;
+                out.array.push_back(row);
+            }
+            r["folder"] = dir;
+            ok = true;
+            return r;
+        }
+        const Value* m = marks::find(list, id);
+        if (!m) return why = "mod " + mod + " has no mark " + std::to_string(id), r;
+        if (command == "get_mark") {
+            r["mark"] = full(*m);
+            ok = true;
+            return r;
+        }
+        if (command == "resolve_mark") {
+            const std::string note = marks::clean_note(p.get("note").string());
+            if (note.empty()) return why = "note says what was done, one line", r;
+            Value stored;
+            if (!marks::resolve(dir, id, note, marks::now_utc(), stored, why)) return r;
+            r["mark"] = full(stored);
+            ok = true;
+            return r;
+        }
+        // view_mark: the camera as it was, on the mark's stage
+        const Value& cam = m->get("camera");
+        auto point = [](const Value& v, WorldPoint& w) {
+            if (v.get("x").type != Value::Number || v.get("y").type != Value::Number || v.get("z").type != Value::Number) return false;
+            w = {float(v.get("x").number), float(v.get("y").number), float(v.get("z").number)};
+            return true;
+        };
+        WorldPoint eye, target;
+        if (!point(cam.get("eye"), eye) || !point(cam.get("target"), target)) return why = "mark " + std::to_string(id) + " has no camera view", r;
+        const Place here = host_->link();
+        const std::string stage = m->get("stage").string();
+        if (!here.valid || here.stage != stage)
+            return why = "the mark is on stage " + stage + " (room " + std::to_string(int(m->get("room").number)) + "); Link is on " +
+                         (here.valid ? here.stage : std::string("no stage")) + ": warp there first", r;
+        if (!host_->view(eye, target, float(cam.get("fovy").number), why)) return r;
+        r["mark"] = full(*m);
+        r["next"] = "screenshot shows the view; read_state's fly camera says where it is";
+        ok = true;
+        return r;
+    }
+    if (command == "touch") {
+        constexpr double kPadW = 854, kPadH = 480;  // the GamePad picture (its screen), as screenshot gives it
+        // a tap on the GamePad's screen from MCP, at a point of the GamePad screenshot (854 x 480)
+        if (!host_) return why = "the game is not running", r;
+        const Value &x = p.get("x"), &y = p.get("y");
+        if (x.type != Value::Number || y.type != Value::Number || !(x.number >= 0 && x.number <= kPadW) || !(y.number >= 0 && y.number <= kPadH))
+            return why = "x is 0..854 and y 0..480: a point of the GamePad picture (screenshot with screen gamepad)", r;
+        const double frames = p.get("frames").type == Value::Number ? p.get("frames").number : 6;
+        if (!(frames >= 1 && frames <= 600)) return why = "frames is 1..600 (TV frames, 60 a second)", r;
+        if (!host_->touch(float(x.number / kPadW), float(y.number / kPadH), unsigned(frames), why)) return r;
         r["requested"] = true;
         r["frames"] = frames;
         ok = true;

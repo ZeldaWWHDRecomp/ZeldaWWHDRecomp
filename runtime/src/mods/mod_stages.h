@@ -50,16 +50,56 @@ void prebuild(const std::string& mod, const Value& manifest, const std::string& 
 bool declared();  // any stage was built this session
 
 // The editor's rebuild: a package's stages (or the one with id `only`) built again from its manifest (unsaved
-// changes included) and its files; each takes effect on the game thread at the next logic pass, and when Link is
-// in one, the game loads it again where he stands. Any thread except the game's (it runs the builder).
+// changes included) and its files; each takes effect on the game thread at the next logic pass. When Link is in one,
+// its changed rooms are swapped in where he stands (live rooms, below) while its Stage archive is the same; when that
+// changed too the editor loads the stage again where he stands (stage_changed). swap_rooms: the changed rooms are
+// swapped in all the same (the live rooms' own rebuilds). Any thread except the game's (it runs the builder).
 struct BuildResult {
     std::string id, name, error;
     bool ok = false;
     unsigned rooms = 0;
     std::vector<std::string> notes;  // the builder's remarks (a spawn moved onto the floor, ...)
+    bool stage_changed = false;           // its Stage archive differs from the one it replaces
+    std::vector<unsigned> rooms_changed;  // the rooms whose archives differ
 };
 std::vector<BuildResult> rebuild(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
-                                 const std::string& game_dir, const std::string& only = {});
+                                 const std::string& game_dir, const std::string& only = {}, bool swap_rooms = false);
+
+// ---- live rooms (mod_stages_live.cpp, mod_stages_live.h; docs/mod-stages.md "Live rooms") ----
+// A built stage's source: its package, and the package files it is built from (the manifest, the rooms' ground models
+// and pictures). False when `name` (a game name) is no built stage.
+struct LiveSource {
+    std::string mod, id, name, package_dir;
+    std::vector<std::string> inputs;
+};
+bool live_source(const std::string& name, LiveSource& out);
+// Game thread: the stay room's room list made again with the game's loadRoom (a deleted room comes back); `listed`:
+// whether `room` is in it. room_listed: only the answer.
+void load_rooms_again(Cpu* c, unsigned room, bool& listed);
+bool room_listed(Cpu* c, unsigned room);
+namespace live {
+// The file watch (the editor turns it on and off with its test mode): while Link is in a mod stage, a change of the
+// files it is built from rebuilds it in the background and swaps its changed rooms in where he is.
+void set_watch(bool on);
+bool watching();
+// A room of the mod stage `stage` (a game name; Link must be in it) swapped in: the game part's queue (any thread);
+// `why` goes into the log. False with a reason when it can't be.
+bool queue(const std::string& stage, unsigned room, const std::string& why);
+// The editor's reload_room with a room: the stage built again from `manifest` (the package's on disk when null)
+// and that room swapped in whether or not its archive changed. Any thread but the game's (it runs the builder).
+// The answer: {stage, room, built_seconds, rooms_changed, stage_changed, notes}; false with a reason.
+bool reload(const std::string& stage, unsigned room, const Value* manifest, Value& answer, std::string& why);
+// what the live rooms did last (read_state's "live_rooms"): the watch, the swap under way, the last swap's line
+Value state();
+// game thread, once per logic pass (logic())
+void tick(Cpu* c);
+// fpcM_Execute's hook (game_hooks.cpp), before a process runs: true = it waits this step (a room being swapped: every
+// actor but the room's new ones, Link and the camera wait)
+void note(uint32_t proc);  // every process's execute: the highest process id so far (the actors made before a swap)
+bool holding();            // a swap holds the world this step (cheap: the hook asks this first)
+// (every actor made before the swap began waits: the other rooms', the stage's own as its doors, Link; the camera too)
+bool holds(uint32_t proc, bool camera);
+}  // namespace live
 
 
 struct Info {

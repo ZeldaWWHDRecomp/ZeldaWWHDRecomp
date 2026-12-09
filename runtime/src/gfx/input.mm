@@ -1654,6 +1654,7 @@ PadState read() {
         s.ty = r.input.ty;
     }
     if (g_test_touch) s.touch = true, s.tx = g_test_tx, s.ty = g_test_ty;
+    test_input::queue().apply_touch(s, render::frame_count());  // the world editor's touch (MCP play-testing)
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits
     static const bool log_buttons = getenv("WWHD_LOG_BUTTONS") != nullptr;
     static uint32_t last_buttons = 0;

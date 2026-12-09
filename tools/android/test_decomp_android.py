@@ -69,6 +69,28 @@ class HostTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_declaration_table_below_brackets_in_process(self):
+        # #997 on Android: decl_table.py -> decl_lint_run.py -> decl_lint.py run in this process; the runtime's HLE
+        # bodies below "[Recomps]" are read, and a reader finding none stops the table with the folder named
+        sys.path.insert(0, str(HERE.parent / "decomp_build"))
+        try:
+            import test_decl_table
+        finally:
+            sys.path.remove(str(HERE.parent / "decomp_build"))
+        fx = test_decl_table.BracketsInInstallFolderTest("test_reads_the_runtime_below_brackets")
+        fx.setUp()
+        self.addCleanup(fx.tearDown)
+        cmd = [sys.executable, "-X", "utf8", os.path.join(fx.pkg, "tools", "decomp_build", "decl_table.py"), fx.decomp,
+               fx.gen, fx.image, fx.rpx, fx.out, "--jobs", "1", "--no-cache"]
+        r = self.host.subprocess_run(cmd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        with open(os.path.join(fx.out, "handoff.tsv")) as f:
+            self.assertEqual(f.read(), "imp_coreinit_OSFoo\n")
+        fx.lint(test_decl_table.LINT_READS.replace('"*.cpp"', '"*.cc"'))
+        r = self.host.subprocess_run(cmd, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("decl_lint_run.py: no HLE(lib, name) bodies found in", r.stdout)
+
     def test_clangxx_is_the_app_compiler_and_a_folder_goes_through_the_shell(self):
         r = self.host.subprocess_run(["clang++", "-fsyntax-only", "a.cpp"], cwd="/w", capture_output=True, text=True)
         cmd = self.calls[-1][0]
@@ -139,6 +161,59 @@ class HostTests(unittest.TestCase):
         with self.assertRaises(FakeSetup.SetupError) as e:
             self.host.run_logged([sys.executable, str(script)], what="the tool")
         self.assertIn("broken here", str(e.exception))
+
+
+class AbsoluteSpawnTests(unittest.TestCase):
+    """#1001: the app's process bridge (android/python/process.c) refuses an argv[0] that is not absolute, and the embedded
+    interpreter's sys.executable is not one. decomp_setup's Python tools (`python -X utf8 tool.py`, #837) must run in
+    process; whatever reaches the bridge must start with an absolute path."""
+
+    def setUp(self):
+        self.spawned = []
+
+        def native(cmd, env=None, cancel=None, separate=False, input=None):
+            if not cmd or not cmd[0].startswith("/"):  # (process.c's check, word for word)
+                raise ValueError("absolute executable path required")
+            self.spawned.append(cmd)
+            return (0, b"", b"") if separate else (0, b"")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.log = io.StringIO()
+        self.host = decomp_android.Host(FakeSetup(), self.root, COMPILER, TOOLS, native, self.root / "lib.so", self.log)
+        self.script = self.root / "tool.py"
+        self.script.write_text("import sys\nprint('ran', *sys.argv[1:])\n")
+        self.saved = sys.executable
+
+    def tearDown(self):
+        sys.executable = self.saved
+        self.tmp.cleanup()
+
+    def check_in_process(self):
+        py = [sys.executable, "-X", "utf8"]  # decomp_setup.PY's form
+        self.assertEqual(decomp_setup.PY[1:], ["-X", "utf8"])
+        out = self.host.run_logged(py + [str(self.script), "a"], what="gen.py")
+        self.assertIn("ran a", out)
+        r = self.host.subprocess_run(py + [str(self.script), "b"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ran b"))
+        self.assertEqual(self.spawned, [])  # nothing went to the bridge
+
+    def test_python_tools_run_in_process(self):
+        self.check_in_process()
+
+    def test_python_tools_run_in_process_with_the_apps_interpreter(self):
+        sys.executable = ""  # (the embedded Python on the device)
+        self.check_in_process()
+
+    def test_the_lto_merge_runs_unit_ir_in_process_and_its_tools_absolute(self):
+        s = SimpleNamespace(IS_ANDROID=True, DECOMP_TOOLS=TOOLS, PKG="/pkg")
+        tc = SimpleNamespace(cxx=COMPILER["cxx"])
+        for lto in (False, True):
+            for cmd in decomp_setup.merge_commands(s, tc, False, lto, None)("u.o", ["a.o"]):
+                self.assertTrue(decomp_android.Host.python_tool(cmd) or cmd[0].startswith("/"), cmd)
+
+    def test_a_relative_native_command_is_named(self):
+        with self.assertRaisesRegex(FakeSetup.SetupError, "absolute path: ld.lld -r"):
+            self.host.run_logged(["ld.lld", "-r", "-o", "u.o"], what="merging")
 
 
 class MergeTests(unittest.TestCase):

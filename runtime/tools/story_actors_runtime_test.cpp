@@ -212,7 +212,7 @@ namespace story_treasure {bool installed(){return false;}}
 namespace story_scenes {bool scenes_active=false;void trigger(const std::string&,const std::string&,const std::string&,unsigned){++talk_finishes;}bool active(){return scenes_active;}}
 // a mod lamp's searchlight (story_actors.cpp mod_searchlights): its stage switch, catch and Link's place, unused here
 namespace mod_stages {bool switch_state(const std::string&,const std::string&,int,bool& on,std::string&){on=false;return false;}std::string resolve(const std::string&){return {};}}
-namespace search_find {bool start(Cpu*,const Request&,std::string& why){why="test";return false;}bool active(){return false;}}
+namespace search_find {bool start(Cpu*,const Request&,std::string& why){why="test";return false;}bool active(){return false;}bool line_cross(Cpu*,const float*,const float* b,float* hit){for(int k=0;k<3;++k)hit[k]=b[k];return false;}}
 namespace ss {LinkPlace link_place(){return {};}}
 int main(int argc,char** argv){
     map_guest(0x101B0000,0x10000);map_guest(0x101F0000,0x10000);map_guest(0x10460000,0x30000);map_guest(kArena,0x100000);map_guest(0x60000000,0x20000);

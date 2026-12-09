@@ -14,6 +14,7 @@
 026564D4  # hdDungeonMap_c::updatePlayerFloorPane: the boss icon beside a mod stage's boss floor (compass)
 02657B48  # hdDungeonMap_c::updateCaption: a mod stage's map title on the banner
 0265739C  # hdDungeonMap_c::updateMarkers: the template dungeon's map markers hidden on a mod stage
+02079D08  # daBg_c::draw: a mod stage room's models 2 and 3 entered before model 1 (the water), as in Omori: their translucent layers lie over the water
 02175C34  # daHmlif_c::lift_normal_move: a mod stage's moving platform rests at its stops (dwell_s)
 0237A468  # daObjMovebox Mthd_Create: a sized push block of a mod stage takes its exact size; the size-scaled attributes during its create
 0237A6D4  # daObjMovebox Mthd_Execute: the size-scaled attributes (box size, push step, height) while a sized push block runs

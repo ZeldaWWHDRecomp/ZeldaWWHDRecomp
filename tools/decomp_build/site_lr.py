@@ -233,7 +233,7 @@ def prepare(out, gen_dir, src):
         gen.write_if_changed(os.path.join(out, "sites", "bl_%d.json" % k), json.dumps(per.get(k, {}), separators=(",", ":")))
     macros, noscope = set(), set()
     for d in ("wwhd_src", os.path.join("tools", "verify", "include"), os.path.join("tools", "verify", "src")):
-        for p in glob.glob(os.path.join(src, d, "**", "*.h"), recursive=True):
+        for p in glob.glob(os.path.join(glob.escape(os.path.join(src, d)), "**", "*.h"), recursive=True):
             t = open(p, encoding="utf-8", errors="replace").read()
             macros.update(FUNC_MACRO.findall(t))
             if NOSCOPE.search(t):

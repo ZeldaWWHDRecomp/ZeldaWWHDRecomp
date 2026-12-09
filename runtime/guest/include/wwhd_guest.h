@@ -681,6 +681,12 @@ s32 wwhd_item_count(const char* item_id);
 /* An item with "use": {"action": "event"}: how often the player used it (X, Y or R, or the bag) since
  * the last call (the count is read and cleared; at most 255). */
 s32 wwhd_item_used(const char* item_id);
+/* Item modes v1: an item of the manifest with "mode_of": {"item": "boomerang"} is a mode of the game's Boomerang, as
+ * the Hero's Bow has its arrow types. Owning it (wwhd_item_give, a chest, a quest) unlocks the mode; it is never in
+ * the bag. While Link aims the Boomerang, ZR ("Switch") switches its own mode and the unlocked ones in turn, and the
+ * item's icon shows the mode's. Returns 1 while that mode is on, 0 while it is not (or is locked), negative for an
+ * id that is no mode of this mod. The mod does what the mode does. */
+s32 wwhd_item_mode_is(const char* item_id);
 
 /* A pane of the game's own layout art (see WWHD_HUD_GAME): centre and size in the layout's root
  * coordinates (+y up; parents' translation and scale applied, rotation not), its own Z rotation in

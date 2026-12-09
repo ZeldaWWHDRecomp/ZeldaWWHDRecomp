@@ -121,6 +121,7 @@ ItemNote g_note;    // the caption of an item just given in play: Link stays the
 std::atomic<uint32_t> g_note_buttons{0};  // its closing press, until let go
 std::atomic<bool> g_note_touch{false}, g_note_drawn{false};
 void (*g_original)(Cpu*, uint32_t) = nullptr;
+int (*g_mode_frame)(uint32_t item) = nullptr;  // item_modes::frame_for (set_mode_frame)
 uint32_t (*g_call)(Cpu*, uint32_t, std::initializer_list<uint32_t>) = nullptr;
 const GameUi* g_ui = nullptr;  // the game's font, sounds and window art (the game binary only)
 
@@ -1767,7 +1768,9 @@ void icon_frame(Cpu* c) {
         c->r[3] = frame >= 0 ? uint32_t(frame) : kLetterIcon;
         return;
     }
+    const uint32_t item = c->r[4];
     g_original(c, kIconFrame);
+    if (const int mode = g_mode_frame ? g_mode_frame(item) : -1; mode >= 0) c->r[3] = uint32_t(mode);  // an item mode's icon
 }
 
 // openSelectedChild(this, index): A on the notebook opens its page, A on the sealed letter its Info
@@ -2284,4 +2287,5 @@ void state_loaded() {
     for (auto& [key, p] : g_portraits) p.handle = 0;
 }
 
+void set_mode_frame(int (*frame)(uint32_t item)) { g_mode_frame = frame; }
 }  // namespace story_notebook

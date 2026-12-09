@@ -5,7 +5,86 @@ release: [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases)
 what is on `devel` and not released yet (also in the
 [development build](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases/tag/devel-build)).
 
-## Next update
+## v0.6.2
+
+An update to v0.6.1: true 90 fps game logic in the decomp version, the game's sound with its highs back (the audio chip's own sample-rate conversion), the Boomerang's item modes for mods, live rooms and marks in the mod editor, and fixes for setup on Android and Windows (#997, #999, #1001).
+
+### New
+- **Mod editor: marks.** In test mode, F9 (or holding a finger in the GamePad picture's top-right corner) saves a mark:
+  a note on the spot you see, with the stage, room, Link's place, the camera and a picture. Marks also keep the time
+  of day, the weather and the switches. `check_marks` puts the camera back at each mark, compares it with the
+  accepted picture and makes a sheet; marks on other stages are checked in a background game (#985, #986).
+- **Mod editor: a background game for agents.** A second, hidden game an MCP client can drive with its own MCP
+  interface (warp, camera, pictures) while you play; it starts ahead when a mod with marks is opened (#990).
+- **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
+  aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
+  icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
+  bag (docs/mod-sdk-v2.md "Item modes").
+- **90 fps true logic (decomp version).** **Graphics › Frame rate › 90 fps (true logic)**: the game logic runs 90
+  steps a second, three per 30 Hz frame, so every drawn frame is a step of its own. It needs what 90 fps needs (a 90 or
+  180 Hz display, or variable refresh); elsewhere it runs as 60 fps true logic. Values the game counts in steps (an
+  effect's age, a timer) now end each frame exactly on the 30 Hz game's value at any number of steps, not only at 2
+  and 4 (1/3 of a frame is not exact in the computer's numbers).
+- **Mod stages: a light layer that moves with the water.** An extra material marked `"with_water": true` (a light
+  layer, foam or reflections drawn on a room's water) now drains and fills with the room's moving water; before, only
+  the kit's water layer moved and such a layer stayed hanging at the old level.
+- **Mod stages: blended extra materials show in every model of a room.** A blended (`"add"` / `"alpha"`) copy showed
+  only in a room's model 0: in model 1 (the kit's water layer) or model 2 (`with_water`) the water was drawn over it,
+  because the game draws a room's translucent surfaces in the reverse of the order they are handed in. The blended copies
+  now come first in their model, and a mod stage room hands in models 2 and 3 before model 1, as the game itself does in
+  Omori.
+- **Mod editor: live rooms.** In test mode a mod stage's room changes while you play it: save a room's model (or a
+  picture, or the manifest) and within about two seconds the room is built again and swapped into the running game,
+  without a restart or a warp, the way the game itself swaps rooms. Link is never left without a floor: standing in
+  the room he is set on its new floor, or the swap waits until he has left it; the other rooms' actors and the camera
+  stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
+  instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
+- **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
+
+### Fixed
+- **Android: making a randomized game works again** (#1011). The translation stopped with "unexpected subprocess requested
+  by translation": the app took only the plain and code-mod translator commands, not the randomized game's (and the
+  decomp release's) extra arguments. They are now checked by their parts.
+- **The game's sound has its highs back.** The port mixed every voice with a straight line between two samples and
+  went from 32 to 48 kHz the same way, which took 1-3.5 dB off at 6-14 kHz and mirrored the highs above 16 kHz (a
+  gritty top). It now uses the audio DSP's own 4-tap polyphase conversion and a filtered 32->48 kHz step (#995).
+- **A mod character's face no longer goes blank for a few frames** when a cutscene switches its face (eyes, brows,
+  mouth): face joints switch at once, as the game swaps NPC faces, while the body still blends (#993).
+- **Mods: an item mode is on as soon as it is unlocked.** The first time a mod's Boomerang mode is unlocked in a save
+  (from its chest, or an old save's item converted), the Boomerang changes to it; ZR still switches, and the player's later
+  choice stands. Before, a converted save stayed in the normal mode (the Rime Observatory's frost was off at Ophion).
+- **Android: the decomp version builds again (#1001).** Choosing it stopped with "absolute executable path required": since
+  #837 setup starts its Python tools as `python -X utf8 tool.py`, which the app did not recognize as its own in-process
+  tools, so it tried to start the app's Python as a program. They run in the app again.
+- **Android setup no longer starts over endlessly** (#999). When Android (or a phone maker's battery saver, as on
+  MIUI) ended setup's process, setup restarted the interrupted step from its start without a word, again and again.
+  Now it notices each end and logs it with Android's reason; after an end while compiling it compiles with one process
+  (less memory); after three ends in the same step it stops and says what to do (Continue tries again). Setup keeps
+  its own log, and **Share log** in the setup app shares it.
+- **Windows setup: switching to the decomp version no longer stops with "the compiler (llvm-mingw) has no
+  bin/libLLVM-*.dll"** (#997). Setup now checks the compiler folder it downloaded before using it; when a file it needs
+  is missing (most often moved to quarantine by an antivirus program after the compiler was unpacked), it says so and
+  gets the compiler again. A compiler folder given with `WWHD_TOOLCHAIN_DIR` that lacks one is refused with the file named.
+  The reported case had another cause: an install folder with `[ ]` in its name ("D:\\[Recomps]\\...") made the decomp
+  build's search for the LLVM library read `[Recomps]` as a pattern, so it found nothing although the file was there.
+  That search, and the decomp build's other file searches below the install folder, now take the folder's name as it is.
+  The declaration table's check of the decompiled calls had the same blind spot: below such a folder it found none of
+  the runtime's built-in functions and went on without an error, treating every one as reading all its arguments. It
+  now finds them there, and stops with the folder named when it finds none.
+- **Mods: a data searchlight stays lit in cutscenes.** It went dark while any event or demo ran (an island's arrival
+  scene showed its lamps out). The Forsaken Fortress's searchlights shine and sweep through its cutscenes; a mod's now
+  does too, and only stops looking for Link while the scene runs.
+- **Story Notebook: a long mod name on a quest's page.** The "From" line ran the name into the step markers and the
+  "Step n of m" label (a 39-letter name made the line unreadable). The markers and the label now have a line of their
+  own under the name, so the name gets the whole width; only a name longer than that is cut. A tracked step with no
+  place on the chart says so beside its place's name, as the page's text promised.
+- **Mods: a data searchlight that finds Link now holds on him.** It kept sweeping its path through the catch and no
+  alarm sounded. Now it does what the Forsaken Fortress's searchlight does: it stops, turns to Link and follows him
+  while he runs, and the alarm sounds, before the catch. Its lamp also turns toward its path the fortress's way (eased,
+  rounding the corners) instead of jumping to the point. Its beam now stops at the first wall, floor or roof in its way
+  and the spot lies there, and Link is found anywhere in the beam (the fortress's 4.6 m catch capsule from the lamp to
+  the spot) rather than only around a spot at its path's height: a wall that stops the beam hides him, and standing
+  still in a barrel hides him, as the docs said.
 
 ## v0.6.1
 

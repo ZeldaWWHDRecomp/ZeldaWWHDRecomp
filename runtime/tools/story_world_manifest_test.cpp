@@ -566,8 +566,15 @@ int main() {
         const auto east=mod_searchlight::aim({0,0,0},{100,0,0});assert(std::fabs(east[1]-90)<1e-3f&&std::fabs(east[0])<1e-3f);
         // the catch capsule: inside 460 and 250 up or down, not within 20 m of the lamp
         spec.radius=460;
-        assert(mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3200,100,0})&&!mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3500,0,0})&&
-               !mod_searchlight::finds(spec,{3000,0,0},{0,2000,0},{3000,400,0})&&!mod_searchlight::finds(spec,{500,0,0},{0,1000,0},{500,0,0}));
+        { // player_check: the 460 capsule from the lens to the spot (Link measured 1 m up), not within 20 m of the lens, not still in a barrel
+            const std::array<float,3> lens{0,3000,0},spot{4000,0,0};
+            assert(mod_searchlight::finds(spec,lens,spot,{4200,0,0})&&mod_searchlight::finds(spec,lens,spot,{2000,1400,300}));   // at the spot; along the beam, in the air
+            assert(!mod_searchlight::finds(spec,lens,spot,{4800,0,0})&&!mod_searchlight::finds(spec,lens,spot,{6000,0,0}));      // past the spot (a wall cut the beam there): hidden
+            assert(!mod_searchlight::finds(spec,lens,spot,{4000,0,800})&&!mod_searchlight::finds(spec,lens,spot,{4200,0,0},true));  // beside it; still in a barrel
+            assert(!mod_searchlight::finds(spec,lens,{500,1500,0},{450,1300,0}));                                              // within 20 m of the lens
+            mod_searchlight::Sweep b;b.aimed=true;b.yaw=16384;b.pitch=0;std::array<float,3> f,t;mod_searchlight::beam_line(b,{0,0,0},f,t);
+            assert(std::fabs(f[0]-100)<1e-2f&&std::fabs(t[0]-16000)<1e-1f&&std::fabs(t[1])<1e-1f&&std::fabs(t[2])<1e-1f);    // 160 m from the lens front, along the look
+        }
         assert(mod_searchlight::shines(spec,22)&&mod_searchlight::shines(spec,3)&&!mod_searchlight::shines(spec,12));
         spec.night_only=false;assert(mod_searchlight::shines(spec,12));
         // the game's hours at their edges (time >= 240 or <= 60 degrees: 16:00 and 4:00 included), a mod's own over midnight
@@ -589,6 +596,26 @@ int main() {
         assert(mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,100})&&!mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,500,800})&&
                !mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{0,1500,0})&&mod_searchlight::eye_in_beam({0,1000,0},{0,0,0},460,{400,20,0}));
         assert(std::string(mod_searchlight::mode_name(mod_searchlight::Found))=="found");
+        // events and demos: the light stays lit (its hours and stops_on only, as d_a_obj_search), its watch stops (its own catch aside)
+        spec.night_only=true;spec.from=16;spec.to=4;
+        assert(mod_searchlight::lit(spec,22,false)&&!mod_searchlight::lit(spec,22,true)&&!mod_searchlight::lit(spec,12,false));
+        assert(mod_searchlight::watches(false,false)&&!mod_searchlight::watches(true,false)&&mod_searchlight::watches(true,true));
+        // the lamp's turn, the game's cLib_addCalcAngleS2: a 30th of the way a step while it sweeps, a 10th while it follows
+        // Link, at most 0x400, the short way round, at least 1
+        assert(mod_searchlight::ease_angle(0,3000,30,0x400)==100&&mod_searchlight::ease_angle(0,3000,10,0x400)==300&&mod_searchlight::ease_angle(0,30000,10,0x400)==0x400);
+        assert(mod_searchlight::ease_angle(32000,-32000,10,0x400)==int16_t(32000+153)&&mod_searchlight::ease_angle(5,6,30,0x400)==6);
+        { // the first look is at once; then eased; the spot is where the look meets the target's ground
+            mod_searchlight::Sweep s2;const std::array<float,3> lens{0,2000,0};
+            mod_searchlight::aim_step(s2,lens,{0,0,2000},0,false);
+            assert(s2.aimed&&std::fabs(s2.spot[0])<1&&std::fabs(s2.spot[1])<1&&std::fabs(s2.spot[2]-2000)<1);
+            const int16_t y0=s2.yaw;mod_searchlight::aim_step(s2,lens,{2000,0,0},0,false);   // a quarter turn away: a 30th of it
+            assert(int16_t(s2.yaw-y0)==16384/30&&std::fabs(s2.spot[1])<1);
+            mod_searchlight::Sweep s3=s2;   // tracking Link (aimed at + 1 m, the spot on his feet' height) turns faster than sweeping
+            for(int k=0;k<10;++k)mod_searchlight::aim_step(s2,lens,{2000,0,0},0,false),mod_searchlight::aim_step(s3,lens,{2000,100,0},0,true);
+            assert(std::fabs(s3.spot[0]-2000)<std::fabs(s2.spot[0]-2000)&&std::fabs(s3.spot[1])<1);
+            for(int k=0;k<200;++k)mod_searchlight::aim_step(s3,lens,{2000,100,0},0,true);
+            assert(s3.spot[0]>2000&&s3.spot[0]<2150&&std::fabs(s3.spot[2])<5);   // it holds on him (the 1 m aim puts the spot just past his feet)
+        }
     }
     { // a searchlight's head (try-4's beacon): a bone of a skinned lamp turns instead of the whole lamp; its turn in the lamp's
       // own space: yaw about +y, then pitch about +x (down positive), from a rest pose along +z

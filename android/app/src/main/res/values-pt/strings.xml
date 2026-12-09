@@ -55,6 +55,7 @@
     <string name="setup_minutes_left">\u0020· faltam cerca de %1$d min</string>
     <string name="setup_finishing">Quase pronto…</string>
     <string name="setup_leave_detail">Você pode sair do app; a instalação continua em segundo plano.</string>
+    <string name="setup_stopped_killed">A instalação parou</string>
     <string name="setup_paused">Pausado</string>
     <string name="setup_paused_heat">Pausado: o dispositivo Android está quente demais</string>
     <string name="setup_paused_battery">Pausado: a bateria está fraca</string>

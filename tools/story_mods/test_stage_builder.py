@@ -877,6 +877,16 @@ class Water(unittest.TestCase):
         r['rooms'][1]['water'] = {'level': -150}
         with self.assertRaises(sb.BuildError):
             sb.check_recipe(r)
+        # an extra material marked with_water: only in a room whose water moves, and true or false
+        r = recipe(1)
+        r['rooms'][0]['extra_materials'] = {'light': {'from': 'lambert103_v', 'textures': {'R_02water18': '/l.png'}, 'blend': 'add', 'with_water': True}}
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
+        r['rooms'][0]['water'] = {'level': -150}
+        sb.check_recipe(r)
+        r['rooms'][0]['extra_materials']['light']['with_water'] = 'yes'
+        with self.assertRaises(sb.BuildError):
+            sb.check_recipe(r)
 
 
 def gate_spec(name='HYSDOOROPEN', **kw):
@@ -1693,6 +1703,10 @@ class FromGameFiles(unittest.TestCase):
                 words = state(blended, bm[name])
                 self.assertEqual((words[mm.RS_FLAGS] & 3, words[mm.RS_DEPTH] & mm.DEPTH_WRITE, words[mm.RS_ALPHA], words[mm.RS_BLEND]), (mm.MODE_TRANSLUCENT, 0, 3, value))
             self.assertEqual(state(blended, bm['floor_border']), state(src, mats['floor_border']))
+            # the blended copies come first in their model (a model's translucent materials are drawn in the reverse of
+            # their order: these lie over its other surfaces); the others keep the ground model's order
+            order = [n for n, _ in blended.dict(blended.rel(dict(blended.dict(blended.rel(0x20)))['model'] + 0x18))]
+            self.assertEqual(sorted(order[:2]), ['pillar', 'wall_lower'])
             # "moves_like" a kit material without a texture animation is refused
             room['extra_materials']['pillar']['moves_like'] = 'lambert5_v'
             with open(path, 'w') as f:
@@ -1777,7 +1791,39 @@ class FromGameFiles(unittest.TestCase):
                 (water if groups[grp][4] & 0x100 else other).update((a, b, c))
             self.assertEqual(len(water), 4)
             self.assertFalse(water & other)
+            # a light layer on the water (a copy of the kit's lit pool material, lambert103_v of the kit's model): marked
+            # with_water it is drawn by model 2, of its own, which the port moves with model 1
+            light = os.path.join(d, 'light.png')
+            with open(light, 'wb') as f:
+                f.write(sb.png(64, 64, b''.join(b'\0' + bytes([255, 255, 255, 255]) * 64 for _ in range(64))))
+            room['extra_materials'] = {'water_light': {'from': 'lambert103_v', 'textures': {'R_02water18': light}, 'blend': 'add', 'with_water': True}}
+            lit = [(x, y + 0.004, z) for x, y, z in pool]
+            write_glb(room['ground'], [('floor', 0, pos[:8], tris[:4]), ('walls', 1, pos[8:], [(a - 8, b - 8, c - 8) for a, b, c in tris[4:]]),
+                                       ('shade', 2, pool, [(0, 2, 1), (0, 3, 2)]), ('edge', 3, pool, [(0, 2, 1), (0, 3, 2)]),
+                                       ('light', 4, lit, [(0, 2, 1), (0, 3, 2)]),
+                                       ('room_col', 5, pos, tris), ('water_col', 6, pool, [(0, 2, 1), (0, 3, 2)])],
+                      ['floor', 'wall', 'water_shade', 'water_edge', 'water_light', 'col_stone', 'col_water'])
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            meta = sb.build(game, path, os.path.join(d, 'out_light'))
+            self.assertEqual(meta['rooms'][0]['water']['with_water_triangles'], 2)
+            src = base.Bfres(archive(os.path.join(d, 'out_light', 'Zabc123_Room0.szs'))['Room0.bfres'])
+            self.assertEqual([n for n, _ in src.dict(src.rel(0x20))], ['model', 'model1', 'model2'])
+            kinds = {n: sorted({sh.material for sh in gp.read_model(src, n)[1]}) for n, _ in src.dict(src.rel(0x20))}
+            self.assertEqual((kinds['model1'], kinds['model2']), (['SC_00_v', 'SC_00_v_2_'], ['water_light']))
+            self.assertNotIn('water_light', kinds['model'])
+            # a with_water copy of the water layer's own material is refused (it moves with it already)
+            room['extra_materials'] = {'water_light': {'from': 'SC_00_v', 'textures': {'R_02water18': light}, 'with_water': True}}
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            with self.assertRaises(sb.BuildError):
+                sb.build(game, path, os.path.join(d, 'out_light2'))
+            del room['extra_materials']
             # without the kit's water materials (the pool drawn with the floor's): refused, naming them
+            write_glb(room['ground'], [('floor', 0, pos[:8], tris[:4]), ('walls', 1, pos[8:], [(a - 8, b - 8, c - 8) for a, b, c in tris[4:]]),
+                                       ('shade', 2, pool, [(0, 2, 1), (0, 3, 2)]), ('edge', 3, pool, [(0, 2, 1), (0, 3, 2)]),
+                                       ('room_col', 4, pos, tris), ('water_col', 5, pool, [(0, 2, 1), (0, 3, 2)])],
+                      ['floor', 'wall', 'water_shade', 'water_edge', 'col_stone', 'col_water'])
             room['materials'] = {'floor': 'lambert104_v', 'wall': 'lambert5_v', 'water_shade': 'lambert104_v', 'water_edge': 'lambert104_v'}
             with open(path, 'w') as f:
                 json.dump(r, f)

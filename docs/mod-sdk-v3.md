@@ -1722,7 +1722,12 @@ A mod lamp can work as the Forsaken Fortress's searchlight from data, with no co
 
 - **The sweep.** Its spot moves along `path` (2 to 16 points on the ground) at the fortress's pace, about 6 m a
   second (`speed_m` to change it), round and round (`"path_closed": false`: back and forth).
-- **The lamp.** It turns to the spot each step (its yaw and pitch, the game's order; `"turn": false` keeps it still). With
+- **The lamp.** It turns toward its path point as the fortress's lamp turns its head: a 30th of the way each step, at
+  most 5.6 degrees (`cLib_addCalcAngleS2`), so the light trails its point a little and rounds the path's corners.
+  Its beam runs from the lens (1 m out in front) along that look and stops at the first collision it meets, as the
+  fortress's (its 160 m line, cut at the first hit): that hit is the spot, on a floor, a slope, a wall or a roof in
+  the way. With nothing in its way the spot is where the look meets the path point's height. Its yaw and pitch, the game's order;
+  `"turn": false` keeps the lamp's model still. With
   `"head": "<bone>"` only that bone of the lamp's skinned model turns and the body stays, as the fortress's searchlight
   turns its head (the bone's rest pose looks along the model's +z). With `"yoke": "<bone>"` as well, the yoke turns about its
   own +y (the post) and the head only tilts about its own +x in it.
@@ -1740,21 +1745,27 @@ A mod lamp can work as the Forsaken Fortress's searchlight from data, with no co
   on: the spot's strength with it, the beam put away once it is out. `"glass": {"material": "<name>", "glow": 2}`
   makes that material of the lamp's model glow with it (`glow` 0 to 4, 1 by default, while it shines): lit with the
   light, dark by day and once it is stopped.
-- **Events and demos.** While an event or a demo runs (a talk, a scene, a cutscene) the light goes out, and stays out
-  for a calm second after it, so its beam doesn't cross a cutscene's camera; its own catch keeps it. A demo step with
-  `"searchlights": true` keeps the lights on while it plays.
+- **Events and demos.** As the fortress's lamps in its cutscenes, the light stays lit and keeps sweeping while an
+  event or a demo runs (a talk, a scene, a cutscene); it only stops looking for Link then (its own catch aside), so
+  nothing is caught in a cutscene. (A demo step's `"searchlights": true` is no longer needed; it is still read.)
 - **The camera in the beam.** While the camera's eye is inside the beam (within its cone from the lens to the spot,
   with a margin), the beam model is put away, as the game culls its beam against the view: no pale plane filling the
   screen. The spot still lights the ground.
-- **The catch.** With `"caught": {"room", "point", "stage"?}`, Link found in the spot for 15 steps (within 460 of
-  it, 250 up or down, more than 20 m from the lamp) is caught as in the fortress (`wwhd_search_find`'s catch: the
-  alarm, the camera, Link turning to the light) and sent to that spawn point. Its `stage` is `"stage:<id>"` (one of
+- **The catch.** With `"caught": {"room", "point", "stage"?}`, Link found in the beam for 15 steps (within 460 of
+  the beam: the fortress's catch capsule, 460 around the beam from the lens to the spot; the sweep goes on while it
+  counts) is caught as in the fortress
+  (`d_a_obj_search`'s find): the light stops its sweep and follows him, turned to him + 1 m at a 10th of the way a
+  step (at most 5.6 degrees), so it holds on him while he runs; the alarm sounds (`mDoAud_bgmStart(0x834)`); then
+  `wwhd_search_find`'s catch plays (the camera, Link turning to the light, the alarm stopped as it ends) and he is sent
+  to that spawn point. After the catch the light goes back to its path from where it stopped. The fortress's rules for
+  who is found: within 20 m of the lens he is never found (too close to be seen); a wall or roof that stops the beam
+  hides him once he is more than the capsule's 4.6 m past it; standing still inside a barrel hides him. Its `stage` is `"stage:<id>"` (one of
   the package's) or a game stage; without one, the stage the lamp is in. A package stage with such a lamp gets the
   fortress's catch events by itself.
 - **Put out.** `"stops_on": {"switch": "<name>"}` (a switch of the mod stage it is in, an operator Bokoblin's
   `"sets"`, say) or `{"flag": "<mod flag>"}`: dark while it is on (a defeat switch stays on: dark for good).
 - **Its state.** `wwhd_searchlight_state(handle, &state)` (code, read-only) and the editor's `searchlight_state`
-  (MCP) give its spot, what it does (`dark`, `sweeping`, `found`: Link in its spot or its catch) and its light 0 to 1.
+  (MCP) give its spot, what it does (`dark`, `sweeping`, `found`: Link in its beam or its catch) and its light 0 to 1.
   The log says each change (`[searchlight] mod:lamp-1: sweeping (spot x,y,z; lit)`) and the spot every 2 seconds.
 
 ```json

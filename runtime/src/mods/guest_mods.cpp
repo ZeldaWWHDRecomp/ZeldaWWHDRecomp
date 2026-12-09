@@ -67,6 +67,9 @@
 #include "mod_archive.h"
 #include "story_mail.h"
 #include "item_icons.h"
+#include "item_modes.h"
+#include "item_ring_icons.h"
+#include "game_layouts.h"
 #include "story_lyt_screen.h"
 #include "story_notebook_layout.h"
 #include "story_mail_book.h"
@@ -1354,6 +1357,10 @@ void svc_item_count(Cpu* c) {
     auto& mod=owner(c);std::string id;
     c->r[3]=uint32_t(mod_string(mod,c->r[3],story_mail::kMaxIdBytes,id)?story_items::count(mod.id,id):story_items::kResultInvalid);
 }
+void svc_item_mode_is(Cpu* c) {
+    auto& mod=owner(c);std::string id;
+    c->r[3]=uint32_t(mod_string(mod,c->r[3],story_mail::kMaxIdBytes,id)?item_modes::mode_is(mod.id,id):story_items::kResultInvalid);
+}
 void svc_item_used(Cpu* c) {
     auto& mod=owner(c);std::string id;
     c->r[3]=uint32_t(mod_string(mod,c->r[3],story_mail::kMaxIdBytes,id)?story_items::used(mod.id,id):story_items::kResultInvalid);
@@ -1432,6 +1439,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_quest_carry",svc_quest_carry},{"wwhd_quest_talk",svc_quest_talk},
     {"wwhd_quest_set_flag",svc_quest_set_flag},{"wwhd_quest_flag",svc_quest_flag},
     {"wwhd_item_give",svc_item_give},{"wwhd_item_take",svc_item_take},{"wwhd_item_count",svc_item_count},{"wwhd_item_used",svc_item_used},
+    {"wwhd_item_mode_is",svc_item_mode_is},
     {"memcpy", svc_memcpy},      {"memmove", svc_memcpy},       {"memset", svc_memset},
 };
 // the first host service a module being loaded asked for and this port doesn't have (its load error names it)
@@ -1849,7 +1857,14 @@ void init() {
     if(g_story_package) {
         std::vector<item_icons::Item> icons;
         if(!g_notebook_icon.empty())icons.push_back({0,g_notebook_icon});
-        for(const auto& item:story_items::installed())icons.push_back({item.key,item.icon_path});
+        // an item mode's icon (item_modes.h): the game item's own icon from the player's pack, tinted, the mod's picture over it
+        item_icons::set_decoder([](const item_icons::Bytes& flim,uint32_t& w,uint32_t& h){
+            const game_layouts::Image img=game_layouts::decode_bflim(flim);w=img.width,h=img.height;return img.rgba;});
+        for(const auto& item:story_items::installed()) {
+            item_icons::Item icon{item.key,item.icon_path};
+            if(item.mode_of){icon.over=item_ring_icons::frame_of(item.mode_of);icon.tint=item.mode_tint;}
+            icons.push_back(icon);
+        }
         if(const char* extra=std::getenv("WWHD_TEST_ITEM_ICONS")) {
             std::string list=extra;uint16_t key=0xF000;
             for(size_t a=0;a<list.size();){size_t b=list.find(',',a);if(b==std::string::npos)b=list.size();
@@ -2082,7 +2097,7 @@ void init() {
             exception_report::raise("Curated particle scratch unavailable");
     }
     // its scratch: a code mod's wwhd_search_find, or a mod lamp that catches from data ("searchlight"; the editor may add one)
-    if(g_search_import||(world_actors&&(story_actors::searchlights_declared()||editor::launch_mode())))search_find::configure(mem::runtime_alloc(0x40,16));
+    if(g_search_import||(world_actors&&(story_actors::searchlights_declared()||editor::launch_mode())))search_find::configure(mem::runtime_alloc(search_find::kScratchBytes,16));
     story_scenes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
     if(g_world_scenes)story_scenes::set_scratch_memory(mem::runtime_alloc(story_scenes::kScratchBytes,16));
     // Mod demos (story_demo.h): their guest record and data, only when a declared scene has a demo step.
@@ -2135,6 +2150,9 @@ void init() {
     // Mod items (story_items.h): the game's item tables answer for the port's item numbers, only when a
     // loaded mod declares items.
     story_items::set_game_calls(call_original,[](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
+    item_modes::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);});
+    story_notebook::set_mode_frame(item_modes::frame_for);
+    item_ring_icons::set_frame_override(item_modes::frame_for);
     if(editor::launch_mode())item_icons::set_game_calls([](Cpu* c,uint32_t fn,std::initializer_list<uint32_t> args){return guest_call(c,fn,args);},story_lyt_screen::safe_string("BtnItemIcon_00"));
     story_items::set_presenter(story_notebook::show_info,story_notebook::show_get);
     if(story_items::imported())story_mail::set_item_get_next(story_items::hooks::exec_item_get);

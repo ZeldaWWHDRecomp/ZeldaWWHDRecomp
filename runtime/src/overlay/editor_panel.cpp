@@ -1065,6 +1065,27 @@ void camera_test_area() {
     ImGui::TextColored(kHead, "Room");
     if (ImGui::Button("Reload room")) command("reload_room");
     muted("Leaves the room and enters it again where Link stands: every actor is created again.");
+    // live rooms (mod stages): the room rebuilt from the package's files and swapped in, no warp
+    const Value& live = state.get("live_rooms");
+    const Value& here = state.get("link");
+    if (live.type == Value::Object && here.get("valid").boolean) {
+        if (ImGui::Button("Swap this room in, rebuilt")) {
+            Value p;
+            p["room"] = here.get("room");
+            command("reload_room", p);
+        }
+        muted("A mod stage's room: built again from the package's files and swapped in where Link stands, without a warp. "
+              "The other rooms' actors and the camera stay; where Link stands in it he is set on its new floor.");
+        bool watch = live.get("watch").boolean;
+        if (ImGui::Checkbox("Live rooms##editor_live", &watch)) {
+            Value p;
+            p["on"] = watch;
+            command("live_rooms", p);
+        }
+        muted("On with test mode: a changed file of the mod stage Link is in (a room's GLB, a picture, the manifest) swaps "
+              "its changed rooms in.");
+        if (live.get("last").type == Value::String) muted(live.get("last").string());
+    }
     ImGui::Spacing();
     ImGui::TextColored(kHead, "Test mode");
     const bool test = state.get("test_mode").boolean;
@@ -1093,6 +1114,11 @@ void camera_test_area() {
         }
     }
     ImGui::EndDisabled();
+    ImGui::Separator();
+    // the background game (check_marks of other stages, agents): a step-by-step test of it on this computer
+    if (ImGui::Button("Test the background game")) command("test_background_game", Value());
+    muted("Starts the hidden background game, sends it to where Link is for one picture and quits it; each step with its "
+          "time goes to editor-marks/background/test-report.txt of the open mod and to the Log.");
     if (confirm_popup("Reset quest?", "Erase this mod's quest progress and flags from the loaded Quest Log?\n"
                                       "Only the open mod's own records change.",
                       "Reset")) {

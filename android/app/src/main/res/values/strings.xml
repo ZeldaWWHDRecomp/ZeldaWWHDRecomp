@@ -57,6 +57,7 @@
     <string name="setup_minutes_left">\u0020· about %1$d min left</string>
     <string name="setup_finishing">Almost done…</string>
     <string name="setup_leave_detail">You can leave the app; setup continues in the background.</string>
+    <string name="setup_stopped_killed">Setup stopped</string>
     <string name="setup_paused">Paused</string>
     <string name="setup_paused_heat">Paused: the Android device is too warm</string>
     <string name="setup_paused_battery">Paused: the battery is low</string>

@@ -4,8 +4,9 @@
 // light lights it (light_spot.h), a beam model of the mod's stretches from the lens to the spot, and Link found in it is
 // caught as the fortress catches him (search_find.h, the fortress's catch event and camera) and sent to a place. The
 // rules are d_a_obj_search's: the spot moves from point to point (dLib_pathMove, 20 units a step at the game's 30
-// steps a second, about 6 m a second), it shines from 16:00 to 4:00, Link is found after 15 steps in it (its catch
-// capsule: radius 460, within 250 up or down) unless he is within 20 m of the lamp. Pure code here (the manifest's
+// steps a second, about 6 m a second), it shines from 16:00 to 4:00, Link is found after 15 steps in its beam (its catch
+// capsule: radius 460 from the lens to the spot, where the beam first hits collision) unless he is within 20 m of the lens
+// or stands still in a barrel; then it follows him (modeFind) through the catch. Pure code here (the manifest's
 // field and the sweep), unit-tested in story_world_manifest_test; story_actors.cpp runs it on the live actors.
 #pragma once
 #include "mod_json.h"
@@ -22,11 +23,14 @@ namespace mod_searchlight {
 
 inline constexpr float kStepUnits = 20;      // the spot's pace a step (d_a_obj_search: 20 units)
 inline constexpr unsigned kFindSteps = 15;   // steps in the spot before Link is found
-inline constexpr float kFindHeight = 250;    // how far above or below the spot he still counts
 inline constexpr float kNearLamp = 2000;     // within this of the lamp he isn't found (the fortress's rule)
 inline constexpr unsigned kRearmSteps = 150;  // after a catch, steps before the light finds again (5 s)
 inline constexpr int kFadeStep = 20;          // its light comes and goes 20 of 255 a step (d_a_obj_search: cLib_chaseS(mAlpha, 255 or 0, 20))
-inline constexpr unsigned kCalmSteps = 30;    // after an event or a demo, steps it stays dark before it fades in again (1 s)
+// how the lamp turns (d_a_obj_search: cLib_addCalcAngleS2 on its head's angles): toward its path point at a 30th of the
+// difference a step while it sweeps (modeSearchPath), toward Link + 1 m at a 10th once it has found him (modeFind), at most
+// 0x400 (5.6 degrees) a step either way
+inline constexpr int kSweepEase = 30, kTrackEase = 10, kEaseMax = 0x400;
+inline constexpr float kTrackHeight = 100;    // it aims at Link's place + 1 m (modeFind's tracking offset)
 
 struct Spec {
     bool enabled = false;
@@ -176,17 +180,23 @@ struct Sweep {
     int dir = 1;
     unsigned in_light = 0, rearm = 0;
     int light = -1;            // its light 0..255 (the game's mAlpha); -1: not yet (set at once, as the game's create does)
-    unsigned calm = 0;         // steps of calm left after an event or a demo
     int mode = -1;             // what it does now (Mode); -1 not yet
     float glass = -1;          // the glass's glow last set
     bool catching = false;     // its catch runs (search_find)
     bool eye_inside = false;   // the camera's eye is inside its beam
     unsigned since_log = 0;
+    // where the lamp looks (the game's head angles, s16 units: yaw from +z toward +x, pitch down positive), eased each
+    // step toward its target (aim_step); the spot is where that look meets the target's ground (`spot`)
+    bool aimed = false;
+    int16_t yaw = 0, pitch = 0;
+    std::array<float, 3> spot{};
+    bool locked = false;       // it has found Link: it stops sweeping and follows him (modeFind) until its catch ends
 };
 // what a searchlight does (wwhd_searchlight_state): dark (its hours, stops_on, an event), sweeping, Link found in its spot
 enum Mode { Dark = 0, Sweeping = 1, Found = 2 };
 inline const char* mode_name(int m) { return m == Dark ? "dark" : m == Found ? "found" : "sweeping"; }
-// a demo plays that keeps the searchlights lit ("searchlights": true), set each step by the demo player (story_demo)
+// a demo step's "searchlights": true (story_demo); the lights now stay lit through every event and demo, as the
+// fortress's, so it changes nothing (kept for the manifests that have it)
 inline bool g_demo_keeps_lights = false;
 inline void step(Sweep& s, const Spec& spec) {
     const auto& p = spec.path;
@@ -232,17 +242,70 @@ inline std::array<float, 2> aim(const std::array<float, 3>& from, const std::arr
     const float flat = std::sqrt(dx * dx + dz * dz);
     return {float(-std::atan2(dy, flat) * 180 / 3.14159265358979323846), float(std::atan2(dx, dz) * 180 / 3.14159265358979323846)};
 }
-// Link in the spot this step (the catch capsule) and not near the lamp
-inline bool finds(const Spec& spec, const std::array<float, 3>& spot, const std::array<float, 3>& lamp, const std::array<float, 3>& link) {
-    const float dx = link[0] - spot[0], dz = link[2] - spot[2], dy = link[1] - spot[1];
-    const float lx = link[0] - lamp[0], ly = link[1] - lamp[1], lz = link[2] - lamp[2];
-    return dx * dx + dz * dz < spec.radius * spec.radius && std::fabs(dy) < kFindHeight && lx * lx + ly * ly + lz * lz > kNearLamp * kNearLamp;
+// cLib_addCalcAngleS2: a step of the difference / scale toward `want`, at most `max_step`, the short way round
+inline int16_t ease_angle(int16_t current, int16_t want, int scale, int max_step) {
+    const int diff = int16_t(uint16_t(want) - uint16_t(current));
+    int st = diff / scale;
+    if (st > max_step) st = max_step;
+    if (st < -max_step) st = -max_step;
+    if (st == 0 && diff != 0) st = diff > 0 ? 1 : -1;
+    return int16_t(uint16_t(current) + uint16_t(st));
+}
+// the lamp's look this step: its angles eased toward `target` (a 30th sweeping, a 10th tracking; at once the first
+// time), and the spot where the look meets the target's height (its ground: the path point's, or Link's feet at
+// `ground`), or at the target's distance when the look runs (nearly) level
+inline void aim_step(Sweep& s, const std::array<float, 3>& lens, const std::array<float, 3>& target, float ground, bool tracking) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double dx = target[0] - lens[0], dy = target[1] - lens[1], dz = target[2] - lens[2], flat = std::sqrt(dx * dx + dz * dz);
+    const int16_t want_yaw = int16_t(std::lround(std::atan2(dx, dz) * 32768 / kPi)), want_pitch = int16_t(std::lround(-std::atan2(dy, flat) * 32768 / kPi));
+    if (!s.aimed) s.yaw = want_yaw, s.pitch = want_pitch, s.aimed = true;
+    else {
+        const int scale = tracking ? kTrackEase : kSweepEase;
+        s.yaw = ease_angle(s.yaw, want_yaw, scale, kEaseMax), s.pitch = ease_angle(s.pitch, want_pitch, scale, kEaseMax);
+    }
+    const double y = s.yaw * kPi / 32768, p = s.pitch * kPi / 32768;
+    const double ux = std::sin(y) * std::cos(p), uy = -std::sin(p), uz = std::cos(y) * std::cos(p);
+    double t = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (uy < -0.05 && ground < lens[1]) t = std::min((ground - lens[1]) / uy, 4 * t + 1000);
+    s.spot = {float(lens[0] + ux * t), float(lens[1] + uy * t), float(lens[2] + uz * t)};
+}
+// the lamp's look in degrees (pitch down positive, yaw), as aim() gives them
+inline std::array<float, 2> look_degrees(const Sweep& s) { return {float(s.pitch) * 180.f / 32768.f, float(s.yaw) * 180.f / 32768.f}; }
+// Link in its beam this step, d_a_obj_search's player_check: its catch capsule (radius `radius`, the fortress's 460) runs
+// from the lens to the spot, where the beam first hit the stage's collision, so a wall that stops the beam hides what
+// is past it; Link (his place + 1 m) within it counts unless he is within 20 m of the lens, or stands still (speed under
+// 0.1) inside a barrel
+inline constexpr float kLinkMiddle = 100;     // where on Link the capsule is measured (the old island's and modeFind's 1 m)
+inline constexpr float kStillSpeed = 0.1f;    // a barrel hides him only below this speed (player_check)
+inline bool finds(const Spec& spec, const std::array<float, 3>& lens, const std::array<float, 3>& spot, const std::array<float, 3>& link,
+                  bool still_in_barrel = false) {
+    const float px = link[0] - lens[0], py = link[1] + kLinkMiddle - lens[1], pz = link[2] - lens[2];
+    if (px * px + py * py + pz * pz < kNearLamp * kNearLamp || still_in_barrel) return false;
+    const float bx = spot[0] - lens[0], by = spot[1] - lens[1], bz = spot[2] - lens[2], len2 = bx * bx + by * by + bz * bz;
+    const float u = len2 > 1 ? std::clamp((px * bx + py * by + pz * bz) / len2, 0.f, 1.f) : 0.f;
+    const float dx = px - bx * u, dy = py - by * u, dz = pz - bz * u;
+    return dx * dx + dy * dy + dz * dz < spec.radius * spec.radius;
+}
+inline constexpr float kBeamReach = 16000;    // the beam's line: 160 m from the lens (light_matrix), cut at its first hit
+inline constexpr float kLensFront = 100;      // it starts at the lens's front, 1 m out (the old island's; past the lamp's own model)
+// the beam's line this step: from the lens front along the lamp's look, kBeamReach long
+inline void beam_line(const Sweep& s, const std::array<float, 3>& lens, std::array<float, 3>& from, std::array<float, 3>& to) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double y = s.yaw * kPi / 32768, p = s.pitch * kPi / 32768;
+    const double u[3] = {std::sin(y) * std::cos(p), -std::sin(p), std::cos(y) * std::cos(p)};
+    for (int k = 0; k < 3; ++k) from[size_t(k)] = float(lens[size_t(k)] + u[k] * kLensFront), to[size_t(k)] = float(lens[size_t(k)] + u[k] * kBeamReach);
 }
 // the hours it shines (the game's searchlight: 16:00 to 4:00, its time >= 240 or <= 60 degrees; a mod's own from..to)
 inline bool shines(const Spec& spec, float hour) {
     if (!spec.night_only) return true;
     return spec.from > spec.to ? hour >= spec.from || hour <= spec.to : hour >= spec.from && hour <= spec.to;
 }
+// whether it shines this step: its hours and not stopped (d_a_obj_search _execute: the clock and its operator only; an
+// event or a demo leaves it lit, as the fortress's lamps sweep through its cutscenes)
+inline bool lit(const Spec& spec, float hour, bool stopped) { return shines(spec, hour) && !stopped; }
+// whether it looks for Link this step: not while an event or a demo runs (the fortress's find is an event of its own,
+// which can't start while another runs), except its own catch
+inline bool watches(bool event_runs, bool catching) { return !event_runs || catching; }
 // its light's strength 0..255 a step toward on or off (d_a_obj_search's mAlpha: cLib_chaseS by 20): a fade of 13 steps
 inline int light_step(int light, bool on) { return on ? std::min(255, light + kFadeStep) : std::max(0, light - kFadeStep); }
 // whether the camera's eye is inside the beam (a cone from the lens, `radius` wide at the spot, with a margin): the beam

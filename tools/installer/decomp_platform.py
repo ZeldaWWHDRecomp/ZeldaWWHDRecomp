@@ -229,7 +229,7 @@ def libllvm(tc):
     """llvm-mingw's LLVM library (bin/libLLVM-NN.dll), or None. WWHD_DECOMP_LIBLLVM: another one (tests)."""
     if os.environ.get("WWHD_DECOMP_LIBLLVM"):
         return os.environ["WWHD_DECOMP_LIBLLVM"]
-    found = sorted(glob.glob(os.path.join(os.path.dirname(tc.cxx[0]), "libLLVM-*.dll")))
+    found = sorted(glob.glob(os.path.join(glob.escape(os.path.dirname(tc.cxx[0])), "libLLVM-*.dll")))
     return found[-1] if found else None
 
 
@@ -309,7 +309,9 @@ def merge_commands(tc, pkg, out, objs, fast, lto=False, liblto=None, python=None
     if kind == "llvm-mingw":
         lib = libllvm(tc)
         if not lib:
-            raise OSError("the compiler (llvm-mingw) has no bin/libLLVM-*.dll")
+            # (setup.get_toolchain gets the pinned compiler again when its folder lacks it, issue #997)
+            raise OSError("the compiler (llvm-mingw, %s) has no bin/libLLVM-*.dll: run setup again, it gets the compiler "
+                          "again (an antivirus program may have moved the file to quarantine)" % os.path.dirname(tc.cxx[0]))
         return [[python, os.path.join(tools, "unit_ir.py"), out, "--libllvm", lib, "--cc", tc.cxx[0], "--native"] + objs]
     # macOS (Apple's Command Line Tools), as before
     if lto:

@@ -195,7 +195,13 @@ struct ManifestItem {
     std::string held_model; // same-mod static models entry, separate hand presentation
     unsigned held_frames = 90; // logic frames at30Hz, 1..300
     bool hold_up = false;      // "hold_up": true: getting it plays the game's item-get pose with held_model over Link's head
+    // "mode_of": {"item": "boomerang", "tint": "#rrggbb"}: the item is a mode of one of the game's items (item_modes.h), never in
+    // the bag; owning it unlocks the mode. Its "icon" is drawn over the game item's own icon (tinted) for the mode's icon.
+    uint8_t mode_of = 0;       // the game item (its number; 0: an ordinary item)
+    uint32_t mode_tint = 0xFFFFFF;
 };
+// The game items a mod item can be a mode of ("mode_of": the name -> the game's item number)
+inline uint8_t mode_item_number(const std::string& name) { return name == "boomerang" ? 0x2D : 0; }
 inline constexpr size_t kMaxItemNameBytes = 40, kMaxItemDescriptionBytes = 200, kMaxItemIconBytes = 128;
 inline constexpr unsigned kMaxItemsPerMod = 32;
 // Parses the manifest's items ("items": [{"id", "name", "description", "icon", "stack", "use": {"action", ...}}]).
@@ -252,6 +258,19 @@ inline bool parse_items(const mods::json::Value& manifest, std::vector<ManifestI
         if(hold.type!=Value::Null){
             if(hold.type!=Value::Bool)return why="item "+m.id+": \"hold_up\" must be true or false",false;
             m.hold_up=hold.boolean;
+        }
+        if (it.get("mode_of").type != Value::Null) {
+            const Value& mo = it.get("mode_of");
+            if (mo.type != Value::Object || mo.get("item").type != Value::String || !(m.mode_of = mode_item_number(mo.get("item").text)))
+                return why = "item " + m.id + ": \"mode_of\" needs \"item\": \"boomerang\" (the game item it is a mode of)", false;
+            if (mo.get("tint").type != Value::Null) {
+                const std::string t = mo.get("tint").type == Value::String ? mo.get("tint").text : "";
+                if (t.size() != 7 || t[0] != '#' || t.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos)
+                    return why = "item " + m.id + ": \"mode_of\" \"tint\" must be \"#rrggbb\"", false;
+                m.mode_tint = uint32_t(std::stoul(t.substr(1), nullptr, 16));
+            }
+            if (m.use != ManifestItem::Use::None || m.hold_up || m.stack != 1)
+                return why = "item " + m.id + ": a mode (\"mode_of\") has no \"use\", \"hold_up\" or \"stack\": it is never in the bag", false;
         }
         if(it.get("held_model").type!=Value::Null) {
             if(it.get("held_model").type!=Value::String||!story_mail::valid_id(it.get("held_model").text)||(m.use==ManifestItem::Use::None&&!m.hold_up))

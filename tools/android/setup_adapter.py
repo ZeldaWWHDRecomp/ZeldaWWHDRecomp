@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -324,6 +325,35 @@ class Adapter:
         self.emit({"stage": "randomize", "state": "complete", "seed": entry["id"]})
         return randomizer_seeds.seed_dir(storage, entry["id"]) / "out", entry
 
+    def translation_command_ok(self, command, expected, game, hooks):
+        """setup.recompile's translator command, checked by its parts (in process nothing else may run): python, recomp.py,
+        the game's rpx, the output folder, then only the flags recompile() writes, each once: --mod-hooks (with code mods),
+        --decomp-hooks <the package's list>, --randomizer with --expected-rpx-sha256 <64 hex> (a randomized game, #1011)."""
+        if len(command) < 4 or Path(command[1]).resolve() != expected:
+            return False
+        if Path(command[2]).resolve() != (Path(game) / "code/cking.rpx").resolve():
+            return False
+        seen, rest = set(), list(command[4:])
+        while rest:
+            flag = rest.pop(0)
+            if flag in seen:
+                return False
+            seen.add(flag)
+            if flag == "--mod-hooks":
+                if not hooks:
+                    return False
+            elif flag == "--decomp-hooks":
+                if not rest or self.package.resolve() not in Path(rest[0]).resolve().parents:
+                    return False
+                rest.pop(0)
+            elif flag == "--expected-rpx-sha256":
+                if not rest or not re.fullmatch(r"[0-9a-f]{64}", rest[0]):
+                    return False
+                rest.pop(0)
+            elif flag != "--randomizer":
+                return False
+        return hooks == ("--mod-hooks" in seen) and ("--randomizer" in seen) == ("--expected-rpx-sha256" in seen)
+
     def translate(self, game, hooks=False):
         """Validate the supported dump, resume verified C, or run setup.recompile.
 
@@ -347,6 +377,10 @@ class Adapter:
                   "rpx_reader": self.hash_file(self.package / "tools/rpx.py"),
                   "translator": self.hash_tree(self.package / "tools/recomp"),
                   "mod_hooks": hooks}
+        # a decomp release translates with its function list (setup.decomp_hooks_file): part of the identity too
+        decomp_list = self.package / "sdk/decomp_hooks.txt"
+        if decomp_list.is_file():
+            inputs["decomp_hooks"] = self.hash_file(decomp_list)
         # Bytecode/cache files are not part of the shipped translator identity.
         inputs["translator"] = {name: value for name, value in inputs["translator"].items()
                                 if Path(name).suffix in (".py", ".txt", ".json")}
@@ -379,8 +413,7 @@ class Adapter:
             # mode applies, and Android's Python already reads and writes UTF-8
             if command[1:3] == ["-X", "utf8"]:
                 command = command[:1] + command[3:]
-            if (len(command) != 4 + hooks or Path(command[1]).resolve() != expected or
-                    (hooks and command[4] != "--mod-hooks")):
+            if not self.translation_command_ok(command, expected, game, hooks):
                 raise RuntimeError("unexpected subprocess requested by translation")
             argv, search = sys.argv, list(sys.path)
             try:

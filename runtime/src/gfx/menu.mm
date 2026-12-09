@@ -144,7 +144,7 @@ static void load_prefs() {
     if (saved(@"fpsHighPaced", {"WWHD_INTERP_PACED"})) interp::load_paced_interpolation_at(120, [pref(@"fpsHighPaced") boolValue]);
     if (saved(@"displayVrr", {"WWHD_DISPLAY_VRR"})) interp::set_vrr_chosen([pref(@"displayVrr") boolValue]);  // 90 fps (overlay)
 #if WWHD_DECOMP
-    // true logic (decomp build): the steps per 30 Hz frame, 1 / 2 / 4 (WWHD_T60_STEPS wins and is not saved)
+    // true logic (decomp build): the steps per 30 Hz frame, 1 / 2 / 3 / 4 (WWHD_T60_STEPS wins and is not saved)
     if (saved(@"t60Steps", {"WWHD_T60_STEPS"})) t60::load_saved_n([pref(@"t60Steps") intValue]);
 #endif
 #ifdef WWHD_HAS_VULKAN
@@ -363,7 +363,7 @@ static WWStateMenu* g_state_menu;
 }
 - (void)toggleInterpFps:(NSMenuItem*)item { interp::toggle_fps((int)item.tag); update_title(); }
 #if WWHD_DECOMP
-// true logic (decomp build): N 2 / 4 steps per 30 Hz frame on, or back to 30 fps if it is on at that N already
+// true logic (decomp build): N 2 / 3 / 4 steps per 30 Hz frame on, or back to 30 fps if it is on at that N already
 - (void)toggleTrueLogic:(NSMenuItem*)item {
     if (t60::requested_n() == (int)item.tag) {
         interp::set_true_logic(1);
@@ -626,6 +626,7 @@ void install_menu(NSWindow* tv) {
     add(g, @"240 fps: frame interpolation", @selector(toggleInterpFps:), @"", 240);
 #if WWHD_DECOMP
     add(g, @"60 fps: true logic (the game runs 60 steps a second)", @selector(toggleTrueLogic:), @"", 2);
+    add(g, @"90 fps: true logic (90 or 180 Hz, or variable refresh)", @selector(toggleTrueLogic:), @"", 3);
     add(g, @"120 fps: true logic (experimental)", @selector(toggleTrueLogic:), @"", 4);
 #endif
     [g addItem:[NSMenuItem separatorItem]];

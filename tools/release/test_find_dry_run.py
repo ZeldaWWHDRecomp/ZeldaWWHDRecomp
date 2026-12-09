@@ -127,8 +127,22 @@ class RunChecks(unittest.TestCase):
         self.assertIn("built as version dryrun-87834c86",
                       " ".join(problems(log="T version: version=dryrun-87834c86, publish: false\n")))
         self.assertIn("publish: true", " ".join(problems(log="T version: version=v0.6.0, publish: true\n")))
-        self.assertIn("no single", " ".join(problems(log=None)))
+        self.assertIn("could not be read", " ".join(problems(log=None)))
+        self.assertIn("no single", " ".join(problems(log="T version: v0.6.1-devel.44ed14b1, development pre-release\n")))
+        two = LOG + "2026-11-26T10:16:36.0000000Z version: version=v0.6.0, publish: false\n"
+        self.assertIn("no single", " ".join(problems(log=two)))
         self.assertIn("not v0.6.1", " ".join(problems(tag="v0.6.1")))
+
+    def test_unreadable_log_says_why(self):
+        api = FakeApi([good_run()])
+        api.add(good_run())
+
+        def failing(path, raw=False):
+            if raw:
+                raise f.subprocess.CalledProcessError(1, ["gh"], b"", "HTTP 403: Resource not accessible")
+            return api(path)
+        got = " ".join(f.check_run(failing, REPO, "v0.6.0", SHA, good_run(), NOW))
+        self.assertIn("version job log could not be read: HTTP 403", got)
 
     def test_artifacts(self):
         arts = [a for a in good_artifacts() if a["name"] != "release-android-x86_64"]
@@ -248,6 +262,57 @@ class Files(unittest.TestCase):
         self.assertTrue(self.p("release-all"))
 
 
+FAKE_GH = r"""# a stand-in for gh (run by the test's Python: Windows runs no shell script): MODE new (refuses escape sequences
+# without --allow-escape-sequences), old (2.86: does not know the flag), anything else an API failure
+import os, sys
+log = ('2026-12-08T11:51:50.1566530Z \x1b[36;1mecho "version: $(grep version= "$GITHUB_OUTPUT")"\x1b[0m\n'
+       '2026-12-08T11:51:50.5505498Z version: version=v0.6.0, publish: false\n')
+mode, first = os.environ.get("MODE"), sys.argv[2]
+if (mode, first) == ("new", "--allow-escape-sequences") or (mode == "old" and first.startswith("repos/")):
+    sys.stdout.write(log)
+elif mode == "new":
+    sys.exit("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+elif mode == "old":
+    sys.exit("unknown flag: --allow-escape-sequences")
+else:
+    sys.exit("HTTP 404: Not Found")
+"""
+
+
+class GhLogs(unittest.TestCase):
+    """gh_api(raw=True) with a newer gh (refuses escape sequences unless --allow-escape-sequences: the v0.6.0 tag
+    run, 48077861988, could not read the dry run's log) and an older one (does not know the flag). The stand-in is
+    a Python script given to gh_api as its gh command (f.GH), so it runs on Windows too."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        script = os.path.join(self.dir, "fake_gh.py")
+        with open(script, "w", encoding="utf-8") as out:
+            out.write(FAKE_GH)
+        self.gh, self.mode = f.GH, os.environ.get("MODE")
+        f.GH = [sys.executable, script]
+
+    def tearDown(self):
+        f.GH = self.gh
+        if self.mode is None:
+            os.environ.pop("MODE", None)
+        else:
+            os.environ["MODE"] = self.mode
+
+    def log(self, mode):
+        os.environ["MODE"] = mode
+        return f.gh_api("repos/x/actions/jobs/1/logs", raw=True)
+
+    def test_new_and_old_gh(self):
+        for mode in ("new", "old"):
+            self.assertEqual(f.VERSION_LINE.findall(self.log(mode)), [("v0.6.0", "false")], mode)
+
+    def test_other_failures_raise_with_gh_message(self):
+        with self.assertRaises(f.subprocess.CalledProcessError) as e:
+            self.log("fail")
+        self.assertIn("HTTP 404", e.exception.stderr)
+
+
 @unittest.skipUnless(LIVE, "set WWHD_LIVE_GH=1 to ask the GitHub API (read-only, gh CLI)")
 class LiveV052(unittest.TestCase):
     """v0.5.2: dry run 45796994531 on main @ 87834c86, tag push run 45817133536 on the same commit. That dry run
@@ -283,6 +348,33 @@ class LiveV052(unittest.TestCase):
         got = " ".join(f.check_run(f.gh_api, REPO, "v0.5.2", devel["head_sha"], devel, now))
         self.assertIn("Publish development pre-release", got)
         self.assertIn("not a dry run", got)
+
+
+@unittest.skipUnless(LIVE, "set WWHD_LIVE_GH=1 to ask the GitHub API (read-only, gh CLI)")
+class LiveV06(unittest.TestCase):
+    """v0.6.0: dry run 48053844059 on main @ d38520e8 (built as v0.6.0), which the tag run 48077861988 could not
+    use (its gh refused the log's escape sequences). v0.6.1: dry run 48065872882 on main @ 44ed14b1."""
+    V060 = (48053844059, "v0.6.0")
+    V061 = (48065872882, "v0.6.1")
+
+    def version_line(self, rid):
+        run = f.gh_api("repos/%s/actions/runs/%d" % (REPO, rid))
+        jobs, _, log, error = f.details(f.gh_api, REPO, run)
+        self.assertIsNotNone(log, error)
+        return run, f.VERSION_LINE.findall(log)
+
+    def test_v060_dry_run_usable(self):
+        run, line = self.version_line(self.V060[0])
+        self.assertEqual(line, [("v0.6.0", "false")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self.assertEqual(f.check_run(f.gh_api, REPO, "v0.6.0", run["head_sha"], run, now), [])
+
+    def test_v061_dry_run_version_line(self):
+        run, line = self.version_line(self.V061[0])
+        self.assertEqual(line, [("v0.6.1", "false")])
+        if run["status"] == "completed" and run["conclusion"] == "success":
+            now = datetime.datetime.now(datetime.timezone.utc)
+            self.assertEqual(f.check_run(f.gh_api, REPO, "v0.6.1", run["head_sha"], run, now), [])
 
 
 if __name__ == "__main__":

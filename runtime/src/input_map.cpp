@@ -212,6 +212,8 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
     {"AimStick", "Switch first-person aiming", "Controls", {}, {}},
     // #453: unbound by default; overlay::activate_shortcut brings the HUD fades' elements back for 5 s
     {"ShowHud", "Show HUD", "Screen (HUD)", {}, {}},
+    // the world editor's test mode (editor::start_mark): elsewhere the key does nothing
+    {"Mark", "Mark a spot (editor test mode)", "General", {kVK_F9}, {}},
 };
 const ShortcutInfo& shortcut_info(int a) { return kShortcuts[a]; }
 std::array<ShortcutBinding, kShortcutCount> shortcut_defaults() {

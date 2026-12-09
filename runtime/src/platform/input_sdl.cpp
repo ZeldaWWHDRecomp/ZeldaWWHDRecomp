@@ -1657,6 +1657,7 @@ PadState read() {
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
+    test_input::queue().apply_touch(s, render::frame_count());  // the world editor's touch (MCP play-testing)
     s.virt |= g_touch_virt.load(std::memory_order_relaxed);  // the on-screen Jump / Moon jump buttons
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits

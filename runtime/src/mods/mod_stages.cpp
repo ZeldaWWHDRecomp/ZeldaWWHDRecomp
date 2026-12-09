@@ -53,6 +53,7 @@ extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
 extern "C" void f_02175C34_orig(Cpu* c);
+extern "C" void f_02079D08_orig(Cpu* c);
 extern "C" void f_0237A468_orig(Cpu* c);
 extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
@@ -93,6 +94,13 @@ struct Built {
     bool background = false;         // built after start-up (background builds, below): replaces its waiting entry
     std::string music_like;
     int music_id = -1;                         // spotNameToId's answer for the stage (-1: not looked up yet)
+    // live rooms (mod_stages_live.cpp): the package folder it is built from, its files' SHA-256 (the builder's), and for
+    // an editor's rebuild what changed against the stage it replaces
+    std::string package_dir;
+    std::map<std::string, std::string> digests;
+    bool stage_changed = false;           // its Stage archive differs (a room swap can't bring that: a warp does)
+    std::vector<unsigned> rooms_changed;  // the rooms whose archives differ
+    bool swap_rooms = false;              // apply_pending swaps the changed rooms in where Link is (live rooms)
 };
 std::mutex g_mutex;
 // The built stages. Changed only before the game runs (start-up) and then only on the game thread
@@ -355,7 +363,9 @@ void describe_waiting(Built& b, const std::string& mod, const Stage& s, const st
 bool assemble(const std::string& mod, const Stage& s, const std::string& name, const std::map<std::string, std::string>& names,
               const std::string& package_dir, const fs::path& dir, const Value& result, std::string& why, Built& b) {
     describe(b, mod, s, name, names, dir);
+    b.package_dir = package_dir;
     for (const auto& [file, digest] : result.get("files").object) {
+        b.digests[file] = digest.string();
         if (file.rfind(name + "_map", 0) == 0 && file.size() > 4 && file.substr(file.size() - 4) == ".png") continue;  // the map's pictures (below)
         const bool ours = file == name + "_Stage.szs" || (file.rfind(name + "_Room", 0) == 0 && file.size() > 4 && file.substr(file.size() - 4) == ".szs");
         if (!ours || !fs::is_regular_file(dir / file) || fs::is_symlink(dir / file)) return why = "the stage builder returned an unexpected file " + file, false;
@@ -719,7 +729,8 @@ std::map<std::string, std::string> stage_names(const std::string& mod, const std
 // a package's stages named and built; `live` (the editor's rebuild): queued for the game thread, else (start-up)
 // added at once, a stage the stage cache can't give built in the background (above)
 std::vector<BuildResult> declare_stages(const std::string& mod, const Value& manifest, const std::vector<Stage>& list, const std::string& package_dir,
-                                        const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, bool live) {
+                                        const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, bool live,
+                                        bool swap_rooms = false, const std::string& only = {}) {
     std::vector<BuildResult> results;
     use_stage_sources();
     const auto names = stage_names(mod, list);
@@ -727,6 +738,10 @@ std::vector<BuildResult> declare_stages(const std::string& mod, const Value& man
     for (const auto& s : list) {
         BuildResult r;
         r.id = s.id, r.name = names.at(s.id);
+        if (live && !only.empty() && s.id != only) {  // an editor's rebuild of one stage: the package's others are only named
+            std::lock_guard lock(g_mutex);
+            if (by_name(r.name)) continue;  // (a new one is built and added)
+        }
         Built b;
         bool waiting = false;
         try {
@@ -756,7 +771,29 @@ std::vector<BuildResult> declare_stages(const std::string& mod, const Value& man
         r.notes = b.notes;
         if (waiting) r.notes.push_back("being built in the background");
         std::lock_guard lock(g_mutex);
-        if (live) g_pending.push_back(std::move(b));
+        if (live) {
+            // what changed against the stage it replaces (live rooms: the rooms swapped in where Link is)
+            if (const Built* old = by_name(r.name)) {
+                const auto digest = [](const Built& x, const std::string& f) {
+                    const auto it = x.digests.find(f);
+                    return it == x.digests.end() ? std::string() : it->second;
+                };
+                const std::string stage_file = r.name + "_Stage.szs";
+                b.stage_changed = digest(b, stage_file).empty() || digest(b, stage_file) != digest(*old, stage_file);
+                for (const auto& room : s.rooms) {
+                    const std::string f = r.name + "_Room" + std::to_string(room.room) + ".szs";
+                    if (digest(b, f).empty() || digest(b, f) != digest(*old, f)) b.rooms_changed.push_back(room.room);
+                }
+            } else {
+                b.stage_changed = true;
+            }
+            b.swap_rooms = swap_rooms;
+            r.stage_changed = b.stage_changed, r.rooms_changed = b.rooms_changed;
+        }
+        // (an editor's rebuild of one stage: the package's others were built for their names only and stay as they are,
+        // a new one is added; not queued at all, as the game thread may take the queue at any time)
+        if (live && (only.empty() || s.id == only || !by_name(r.name))) g_pending.push_back(std::move(b));
+        else if (live) continue;
         else g_stages.push_back(std::move(b));
         results.push_back(r);
     }
@@ -801,7 +838,7 @@ void prebuild(const std::string& mod, const Value& manifest, const std::string& 
 }
 
 std::vector<BuildResult> rebuild(const std::string& mod, const Value& manifest, const std::string& package_dir, const std::string& data_dir,
-                                 const std::string& game_dir, const std::string& only) {
+                                 const std::string& game_dir, const std::string& only, bool swap_rooms) {
     std::vector<Stage> list;
     std::string why;
     if (!parse(manifest, list, why)) return {BuildResult{"", "", why}};
@@ -827,13 +864,8 @@ std::vector<BuildResult> rebuild(const std::string& mod, const Value& manifest, 
         return {BuildResult{only, "", std::string("the stage builder is unavailable: ") + e.what()}};
     }
     wait_jobs();  // a start-up build of the package's stages first (the same stage cache folders)
-    auto results = declare_stages(mod, manifest, list, package_dir, data_dir, python, tool, true);
-    if (!only.empty()) {
-        // only the asked one is applied; the others were built (or taken from the cache) for their names only
-        std::lock_guard lock(g_mutex);
-        std::erase_if(g_pending, [&](const Built& b) { return b.info.mod == mod && b.info.id != only && !b.background && by_name(b.info.name); });
-        std::erase_if(results, [&](const BuildResult& r) { return r.id != only; });
-    }
+    auto results = declare_stages(mod, manifest, list, package_dir, data_dir, python, tool, true, swap_rooms, only);
+    if (!only.empty()) std::erase_if(results, [&](const BuildResult& r) { return r.id != only; });
     return results;
 }
 
@@ -905,10 +937,17 @@ void apply_pending() {
     hide_map_for_rebuild();
     const std::string here = current_stage();
     bool reload = false;
+    std::vector<unsigned> swap;  // live rooms: the rebuilt rooms of the stage Link is in, swapped in where he is
     for (auto& b : pending) {
         if (b.background) LOG("[mod-stages] %s: stage %s (%s) is built: its map and notes are in", b.info.mod.c_str(), b.info.id.c_str(), b.info.name.c_str());
         else LOG("[mod-stages] %s: stage %s (%s) rebuilt", b.info.mod.c_str(), b.info.id.c_str(), b.info.name.c_str());
         reload |= b.info.name == here;
+        if (!b.background && b.info.name == here && (b.swap_rooms || !b.stage_changed)) {
+            swap.insert(swap.end(), b.rooms_changed.begin(), b.rooms_changed.end());
+            if (b.stage_changed)
+                LOG("[mod-stages] %s: its Stage archive changed too (the stage's own parts: its room table, lights, events): they "
+                    "take effect the next time Link enters the stage; the rooms are swapped in now", b.info.name.c_str());
+        }
         std::lock_guard lock(g_mutex);
         Built* old = nullptr;
         for (auto& o : g_stages)
@@ -917,7 +956,10 @@ void apply_pending() {
         else g_stages.push_back(std::move(b));
     }
     note_enemy_overrides();
-    (void)reload;  // the editor loads the stage again where Link stands (its reload_room, which waits for him to be free)
+    // the editor loads the stage again where Link stands when its Stage archive changed (its reload_room, which waits
+    // for him to be free); otherwise its changed rooms are swapped in where he is (live rooms)
+    (void)reload;
+    for (unsigned room : swap) live::queue(here, room, "rebuilt");
 }
 
 // An updraft entry: the wind lifts Link (the game's own fall, held up as the moon jump cheat does) until he is
@@ -1047,6 +1089,7 @@ void enemy_override_tick() {
 void logic(Cpu* c) {
     apply_pending();
     if (g_stages.empty()) return;
+    live::tick(c);
     enemy_override_tick();
     point_light_tick(c);
     draw_map(c);
@@ -1252,28 +1295,78 @@ bool enter_stage(const std::string& mod, const std::string& id, unsigned room, u
 // then does the same each step), so walking onto the floor is unchanged.
 constexpr uint32_t kRoomStride = 0x22C;
 uint8_t room_flags(int room) { return ld8(GD(0x1047E8E8) + uint32_t(room) * kRoomStride); }  // 1 loaded, 2 loading, 4 removing, 8 hidden
+// the stay room's room list (the stage.dzs RTBL row of dStage_roomControl_c::mStayNo): its count and its rooms (bytes,
+// the room number in the low 6 bits); 0 when there is none
+uint32_t stay_room_list(Cpu* c, uint32_t& num) {
+    num = 0;
+    const int stay = int8_t(ld8(GD(0x1047E6C8)));  // dStage_roomControl_c::mStayNo
+    if (stay < 0 || stay >= 64) return 0;
+    const uint32_t stage = play() + GI(0x5150);  // play.mStageData (dStage_stageDt_c, vtable first; play at +0x12A0)
+    const uint32_t vtbl = ld32(stage);
+    if (vtbl < mem::kMem2Start || vtbl >= mem::kMem2End) return 0;
+    const Cpu saved = *c;
+    const uint32_t read = guest_call(c, ld32(vtbl + 0x60 + 4), {stage});  // getRoom: roomRead_class {num, entries}
+    *c = saved;
+    if (read < mem::kMem2Start || read >= mem::kMem2End || stay >= int32_t(ld32(read))) return 0;
+    const uint32_t entry = ld32(ld32(read + 4) + uint32_t(stay) * 4);  // roomRead_data_class {num, reverb, time, -, rooms}
+    if (entry < mem::kMem2Start || entry >= mem::kMem2End) return 0;
+    num = ld8(entry);
+    return ld32(entry + 4);
+}
 void load_stay_rooms(Cpu* c) {
     const int stay = int8_t(ld8(GD(0x1047E6C8)));  // dStage_roomControl_c::mStayNo
     if (stay < 0 || stay >= 64 || !by_name(current_stage())) return;
     for (int i = 0; i < 64; ++i)
         if (room_flags(i) & 6) return;
-    const uint32_t stage = play() + GI(0x5150);  // play.mStageData (dStage_stageDt_c, vtable first; play at +0x12A0)
-    const uint32_t vtbl = ld32(stage);
-    if (vtbl < mem::kMem2Start || vtbl >= mem::kMem2End) return;
-    const Cpu saved = *c;
-    const uint32_t read = guest_call(c, ld32(vtbl + 0x60 + 4), {stage});  // getRoom: roomRead_class {num, entries}
-    *c = saved;
-    if (read < mem::kMem2Start || read >= mem::kMem2End || stay >= int32_t(ld32(read))) return;
-    const uint32_t entry = ld32(ld32(read + 4) + uint32_t(stay) * 4);  // roomRead_data_class {num, reverb, time, -, rooms}
-    if (entry < mem::kMem2Start || entry >= mem::kMem2End) return;
-    const uint32_t num = ld8(entry), list = ld32(entry + 4);
+    uint32_t num = 0;
+    const uint32_t list = stay_room_list(c, num);
+    if (!list) return;
     bool missing = false;
     for (uint32_t k = 0; k < num; ++k) missing |= !(room_flags(ld8(list + k) & 0x3F) & 1);
     if (!missing) return;
     static int logged = 0;
     if (logged++ < 8) LOG("[mod-stages] room %d: its room list loaded (Link on ground without one, a moving piece)", stay);
+    const Cpu saved = *c;
     guest_call(c, GC(0x025C34AC), {play() + GI(0x51CC), num, list});  // play.mRoomCtrl: dStage_roomControl_c::loadRoom
     *c = saved;
+}
+
+// live rooms (mod_stages_live.cpp): the stay room's list loaded again (the game's loadRoom, as Link's floor check calls
+// it) to make a deleted room again; `listed`: whether `room` is in that list
+void load_rooms_again(Cpu* c, unsigned room, bool& listed) {
+    listed = false;
+    uint32_t num = 0;
+    const uint32_t list = stay_room_list(c, num);
+    if (!list) return;
+    for (uint32_t k = 0; k < num; ++k) listed |= (ld8(list + k) & 0x3F) == room;
+    if (!listed) return;
+    const Cpu saved = *c;
+    guest_call(c, GC(0x025C34AC), {play() + GI(0x51CC), num, list});  // dStage_roomControl_c::loadRoom
+    *c = saved;
+}
+bool room_listed(Cpu* c, unsigned room) {
+    uint32_t num = 0;
+    const uint32_t list = stay_room_list(c, num);
+    for (uint32_t k = 0; list && k < num; ++k)
+        if ((ld8(list + k) & 0x3F) == room) return true;
+    return false;
+}
+
+bool live_source(const std::string& name, LiveSource& out) {
+    std::lock_guard lock(g_mutex);
+    const Built* b = by_name(name);
+    if (!b || b->package_dir.empty()) return false;
+    out = LiveSource{};
+    out.mod = b->info.mod, out.id = b->info.id, out.name = name, out.package_dir = b->package_dir;
+    out.inputs.push_back((fs::path(b->package_dir) / "manifest.json").string());
+    // the package files its recipe names (the rooms' ground models and pictures)
+    std::set<std::string> seen;
+    recipe(b->stage, name, b->names, [&](const std::string& path) {
+        const std::string full = (fs::path(b->package_dir) / path).string();
+        if (seen.insert(full).second) out.inputs.push_back(full);
+        return full;
+    });
+    return true;
 }
 
 void link_step(Cpu* c, uint32_t link, bool before) {
@@ -1407,6 +1500,41 @@ extern "C" void hook_0273AA24(Cpu* c) {
 }
 
 // ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daBg_c::draw: a room's BG models enter the BG draw lists 0, 1, 2, 3, and each list draws its translucent packets in the
+// reverse of their entry (the J3D HD buffers put a packet at the head of its depth slot, 027F0C14 / 027F0DA8; a room's
+// models share one slot, all at the room's origin): model 0's are drawn last, on top. So the translucent materials of a
+// mod stage room's models 2 and 3 (a light layer on the water, "with_water", or another kit model's glows) were drawn
+// before model 1's, the kit's water, and the water covered them. Nintendo met the same in HD: in Omori daBg_c::draw
+// enters model 3 before model 1 (0, 3, 2, 1; each model keeps its own lists, lighting and TEV type). A mod stage room
+// with model 1 and a model 2 or 3 takes that order: for the call, the stage name daBg_c::draw compares with "Omori"
+// (its own 8-byte literal at 10008864, read by nothing else) is the current stage's.
+extern "C" void hook_02079D08(Cpu* c) {
+    const uint32_t actor = c->r[3];
+    constexpr uint32_t kModels = 0x3B4, kModelStride = 0x14;  // daBg_c::bg[4] {J3DModel*, ...}
+    bool order = false;
+    if (!g_stages.empty() && actor >= mem::kMem2Start && actor < mem::kMem2End - (kModels + 4 * kModelStride)) {
+        const std::string stage = current_stage();
+        const uint32_t m1 = ld32(actor + kModels + 1 * kModelStride), m2 = ld32(actor + kModels + 2 * kModelStride),
+                       m3 = ld32(actor + kModels + 3 * kModelStride);
+        order = stage.size() == 7 && m1 && (m2 || m3) && by_name(stage);
+    }
+    static const bool off = [] {  // test aid WWHD_MOD_STAGE_BG_ORDER=0: the game's order 0, 1, 2, 3 (before/after captures)
+        const char* e = std::getenv("WWHD_MOD_STAGE_BG_ORDER");
+        return e && *e == '0';
+    }();
+    if (!order || off) return f_02079D08_orig(c);
+    uint8_t saved[8], name[8] = {};
+    const uint32_t lit = GD(0x10008864);  // daBg_c::draw's stageOmori ("Omori", 8 bytes)
+    for (unsigned k = 0; k < 8; ++k) saved[k] = ld8(lit + k);
+    const std::string stage = current_stage();
+    for (unsigned k = 0; k < 7; ++k) name[k] = uint8_t(stage[k]);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, name[k]);
+    static bool said = false;
+    if (!said) said = true, LOG("[mod-stages] %s: rooms with a model 2 or 3 draw them over model 1 (the water), as Omori does", stage.c_str());
+    f_02079D08_orig(c);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, saved[k]);
+}
+
 // daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
 // 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
 // dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position
@@ -1673,6 +1801,7 @@ constexpr uint32_t kBgWFlags = 0x6C, kBgWTri = 0x88, kBgWVtx = 0x90, kBgWBgd = 0
 constexpr uint32_t kWaterBit = 0x100;  // a group's water bit (stage_builder.py build_dzb)
 struct WaterRoom {
     uint32_t bgw = 0, model = 0;
+    uint32_t with = 0;                 // model 2: the room's extra materials marked "with_water" (0: none)
     bool bad = false;                  // the room's collision is not one the port can move (said once)
     std::vector<uint32_t> vertices;    // the water's vertex indices
     std::vector<float> built;          // their modelled heights
@@ -1695,7 +1824,7 @@ void record_switch_on(uint32_t save, unsigned no) {
     st32(at, ld32(at) | 1u << (no & 31));
 }
 // the room's static collision and the BG actor that registered it (dBgS's element table: {bgw, flags, id, actor})
-bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
+bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model, uint32_t* with = nullptr) {
     bgw = ld32(GD(0x1047E8E8) + room * kRoomStride + kRoomBgW);
     if (!guest_range(bgw, 0xA8)) return false;
     const uint32_t registry = play() + GI(0x12A0), slot = ld32(bgw);
@@ -1704,7 +1833,11 @@ bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
     if (!guest_range(entry, 20) || ld32(entry) != bgw || !(ld32(entry + 4) & 1)) return false;
     const uint32_t actor = ld32(entry + 12);
     if (!guest_range(actor, kBgBgW + 4) || ld32(actor + kBgBgW) != bgw) return false;
-    model = ld32(actor + kBgModels + 1 * kBgModel);
+    model = ld32(actor + kBgModels + kWaterModelSlot * kBgModel);
+    if (with) {  // model 2, the "with_water" extra materials' (said missing by the caller when the room has some)
+        *with = ld32(actor + kBgModels + kWaterWithSlot * kBgModel);
+        if (!guest_range(*with, kModelTransY + 4)) *with = 0;
+    }
     return guest_range(model, kModelTransY + 4);
 }
 // reads the water of a freshly seen room: false (and why) when the collision can't be moved
@@ -1754,6 +1887,7 @@ void place_water(Cpu* c, WaterRoom& w, float offset) {
     guest_call(c, GC(0x02009B38), {w.bgw});  // cBgW::MakeNodeTree
     *c = saved;
     stf32(w.model + kModelTransY, offset);
+    if (w.with) stf32(w.with + kModelTransY, offset);  // the light layer on the water (with_water) goes with it
 }
 }  // namespace
 
@@ -1773,19 +1907,21 @@ void water_tick(Cpu* c) {
     for (const auto& r : b->stage.rooms) {
         const WaterFields& f = r.water;
         if (!f.given) continue;
-        uint32_t bgw = 0, model = 0;
+        uint32_t bgw = 0, model = 0, with = 0;
+        const bool carries = std::any_of(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.with_water; });
         const uint8_t flags = room_flags(int(r.room));
-        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model)) {
+        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model, carries ? &with : nullptr)) {
             g_water.erase(r.room);
             continue;
         }
         WaterRoom& w = g_water[r.room];
         const bool on = record_switch(save, f.sw.value);
         const float now = ldf32(model + kModelTransY);
-        if (w.bgw != bgw || w.model != model || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
+        if (w.bgw != bgw || w.model != model || w.with != with || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
             // a room just loaded (or a save state): read its water and put it where the switch says, at once
             w = WaterRoom{};
-            w.bgw = bgw, w.model = model;
+            w.bgw = bgw, w.model = model, w.with = with;
+            if (carries && !with) LOG("[mod-stages] %s room %u: its with_water materials have no model 2 (a stage built before with_water: rebuild it)", b->info.id.c_str(), r.room);
             std::string why;
             if (!std::isfinite(now) || !read_water(w, now, why)) {
                 w.bad = true;

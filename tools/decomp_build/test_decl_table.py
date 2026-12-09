@@ -208,6 +208,110 @@ class RuntimeInputsTest(unittest.TestCase):
         self.assertNotEqual(self.key(), k)
 
 
+
+# port mode with decl_lint's runtime reader as the decompilation has it: the handoff lists the imports it read
+LINT_READS = r"""import argparse, glob, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autoglue
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PATHS = {"runtime": os.path.join(ROOT, "runtime")}
+def _import_reads(runtime=None):
+    out = {}
+    for path in glob.glob(os.path.join(runtime or os.path.join(ROOT, "runtime"), "src", "**", "*.cpp"), recursive=True):
+        t = open(path, encoding="utf-8", errors="replace").read()
+        for m in re.finditer(r"HLE\((\w+),\s*(\w+)\)\s*\{", t):
+            out["imp_%s_%s" % (m.group(1), m.group(2))] = 1
+    return out
+IMPORT_READS = _import_reads()
+def main():
+    ap = argparse.ArgumentParser()
+    for k in ('-j', '--gen', '--image', '--rpx', '--runtime', '--tools', '--out-dir', '--handoff'):
+        ap.add_argument(k)
+    a = ap.parse_args()
+    PATHS["runtime"] = os.path.abspath(a.runtime)
+    IMPORT_READS.clear()
+    IMPORT_READS.update(_import_reads(PATHS["runtime"]))
+    with open(a.handoff, "w") as f:
+        f.write(" ".join(sorted(IMPORT_READS)) + "\n")
+    return 0
+if __name__ == "__main__":
+    sys.exit(main())
+"""
+
+
+class BracketsInInstallFolderTest(unittest.TestCase):
+    """#997: the package and the decompilation below "[Recomps]": decl_lint still reads the runtime's HLE bodies, and a
+    run that would read none is refused instead of making another table"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        # Windows refuses * and ? in names: there the reporter's own folder name (a "꞉" for the colon)
+        name = "Wind Waker\ua789 HD" if os.name == "nt" else "Wind Waker*?"
+        base = os.path.join(self.tmp.name, "D", "[Recomps]", name)
+        self.pkg, self.decomp, self.gen, self.out = (os.path.join(base, d) for d in ("pkg", "decomp", "gen", "out"))
+        tools = os.path.dirname(HERE)
+        os.makedirs(os.path.join(self.pkg, "tools", "decomp_build"))
+        for f in ("decl_table.py", "decl_lint_run.py", "decl_cache.py", "longpaths.py"):
+            shutil.copy(os.path.join(HERE, f), os.path.join(self.pkg, "tools", "decomp_build", f))
+        shutil.copy(os.path.join(tools, "rpx.py"), os.path.join(self.pkg, "tools", "rpx.py"))
+        for d in ("runtime/src/os", "runtime/include"):
+            os.makedirs(os.path.join(self.pkg, d))
+        self.hle("HLE(coreinit, OSFoo) {\n    if (arg(c, 0)) {}\n}\n")
+        os.makedirs(os.path.join(self.decomp, "tools", "verify"))
+        os.makedirs(self.gen)
+        self.lint(LINT_READS)
+        with open(os.path.join(self.decomp, "tools", "verify", "autoglue.py"), "w") as f:
+            f.write(AUTOGLUE)
+        self.image, self.rpx = os.path.join(base, "image.bin"), os.path.join(base, "cking.rpx")
+        open(self.image, "wb").close()
+        tiny_rpx(self.rpx)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def hle(self, text):
+        with open(os.path.join(self.pkg, "runtime", "src", "os", "hle.cpp"), "w") as f:
+            f.write(text)
+
+    def lint(self, text):
+        with open(os.path.join(self.decomp, "tools", "verify", "decl_lint.py"), "w") as f:
+            f.write(text)
+
+    def run_table(self):
+        r = subprocess.run([sys.executable, os.path.join(self.pkg, "tools", "decomp_build", "decl_table.py"),
+                            self.decomp, self.gen, self.image, self.rpx, self.out, "--jobs", "1", "--no-cache"],
+                           capture_output=True, text=True)
+        table = os.path.join(self.out, "handoff.tsv")
+        return r, open(table).read() if os.path.isfile(table) else None
+
+    def test_reads_the_runtime_below_brackets(self):
+        r, table = self.run_table()
+        self.assertEqual((r.returncode, table), (0, "imp_coreinit_OSFoo\n"), r.stderr)
+
+    def test_reader_that_escapes_itself(self):
+        # a later decompilation escaping the folder itself: not escaped twice
+        self.lint(LINT_READS.replace('glob.glob(os.path.join(runtime or os.path.join(ROOT, "runtime")',
+                                     'glob.glob(os.path.join(glob.escape(runtime or os.path.join(ROOT, "runtime"))'))
+        r, table = self.run_table()
+        self.assertEqual((r.returncode, table), (0, "imp_coreinit_OSFoo\n"), r.stderr)
+
+    def test_runtime_without_hle_bodies_is_refused(self):
+        self.hle("void helper() {}\n")
+        r, table = self.run_table()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIsNone(table)
+        self.assertIn("no HLE(lib, name) bodies in the runtime's sources", r.stderr)
+
+    def test_reader_finding_nothing_is_refused(self):
+        # decl_lint's glob misses the runtime's sources (here: another file type): an error, not another table
+        self.lint(LINT_READS.replace('"*.cpp"', '"*.cc"'))
+        r, table = self.run_table()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIsNone(table)
+        self.assertIn("decl_lint_run.py: no HLE(lib, name) bodies found in " + os.path.join(self.pkg, "runtime", "src"),
+                      r.stderr)
+
+
 class StoreTest(unittest.TestCase):
     def test_atomic_roundtrip_and_lru_cap(self):
         with tempfile.TemporaryDirectory() as t:

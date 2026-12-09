@@ -960,7 +960,7 @@ std::mutex g_searchlight_mu;
 std::map<std::pair<std::string,std::string>,SearchlightState> g_searchlight_states;
 void note_searchlight(const std::string& mod,const std::string& id,const mod_searchlight::Sweep& sw,const std::array<float,3>& start){
     // (not swept yet: the spot is its path's start)
-    SearchlightState st;st.spot=sw.started?sw.at:start;st.mode=sw.mode<0?0:sw.mode;st.light=sw.light<0?0.f:float(sw.light)/255.f;st.eye_inside=sw.eye_inside;
+    SearchlightState st;st.spot=sw.aimed?sw.spot:sw.started?sw.at:start;st.mode=sw.mode<0?0:sw.mode;st.light=sw.light<0?0.f:float(sw.light)/255.f;st.eye_inside=sw.eye_inside;
     std::lock_guard<std::mutex> lk(g_searchlight_mu);g_searchlight_states[{mod,id}]=st;
 }
 uint32_t live_address(Cpu* c,const Actor& a){if(a.removed||a.process==0xFFFFFFFFu)return 0;Cpu call=*c;st32(g_scratch+0x40,0);g_call(&call,kSearch,{a.process,g_scratch+0x40});const uint32_t at=ld32(g_scratch+0x40);return at&&ld32(at+4)==a.process?at:0;}
@@ -986,18 +986,16 @@ void mod_searchlights(Cpu* c){
         mod_actor::Identity beam;bool has_beam=false;
         if(!sl.beam.empty())for(const auto& b:g_actors)if(b.mod==a.mod&&b.spec.id==sl.beam){if(const uint32_t ba=live_address(c,b))has_beam=mod_actor::identify(c,ba,beam);break;}
         // its light, the game's way: d_a_obj_search chases its mAlpha to 255 in its hours and to 0 out of them (or when it is
-        // stopped), 20 a step, and draws its beam and spot only while it is above 0. Also off while an event or a demo runs
-        // (its catch aside, and a demo that keeps the lights), and for a calm second after one, so its beam doesn't cross a
-        // cutscene's camera; a light stopped by its stops_on switch or flag stays dark.
+        // stopped), 20 a step, and draws its beam and spot only while it is above 0. An event or a demo doesn't put it out:
+        // the fortress's lamps shine and sweep through its cutscenes (_execute reads only the clock and its operator); only
+        // its watch stops then (mod_searchlight::watches). A light stopped by its stops_on switch or flag stays dark.
         bool stopped=false;
         if(!sl.stops_switch.empty()){bool on=false;std::string why;stopped=mod_stages::switch_state(a.mod,sl.stops_switch,-1,on,why)&&on;}
         if(!stopped&&!sl.stops_flag.empty())stopped=flag(story_store::book(),a.mod,sl.stops_flag);
         const std::array<float,3> o={u32_as_f32(ld32(at+0x314)),u32_as_f32(ld32(at+0x318)),u32_as_f32(ld32(at+0x31C))};
         auto& sw=g_sweeps[{a.mod,a.spec.id}];
-        if(sw.catching&&!search_find::active())sw.catching=false;
-        const bool in_event=event_runs&&!sw.catching&&!mod_searchlight::g_demo_keeps_lights;
-        if(in_event)sw.calm=mod_searchlight::kCalmSteps;else if(sw.calm)--sw.calm;
-        const bool on=mod_searchlight::shines(sl,hour)&&!stopped&&!in_event&&!sw.calm;
+        if(sw.catching&&!search_find::active())sw.catching=false,sw.locked=false;  // its catch is over: back to its path (modeToSearch)
+        const bool on=mod_searchlight::lit(sl,hour,stopped);
         sw.light=sw.light<0?(on?255:0):mod_searchlight::light_step(sw.light,on);
         const float light=float(sw.light)/255.f;
         if(!sl.glass.empty()&&sw.glass>-1.5f){  // its glass glows with its light (-2: its model has no such material)
@@ -1011,7 +1009,7 @@ void mod_searchlights(Cpu* c){
         if(mode!=sw.mode){
             const auto& where=sw.started?sw.at:sl.path[0];  // (not swept yet: its path's start)
             LOG("[searchlight] %s:%s: %s (spot %.0f,%.0f,%.0f; %s)",a.mod.c_str(),a.spec.id.c_str(),mod_searchlight::mode_name(mode),where[0],where[1],where[2],
-                stopped?"stopped by its stops_on":in_event?"an event or a demo runs":sw.calm?"the calm after an event":!mod_searchlight::shines(sl,hour)?"out of its hours":"lit");
+                stopped?"stopped by its stops_on":!mod_searchlight::shines(sl,hour)?"out of its hours":event_runs?"lit; an event or a demo runs: not watching":"lit");
             sw.mode=mode;sw.since_log=0;
         }
         note_searchlight(a.mod,a.spec.id,sw,sl.path[0]);
@@ -1019,11 +1017,17 @@ void mod_searchlights(Cpu* c){
             if(has_beam)mod_actor::set_position(c,beam,{o[0],o[1]-30000.f,o[2]});
             sw.in_light=0;continue;
         }
-        if(++sw.since_log>=60){sw.since_log=0;LOG("[searchlight] %s:%s: spot %.0f,%.0f,%.0f light %.2f %s",a.mod.c_str(),a.spec.id.c_str(),sw.at[0],sw.at[1],sw.at[2],light,mod_searchlight::mode_name(mode));}
-        mod_searchlight::step(sw,sl);
-        // the lamp turns to the spot from its lens (the game's searchlight turns its head to the path point)
+        if(++sw.since_log>=60){sw.since_log=0;LOG("[searchlight] %s:%s: spot %.0f,%.0f,%.0f light %.2f %s",a.mod.c_str(),a.spec.id.c_str(),sw.aimed?sw.spot[0]:sw.at[0],sw.aimed?sw.spot[1]:sw.at[1],sw.aimed?sw.spot[2]:sw.at[2],light,mod_searchlight::mode_name(mode));}
+        // the sweep goes on along its path while it counts Link's steps in its spot; once it has found him it stops and
+        // follows him (d_a_obj_search modeFind: no dLib_pathMove, its head turned to Link + 1 m at a 10th a step)
+        if(!sw.locked||!link.valid)mod_searchlight::step(sw,sl);
+        // the lamp turns toward its target from its lens, eased as the game's head (a 30th of the way a step while it
+        // sweeps, a 10th while it follows Link, at most 0x400): the spot is where its look meets the ground
         const std::array<float,3> lens0=light_spot::from_actor(o,int16_t(ld16(at+0x328)),int16_t(ld16(at+0x32A)),{sl.lens[0],sl.lens[1],sl.lens[2]});
-        const auto turn=mod_searchlight::aim(lens0,sw.at);
+        const bool track=sw.locked&&link.valid;
+        if(track)mod_searchlight::aim_step(sw,lens0,{link.pos[0],link.pos[1]+mod_searchlight::kTrackHeight,link.pos[2]},link.pos[1],true);
+        else mod_searchlight::aim_step(sw,lens0,sw.at,sw.at[1],false);
+        const auto turn=mod_searchlight::look_degrees(sw);
         if(sl.turn&&sl.head.empty())mod_actor::set_rotation(c,lamp,{turn[0],turn[1],0});
         else if(!sl.head.empty()){  // only the head turns (as try-4's beacon): its pose in the lamp's own space, the body stays
             const unsigned bone=mod_actor::bone_index(c,lamp,sl.head);
@@ -1045,26 +1049,36 @@ void mod_searchlights(Cpu* c){
         }
         const int16_t pitch=int16_t(std::lround(turn[0]*32768/180)),yaw=int16_t(std::lround(turn[1]*32768/180));
         const std::array<float,3> lens=sl.turn?light_spot::from_actor(o,pitch,yaw,{sl.lens[0],sl.lens[1],sl.lens[2]}):lens0;
+        // the beam runs from the lens front along the look and stops at the first collision it meets (light_matrix and
+        // wall_pos's line check): that hit is the spot, as the fortress's; no hit (160 m of open air): the spot stays
+        // where the look meets its target's ground
+        {std::array<float,3> from,to;mod_searchlight::beam_line(sw,lens,from,to);float hit[3];
+         if(search_find::line_cross(c,from.data(),to.data(),hit))sw.spot={hit[0],hit[1],hit[2]};}
         light_spot::Spot spot;
-        if(light_spot::queue().next.size()<light_spot::kMaxQueued&&light_spot::make(lens,sw.at,sl.radius,sl.rgb,spot,std::max(sl.strength*light,light_spot::kMinStrength)))light_spot::queue().next.push_back(spot);
+        if(light_spot::queue().next.size()<light_spot::kMaxQueued&&light_spot::make(lens,sw.spot,sl.radius,sl.rgb,spot,std::max(sl.strength*light,light_spot::kMinStrength)))light_spot::queue().next.push_back(spot);
         // the beam put away while the camera's eye is inside it (its model would fill the view from inside, pale), as the
         // game culls its beam models against the view (fopAcM_checkCullingBox)
         bool eye_inside=false;
-        if(has_beam){std::array<float,3> eye;if(camera_eye(eye))eye_inside=mod_searchlight::eye_in_beam(lens,sw.at,sl.radius,eye);}
+        if(has_beam){std::array<float,3> eye;if(camera_eye(eye))eye_inside=mod_searchlight::eye_in_beam(lens,sw.spot,sl.radius,eye);}
         if(eye_inside!=sw.eye_inside){sw.eye_inside=eye_inside;LOG("[searchlight] %s:%s: the camera is %s its beam%s",a.mod.c_str(),a.spec.id.c_str(),eye_inside?"inside":"out of",eye_inside?": the beam is put away":"");}
         if(has_beam&&eye_inside)mod_actor::set_position(c,beam,{o[0],o[1]-30000.f,o[2]});
         else if(has_beam){  // the beam: at the lens, turned to the spot, its length to it (its model's +z)
-            const float dx=sw.at[0]-lens[0],dy=sw.at[1]-lens[1],dz=sw.at[2]-lens[2],len=std::sqrt(dx*dx+dy*dy+dz*dz);
-            const auto bt=mod_searchlight::aim(lens,sw.at);
+            const float dx=sw.spot[0]-lens[0],dy=sw.spot[1]-lens[1],dz=sw.spot[2]-lens[2],len=std::sqrt(dx*dx+dy*dy+dz*dz);
+            const auto bt=mod_searchlight::aim(lens,sw.spot);
             mod_actor::set_position(c,beam,{lens[0],lens[1],lens[2]});
             mod_actor::set_rotation(c,beam,{bt[0],bt[1],0});
             mod_actor::set_scale(c,beam,{1,1,std::clamp(len/sl.beam_length,0.01f,25.5f)});
         }
         // the catch: Link in the spot for 15 steps, not near the lamp
         if(sw.rearm){--sw.rearm;continue;}
-        if(!on||!sl.catches||!link.valid||search_find::active())continue;
-        if(mod_searchlight::finds(sl,sw.at,o,{link.pos[0],link.pos[1],link.pos[2]})){
-            if(++sw.in_light==1)LOG("[searchlight] %s:%s: Link is in its spot",a.mod.c_str(),a.spec.id.c_str());
+        if(!on||!sl.catches||!link.valid||search_find::active()||!mod_searchlight::watches(event_runs,sw.catching)){sw.in_light=0;continue;}
+        // player_check: Link in the beam's capsule (lens to spot), not within 20 m of the lens, not standing still in a
+        // barrel (his speed under 0.1 and his barrel offset below 0, +0x370 and +0x3CC)
+        bool still_in_barrel=false;
+        {const uint32_t pl=ld32(GD(0x1046F0B0)+GI(0x5B34));
+         if(pl>=mem::kMem2Start&&pl<mem::kMem2End-0x8260u&&!(pl&3))still_in_barrel=std::fabs(u32_as_f32(ld32(pl+0x370)))<mod_searchlight::kStillSpeed&&u32_as_f32(ld32(pl+0x3CC))<0.f;}
+        if(mod_searchlight::finds(sl,lens,sw.spot,{link.pos[0],link.pos[1],link.pos[2]},still_in_barrel)){
+            if(++sw.in_light==1)LOG("[searchlight] %s:%s: Link is in its beam",a.mod.c_str(),a.spec.id.c_str());
         }else sw.in_light=0;
         if(sw.in_light<mod_searchlight::kFindSteps)continue;
         sw.in_light=0;sw.rearm=mod_searchlight::kRearmSteps;
@@ -1073,7 +1087,7 @@ void mod_searchlights(Cpu* c){
         if(stage.empty()||stage.size()>7){LOG("[searchlight] %s:%s: its caught stage \"%s\" is not a built stage",a.mod.c_str(),a.spec.id.c_str(),sl.caught_stage.c_str());continue;}
         search_find::Request r;r.lamp=at;r.pid=ld32(at+4);r.lens[0]=lens[0];r.lens[1]=lens[1];r.lens[2]=lens[2];r.stage=stage;r.room=sl.caught_room;r.point=sl.caught_point;
         std::string why;
-        if(search_find::start(c,r,why)){sw.catching=true;LOG("[searchlight] %s:%s: Link is found: the fortress's catch, then %s room %u point %u",a.mod.c_str(),a.spec.id.c_str(),stage.c_str(),r.room,r.point);}
+        if(search_find::start(c,r,why)){sw.catching=true;sw.locked=true;LOG("[searchlight] %s:%s: Link is found: it follows him, the alarm, the fortress's catch, then %s room %u point %u",a.mod.c_str(),a.spec.id.c_str(),stage.c_str(),r.room,r.point);}
         else LOG("[searchlight] %s:%s: the catch is refused: %s",a.mod.c_str(),a.spec.id.c_str(),why.c_str());
     }
 }

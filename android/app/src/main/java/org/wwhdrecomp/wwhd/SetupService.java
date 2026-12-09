@@ -160,6 +160,10 @@ public class SetupService extends Service {
             if (PAUSE.equals(action)) SetupStore.write(new File(job, "manual-pause.json"), new JSONObject().put("schema", 1));
             if (RESUME.equals(action)) {
                 SetupStore.remove(new File(job, "manual-pause.json"));
+                if (new File(job, SetupRestartPolicy.STOPPED).exists()) {  // (#999) Continue after the stop: try again
+                    SetupStore.remove(new File(job, SetupRestartPolicy.STOPPED));
+                    SetupLog.line(this, "Continue: setup tries again after it stopped");
+                }
                 // Continue on a heat pause: only once the device has cooled down (#277)
                 if (policy.continueAfterCooling()) {
                     SetupStore.remove(new File(job, HEAT_WAIT));
@@ -207,6 +211,9 @@ public class SetupService extends Service {
                     new File(job, "manual-pause.json").exists(), heatOverride, batteryOverride, android.os.SystemClock.elapsedRealtime());
                 // the models step waits for the setup screen (the game can only draw with the screen in front)
                 if (reason == null && new File(job, ModelsStep.SCREEN).exists()) reason = ModelsStep.SCREEN_REASON;
+                // (#999) stopped after Android ended setup again and again: waits for Continue
+                if ("manual".equals(reason) && new File(job, SetupRestartPolicy.STOPPED).exists()) reason = SetupRestartPolicy.REASON;
+                logStage();
                 if (!java.util.Objects.equals(reason, loggedReason)) {
                     Log.i("wwhd-setup", (reason == null ? "resume" : "pause: " + reason) + " (" +
                         SetupPolicy.readings(thermal, temperature, hottestCore) + ", battery " + battery + "%, charging " + charging +
@@ -224,7 +231,8 @@ public class SetupService extends Service {
                     SetupStore.write(pause, new JSONObject().put("schema", 1).put("reason", reason));
                 }
                 if (!running && reason == null) launch();
-                if (!running && reason != null) host("paused", reason, null);
+                if (!running && reason != null) host("paused", reason, SetupRestartPolicy.REASON.equals(reason) ?
+                    SetupStore.read(new File(job, SetupRestartPolicy.STOPPED)).optString("message", null) : null);
                 if (running && android.os.SystemClock.elapsedRealtime() - renewed > 60000) holdWake();
                 updateNotification();
             } catch (Exception failure) {
@@ -241,8 +249,115 @@ public class SetupService extends Service {
         renewed = android.os.SystemClock.elapsedRealtime();
     }
 
+    private String loggedStage;
+    /** (#999) Setup's stage changes into setup.log, with the setup worker's memory high-water marks so far. */
+    private final java.util.Set<String> loggedDone = new java.util.HashSet<>();
+    private static long[] memory(JSONObject resources) {
+        return resources == null ? null : new long[] {resources.optLong("worker_peak_rss_bytes"), resources.optLong("largest_reaped_child_peak_rss_bytes")};
+    }
+    private void logStage() {
+        try {
+            File progress = new File(job, "state.json");
+            if (!running) return;
+            if (!progress.isFile()) return;
+            JSONObject state = SetupStore.read(progress);
+            // every stage the setup worker finished since the last look (its "stages" record: the tick looks once a second,
+            // a quick stage starts and ends between two looks), then the stage it is at now
+            JSONObject stages = state.optJSONObject("stages");
+            if (stages != null) {
+                java.util.Iterator<String> names = stages.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
+                    JSONObject done = stages.optJSONObject(name);
+                    if (done == null || !loggedDone.add(name)) continue;
+                    SetupLog.line(this, SetupRestartPolicy.stageLine(name, done.optString("state", "complete"),
+                        memory(done.optJSONObject("resources"))));
+                }
+            }
+            JSONObject event = state.optJSONObject("last_event");
+            if (event == null || !event.has("stage")) return;
+            String now = event.optString("stage") + " " + event.optString("state", "");
+            if (now.equals(loggedStage) || event.optString("state", "").isEmpty() || loggedDone.contains(event.optString("stage"))) return;
+            loggedStage = now;
+            SetupLog.line(this, SetupRestartPolicy.stageLine(event.optString("stage"), event.optString("state", ""),
+                memory(state.optJSONObject("resources_latest"))));
+        } catch (Exception failure) {
+            Log.w("wwhd-setup", "setup.log: cannot read the stage", failure);  // (the emulator run logged no stage lines)
+        }
+    }
+
+    /** (#999) The stage the job was at when its last run ended ("" unknown): the setup worker's last event. */
+    private static String lastStage(File active) {
+        try {
+            JSONObject event = SetupStore.read(new File(active, "state.json")).optJSONObject("last_event");
+            return event == null ? "" : event.optString("stage", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static SetupRestartPolicy.Record restarts(File active) {
+        try {
+            File f = new File(active, SetupRestartPolicy.RESTARTS);
+            if (!f.isFile()) return null;
+            JSONObject value = SetupStore.read(f);
+            return new SetupRestartPolicy.Record(value.optString("stage"), value.optInt("kills"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * (#999) Before a run: a run mark left in the job is a run Android ended (low memory, a vendor's battery saver or
+     * autostart limits). It is said in setup.log with Android's record of why and the last lines of the stage's log, and
+     * counted; after SetupRestartPolicy.MAX_KILLS in the same stage setup stops restarting by itself (false: no run now).
+     */
+    private boolean checkPreviousRun(File active) throws Exception {
+        File mark = new File(active, SetupRestartPolicy.ACTIVE);
+        if (!mark.isFile()) {
+            File previous = new File(active, "host.json");
+            String state = previous.isFile() ? SetupStore.read(previous).optString("state") : "";
+            if (state.isEmpty() || state.equals("complete") || state.equals("failed")) SetupLog.newRun(this);
+            return true;
+        }
+        long started = 0;
+        try { started = SetupStore.read(mark).optLong("started"); } catch (Exception ignored) { }
+        String stage = lastStage(active);
+        SetupRestartPolicy.Record record = SetupRestartPolicy.afterKill(restarts(active), stage);
+        SetupStore.write(new File(active, SetupRestartPolicy.RESTARTS),
+            new JSONObject().put("schema", 1).put("stage", record.stage).put("kills", record.kills));
+        String[] why = SetupLog.lastExit(this, started);
+        String label = stage.isEmpty() ? "getting setup ready" : SetupPresentation.stageLabel(stage);  // (no stage yet: the preparing step)
+        SetupLog.line(this, "the previous setup run was ended by Android during \u201c" + label + "\u201d (" + record.kills +
+            " in a row in this stage; " + (why[1].isEmpty() ? "Android kept no record of why" : why[1]) + ")");
+        File stageLog = SetupLog.newestLog(new File(active, "checkpoints"));
+        if (stageLog != null) SetupLog.line(this, "last lines of " + stageLog.getName() + ":\n" + SetupLog.tail(stageLog, 30));
+        SetupStore.remove(mark);
+        if (!SetupRestartPolicy.stops(record)) return true;
+        String message = SetupRestartPolicy.message(record, label, why[0]);
+        SetupStore.write(new File(active, "manual-pause.json"), new JSONObject().put("schema", 1));
+        SetupStore.write(new File(active, SetupRestartPolicy.STOPPED), new JSONObject().put("schema", 1)
+            .put("stage", record.stage).put("kills", record.kills).put("message", message));
+        SetupLog.line(this, "setup stopped restarting by itself: " + message.replace('\n', ' '));
+        host("paused", SetupRestartPolicy.REASON, message);
+        return false;
+    }
+
     private void launch() throws Exception {
         final File active = job;
+        if (!checkPreviousRun(active)) {
+            reason = SetupRestartPolicy.REASON;
+            updateNotification();
+            return;
+        }
+        loggedDone.clear();
+        loggedStage = null;
+        SetupStore.write(new File(active, SetupRestartPolicy.ACTIVE), new JSONObject().put("schema", 1)
+            .put("started", System.currentTimeMillis()).put("pid", android.os.Process.myPid()));
+        SetupRestartPolicy.Record chain = restarts(active);
+        SetupLog.line(this, "setup run starts (app " + BuildConfig.VERSION_NAME + ", Android " + Build.VERSION.RELEASE + ", " +
+            Build.MANUFACTURER + " " + Build.MODEL + (chain == null ? "" : "; after " + chain.kills + " end(s) by Android in " +
+            (chain.stage.isEmpty() ? "the preparing step" : chain.stage)) + ")");
         host("preparing", null, null);
         running = true;
         holdWake();
@@ -458,6 +573,10 @@ public class SetupService extends Service {
         int reported = power != null && Build.VERSION.SDK_INT >= 29 ? power.getCurrentThermalStatus() : 0;
         int thermal = SetupPolicy.trustedThermal(reported, temperature, hottestCore);
         int jobs = SetupPolicy.compileJobs(Runtime.getRuntime().availableProcessors(), memory.availMem, lowRam, thermal);
+        // (#999) after Android ended a compile for memory: one compiler process (the stage's peak) until setup finishes
+        int lowered = SetupRestartPolicy.compileJobs(jobs, job == null ? null : restarts(job));
+        if (lowered != jobs) SetupLog.line(this, "compile workers " + lowered + " instead of " + jobs + ": Android ended the last compile");
+        jobs = lowered;
         Log.i("wwhd-setup", "compile workers " + jobs + " (cores " + Runtime.getRuntime().availableProcessors() +
             ", free memory " + (memory.availMem >> 20) + " MB, low-RAM " + lowRam + ", thermal " + reported +
             (thermal != reported ? " (looks unreliable, ignored)" : "") + ")");
@@ -471,6 +590,13 @@ public class SetupService extends Service {
     private void finished(boolean paused, Exception failure) {
         running = false;
         if (wake.isHeld()) wake.release();
+        if (job != null) {  // (#999) the run ended here, not by Android: its mark goes
+            try {
+                SetupStore.remove(new File(job, SetupRestartPolicy.ACTIVE));
+                if (!paused && failure == null) SetupStore.remove(new File(job, SetupRestartPolicy.RESTARTS));
+            } catch (Exception problem) { Log.e("wwhd-setup", "Cannot clear the run mark", problem); }
+            SetupLog.line(this, "setup run ended: " + (paused ? "paused" : failure != null ? "failed: " + failure : "done"));
+        }
         if (destroyed) return;
         try {
             if (paused) {

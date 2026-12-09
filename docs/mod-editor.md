@@ -850,6 +850,90 @@ once `read_state` shows no `busy`.
     open mod's flags;
   - turning test mode off takes you back to your progress and place from before the test.
 
+### Marks: point at what should change
+
+While you play your mod in test mode (or in Play), press **F9** (**Mark a spot** in Settings > Controls, where it
+can also get a controller button), or on the GamePad hold a finger still for a second in the picture's top right
+corner. A one-line box asks what should change ("the wall has a gap here", "this rock floats"); **OK** saves a
+**mark**: your note, the stage and room, Link's place and heading, the camera's eye, target and field of view, the
+TV picture as it was when you pressed the key, the time, this build and the versions of the enabled mods. The game
+says "Mark 3 saved". Cancel keeps nothing. Outside test mode the key does nothing but say so.
+
+Marks belong to the open mod but stay out of its package: `Data/<mod>/editor-marks/` in the mod manager's folder,
+`marks.json` and one `mark-<id>.png` each. An AI client (MCP) works through them:
+
+- `list_marks` (`open: true` only those not done yet) and `get_mark {id}`: everything above, with the picture's full
+  path to look at;
+- `view_mark {id}` puts the editor's camera at the mark's exact view (eye, target, field of view) for a `screenshot`
+  before and after the fix (Link has to be on the mark's stage: warp there first);
+- `resolve_mark {id, note}` marks it done with what was changed (it stays in the list);
+- `wait_marks {after, seconds}` waits until someone adds a mark newer than `after` and returns the new ones: an AI
+  watching the session sees each mark as it is made. `add_mark {note}` makes a mark from MCP, of what the game shows.
+
+Each mark also keeps the **world** it was made in: the time of day and date, the weather (the game's rain and
+its colour state), the stage's switches (the stage's memory, the dungeon bits and the rooms' zone switches) and the
+save's event bits, exactly as the game holds them.
+
+**Checking marks again** (`check_marks`, optionally `ids` and `background: false`): for each mark on the stage the
+game has loaded, the editor sets the mark's world (time, weather, switches, events), puts the camera at the mark's
+view (the fly camera, HUD hidden; Link waits), takes a picture and compares it with the mark's **accepted** picture,
+or with the find when it has none. Afterwards the player's world and camera are exactly as before. You see the camera
+visit each mark for a second or two. Per mark the result has:
+
+- `state`: `unchanged` or `changed` for a resolved mark (`score` above 0.04 is changed: 0 is the same picture, 1
+  the opposite), `open` for one not resolved yet;
+- `now` (the picture) and `sheet` (find | accepted | now side by side), under `editor-marks/checks/<time>/`.
+
+Its `summary` reads "2 unchanged, 1 changed, 1 open, … checked in the background game, … on other stages (not
+checked)". Marks of other stages go to a **background game**: the same build and mod files, hidden and muted, with
+its own save, data and settings in `editor-marks/background/` (the player's save is copied, never written). It
+warps to each mark, sets its world, takes the picture the same way and writes the results there; `check_results
+{job}` reads them (the job is in `check_marks`'s answer). The background game stays up 5 minutes after its last
+check for more (`set_mark_checks {keep_minutes}`), then quits.
+
+`accept_mark_view {id}` takes the mark's latest check picture as its accepted one: after a fix meant to change the
+view, later checks compare with it. `set_mark_checks {after_reload: true}` runs `check_marks` after each room reload
+and stage rebuild (its summary goes to the log).
+
+A mark's switches go back only on the stage they were made on, and actors already in the room keep what they did
+with the switches when they were made (reload the room to see a switch's effect). The world does not stop during a
+check: what moves (water, people) can make a picture differ a little, which the score allows for.
+
+### The background game for agents
+
+An AI client can work in a game of its own while you play: `background_game {action: "start"}` starts (or reuses)
+the background game, the same game as for checking marks: hidden and muted, the same build and mod files, its own
+save, data and settings (your save is copied, never written; its folder is `editor-marks/background` of the open
+mod). It has an **MCP interface of its own** on a port near 47800 with a token of its own. `start` returns a
+`claim`; call `background_game {action: "status", claim}` until `ready` is true: then it carries `url`, `port` and
+`token`. Connect to that URL, and every editor command works there, as in your game: `warp_to`, `set_time`,
+`set_stage_switch`, `view_mark`, `read_state`, `screenshot`, `refresh`, and these for pictures:
+
+- `open_view {eye, target, fovy?, w?, h?}` gives a view id; `set_view {id, eye?, target?, fovy?}` moves it;
+- `snapshot_view {id}` takes its picture (the editor's camera goes there and back) and answers the PNG's path;
+- `close_view {id}`.
+
+Your game and its picture do not change while the agent works there. One agent at a time holds the claim (each call
+with it renews it for `seconds`, 300 by default); only that agent gets the port and token, and another agent's
+`start` is refused until the claim runs out or is stopped. The background game stays up while an agent is
+connected and `keep_minutes` after its last call (`set_mark_checks`), or until `background_game {action: "stop",
+claim}`. Opening a mod whose marks are on other stages starts it ahead (a warm start), so checks and agents find it
+up: its first start takes about a minute, a check while it runs about 10 seconds.
+
+#### How to test the background game (Windows too)
+
+**Camera & test > Test the background game** (MCP `test_background_game`) starts the background game fresh, sends it
+to where Link is for one picture and quits it. Each step goes with its time to
+`editor-marks/background/test-report.txt` in the open mod's data folder (and to the Log): the game's command line,
+its folder, sharing the mod manager folder (on Windows directory junctions, no administrator rights needed), its Data
+(on Windows hard links, a copy across drives: the report says how many files and MiB), the shader caches, the
+player's progress, starting it (Windows: `CreateProcessW`, below normal priority), its boot until it is ready, the
+picture, and its quit. The first FAILED line says what went wrong; send the report (and `background/wwhd.log`) with a
+bug report. Where the background game cannot start, check_marks counts the marks of other stages as "on other stages
+(not checked)" and says why.
+
+Marks have no undo; resolving one again replaces its note.
+
 Preview and Play report a completed restore only after the load finishes. If it is refused, the
 status line and log show **The world could not be restored: …**, followed by the reason.
 Test-state commands use portable states by default. Use `"kind":"full"` with `save_state` and
@@ -999,7 +1083,9 @@ A script that plays as Link needs these:
   on the game thread.
 - **Playing a build through from MCP** (a client has no controller): `press` holds the game's buttons and the left
   stick for some frames (60 a second), as a player would, including on the title screen and in its file select
-  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `walk_to` walks Link to a point with
+  (`A` through them) and at a message or a choice (`A`; `up`/`down` then `A`). `touch` puts a finger on the
+  GamePad's screen at a point of the GamePad screenshot (`screenshot` with `screen: gamepad`, 854 x 480) for some
+  frames: the GamePad's chart, its item buttons, a mod's GamePad page. `walk_to` walks Link to a point with
   the stick, steered every step from his place and the camera's heading; `read_state.walk` says `walking`,
   `arrived` or `stopped` and why (a wall, a gap, out of time). `give_item` gives an item the game's own way
   (`execItemGet`, as a chest does): a small key for the stage he is in, rupees, a piece of heart, an inventory item.
@@ -1081,7 +1167,8 @@ A script that plays as Link needs these:
 | `save_package` | `confirm`, `mod`? | write `manifest.json` (needs `"confirm": true`) |
 | `revert_package` | `confirm`, `mod`? | forget unsaved changes (needs `"confirm": true`) |
 | `export_package` | `path`, `confirm`, `mod`? | check, then write the package into a new or empty folder Over MCP `path` may be left out (a new folder `<mod>-<date>` in the editor's export folder) or relative (inside that folder). |
-| `reload_room` | | enter the current room again |
+| `reload_room` | `room`?, `stage`? | without `room`: enter the current room again; with `room` (a room of the mod stage Link is in; `stage` `stage:<mod>/<id>` or its game name): build the stage again from the open manifest and swap that room in where Link stands, without a warp ([Live rooms](mod-stages.md#live-rooms)); the answer has `built_seconds`, `rooms_changed` and `stage_changed` |
+| `live_rooms` | `on`? | the file watch of [live rooms](mod-stages.md#live-rooms) (on with test mode) on or off; the answer (and `read_state`'s `live_rooms`): `watch`, `building`, `queued`, `last`, `last_swap_seconds`, `last_plan` |
 | `list_locations` | `group`? | warp destinations (`Islands`, `Rooms`, `Mod stages`, `Quest`) |
 | `warp` | `stage`, `room`, `point`?, `position`?, `angle`?, `play`? | warp to a room's entry point or a position; a package's stage is `"stage:<mod>/<id>"`; `"play": true` hands Link the controls once he has arrived |
 | `import_ground` | `file`, `as`?, `confirm`?, `mod`? | copy a room's `.glb` into the package (`assets/<name>.glb`), with its parts, the parts without UVs and its material names |
@@ -1099,13 +1186,30 @@ A script that plays as Link needs these:
 | `set_stage_field` | `stage`, `field`, `value`, `mod`? | one field of a stage by its path (`map`, `entrance`, `light`, `lights`, `doors`, `joins`, `entries`, `warps`, `rooms/1/exits`, `rooms/0/actors`, `rooms/2/light`, ...); an index one past a list's end adds, `null` removes. A room's light is the name of one of the stage's `lights` or a light of its own ([mod stages](mod-stages.md#light-per-room)); `list_stages` shows each room's (`"own"` for its own) and the stage's light names. A room's water that drains or fills on a switch is `rooms/<n>/water` (`{"switch", "level", "speed"?, "sound"?, "camera"?}`, [mod stages](mod-stages.md#water-that-drains-and-fills)). A room's camera zones are `rooms/<n>/cameras` (`[{"id", "box", "style", ...}]`, [mod stages](mod-stages.md#camera-zones)); `list_stages` shows each room's count |
 | `remove_stage` | `stage`, `confirm`, `mod`? | remove a stage |
 | `check_stage` | `stage`?, `mod`? | the stages' problems as a list (`severity`, `stage`, `field`, `message`) and each room's use of its [actor points](mod-stages.md#how-many-actors-a-room-holds) (`room_actors`): rules, rooms that can't be reached with the keys given before each locked door, missing ground files, ground models without UVs or named materials, one-sided collision walls with floor behind them ([Collision is one-sided](mod-stages.md#collision-is-one-sided)), rooms whose loaded rooms are estimated over the game's memory for room archives ([Memory](mod-stages.md#memory)) |
-| `rebuild_stage` | `stage`?, `mod`? | build the stages again from the open manifest and the package's files (only the rooms whose inputs changed, in parallel: [mod-stages.md](mod-stages.md#building)); the stage Link is in loads again where he stands |
+| `rebuild_stage` | `stage`?, `mod`? | build the stages again from the open manifest and the package's files (only the rooms whose inputs changed, in parallel: [mod-stages.md](mod-stages.md#building)); in the stage Link is in the changed rooms are swapped in where he stands (`rooms_swapped`), or the stage loads again there when its Stage archive changed ([Live rooms](mod-stages.md#live-rooms)) |
 | `set_stage_switch` | `switch`, `on`?, `stage`?, `mod`? | test mode: turn one of the stage's switches on (default) or off, by its name (as `list_stages` shows) or number (a game-set one too: `game_switches`), in the stage Link is in: to try a puzzle's later part; the game's log names every switch of a mod stage that changes. From a script it is done at once; from MCP, when the game is busy (a scene, a load), the answer has `"queued": true` and the game sets it at its next step. The editor's view holds the game still, so the stage answers the switch (a door's bars rising, a gate opening) when Play resumes; the answer's `"playing"` says which, with a note when it is held |
 | `reset_stage_save` | `stage`?, `confirm`, `mod`? | test mode: forget the stage flags of the loaded Quest Log (chests, doors, keys, map, compass) |
 | `warp_to` | `location` | warp to a `list_locations` entry |
 | `warp_back` | | back to before the last warp |
 | `read_state` | | Link's place (with his hearts: `life`, `max_life` in quarter hearts), the camera, test mode, unsaved changes, the open mod's quest steps and flags |
 | `press` | `buttons`? (`A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `plus`, `minus`, `up`, `down`, `left`, `right`), `stick`? (`{x, y}`, -1..1), `frames`? (1..600, 6) | holds the game's buttons and left stick, as a player |
+| `touch` | `x` (0..854), `y` (0..480), `frames`? (1..600, 6) | a finger on the GamePad's screen at that point of the GamePad screenshot, as a player taps |
+| `add_mark` | `note`, `mod`? | marks the spot the game shows now (as F9 in test mode): note, stage, room, Link's place, the camera's eye, target and fovy, the TV picture, time, build and mods |
+| `list_marks` | `mod`?, `open`?, `after`? | the mod's marks: id, time, note, stage, room, resolved |
+| `get_mark` | `id`, `mod`? | one mark in full, with its picture's full path |
+| `resolve_mark` | `id`, `note`, `mod`? | marks it done with what was changed |
+| `view_mark` | `id`, `mod`? | the editor's camera at the mark's view (eye, target, field of view); Link on the mark's stage |
+| `wait_marks` | `after`? (0), `seconds`? (30, 1..120), `mod`? | waits for marks newer than `after` and returns them (over MCP; elsewhere at once) |
+| `check_marks` | `ids`?, `background`? (true), `mod`? | each mark again in its world at its view: state, score, sheet; other stages in the background game (`job`) |
+| `check_results` | `job`, `mod`? | the background game's results of a check (`done` false while it runs) |
+| `accept_mark_view` | `id`, `mod`? | the mark's latest check picture becomes the one checks compare with |
+| `set_mark_checks` | `after_reload`?, `keep_minutes`? (5) | check_marks after each room reload / stage rebuild; how long the background game waits |
+| `test_background_game` | `mod`? | the background game on this computer, step by step (its report file) |
+| `background_game` | `action` (start, status, stop), `claim`?, `seconds`? (300), `mod`? | the background game for agents: its MCP url, port and token (to the claim's holder), ready, stage |
+| `open_view` | `eye`, `target`, `fovy`?, `w`? (1280), `h`? (720) | a view for pictures; its id |
+| `set_view` | `id`, `eye`?, `target`?, `fovy`? | moves a view |
+| `snapshot_view` | `id` | its picture now (the PNG's path) |
+| `close_view` | `id` | forgets the view |
 | `answer_scene` | `option`? | a previewed scene where it waits for the player: without option A (a line or a demo message goes on); with option n the choice's cursor right n - 1 times, then A; `scene_state` gives the step's `step_kind` and a choice's `options` |
 | `walk_to` | `position`, `within`? (60), `seconds`? (20) | while playing: Link walks there; `read_state.walk` reports |
 | `give_item` | `item` | gives an item the game's own way (`small_key`, `green_rupee`, `piece_of_heart` or `heart_piece`, `boomerang`, ...) |

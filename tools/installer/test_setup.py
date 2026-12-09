@@ -181,6 +181,37 @@ class BracketsInInstallFolder(unittest.TestCase):
                 self.assertEqual(setup.recompile(os.path.join(temporary, "game"), gen_dir), 2)
 
 
+    # issue #997: "D:\\[Recomps]\\The Legend of Zelda꞉ The Wind Waker HD\\..." made the decomp build's libLLVM-*.dll search
+    # (decomp_platform.libllvm) read "[Recomps]" as a character class: "the compiler has no bin/libLLVM-*.dll"
+    def test_the_llvm_library_is_found_in_a_folder_with_brackets_and_other_characters(self):
+        import decomp_platform
+        with tempfile.TemporaryDirectory() as temporary:
+            bin_dir = os.path.join(temporary, "[Recomps]", "The Legend of Zelda\ua789 The Wind Waker HD", "data", "toolchain",
+                                   "llvm-mingw", "bin")
+            os.makedirs(bin_dir)
+            for name in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe", "libLLVM-21.dll",
+                         "libLLVM-23.dll"):
+                open(os.path.join(bin_dir, name), "w").close()
+            tc = SimpleNamespace(cxx=[os.path.join(bin_dir, "x86_64-w64-mingw32-clang++.exe")])
+            with mock.patch.dict(os.environ, {"WWHD_DECOMP_LIBLLVM": ""}):
+                self.assertEqual(decomp_platform.libllvm(tc), os.path.join(bin_dir, "libLLVM-23.dll"))
+            # setup's own check of a compiler folder (#997's first fix) finds it there too
+            self.assertEqual(setup.toolchain_missing({"kind": "llvm-mingw"}, os.path.dirname(bin_dir)), [])
+
+    def test_the_decomp_unit_specs_are_found_in_a_folder_with_brackets(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "decomp_build"))
+        try:
+            import gen
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as temporary:
+            src = os.path.join(temporary, "[Recomps]", "decomp")
+            units = os.path.join(src, "tools", "verify", "units", "sub")
+            os.makedirs(units)
+            open(os.path.join(units, "a.txt"), "w").close()
+            self.assertEqual([os.path.basename(p) for p in gen.spec_files(src)], ["a.txt"])
+
+
 class SpecialCharactersInLauncherFolder(unittest.TestCase):
     """play.sh and wwhd.desktop name the data folder: a folder such as "Games $1 "HD" `x` 100%" must
     reach the shell and the menu entry as it is, not expanded, run or read as a field code."""
@@ -2232,7 +2263,8 @@ class LongPaths(unittest.TestCase):
         arc = os.path.join(top, "src.zip")
         with zipfile.ZipFile(arc, "w") as z:
             z.writestr(member, b"deep")
-            z.writestr("llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", b"")
+            for n in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe", "libLLVM-23.dll"):
+                z.writestr("llvm-mingw-test/bin/" + n, b"")
         sha = setup.file_sha256(arc)
         pins = {"toolchains": {"test-mingw": {"kind": "llvm-mingw", "url": "https://example.invalid/llvm-mingw-test.zip",
                                               "sha256": sha, "size": os.path.getsize(arc), "dir": "llvm-mingw-test"}}}
@@ -2260,7 +2292,8 @@ class CompilerUnpack(unittest.TestCase):
     """Issue #388: llvm-mingw's zip (about 10,000 files) is unpacked member by member with a progress line,
     still through \\\\?\\ paths (#144); an error while unpacking or moving it into place stops setup with a
     message the player can act on (antivirus, disk full, setup.log, WWHD_TOOLCHAIN_DIR)."""
-    FILES = ["llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", "llvm-mingw-test/bin/llvm-ar.exe",
+    FILES = ["llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", "llvm-mingw-test/bin/x86_64-w64-mingw32-clang++.exe",
+             "llvm-mingw-test/bin/llvm-ar.exe", "llvm-mingw-test/bin/libLLVM-23.dll",
              "llvm-mingw-test/lib/libc++.a", "llvm-mingw-test/include/stdio.h"]
 
     def fixture(self):
@@ -2346,6 +2379,52 @@ class CompilerUnpack(unittest.TestCase):
         self.assertIn(tmp, made)
         # and the string form on Windows, where unpack.tmp is below a \\?\ prefix
         self.assertTrue(setup.longpath("C:\\WWHD\\data\\toolchain\\unpack.tmp", windows=True).startswith("\\\\?\\"))
+
+    def test_an_incomplete_compiler_folder_is_unpacked_again(self):
+        # issue #997: the marker says the pinned compiler is there, but bin/libLLVM-*.dll is gone (an antivirus program's
+        # quarantine, a removal that stopped halfway): setup gets the compiler again instead of the decomp build failing
+        data = self.fixture()
+        setup.get_toolchain("test-mingw", data, setup.UI(False))
+        dll = os.path.join(data, "toolchain", "llvm-mingw-test", "bin", "libLLVM-23.dll")
+        os.remove(setup.longpath(dll))
+        self.assertEqual(setup.toolchain_missing({"kind": "llvm-mingw"}, os.path.dirname(os.path.dirname(dll))),
+                         [os.path.join("bin", "libLLVM-*.dll")])
+        calls = []
+        fetch = setup.download
+        with mock.patch.object(setup, "download", side_effect=lambda *a, **k: (calls.append(a[0]), fetch(*a, **k))[1]):
+            tc = setup.get_toolchain("test-mingw", data, setup.UI(False))
+        self.assertEqual(len(calls), 1)  # fetched again
+        self.assertTrue(os.path.isfile(setup.longpath(dll)))
+        self.assertEqual(tc.kind, "llvm-mingw")
+        # a complete folder is used as it is (no download)
+        with mock.patch.object(setup, "download", side_effect=AssertionError("downloaded again")):
+            setup.get_toolchain("test-mingw", data, setup.UI(False))
+
+    def test_a_file_missing_after_unpacking_stops_with_the_antivirus_hint(self):
+        data = self.fixture()
+        real = setup.unpack_zip
+
+        def unpack(arc, dst, label):  # an antivirus program takes the LLVM library as it is written
+            real(arc, dst, label)
+            os.remove(setup.longpath(os.path.join(dst, "llvm-mingw-test", "bin", "libLLVM-23.dll")))
+        with mock.patch.object(setup, "unpack_zip", unpack), self.assertRaises(setup.SetupError) as e:
+            setup.get_toolchain("test-mingw", data, setup.UI(False))
+        self.check_message(e, "antivirus")
+        self.assertFalse(os.path.isfile(os.path.join(data, "toolchain", "llvm-mingw-test", ".wwhd-toolchain")))  # not marked complete
+
+    def test_a_given_compiler_folder_without_the_llvm_library_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = os.path.join(d, "bin")
+            os.makedirs(b)
+            for n in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe"):
+                open(os.path.join(b, n), "w").close()
+            with mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}), self.assertRaises(setup.SetupError) as e:
+                setup.get_toolchain("llvm-mingw-20260922", d, None)
+            self.assertIn("libLLVM-*.dll", str(e.exception))
+            self.assertIn("llvm-mingw-20260922-ucrt-x86_64", str(e.exception))
+            open(os.path.join(b, "libLLVM-23.dll"), "w").close()
+            with mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}):
+                self.assertEqual(setup.get_toolchain("llvm-mingw-20260922", d, None).kind, "llvm-mingw")
 
     def test_a_complete_earlier_download_is_not_fetched_again(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3569,6 +3648,9 @@ class DecompDesktop(unittest.TestCase):
 
     def test_get_toolchain_kind(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}):
+            os.makedirs(os.path.join(d, "bin"))
+            for n in ("zig", "bin/x86_64-w64-mingw32-clang.exe", "bin/x86_64-w64-mingw32-clang++.exe", "bin/llvm-ar.exe", "bin/libLLVM-23.dll"):
+                open(os.path.join(d, n), "w").close()
             self.assertEqual(setup.get_toolchain("zig-0.16.0", d, None).kind, "zig")
             self.assertEqual(setup.get_toolchain("llvm-mingw-20260922", d, None).kind, "llvm-mingw")
 

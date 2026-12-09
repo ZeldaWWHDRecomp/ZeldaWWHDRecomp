@@ -10,6 +10,8 @@
 #include "editor/demo_tracks.h"
 #include "editor/demo_names.h"
 #include "editor/stage_files.h"
+#include "editor/marks.h"
+#include "editor/bg_game.h"
 #include "mods/story_world_manifest.h"
 
 #include <algorithm>
@@ -125,6 +127,79 @@ struct FakeHost : editor::Host {
     uint8_t given = 0;
     float defeat_radius = -1;
     bool press(uint32_t b, float lx, float ly, unsigned frames, std::string&) override { pressed = b, press_lx = lx, press_ly = ly, press_frames = frames; return true; }
+    float touch_x = -1, touch_y = -1;
+    unsigned touch_frames = 0;
+    bool touch(float x, float y, unsigned frames, std::string&) override { touch_x = x, touch_y = y, touch_frames = frames; return true; }
+    // marks: a folder of the test's own, the view the game "shows", the camera put at a view
+    std::string marks_folder;
+    bool pending_mark = false;
+    editor::WorldPoint viewed_eye{}, viewed_target{};
+    float viewed_fovy = -1;
+    std::string marks_dir(const std::string& mod) override { return marks_folder.empty() ? std::string() : marks_folder + "/" + mod; }
+    bool mark_snapshot(bool pending, editor::Value& snap, std::string& png, std::string& why) override {
+        if (pending && !pending_mark) return why = "no mark is waiting for its note", false;
+        pending_mark = false;
+        snap["stage"] = link_place.stage, snap["room"] = link_place.room;
+        snap["link"]["position"]["x"] = 200, snap["link"]["position"]["y"] = 1040, snap["link"]["position"]["z"] = -201400;
+        snap["link"]["angle"] = 16384;
+        snap["camera"]["eye"]["x"] = 100, snap["camera"]["eye"]["y"] = 1300, snap["camera"]["eye"]["z"] = -201000;
+        snap["camera"]["target"]["x"] = 200, snap["camera"]["target"]["y"] = 1100, snap["camera"]["target"]["z"] = -201400;
+        snap["camera"]["fovy"] = 48.5;
+        snap["build"] = "test";
+        png = pending ? "\x89PNG pending" : "\x89PNG fresh";
+        return true;
+    }
+    bool view(const editor::WorldPoint& e, const editor::WorldPoint& t, float fovy, std::string&) override {
+        viewed_eye = e, viewed_target = t, viewed_fovy = fovy;
+        return true;
+    }
+    // check_marks: the marks it was given (here, elsewhere), a "now" picture per mark here, a job for the others
+    std::vector<int> checked_here, checked_elsewhere;
+    bool job_done = false, auto_on = false;
+    bool check_marks(const std::string&, const std::string&, const std::string& checks, const std::vector<editor::Value>& here,
+                     const std::vector<editor::Value>& elsewhere, editor::Value& out, std::string&) override {
+        out["results"].type = editor::Value::Array;
+        std::filesystem::create_directories(checks);
+        for (const auto& m : here) {
+            const int id = int(m.get("id").number);
+            checked_here.push_back(id);
+            const std::string now = checks + "/mark-" + std::to_string(id) + "-now.png";
+            std::ofstream(now) << "now " << id;
+            editor::Value r;
+            r["id"] = id, r["state"] = m.get("resolved").type != editor::Value::Null ? (id == 1 ? "unchanged" : "changed") : "open";
+            r["score"] = id == 1 ? 0.01 : 0.2, r["now"] = now;
+            out["results"].array.push_back(r);
+        }
+        for (const auto& m : elsewhere) checked_elsewhere.push_back(int(m.get("id").number));
+        if (!elsewhere.empty()) out["job"] = "job-1";
+        return true;
+    }
+    bool check_results(const std::string&, const std::string& job, editor::Value& out, std::string& why) override {
+        if (job != "job-1") return why = "no job " + job, false;
+        out["done"] = job_done;
+        if (!job_done) return out["running"] = true, true;
+        editor::Value r;
+        r["id"] = 3, r["state"] = "open", r["score"] = 0.3, r["background"] = true;
+        out["results"].array.push_back(r);
+        return true;
+    }
+    void set_auto_check(bool on) override { auto_on = on; }
+    // agents: background_game's answers; snapshot writes a small file where asked
+    std::string bg_action, bg_claim;
+    bool background_game(const std::string&, const std::string& action, const std::string& claim, double seconds, editor::Value& out, std::string& why) override {
+        bg_action = action, bg_claim = claim;
+        if (action == "start") return out["claim"] = "c1", out["port"] = 47800, out["claim_seconds"] = seconds, true;
+        if (claim != "c1") return why = "another agent uses the background game", false;
+        return out["ready"] = true, true;
+    }
+    std::vector<std::string> shots;
+    bool snapshot(const editor::WorldPoint&, const editor::WorldPoint&, float fovy, unsigned w, unsigned h, const std::string& path, std::string&) override {
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+        std::ofstream(path) << "png " << w << "x" << h << " fovy " << fovy;
+        shots.push_back(path);
+        return true;
+    }
+    bool auto_check() override { return auto_on; }
     bool walk_to(const editor::WorldPoint& to, float within, unsigned, std::string&) override { walked = to, walk_within = within; return true; }
     bool give_item(uint8_t item, std::string&) override { given = item; return true; }
     bool defeat_remove = false;
@@ -1208,6 +1283,167 @@ void strike_reach_heights() {
     CHECK(strike_reach::strike_height(380) == 460 && strike_reach::strike_height(100) == 280 && strike_reach::strike_height(9000) == 1500);
     CHECK(strike_reach::strike_height(std::nanf("")) == 280);
 }
+// marks (editor/marks.h): add (from MCP and the Mark shortcut's pending view), list, get (the picture's full path),
+// resolve, view (on the mark's stage only), wait (answers at once outside MCP); the notes as one clean line
+void marks_commands() {
+    FakeHost host;
+    host.marks_folder = (fs::temp_directory_path() / "wwhd_marks_test").string();
+    fs::remove_all(host.marks_folder);
+    editor::Session s(&host);
+    s.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(s.run("open_mod", params(R"({"mod": "scene-test"})"))));
+    CHECK(!ok(s.run("add_mark", params(R"({"note": "  "})"))));
+    Value r = s.run("add_mark", params(R"({"note": "The wall\nhas a gap here"})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("id").number == 1 && r.get("result").get("mark").get("note").string() == "The wall has a gap here");
+    const std::string dir = host.marks_folder + "/scene-test";
+    CHECK(fs::exists(dir + "/marks.json") && fs::exists(dir + "/mark-1.png"));
+    CHECK(r.get("result").get("mark").get("picture").string() == (fs::path(dir) / "mark-1.png").string());
+    CHECK(!ok(s.run("add_mark", params(R"({"note": "x", "pending": true})"))));  // nothing pending
+    host.pending_mark = true;
+    r = s.run("add_mark", params(R"({"note": "floating rock", "pending": true})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("id").number == 2);
+    {
+        std::ifstream in(dir + "/mark-2.png", std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(data == "\x89PNG pending");
+    }
+    r = s.run("list_marks", params("{}"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 2 && r.get("result").get("marks").array[1].get("note").string() == "floating rock");
+    r = s.run("get_mark", params(R"({"id": 1})"));
+    const Value& m = r.get("result").get("mark");
+    CHECK(ok(r) && m.get("stage").string() == "sea" && m.get("room").number == 11 && m.get("camera").get("fovy").number == 48.5);
+    CHECK(m.get("link").get("angle").number == 16384 && m.get("time").string().size() == 20 && m.get("build").string() == "test");
+    CHECK(!ok(s.run("get_mark", params(R"({"id": 9})"))) && !ok(s.run("get_mark", params("{}"))));
+    r = s.run("resolve_mark", params(R"({"id": 1, "note": "closed the gap with a wall piece"})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("resolved").get("note").string() == "closed the gap with a wall piece");
+    r = s.run("list_marks", params(R"({"open": true})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 1 && r.get("result").get("marks").array[0].get("id").number == 2);
+    r = s.run("wait_marks", params(R"({"after": 1})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.size() == 1);
+    r = s.run("wait_marks", params(R"({"after": 2})"));
+    CHECK(ok(r) && r.get("result").get("marks").array.empty());
+    // the view: only on the mark's stage
+    CHECK(ok(s.run("view_mark", params(R"({"id": 2})"))) && host.viewed_fovy == 48.5f && host.viewed_eye.y == 1300 && host.viewed_target.z == -201400);
+    host.link_place.stage = "M_NewD2";
+    Value bad = s.run("view_mark", params(R"({"id": 2})"));
+    CHECK(!ok(bad) && err(bad).find("warp there first") != std::string::npos);
+    host.link_place.stage = "sea";
+    // a fresh session reads the same file
+    editor::Session again(&host);
+    again.add_package("scene-test", "Scene test", "", json(kManifest));
+    CHECK(ok(again.run("list_marks", params(R"({"mod": "scene-test"})"))));
+    CHECK(again.run("list_marks", params(R"({"mod": "scene-test"})")).get("result").get("marks").array.size() == 2);
+    // check_marks: mark 2 (sea, open) here; 3 on another stage to the background game; resolve 1 first
+    host.link_place.stage = "sea";
+    host.pending_mark = false;
+    CHECK(ok(s.run("add_mark", params(R"({"note": "dungeon door"})"))));  // mark 3, then moved to another stage below
+    {
+        editor::Value list, stored;
+        std::string why;
+        CHECK(editor::marks::read(dir, list, why) && list.get("marks").array.size() == 3);
+        CHECK(editor::marks::set_field(dir, 3, "stage", editor::Value("M_NewD2"), stored, why) && stored.get("stage").string() == "M_NewD2");
+    }
+    r = s.run("check_marks", params("{}"));
+    CHECK(ok(r) && host.checked_here == std::vector<int>({1, 2}) && host.checked_elsewhere == std::vector<int>({3}));
+    CHECK(r.get("result").get("job").string() == "job-1" && r.get("result").get("background").number == 1);
+    CHECK(r.get("result").get("summary").string().find("1 unchanged, 0 changed, 1 open, 0 checked in the background game, 0 on other stages (not checked)") == 0);
+    r = s.run("check_results", params(R"({"job": "job-1"})"));
+    CHECK(ok(r) && !r.get("result").get("done").boolean);
+    host.job_done = true;
+    r = s.run("check_results", params(R"({"job": "job-1"})"));
+    CHECK(ok(r) && r.get("result").get("summary").string() == "0 unchanged, 0 changed, 1 open, 1 checked in the background game, 0 on other stages (not checked)");
+    r = s.run("get_mark", params(R"({"id": 2})"));
+    CHECK(r.get("result").get("mark").get("last_check").get("state").string() == "open");
+    CHECK(!ok(s.run("check_results", params(R"({"job": "job-9"})"))));
+    // without the background game: the other stage's mark is not checked
+    host.checked_here.clear(), host.checked_elsewhere.clear();
+    r = s.run("check_marks", params(R"({"ids": [1, 3], "background": false})"));
+    CHECK(ok(r) && host.checked_here == std::vector<int>({1}) && host.checked_elsewhere.empty());
+    CHECK(r.get("result").get("summary").string().find("1 on other stages (not checked)") != std::string::npos);
+    // accept the latest picture of mark 2; a mark never checked has none
+    r = s.run("accept_mark_view", params(R"({"id": 2})"));
+    CHECK(ok(r) && r.get("result").get("mark").get("accepted").get("picture").string() == "mark-2-accepted.png" && fs::exists(dir + "/mark-2-accepted.png"));
+    host.pending_mark = false;
+    CHECK(ok(s.run("add_mark", params(R"({"note": "never checked"})"))));
+    CHECK(!ok(s.run("accept_mark_view", params(R"({"id": 4})"))));
+    r = s.run("set_mark_checks", params(R"({"after_reload": true, "keep_minutes": 10})"));
+    CHECK(ok(r) && host.auto_on && r.get("result").get("keep_minutes").number == 10);
+    CHECK(!ok(s.run("set_mark_checks", params(R"({"keep_minutes": 0})"))));
+    // the pictures: the score, the sheet
+    {
+        using editor::marks::Image;
+        Image a, b, c;
+        a.w = b.w = 32, a.h = b.h = 18;
+        a.rgba.assign(32 * 18 * 4, 0), b.rgba.assign(32 * 18 * 4, 255);
+        CHECK(editor::marks::diff_score(a, a) == 0 && editor::marks::diff_score(a, b) > 0.99 && editor::marks::diff_score(a, c) == 1);
+        const Image sh = editor::marks::sheet({&a, nullptr, &b}, 64, 36);
+        CHECK(sh.w == 64 * 3 + 8 && sh.h == 36 && sh.rgba[0] == 0 && sh.rgba[(64 + 4) * 4] == 128 && sh.rgba[(2 * 68) * 4] == 255);
+        std::vector<uint8_t> back;
+        const uint8_t bytes[] = {0x00, 0xA7, 0xFF};
+        CHECK(editor::marks::hex(bytes, 3) == "00a7ff" && editor::marks::unhex("00a7ff", back) && back.size() == 3 && back[1] == 0xA7 && !editor::marks::unhex("0g", back));
+        CHECK(editor::marks::check_state(false, 0.5) == "open" && editor::marks::check_state(true, 0.01) == "unchanged" && editor::marks::check_state(true, 0.05) == "changed");
+    }
+    // agents: background_game passes its action, claim and seconds; views: open, set, snapshot (a file each), close
+    r = s.run("background_game", params(R"({"action": "start"})"));
+    CHECK(ok(r) && host.bg_action == "start" && r.get("result").get("claim").string() == "c1" && r.get("result").get("claim_seconds").number == 300);
+    CHECK(!ok(s.run("background_game", params(R"({"action": "status", "claim": "other"})"))));
+    CHECK(ok(s.run("background_game", params(R"({"action": "status", "claim": "c1"})"))) && host.bg_claim == "c1");
+    CHECK(!ok(s.run("background_game", params(R"({"action": "start", "seconds": 5})"))));
+    r = s.run("open_view", params(R"({"eye": {"x": 0, "y": 100, "z": 500}, "target": {"x": 0, "y": 50, "z": 0}, "fovy": 50, "w": 640, "h": 360})"));
+    CHECK(ok(r) && r.get("result").get("id").number == 1);
+    CHECK(!ok(s.run("open_view", params(R"({"eye": {"x": 0}, "target": {"x": 0, "y": 0, "z": 0}})"))));
+    CHECK(ok(s.run("set_view", params(R"({"id": 1, "fovy": 40})"))));
+    r = s.run("snapshot_view", params(R"({"id": 1})"));
+    CHECK(ok(r) && r.get("result").get("picture").string().find("view-1-1.png") != std::string::npos && fs::exists(r.get("result").get("picture").string()));
+    r = s.run("snapshot_view", params(R"({"id": 1})"));
+    CHECK(ok(r) && r.get("result").get("picture").string().find("view-1-2.png") != std::string::npos);
+    {
+        std::ifstream in(host.shots.back());
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(text == "png 640x360 fovy 40");
+    }
+    CHECK(ok(s.run("close_view", params(R"({"id": 1})"))) && !ok(s.run("snapshot_view", params(R"({"id": 1})"))));
+    // the background game's Windows parts (run everywhere): quoting as the MSVC runtime reads it back, the environment
+    // block, how the manager folder is shared, the Data clone, the test report
+    {
+        namespace bg = editor::bg_game;
+        CHECK(bg::quote_argument("plain") == "\"plain\"");
+        CHECK(bg::quote_argument("C:\\Program Files\\wwhd\\") == "\"C:\\Program Files\\wwhd\\\\\"");
+        CHECK(bg::quote_argument("say \"hi\"") == "\"say \\\"hi\\\"\"");
+        CHECK(bg::quote_argument("a\\\"b") == "\"a\\\\\\\"b\"");
+        CHECK(bg::command_line({"wwhd.exe", "--save", "D:\\my saves"}) == "\"wwhd.exe\" \"--save\" \"D:\\my saves\"");
+        const std::string block = bg::environment_block({{"b", "2"}, {"A", "1"}, {"C", "x=y"}, {"bad=name", "z"}});
+        CHECK(block == std::string("A=1\0b=2\0C=x=y\0\0", 15));
+        CHECK(bg::environment_block({}) == std::string("\0\0", 2));
+        const auto plan = bg::plan_manager({{"Data", true}, {"Mods", true}, {"profiles.json", false}, {"GuestBuild", true}, {"log.txt", false}}, true);
+        CHECK(plan.size() == 5 && plan[0].how == bg::Share::kSkip && plan[1].how == bg::Share::kJunction && plan[2].how == bg::Share::kCopy &&
+              plan[3].how == bg::Share::kJunction && plan[4].how == bg::Share::kCopy);
+        CHECK(bg::plan_manager({{"Mods", true}}, false)[0].how == bg::Share::kSymlink && std::string(bg::share_name(bg::Share::kJunction)) == "junction");
+        const fs::path from = fs::temp_directory_path() / "wwhd_bg_clone_from", to = fs::temp_directory_path() / "wwhd_bg_clone_to";
+        fs::remove_all(from), fs::remove_all(to);
+        fs::create_directories(from / "story-notebook" / "layout-cache");
+        fs::create_directories(from / "editor-marks");
+        std::ofstream(from / "story-notebook" / "layout-cache" / "a.szs") << "layout";
+        std::ofstream(from / "editor-marks" / "marks.json") << "{}";
+        std::ofstream(from / "top.json") << "{}";
+        auto res = bg::clone_tree(from, to, true, {"editor-marks"});
+        CHECK(res.files == 2 && res.linked + res.copied == 2 && !res.failed && fs::exists(to / "story-notebook" / "layout-cache" / "a.szs") && !fs::exists(to / "editor-marks"));
+        res = bg::clone_tree(from, to, false, {"editor-marks"});
+        CHECK(res.files == 2 && res.copied == 0);  // kept from the last time
+        fs::remove_all(from), fs::remove_all(to);
+        const std::string rep = bg::report_text({{"start the game", true, 1200, "pid 42"}, {"ready", false, 90000, "no answer"}});
+        CHECK(rep.find("OK         1200 ms  start the game  pid 42") != std::string::npos && rep.find("FAILED") != std::string::npos &&
+              rep.find("did not work") != std::string::npos);
+        CHECK(bg::report_text({{"start the game", true, 1, ""}}, false).find("Still running") != std::string::npos);
+        CHECK(bg::report_text({{"start the game", true, 1, ""}}, true).find("works here") != std::string::npos);
+    }
+    // the pure parts
+    CHECK(editor::marks::clean_note("  a\tb\r\nc  ") == "a b  c");
+    CHECK(editor::marks::clean_note(std::string(600, 'x')).size() == editor::marks::kMaxNote);
+    CHECK(editor::marks::clean_note(std::string(499, 'x') + "\xC3\xA9").size() == 499);  // not inside a character
+    fs::remove_all(host.marks_folder);
+}
+
 void play_testing() {
     FakeHost host;
     editor::Session s(&host);
@@ -1218,6 +1454,11 @@ void play_testing() {
     CHECK(!ok(bad) && err(bad).find("A, B, X, Y") != std::string::npos);
     CHECK(!ok(s.run("press", params(R"({"buttons": "A", "frames": 0})"))) && !ok(s.run("press", params(R"({})"))));
     CHECK(!ok(s.run("press", params(R"({"stick": {"x": 2, "y": 0}})"))));
+    // touch: a point of the GamePad picture (854 x 480) as a share of the screen, 6 frames unless told
+    CHECK(ok(s.run("touch", params(R"({"x": 427, "y": 120})"))) && host.touch_x == 0.5f && host.touch_y == 0.25f && host.touch_frames == 6);
+    CHECK(ok(s.run("touch", params(R"({"x": 0, "y": 480, "frames": 30})"))) && host.touch_y == 1.0f && host.touch_frames == 30);
+    CHECK(!ok(s.run("touch", params(R"({"x": 855, "y": 0})"))) && !ok(s.run("touch", params(R"({"x": 10})"))));
+    CHECK(!ok(s.run("touch", params(R"({"x": 10, "y": 10, "frames": 0})"))));
     host.playing_now = false;
     bad = s.run("walk_to", params(R"({"position": {"x": 1, "y": 2, "z": 3}})"));
     CHECK(!ok(bad) && err(bad).find("start playing first") != std::string::npos);
@@ -1321,6 +1562,7 @@ int main(int argc, char** argv) {
     demo_actor_out_of_view();
     demo_pickers();
     play_testing();
+    marks_commands();
     strike_reach_heights();
     answer_scenes();
     game_music();

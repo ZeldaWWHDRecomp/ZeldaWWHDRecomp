@@ -1152,7 +1152,8 @@ Value Session::dispatch_stages(const std::string& command, const Value& p, std::
         bool all = true;
         for (const auto& v : results.array) all &= v.get("ok").boolean;
         r["ok"] = all;
-        r["note"] = "a rebuilt stage loads again where Link stands when he is in it; otherwise it is used from his next way in";
+        r["note"] = "in the stage Link is in, the changed rooms are swapped in where he stands (rooms_swapped), or the stage loads again "
+                    "there when its Stage archive changed too; another stage is used from his next way in";
         ok = true;
         return r;
     }

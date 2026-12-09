@@ -647,7 +647,9 @@ jobs:
           T="$(cygpath -m "$RUNNER_TEMP")"
           curl -fsSL -o "$T/llvm-mingw.zip" "$URL"
           echo "$SUM  $T/llvm-mingw.zip" | sha256sum -c -
-          unzip -q "$T/llvm-mingw.zip" -d "$T"
+          # (Python's zipfile, not unzip: the windows-11-arm image dropped unzip, run 48306218757; the runner's
+          # Python is on every Windows image and already reads toolchains.json above)
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$T/llvm-mingw.zip" "$T"
           echo "LLVM_MINGW=$T/$DIR" >> "$GITHUB_ENV"
           echo "$T/$DIR/bin" >> "$GITHUB_PATH"
           "$T/$DIR/bin/$TRIPLE-clang.exe" --version
@@ -724,7 +726,7 @@ jobs:
         # run setup with) on stub game units, linked into a program that runs and checks each unit kept its own copies
         run: |
           T="$(cygpath -m "$RUNNER_TEMP")"
-          mkdir -p "$T/pyembed" && unzip -q -o "$WIN_PY_ZIP" -d "$T/pyembed"
+          mkdir -p "$T/pyembed" && python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$WIN_PY_ZIP" "$T/pyembed"
           "$T/pyembed/python.exe" "$(cygpath -m "$PWD/tools/decomp_build/test_unit_merge.py")" --toolchain "$TOOLCHAIN" \
             --toolchain-dir "$LLVM_MINGW" --work "$T/unit-merge"
 
@@ -1274,10 +1276,15 @@ jobs:
       - name: Checksums and release notes
         run: |
           cd dist && sha256sum *.zip *.AppImage *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt && cd ..
+          # GitHub refuses a release body over 125000 characters (HTTP 422; the v0.6.0 notes were 138840): for a
+          # release and the development build alike, longer notes keep the install text and checksums and link the
+          # full changes; 5000 left for vt-notes' VirusTotal section
+          full="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/CHANGELOG.md"
           if [[ "$DEVEL" == true ]]; then
-            python3 tools/release/notes.py CHANGELOG.md "Next update" dist/SHA256SUMS.txt --devel "$GITHUB_SHA" > dist/notes.md
+            python3 tools/release/notes.py CHANGELOG.md "Next update" dist/SHA256SUMS.txt --devel "$GITHUB_SHA" \
+              --max-chars 120000 --full-url "$full" > dist/notes.md
           else
-            python3 tools/release/notes.py CHANGELOG.md "$VERSION" dist/SHA256SUMS.txt > dist/notes.md
+            python3 tools/release/notes.py CHANGELOG.md "$VERSION" dist/SHA256SUMS.txt --max-chars 120000 --full-url "$full" > dist/notes.md
           fi
           cat dist/notes.md
           python3 tools/release/guard.py dist
@@ -1297,20 +1304,6 @@ jobs:
       - name: Publish development pre-release
         if: env.DEVEL == 'true'
         run: |
-          # GitHub refuses a release body over 125000 characters: keep the notes' start and link the rest
-          python3 - <<'PY'
-          import os
-          p = "dist/notes.md"
-          s = open(p, encoding="utf-8").read()
-          limit = 120000
-          if len(s) > limit:
-              cut = s.rfind("\n- ", 0, limit)
-              cut = cut if cut > 0 else limit
-              url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/blob/{os.environ['GITHUB_SHA']}/CHANGELOG.md"
-              s = s[:cut] + f"\n\n…and more: the full list is in [CHANGELOG.md]({url}).\n"
-              open(p, "w", encoding="utf-8").write(s)
-              print(f"notes shortened to {len(s)} characters")
-          PY
           gh release delete devel-build --cleanup-tag --yes 2>/dev/null || true
           gh release create devel-build dist/*.zip dist/*.AppImage dist/*.apk dist/SHA256SUMS.txt --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "Development build (devel @ ${GITHUB_SHA::7}, $(date -u +%Y-%m-%d))" \
@@ -1345,5 +1338,9 @@ jobs:
           if [ -z "$section" ]; then echo "no VirusTotal results: release unchanged"; exit 0; fi
           gh release view "$VERSION" --json body -q .body > notes.md
           printf '\n%s' "$section" >> notes.md
+          # the notes are cut to 120000 characters for this (publish): never past GitHub's 125000
+          if [ "$(python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read()))' notes.md)" -gt 125000 ]; then
+            echo "notes with the VirusTotal section are too long for GitHub: release unchanged"; exit 0
+          fi
           gh release edit "$VERSION" --notes-file notes.md
           gh release upload "$VERSION" vt/vt-report.json --clobber

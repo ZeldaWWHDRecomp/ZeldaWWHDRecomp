@@ -19,4 +19,6 @@ guestmods::hud::Handle handle(Cpu* c, uint8_t item, const char* owner);
 void keep_only(const uint8_t* items, int n, const char* owner);
 // the icon frame of an item in the game's table, -1 if it has none
 int frame_of(uint8_t item);
+// a frame to show instead of the game's (item_modes::frame_for; -1: the game's)
+void set_frame_override(int (*frame)(uint32_t item));
 }  // namespace item_ring_icons

@@ -1082,7 +1082,16 @@ dungeons place one), with a map event of the stage written as the gates' are (se
   the water moves without the shot. Like the game's tag, it also waits out the first moments after Link arrives in the
   room: a switch that comes on as he lands (a floor switch under a spawn point) moves the water without the shot, and
   the shot never plays later (the water has already moved).
-- One water per room, and the room's water all moves together (every `col_water` face and the kit's water layer).
+- One water per room, and the room's water all moves together (every `col_water` face, the kit's water layer and the
+  extra materials marked `"with_water": true`).
+- Something else drawn on the water (a light layer of your own over the surface, a copy of the kit's lit pool
+  material `lambert103_v` with your picture, `"blend": "add"`) moves with it when its extra material says
+  `"with_water": true`. The builder draws those copies as the room's model 2, and the port moves models 1 and 2 by the same
+  height, as the game moves a moving water's model with its collision. On a mod stage a room's models 2 and 3 are drawn
+  over model 1 (the BG actor takes Omori's order: 0, 3, 2, 1), so a blended layer of model 2 lies over the water. The room's ground then uses
+  one model more (a room has four at most: its ground's kit models, the water layer and this one); `rebuild_stage`
+  notes `with_water_triangles` in the room's water. A stage built before this keeps them at the modelled height (the
+  log says so): rebuild it.
 - Not in a kit room used as it is (`"ground": "kit"`): its water is the game's own.
 - Check reports a room's water without `col_water`, a `level` too close to (or too far from) the modelled height, and a
   switch nothing sets. `rebuild_stage` notes each room's water: its modelled height, its level and how far it
@@ -1569,7 +1578,9 @@ textures.
   once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
 - `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
   light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
-  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  solid world, with blending on and without writing depth or testing alpha, and over the other translucent surfaces of
+  its model (a model's blended copies come first in it: the game draws a model's translucent materials in the reverse of
+  their order, the room's models likewise, model 0's last). For `"alpha"`, take a `from` whose shader passes
   the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
   Up to 30 blended extra materials a room (Windfall has 30 blended materials).
 - `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling
@@ -1588,6 +1599,11 @@ textures.
   always moves.
   Up to 8 a room (Nintendo's most). Example:
   `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
+- `"with_water": true` makes the copy part of the room's moving water (see
+  [Water that drains and fills](#water-that-drains-and-fills)): a light layer, foam or reflections drawn on the water
+  go down and up with it. Only in a room with `water`, and for a copy of a material of another kit model than the
+  water layer's (a copy of the water layer's own material moves with it anyway); all of a room's `with_water` copies
+  come from one kit model.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
@@ -1795,9 +1811,57 @@ The editor's **Stages** tab (in the Outliner and under **Settings → Editor**) 
 The same steps are commands, for scripts and MCP clients: `list_stages` (with each stage's switch names and
 numbers and its puzzle pieces), `import_ground`, `import_texture`, `add_stage`, `add_room`, `set_stage_field`,
 `place_in_stage`, `remove_stage`, `check_stage`, `rebuild_stage`, `set_stage_switch` and `reset_stage_save`
-([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage loads it
-again where he stands. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a whole
-stage built this way, with Blender.
+([the list](mod-editor.md#commands)). `rebuild_stage` while Link is in the stage swaps its changed rooms in
+where he stands ([Live rooms](#live-rooms)); when the stage's own archive changed too (its room table, lights,
+events) it loads the stage again there. [Building a dungeon with an AI assistant](mod-stages-ai.md) goes through a
+whole stage built this way, with Blender.
+
+### Live rooms
+
+In the editor's test mode a room of the stage Link is in can change while you play it: save the room's `.glb` in
+Blender (or a picture, or the manifest) and within a second or two the room is built again and swapped into the
+running game, without a restart, a warp or a loading screen. The game's log says what happened:
+
+```
+[mod-stages] live rooms: the files of Z5xp70w changed: built again in 1.0 s, rooms changed: 0
+[mod-stages] live rooms: Z5xp70w room 0 (rebuilt): Link is held and set on the new floor (from y 1200 to 1200; its floor read in 20 ms)
+[mod-stages] live rooms: Z5xp70w room 0 swapped in, 0.59 s after it was asked for (Link is held and set on the new floor; steps 0/3/12/3)
+```
+
+How it works, the game's own way: the port watches the files the stage is built from (the manifest, the rooms'
+ground models and pictures) while Link is in it. When one changes, the stage is built again in the background
+(only the rooms whose inputs changed: the builder's room cache), and each room whose archive changed is swapped as
+the game swaps rooms on a room change: the room gets the game's "delete" flag, its room scene removes the room's
+model, collision and actors, and the game's `loadRoom` makes the room again from the new archive, actors and all.
+
+- **Link is never left without a floor.** When he stands in the room being swapped, the new room's floor under
+  him is looked up first. If there is one within 3 m above or 5 m below his feet, he is held where he is during
+  the swap and then set on it ("Link is held and set on the new floor"). If there is none, the swap waits until
+  he is in another room ("the swap waits until Link is in another room").
+- **The rest of the world waits.** For the few steps the room is gone (about half a second) every actor made
+  before the swap, Link and the camera wait: the other rooms' actors stay where they are, the stage's doors don't
+  see the room without its enemies, and the camera keeps its view. The room's own actors are made again from
+  its new layout (an enemy you beat in it comes back, as when the game reloads a room).
+- **What a swap can't bring:** the stage's own archive (its room table, lights, events, a new room). When that
+  changed too, the rooms are swapped in all the same and the log says that the rest takes effect the next time
+  Link enters the stage (`rebuild_stage` loads the stage again in that case).
+- A room the game hasn't loaded (not in the list of rooms around Link) isn't swapped: it loads rebuilt when he
+  comes near. A file that fails to build leaves the room as it was, and the log says why.
+
+The watch is on while test mode is; `live_rooms` turns it off and on and says what it did last (also in
+`read_state` as `live_rooms`). `reload_room` with a `room` does the same for one room on request, whether or not
+its files changed:
+
+```json
+{"command": "reload_room", "params": {"stage": "stage:sky-island/isle", "room": 0}}
+```
+
+The **Settings → Editor** panel has **Swap this room in, rebuilt** and the **Live rooms** switch next to
+**Reload room**.
+
+A guest mod that counts an enemy as beaten when its actor is deleted should check that its room isn't being
+deleted: the room's status flags (`dStage_roomStatus_c`, HD `0x1047E8E8 + room * 0x22C`) have the delete flag `4`
+while a room goes, on a swap as on the game's own room changes.
 
 ## Shaders
 

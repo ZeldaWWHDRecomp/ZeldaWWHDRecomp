@@ -47,6 +47,8 @@ which the game asks for. Phones with an adaptive refresh rate (Android 16 and an
 120 Hz without adaptive refresh, 90 fps would be uneven (frames shown for 1 and 2 refreshes in turn),
 so an even 60 fps is drawn and Settings shows a note. Keep game speed for 90 fps is the setting for
 120/240 fps; when 3 frames a step do not fit, it draws 60 until they fit again for about a second.
+**90 fps (true logic)** in the decomp version runs the game logic itself at 90 steps a second (every
+frame its own step), on the same screens; where 60 fps are drawn instead it runs as 60 fps (true logic).
 
 ### Dynamic resolution
 
@@ -165,6 +167,18 @@ your saves and settings (the Android device prepares the game again when an upda
    shows the progress, for example "Compiling: 30/80 · about 12 min left". You can leave the app
    meanwhile, and **Pause setup** stops it safely.
 4. When it says the setup is complete, tap **Play current build**.
+
+**If setup keeps starting over** (it repeats the same step, or says it stopped after Android ended it several
+times): Android, or the phone maker's battery saver, ends setup's process, most often for memory while it compiles.
+Setup notices this: after the first time it compiles with one process instead of several (less memory), and after
+three times in the same step it stops and says why instead of starting over again. Then:
+- allow the app to run without restrictions: on Xiaomi/POCO/Redmi (MIUI, HyperOS) **Settings > Apps > Manage apps >
+  Wind Waker HD > Battery saver > No restrictions**, and turn **Autostart** on; on other phones turn off battery
+  optimization for the app;
+- close other apps, keep the phone charging and the setup screen open, then tap **Continue**.
+
+**Share log** in the setup app shares setup's own log (`setup.log`, the run before as `setup-previous.log`): each
+run, each step, and each time Android ended setup with the reason Android recorded.
 
 Code mods (for example the story quests) need the game built with code-mod support: turn on
 **Code mods** in the setup app, before or after the first setup. See

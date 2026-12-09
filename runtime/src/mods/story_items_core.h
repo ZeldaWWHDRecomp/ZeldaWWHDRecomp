@@ -28,6 +28,9 @@ inline constexpr uint8_t kRecordQuestRewardItem = 14;
 // the story notebook on item buttons (it is no mod item: its number 0xA0 never enters kRecordItemNumber):
 // one record, key kNotebookRecordKey, value bit n = on button n
 inline constexpr uint8_t kRecordNotebookButtons = 15;
+// an item mode (item_modes.h) was selected once on its unlock (key: the mode item's key, value 1): the first time Link owns
+// it the Boomerang changes to it, later the player's choice stands
+inline constexpr uint8_t kRecordItemModeSelected = 29;
 inline constexpr uint16_t kNotebookRecordKey = 1;
 inline constexpr uint8_t kMaxCount = 254;
 inline constexpr unsigned kGamePlaces = 8, kPageSlots = 8;
@@ -86,14 +89,27 @@ public:
     // Adds n (up to `stack`). A new item goes to the first free place of the extra pages; `placed`
     // tells whether it has one (false: the pages are full, it is kept without a place). Returns the
     // new count, or -1 when the record block has no room.
-    int give(uint16_t key, unsigned n, uint8_t stack, bool& placed) {
-        placed = place(key) != 0;
+    // `bag` false (a mode): counted only, never placed
+    int give(uint16_t key, unsigned n, uint8_t stack, bool& placed, bool bag = true) {
+        placed = !bag || place(key) != 0;
         const unsigned have = count(key), cap = stack ? (stack < kMaxCount ? stack : kMaxCount) : 1;
         const unsigned now = have + n < cap ? have + n : cap;
         if (now == have) return int(have);
         if (!b_.set(kRecordItemCount, key, uint8_t(now))) return -1;
-        if (!have) placed = place_on_pages(key);
+        if (!have && bag) placed = place_on_pages(key);
         return int(now);
+    }
+    // true the first time it is asked for an owned item (the record kRecordItemModeSelected is written then)
+    bool first_unlock(uint16_t key) {
+        if (!count(key) || b_.get(kRecordItemModeSelected, key)) return false;
+        return b_.set(kRecordItemModeSelected, key, 1);
+    }
+    // its place, pool number and buttons forgotten (the count stays); true when it had any
+    bool unplace(uint16_t key) {
+        bool had = false;
+        for (uint8_t kind : {kRecordItemPlace, kRecordItemNumber, kRecordItemButtons})
+            if (b_.get(kind, key)) had = true, b_.erase(kind, key);
+        return had;
     }
     // Takes n away; the last one removes every record of the item (its place, number and buttons
     // become free). Returns the new count, or -1 when Link has fewer than n.

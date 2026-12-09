@@ -99,6 +99,7 @@ enum Shortcut { kSettings, kFullscreen, kPhoto, kQuit, kSave1, kSave2, kSave3, k
     kInterpolation, kFXAA, kPiP, kPerformance, kMute, kVolumeDown, kVolumeUp,
     kAimStick,  // switches First-person aiming: Right stick (HD) / Left stick (classic) (#666; unbound)
     kShowHud,   // brings the faded HUD back for 5 s (#453; unbound; mods::hud_show_all)
+    kMark,      // the world editor's test mode: mark the spot shown, with a note (editor/marks.h; F9)
     kShortcutCount };
 enum KeyModifier { kModShift = 1, kModCtrl = 2, kModAlt = 4, kModSuper = 8 };
 struct ShortcutKey {

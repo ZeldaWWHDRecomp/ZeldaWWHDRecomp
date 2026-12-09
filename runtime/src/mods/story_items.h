@@ -38,6 +38,8 @@ struct Item {
     std::string held_model;
     unsigned held_frames = 90;
     bool hold_up = false;  // a give shows the game's item-get pose with held_model (story_item_models::hold_up)
+    uint8_t mode_of = 0;   // a mode of this game item (item_modes.h): never in the bag; owned = the mode is unlocked
+    uint32_t mode_tint = 0xFFFFFF;
     bool usable() const { return use != story_notebook::ManifestItem::Use::None; }
 };
 
@@ -86,7 +88,13 @@ std::optional<Item> by_number(uint32_t number);  // the installed item bound to 
 uint16_t at_game_place(unsigned place);       // the item the player put in one of the game's places (0..7), 0 if none
 uint16_t on_button(unsigned button);          // the installed item on an item button (0..4), 0 if none
 std::vector<uint16_t> owned();                // the installed items Link has, in the save's record order
-std::vector<uint16_t> unplaced();             // ... of them the ones without a place (the pages were full)
+std::vector<uint16_t> unplaced();             // ... of them the ones without a place (the pages were full; never a mode)
+// The modes (items with "mode_of") of a game item, in declaration order
+std::vector<Item> modes_of(uint8_t game_item);
+// game thread: a mode item has no place, number or button (a save from before it was a mode: it leaves the bag)
+void tidy_modes();
+// game thread: true once per save file for an owned mode item, on its unlock (item_modes: the mode is selected then)
+bool first_unlock(uint16_t key);
 uint32_t number_at_game_place(unsigned place); // the pool number of the item in a game place (0..7), bound now if needed; 0 if none
 // The bag's soft cap: how many pages new items fill (default kPages, 1..kMaxPages). Places beyond it
 // stay valid in a save.

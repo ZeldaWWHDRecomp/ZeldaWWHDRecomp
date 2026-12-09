@@ -891,13 +891,18 @@ def read_glb(path):
         count = a['count']
         require(count <= 4 * MAX_TRIANGLES * 3 and o + (count - 1) * stride + n * size <= len(binary), 'GLB accessor outside the file')
         scale = {'f': 1.0, 'I': 1.0, 'H': 65535.0 if a.get('normalized') else 1.0, 'B': 255.0 if a.get('normalized') else 1.0}[fmt]
-        out = []
-        for k in range(count):
-            t = struct.unpack_from('<%d%s' % (n, fmt), binary, o + k * stride)
-            if fmt == 'f':
-                require(all(math.isfinite(x) for x in t), 'non-finite GLB value')
-            out.append(tuple(x / scale for x in t) if scale != 1.0 else t if n > 1 else t[0])
-        return out
+        item = struct.Struct('<%d%s' % (n, fmt))
+        if stride == item.size:  # tightly packed (the usual): one pass over the bytes
+            values = list(item.iter_unpack(binary[o:o + count * stride]))
+        else:
+            values = [item.unpack_from(binary, o + k * stride) for k in range(count)]
+        if fmt == 'f':
+            total = sum(map(sum, values))
+            if not math.isfinite(total):  # (a sum this large of finite values can't be: one of them isn't)
+                require(all(math.isfinite(x) for t in values for x in t), 'non-finite GLB value')
+        if scale != 1.0:
+            return [tuple(x / scale for x in t) for t in values]
+        return values if n > 1 else [t[0] for t in values]
     nodes = doc.get('nodes', [])
     out = []
     seen = set()
@@ -920,13 +925,17 @@ def read_glb(path):
                 col0 = acc(at['COLOR_0'], ('VEC3', 'VEC4')) if 'COLOR_0' in at else None
                 idx = acc(p['indices'], ('SCALAR',)) if 'indices' in p else list(range(len(pos)))
                 require(len(idx) % 3 == 0 and all(i < len(pos) for i in idx), 'invalid GLB triangle indices')
-                placed = [tuple(100.0 * (sum(m[r][k] * v[k] for k in range(3)) + m[r][3]) for r in range(3)) for v in pos]
+                # (written out: the same sums in the same order as sum(), "0.0 +" first as sum's int 0, so the same bits)
+                (a0, a1, a2, a3), (b0, b1, b2, b3), (c0, c1, c2, c3) = m[0], m[1], m[2]
+                placed = [(100.0 * (0.0 + a0 * x + a1 * y + a2 * z + a3), 100.0 * (0.0 + b0 * x + b1 * y + b2 * z + b3),
+                           100.0 * (0.0 + c0 * x + c1 * y + c2 * z + c3)) for x, y, z in pos]
                 if nrm:
                     nn = []
-                    for v in nrm:
-                        w = [sum(normal_m[r][k] * v[k] for k in range(3)) for r in range(3)]
-                        ln = math.sqrt(sum(x * x for x in w)) or 1.0
-                        nn.append(tuple(x / ln for x in w))
+                    (n00, n01, n02), (n10, n11, n12), (n20, n21, n22) = normal_m
+                    for x, y, z in nrm:
+                        w0, w1, w2 = 0.0 + n00 * x + n01 * y + n02 * z, 0.0 + n10 * x + n11 * y + n12 * z, 0.0 + n20 * x + n21 * y + n22 * z
+                        ln = math.sqrt(0.0 + w0 * w0 + w1 * w1 + w2 * w2) or 1.0
+                        nn.append((w0 / ln, w1 / ln, w2 / ln))
                 else:
                     nn = None
                 tris = [tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)]
@@ -949,7 +958,8 @@ def read_glb(path):
         visit(root, identity, 0)
     require(any(not p['collision'] for p in out), 'the ground model has no visible mesh')
     for p in out:
-        require(all(abs(x) <= MAX_EXTENT for v in p['positions'] for x in v), 'the ground model reaches farther than %d units from the room origin' % MAX_EXTENT)
+        reach = max((max(map(abs, v)) for v in p['positions']), default=0.0)
+        require(reach <= MAX_EXTENT, 'the ground model reaches farther than %d units from the room origin' % MAX_EXTENT)
     return out
 
 
@@ -1087,6 +1097,7 @@ def camera_chunks(zones):
 
 WATER_MODEL = 'model1'   # the kit's water layer (the sea materials): the room's BG model 1, which the port moves
 WATER_SLOT = 1           # daBg_c's model 1 (d_a_bg.cpp): the port moves this model with the water's level
+WATER_WITH_SLOT = 2      # the extra materials marked "with_water" (a light layer on the water): their own model 2, moved too
 WATER_TRAVEL = (10.0, 5000.0)  # mod_stages_water.h kWaterTravelMin, kWaterTravelMax
 
 
@@ -1878,6 +1889,25 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
         require(len(order) >= 2, 'room %d: the moving water needs the room\'s ground drawn with other kit materials than its water\'s' % room)
         order.remove(WATER_MODEL)
         order.insert(WATER_SLOT, WATER_MODEL)
+    # (kit model, its shapes) for each output model, in the order of the room's BG models
+    entries = [(k, by_model[k]) for k in order]
+    with_water = sorted(x for x, e in recipe_room.get('extra_materials', {}).items() if e.get('with_water'))
+    if with_water:
+        # extra materials marked "with_water" (a light layer on the water, copies of other kit models' materials): drawn
+        # by a model of their own after the water's, model 2, which the port moves with the water as it moves model 1 (a
+        # model takes its shaders from one kit model, so they can't join the kit's water layer)
+        require(recipe_room.get('water'), 'room %d: with_water extra materials need the room\'s "water"' % room)
+        for x in with_water:
+            require(x in mats and mats[x][0] != WATER_MODEL, 'room %d: extra material "%s": with_water is for a copy of another kit model\'s material '
+                    '(a copy of the water layer\'s own (%s) moves with it already)' % (room, x, WATER_MODEL))
+            require(any(sh.material == x for _, shapes in entries for sh in shapes), 'room %d: extra material "%s" is marked with_water but the ground model doesn\'t draw it' % (room, x))
+        kits = sorted({mats[x][0] for x in with_water})
+        require(len(kits) == 1, 'room %d: the with_water extra materials are copies of one kit model\'s materials (they are of %s)' % (room, ', '.join(kits)))
+        moved = [sh for k, shapes in entries if k == kits[0] for sh in shapes if sh.material in with_water]
+        entries = [(k, [sh for sh in shapes if sh.material not in with_water] if k == kits[0] else shapes) for k, shapes in entries]
+        require(all(shapes for _, shapes in entries), 'room %d: the room\'s ground needs other materials of kit model %s than its with_water ones' % (room, kits[0]))
+        entries.insert(WATER_WITH_SLOT, (kits[0], moved))
+        require(len(entries) <= 4, 'room %d: the ground model, the water and its with_water materials use more than four models' % room)
     old = embedded_files(src)
     for name in ('room.dzb', 'room.dzr'):
         require(name in old, 'the kit room has no embedded ' + name)
@@ -1911,9 +1941,13 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
-    for i, kit_model in enumerate(order):
-        shapes = by_model[kit_model]
+    # a model's translucent materials are drawn in the reverse of their order (the game's draw buffers put each packet at the
+    # head of its depth slot): the blended extra materials (a light layer on a kit surface, the water) come first, drawn last
+    blended = {x for x, e in recipe_room.get('extra_materials', {}).items() if 'blend' in e}
+    for i, (kit_model, shapes) in enumerate(entries):
         name = gp.model_name(i)
+        if os.environ.get('WWHD_STAGE_BLENDED_FIRST') != '0':  # (test aid: 0 keeps the ground model's order, for before/after captures)
+            shapes = [sh for sh in shapes if sh.material in blended] + [sh for sh in shapes if sh.material not in blended]
         dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures, sources, retexture)
         models.append((name, dst))
         blend_materials(out, dst, {x: e['blend'] for x, e in recipe_room.get('extra_materials', {}).items() if 'blend' in e})
@@ -1940,6 +1974,7 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     archive = base.yaz0_stored(base.sarc(members))
     return archive, tris, {'textures': names, 'unused_textures': sorted(t for t in overrides if t not in textures),
                            'water_triangles': sum(len(sh.tris) for sh in by_model.get(WATER_MODEL, [])) if recipe_room.get('water') else 0,
+                           'with_water_triangles': sum(len(sh.tris) for sh in entries[WATER_WITH_SLOT][1]) if with_water else 0,
                            'extra_materials': sorted(m for m in used_kit if m in sources),
                            'unused_extra_materials': sorted(m for m in sources if m not in used_kit),
                            'pictures': picture_facts(recipe_room, pictures, {t: body for t, (_, body) in new_textures.items()}, extra_pictures),
@@ -2009,6 +2044,8 @@ def build_room(kit_files, r, doors, folder=None):
         meta['pictures'] = facts['pictures']
     if water:
         water['surface_triangles'] = facts.get('water_triangles', 0)
+        if facts.get('with_water_triangles'):
+            water['with_water_triangles'] = facts['with_water_triangles']  # the light layer on it (model 2), moved too
         meta['water'] = water
     return archive, meta, dzb
 
@@ -2314,7 +2351,8 @@ def check_recipe(r):
         require(isinstance(extras, dict) and len(extras) <= MAX_EXTRA_MATERIALS, 'room %d: up to %d extra materials' % (x['room'], MAX_EXTRA_MATERIALS))
         require(not (extras and x.get('kit_ground')), 'room %d: a kit room used as it is has no extra materials' % x['room'])
         for xname, e in extras.items():
-            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures', 'blend', 'moves_like', 'scroll'} and
+            require(isinstance(xname, str) and TEXTURE_NAME.fullmatch(xname) and isinstance(e, dict) and set(e) <= {'from', 'textures', 'blend', 'moves_like', 'scroll', 'with_water'} and
+                    isinstance(e.get('with_water', False), bool) and
                     e.get('blend', 'alpha') in BLENDS and (e.get('moves_like') is None or (isinstance(e['moves_like'], str) and 0 < len(e['moves_like']) <= 64)) and
                     ('scroll' not in e or check_scroll(e['scroll'])) and
                     isinstance(e.get('from'), str) and 0 < len(e['from']) <= 64 and isinstance(e.get('textures'), dict) and
@@ -2330,6 +2368,8 @@ def check_recipe(r):
         require(water is None or (isinstance(water, dict) and set(water) == {'level'} and isinstance(water['level'], (int, float)) and
                                   abs(water['level']) <= MAX_EXTENT), 'room %d: water is {"level": <height>}' % x['room'])
         require(water is None or not x.get('kit_ground'), 'room %d: a kit room used as it is has no moving water' % x['room'])
+        require(water is not None or not any(e.get('with_water') for e in extras.values()),
+                'room %d: an extra material marked with_water needs the room\'s "water" (water that moves on a switch)' % x['room'])
         packed = x.get('packed_textures')
         if packed is not None:
             used = set(tex.values()) | {v for e in extras.values() for v in e['textures'].values()}

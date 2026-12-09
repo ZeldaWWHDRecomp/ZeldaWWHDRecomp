@@ -51,9 +51,25 @@ MIN_LEFT = datetime.timedelta(hours=1)
 TEMPLATE = "tools/shadercache/template.bin"
 
 
+# A newer gh (the runners' in December 2026) refuses to print a response with terminal escape sequences (a job log's colours, \x1b[36;1m) unless told:
+# "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway". Older gh
+# (2.86 and before) does not know the flag and prints the log as it is.
+ESCAPES_FLAG = "--allow-escape-sequences"
+GH = ["gh"]  # the gh command (the tests give a stand-in)
+
+
 def gh_api(path, raw=False):
-    out = subprocess.run(["gh", "api", path], check=True, stdout=subprocess.PIPE).stdout
-    return out.decode("utf-8", "replace") if raw else json.loads(out)
+    if not raw:
+        out = subprocess.run(GH + ["api", path], check=True, stdout=subprocess.PIPE).stdout
+        return json.loads(out)
+    for cmd in (GH + ["api", ESCAPES_FLAG, path], GH + ["api", path]):
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode == 0:
+            return r.stdout.decode("utf-8", "replace")
+        err = r.stderr.decode("utf-8", "replace").strip()
+        if ESCAPES_FLAG not in err:  # an older gh says "unknown flag: --allow-escape-sequences": try without it
+            break
+    raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, err)
 
 
 def parse_time(s):
@@ -78,9 +94,10 @@ def meta_problems(run, repo, sha):
     return p
 
 
-def run_problems(run, jobs, artifacts, version_log, repo, tag, sha, now):
+def run_problems(run, jobs, artifacts, version_log, repo, tag, sha, now, log_error=""):
     """Why `run` (the API's workflow run) must not be published as `tag` at commit `sha`; [] = it may.
-    jobs: the run's latest jobs; artifacts: its artifacts; version_log: its version job's log (or None)."""
+    jobs: the run's latest jobs; artifacts: its artifacts; version_log: its version job's log (or None: unreadable,
+    log_error says why)."""
     p = meta_problems(run, repo, sha)
     if p:
         return p
@@ -98,7 +115,9 @@ def run_problems(run, jobs, artifacts, version_log, repo, tag, sha, now):
             p.append("publish step %r: %s, not %s%s" % (step, steps.get(step), want,
                      " (this run published something: not a dry run)" if want == "skipped" else ""))
     m = VERSION_LINE.findall(version_log or "")
-    if len(m) != 1:
+    if version_log is None:
+        p.append("version job log could not be read%s" % (": " + log_error if log_error else ""))
+    elif len(m) != 1:
         p.append("version job log: no single 'version: version=..., publish: ...' line")
     else:
         version, publish_flag = m[0]
@@ -126,21 +145,24 @@ def details(api, repo, run):
     rid = run["id"]
     jobs = api("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, rid))["jobs"]
     artifacts = api("repos/%s/actions/runs/%s/artifacts?per_page=100" % (repo, rid))["artifacts"]
-    log = None
+    log, error = None, ""
     version_jobs = [j for j in jobs if j.get("name") == "version"]
     if len(version_jobs) == 1:
         try:
             log = api("repos/%s/actions/jobs/%s/logs" % (repo, version_jobs[0]["id"]), raw=True)
-        except subprocess.CalledProcessError:
-            log = None
-    return jobs, artifacts, log
+        except subprocess.CalledProcessError as e:
+            log, error = None, (e.stderr if isinstance(e.stderr, str) else "") or "gh api failed"
+    else:
+        error = "%d version jobs" % len(version_jobs)
+    return jobs, artifacts, log, error
 
 
 def check_run(api, repo, tag, sha, run, now):
     cheap = meta_problems(run, repo, sha)
     if cheap:
         return cheap  # the jobs, artifacts and log need more API calls
-    return run_problems(run, *details(api, repo, run), repo, tag, sha, now)
+    jobs, artifacts, log, error = details(api, repo, run)
+    return run_problems(run, jobs, artifacts, log, repo, tag, sha, now, error)
 
 
 def candidates(api, repo, sha):

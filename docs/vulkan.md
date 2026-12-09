@@ -760,7 +760,7 @@ Settings → Shortcuts) works in every game window the same way; `WWHD_TEST_SCRE
 runs do not accept the shortcuts. State files remain in the configured state directory.
 
 The Shortcuts tab also offers picture-in-picture, the performance overlay, mute and volume,
-Switch first-person aiming and Show HUD, initially unbound. Bindings are stored with the game controls in `controls.json`; older Screenshot
+Switch first-person aiming and Show HUD, initially unbound, and Mark a spot (F9, the world editor's test mode only). Bindings are stored with the game controls in `controls.json`; older Screenshot
 bindings migrate automatically. Conflicts include game keys and duplicate combinations.
 Home is the default controller button shown under **Settings**, and is remappable there.
 Esc (or F1) opens Settings. With a captured mouse, the first Esc frees the mouse and a second
@@ -1342,6 +1342,11 @@ Elsewhere (a fixed 60, 120 or 144 Hz display) 90 fps would be shown for 1 and 2 
 which looks like judder, so the game draws an even 60 fps instead; Settings shows a note under the
 frame rate and the log says so. `WWHD_DISPLAY_VRR=0|1` overrides the detection and the choice for a
 start; `WWHD_INTERP_UNEVEN_90=1` (developer builds) draws 90 anyway.
+
+**90 fps (true logic)** (decomp version only): the game logic itself runs 90 steps a second, three per
+30 Hz frame, and every drawn frame is a step of its own (none blended). It needs the same displays as
+90 fps above. Where 90 fps would be drawn as 60 (a fixed 60, 120 or 144 Hz display) it runs as **60 fps
+(true logic)**: two steps per 30 Hz frame on the 60 frames. `WWHD_T60_STEPS=3` chooses it for a start.
 
 ### 40 fps on the Steam Deck
 

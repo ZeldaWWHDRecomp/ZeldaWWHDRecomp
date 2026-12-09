@@ -89,6 +89,21 @@ public:
         return apply_actors(mod, actors, changed, note, why);
     }
     virtual bool reload_room(std::string& why) = 0;
+    // Live rooms (mod_stages.h live): room `room` of the mod stage `stage` ("stage:<mod>/<id>" or its game name; "" the
+    // one Link is in) built again and swapped in where Link is, without a warp. `open_manifest`: a package's manifest as
+    // the editor has it open (unsaved changes included), or null (its manifest on disk). The answer: the build's
+    // {stage, room, built_seconds, rooms_changed, stage_changed, notes}. Any thread but the game's.
+    virtual bool reload_room_live(const std::string& stage, unsigned room, const std::function<const Value*(const std::string& mod)>& open_manifest,
+                                  Value& answer, std::string& why) {
+        (void)stage, (void)room, (void)open_manifest, (void)answer;
+        return why = "live rooms need the game", false;
+    }
+    // the file watch of live rooms (on with test mode) and what they did last: {watch, building, queued, last, ...}
+    virtual bool set_live_rooms(bool on, std::string& why) {
+        (void)on;
+        return why = "live rooms need the game", false;
+    }
+    virtual Value live_rooms() { return Value(); }
     // Stages and the rooms each has, from the game's own files (sorted). Empty without game files.
     virtual std::vector<std::pair<std::string, std::vector<int>>> stage_rooms() = 0;
     // The installed packages' mod stages (mod_stages.h): the package, its id for the stage, the game name and the
@@ -195,6 +210,59 @@ public:
     // play-testing over MCP (press, walk_to, give_item; test_input.h): held buttons and stick for some TV frames, a walk
     // toward a point steered each frame from Link's place and the camera's heading, an item the game's own way
     virtual bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) { (void)buttons, (void)lx, (void)ly, (void)frames; return why = "the game is not running", false; }
+    // Marks (marks.h): the folder of a mod's marks (<Data>/<mod>/editor-marks; "" without a mod manager), what the game
+    // shows now for a new mark ({"stage", "room", "link"?, "camera"?, "build", "mods"} and the TV picture as PNG; with
+    // `pending` the one the Mark shortcut took before its note box, once), and the camera at a view (eye, target, field
+    // of view in degrees; 0 keeps the camera's own).
+    virtual std::string marks_dir(const std::string& mod) { (void)mod; return ""; }
+    virtual bool mark_snapshot(bool pending, Value& snap, std::string& png, std::string& why) {
+        (void)pending, (void)snap, (void)png;
+        return why = "the game is not running", false;
+    }
+    // check_marks: `here` (marks of the loaded stage) checked in this game now, their results in out["results"]; `elsewhere`
+    // handed to the background game, out["job"] its job (check_results reads it). Pictures under `checks` (a folder).
+    virtual bool check_marks(const std::string& mod, const std::string& dir, const std::string& checks, const std::vector<Value>& here,
+                             const std::vector<Value>& elsewhere, Value& out, std::string& why) {
+        (void)mod, (void)dir, (void)checks, (void)here, (void)elsewhere, (void)out;
+        return why = "the game is not running", false;
+    }
+    // a background job's results: {"done": false} while it runs, else {"done": true, "results": [...]}
+    virtual bool check_results(const std::string& mod, const std::string& job, Value& out, std::string& why) {
+        (void)mod, (void)job, (void)out;
+        return why = "the game is not running", false;
+    }
+    // check_marks after each live room reload or stage rebuild (set_mark_checks)
+    virtual void set_auto_check(bool on) { (void)on; }
+    virtual bool auto_check() { return false; }
+    virtual void after_reload(const std::string& mod) { (void)mod; }
+    virtual void set_check_keep(int minutes) { (void)minutes; }
+    // a mod was opened (open_mod): its marks of other stages can start the background game ahead (warm start)
+    virtual void mod_opened(const std::string& mod) { (void)mod; }
+    // test_background_game: the background game started fresh, sent to Link's place for one picture, then quit; each step
+    // (OK / FAILED, its time, what it said) into a report file and the log. Answers at once with the report's path.
+    virtual bool test_background(const std::string& mod, Value& out, std::string& why) {
+        (void)mod, (void)out;
+        return why = "the game is not running", false;
+    }
+    // background_game: start (or reuse) the background game with its own MCP interface, its status, stop it. One agent
+    // at a time holds a claim (renewed by each call with it, for `seconds`); only it gets the port and token.
+    virtual bool background_game(const std::string& mod, const std::string& action, const std::string& claim, double seconds, Value& out,
+                                 std::string& why) {
+        (void)mod, (void)action, (void)claim, (void)seconds, (void)out;
+        return why = "the game is not running", false;
+    }
+    // A picture from `eye` towards `target` (fovy degrees, 0: the camera's own), w x h pixels, into `path` (PNG): the
+    // editor's camera goes there for it and comes back. For agents in the background game (snapshot_view).
+    virtual bool snapshot(const WorldPoint& eye, const WorldPoint& target, float fovy, unsigned w, unsigned h, const std::string& path, std::string& why) {
+        (void)eye, (void)target, (void)fovy, (void)w, (void)h, (void)path;
+        return why = "the game is not running", false;
+    }
+    virtual bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) {
+        (void)eye, (void)target, (void)fovy;
+        return why = "the game is not running", false;
+    }
+    // a finger on the GamePad's screen at (x, y), 0..1 from its top left, for some TV frames
+    virtual bool touch(float x, float y, unsigned frames, std::string& why) { (void)x, (void)y, (void)frames; return why = "the game is not running", false; }
     virtual bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) { (void)to, (void)within, (void)frames; return why = "the game is not running", false; }
     // a scene preview's message or choice answered as a player does (test_input.h): option 0 presses A (the message
     // goes on), option n moves the choice cursor right n - 1 times (the window lays the options side by side), then A
@@ -493,6 +561,9 @@ private:
     Host* host_;
     std::vector<Package> packages_;
     std::string open_;
+    int mark_keep_ = 5;  // set_mark_checks keep_minutes
+    std::map<int, Value> views_;  // open_view: id -> {eye, target, fovy, w, h, shots}
+    int next_view_ = 1;
     std::deque<LogEntry> log_;
     uint64_t seq_ = 0;
     std::vector<Step> undo_, redo_;
