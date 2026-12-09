@@ -46,6 +46,7 @@
 #include "guest_build.h"
 #include "packages.h"
 #include "guest_heap.h"
+#include "guest_assets.h"
 #include "guest_files.h"
 #include "guest_settings.h"
 #include "guest_hud.h"
@@ -206,6 +207,7 @@ struct Loaded {
     uint32_t input_filter=0, touch_callback=0, scratch=0;  // live features (guest_live.h): callbacks, a 32-byte exchange area
     std::unique_ptr<Heap> heap;
     std::unique_ptr<Files> files;
+    std::unique_ptr<Assets> assets;  // its package's assets/, read-only (open files close with it)
 };
 std::vector<Loaded> g_loaded;
 std::atomic<uint64_t> g_logic_step{0};
@@ -900,8 +902,10 @@ void svc_config_string(Cpu* c) {
 }
 void svc_malloc(Cpu* c) {c->r[3]=owner(c).heap->allocate(c->r[3]);}
 void svc_free(Cpu* c) {if(!owner(c).heap->release(c->r[3]))LOG("[guestmod:%s] invalid heap free",owner(c).id.c_str());}
-void svc_file_read(Cpu* c) {if((!c->r[4]&&c->r[5])||uint64_t(c->r[4])+c->r[5]>0x100000000ull){c->r[3]=UINT32_MAX;return;}c->r[3]=uint32_t(owner(c).files->read(cstr(c->r[3]),mem::ptr(c->r[4]),c->r[5]));}
-void svc_file_write(Cpu* c) {if((!c->r[4]&&c->r[5])||uint64_t(c->r[4])+c->r[5]>0x100000000ull){c->r[3]=UINT32_MAX;return;}c->r[3]=uint32_t(owner(c).files->write(cstr(c->r[3]),mem::ptr(c->r[4]),c->r[5]));}
+void svc_file_read(Cpu* c) {if(!guest_buffer_ok(c->r[4],c->r[5])){c->r[3]=UINT32_MAX;return;}c->r[3]=uint32_t(owner(c).files->read(cstr(c->r[3]),mem::ptr(c->r[4]),c->r[5]));}
+void svc_file_write(Cpu* c) {if(!guest_buffer_ok(c->r[4],c->r[5])){c->r[3]=UINT32_MAX;return;}c->r[3]=uint32_t(owner(c).files->write(cstr(c->r[3]),mem::ptr(c->r[4]),c->r[5]));}
+// wwhd_asset_read(path, offset, buffer, size): the calling mod's own package, assets/<flat name> (guest_assets.h)
+void svc_asset_read(Cpu* c) {if(!guest_buffer_ok(c->r[5],c->r[6])){c->r[3]=UINT32_MAX;return;}auto& mod=owner(c);c->r[3]=mod.assets?uint32_t(mod.assets->read(cstr(c->r[3]),c->r[4],mem::ptr(c->r[5]),c->r[6])):UINT32_MAX;}
 void svc_input(Cpu* c) {
     if(!c->r[3])return;
     const auto p=input::read();uint32_t a=c->r[3];
@@ -1423,7 +1427,7 @@ const std::unordered_map<std::string, PpcFunc> kServices = {
     {"wwhd_config_bool",svc_config_bool},{"wwhd_config_changed",svc_config_changed},
     {"wwhd_ship_normal_sail_wind",svc_ship_normal_sail_wind},{"wwhd_ship_sail_target",svc_ship_sail_target},{"wwhd_item_action_dispatch",svc_item_action_dispatch},{"wwhd_item_ready_trigger",svc_item_ready_trigger},{"wwhd_input_filter_register",svc_input_filter_register},{"wwhd_touch_register",svc_touch_register},{"wwhd_touch_claim",svc_touch_claim},{"wwhd_screen_point",svc_project},{"wwhd_mic_open",svc_mic_open},{"wwhd_mic_close",svc_mic_close},{"wwhd_mic_state",svc_mic_state},{"wwhd_mic_pitch",svc_mic_pitch},{"wwhd_config_float",svc_config_float},{"wwhd_config_string",svc_config_string},
     {"wwhd_malloc",svc_malloc},{"wwhd_free",svc_free},{"wwhd_input_read",svc_input},
-    {"wwhd_file_read",svc_file_read},{"wwhd_file_write",svc_file_write},
+    {"wwhd_file_read",svc_file_read},{"wwhd_file_write",svc_file_write},{"wwhd_asset_read",svc_asset_read},
     {"wwhd_hud_boat_compasses",svc_boat_compasses},{"wwhd_hud_boat_compasses_rect",svc_boat_compasses_rect},
     {"wwhd_map_chart_selected",svc_map_chart_selected},{"wwhd_map_chart_select",svc_map_chart_select},{"wwhd_map_chart_cancel",svc_map_chart_cancel},
     {"wwhd_hud_register",svc_hud_register},{"wwhd_hud_texture",svc_hud_texture},
@@ -1587,6 +1591,7 @@ bool load_one(const std::string& path, std::string& err,const mods::packages::Gu
     loaded.elf_fingerprint=pkg.fingerprint;loaded.path=path;loaded.package_path=pkg.path;loaded.data_path=pkg.data_path;loaded.id=pkg.id;loaded.name=pkg.name;loaded.version=pkg.version;loaded.m=m;loaded.region_size=reserved;loaded.options=pkg.options;loaded.mic_options=pkg.mic_options;
     {std::lock_guard lock(g_options_mutex);for(const auto& [key,value]:pkg.options.object)g_revisions.declare(pkg.id,key);}
     loaded.files=std::make_unique<Files>(pkg.data_path);
+    loaded.assets=std::make_unique<Assets>(pkg.path);
     uint32_t heap_base=(m->mem_base+m->mem_size+15)&~15u;
     loaded.heap=std::make_unique<Heap>(mem::ptr(heap_base),heap_base,pkg.heap_size);
     memset(mem::ptr(m->mem_base), 0, reserved);
