@@ -11,7 +11,13 @@ __mp_main__) get the sections too.
 
 WWHD_DECL_CACHE (set by decl_table.py: the root of decl_cache.py's store, or empty) hooks the per-unit cache into
 decl_lint in the main process only: Cfgs from the start (decl_lint's live-in table builds them too), the per-source
-entries once decl_lint.main has set its paths (at run_compile_audit's entry), saved when the run ends."""
+entries once decl_lint.main has set its paths (at run_compile_audit's entry), saved when the run ends.
+
+decl_lint's _import_reads finds --runtime's HLE(lib, name) bodies with a glob that has the folder in its pattern; below
+an install folder with [ ] in its name ("D:\\[Recomps]", #997) it matched nothing, and decl_lint went on with every
+import reading all argument registers: another table, without an error. runtime_reader() passes the folder escaped and
+refuses a runtime without HLE bodies."""
+import glob
 import os
 import sys
 
@@ -30,6 +36,33 @@ if hasattr(autoglue, "bss_ranges"):  # (an older decompilation has no zero-fille
     from rpx import Rpx, SHT_NOBITS  # noqa: E402
     autoglue._bss = [(s.addr, s.file_size) for s in Rpx(os.environ["WWHD_DECL_RPX"]).sections
                      if s.type == SHT_NOBITS and s.addr]
+
+
+def runtime_reader(decl_lint):
+    """decl_lint's _import_reads(runtime) with the folder escaped (only while decl_lint's reader is the one that globs it
+    unescaped: decl_table.HLE_READER), and exit 3 when it finds no HLE bodies (an empty runtime/src or a missed glob)"""
+    orig = getattr(decl_lint, "_import_reads", None)
+    if orig is None:
+        return
+    import inspect
+    sys.path.insert(0, HERE)
+    from decl_table import HLE_READER
+    try:
+        escape = HLE_READER[1] in inspect.getsource(orig)
+    except (OSError, TypeError):
+        escape = False
+
+    def import_reads(runtime=None):
+        if runtime is None:
+            return orig()
+        out = orig(glob.escape(runtime) if escape else runtime)
+        if not out:
+            print("decl_lint_run.py: no HLE(lib, name) bodies found in %s (its src/**/*.cpp): the declaration table "
+                  "would count every import as reading all argument registers" % os.path.join(runtime, "src"),
+                  file=sys.stderr, flush=True)
+            sys.exit(3)
+        return out
+    decl_lint._import_reads = import_reads
 
 
 def cached_main(decl_lint):
@@ -53,6 +86,7 @@ def cached_main(decl_lint):
 if __name__ == "__main__":
     import decl_lint
     sys.argv[0] = decl_lint.__file__
+    runtime_reader(decl_lint)
     if os.environ.get("WWHD_DECL_CACHE") and "--gen" in sys.argv and hasattr(decl_lint, "run_compile_audit"):
         sys.path.insert(0, HERE)
         sys.exit(cached_main(decl_lint))

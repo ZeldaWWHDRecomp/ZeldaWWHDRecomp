@@ -157,6 +157,13 @@ def main():
     if not os.path.isfile(lint) or "--out-dir" not in open(lint, encoding="utf-8").read():
         sys.exit("decl_table.py: %s has no port mode (--out-dir): the decompilation is older than the build-time "
                  "declaration table" % lint)
+    # the runtime's HLE bodies give the imports' argument registers: without any, decl_lint would count every import as
+    # reading all of them (a different table, no error)
+    rt = os.path.join(ROOT, "runtime", "src")
+    if not any(hle_bodies(open(longpath(p), encoding="utf-8", errors="replace").read())
+               for p in tree_files(rt, (".cpp",))):
+        sys.exit("decl_table.py: no HLE(lib, name) bodies in the runtime's sources (%s/**/*.cpp): the package is "
+                 "incomplete" % rt)
     os.makedirs(a.out, exist_ok=True)
     table, stamp, logf = (os.path.join(a.out, f) for f in ("handoff.tsv", "inputs.sha256", "decl_lint.log"))
     t0 = time.time()
@@ -204,7 +211,10 @@ def main():
     # exit 1 = some under-declared calls (listed in the log): the table is still complete; native_rules.py keeps the
     # files with such calls on guest calls
     if r.returncode not in (0, 1) or not os.path.isfile(table + ".tmp"):
-        sys.exit("decl_table.py: decl_lint.py failed (exit %d), see %s" % (r.returncode, logf))
+        with open(logf, encoding="utf-8", errors="replace") as fh:
+            said = [ln.strip() for ln in fh if ln.startswith("decl_lint_run.py: ")]
+        sys.exit("decl_table.py: decl_lint.py failed (exit %d), see %s%s" % (r.returncode, logf,
+                 "".join("\n" + ln for ln in said)))
     os.replace(table + ".tmp", table)
     with open(stamp, "w") as fh:
         fh.write(key + "\n")
