@@ -70,6 +70,8 @@ jobs:
           build/android-user-directory-test
           javac -d build/setup-policy-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPolicy.java tools/android/SetupPolicyTest.java
           java -cp build/setup-policy-test SetupPolicyTest
+          javac -d build/setup-restart-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupRestartPolicy.java tools/android/SetupRestartPolicyTest.java
+          java -cp build/setup-restart-test SetupRestartPolicyTest
           javac -d build/models-step-test android/app/src/main/java/org/wwhdrecomp/wwhd/ModelsStep.java tools/android/ModelsStepTest.java
           java -cp build/models-step-test ModelsStepTest
           javac -d build/randomizer-progress-test android/app/src/main/java/org/wwhdrecomp/wwhd/RandomizerProgress.java android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPresentation.java tools/android/RandomizerProgressTest.java
