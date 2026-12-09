@@ -91,7 +91,7 @@ def unit_specs(src):
         return [(name.replace("\\", "/").replace("/", "__"), specfile.expanded_lines(os.path.join(udir, name + ".txt")))
                 for name in specfile.gated_specs(udir)]
     out = []
-    for f in sorted(glob.glob(os.path.join(vdir, "units", "*.txt"))):
+    for f in sorted(glob.glob(os.path.join(glob.escape(vdir), "units", "*.txt"))):
         with open(longpath(f), encoding="utf-8", errors="replace") as fh:
             out.append((os.path.basename(f)[:-4], fh.read().splitlines()))
     return out
@@ -99,7 +99,7 @@ def unit_specs(src):
 
 def spec_files(src):
     """every spec file (include fragments too): CMake configures again when one of them changes"""
-    return [p for p in glob.glob(os.path.join(src, "tools", "verify", "units", "**", "*.txt"), recursive=True)]
+    return [p for p in glob.glob(os.path.join(glob.escape(src), "tools", "verify", "units", "**", "*.txt"), recursive=True)]
 
 
 VERIFY_ONLY = "tools/verify/units/"  # sources of the harness's control and companion variants

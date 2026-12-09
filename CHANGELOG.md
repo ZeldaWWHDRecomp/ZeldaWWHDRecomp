@@ -52,6 +52,9 @@ what is on `devel` and not released yet (also in the
   bin/libLLVM-*.dll"** (#997). Setup now checks the compiler folder it downloaded before using it; when a file it needs
   is missing (most often moved to quarantine by an antivirus program after the compiler was unpacked), it says so and
   gets the compiler again. A compiler folder given with `WWHD_TOOLCHAIN_DIR` that lacks one is refused with the file named.
+  The reported case had another cause: an install folder with `[ ]` in its name ("D:\\[Recomps]\\...") made the decomp
+  build's search for the LLVM library read `[Recomps]` as a pattern, so it found nothing although the file was there.
+  That search, and the decomp build's other file searches below the install folder, now take the folder's name as it is.
 - **Mods: a data searchlight stays lit in cutscenes.** It went dark while any event or demo ran (an island's arrival
   scene showed its lamps out). The Forsaken Fortress's searchlights shine and sweep through its cutscenes; a mod's now
   does too, and only stops looking for Link while the scene runs.
