@@ -314,6 +314,7 @@ WWHD_HOOK(0x02000000, all_services, (void)) {
     if (wwhd_item_give("key", 1) == 1) wwhd_log("item");
     wwhd_item_take("key", 1);
     wwhd_log_int("items", wwhd_item_count("key") + wwhd_item_used("key"));
+    wwhd_log_int("mode", wwhd_item_mode_is("frost"));
     wwhd_free(p);
 }
 '''

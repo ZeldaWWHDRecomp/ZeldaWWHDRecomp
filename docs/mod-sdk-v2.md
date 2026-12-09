@@ -1089,6 +1089,9 @@ Boomerang. A mode is an item of the manifest with `"mode_of"`:
   reward). It is never in the Delivery Bag and has no `use`, `stack` or `hold_up`. Its get caption shows its name and
   description. A save that had the item before it became a mode keeps it: it leaves the bag (and any button), and the mode
   is unlocked.
+  The first time a mode is unlocked in a save file (its item given, or an old save's item converted), the Boomerang
+  changes to that mode at once; from then on the player's choice stands (the save remembers the unlock). The item still
+  counts as owned (`wwhd_item_count` returns 1), so a chest or a grant that asks first doesn't give it again.
 - **Switching.** While Link aims the Boomerang (its ready pose), ZR (the game's "R" action, as for the arrows) says
   **Switch** and switches: the Boomerang's own mode, then each unlocked mode in turn, then its own again; the ice
   arrow's sound for a mode, the bow's click for its own. The mode lasts for the session, as the game keeps the arrow type.

@@ -61,6 +61,18 @@ void after_link(Cpu* c, uint32_t link) {
         if (now_state != last) LOG("[items] modes trace: upper pose %04X, trigger %02X, unlocked %zu", unsigned(now_state >> 16), unsigned(ld8(link + kItemTrigger)), open.size());
         last = now_state;
     }
+    // a mode just unlocked (a chest, a quest, an old save's item converted) is selected once, so the player has it on at
+    // once; later the player's choice stands (the save's kRecordItemModeSelected)
+    for (const uint16_t key : open)
+        if (story_items::first_unlock(key)) {
+            {
+                std::lock_guard lock(g_mu);
+                g_current[kBoomerang] = now = key;
+            }
+            story_item_buttons::refresh_item_icons();
+            const auto it = story_items::find(key);
+            LOG("[items] the Boomerang's mode: %s (just unlocked)", it ? (it->mod + ":" + it->id).c_str() : "?");
+        }
     if (open.empty() || !link || ld16(link + kUpperAnime) != kBoomerangReady) return;
     st8(game_info() + kRStatus, kSwitch);  // ZR: "Switch", as the bow's "Switch Arrow" while it aims with magic arrows
     if (!(ld8(link + kItemTrigger) & kTriggerR)) return;

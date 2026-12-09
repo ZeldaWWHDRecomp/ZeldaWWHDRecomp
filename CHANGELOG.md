@@ -34,6 +34,9 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Mods: an item mode is on as soon as it is unlocked.** The first time a mod's Boomerang mode is unlocked in a save
+  (from its chest, or an old save's item converted), the Boomerang changes to it; ZR still switches, and the player's later
+  choice stands. Before, a converted save stayed in the normal mode (the Rime Observatory's frost was off at Ophion).
 - **Android: the decomp version builds again (#1001).** Choosing it stopped with "absolute executable path required": since
   #837 setup starts its Python tools as `python -X utf8 tool.py`, which the app did not recognize as its own in-process
   tools, so it tried to start the app's Python as a program. They run in the app again.
