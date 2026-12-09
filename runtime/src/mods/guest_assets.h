@@ -32,10 +32,8 @@ inline bool readable_asset_name(const std::string& name) {
 class Assets {
 #ifdef _WIN32
     using Handle=HANDLE;
-    static constexpr Handle kNone=INVALID_HANDLE_VALUE;
 #else
     using Handle=int;
-    static constexpr Handle kNone=-1;
 #endif
     struct Open { std::string name; Handle handle; uint64_t size=0, used=0; };
     static constexpr size_t kOpenMax=4;
