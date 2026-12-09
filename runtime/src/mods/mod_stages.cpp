@@ -1765,6 +1765,7 @@ constexpr uint32_t kBgWFlags = 0x6C, kBgWTri = 0x88, kBgWVtx = 0x90, kBgWBgd = 0
 constexpr uint32_t kWaterBit = 0x100;  // a group's water bit (stage_builder.py build_dzb)
 struct WaterRoom {
     uint32_t bgw = 0, model = 0;
+    uint32_t with = 0;                 // model 2: the room's extra materials marked "with_water" (0: none)
     bool bad = false;                  // the room's collision is not one the port can move (said once)
     std::vector<uint32_t> vertices;    // the water's vertex indices
     std::vector<float> built;          // their modelled heights
@@ -1787,7 +1788,7 @@ void record_switch_on(uint32_t save, unsigned no) {
     st32(at, ld32(at) | 1u << (no & 31));
 }
 // the room's static collision and the BG actor that registered it (dBgS's element table: {bgw, flags, id, actor})
-bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
+bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model, uint32_t* with = nullptr) {
     bgw = ld32(GD(0x1047E8E8) + room * kRoomStride + kRoomBgW);
     if (!guest_range(bgw, 0xA8)) return false;
     const uint32_t registry = play() + GI(0x12A0), slot = ld32(bgw);
@@ -1796,7 +1797,11 @@ bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
     if (!guest_range(entry, 20) || ld32(entry) != bgw || !(ld32(entry + 4) & 1)) return false;
     const uint32_t actor = ld32(entry + 12);
     if (!guest_range(actor, kBgBgW + 4) || ld32(actor + kBgBgW) != bgw) return false;
-    model = ld32(actor + kBgModels + 1 * kBgModel);
+    model = ld32(actor + kBgModels + kWaterModelSlot * kBgModel);
+    if (with) {  // model 2, the "with_water" extra materials' (said missing by the caller when the room has some)
+        *with = ld32(actor + kBgModels + kWaterWithSlot * kBgModel);
+        if (!guest_range(*with, kModelTransY + 4)) *with = 0;
+    }
     return guest_range(model, kModelTransY + 4);
 }
 // reads the water of a freshly seen room: false (and why) when the collision can't be moved
@@ -1846,6 +1851,7 @@ void place_water(Cpu* c, WaterRoom& w, float offset) {
     guest_call(c, GC(0x02009B38), {w.bgw});  // cBgW::MakeNodeTree
     *c = saved;
     stf32(w.model + kModelTransY, offset);
+    if (w.with) stf32(w.with + kModelTransY, offset);  // the light layer on the water (with_water) goes with it
 }
 }  // namespace
 
@@ -1865,19 +1871,21 @@ void water_tick(Cpu* c) {
     for (const auto& r : b->stage.rooms) {
         const WaterFields& f = r.water;
         if (!f.given) continue;
-        uint32_t bgw = 0, model = 0;
+        uint32_t bgw = 0, model = 0, with = 0;
+        const bool carries = std::any_of(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.with_water; });
         const uint8_t flags = room_flags(int(r.room));
-        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model)) {
+        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model, carries ? &with : nullptr)) {
             g_water.erase(r.room);
             continue;
         }
         WaterRoom& w = g_water[r.room];
         const bool on = record_switch(save, f.sw.value);
         const float now = ldf32(model + kModelTransY);
-        if (w.bgw != bgw || w.model != model || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
+        if (w.bgw != bgw || w.model != model || w.with != with || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
             // a room just loaded (or a save state): read its water and put it where the switch says, at once
             w = WaterRoom{};
-            w.bgw = bgw, w.model = model;
+            w.bgw = bgw, w.model = model, w.with = with;
+            if (carries && !with) LOG("[mod-stages] %s room %u: its with_water materials have no model 2 (a stage built before with_water: rebuild it)", b->info.id.c_str(), r.room);
             std::string why;
             if (!std::isfinite(now) || !read_water(w, now, why)) {
                 w.bad = true;

@@ -13,6 +13,9 @@ what is on `devel` and not released yet (also in the
   180 Hz display, or variable refresh); elsewhere it runs as 60 fps true logic. Values the game counts in steps (an
   effect's age, a timer) now end each frame exactly on the 30 Hz game's value at any number of steps, not only at 2
   and 4 (1/3 of a frame is not exact in the computer's numbers).
+- **Mod stages: a light layer that moves with the water.** An extra material marked `"with_water": true` (a light
+  layer, foam or reflections drawn on a room's water) now drains and fills with the room's moving water; before, only
+  the kit's water layer moved and such a layer stayed hanging at the old level.
 - **Mod editor: live rooms.** In test mode a mod stage's room changes while you play it: save a room's model (or a
   picture, or the manifest) and within about two seconds the room is built again and swapped into the running game,
   without a restart or a warp, the way the game itself swaps rooms. Link is never left without a floor: standing in

@@ -1082,7 +1082,15 @@ dungeons place one), with a map event of the stage written as the gates' are (se
   the water moves without the shot. Like the game's tag, it also waits out the first moments after Link arrives in the
   room: a switch that comes on as he lands (a floor switch under a spawn point) moves the water without the shot, and
   the shot never plays later (the water has already moved).
-- One water per room, and the room's water all moves together (every `col_water` face and the kit's water layer).
+- One water per room, and the room's water all moves together (every `col_water` face, the kit's water layer and the
+  extra materials marked `"with_water": true`).
+- Something else drawn on the water (a light layer of your own over the surface, a copy of the kit's lit pool
+  material `lambert103_v` with your picture, `"blend": "add"`) moves with it when its extra material says
+  `"with_water": true`. The builder draws those copies as the room's model 2, after the water layer's model 1, and the port
+  moves both by the same height, as the game moves a moving water's model with its collision. The room's ground then uses
+  one model more (a room has four at most: its ground's kit models, the water layer and this one); `rebuild_stage`
+  notes `with_water_triangles` in the room's water. A stage built before this keeps them at the modelled height (the
+  log says so): rebuild it.
 - Not in a kit room used as it is (`"ground": "kit"`): its water is the game's own.
 - Check reports a room's water without `col_water`, a `level` too close to (or too far from) the modelled height, and a
   switch nothing sets. `rebuild_stage` notes each room's water: its modelled height, its level and how far it
@@ -1588,6 +1596,11 @@ textures.
   always moves.
   Up to 8 a room (Nintendo's most). Example:
   `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
+- `"with_water": true` makes the copy part of the room's moving water (see
+  [Water that drains and fills](#water-that-drains-and-fills)): a light layer, foam or reflections drawn on the water
+  go down and up with it. Only in a room with `water`, and for a copy of a material of another kit model than the
+  water layer's (a copy of the water layer's own material moves with it anyway); all of a room's `with_water` copies
+  come from one kit model.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the
