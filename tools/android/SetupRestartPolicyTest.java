@@ -23,6 +23,9 @@ public final class SetupRestartPolicyTest {
         String text = SetupRestartPolicy.message(third, "Compiling", SetupRestartPolicy.exitReason(3));
         check(text.contains("3 times") && text.contains("Compiling") && text.contains("low memory") && text.contains("Continue")
             && text.contains("No restrictions"), "message");
+        check(SetupRestartPolicy.stageLine("compile", "complete", new long[] {161L << 20, 215L << 20})
+            .equals("stage compile complete (peak memory so far: setup worker 161 MB, largest finished child 215 MB)"), "stage line");
+        check(SetupRestartPolicy.stageLine("link", "running", null).equals("stage link running"), "stage line without memory");
         System.out.println("Setup restart policy: ends counted per stage, one compiler after a compile end, stop after three PASS");
     }
 }
