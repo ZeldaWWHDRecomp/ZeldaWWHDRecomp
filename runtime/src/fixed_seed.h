@@ -46,6 +46,9 @@ uint64_t script_frame(uint64_t tv);  // the TV frame scripted test aids compare 
 // interp::logic_steps); without one, TV frames as before.
 void set_step_source(uint64_t (*steps)());
 bool step_clock();
+// WWHD_TEST_STATE_KEEPS_RANDOM=1 (with WWHD_TEST_FIXED_SEED; savestate.cpp): a full state load keeps the state's own random
+// seeds and counters instead of setting the fixed ones again, so a run resumed from a state saved by a fixed-seed run goes
+// on as that run did (a trailer take resumed from a state). Portable loads and stage changes reseed as before.
 
 // WWHD_TEST_FIXED_SEED: on for any value other than empty or "0"
 inline bool enabled_value(const char* v) { return v && *v && !(v[0] == '0' && v[1] == 0); }
