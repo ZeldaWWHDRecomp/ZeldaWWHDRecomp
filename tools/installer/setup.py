@@ -1170,6 +1170,26 @@ def toolchain_unpack_error(e, stage, tc, data_dir, arc):
            "setup again.\n", log, by_hand, tc["dir"]))
 
 
+def toolchain_missing(tc, tdir):
+    """The files of the pinned compiler that setup and the build run, missing from its folder tdir: [] when it is
+    complete. llvm-mingw: the triple's clang and clang++, llvm-ar and the LLVM library bin/libLLVM-NN.dll (the decomp
+    version links each unit through it, decomp_platform.libllvm; issue #997); zig: the zig program. A folder whose marker
+    says it is complete can still lack one: an antivirus program moves files to quarantine after setup unpacked them, a
+    removal that stopped halfway, or a compiler folder given with WWHD_TOOLCHAIN_DIR that is another build."""
+    if tc["kind"] == "llvm-mingw":
+        b = os.path.join(tdir, "bin")
+        triple = tc.get("triple", "x86_64-w64-mingw32")
+        missing = [os.path.join("bin", n) for n in (triple + "-clang.exe", triple + "-clang++.exe", "llvm-ar.exe")
+                   if not os.path.isfile(longpath(os.path.join(b, n)))]
+        if not glob.glob(os.path.join(glob.escape(b), "libLLVM-*.dll")):
+            missing.append(os.path.join("bin", "libLLVM-*.dll"))
+        return missing
+    if tc["kind"] == "zig":
+        z = os.path.join(tdir, "zig" + (".exe" if os.name == "nt" else ""))
+        return [] if os.path.isfile(longpath(z)) or os.path.isfile(longpath(os.path.join(tdir, "zig"))) else ["zig"]
+    return []
+
+
 def get_toolchain(name, data_dir, ui):
     tcs = load_toolchains()["toolchains"]
     if name not in tcs:
@@ -1187,9 +1207,23 @@ def get_toolchain(name, data_dir, ui):
     # WWHD_TOOLCHAIN_DIR: a copy of the same pinned compiler that is already unpacked (its llvm-mingw-... or
     # zig-... folder), used as it is. CI sets it; players use it when setup cannot unpack the archive itself
     # (an antivirus program locking files, issue #388; tools/installer/README.md).
+    complete = os.path.isfile(marker) and open(marker, encoding="utf-8").read().strip() == tc["sha256"]
+    if complete and not os.environ.get("WWHD_TOOLCHAIN_DIR"):
+        missing = toolchain_missing(tc, tdir)
+        if missing:  # (issue #997) unpacked once, but files are gone since: unpacked again from the pinned archive
+            LOG.write("compiler %s: marker present, missing %s" % (tdir, ", ".join(missing)))
+            say("  The compiler folder is incomplete (%s is missing; an antivirus program may have moved it to "
+                "quarantine): getting the compiler again." % missing[0])
+            os.remove(marker)
+            complete = False
     if os.environ.get("WWHD_TOOLCHAIN_DIR"):
         tdir = os.environ["WWHD_TOOLCHAIN_DIR"]
-    elif not (os.path.isfile(marker) and open(marker, encoding="utf-8").read().strip() == tc["sha256"]):
+        missing = toolchain_missing(tc, tdir)
+        if missing:
+            raise SetupError("the compiler in WWHD_TOOLCHAIN_DIR (%s) is not the one this release needs: it has no %s.\n"
+                             "What to do: unpack %s there (the folder named %s), or remove the WWHD_TOOLCHAIN_DIR "
+                             "setting and let setup get it." % (tdir, missing[0], tc["url"], tc["dir"]))
+    elif not complete:
         need = tc.get("size", 0) * 6
         if free_space(root) < need:
             raise SetupError("not enough free disk space for the compiler (%s needed)" % human(need))
@@ -1219,6 +1253,9 @@ def get_toolchain(name, data_dir, ui):
         except (OSError, zipfile.BadZipFile, tarfile.TarError) as e:
             raise toolchain_unpack_error(e, stage, tc, data_dir, arc)
         os.remove(arc)
+        missing = toolchain_missing(tc, tdir)
+        if missing:  # (issue #997) unpacked, yet a file is not there: moved away as it was written
+            raise toolchain_unpack_error(PermissionError("%s is missing after unpacking" % missing[0]), "unpack", tc, data_dir, arc)
         with open(marker, "w", encoding="utf-8") as f:
             f.write(tc["sha256"] + "\n")
     if kind == "llvm-mingw":

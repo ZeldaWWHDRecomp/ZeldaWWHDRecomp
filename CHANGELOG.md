@@ -22,6 +22,10 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Windows setup: switching to the decomp version no longer stops with "the compiler (llvm-mingw) has no
+  bin/libLLVM-*.dll"** (#997). Setup now checks the compiler folder it downloaded before using it; when a file it needs
+  is missing (most often moved to quarantine by an antivirus program after the compiler was unpacked), it says so and
+  gets the compiler again. A compiler folder given with `WWHD_TOOLCHAIN_DIR` that lacks one is refused with the file named.
 - **Mods: a data searchlight stays lit in cutscenes.** It went dark while any event or demo ran (an island's arrival
   scene showed its lamps out). The Forsaken Fortress's searchlights shine and sweep through its cutscenes; a mod's now
   does too, and only stops looking for Link while the scene runs.
