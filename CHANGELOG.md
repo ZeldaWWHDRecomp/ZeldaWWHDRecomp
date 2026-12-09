@@ -8,6 +8,11 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **90 fps true logic (decomp version).** **Graphics › Frame rate › 90 fps (true logic)**: the game logic runs 90
+  steps a second, three per 30 Hz frame, so every drawn frame is a step of its own. It needs what 90 fps needs (a 90 or
+  180 Hz display, or variable refresh); elsewhere it runs as 60 fps true logic. Values the game counts in steps (an
+  effect's age, a timer) now end each frame exactly on the 30 Hz game's value at any number of steps, not only at 2
+  and 4 (1/3 of a frame is not exact in the computer's numbers).
 - **Mod editor: live rooms.** In test mode a mod stage's room changes while you play it: save a room's model (or a
   picture, or the manifest) and within about two seconds the room is built again and swapped into the running game,
   without a restart or a warp, the way the game itself swaps rooms. Link is never left without a floor: standing in

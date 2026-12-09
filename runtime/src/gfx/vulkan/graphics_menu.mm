@@ -84,7 +84,7 @@ static constexpr float scales[]={1,1.5f,2,3};
 // 40/60/120/240: frame interpolation at that rate
 - (void)interpolation:(NSMenuItem*)i { interp::toggle_fps((int)i.tag); }
 #if WWHD_DECOMP
-// 2/4: true logic (decomp build) at that many steps per 30 Hz frame, or back to 30 fps if it is on there already
+// 2/3/4: true logic (decomp build) at that many steps per 30 Hz frame, or back to 30 fps if it is on there already
 - (void)trueLogic:(NSMenuItem*)i {
     if(t60::requested_n()==(int)i.tag){interp::set_true_logic(1);interp::set_mode(0);}
     else interp::set_true_logic((int)i.tag);
@@ -150,6 +150,7 @@ void install_graphics_menu(SDL_Window* window) {
     add(@"240 FPS interpolation",@selector(interpolation:),240);
 #if WWHD_DECOMP
     add(@"60 FPS true logic",@selector(trueLogic:),2);
+    add(@"90 FPS true logic",@selector(trueLogic:),3);
     add(@"120 FPS true logic (experimental)",@selector(trueLogic:),4);
 #endif
     static WWVulkanStateMenu* stateTarget=[WWVulkanStateMenu new];

@@ -1035,11 +1035,14 @@ void tab_graphics() {
 #if WWHD_DECOMP
     if (radio("60 fps (true logic)", tn == 2)) post_changed([] { interp::set_true_logic(2); });
     ImGui::SameLine();
+    if (radio("90 fps (true logic)", tn == 3)) post_changed([] { interp::set_true_logic(3); });
+    ImGui::SameLine();
     if (radio("120 fps (true logic, experimental)", tn == 4)) post_changed([] { interp::set_true_logic(4); });
-    help("True logic (this build only): the game itself runs 60 (or 120) steps a second instead of 30,\n"
+    help("True logic (this build only): the game itself runs 60 (90, 120) steps a second instead of 30,\n"
          "and every frame is drawn from its own step. Takes effect at once (with the next frame). Events,\n"
-         "messages, menus and stage changes still run at 30 steps. 120 needs a 120 Hz display and a fast\n"
-         "computer (experimental).");
+         "messages, menus and stage changes still run at 30 steps. 90 needs a 90 or 180 Hz display or variable\n"
+         "refresh (as 90 fps above; elsewhere it runs as 60 fps true logic). 120 needs a 120 Hz display and a\n"
+         "fast computer (experimental).");
     if (t60::n_from_env()) note("Set by WWHD_T60_STEPS for this start (not saved).");
 #endif
     // the display's refresh rate, and what the chosen rate draws on it (interp::output_fps)
@@ -1047,8 +1050,8 @@ void tab_graphics() {
         const int out = interp::output_fps();
         if (m == 1 && f == 90 && out < f)
             note("Your display: %d Hz%s. 90 fps needs a 90 or 180 Hz display or variable refresh (VRR) at\n"
-                 "90 Hz or more: here 90 fps would be shown unevenly, so an even 60 fps is drawn.", hz,
-                 interp::display_vrr() ? " (VRR, below 90 Hz)" : "");
+                 "90 Hz or more: here 90 fps would be shown unevenly, so an even 60 fps is drawn%s.", hz,
+                 interp::display_vrr() ? " (VRR, below 90 Hz)" : "", tn == 3 ? " (true logic at 60 steps)" : "");
         else if (m == 1 && f == 90 && interp::display_vrr())
             note("Your display: %d Hz with variable refresh (VRR%s): 90 fps are shown evenly.", hz,
                  interp::display_vrr_overridden() ? ", WWHD_DISPLAY_VRR" : interp::display_vrr_detected() ? ", detected" : ", as you chose");

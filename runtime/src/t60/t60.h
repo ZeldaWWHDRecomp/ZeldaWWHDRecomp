@@ -77,7 +77,9 @@ int wwhd_t60_in_step_word(uint32_t state, uint32_t offset, uint32_t* word);
 }
 
 namespace t60 {
-int selected_n();   // the chosen steps per 30 Hz frame: 1 (default), 2, 4 (WWHD_T60_STEPS=N)
+int selected_n();   // the chosen steps per 30 Hz frame: 1 (default), 2, 3, 4 (WWHD_T60_STEPS=N)
+// N for a frame of `passes` passes: `want`; the 90 fps choice (3) drawn at 60 (the display rule) runs at 2
+int fit_n(int want, int passes);
 void set_n(int n);  // (tests: at once)
 // the settings' Frame rate (true logic): request_n takes effect at the next 30 Hz frame boundary (the logic pass that
 // ends the running frame, before the next frame's N is decided), so a change never splits a frame; any thread.
