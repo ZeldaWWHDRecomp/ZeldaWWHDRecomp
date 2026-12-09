@@ -77,9 +77,15 @@ std::atomic<float> g_vibrance{[] {
 }()};
 }  // namespace
 float sharpen() { return g_sharpen.load(std::memory_order_relaxed); }
-void set_sharpen(float v) { g_sharpen.store(post_color::clamp_sharpen(v), std::memory_order_relaxed); }
+void set_sharpen(float v) {
+    const float n = post_color::clamp_sharpen(v);
+    if (g_sharpen.exchange(n, std::memory_order_relaxed) != n) LOG("[gfx] sharpening set to %.0f%%", n * 100.0f);  // (#988: the step's log says where it runs)
+}
 float vibrance() { return g_vibrance.load(std::memory_order_relaxed); }
-void set_vibrance(float v) { g_vibrance.store(post_color::clamp_vibrance(v), std::memory_order_relaxed); }
+void set_vibrance(float v) {
+    const float n = post_color::clamp_vibrance(v);
+    if (g_vibrance.exchange(n, std::memory_order_relaxed) != n) LOG("[gfx] colour saturation set to %.0f%%", n * 100.0f);
+}
 bool post_color_active() { return post_color::sharpen_on(sharpen()) || post_color::vibrance_on(vibrance()); }
 int grass_distance() { return g_grass.load(std::memory_order_relaxed); }
 void set_grass_distance(int d) { g_grass.store(std::clamp(d, 0, 100000), std::memory_order_relaxed); }

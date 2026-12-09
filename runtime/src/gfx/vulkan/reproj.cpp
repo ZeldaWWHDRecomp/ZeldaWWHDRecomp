@@ -1207,11 +1207,23 @@ void color_scene(Surface* color, const char* what) {
     Push pc{};
     pc.a[0] = post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f;
     pc.a[1] = post_color::vibrance_on(render::vibrance()) ? render::vibrance() : 1.0f;
-    if (!filter_in_place(color, kPostColor, pc, false)) return;
+    if (!filter_in_place(color, kPostColor, pc, false)) {
+        static int failed = 0;  // (#988: why the step can't run on this picture, once or twice)
+        if (failed < 2) {
+            failed++;
+            LOG("[gfx] sharpening and colour saturation not applied (%s): %08X %ux%u format %d, attachment %d, pipeline %s", what, color->addr,
+                color->extent.width, color->extent.height, int(color->fmt.pixel), (color->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ? 1 : 0,
+                make_layout() && pipeline_for(kPostColor, color->fmt.pixel) ? "ok" : "failed");
+        }
+        return;
+    }
     color->postFrame = R.frame;
+    // logged the first times and whenever the strengths change (#988: a log shows the step runs with the slider's values)
     static int logged = 0;
-    if (logged < 2) {
+    static float last[2] = {-1.0f, -1.0f};
+    if (logged < 2 || pc.a[0] != last[0] || pc.a[1] != last[1]) {
         logged++;
+        last[0] = pc.a[0], last[1] = pc.a[1];
         LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %08X %ux%u format %d", pc.a[0] * 100.0f, pc.a[1] * 100.0f, what,
             color->addr, color->extent.width, color->extent.height, int(color->fmt.pixel));
     }
