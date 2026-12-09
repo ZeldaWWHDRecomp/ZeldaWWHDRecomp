@@ -37,6 +37,9 @@ inline constexpr double kWaterSpeedMin = 0.25, kWaterSpeedMax = 5, kWaterSpeedDe
 inline constexpr double kWaterTravelMax = 5000;   // the most the water moves (game units; the builder checks it)
 inline constexpr double kWaterTravelMin = 10;     // the least (a level at the modelled height moves nothing)
 inline constexpr unsigned kWaterCameraWait = 30;   // frames the water waits for the camera to arrive (kCameraFrames)
+// the room's BG models the port moves with the level: model 1, the kit's water layer, and with extra materials marked
+// "with_water" (a light layer of the mod's on the water) model 2, where the builder puts them (stage_builder.py WATER_WITH_SLOT)
+inline constexpr unsigned kWaterModelSlot = 1, kWaterWithSlot = 2;
 inline constexpr uint8_t kWaterTagScale = 255;     // TagEv's cylinder: 25.5 m round its place and 25.5 m up and down
 inline constexpr uint32_t kWaterSoundDown = 0x701C, kWaterSoundUp = 0x701B;  // JA_SE_ATM_SHIREN_SEA_DOWN / _UP (d_a_obj_tide.h)
 

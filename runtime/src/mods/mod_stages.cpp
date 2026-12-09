@@ -53,6 +53,7 @@ extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
 extern "C" void f_02175C34_orig(Cpu* c);
+extern "C" void f_02079D08_orig(Cpu* c);
 extern "C" void f_0237A468_orig(Cpu* c);
 extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
@@ -1499,6 +1500,41 @@ extern "C" void hook_0273AA24(Cpu* c) {
 }
 
 // ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daBg_c::draw: a room's BG models enter the BG draw lists 0, 1, 2, 3, and each list draws its translucent packets in the
+// reverse of their entry (the J3D HD buffers put a packet at the head of its depth slot, 027F0C14 / 027F0DA8; a room's
+// models share one slot, all at the room's origin): model 0's are drawn last, on top. So the translucent materials of a
+// mod stage room's models 2 and 3 (a light layer on the water, "with_water", or another kit model's glows) were drawn
+// before model 1's, the kit's water, and the water covered them. Nintendo met the same in HD: in Omori daBg_c::draw
+// enters model 3 before model 1 (0, 3, 2, 1; each model keeps its own lists, lighting and TEV type). A mod stage room
+// with model 1 and a model 2 or 3 takes that order: for the call, the stage name daBg_c::draw compares with "Omori"
+// (its own 8-byte literal at 10008864, read by nothing else) is the current stage's.
+extern "C" void hook_02079D08(Cpu* c) {
+    const uint32_t actor = c->r[3];
+    constexpr uint32_t kModels = 0x3B4, kModelStride = 0x14;  // daBg_c::bg[4] {J3DModel*, ...}
+    bool order = false;
+    if (!g_stages.empty() && actor >= mem::kMem2Start && actor < mem::kMem2End - (kModels + 4 * kModelStride)) {
+        const std::string stage = current_stage();
+        const uint32_t m1 = ld32(actor + kModels + 1 * kModelStride), m2 = ld32(actor + kModels + 2 * kModelStride),
+                       m3 = ld32(actor + kModels + 3 * kModelStride);
+        order = stage.size() == 7 && m1 && (m2 || m3) && by_name(stage);
+    }
+    static const bool off = [] {  // test aid WWHD_MOD_STAGE_BG_ORDER=0: the game's order 0, 1, 2, 3 (before/after captures)
+        const char* e = std::getenv("WWHD_MOD_STAGE_BG_ORDER");
+        return e && *e == '0';
+    }();
+    if (!order || off) return f_02079D08_orig(c);
+    uint8_t saved[8], name[8] = {};
+    const uint32_t lit = GD(0x10008864);  // daBg_c::draw's stageOmori ("Omori", 8 bytes)
+    for (unsigned k = 0; k < 8; ++k) saved[k] = ld8(lit + k);
+    const std::string stage = current_stage();
+    for (unsigned k = 0; k < 7; ++k) name[k] = uint8_t(stage[k]);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, name[k]);
+    static bool said = false;
+    if (!said) said = true, LOG("[mod-stages] %s: rooms with a model 2 or 3 draw them over model 1 (the water), as Omori does", stage.c_str());
+    f_02079D08_orig(c);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, saved[k]);
+}
+
 // daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
 // 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
 // dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position
@@ -1765,6 +1801,7 @@ constexpr uint32_t kBgWFlags = 0x6C, kBgWTri = 0x88, kBgWVtx = 0x90, kBgWBgd = 0
 constexpr uint32_t kWaterBit = 0x100;  // a group's water bit (stage_builder.py build_dzb)
 struct WaterRoom {
     uint32_t bgw = 0, model = 0;
+    uint32_t with = 0;                 // model 2: the room's extra materials marked "with_water" (0: none)
     bool bad = false;                  // the room's collision is not one the port can move (said once)
     std::vector<uint32_t> vertices;    // the water's vertex indices
     std::vector<float> built;          // their modelled heights
@@ -1787,7 +1824,7 @@ void record_switch_on(uint32_t save, unsigned no) {
     st32(at, ld32(at) | 1u << (no & 31));
 }
 // the room's static collision and the BG actor that registered it (dBgS's element table: {bgw, flags, id, actor})
-bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
+bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model, uint32_t* with = nullptr) {
     bgw = ld32(GD(0x1047E8E8) + room * kRoomStride + kRoomBgW);
     if (!guest_range(bgw, 0xA8)) return false;
     const uint32_t registry = play() + GI(0x12A0), slot = ld32(bgw);
@@ -1796,7 +1833,11 @@ bool room_water_parts(unsigned room, uint32_t& bgw, uint32_t& model) {
     if (!guest_range(entry, 20) || ld32(entry) != bgw || !(ld32(entry + 4) & 1)) return false;
     const uint32_t actor = ld32(entry + 12);
     if (!guest_range(actor, kBgBgW + 4) || ld32(actor + kBgBgW) != bgw) return false;
-    model = ld32(actor + kBgModels + 1 * kBgModel);
+    model = ld32(actor + kBgModels + kWaterModelSlot * kBgModel);
+    if (with) {  // model 2, the "with_water" extra materials' (said missing by the caller when the room has some)
+        *with = ld32(actor + kBgModels + kWaterWithSlot * kBgModel);
+        if (!guest_range(*with, kModelTransY + 4)) *with = 0;
+    }
     return guest_range(model, kModelTransY + 4);
 }
 // reads the water of a freshly seen room: false (and why) when the collision can't be moved
@@ -1846,6 +1887,7 @@ void place_water(Cpu* c, WaterRoom& w, float offset) {
     guest_call(c, GC(0x02009B38), {w.bgw});  // cBgW::MakeNodeTree
     *c = saved;
     stf32(w.model + kModelTransY, offset);
+    if (w.with) stf32(w.with + kModelTransY, offset);  // the light layer on the water (with_water) goes with it
 }
 }  // namespace
 
@@ -1865,19 +1907,21 @@ void water_tick(Cpu* c) {
     for (const auto& r : b->stage.rooms) {
         const WaterFields& f = r.water;
         if (!f.given) continue;
-        uint32_t bgw = 0, model = 0;
+        uint32_t bgw = 0, model = 0, with = 0;
+        const bool carries = std::any_of(r.extra_materials.begin(), r.extra_materials.end(), [](const auto& x) { return x.second.with_water; });
         const uint8_t flags = room_flags(int(r.room));
-        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model)) {
+        if (!(flags & 1) || (flags & 6) || !room_water_parts(r.room, bgw, model, carries ? &with : nullptr)) {
             g_water.erase(r.room);
             continue;
         }
         WaterRoom& w = g_water[r.room];
         const bool on = record_switch(save, f.sw.value);
         const float now = ldf32(model + kModelTransY);
-        if (w.bgw != bgw || w.model != model || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
+        if (w.bgw != bgw || w.model != model || w.with != with || (!w.bad && std::fabs(now - float(w.motion.offset)) > 0.01f)) {
             // a room just loaded (or a save state): read its water and put it where the switch says, at once
             w = WaterRoom{};
-            w.bgw = bgw, w.model = model;
+            w.bgw = bgw, w.model = model, w.with = with;
+            if (carries && !with) LOG("[mod-stages] %s room %u: its with_water materials have no model 2 (a stage built before with_water: rebuild it)", b->info.id.c_str(), r.room);
             std::string why;
             if (!std::isfinite(now) || !read_water(w, now, why)) {
                 w.bad = true;

@@ -151,6 +151,7 @@ struct Room {
         bool scroll = false;
         std::string blend;       // "alpha" or "add": drawn blended over what is behind ("" as its kit material)
         std::string moves_like;  // a kit material whose texture animation the copy plays ("" its own kit material's)
+        bool with_water = false; // "with_water": part of the room's moving water: drawn by the model the port moves with it
         bool operator==(const ExtraMaterial&) const = default;
     };
     std::map<std::string, ExtraMaterial> extra_materials;
@@ -725,7 +726,7 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 std::set<std::string> pictures;
                 for (const auto& [name, xv] : xs.object) {
                     Room::ExtraMaterial x;
-                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like", "scroll"}) || xv.get("from").type != Value::String ||
+                    if (!texture_name(name) || xv.type != Value::Object || !keys(xv, {"from", "textures", "blend", "moves_like", "scroll", "with_water"}) || xv.get("from").type != Value::String ||
                         xv.get("from").text.empty() || xv.get("from").text.size() > 64 || xv.get("textures").type != Value::Object ||
                         xv.get("textures").object.empty() || xv.get("textures").object.size() > kMaxExtraTextures)
                         return why = rat + shape, false;
@@ -733,6 +734,10 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                     if (const Value& b = xv.get("blend"); b.type != Value::Null) {
                         if (b.type != Value::String || (b.text != "alpha" && b.text != "add")) return why = rat + "extra material " + name + ": blend is \"alpha\" or \"add\"", false;
                         x.blend = b.text;
+                    }
+                    if (const Value& ww = xv.get("with_water"); ww.type != Value::Null) {
+                        if (ww.type != Value::Bool) return why = rat + "extra material " + name + ": with_water is true or false", false;
+                        x.with_water = ww.boolean;
                     }
                     if (const Value& m = xv.get("moves_like"); m.type != Value::Null) {
                         if (m.type != Value::String || m.text.empty() || m.text.size() > 64) return why = rat + "extra material " + name + ": moves_like names a kit material", false;
@@ -1024,6 +1029,8 @@ inline bool parse(const Value& m, std::vector<Stage>& out, std::string& why, boo
                 if (r.kit_ground) return why = rat + "a kit room used as it is (\"ground\": \"kit\") has no \"water\": the water must be the ground model's col_water", false;
                 if (std::string w; !parse_water(rv.get("water"), r.water, w)) return why = rat + w, false;
             }
+            for (const auto& [k, x] : r.extra_materials)  // a light layer on the water moves with it: only where the room's water moves
+                if (x.with_water && !r.water.given) return why = rat + "extra material " + k + ": with_water needs the room's \"water\" (water that moves on a switch)", false;
             if (const Value& cams = rv.get("cameras"); cams.type != Value::Null) {  // camera zones (mod_stages_cameras.h)
                 if (cams.type != Value::Array || cams.array.size() > kMaxCameraZones)
                     return why = rat + "cameras must be a list of up to " + std::to_string(kMaxCameraZones) + " camera zones", false;
@@ -1644,6 +1651,7 @@ inline Value recipe(const Stage& s, const std::string& name, const std::map<std:
                 }
                 if (!x.blend.empty()) e["blend"] = x.blend;
                 if (!x.moves_like.empty()) e["moves_like"] = x.moves_like;
+                if (x.with_water) e["with_water"] = Value(true);  // (only when set: other rooms' recipes stay the same bytes)
                 xs[name] = e;
             }
         }

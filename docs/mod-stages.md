@@ -1082,7 +1082,16 @@ dungeons place one), with a map event of the stage written as the gates' are (se
   the water moves without the shot. Like the game's tag, it also waits out the first moments after Link arrives in the
   room: a switch that comes on as he lands (a floor switch under a spawn point) moves the water without the shot, and
   the shot never plays later (the water has already moved).
-- One water per room, and the room's water all moves together (every `col_water` face and the kit's water layer).
+- One water per room, and the room's water all moves together (every `col_water` face, the kit's water layer and the
+  extra materials marked `"with_water": true`).
+- Something else drawn on the water (a light layer of your own over the surface, a copy of the kit's lit pool
+  material `lambert103_v` with your picture, `"blend": "add"`) moves with it when its extra material says
+  `"with_water": true`. The builder draws those copies as the room's model 2, and the port moves models 1 and 2 by the same
+  height, as the game moves a moving water's model with its collision. On a mod stage a room's models 2 and 3 are drawn
+  over model 1 (the BG actor takes Omori's order: 0, 3, 2, 1), so a blended layer of model 2 lies over the water. The room's ground then uses
+  one model more (a room has four at most: its ground's kit models, the water layer and this one); `rebuild_stage`
+  notes `with_water_triangles` in the room's water. A stage built before this keeps them at the modelled height (the
+  log says so): rebuild it.
 - Not in a kit room used as it is (`"ground": "kit"`): its water is the game's own.
 - Check reports a room's water without `col_water`, a `level` too close to (or too far from) the modelled height, and a
   switch nothing sets. `rebuild_stage` notes each room's water: its modelled height, its level and how far it
@@ -1569,7 +1578,9 @@ textures.
   once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
 - `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
   light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
-  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  solid world, with blending on and without writing depth or testing alpha, and over the other translucent surfaces of
+  its model (a model's blended copies come first in it: the game draws a model's translucent materials in the reverse of
+  their order, the room's models likewise, model 0's last). For `"alpha"`, take a `from` whose shader passes
   the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
   Up to 30 blended extra materials a room (Windfall has 30 blended materials).
 - `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling
@@ -1588,6 +1599,11 @@ textures.
   always moves.
   Up to 8 a room (Nintendo's most). Example:
   `"water": {"from": "E3mR00jimen1_v", "textures": {"Txm_DDR00jm01": "assets/water.png"}, "scroll": {"v": 0.4, "wobble": {"u": 0.06, "seconds": 3}}}`.
+- `"with_water": true` makes the copy part of the room's moving water (see
+  [Water that drains and fills](#water-that-drains-and-fills)): a light layer, foam or reflections drawn on the water
+  go down and up with it. Only in a room with `water`, and for a copy of a material of another kit model than the
+  water layer's (a copy of the water layer's own material moves with it anyway); all of a room's `with_water` copies
+  come from one kit model.
 - Not for `"ground": "kit"` (the kit room as it is has no ground model of yours).
 - Keep the pictures out of `assets/` and `textures/` if the package must also run on a port older than this
   feature: there, a code mod's package counts every PNG in those folders as a HUD texture (see the

@@ -2248,6 +2248,29 @@ int main() {
         assert(refused(R"("seconds": 4)", R"("seconds": 40)", "0.5 to 20"));
         assert(refused(R"("target": {"x": 0, "y": -100, "z": 0})", R"("target": {"x": 0, "y": 590, "z": 1200})", "50 units"));
         assert(refused(R"("ground": "assets/b.glb")", R"("ground": "kit")", "kit room"));
+        // a light layer on the water (an extra material marked with_water): kept, written to the builder's recipe, only with
+        // the room's moving water
+        {
+            std::string t = pool;
+            const std::string at = R"("ground": "assets/pool.glb",)";
+            t.replace(t.find(at), at.size(), at + R"( "extra_materials": {"water_light": {"from": "lambert103_v", "textures": {"R_02water18": "stage-tex/l.png"}, "blend": "add", "with_water": true}},)");
+            std::vector<Stage> o;
+            std::string why;
+            if (!parse(parse_json(t), o, why)) fprintf(stderr, "with_water: %s\n", why.c_str());
+            assert(parse(parse_json(t), o, why) && o[0].rooms[0].extra_materials.at("water_light").with_water);
+            const Value r2 = recipe(o[0], "Zpool000", {{"pool", "Zpool000"}}, [](const std::string& p) { return p; });
+            assert(r2.get("rooms").array[0].get("extra_materials").get("water_light").get("with_water").boolean);
+            std::string u = t;
+            u.replace(u.find(R"("with_water": true)"), 18, R"("with_water": 1)");
+            assert(!parse(parse_json(u), o, why) && why.find("with_water is true or false") != std::string::npos);
+            std::string dry = t;  // room 1 has water too: take the water off room 0
+            const std::string wat = R"(,
+             "water": {"switch": "drain", "level": -150, "speed": 1.5,
+                       "camera": {"position": {"x": 0, "y": 600, "z": 1200}, "target": {"x": 0, "y": -100, "z": 0}, "seconds": 4}})";
+            assert(dry.find(wat) != std::string::npos);
+            dry.erase(dry.find(wat), wat.size());
+            assert(!parse(parse_json(dry), o, why) && why.find("with_water needs the room's") != std::string::npos);
+        }
         // Check: the water's switch is read (no "nothing reads" warning on the plate); its col_water and how far it moves
         std::vector<float> pos = {-5, 0, -5, 5, 0, -5, 5, 0, 5, -5, 0, 5};
         const std::vector<uint32_t> quad = {0, 2, 1, 0, 3, 2};
