@@ -64,6 +64,13 @@ public final class SetupRestartPolicy {
         }
     }
 
+    /** setup.log's line for a stage event: "stage compile complete (peak memory so far: setup worker 161 MB, largest
+     *  finished child 215 MB)"; memory {worker, largest child} in bytes, or null. */
+    public static String stageLine(String stage, String state, long[] memory) {
+        return "stage " + stage + " " + state + (memory == null ? "" : " (peak memory so far: setup worker " + (memory[0] >> 20) +
+            " MB, largest finished child " + (memory[1] >> 20) + " MB)");
+    }
+
     /** The setup screen's text for a stop after MAX_KILLS ends in `stageLabel`. */
     public static String message(Record record, String stageLabel, String why) {
         return "Android ended setup " + record.kills + " times while it was at “" + stageLabel + "”" +

@@ -213,7 +213,7 @@ public class SetupService extends Service {
                 if (reason == null && new File(job, ModelsStep.SCREEN).exists()) reason = ModelsStep.SCREEN_REASON;
                 // (#999) stopped after Android ended setup again and again: waits for Continue
                 if ("manual".equals(reason) && new File(job, SetupRestartPolicy.STOPPED).exists()) reason = SetupRestartPolicy.REASON;
-                if (running) logStage();
+                logStage();
                 if (!java.util.Objects.equals(reason, loggedReason)) {
                     Log.i("wwhd-setup", (reason == null ? "resume" : "pause: " + reason) + " (" +
                         SetupPolicy.readings(thermal, temperature, hottestCore) + ", battery " + battery + "%, charging " + charging +
@@ -251,20 +251,36 @@ public class SetupService extends Service {
 
     private String loggedStage;
     /** (#999) Setup's stage changes into setup.log, with the setup worker's memory high-water marks so far. */
+    private final java.util.Set<String> loggedDone = new java.util.HashSet<>();
+    private static long[] memory(JSONObject resources) {
+        return resources == null ? null : new long[] {resources.optLong("worker_peak_rss_bytes"), resources.optLong("largest_reaped_child_peak_rss_bytes")};
+    }
     private void logStage() {
         try {
             File progress = new File(job, "state.json");
+            if (!running) return;
             if (!progress.isFile()) return;
             JSONObject state = SetupStore.read(progress);
+            // every stage the setup worker finished since the last look (its "stages" record: the tick looks once a second,
+            // a quick stage starts and ends between two looks), then the stage it is at now
+            JSONObject stages = state.optJSONObject("stages");
+            if (stages != null) {
+                java.util.Iterator<String> names = stages.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
+                    JSONObject done = stages.optJSONObject(name);
+                    if (done == null || !loggedDone.add(name)) continue;
+                    SetupLog.line(this, SetupRestartPolicy.stageLine(name, done.optString("state", "complete"),
+                        memory(done.optJSONObject("resources"))));
+                }
+            }
             JSONObject event = state.optJSONObject("last_event");
             if (event == null || !event.has("stage")) return;
             String now = event.optString("stage") + " " + event.optString("state", "");
-            if (now.equals(loggedStage) || event.optString("state", "").isEmpty()) return;
+            if (now.equals(loggedStage) || event.optString("state", "").isEmpty() || loggedDone.contains(event.optString("stage"))) return;
             loggedStage = now;
-            JSONObject resources = state.optJSONObject("resources_latest");
-            SetupLog.line(this, "stage " + now + (resources == null ? "" : " (peak memory so far: setup worker " +
-                (resources.optLong("worker_peak_rss_bytes") >> 20) + " MB, largest finished child " +
-                (resources.optLong("largest_reaped_child_peak_rss_bytes") >> 20) + " MB)"));
+            SetupLog.line(this, SetupRestartPolicy.stageLine(event.optString("stage"), event.optString("state", ""),
+                memory(state.optJSONObject("resources_latest"))));
         } catch (Exception failure) {
             Log.w("wwhd-setup", "setup.log: cannot read the stage", failure);  // (the emulator run logged no stage lines)
         }
@@ -334,6 +350,8 @@ public class SetupService extends Service {
             updateNotification();
             return;
         }
+        loggedDone.clear();
+        loggedStage = null;
         SetupStore.write(new File(active, SetupRestartPolicy.ACTIVE), new JSONObject().put("schema", 1)
             .put("started", System.currentTimeMillis()).put("pid", android.os.Process.myPid()));
         SetupRestartPolicy.Record chain = restarts(active);
