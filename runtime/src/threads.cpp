@@ -2598,6 +2598,37 @@ static void sync_loads_trace(uint64_t step, const char* when) {
     }
     LOG("[synctrace] step %llu %s: %d parked idle;%s", (unsigned long long)step, when, parked, out.empty() ? " all idle" : out.c_str());
 }
+// the game's audio threads: idle when parked on an empty message queue, an event, a sleep queue or a sleep
+static bool audio_threads_idle() {
+    static const char* const kNames[] = {"JASThread", "nw::snd::SoundThread", "nw::snd::TaskThread", "AudioDrcVsCtrlSubCoreThread", "DVDThread A"};
+    std::lock_guard<std::mutex> lk(g_threads_mutex);
+    for (auto& [g, t] : g_threads) {
+        if (!t->started || t->exited || t->service) continue;
+        std::string name = thread_name(t);
+        name = name.substr(0, name.rfind('@'));
+        if (std::find(std::begin(kNames), std::end(kNames), name) == std::end(kNames)) continue;
+        if (t->wst.load() != kParked) return false;
+        if (t->wait_kind == W_MSG_RECV) {
+            HQueue* q = g_queues.get(t->wait_obj);
+            std::lock_guard<std::mutex> ql(q->m);
+            if (!q->msgs.empty()) return false;
+        } else if (t->wait_kind != W_EVENT && t->wait_kind != W_SLEEPQ && t->wait_kind != W_SLEEP) {
+            return false;
+        }
+    }
+    return true;
+}
+bool audio_idle_wait(int max_us) {
+    const auto t0 = std::chrono::steady_clock::now();
+    // (one short park first: a callback's message is taken by its thread only once that thread has run)
+    // (host sleeps: the caller is a service thread outside guest code, it holds no core)
+    std::this_thread::sleep_for(std::chrono::microseconds(20));
+    while (!audio_threads_idle()) {
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(max_us)) return false;
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    return true;
+}
 static void sync_loads_wait_inner(uint64_t step);
 void sync_loads_wait(uint64_t step) {
     sync_loads_trace(step, "before");
