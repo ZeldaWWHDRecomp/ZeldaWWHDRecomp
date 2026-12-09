@@ -39,6 +39,11 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Android: building the decomp version no longer stops with "not available on Android"** (#1021). Its first step
+  makes an image of your game with a small Python tool, started through a few lines of `python -c`; the app runs the
+  setup's Python tools inside itself, but not that form, so it tried to start the app's Python as a program and stopped.
+  It now runs that form inside the app too, the source listing for shared build folders lists the files itself when
+  there is no git, and a program the app cannot run is named first in the message, with the tool that asked for it.
 - **Android: making a randomized game works again** (#1011). The translation stopped with "unexpected subprocess requested
   by translation": the app took only the plain and code-mod translator commands, not the randomized game's (and the
   decomp release's) extra arguments. They are now checked by their parts.
