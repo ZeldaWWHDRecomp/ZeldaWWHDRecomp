@@ -21,6 +21,32 @@ struct DescriptorRankPlan {
 };
 DescriptorRankPlan make_descriptor_rank_plan(const LatteDecompilerShaderResourceMapping& mapping,
                                              const LatteDecompilerShader& shader);
+// Pre-flattened uniform packing plan built once per Shader (avoids per-16B pointer chasing and 18-slot scans).
+struct UniformCopySpan {
+    uint32_t srcOffset;  // register spans: word offset from aluBase; buffer spans: byte offset into UBO
+    uint32_t dstOffset;  // byte offset into support buffer
+    uint32_t bytes;
+};
+struct UniformBufferGroupPlan {
+    uint32_t bankWordOffset;  // group.kcacheBankIdOffset / 4
+    uint32_t maxEntryEnd;     // max(entry.indexOffset + 16)
+    uint32_t spanStart;
+    uint32_t spanCount;
+};
+struct UniformPackPlan {
+    bool built = false;
+    uint32_t bufferSize = 16;
+    uint16_t activeUniformBlockMask = 0;
+    uint32_t texScaleMask = 0;
+    uint32_t texLodBiasMask = 0;
+    bool usesDynamicPackRegs = false;
+    bool usesScale = false;
+    bool usesAlu = false;
+    bool usesBufferGroups = false;
+    std::vector<UniformCopySpan> regSpans;
+    std::vector<UniformCopySpan> bufSpans;
+    std::vector<UniformBufferGroupPlan> bufGroups;
+};
 // Metadata uses the decompiler's original binding numbers and std140 byte offsets.
 // Vertex descriptors occupy set 0, pixel descriptors set 1. Device modules are
 // created by the draw backend; this cache owns only translation and SPIR-V.
@@ -43,6 +69,7 @@ struct Shader {
     LatteDecompilerShaderResourceMapping mapping;
     DescriptorRankPlan descriptorRanks;
     LatteDecompilerOutputUniformOffsets uniforms;
+    UniformPackPlan uniformPlan;
     SpirvWords spirvWords; // shared with the SPIR-V disk cache entry
     std::shared_ptr<ShaderBinary> binary; // CPU result; immutable metadata is already published
     std::string glsl; // Mutable translation scratch, released once the compile is requested.

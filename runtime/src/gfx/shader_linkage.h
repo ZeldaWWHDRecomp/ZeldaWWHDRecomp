@@ -40,13 +40,26 @@ inline size_t gather_shader_linkage(const uint32_t* regs, bool vertex, const Lat
         if (fetch)
             for (const auto& group : fetch->bufferGroups) attributes += group.attribCount;
         if (attributes <= 4 * 32) {
+            uint8_t semanticLoc[256];
+            if (attributes > 0) {
+                std::memset(semanticLoc, 0xFF, sizeof(semanticLoc));
+                for (int f = 31; f >= 0; --f) {
+                    const uint32_t s = regs[mmSQ_VTX_SEMANTIC_0 + f];
+                    if (s < 256) semanticLoc[s] = uint8_t(f);
+                }
+            }
             uint32_t packed = 0, bytes = 0;
             if (fetch)
                 for (const auto& group : fetch->bufferGroups)
                     for (int i = 0; i < group.attribCount; ++i) {
+                        const uint32_t sem = group.attrib[i].semanticId;
                         uint32_t location = 0xFF;
-                        for (uint32_t f = 0; f < 32; ++f)
-                            if (regs[mmSQ_VTX_SEMANTIC_0 + f] == group.attrib[i].semanticId) { location = f; break; }
+                        if (sem < 256) {
+                            location = semanticLoc[sem];
+                        } else {
+                            for (uint32_t f = 0; f < 32; ++f)
+                                if (regs[mmSQ_VTX_SEMANTIC_0 + f] == sem) { location = f; break; }
+                        }
                         packed |= location << (8 * (bytes++ & 3));
                         if ((bytes & 3) == 0) { out[count++] = packed; packed = 0; }
                     }
