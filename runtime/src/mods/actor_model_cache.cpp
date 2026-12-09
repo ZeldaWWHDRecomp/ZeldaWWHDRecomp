@@ -114,7 +114,7 @@ std::string prepare_once(const std::string& mod,const story_notebook::ManifestMo
     if(model.kind=="skinned"){
         skinned_models::ModelInfo skin;if(!skinned_models::validate_glb(bytes,skin,why,static_models::limits(model.high)))exception_report::raise("Invalid skinned model source ("+why+")");
         if(!skinned_models::textures(model,package_dir,bytes,skin,model.high?&pictures:nullptr,why))exception_report::raise("Invalid skinned model ("+why+")");
-        info=skin;rig.joint_names=skin.joint_names;rig.joint_parents=skin.joint_parents;rig.joint_look_compatible=skin.joint_look_compatible;rig.high=model.high;rig.reach=skin.reach;
+        info=skin;rig.joint_names=skin.joint_names;rig.joint_parents=skin.joint_parents;rig.joint_look_compatible=skin.joint_look_compatible;rig.joint_step=skin.joint_step;rig.high=model.high;rig.reach=skin.reach;
         for(unsigned i=0;i<skin.material_names.size();++i){mod_actor::ModelRig::Material m;m.name=skin.material_names[i];
             // a detailed model has one native material per part, another one per material (skinned_actor_model.py)
             if(model.high){for(unsigned p=0;p<skin.primitive_materials.size();++p)if(skin.primitive_materials[p]==i)m.slots.push_back(p);}else m.slots.push_back(i);

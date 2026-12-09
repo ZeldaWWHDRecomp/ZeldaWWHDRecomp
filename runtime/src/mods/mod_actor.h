@@ -42,7 +42,9 @@ bool camera_framed(std::string& mod,std::string& actor,uint32_t& type,bool& lock
 struct ModelRig {std::vector<std::string> joint_names;std::vector<int> joint_parents;std::vector<bool> joint_look_compatible;
     struct Material {std::string name;std::vector<unsigned> slots;look::Material look;};
     struct Texture {std::string id;int32_t offset=0;};
-    std::vector<Material> materials;std::vector<Texture> textures;std::vector<int32_t> ramps;bool high=false;float reach=0;};  // reach: how far the skin is from its bones at most
+    std::vector<Material> materials;std::vector<Texture> textures;std::vector<int32_t> ramps;bool high=false;float reach=0;  // reach: how far the skin is from its bones at most
+    std::vector<bool> joint_step;  // keyed STEP in a clip (a face's painted states): never crossfaded at a clip change
+};
 struct Identity {std::string mod,id;uint32_t token=0,process_id=0;};
 struct State {
     story_notebook::WorldPoint position,rotation;float collision_radius=0,collision_height=0;

@@ -349,6 +349,7 @@ void pose_done(uint32_t a,uint32_t morf){
         const float scale=number(a+0x330+k*4);number(a+0x34C+k*4,(low-d->rig.reach)*scale);number(a+0x358+k*4,(high+d->rig.reach)*scale);}}
     pass.actor=0;
 }
+void step_joint(uint32_t a,uint32_t morf,unsigned i);  // (below morph_from)
 void post_joint(Cpu*c){
     const uint32_t self=c->r[3],a=self?ld32(self+4):0,index=c->r[4];
     if(valid_actor(a)){const auto*d=declaration(a);const uint32_t rig=rig_block(a);const bool head=int(index)==d->head,upper=int(index)==d->upper;const uint32_t morf=ld32(a+Morf),quaternions=morf?ld32(morf+0xAC):0;
@@ -356,6 +357,7 @@ void post_joint(Cpu*c){
             if(look_bounds::project(input,reference,(head?limits.yaw_degrees:limits.upper_yaw_degrees)*motion::Pi/180,limits.pitch_degrees*motion::Pi/180,head,output)){for(unsigned k=0;k<4;++k)if(output[k]!=input[k])number(at+4*k,float(output[k]));}
             else {if(!std::all_of(reference.begin(),reference.end(),[](double v){return std::isfinite(v);}))reference={0,0,0};const auto fallback=look_bounds::quaternion(reference);for(unsigned k=0;k<4;++k)number(at+4*k,float(fallback[k]));}
         }
+        if(morf&&index<d->rig.joint_step.size()&&d->rig.joint_step[index])step_joint(a,morf,index);
         if(rig&&ld32(rig+Posed)&&morf)pose_joint(a,*d,rig,morf,index);
     }c->r[3]=1;
 }
@@ -495,6 +497,26 @@ void morph_from_put(uint32_t a,uint32_t morf){  // before a calc of the actor's 
     std::memcpy(mem::ptr(q),it->second.quats.data(),it->second.quats.size());std::memcpy(mem::ptr(t),it->second.transforms.data(),it->second.transforms.size());
     number(morf+0xB4,0.f);
 }
+// A STEP-keyed joint (a face's painted state, ModelRig::joint_step) at a clip change: the crossfade (morph_from) would move it
+// halfway from the held pose to the clip's, and two states that swap places (open eyes out of the head, shut eyes into it)
+// both sit inside the head for the blend: a blank face for its frames. The game changes such faces at once (an NPC's btp
+// pattern is never blended), so the joint takes the clip's own place: the blended value is from + (clip - from) * weight,
+// so clip = from + (blended - from) / weight. On the first draw (weight 0) it keeps the held place; one frame later it is
+// the clip's.
+void step_joint(uint32_t a,uint32_t morf,unsigned i){
+    static const bool blend=[]{const char*v=std::getenv("WWHD_STEP_JOINTS_BLEND");return v&&*v=='1';}();  // test aid: blended as before
+    if(blend)return;
+    const auto it=morph_from.find(a);if(it==morph_from.end()||it->second.process!=ld32(a+4))return;
+    const float w=number(morf+0xB0);if(!(w>1e-3f)||!(w<1.f)||it->second.transforms.size()<size_t(i+1)*32)return;
+    auto be=[&](size_t at){const uint8_t* p=it->second.transforms.data()+at;return u32_as_f32(uint32_t(p[0])<<24|uint32_t(p[1])<<16|uint32_t(p[2])<<8|p[3]);};
+    auto l=read_local(morf,i);
+    for(unsigned k=0;k<3;++k){
+        const float from_t=be(size_t(i)*32+0x14+4*k),from_s=be(size_t(i)*32+4*k);
+        l.translation[k]=from_t+(l.translation[k]-from_t)/w;
+        l.scale[k]=from_s+(l.scale[k]-from_s)/w;
+    }
+    write_local(morf,i,l);
+}
 bool animate(Cpu*c,uint32_t a,const std::string&clip,float blend,bool loop,const Playback& how={}){
     KeepCpu keep(c);
     auto*d=declaration(a);const auto it=std::find(d->clips.begin(),d->clips.end(),clip);const uint32_t morf=ld32(a+Morf);
@@ -597,6 +619,7 @@ if(data&&d->skinned){
     auto idle=std::find(d->clips.begin(),d->clips.end(),d->spec.animation.empty()?"idle":d->spec.animation);const size_t clip=idle==d->clips.end()?0:size_t(idle-d->clips.begin());
     const uint32_t animation=d->clips.empty()?0:call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1+uint32_t(clip)});
     const uint32_t morf=(animation||d->clips.empty())?create_morf(c,data,animation):0;st32(a+Morf,morf);st32(a+ClipIndex,d->clips.empty()?0xFFFFFFFFu:uint32_t(clip));st32(a+ClipLoop,1);if(morf&&d->head>=0){st32(morf+0xC0,a+LookObject);st32(morf+0xC4,a+PostObject);}
+    else if(morf&&std::find(d->rig.joint_step.begin(),d->rig.joint_step.end(),true)!=d->rig.joint_step.end())st32(morf+0xC4,a+PostObject);  // step joints (a face) need the per-bone call too
     if(morf&&ld32(morf+0xA8)&&ld32(morf+0xAC)&&!ld32(morf+0xBC))model=ld32(morf+0x90);
 }else if(data)model=call(c,GC(0x025E38E0),{data,0x80000});if(model)if(const auto*piece=piece_draw(*d)){uint32_t second=0;if(piece->second_index>0){second=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(piece->second_index)});const uint32_t m2=second?call(c,GC(0x025E38E0),{second,0x80000}):0;if(!m2){result(c,0);return;}st32(a+PieceSecond,m2);}if(piece->animation>0&&!piece_animation_create(c,a,piece->animated==0?data:second,uint32_t(piece->animation))){result(c,0);return;}}uint32_t after=heap_free(c,current);LOG("[mod_actor] %s:%s model heap=%08X free_before=%u free_after=%u model_bytes=%u",d->mod.c_str(),d->spec.model.c_str(),current,before,after,before>=after?before-after:0);st32(a+Model,model);st32(a+0x368,model);st32(a+0x348,model?model+0xC8:0);if(d->visual_role==2&&model){const uint32_t animation=call(c,GC(0x026066C4),{ld32(GD(0x101F4F28)),a+Safe,uint32_t(d->index)+1});const uint32_t btk=animation?call(c,GC(0x025E7C6C),{0}):0;st32(a+0x854,btk);c->f[1].ps0=1;if(!btk||!call(c,GC(0x025E7CE0),{btk,data,animation,1,2,0,0xFFFFFFFFu,0})){result(c,0);return;}const uint32_t play=call(c,GC(0x025200D4),{});number(btk+4,play?float(ld16(play+GI(0x5D00))%100):0.f);}if(d->spec.water_object()&&!water_step(c,a,*d,true)){result(c,0);return;}transform(a);const auto proof_kind=story_world_collision::proof::selected(d->mod,d->spec);const bool proof_ok=model&&story_world_collision::proof::heap_create(c,a,proof_kind,call)&&(!d->spec.world_object()||(d->collision&&story_world_collision::native::heap_create(c,a,*d->collision,d->fingerprint,call)))&&mod_actor_body::heap_create(c,body_context(a,*d))&&(!ld32(a+Morf)||rig_create(c,a));result(c,proof_ok);}
 void create(Cpu*c){uint32_t a=c->r[3];auto*d=declaration(a);if(!d){result(c,5);return;}if(!ld8(a+0x3AA)){call(c,GC(0x025D4ED0),{a});std::memset(mem::ptr(a+Phase),0,Size-Phase);if(d->spec.combat_enabled){combat::State state;if(!combat::initialize(state,combat_config(*d))){result(c,5);return;}write_combat(a,state);const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());}if(d->spec.carry_enabled){carry::State state;state.pid=ld32(a+4);write_carry(a,state);const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());}if(d->visual_role){const auto captured=story_actors::identity::record(d->fingerprint);std::memcpy(mem::ptr(a+CombatIdentity),captured.data(),captured.size());const float scale[]={d->spec.scale.x,d->spec.scale.y,d->spec.scale.z};for(unsigned i=0;i<3;++i)number(a+0x330+i*4,scale[i]);if(d->visual_role==1)number(a+0x364,kDistantCullFar);}if(!d->visual_role)if(const float far=story_notebook::cull_far_of(d->spec,d->skinned,kGroundCullFar);far>0){number(a+0x364,far);if(d->spec.cull_far>0)LOG("[mod_actor] %s:%s draws up to cull_far %.0f",d->mod.c_str(),d->spec.id.c_str(),double(far));}

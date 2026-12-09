@@ -53,7 +53,10 @@ int main(){skinned_models::ModelInfo info;std::string why;Fixture f;auto valid=[
     x=f;add_primitive(x,1);add_primitive(x,2);add_texture(x,1,256,256);add_texture(x,2,512,256);assert(valid(x)&&info.images.size()==3&&info.texture_bytes==size_t(256*256*4+512*256*4+64*8*4));
     x=f;add_primitive(x,1);add_primitive(x,2);add_texture(x,1,512,512);add_texture(x,2,512,256);bad(x);assert(why.find("1 MiB")!=std::string::npos);
     x=f;assert(valid(x)&&info.images.size()==1&&x.glb()[info.images[0].offset]==137&&info.images[0].offset==info.image_offset);
-    x=f;x.clip();assert(valid(x)&&info.clips.size()==1&&info.clips[0].name=="idle"&&info.clips[0].frames==31&&info.maximum[0]>299);x.doc["animations"].array[0]["samplers"].array[0]["interpolation"]="CUBICSPLINE";bad(x);
+    x=f;x.clip();assert(valid(x)&&info.clips.size()==1&&info.clips[0].name=="idle"&&info.clips[0].frames==31&&info.maximum[0]>299);
+    // a STEP-keyed channel marks its joint (a face's painted state: never crossfaded at a clip change); LINEAR does not
+    assert(info.joint_step==std::vector<bool>({false,false}));
+    x=f;x.clip();x.doc["animations"].array[0]["samplers"].array[0]["interpolation"]="STEP";assert(valid(x)&&info.joint_step==std::vector<bool>({false,true}));x.doc["animations"].array[0]["samplers"].array[0]["interpolation"]="CUBICSPLINE";bad(x);
     x=f;x.clip();x.doc["animations"].array[0]["channels"].array[0]["target"]["path"]="scale";bad(x);x=f;x.clip("Bad Name");bad(x);x=f;x.clip("idle",31);bad(x);x=f;x.clip("idle",30);assert(valid(x)&&info.clips[0].frames==901);x=f;x.clip();x.doc["animations"].array.push_back(x.doc["animations"].array[0]);bad(x);x=f;x.clip();x.doc["animations"].array[0]["extensions"]=mods::json::parse("{\"ignored\":{}}");bad(x);
     x=f;x.clip();const auto time=size_t(x.doc.get("animations").array[0].get("samplers").array[0].get("input").number);x.put(x.offset(time)+4,0);bad(x);x=f;x.clip();x.doc["animations"].array[0]["channels"].array[0]["target"]["node"]=0;bad(x);
     x=f;x.doc["skins"].array[0]["joints"].array.resize(33,Value(1));bad(x);
