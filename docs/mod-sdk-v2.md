@@ -1075,6 +1075,30 @@ game's items only, and the buttons keep the game's items. Turning your mod on ag
 back. To draw an item in the game's own places and buttons, the port lends it one of the game's
 unused item numbers for that save file; the game's data never refers to these numbers.
 
+## Item modes
+
+A mod can give one of the game's items a mode of its own, as the Hero's Bow has its fire, ice and light arrows. v1: the
+Boomerang. A mode is an item of the manifest with `"mode_of"`:
+
+```json
+{"id": "rime-boomerang", "name": "Frost", "description": "The Boomerang's frost mode: ...",
+ "icon": "assets/frost_overlay.png", "mode_of": {"item": "boomerang", "tint": "#a6d8ff"}}
+```
+
+- **Unlocking.** Owning the item unlocks the mode: give it as any item (`wwhd_item_give`, a chest's `item:<id>`, a quest's
+  reward). It is never in the Delivery Bag and has no `use`, `stack` or `hold_up`. Its get caption shows its name and
+  description. A save that had the item before it became a mode keeps it: it leaves the bag (and any button), and the mode
+  is unlocked.
+- **Switching.** While Link aims the Boomerang (its ready pose), ZR (the game's "R" action, as for the arrows) says
+  **Switch** and switches: the Boomerang's own mode, then each unlocked mode in turn, then its own again; the ice
+  arrow's sound for a mode, the bow's click for its own. The mode lasts for the session, as the game keeps the arrow type.
+- **The icon.** While a mode is on, the Boomerang's icon on X, Y and R, in the item menu and in the item ring is the mode's:
+  the game's own icon from the player's game files, turned toward `"tint"` (its shading kept; default white: a pale
+  version), with the item's `"icon"` drawn over it (your picture: frost, sparks; transparent where the game's icon should
+  show). Nothing of the game's icon is in your package.
+- **What the mode does** is the mod's: `wwhd_item_mode_is("<id>")` returns 1 while that mode is on (0 while it is not, or
+  while it is locked), and the mod acts on the Boomerang's throws as it likes.
+
 ## The story notebook
 
 With several story mods on, the player needs to know what each of them asks for. Wind Waker has

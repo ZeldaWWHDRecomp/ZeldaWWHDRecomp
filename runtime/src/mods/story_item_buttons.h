@@ -50,4 +50,6 @@ void store_selection(Cpu* c);        // hdMenuItem_c::storeSelection(this, key, 
 void meter_probe(Cpu* c);            // dMeter_loadItemTextureHD(meter, btn): research aid, logs only
 }  // namespace hooks
 
+// The HUD's X, Y and R icons are taken again (an item mode's icon changed: item_modes.h)
+void refresh_item_icons();
 }  // namespace story_item_buttons

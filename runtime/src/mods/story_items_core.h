@@ -86,14 +86,22 @@ public:
     // Adds n (up to `stack`). A new item goes to the first free place of the extra pages; `placed`
     // tells whether it has one (false: the pages are full, it is kept without a place). Returns the
     // new count, or -1 when the record block has no room.
-    int give(uint16_t key, unsigned n, uint8_t stack, bool& placed) {
-        placed = place(key) != 0;
+    // `bag` false (a mode): counted only, never placed
+    int give(uint16_t key, unsigned n, uint8_t stack, bool& placed, bool bag = true) {
+        placed = !bag || place(key) != 0;
         const unsigned have = count(key), cap = stack ? (stack < kMaxCount ? stack : kMaxCount) : 1;
         const unsigned now = have + n < cap ? have + n : cap;
         if (now == have) return int(have);
         if (!b_.set(kRecordItemCount, key, uint8_t(now))) return -1;
-        if (!have) placed = place_on_pages(key);
+        if (!have && bag) placed = place_on_pages(key);
         return int(now);
+    }
+    // its place, pool number and buttons forgotten (the count stays); true when it had any
+    bool unplace(uint16_t key) {
+        bool had = false;
+        for (uint8_t kind : {kRecordItemPlace, kRecordItemNumber, kRecordItemButtons})
+            if (b_.get(kind, key)) had = true, b_.erase(kind, key);
+        return had;
     }
     // Takes n away; the last one removes every record of the item (its place, number and buttons
     // become free). Returns the new count, or -1 when Link has fewer than n.

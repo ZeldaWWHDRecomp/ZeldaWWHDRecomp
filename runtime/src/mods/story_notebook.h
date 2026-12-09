@@ -172,4 +172,6 @@ void ship_force_message(Cpu* c);  // daShip_c::checkForceMessage()
 void ship_talk_init(Cpu* c);      // daShip_c::procTalk_init()
 }  // namespace hooks
 
+// itemForSlot's frame for a game item in a mode (item_modes::frame_for; -1: the game's)
+void set_mode_frame(int (*frame)(uint32_t item));
 }  // namespace story_notebook
