@@ -292,6 +292,7 @@ WWHD_HOOK(0x02000000, all_services, (void)) {
     wwhd_log_int("step", (int)wwhd_logic_step());
     wwhd_file_write("progress.bin", p, 64);
     wwhd_file_read("progress.bin", p, 64);
+    wwhd_log_int("asset", wwhd_asset_read("assets/theme.rmc", 0, p, 64));
     if (wwhd_mail_send("hello", "A friend", "Text") == WWHD_MAIL_WAITING) wwhd_log("sent");
     wwhd_log_int("letter", wwhd_mail_state("hello"));
     if (wwhd_chart_give("tale") == WWHD_CHART_OWNED) wwhd_log("given");
@@ -324,7 +325,7 @@ WWHD_HOOK(0x02000000, all_services, (void)) {
             for address, (kind, name) in t.imports.items():
                 if kind == "svc":
                     self.assertIn("c->pc = 0x%08Xu;" % address, translated, name)
-            for name in ("wwhd_audio_open","wwhd_audio_submit","wwhd_audio_available","wwhd_audio_close","wwhd_audio_epoch","wwhd_file_write","wwhd_hud_register","wwhd_hud_emit","wwhd_hud_texture",
+            for name in ("wwhd_audio_open","wwhd_audio_submit","wwhd_audio_available","wwhd_audio_close","wwhd_audio_epoch","wwhd_file_write","wwhd_file_read","wwhd_asset_read","wwhd_hud_register","wwhd_hud_emit","wwhd_hud_texture",
                          "wwhd_hud_release","wwhd_hud_epoch","wwhd_hud_clip","wwhd_setting_get","wwhd_setting_changed",
                          "wwhd_mail_send","wwhd_mail_state","wwhd_chart_give","wwhd_chart_finish","wwhd_chart_state",
                          "wwhd_chart_mark","wwhd_chart_unmark","wwhd_quest_define","wwhd_quest_step","wwhd_quest_place",
