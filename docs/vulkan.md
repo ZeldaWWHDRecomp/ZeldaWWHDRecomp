@@ -1343,6 +1343,11 @@ which looks like judder, so the game draws an even 60 fps instead; Settings show
 frame rate and the log says so. `WWHD_DISPLAY_VRR=0|1` overrides the detection and the choice for a
 start; `WWHD_INTERP_UNEVEN_90=1` (developer builds) draws 90 anyway.
 
+**90 fps (true logic)** (decomp version only): the game logic itself runs 90 steps a second, three per
+30 Hz frame, and every drawn frame is a step of its own (none blended). It needs the same displays as
+90 fps above. Where 90 fps would be drawn as 60 (a fixed 60, 120 or 144 Hz display) it runs as **60 fps
+(true logic)**: two steps per 30 Hz frame on the 60 frames. `WWHD_T60_STEPS=3` chooses it for a start.
+
 ### 40 fps on the Steam Deck
 
 **Settings → Graphics → Frame rate → 40 fps** draws 4 frames for every 3 game steps: smoother than

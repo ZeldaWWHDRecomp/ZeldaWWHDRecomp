@@ -1,6 +1,7 @@
 // True 60 Hz logic (decomp build): the step schedule on frame interpolation's passes, the 30 Hz fallback's hand-over
 // and the pad latch (runtime/src/t60/t60.cpp).
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 
@@ -198,7 +199,7 @@ static void test_keyed_frame() {
 // frame boundary (the logic pass), so a frame never changes N in its middle; steps_run counts every step
 static void test_request_n() {
     assert(t60::selected_n() == 1 && t60::requested_n() == 1 && !t60::n_from_env());
-    t60::request_n(3);  // (not a choice: ignored)
+    t60::request_n(5);  // (not a choice: ignored)
     assert(t60::requested_n() == 1 && t60::wants_fps() == 0);
     t60::request_n(2);
     assert(t60::requested_n() == 2 && t60::selected_n() == 1 && t60::wants_fps() == 60);  // (interpolation at 60 already)
@@ -230,16 +231,73 @@ static void test_request_n() {
     assert(t60::selected_n() == 1);
     t60::load_saved_n(4);  // the saved setting at start-up (no WWHD_T60_STEPS in the test's environment)
     assert(t60::selected_n() == 4 && t60::wants_fps() == 120);
-    t60::load_saved_n(3);  // (not a choice: ignored)
+    t60::load_saved_n(5);  // (not a choice: ignored)
     assert(t60::selected_n() == 4);
+    t60::load_saved_n(3);  // true 90
+    assert(t60::selected_n() == 3 && t60::wants_fps() == 90);
     t60::set_n(1);
     logic(false, 1);
     check(true, false, 1);
     printf("t60_test: frame rate setting ok\n");
 }
 
+// True 90 (N 3 at 90 fps, P 3: every drawn frame a logic step): steps 1 and 2 on the in-between passes 1 and 2, the tick30
+// step (step 3) on the logic pass; the input read on step 1; the step offsets k / 3; a 90 fps choice drawn at 60 (the
+// display rule: pacing::cap_fps) runs at N 2 over its 2 passes. Nothing in the schedule assumes an even N.
+static void test_n3() {
+    const int saved_first = wwhd_t60_scene_first;
+    wwhd_t60_scene_first = 0;
+    t60::set_n(3);
+    assert(t60::paced_per_frame() && t60::wants_fps() == 90);
+    assert(t60::fit_n(3, 3) == 3 && t60::fit_n(3, 2) == 2 && t60::fit_n(3, 4) == 2 && t60::fit_n(3, 6) == 3);
+    assert(t60::fit_n(2, 3) == 2 && t60::fit_n(4, 2) == 4);  // (only the 90 fps choice falls back)
+    logic(true, 3);
+    check(true, false, 1);
+    for (int frame = 0; frame < 3; frame++) {
+        wwhd_t60_world60 = 1;
+        for (int k = 1; k <= 2; k++) {
+            assert(t60::next_pass_step(true, true, k, 3));
+            assert(t60::next_pass_first(true, true, k, 3) == (k == 1));
+            assert(std::fabs(t60::next_pass_step_offset(true, true, k, 3) - (k - 1) / 3.0) < 1e-12);
+            hold(k, 3);
+            check(false, true, 3);
+            assert(wwhd_t60_stepk == (uint32_t)k && wwhd_t60_first == (k == 1 ? 1u : 0u));
+            assert(std::fabs(t60::step_time() - (double(g_clock) + double(k) / 3.0)) < 1e-12);
+        }
+        assert(t60::next_pass_step(true, false, 0, 3));
+        assert(std::fabs(t60::next_pass_step_offset(true, false, 0, 3) - 2.0 / 3.0) < 1e-12);
+        const uint64_t before = t60::steps_run();
+        logic(true, 3);
+        check(true, false, 3);
+        assert(wwhd_t60_stepk == 3 && t60::steps_run() == before + 1);
+        assert(std::fabs(t60::step_time() - double(g_clock)) < 1e-12);
+    }
+    // the same choice drawn at 60 fps (a 60 Hz display without variable refresh): N 2 on the 2 passes
+    wwhd_t60_world60 = 1;
+    assert(t60::next_pass_step(true, true, 1, 2) && t60::next_pass_first(true, true, 1, 2));
+    hold(1, 2);
+    check(false, true, 2);
+    assert(wwhd_t60_stepk == 1 && wwhd_t60_first == 1);
+    logic(true, 2);
+    check(true, false, 2);
+    // 40 fps passes (4 per 3 frames) or interpolation off: 30 Hz
+    wwhd_t60_world60 = 1;
+    logic(false, 1);
+    check(true, false, 1);
+    // the step length 1/3: three steps of it make one frame (the last step's dt is not summed: converted code takes the
+    // frame's rest on its tick30 step), and k x dt is k/3 to the float's last bit for k = 1, 2, 3
+    const float dt = 1.0f / 3.0f;
+    assert(3.0f * dt == 1.0f && dt + dt + dt == 1.0f);
+    t60::set_n(1);
+    logic(false, 1);
+    check(true, false, 1);
+    wwhd_t60_scene_first = saved_first;
+    printf("t60_test: N 3 (90 fps) ok\n");
+}
+
 int main() {
     test_keyed_frame();
+    test_n3();
     test_draw_hist();
     test_hold();
     test_convert_list();

@@ -47,6 +47,8 @@ which the game asks for. Phones with an adaptive refresh rate (Android 16 and an
 120 Hz without adaptive refresh, 90 fps would be uneven (frames shown for 1 and 2 refreshes in turn),
 so an even 60 fps is drawn and Settings shows a note. Keep game speed for 90 fps is the setting for
 120/240 fps; when 3 frames a step do not fit, it draws 60 until they fit again for about a second.
+**90 fps (true logic)** in the decomp version runs the game logic itself at 90 steps a second (every
+frame its own step), on the same screens; where 60 fps are drawn instead it runs as 60 fps (true logic).
 
 ### Dynamic resolution
 

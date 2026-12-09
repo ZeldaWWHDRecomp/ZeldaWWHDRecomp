@@ -12,7 +12,7 @@
 //   step with g_dt = 1/N) or it runs exactly as in the 30 Hz game on the tick30 step, and a whole 30 Hz frame is either
 //   at N or at 1 (the fallback), never mixed.
 //
-// Switches (environment): WWHD_T60_STEPS=N (steps per 30 Hz frame: 1 default, 2, 4; frame interpolation is switched on
+// Switches (environment): WWHD_T60_STEPS=N (steps per 30 Hz frame: 1 default, 2, 3, 4; frame interpolation is switched on
 // at 30 N fps); WWHD_T60_AT_STEP=k (N from the k-th 30 Hz step on, 1 before); WWHD_T60_TEST_CONVERT=all|PROFNAME[,...]
 // (tests: those processes count as converted although they are not, so they run every step: proves the gate, plays
 // them N times too fast; a comma list converts several together, e.g. "168,0x1DC" Link and the camera: riders and
@@ -220,11 +220,13 @@ void log_convert_list(int convert) {
         o += snprintf(b + o, sizeof b - o, "%s%04X", i ? "," : "", (unsigned)g_test_convert_list[i]);
     LOG("[t60] test conversion profiles: %s", b);
 }
+// the steps per 30 Hz frame a choice can have: 1 (30 Hz), 2 (60 fps), 3 (90 fps), 4 (120 fps)
+bool valid_n(int n) { return n >= 1 && n <= 4; }
 int env_n() {
     const char* e = getenv("WWHD_T60_STEPS");
     int n = e ? atoi(e) : 1;
-    if (n != 1 && n != 2 && n != 4) {
-        if (e) LOG("[t60] WWHD_T60_STEPS=%s: steps per 30 Hz frame must be 1, 2 or 4; 1", e);
+    if (!valid_n(n)) {
+        if (e) LOG("[t60] WWHD_T60_STEPS=%s: steps per 30 Hz frame must be 1, 2, 3 or 4; 1", e);
         n = 1;
     }
     return n;
@@ -277,13 +279,16 @@ void log_why(Why w, int passes) {
 }  // namespace
 
 int selected_n() { return g_at_step && g_frames < g_at_step ? 1 : g_selected; }
+// N for a frame of `passes` passes: the chosen N; 90 fps (N 3) drawn at 60 (a display that can't show 90 evenly:
+// interp pacing::cap_fps, the 90 fps display rule) runs at N 2, as 60 fps true logic
+int fit_n(int want, int passes) { return want == 3 && passes % 3 != 0 && passes >= 2 && passes % 2 == 0 ? 2 : want; }
 void set_n(int n) {
-    if (n != 1 && n != 2 && n != 4) return;
+    if (!valid_n(n)) return;
     g_selected = n;
     LOG("[t60] steps per 30 Hz frame: %d", n);
 }
 void request_n(int n) {
-    if (n != 1 && n != 2 && n != 4) return;
+    if (!valid_n(n)) return;
     g_requested.store(n, std::memory_order_relaxed);
 }
 uint64_t steps_run() { return g_steps_run.load(std::memory_order_relaxed); }
@@ -296,7 +301,7 @@ bool n_from_env() {
     return set;
 }
 void load_saved_n(int n) {
-    if (n_from_env() || (n != 1 && n != 2 && n != 4)) return;
+    if (n_from_env() || (!valid_n(n))) return;
     g_selected = n;
     if (n > 1) LOG("[t60] steps per 30 Hz frame: %d (the saved Frame rate setting)", n);
 }
@@ -357,7 +362,7 @@ void pass_begin(bool interp_on, bool hold, int phase, int passes, uint64_t logic
                 LOG("[t60] WWHD_T60_TEST_CONVERT_FROM: test conversion on from scenario time %.3f s", g_scenario_time);
                 log_convert_list(convert);
             }
-            const int want = selected_n();
+            const int want = fit_n(selected_n(), passes);
             g_world = wwhd_t60_world60 != 0;
             Why why = kRunning;
             if (want <= 1) why = kNotSelected;
@@ -406,7 +411,7 @@ bool next_pass_first(bool interp_on, bool hold_next, int next_phase, int passes)
     if (!interp_on || !hold_next) return g_build_n <= 1;  // a logic pass: the frame's first step only at N = 1
     int n = g_build_n, spacing = g_spacing;
     if (next_phase == 1) {  // (the next frame's N, decided as pass_begin will decide it)
-        const int want = selected_n();
+        const int want = fit_n(selected_n(), passes);
         n = want > 1 && passes >= want && passes % want == 0 && wwhd_t60_world60 != 0 ? want : 1;
         spacing = std::max(1, passes / n);
     }
@@ -416,7 +421,7 @@ bool next_pass_step(bool interp_on, bool hold_next, int next_phase, int passes) 
     if (!interp_on || !hold_next) return true;  // a logic pass: always a step (the tick30 step)
     int n = g_build_n, spacing = g_spacing;
     if (next_phase == 1) {  // (the next frame's N, decided as pass_begin will decide it)
-        const int want = selected_n();
+        const int want = fit_n(selected_n(), passes);
         n = want > 1 && passes >= want && passes % want == 0 && wwhd_t60_world60 != 0 ? want : 1;
         spacing = std::max(1, passes / n);
     }
@@ -427,7 +432,7 @@ double next_pass_step_offset(bool interp_on, bool hold_next, int next_phase, int
     if (!next_pass_step(interp_on, hold_next, next_phase, passes)) return 0.0;
     int n = g_build_n, spacing = g_spacing;
     if (next_phase == 1) {  // (as next_pass_step)
-        const int want = selected_n();
+        const int want = fit_n(selected_n(), passes);
         n = want > 1 && passes >= want && passes % want == 0 && wwhd_t60_world60 != 0 ? want : 1;
         spacing = std::max(1, passes / n);
     }
