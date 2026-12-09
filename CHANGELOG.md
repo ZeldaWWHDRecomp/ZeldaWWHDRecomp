@@ -55,6 +55,9 @@ what is on `devel` and not released yet (also in the
   The reported case had another cause: an install folder with `[ ]` in its name ("D:\\[Recomps]\\...") made the decomp
   build's search for the LLVM library read `[Recomps]` as a pattern, so it found nothing although the file was there.
   That search, and the decomp build's other file searches below the install folder, now take the folder's name as it is.
+  The declaration table's check of the decompiled calls had the same blind spot: below such a folder it found none of
+  the runtime's built-in functions and went on without an error, treating every one as reading all its arguments. It
+  now finds them there, and stops with the folder named when it finds none.
 - **Mods: a data searchlight stays lit in cutscenes.** It went dark while any event or demo ran (an island's arrival
   scene showed its lamps out). The Forsaken Fortress's searchlights shine and sweep through its cutscenes; a mod's now
   does too, and only stops looking for Link while the scene runs.

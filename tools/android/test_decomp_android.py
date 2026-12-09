@@ -69,6 +69,28 @@ class HostTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_declaration_table_below_brackets_in_process(self):
+        # #997 on Android: decl_table.py -> decl_lint_run.py -> decl_lint.py run in this process; the runtime's HLE
+        # bodies below "[Recomps]" are read, and a reader finding none stops the table with the folder named
+        sys.path.insert(0, str(HERE.parent / "decomp_build"))
+        try:
+            import test_decl_table
+        finally:
+            sys.path.remove(str(HERE.parent / "decomp_build"))
+        fx = test_decl_table.BracketsInInstallFolderTest("test_reads_the_runtime_below_brackets")
+        fx.setUp()
+        self.addCleanup(fx.tearDown)
+        cmd = [sys.executable, "-X", "utf8", os.path.join(fx.pkg, "tools", "decomp_build", "decl_table.py"), fx.decomp,
+               fx.gen, fx.image, fx.rpx, fx.out, "--jobs", "1", "--no-cache"]
+        r = self.host.subprocess_run(cmd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        with open(os.path.join(fx.out, "handoff.tsv")) as f:
+            self.assertEqual(f.read(), "imp_coreinit_OSFoo\n")
+        fx.lint(test_decl_table.LINT_READS.replace('"*.cpp"', '"*.cc"'))
+        r = self.host.subprocess_run(cmd, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("decl_lint_run.py: no HLE(lib, name) bodies found in", r.stdout)
+
     def test_clangxx_is_the_app_compiler_and_a_folder_goes_through_the_shell(self):
         r = self.host.subprocess_run(["clang++", "-fsyntax-only", "a.cpp"], cwd="/w", capture_output=True, text=True)
         cmd = self.calls[-1][0]
