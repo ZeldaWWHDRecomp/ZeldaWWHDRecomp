@@ -127,18 +127,7 @@ void recycle(std::vector<std::byte>&& bytes) {
 bool native_present_default() { return bits() & kNativePresent; }
 
 bool append(PodCommands& stream, Ext op, std::span<const std::byte> payload) {
-  std::byte buffer[4608];  // (a DefineSet of up to 64 descriptors)
-  std::vector<std::byte> large;
-  std::byte* out = buffer;
-  const size_t size = sizeof(uint32_t) + payload.size();
-  if (size > sizeof buffer) {
-    try { large.resize(size); } catch (const std::bad_alloc&) { return false; }
-    out = large.data();
-  }
-  const uint32_t code = uint32_t(op);
-  std::memcpy(out, &code, sizeof code);
-  if (!payload.empty()) std::memcpy(out + sizeof code, payload.data(), payload.size());
-  return stream.extension({out, size});
+  return stream.extension_parts(uint32_t(op), payload);
 }
 void replay_extension(const std::byte* bytes, size_t size, bool execute) {
   uint32_t code = 0;

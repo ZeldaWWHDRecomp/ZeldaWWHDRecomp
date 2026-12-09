@@ -234,9 +234,9 @@ void start_record_worker() {
     // Resolve isolation controls before starting the worker, never while Off.
     (void)no_record_boost();
     const char* scalarOption = std::getenv("WWHD_R5_DIRECT_SCALARS");
-    const bool directScalars = scalarOption && !std::strcmp(scalarOption, "1");
+    const bool directScalars = !scalarOption || std::strcmp(scalarOption, "0") != 0;
     pending.set_direct_scalars(directScalars);
-    if (directScalars) std::fprintf(stderr, "[R5 scalar encoding] requested=1 effective=1 opcodes=1,2,3,4\n");
+    if (scalarOption && !std::strcmp(scalarOption, "1")) std::fprintf(stderr, "[R5 scalar encoding] requested=1 effective=1 opcodes=1,2,3,4\n");
     fallback_stats::initialize(); // producer-only, default-off, before worker creation
     (void)trace::enabled(); // preallocate diagnostic lanes on producer before thread startup
     auto next = std::make_unique<RecordWorker>();

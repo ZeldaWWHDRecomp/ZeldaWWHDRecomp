@@ -858,7 +858,9 @@ static UploadSlice upload_slice(VkDeviceSize& size, VkDeviceSize& alignment, boo
   size = std::max<VkDeviceSize>(size,16);
   alignment = std::max<VkDeviceSize>(alignment,4);
   auto slice = [&](Renderer::UploadBlock& block) {
-    VkDeviceSize offset = ((block.used + alignment - 1) / alignment) * alignment;
+    VkDeviceSize offset = (alignment & (alignment - 1)) == 0
+        ? ((block.used + alignment - 1) & ~(alignment - 1))
+        : (((block.used + alignment - 1) / alignment) * alignment);
     if (offset > block.buffer.size || size > block.buffer.size - offset)
       return UploadSlice{};
     block.used = offset + size;
@@ -1299,6 +1301,9 @@ bool transition_image(Surface *s, VkImageLayout layout,
 #ifdef WWHD_DECOMP_FAST
   if (cheapib::g_b1_capturing) cheapib::b1_note_image(s);  // (cheapib b1: layouts before and after a captured call)
 #endif
+  if (!narrow_barriers() && s->layout == layout &&
+      layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && access == VK_ACCESS_SHADER_READ_BIT)
+    return false;
   const bool conservativePassBreak = s->layout != layout ||
       layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || access != VK_ACCESS_SHADER_READ_BIT;
   if (conservativePassBreak) stereo_release_texture(s);  // a texture both eyes sample

@@ -32,6 +32,7 @@ inline bool cpu_vertex_selected(const LatteParsedFetchShaderAttribute& a, uint32
     return mask && (mask == CpuAll || (cpu_vertex_classes(a) & mask));
 }
 inline uint32_t cpu_vertex_count(const LatteParsedFetchShaderBufferGroup& g, uint32_t mask) {
+    if (!mask) return 0;
     uint32_t n = 0;
     for (int j = 0; j < g.attribCount; ++j) n += cpu_vertex_selected(g.attrib[j], mask);
     return n;
