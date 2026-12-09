@@ -154,6 +154,32 @@ class TranslationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "true or false"):
             self.adapter().translate(self.game, hooks=1)
 
+    def test_translation_command_is_checked_by_its_parts(self):
+        # #1011: setup.recompile adds --randomizer --expected-rpx-sha256 <sha> for a randomized game and --decomp-hooks <list>
+        # for the decomp release; the in-process translation took only the plain and --mod-hooks commands
+        adapter = self.adapter()
+        recomp = PACKAGE / "tools/recomp/recomp.py"
+        base = [sys.executable, str(recomp), str(self.game / "code/cking.rpx"), str(self.root / "gen")]
+        ok = lambda extra, hooks=False: adapter.translation_command_ok(base + extra, recomp.resolve(), self.game, hooks)
+        sha = "ab" * 32
+        self.assertTrue(ok([]))
+        self.assertTrue(ok(["--mod-hooks"], hooks=True))
+        self.assertTrue(ok(["--randomizer", "--expected-rpx-sha256", sha]))
+        self.assertTrue(ok(["--mod-hooks", "--randomizer", "--expected-rpx-sha256", sha], hooks=True))
+        self.assertTrue(ok(["--decomp-hooks", str(PACKAGE / "sdk/decomp_hooks.txt")]))
+        for extra, hooks in ((["--unknown"], False), (["--mod-hooks"], False), ([], True),
+                             (["--randomizer"], False), (["--expected-rpx-sha256", sha], False),
+                             (["--randomizer", "--expected-rpx-sha256", "xyz"], False),
+                             (["--randomizer", "--randomizer", "--expected-rpx-sha256", sha], False),
+                             (["--decomp-hooks", "/etc/hosts"], False), (["--decomp-hooks"], False)):
+            self.assertFalse(ok(extra, hooks), extra)
+        other = list(base)
+        other[2] = str(self.root / "other.rpx")
+        self.assertFalse(adapter.translation_command_ok(other, recomp.resolve(), self.game, False))
+        other = list(base)
+        other[1] = str(PACKAGE / "tools/rpx.py")
+        self.assertFalse(adapter.translation_command_ok(other, recomp.resolve(), self.game, False))
+
     def test_low_space_blocks_new_translation_but_allows_verified_reuse(self):
         adapter = self.adapter()
         with patch("setup_adapter.shutil.disk_usage", return_value=SimpleNamespace(free=0)):

@@ -34,6 +34,9 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Android: making a randomized game works again** (#1011). The translation stopped with "unexpected subprocess requested
+  by translation": the app took only the plain and code-mod translator commands, not the randomized game's (and the
+  decomp release's) extra arguments. They are now checked by their parts.
 - **Mods: an item mode is on as soon as it is unlocked.** The first time a mod's Boomerang mode is unlocked in a save
   (from its chest, or an old save's item converted), the Boomerang changes to it; ZR still switches, and the player's later
   choice stands. Before, a converted save stayed in the normal mode (the Rime Observatory's frost was off at Ophion).
