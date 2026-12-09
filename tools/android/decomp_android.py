@@ -95,12 +95,26 @@ class Host:
                 host.progress({"stage": "decomp", "detail": "%s: %s" % (what, text)})
         return P()
 
+    # ---- the Python tools: run here, never spawned
+    @staticmethod
+    def python_tool(cmd):
+        """[python, (-X utf8,) tool.py, args...] -> [python, tool.py, args...], else None. decomp_setup starts its tools
+        with `python -X utf8` (#837); here they run in this process, whose Python reads and writes UTF-8 already. Spawned
+        instead, the app's process bridge refuses them: the embedded interpreter has no absolute sys.executable (#1001)."""
+        cmd = [os.fspath(c) for c in cmd]
+        if len(cmd) < 2 or cmd[0] != sys.executable:
+            return None
+        rest = cmd[3:] if cmd[1:3] == ["-X", "utf8"] else cmd[1:]
+        return [cmd[0]] + rest if rest and rest[0].endswith(".py") else None
+
     # ---- native tools
     def run_native(self, cmd, env=None, cwd=None, separate=False, input=None):
         """-> (code, output bytes) or with separate (code, stdout, stderr)"""
         if self.cancel():
             raise InterruptedError("setup paused")
         cmd = [str(c) for c in cmd]
+        if not cmd or not os.path.isabs(cmd[0]):  # (the bridge's own rule, android/python/process.c: said with the command)
+            raise self.setup.SetupError("a decomp tool was started without its absolute path: %s" % " ".join(cmd[:4]))
         if cwd:
             cmd = [self.shell, "-c", 'cd "$0" && exec "$@"', str(cwd)] + cmd
         kw = {"env": env, "cancel": self.cancel}
@@ -127,7 +141,8 @@ class Host:
                        text=False, check=False, timeout=None, **_):
         """subprocess.run for the Python tools while they run here"""
         args = [os.fspath(a) for a in ([args] if isinstance(args, str) else args)]
-        if len(args) > 1 and args[0] == sys.executable and args[1].endswith(".py"):
+        if self.python_tool(args):
+            args = self.python_tool(args)
             out = io.StringIO()
             sink_out = stdout if hasattr(stdout, "write") else out
             sink_err = sink_out if stderr == subprocess.STDOUT else (stderr if hasattr(stderr, "write") else out)
@@ -202,7 +217,8 @@ class Host:
     def run_logged(self, cmd, cwd=None, env=None, what="command"):
         """setup.run_logged: Python tools here, native tools through the bridge; SetupError with the output's end"""
         cmd = [os.fspath(c) for c in cmd]
-        if len(cmd) > 1 and cmd[0] == sys.executable and cmd[1].endswith(".py"):
+        if self.python_tool(cmd):
+            cmd = self.python_tool(cmd)
             out = _Tee(self.log)
             code = self.run_python(cmd, cwd=cwd, env=env, stdout=out, stderr=out)
             text = out.tail()
