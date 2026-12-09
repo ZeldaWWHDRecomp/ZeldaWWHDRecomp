@@ -30,6 +30,9 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **Android: the decomp version builds again (#1001).** Choosing it stopped with "absolute executable path required": since
+  #837 setup starts its Python tools as `python -X utf8 tool.py`, which the app did not recognize as its own in-process
+  tools, so it tried to start the app's Python as a program. They run in the app again.
 - **Android setup no longer starts over endlessly** (#999). When Android (or a phone maker's battery saver, as on
   MIUI) ended setup's process, setup restarted the interrupted step from its start without a word, again and again.
   Now it notices each end and logs it with Android's reason; after an end while compiling it compiles with one process
