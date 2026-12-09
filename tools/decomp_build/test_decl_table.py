@@ -245,7 +245,9 @@ class BracketsInInstallFolderTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        base = os.path.join(self.tmp.name, "D", "[Recomps]", "Wind Waker*?")
+        # Windows refuses * and ? in names: there the reporter's own folder name (a "꞉" for the colon)
+        name = "Wind Waker\ua789 HD" if os.name == "nt" else "Wind Waker*?"
+        base = os.path.join(self.tmp.name, "D", "[Recomps]", name)
         self.pkg, self.decomp, self.gen, self.out = (os.path.join(base, d) for d in ("pkg", "decomp", "gen", "out"))
         tools = os.path.dirname(HERE)
         os.makedirs(os.path.join(self.pkg, "tools", "decomp_build"))
