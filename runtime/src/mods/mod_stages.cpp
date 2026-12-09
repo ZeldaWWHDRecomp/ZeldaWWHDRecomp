@@ -53,6 +53,7 @@ extern "C" void f_025B9C9C_orig(Cpu* c);
 extern "C" void f_025B9D24_orig(Cpu* c);
 extern "C" void f_025B9174_orig(Cpu* c);
 extern "C" void f_02175C34_orig(Cpu* c);
+extern "C" void f_02079D08_orig(Cpu* c);
 extern "C" void f_0237A468_orig(Cpu* c);
 extern "C" void f_0237A6D4_orig(Cpu* c);
 extern "C" void f_02377764_orig(Cpu* c);
@@ -1499,6 +1500,41 @@ extern "C" void hook_0273AA24(Cpu* c) {
 }
 
 // ---- moving platforms: the rest at each stop -------------------------------------------------------------------
+// daBg_c::draw: a room's BG models enter the BG draw lists 0, 1, 2, 3, and each list draws its translucent packets in the
+// reverse of their entry (the J3D HD buffers put a packet at the head of its depth slot, 027F0C14 / 027F0DA8; a room's
+// models share one slot, all at the room's origin): model 0's are drawn last, on top. So the translucent materials of a
+// mod stage room's models 2 and 3 (a light layer on the water, "with_water", or another kit model's glows) were drawn
+// before model 1's, the kit's water, and the water covered them. Nintendo met the same in HD: in Omori daBg_c::draw
+// enters model 3 before model 1 (0, 3, 2, 1; each model keeps its own lists, lighting and TEV type). A mod stage room
+// with model 1 and a model 2 or 3 takes that order: for the call, the stage name daBg_c::draw compares with "Omori"
+// (its own 8-byte literal at 10008864, read by nothing else) is the current stage's.
+extern "C" void hook_02079D08(Cpu* c) {
+    const uint32_t actor = c->r[3];
+    constexpr uint32_t kModels = 0x3B4, kModelStride = 0x14;  // daBg_c::bg[4] {J3DModel*, ...}
+    bool order = false;
+    if (!g_stages.empty() && actor >= mem::kMem2Start && actor < mem::kMem2End - (kModels + 4 * kModelStride)) {
+        const std::string stage = current_stage();
+        const uint32_t m1 = ld32(actor + kModels + 1 * kModelStride), m2 = ld32(actor + kModels + 2 * kModelStride),
+                       m3 = ld32(actor + kModels + 3 * kModelStride);
+        order = stage.size() == 7 && m1 && (m2 || m3) && by_name(stage);
+    }
+    static const bool off = [] {  // test aid WWHD_MOD_STAGE_BG_ORDER=0: the game's order 0, 1, 2, 3 (before/after captures)
+        const char* e = std::getenv("WWHD_MOD_STAGE_BG_ORDER");
+        return e && *e == '0';
+    }();
+    if (!order || off) return f_02079D08_orig(c);
+    uint8_t saved[8], name[8] = {};
+    const uint32_t lit = GD(0x10008864);  // daBg_c::draw's stageOmori ("Omori", 8 bytes)
+    for (unsigned k = 0; k < 8; ++k) saved[k] = ld8(lit + k);
+    const std::string stage = current_stage();
+    for (unsigned k = 0; k < 7; ++k) name[k] = uint8_t(stage[k]);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, name[k]);
+    static bool said = false;
+    if (!said) said = true, LOG("[mod-stages] %s: rooms with a model 2 or 3 draw them over model 1 (the water), as Omori does", stage.c_str());
+    f_02079D08_orig(c);
+    for (unsigned k = 0; k < 8; ++k) st8(lit + k, saved[k]);
+}
+
 // daHmlif_c::lift_normal_move (d_a_hmlif.cpp; this = r3): its step state (+0x5A0: 0 on to the next point, 1 speeding up,
 // 2 cruising, 3 slowing within 50 units of the point), the point it goes to (+0x560, s8) of its room path (+0x564,
 // dPath: points at +8, 16 bytes each), that point's position (+0x568), its speed (speedF +0x370) and position

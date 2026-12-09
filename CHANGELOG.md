@@ -16,6 +16,11 @@ what is on `devel` and not released yet (also in the
 - **Mod stages: a light layer that moves with the water.** An extra material marked `"with_water": true` (a light
   layer, foam or reflections drawn on a room's water) now drains and fills with the room's moving water; before, only
   the kit's water layer moved and such a layer stayed hanging at the old level.
+- **Mod stages: blended extra materials show in every model of a room.** A blended (`"add"` / `"alpha"`) copy showed
+  only in a room's model 0: in model 1 (the kit's water layer) or model 2 (`with_water`) the water was drawn over it,
+  because the game draws a room's translucent surfaces in the reverse of the order they are handed in. The blended copies
+  now come first in their model, and a mod stage room hands in models 2 and 3 before model 1, as the game itself does in
+  Omori.
 - **Mod editor: live rooms.** In test mode a mod stage's room changes while you play it: save a room's model (or a
   picture, or the manifest) and within about two seconds the room is built again and swapped into the running game,
   without a restart or a warp, the way the game itself swaps rooms. Link is never left without a floor: standing in

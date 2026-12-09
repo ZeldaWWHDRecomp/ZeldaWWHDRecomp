@@ -1941,8 +1941,13 @@ def build_room_archive(kit_files, kit_room, room, prims, recipe_room, dzb, dzr, 
     models = []
     animations = {group: [] for group, _ in ANIMATION_GROUPS}
     members = {}
+    # a model's translucent materials are drawn in the reverse of their order (the game's draw buffers put each packet at the
+    # head of its depth slot): the blended extra materials (a light layer on a kit surface, the water) come first, drawn last
+    blended = {x for x, e in recipe_room.get('extra_materials', {}).items() if 'blend' in e}
     for i, (kit_model, shapes) in enumerate(entries):
         name = gp.model_name(i)
+        if os.environ.get('WWHD_STAGE_BLENDED_FIRST') != '0':  # (test aid: 0 keeps the ground model's order, for before/after captures)
+            shapes = [sh for sh in shapes if sh.material in blended] + [sh for sh in shapes if sh.material not in blended]
         dst, used = km.write_kit_model(w, src, kit_model, name, shapes, textures, sources, retexture)
         models.append((name, dst))
         blend_materials(out, dst, {x: e['blend'] for x, e in recipe_room.get('extra_materials', {}).items() if 'blend' in e})

@@ -1086,8 +1086,9 @@ dungeons place one), with a map event of the stage written as the gates' are (se
   extra materials marked `"with_water": true`).
 - Something else drawn on the water (a light layer of your own over the surface, a copy of the kit's lit pool
   material `lambert103_v` with your picture, `"blend": "add"`) moves with it when its extra material says
-  `"with_water": true`. The builder draws those copies as the room's model 2, after the water layer's model 1, and the port
-  moves both by the same height, as the game moves a moving water's model with its collision. The room's ground then uses
+  `"with_water": true`. The builder draws those copies as the room's model 2, and the port moves models 1 and 2 by the same
+  height, as the game moves a moving water's model with its collision. On a mod stage a room's models 2 and 3 are drawn
+  over model 1 (the BG actor takes Omori's order: 0, 3, 2, 1), so a blended layer of model 2 lies over the water. The room's ground then uses
   one model more (a room has four at most: its ground's kit models, the water layer and this one); `rebuild_stage`
   notes `with_water_triangles` in the room's water. A stage built before this keeps them at the modelled height (the
   log says so): rebuild it.
@@ -1577,7 +1578,9 @@ textures.
   once), on top of the 8 `textures` overrides. Nintendo's fullest room has 57 materials (the Earth Temple's).
 - `"blend": "alpha"` draws the copy blended over what is behind it by its picture's alpha (a veil, a stained window, a
   light shaft), `"blend": "add"` adds its light (a glow, a beam). The copy is then drawn as the game's glows are: after the
-  solid world, with blending on and without writing depth or testing alpha. For `"alpha"`, take a `from` whose shader passes
+  solid world, with blending on and without writing depth or testing alpha, and over the other translucent surfaces of
+  its model (a model's blended copies come first in it: the game draws a model's translucent materials in the reverse of
+  their order, the room's models likewise, model 0's last). For `"alpha"`, take a `from` whose shader passes
   the picture's alpha on (a cut-out or see-through kit material); a solid one's shader gives alpha 1, so the copy covers.
   Up to 30 blended extra materials a room (Windfall has 30 blended materials).
 - `"moves_like": "<kit material>"` plays that kit material's texture animation on the copy (the lava's flow, falling

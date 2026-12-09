@@ -1703,6 +1703,10 @@ class FromGameFiles(unittest.TestCase):
                 words = state(blended, bm[name])
                 self.assertEqual((words[mm.RS_FLAGS] & 3, words[mm.RS_DEPTH] & mm.DEPTH_WRITE, words[mm.RS_ALPHA], words[mm.RS_BLEND]), (mm.MODE_TRANSLUCENT, 0, 3, value))
             self.assertEqual(state(blended, bm['floor_border']), state(src, mats['floor_border']))
+            # the blended copies come first in their model (a model's translucent materials are drawn in the reverse of
+            # their order: these lie over its other surfaces); the others keep the ground model's order
+            order = [n for n, _ in blended.dict(blended.rel(dict(blended.dict(blended.rel(0x20)))['model'] + 0x18))]
+            self.assertEqual(sorted(order[:2]), ['pillar', 'wall_lower'])
             # "moves_like" a kit material without a texture animation is refused
             room['extra_materials']['pillar']['moves_like'] = 'lambert5_v'
             with open(path, 'w') as f:
