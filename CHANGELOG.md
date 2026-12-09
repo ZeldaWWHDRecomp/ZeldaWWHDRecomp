@@ -47,6 +47,9 @@ An update to v0.6.1: true 90 fps game logic in the decomp version, the game's so
   gritty top). It now uses the audio DSP's own 4-tap polyphase conversion and a filtered 32->48 kHz step (#995).
 - **A mod character's face no longer goes blank for a few frames** when a cutscene switches its face (eyes, brows,
   mouth): face joints switch at once, as the game swaps NPC faces, while the body still blends (#993).
+- **Mods: an item mode is on as soon as it is unlocked.** The first time a mod's Boomerang mode is unlocked in a save
+  (from its chest, or an old save's item converted), the Boomerang changes to it; ZR still switches, and the player's later
+  choice stands. Before, a converted save stayed in the normal mode (the Rime Observatory's frost was off at Ophion).
 - **Android: the decomp version builds again (#1001).** Choosing it stopped with "absolute executable path required": since
   #837 setup starts its Python tools as `python -X utf8 tool.py`, which the app did not recognize as its own in-process
   tools, so it tried to start the app's Python as a program. They run in the app again.

@@ -2701,7 +2701,13 @@ void service(Cpu* c) {
             g_last_load_frame = render::frame_count();
             g_last_load_step = interp::logic_steps();
             g_last_load_counter = ld32(GD(0x101FF560));  // g_Counter.mTimer: the game's own step counter, part of the state
-            apply_fixed_seed("full state loaded");
+            // test aid WWHD_TEST_STATE_KEEPS_RANDOM=1 (with WWHD_TEST_FIXED_SEED): a full state is the whole game, its random
+            // seeds and counters included; kept as loaded, a run resumed from it goes on as the run that saved it did (a
+            // take resumed from a state: the same pictures and sound). Without it the seeds are set again, as before.
+            static const bool keep = fixed_seed::enabled_value(getenv("WWHD_TEST_STATE_KEEPS_RANDOM"));
+            if (keep && g_fixed_seed) LOG("[test] WWHD_TEST_STATE_KEEPS_RANDOM: full state loaded: its random state kept (cM_rnd seeds %u %u %u)",
+                                          ld32(GD(0x101FF9D4)), ld32(GD(0x101FF9D4) + 4), ld32(GD(0x101FF9D4) + 8));
+            else apply_fixed_seed("full state loaded");
         } // g_Counter.mTimer is guest state; a refused load must not advance these markers.
         {
             std::lock_guard<std::mutex> lk(g_mu);
