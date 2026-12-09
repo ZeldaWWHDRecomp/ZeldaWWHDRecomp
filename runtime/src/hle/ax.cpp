@@ -746,6 +746,14 @@ void frame_thread() {
         g_aux_frame = 1 - g_aux_frame;
         threads::service_end();
         if (clocked) {
+            // the next AX frame runs once the game's audio threads have done what this one asked of them (refill a
+            // stream's buffer, step the sequences), as with 3 ms between frames: run back to back, a frame's voices
+            // read buffers not yet refilled and the recording clicked at every refill (~1.7 a second on the title)
+            static uint64_t waits = 0, late = 0;
+            ++waits;
+            if (!threads::audio_idle_wait(5000) && (++late <= 5 || late % 1000 == 0))
+                LOG("[ax] step clock: the game's audio threads still busy 5 ms after an AX frame (%llu of %llu)",
+                    (unsigned long long)late, (unsigned long long)waits);
             step_clock_done();
             continue;
         }

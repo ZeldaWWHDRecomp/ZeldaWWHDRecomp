@@ -126,6 +126,9 @@ void thaw();
 // test aid WWHD_TEST_SYNC_LOADS (threads.cpp): the main thread, before each full logic step, waits until the game's
 // loader threads are idle (requests of one frame complete before the next); nothing without the switch
 void sync_loads_wait(uint64_t step);
+// the step clock's AX frames (hle/ax.cpp): wait (at most max_us) until the game's audio threads (JASThread, nw::snd's
+// sound and task threads, the DVD thread) have nothing left to do, as between two AX frames 3 ms apart; false on timeout
+bool audio_idle_wait(int max_us);
 }  // namespace threads
 
 // ---- time ----
