@@ -402,6 +402,12 @@ void positions_test() {
                     st8(guide + 0xDD, 1u << face);
                     calculate_guide();
                     same_point(position(face_panes[face]), original[face]);
+                    // true N logic redoes the frame's matrices outside calcLayout on its earlier steps: the lone
+                    // face stays put there too (#1019: it jumped to its binding's spot on those steps)
+                    button_glyphs::set_replaying_layouts(true);
+                    calculate(false);
+                    button_glyphs::set_replaying_layouts(false);
+                    same_point(position(face_panes[face]), original[face]);
                     for (uint32_t i = 0; i < nodes.size(); ++i)
                         for (uint32_t j = 0; j < 8; ++j)
                             assert(ld32(nodes[i] + 0x1C + 4*j) == authored_positions[i][j]);

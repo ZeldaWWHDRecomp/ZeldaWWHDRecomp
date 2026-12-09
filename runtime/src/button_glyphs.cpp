@@ -543,11 +543,34 @@ struct GuideLayout {
     int single_face = -1;
 };
 thread_local GuideLayout guide_layout;
+// Inside hdParts_c::calcLayout (calculate_parts) on this thread: guide_layout describes the parts being calculated.
+thread_local bool in_parts_calc = false;
+// A replay of matrices a calcLayout already made this frame (set_replaying_layouts).
+thread_local bool replaying_layouts = false;
+// Each cluster's guide layout as its last calcLayout described it (by the cluster's N_All_00). A replay (true N logic:
+// t60_ui.cpp redoes the frame's recorded layout matrices on the earlier steps of an N-step frame, outside calcLayout)
+// uses it, so a lone face prompt (the telescope's "B Back") stays where calcLayout leaves it instead of moving to its
+// binding's spot on those steps only (#1019: it flickered between the two).
+std::mutex remembered_mutex;
+std::unordered_map<uint32_t, GuideLayout> remembered_layouts;
+GuideLayout cluster_layout(uint32_t cluster) {
+    if (!in_parts_calc && !replaying_layouts) return guide_layout;
+    std::lock_guard lock(remembered_mutex);
+    if (in_parts_calc) {
+        if (remembered_layouts.size() > 256) remembered_layouts.clear();  // (freed layouts' clusters)
+        remembered_layouts[cluster] = guide_layout;
+        return guide_layout;
+    }
+    const auto it = remembered_layouts.find(cluster);
+    return it != remembered_layouts.end() ? it->second : guide_layout;
+}
 
 }  // namespace
 
 void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
     const auto previous = guide_layout;
+    const bool previous_in = in_parts_calc;
+    in_parts_calc = true;
     const uint32_t parts = c->r[3];
     const uint32_t vtable = ld32(parts + 4);
     guide_layout = {};
@@ -561,7 +584,10 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
     }
     calculate(c);
     guide_layout = previous;
+    in_parts_calc = previous_in;
 }
+
+void button_glyphs::set_replaying_layouts(bool on) { replaying_layouts = on; }
 
 extern "C" void hook_026F8CD0(Cpu* c) {
     button_glyphs::calculate_parts(c, f_026F8CD0_orig);
@@ -599,6 +625,7 @@ void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
     // Only once a restyled look has been used: until then the stock path stays untouched.
     if (marking()) c->r[5] = 1;
     const auto look = style();
+    const GuideLayout guide_layout = cluster_layout(parent);
     const bool gamecube = look.face == FaceStyle::kGameCube && guide_layout.single_face < 0 && !guide_layout.menu_pair;
     if (extra >= 0 && !gamecube) return calculate(c);
     // A lone face prompt stays where the game draws it, whatever its binding.

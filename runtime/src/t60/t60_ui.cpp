@@ -43,6 +43,7 @@ void step_leave(float prev) {
 #include "runtime.h"
 #include "ppc.h"
 #include "guest_addr.h"
+#include "button_glyphs.h"
 
 extern "C" uint32_t wwhd_t60_step_counter;  // (true60.h: one per logic step, advanced after fapGm_Execute)
 
@@ -119,7 +120,9 @@ void redo_matrices(Cpu* c) {
         const uint32_t buf = c->r[1] + 0x10u;
         for (uint32_t i = 0; i < sizeof m.context; i++) st8(buf + i, m.context[i]);
         g_replaying = true;
+        button_glyphs::set_replaying_layouts(true);  // (a restyled prompt cluster keeps its calc's guide layout, #1019)
         guest_call(c, kUpdateMatrices, {m.layout, buf, m.force});
+        button_glyphs::set_replaying_layouts(false);
         g_replaying = false;
         c->r[1] = sp;
     }

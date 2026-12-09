@@ -39,6 +39,9 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **True logic at 60, 90 or 120 fps (decomp version): the Telescope's "B Back" no longer flickers** (#1019). With a
+  controller's own button look (Xbox, PlayStation) and B on its own button, the prompt jumped between its place and the
+  place of the button it is bound to on every frame. A lone prompt now stays where the game draws it on every frame.
 - **Android: making a randomized game works again** (#1011). The translation stopped with "unexpected subprocess requested
   by translation": the app took only the plain and code-mod translator commands, not the randomized game's (and the
   decomp release's) extra arguments. They are now checked by their parts.
