@@ -189,6 +189,11 @@ std::vector<Item> modes_of(uint8_t game_item) {
         if (game_item && it.mode_of == game_item) out.push_back(it);
     return out;
 }
+bool first_unlock(uint16_t key) {
+    if (!have_save()) return false;
+    Bag b = bag();
+    return b.first_unlock(key);
+}
 void tidy_modes() {
     if (!have_save()) return;
     std::vector<Item> modes;

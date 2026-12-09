@@ -93,6 +93,8 @@ std::vector<uint16_t> unplaced();             // ... of them the ones without a 
 std::vector<Item> modes_of(uint8_t game_item);
 // game thread: a mode item has no place, number or button (a save from before it was a mode: it leaves the bag)
 void tidy_modes();
+// game thread: true once per save file for an owned mode item, on its unlock (item_modes: the mode is selected then)
+bool first_unlock(uint16_t key);
 uint32_t number_at_game_place(unsigned place); // the pool number of the item in a game place (0..7), bound now if needed; 0 if none
 // The bag's soft cap: how many pages new items fill (default kPages, 1..kMaxPages). Places beyond it
 // stay valid in a save.

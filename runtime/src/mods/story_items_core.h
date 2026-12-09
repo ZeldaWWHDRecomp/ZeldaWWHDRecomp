@@ -28,6 +28,9 @@ inline constexpr uint8_t kRecordQuestRewardItem = 14;
 // the story notebook on item buttons (it is no mod item: its number 0xA0 never enters kRecordItemNumber):
 // one record, key kNotebookRecordKey, value bit n = on button n
 inline constexpr uint8_t kRecordNotebookButtons = 15;
+// an item mode (item_modes.h) was selected once on its unlock (key: the mode item's key, value 1): the first time Link owns
+// it the Boomerang changes to it, later the player's choice stands
+inline constexpr uint8_t kRecordItemModeSelected = 29;
 inline constexpr uint16_t kNotebookRecordKey = 1;
 inline constexpr uint8_t kMaxCount = 254;
 inline constexpr unsigned kGamePlaces = 8, kPageSlots = 8;
@@ -95,6 +98,11 @@ public:
         if (!b_.set(kRecordItemCount, key, uint8_t(now))) return -1;
         if (!have && bag) placed = place_on_pages(key);
         return int(now);
+    }
+    // true the first time it is asked for an owned item (the record kRecordItemModeSelected is written then)
+    bool first_unlock(uint16_t key) {
+        if (!count(key) || b_.get(kRecordItemModeSelected, key)) return false;
+        return b_.set(kRecordItemModeSelected, key, 1);
     }
     // its place, pool number and buttons forgotten (the count stays); true when it had any
     bool unplace(uint16_t key) {

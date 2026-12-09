@@ -121,6 +121,25 @@ void test_bag() {
     assert(!b.bind(keys.back(), [](uint8_t) { return true; }));
 }
 
+// an item mode (item_modes.h): owned without a place; its first unlock is answered once per save (then the mode is selected)
+void test_mode_unlock() {
+    clear_save();
+    Bag b(story_store::book());
+    const uint16_t m = item_key("mod", "frost");
+    assert(!b.first_unlock(m));  // not owned: no unlock yet
+    bool placed = false;
+    assert(b.give(m, 1, 1, placed, false) == 1 && placed && b.place(m) == 0);  // a mode: counted, never placed
+    assert(b.first_unlock(m));    // the unlock: once
+    assert(!b.first_unlock(m));   // later the player's choice stands
+    assert(b.count(m) == 1);  // owned (wwhd_item_count: 1): a chest that asks first doesn't give it again
+    // an old save's item (placed, on a button) converted: it leaves the bag, its unlock is still answered once
+    clear_save();
+    Bag o(story_store::book());
+    assert(o.give(m, 1, 1, placed) == 1 && o.place(m) != 0);
+    assert(o.unplace(m) && o.place(m) == 0 && o.count(m) == 1);
+    assert(o.first_unlock(m) && !o.first_unlock(m));
+}
+
 void test_pool() {
     // the audited numbers: none of the game's item numbers with handling (bottles, bait, the delivery
     // bag, the HD additions) and not the port's own 0xA0 / 0xA1
@@ -445,6 +464,7 @@ int main() {
     st32(0x101F84DC, kSave);
     test_pool();
     test_bag();
+    test_mode_unlock();
     test_manifest();
     test_letter_timing();
     test_hold_up_manifest();
