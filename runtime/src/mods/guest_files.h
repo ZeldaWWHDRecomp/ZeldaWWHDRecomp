@@ -17,17 +17,22 @@
 #include <unistd.h>
 #endif
 namespace guestmods {
+// a flat file name: letters, digits, '_', '-', '.'; no leading or trailing '.', no Windows device name
+inline bool flat_name_ok(const std::string& name) {
+    if(name.empty()||name.size()>128||name[0]=='.'||name.back()=='.')return false;
+    for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
+    std::string stem=name.substr(0,name.find('.'));
+    std::transform(stem.begin(),stem.end(),stem.begin(),[](unsigned char c){return char(c>='a'&&c<='z'?c-'a'+'A':c);});
+    return stem!="CON"&&stem!="PRN"&&stem!="AUX"&&stem!="NUL"&&
+           !(stem.size()==4&&(stem.starts_with("COM")||stem.starts_with("LPT"))&&stem[3]>='0'&&stem[3]<='9');
+}
+// a guest buffer of `size` bytes at `address` lies wholly in guest memory (null only when empty)
+inline bool guest_buffer_ok(uint32_t address,uint32_t size) {
+    return !(!address&&size)&&uint64_t(address)+size<=0x100000000ull;
+}
 class Files {
     std::filesystem::path root_;
     std::mutex mutex_;
-    static bool name_ok(const std::string& name) {
-        if(name.empty()||name.size()>128||name[0]=='.'||name.back()=='.')return false;
-        for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
-        std::string stem=name.substr(0,name.find('.'));
-        std::transform(stem.begin(),stem.end(),stem.begin(),[](unsigned char c){return char(c>='a'&&c<='z'?c-'a'+'A':c);});
-        return stem!="CON"&&stem!="PRN"&&stem!="AUX"&&stem!="NUL"&&
-               !(stem.size()==4&&(stem.starts_with("COM")||stem.starts_with("LPT"))&&stem[3]>='0'&&stem[3]<='9');
-    }
     static bool link(const std::filesystem::path& p) {
 #ifdef _WIN32
         auto attributes=GetFileAttributesW(p.c_str());
@@ -44,7 +49,7 @@ class Files {
     }
     int32_t transfer(const std::string& name,void* buffer,uint32_t size,bool write) {
         std::lock_guard lock(mutex_);
-        if(!name_ok(name)||size>1024*1024||(!buffer&&size))return -1;
+        if(!flat_name_ok(name)||size>1024*1024||(!buffer&&size))return -1;
         try {if(!directory())return -1;}catch(const std::exception&){return -1;}
 #ifdef _WIN32
         auto path=root_/name;

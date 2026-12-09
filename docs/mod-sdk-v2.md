@@ -332,6 +332,7 @@ service requirement and do not change how ordinary saves are loaded.
 | `wwhd_screen_point` | Where the drawn camera shows a point of the world, in the touches' layout units, below |
 | `wwhd_mic_open`, `_close`, `_state`, `_pitch` | The microphone's pitch, for an option the player turned on (asks for permission then), below |
 | `wwhd_file_read`, `wwhd_file_write` | Flat file names in your mod's own data folder, at most 1 MiB per call; write replaces the file; return bytes or -1 |
+| `wwhd_asset_read` | Read-only parts of a file in your own package's `assets/` (`"assets/<flat name>"`, readable types: `.rmc`), from an offset, at most 1 MiB per call; returns bytes, 0 at the end, -1 on failure. Streaming, below |
 | `wwhd_logic_dt`, `wwhd_logic_step` | Length of the current logic step in seconds (60 fps modes included) and the step counter |
 | `wwhd_setting_get`, `wwhd_setting_changed` | Read-only port settings, below |
 | `wwhd_hud_*` | Drawing on screen, below |
@@ -1725,6 +1726,29 @@ those of the existing output backend.
 
 For bounded service-call diagnostics, `WWHD_AUDIO_STREAM_TRACE=1` logs open/submit/close
 results and epochs, never sample payloads. Leave it unset for normal operation.
+
+### Streaming from your package
+
+Music or other large data does not have to fit in the module or the heap: `wwhd_asset_read(path, offset, buffer, size)`
+reads part of a file your package ships, as the game streams its music from disc. Read the next 8-16 KB every few
+frames and feed it to your decoder (and a PCM stream, above).
+
+```c
+static u8 chunk[16384];
+static u32 at;
+s32 n = wwhd_asset_read("assets/theme.rmc", at, chunk, sizeof chunk);
+if (n > 0) { at += (u32)n; /* decode chunk[0..n) */ }
+else if (n == 0) at = 0;   /* the end: loop */
+```
+
+- `path` is `"assets/<flat name>"`: a file directly in your package's `assets/` folder. The name uses letters, digits,
+  `_`, `-` and `.`; folders, `..`, absolute paths, symlinks (and a linked `assets/` folder) are refused. Only your own
+  package is read, never another mod's.
+- Readable types: `.rmc`. Other files in `assets/` are not readable through this call.
+- At most 1 MiB per call; the buffer must lie wholly in guest memory (as `wwhd_file_read`).
+- Returns the bytes read (fewer at the end of the file), `0` at the end or an offset past it, `-1` on failure.
+- The port keeps a few of your files open between calls, so streaming does not reopen the file each time; they close
+  with your mod. The package does not change while the game runs.
 
 ### Native ACTR profiles (startup only)
 

@@ -185,6 +185,10 @@ unsigned long long wwhd_mic_pitch(f32* out);
  * read returns bytes read (zero at EOF), write replaces the file; -1 indicates failure. */
 s32 wwhd_file_read(const char* filename, void* buffer, u32 size);
 s32 wwhd_file_write(const char* filename, const void* buffer, u32 size);
+/* Read-only files of this mod's own installed package: "assets/<flat name>" (no folders, "..", absolute paths or
+ * symlinks), of the readable asset types (.rmc), read from `offset` in parts of at most 1 MiB per call, as the game
+ * streams its music from disc. Returns bytes read, 0 at the end (or an offset past it), -1 on failure. */
+s32 wwhd_asset_read(const char* path, u32 offset, void* buffer, u32 size);
 /* Seconds in the current logic step (including true-60 scaling), and full-step count. */
 double wwhd_logic_dt(void);
 unsigned long long wwhd_logic_step(void);

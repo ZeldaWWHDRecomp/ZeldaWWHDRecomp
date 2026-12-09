@@ -12,6 +12,11 @@ what is on `devel` and not released yet (also in the
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
   bag (docs/mod-sdk-v2.md "Item modes").
+- **Mods: streaming from the mod's own package.** `wwhd_asset_read(path, offset, buffer, size)` reads part of a file in
+  the mod's own `assets/` folder (`.rmc` files for now), at most 1 MiB per call, as the game streams its music from
+  disc: a mod's music no longer has to fit in its module. Only the calling mod's package is read; folders, `..` and
+  links are refused; the files being streamed stay open between calls (docs/mod-sdk-v2.md "Streaming from your
+  package").
 - **90 fps true logic (decomp version).** **Graphics › Frame rate › 90 fps (true logic)**: the game logic runs 90
   steps a second, three per 30 Hz frame, so every drawn frame is a step of its own. It needs what 90 fps needs (a 90 or
   180 Hz display, or variable refresh); elsewhere it runs as 60 fps true logic. Values the game counts in steps (an
