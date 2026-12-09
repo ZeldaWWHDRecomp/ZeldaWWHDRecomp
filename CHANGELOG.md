@@ -10,6 +10,12 @@ what is on `devel` and not released yet (also in the
 An update to v0.6.1: true 90 fps game logic in the decomp version, the game's sound with its highs back (the audio chip's own sample-rate conversion), the Boomerang's item modes for mods, live rooms and marks in the mod editor, and fixes for setup on Android and Windows (#997, #999, #1001).
 
 ### New
+- **Mod editor: marks.** In test mode, F9 (or holding a finger in the GamePad picture's top-right corner) saves a mark:
+  a note on the spot you see, with the stage, room, Link's place, the camera and a picture. Marks also keep the time
+  of day, the weather and the switches. `check_marks` puts the camera back at each mark, compares it with the
+  accepted picture and makes a sheet; marks on other stages are checked in a background game (#985, #986).
+- **Mod editor: a background game for agents.** A second, hidden game an MCP client can drive with its own MCP
+  interface (warp, camera, pictures) while you play; it starts ahead when a mod with marks is opened (#990).
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
@@ -36,6 +42,11 @@ An update to v0.6.1: true 90 fps game logic in the decomp version, the game's so
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **The game's sound has its highs back.** The port mixed every voice with a straight line between two samples and
+  went from 32 to 48 kHz the same way, which took 1-3.5 dB off at 6-14 kHz and mirrored the highs above 16 kHz (a
+  gritty top). It now uses the audio DSP's own 4-tap polyphase conversion and a filtered 32->48 kHz step (#995).
+- **A mod character's face no longer goes blank for a few frames** when a cutscene switches its face (eyes, brows,
+  mouth): face joints switch at once, as the game swaps NPC faces, while the body still blends (#993).
 - **Android: the decomp version builds again (#1001).** Choosing it stopped with "absolute executable path required": since
   #837 setup starts its Python tools as `python -X utf8 tool.py`, which the app did not recognize as its own in-process
   tools, so it tried to start the app's Python as a program. They run in the app again.
