@@ -3,6 +3,7 @@
 // key is covered here; the owners of the other keys read() serves are stubbed below.
 #include "mods/guest_settings.h"
 #include "mods/game_settings.h"
+#include "mods/guest_randomizer.h"
 #include "input_map.h"
 #include "input.h"
 #include "aspect.h"
@@ -97,6 +98,29 @@ int main() {
     assert(setting() == "labels");
     set_active_controller("", "", PadFamily::kUnknown, false);
     assert(setting() == "position");
+
+    // the game as it is (this build is no seed): not randomized, no permalink
+    {
+        const auto active = guestmods::settings::read("randomizer.active");
+        assert(active && active->type() == guestmods::settings::Boolean && !std::get<bool>(active->data));
+        const auto link = guestmods::settings::read("randomizer.permalink");
+        assert(link && link->type() == guestmods::settings::String && std::get<std::string>(link->data).empty());
+    }
+    // the seed's permalink from setup's registry: found by the seed's id; none for an imported seed, an unknown id
+    // or text that is no registry
+    {
+        using guestmods::randomizer_info::permalink_in;
+        const std::string registry =
+            R"({"playing":"0123456789abcdef","seeds":[{"id":"0123456789abcdef","permalink":"AAAA"},)"
+            R"({"id":"fedcba9876543210","imported":true},{"id":"1111111111111111","permalink":"BBBB"}]})";
+        assert(permalink_in(registry, "0123456789abcdef") == "AAAA");
+        assert(permalink_in(registry, "1111111111111111") == "BBBB");
+        assert(permalink_in(registry, "fedcba9876543210").empty());
+        assert(permalink_in(registry, "2222222222222222").empty());
+        assert(permalink_in(registry, "").empty());
+        assert(permalink_in("not json", "0123456789abcdef").empty());
+        assert(permalink_in("", "0123456789abcdef").empty());
+    }
 
     std::puts("guest_settings_read_test: ok");
     return 0;
