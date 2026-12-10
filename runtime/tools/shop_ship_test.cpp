@@ -25,4 +25,24 @@ int main() {
     assert(repair(0xFF, 0, 0, room) && room == 25);
     assert(repair(64, -350000, -350000, room) && room == 1);
     assert(repair(0x80, 349999, 349999, room) && room == 49);
+    // the submarines: Abship rooms 0..7 except 3, each in its sea room (its position in that room), ship id 0
+    const unsigned kSeaOf[8] = {49, 25, 34, 0, 3, 45, 14, 5};
+    for (unsigned r = 0; r < 8; ++r) {
+        const Submarine* s = submarine(r);
+        if (!kSeaOf[r]) {
+            assert(!s);
+            continue;
+        }
+        assert(s && s->sea_room == kSeaOf[r] && s->ship_id == 0);
+        assert(sea_room(s->x, s->z) == s->sea_room);
+    }
+    assert(!submarine(8) && !submarine(63));
+    // after a state load in submarine 5 the stored room was 0: set from the table; the right one stays
+    const Submarine* sub = nullptr;
+    assert(submarine_repair(5, 0, 0, sub) && sub && sub->sea_room == 45);
+    assert(submarine_repair(5, 0xFF, 0xFF, sub) && sub->sea_room == 45 && sub->ship_id == 0);
+    // the right room with another ship id (the halt after the first fix, which stored id 1) is set too
+    assert(submarine_repair(5, 45, 1, sub));
+    assert(!submarine_repair(5, 45, 0, sub) && sub);
+    assert(!submarine_repair(3, 0, 0, sub) && !sub);
 }
