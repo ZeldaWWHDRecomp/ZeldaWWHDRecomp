@@ -65,7 +65,8 @@ class Assets {
         const auto inside=std::filesystem::canonical(root_,ec);if(ec)return false;
         const auto file=std::filesystem::weakly_canonical(root_/name,ec);if(ec||file.parent_path()!=inside)return false;
 #ifdef _WIN32
-        HANDLE f=CreateFileW((root_/name).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        // (shared for reading and deletion, as POSIX: the package folder can be replaced or removed while a stream is open)
+        HANDLE f=CreateFileW((root_/name).c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(f==INVALID_HANDLE_VALUE)return false;
         BY_HANDLE_FILE_INFORMATION info{};
         if(!GetFileInformationByHandle(f,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||info.nNumberOfLinks!=1){CloseHandle(f);return false;}
