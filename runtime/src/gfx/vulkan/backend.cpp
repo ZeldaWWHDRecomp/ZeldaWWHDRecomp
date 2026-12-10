@@ -3628,8 +3628,10 @@ static void copy_surface_to_scan(Surface* src, uint32_t target) {
   resample(src, s.buildingScan.get(), 1);
   // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
   // title, stereo 3D eyes) gets them on its scan, the whole picture, after FXAA (done here too, then)
-  if (target != 4 && render::post_color_active() && src->postFrame != R.frame &&
-      reproj::color_scan(s.buildingScan.get(), render::fxaa_before_hud() && !s.buildingScan->smoothed))
+  // (SMAA, #1033: such a picture is smoothed here too, the window composition has no SMAA of its own)
+  if (target != 4 && (render::post_color_active() || (render::smaa_before_hud() && !s.buildingScan->smoothed)) &&
+      src->postFrame != R.frame &&
+      reproj::color_scan(s.buildingScan.get(), (render::fxaa_before_hud() || render::smaa_before_hud()) && !s.buildingScan->smoothed))
     s.buildingScan->smoothed = true;
   if (target & 1)
     draw_mod_overlay(*s.buildingScan,s.buildingScanDisplayExtent);

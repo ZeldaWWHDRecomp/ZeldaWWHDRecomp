@@ -132,6 +132,7 @@ static void load_prefs() {
     if (saved(@"shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims([pref(@"shadowRims") boolValue]);
     if (saved(@"cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style([pref(@"cloudStyle") intValue]);
     if (saved(@"fxaa", {"WWHD_FXAA"})) render::set_fxaa([pref(@"fxaa") boolValue]);
+    if (saved(@"smaa", {"WWHD_SMAA"}) && [pref(@"smaa") boolValue]) render::set_aa_mode(render::kAaSmaa);  // (#1033)
     if (saved(@"sharpen", {"WWHD_SHARPEN"})) render::set_sharpen([pref(@"sharpen") floatValue]);
     if (saved(@"vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance([pref(@"vibrance") floatValue]);
     // frame rate: fps60 is the mode (0 30 fps, 1 frame interpolation; a saved 2, the retired True 60,
@@ -166,6 +167,7 @@ static void save_prefs() {
     if (!env_set({"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) set_pref(@"shadowRims", @(render::shadow_rims()));
     if (!env_set({"WWHD_CLOUD_STYLE"})) set_pref(@"cloudStyle", @(render::cloud_style()));
     if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(render::fxaa()));
+    if (!env_set({"WWHD_SMAA"})) set_pref(@"smaa", @(render::smaa()));
     if (!env_set({"WWHD_SHARPEN"})) set_pref(@"sharpen", @(render::sharpen()));
     if (!env_set({"WWHD_VIBRANCE"})) set_pref(@"vibrance", @(render::vibrance()));
     if (!env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) set_pref(@"fps60", @(interp::mode()));
@@ -375,7 +377,11 @@ static WWStateMenu* g_state_menu;
 }
 #endif
 - (void)toggleDrcWindow:(NSMenuItem*)item { gfx::show_drc_window(!gfx::drc_window_shown()); }
-- (void)toggleFxaa:(NSMenuItem*)item { render::set_fxaa(!render::fxaa()); update_title(); }
+// Anti-aliasing (#1033): the menu's items choose one (tag: render::AaMode); 8 goes round Off, FXAA, SMAA
+- (void)toggleFxaa:(NSMenuItem*)item {
+    render::set_aa_mode(item.tag ? (render::aa_mode() == item.tag ? render::kAaOff : (int)item.tag) : (render::aa_mode() + 1) % 3);
+    update_title();
+}
 - (void)toggleHires:(NSMenuItem*)item { render::set_ao_hires(!render::ao_hires()); update_title(); }
 - (void)setRes:(NSMenuItem*)item { set_res(kResScales[item.tag]); update_title(); }
 - (void)setAspect:(NSMenuItem*)item {
@@ -440,8 +446,8 @@ static WWStateMenu* g_state_menu;
     if (item.action == @selector(setHaze:))
         item.state = fabsf(render::horizon_haze() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFxaa:)) {
-        item.state = render::fxaa() ? NSControlStateValueOn : NSControlStateValueOff;
-        return render::feature_available(render::kFeatureFXAA);
+        item.state = item.tag && render::aa_mode() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+        return render::feature_available(item.tag == render::kAaSmaa ? render::kFeatureSMAA : render::kFeatureFXAA);
     }
     if (item.action == @selector(toggleHires:)) {
         item.state = render::ao_hires() ? NSControlStateValueOn : NSControlStateValueOff;
@@ -598,7 +604,8 @@ void install_menu(NSWindow* tv) {
     add(g, @"Cloud shadows", @selector(toggleCloudShadows:), @"").toolTip =
         @"Soft shadows of the drifting sky clouds on the sea, islands and characters";
     add(g, @"16x anisotropic filtering (N)", @selector(toggleAniso:), @"N");
-    add(g, @"Edge smoothing, FXAA", @selector(toggleFxaa:), @"8");
+    add(g, @"Anti-aliasing: FXAA", @selector(toggleFxaa:), @"8").tag = render::kAaFxaa;
+    add(g, @"Anti-aliasing: SMAA", @selector(toggleFxaa:), @"").tag = render::kAaSmaa;
     NSMenuItem* sharpenItem = [g addItemWithTitle:@"Sharpening (CAS)" action:nil keyEquivalent:@""];
     sharpenItem.toolTip = @"Contrast-adaptive sharpening of the 3D picture; the HUD and text are not touched. "
                           @"Any value: Settings > Graphics";

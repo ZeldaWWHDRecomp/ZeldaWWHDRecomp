@@ -167,6 +167,7 @@ VENDORED_LICENSES = {
     "fmt (MIT)": "runtime/third_party/fmt/LICENSE",
     "ImGuizmo (MIT)": "runtime/third_party/imguizmo/LICENSE",
     "metal-cpp (Apache-2.0)": "runtime/third_party/metal-cpp/LICENSE.txt",
+    "SMAA (MIT)": "runtime/third_party/smaa/LICENSE.txt",
     "xxHash (BSD-2-Clause)": "runtime/third_party/xxhash/LICENSE",
 }
 # tools/bin/wwhd-rando (tools/rando, CMake -DWWHD_RANDO=ON): the in-app randomizer and its libraries

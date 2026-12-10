@@ -38,6 +38,9 @@ int effective_present_mode();
 // GPU completion and the virtual guest-vsync schedule are retained.
 uint64_t present_acquire_timeout(bool secondary);
 // Returns true for reserved graphics keys, including unavailable effects.
+// the anti-aliasing choice's next mode (Off, FXAA, SMAA: render::set_aa_mode, set by backend_table.cpp; #1033); without it
+// the key toggles FXAA
+extern void (*aa_cycle)();
 bool graphics_hotkey(char key, bool activate);
 #ifdef __APPLE__
 void install_graphics_menu(SDL_Window* window);

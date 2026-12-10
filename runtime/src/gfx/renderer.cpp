@@ -156,6 +156,22 @@ void scale_bloom_uniforms(void* remapped, size_t size) {
 
 const Backend* g_backend = nullptr;
 
+namespace {
+std::atomic<bool> g_smaa{[] {
+    const char* e = std::getenv("WWHD_SMAA");
+    return e && *e && std::atoi(e) != 0;
+}()};
+}  // namespace
+bool smaa() { return g_smaa.load(std::memory_order_relaxed); }
+void set_smaa(bool on) {
+    if (g_smaa.exchange(on, std::memory_order_relaxed) != on) LOG("[gfx] edge smoothing (SMAA) %s", on ? "on" : "off");
+}
+void set_aa_mode(int mode) {
+    if (mode == kAaSmaa && !feature_available(kFeatureSMAA)) mode = kAaFxaa;  // (a renderer without it: FXAA)
+    set_smaa(mode == kAaSmaa);
+    if (g_backend && g_backend->set_fxaa) g_backend->set_fxaa(mode == kAaFxaa);
+}
+
 bool fxaa_over_hud() {
     static const bool on = [] {
         const char* e = std::getenv("WWHD_FXAA_HUD");

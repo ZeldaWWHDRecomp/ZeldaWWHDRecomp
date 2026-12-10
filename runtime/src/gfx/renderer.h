@@ -100,7 +100,7 @@ struct Backend {
     void (*gamepad_backdrop_scope)(const uint32_t* regs, bool begin) = nullptr;
 };
 enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, kFeatureScaleFilter, kFeatureCapture,
-                     kFeatureShaderHeadStart, kFeatureShadowBlur };
+                     kFeatureShaderHeadStart, kFeatureShadowBlur, kFeatureSMAA };
 
 extern const Backend* g_backend;
 #ifdef WWHD_HAS_METAL
@@ -232,6 +232,16 @@ inline void set_fxaa(bool v) { g_backend->set_fxaa(v); }
 // when it is shown.
 bool fxaa_over_hud();
 inline bool fxaa_before_hud() { return g_backend && g_backend->fxaa && g_backend->fxaa() && !fxaa_over_hud(); }
+// Anti-aliasing (#1033): Off, FXAA or SMAA (gfx/smaa.h). FXAA's own on/off stays the backends' (its saved setting keeps
+// its meaning); SMAA's is kept here, for both renderers; set_aa_mode keeps the two exclusive. SMAA smooths the TV
+// picture's scene where FXAA does (before the HUD, fxaa_over_hud), and a picture without a HUD layout when it is shown.
+// WWHD_SMAA=1 starts with SMAA on.
+enum AaMode : int { kAaOff = 0, kAaFxaa = 1, kAaSmaa = 2 };
+bool smaa();
+void set_smaa(bool on);
+inline int aa_mode() { return smaa() ? kAaSmaa : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa : kAaOff; }
+void set_aa_mode(int mode);
+inline bool smaa_before_hud() { return smaa() && !fxaa_over_hud(); }
 inline bool feature_available(Feature f) { return g_backend->feature_available(f); }
 inline std::string device() { return g_backend && g_backend->device ? g_backend->device() : std::string(); }
 

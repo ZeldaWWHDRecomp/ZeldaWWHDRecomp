@@ -41,6 +41,7 @@
 #include "framegen.h"
 #include "fxaa_glsl.h"
 #include "gfx/post_color.h"
+#include "gfx/smaa.h"
 #include "gfx/renderer.h"
 #include "hud_layout.h"
 #include "runtime.h"
@@ -668,6 +669,9 @@ struct State {
     uint64_t layoutFrame = ~0ull;
     // FXAA before the HUD, sharpening and colour saturation: the copy of the TV picture they work from
     std::unique_ptr<Surface> fxaaSrc;
+    // SMAA (#1033, gfx/smaa.h): its edges and blending weights, and its area and search textures (uploaded once)
+    std::unique_ptr<Surface> smaaEdges, smaaWeights, smaaArea, smaaSearch;
+    bool smaaTextures = false;
     // the TV picture before the HUD, and the scene's depth buffer, of this frame
     std::unique_ptr<Surface> scene;
     uint64_t sceneFrame = ~0ull;
@@ -1185,17 +1189,78 @@ bool filter_in_place(Surface* color, const char* src, const Push& pc, bool linea
     return true;
 }
 
+// SMAA's area and search textures (gfx/smaa.h), uploaded once (outside any pass)
+bool smaa_textures() {
+    constexpr uint32_t kRG8 = 0x07;
+    if (S.smaaTextures && S.smaaArea && S.smaaSearch) return true;
+    const VkImageUsageFlags use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!ensure_image(S.smaaArea, kRG8, format_info(kRG8, false), smaa::kAreaWidth, smaa::kAreaHeight, use) ||
+        !ensure_image(S.smaaSearch, kR8, format_info(kR8, false), smaa::kSearchWidth, smaa::kSearchHeight, use))
+        return false;
+    end_encoder();
+    VkCommandBuffer cmd = command_buffer();
+    const struct { Surface* s; const unsigned char* data; uint32_t w, h, bpp; } up[] = {
+        {S.smaaArea.get(), smaa::area_texture(), smaa::kAreaWidth, smaa::kAreaHeight, 2},
+        {S.smaaSearch.get(), smaa::search_texture(), smaa::kSearchWidth, smaa::kSearchHeight, 1}};
+    for (const auto& u : up) {
+        const VkDeviceSize size = VkDeviceSize(u.w) * u.h * u.bpp;
+        UploadSlice staging = allocate_upload(size, 16);
+        std::memcpy(staging.mapped, u.data, size_t(size));
+        transition_image(u.s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = staging.offset;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {u.w, u.h, 1};
+        record::vkCmdCopyBufferToImage(cmd, staging.buffer, u.s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        mark_gpu_written(u.s);
+    }
+    S.smaaTextures = true;
+    return true;
+}
+// SMAA (#1033, gfx/smaa.h) on the TV picture `color`, in place: its copy (fxaaSrc) -> edges -> blending weights ->
+// the picture blended back into it (alpha kept). The open pass ends here; the draws after it start a new one.
+bool smaa_in_place(Surface* color) {
+    constexpr uint32_t kRG8 = 0x07;
+    const uint32_t w = color->extent.width, h = color->extent.height;
+    if (!color->linearFiltering || !(color->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || !make_layout() || !smaa_textures()) return false;
+    if (!ensure_image(S.fxaaSrc, color->format, color->fmt, w, h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !ensure_target(S.smaaEdges, kRG8, w, h) || !ensure_target(S.smaaWeights, kRGBA8, w, h))
+        return false;
+    const VkPipeline edges = pipeline_for(smaa::glsl(smaa::kEdges), S.smaaEdges->fmt.pixel);
+    const VkPipeline weights = pipeline_for(smaa::glsl(smaa::kWeights), S.smaaWeights->fmt.pixel);
+    const VkPipeline blend = pipeline_for(smaa::glsl(smaa::kBlend), color->fmt.pixel);
+    if (!edges || !weights || !blend) return false;
+    transition_image(color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    transition_image(S.fxaaSrc.get(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkImageCopy r{};
+    r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.extent = {w, h, 1};
+    record::vkCmdCopyImage(command_buffer(), color->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, S.fxaaSrc->image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    mark_gpu_written(S.fxaaSrc.get());
+    Push pc{};
+    pc.a[0] = 1.0f / float(w), pc.a[1] = 1.0f / float(h), pc.a[2] = float(w), pc.a[3] = float(h);  // (SMAA_RT_METRICS)
+    const Input e[] = {{S.fxaaSrc.get(), S.linear}};
+    run_pass(*S.smaaEdges, edges, e, 1, pc);
+    const Input wt[] = {{S.smaaEdges.get(), S.linear}, {S.smaaArea.get(), S.linear}, {S.smaaSearch.get(), S.linear}};
+    run_pass(*S.smaaWeights, weights, wt, 3, pc);
+    const Input b[] = {{S.fxaaSrc.get(), S.linear}, {S.smaaWeights.get(), S.linear}};
+    run_pass(*color, blend, b, 2, pc);
+    return true;
+}
+
 // FXAA before the HUD (#587, render::fxaa_before_hud): the TV picture `color`, its scene complete, smoothed
 // in place (copied aside, FXAA back into it) before the first HUD layout draws; the open pass ends here and
 // the HUD's draws start a new one. Marks the picture (Surface::smoothedFrame): its scan is not smoothed again
 // when shown (present.cpp). Not with stereo 3D (each eye's picture; FXAA stays at the present).
 bool smooth_scene(Surface* color) {
-    if (!filter_in_place(color, kFxaa, Push{}, true)) return false;
+    const bool smaa = render::smaa();  // (SMAA, the Anti-aliasing setting's other choice, #1033)
+    if (!(smaa ? smaa_in_place(color) : filter_in_place(color, kFxaa, Push{}, true))) return false;
     color->smoothedFrame = R.frame;
     static int logged = 0;
     if (logged < 2) {
         logged++;
-        LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%ux%u) format %d", color->addr, color->width, color->height,
+        LOG("[gfx] %s before the HUD: TV picture %08X %ux%u (%ux%u) format %d", smaa ? "SMAA" : "FXAA", color->addr, color->width, color->height,
             color->extent.width, color->extent.height, int(color->fmt.pixel));
     }
     return true;
@@ -1288,7 +1353,7 @@ void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthB
     S.layoutFrame = R.frame;
     // (before the copy: the in-between frame's scene is smoothed, sharpened and coloured too, once; the
     // in-between picture is not filtered again)
-    if (render::fxaa_before_hud()) smooth_scene(color);
+    if (render::fxaa_before_hud() || render::smaa_before_hud()) smooth_scene(color);
     if (render::post_color_active()) color_scene(color, "before the HUD");
     if (framegen::requested()) scene_copy(color, width, height, depthBase);
 }

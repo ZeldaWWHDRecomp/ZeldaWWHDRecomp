@@ -1432,9 +1432,23 @@ void tab_graphics() {
     flow::next(flow::check("16x anisotropic filtering"), 30);
     if (check("16x anisotropic filtering", render::aniso(), &v, render::feature_available(render::kFeatureAniso)))
         post_changed([v] { render::set_aniso(v); });
-    flow::next(flow::check("Edge smoothing (FXAA)"), 30);
-    if (check("Edge smoothing (FXAA)", render::fxaa(), &v, render::feature_available(render::kFeatureFXAA)))
-        post_changed([v] { render::set_fxaa(v); });
+    {  // Anti-aliasing (#1033): Off, FXAA or SMAA
+        static const char* const kAa[] = {"Off", "FXAA", "SMAA"};
+        const bool can = render::feature_available(render::kFeatureFXAA);
+        const int mode = render::aa_mode();
+        flow::next(flow::check("Anti-aliasing"), 30);
+        if (!can) ImGui::BeginDisabled();
+        ImGui::SetNextItemWidth(160);
+        if (ImGui::BeginCombo("Anti-aliasing", kAa[mode])) {
+            for (int i = 0; i < 3; i++)
+                if ((i != render::kAaSmaa || render::feature_available(render::kFeatureSMAA)) && ImGui::Selectable(kAa[i], i == mode))
+                    post_changed([i] { render::set_aa_mode(i); });
+            ImGui::EndCombo();
+        }
+        if (!can) ImGui::EndDisabled();
+        help("Smooths jagged edges of the 3D picture (the HUD and text are not touched). FXAA: fast, a little soft. "
+             "SMAA: finds the edges and blends along them, sharper; a little more work for the GPU.");
+    }
     // sharpening and colour saturation (#746, gfx/post_color.h): the 3D picture before the HUD, after FXAA
     float sharpen = render::sharpen() * 100.0f;
     ImGui::SetNextItemWidth(260);
@@ -4231,7 +4245,9 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kAOHires: if (render::feature_available(render::kFeatureAOHires)) render::set_ao_hires(!render::ao_hires()); break;
         case kAniso: if (render::feature_available(render::kFeatureAniso)) render::set_aniso(!render::aniso()); break;
         case kInterpolation: interp::toggle_fps(60); break;
-        case kFXAA: if (render::feature_available(render::kFeatureFXAA)) render::set_fxaa(!render::fxaa()); break;
+        case kFXAA:  // (Anti-aliasing: Off -> FXAA -> SMAA -> Off, #1033)
+            if (render::feature_available(render::kFeatureFXAA)) render::set_aa_mode((render::aa_mode() + 1) % 3);
+            break;
         case kPiP:  // as Cmd+G in picture-in-picture and Automatic (there it pins, or peeks at the song list: #694)
             if (hostui::drc_mode() != gfx::kDrcPip && hostui::drc_mode() != gfx::kDrcAuto) { hostui::set_drc_mode(gfx::kDrcPip); hostui::show_drc(true); }
             else hostui::show_drc(!hostui::drc_shown());
