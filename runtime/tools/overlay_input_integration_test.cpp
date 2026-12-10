@@ -27,7 +27,8 @@ void log_msg(const char* format,...) {
 }
 namespace audio { void flush(){} float master_volume(){return 1;} void set_master_volume(float,bool){} }
 namespace ss { void request_save(int){++saves;} void request_load(int){++loads;} bool in_gameplay(){return true;} }
-namespace render { const Backend* g_backend = nullptr; uint64_t frame_count(){return 42;} Api active(){return Api::Vulkan;} }
+namespace render { const Backend* g_backend = nullptr; uint64_t frame_count(){return 42;} Api active(){return Api::Vulkan;}
+                   bool smaa(){return false;} void set_smaa(bool){} void set_aa_mode(int){} }
 namespace gx2 { void checkpoint_vulkan_caches(){} void checkpoint_present_observer(){} }
 namespace gfxvk { bool graphics_hotkey(char,bool){return false;} }
 namespace aspect { void set_window_aspect(float){} }
