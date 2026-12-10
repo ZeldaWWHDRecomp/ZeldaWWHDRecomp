@@ -383,8 +383,9 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
     [b endEncoding];
     // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
     // title) gets them on its scan, the whole picture, after FXAA (done here too, then)
-    if ((target & 1) && render::post_color_active() && s->postFrame != R.frame &&
-        color_scan(scr.tex, render::fxaa_before_hud() && !scr.smoothed))
+    // (SMAA, #1033: such a picture is smoothed here too, the window composition has no SMAA of its own)
+    if ((target & 1) && (render::post_color_active() || (render::smaa_before_hud() && !scr.smoothed)) && s->postFrame != R.frame &&
+        color_scan(scr.tex, (render::fxaa_before_hud() || render::smaa_before_hud()) && !scr.smoothed))
         scr.smoothed = true;
     if (!(target & 1)) gamepad_backdrop_scan(s);
     if (target & 1) ::mods::draw_overlay(command_buffer(), scr.tex);  // HUD of gameplay mods (stamina wheel)

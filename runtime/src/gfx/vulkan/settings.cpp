@@ -61,6 +61,7 @@ int scale_filter() { return settings().filter.load(std::memory_order_relaxed); }
 void set_scale_filter(int v) { settings().filter.store(normalize(v),std::memory_order_relaxed); }
 bool graphics_feature_available(GraphicsFeature f) { int i=static_cast<int>(f); return i>=0 && i<static_cast<int>(GraphicsFeature::Count) && settings().available[i].load(std::memory_order_relaxed); }
 void set_graphics_feature_available(GraphicsFeature f,bool v) { int i=static_cast<int>(f); if(i>=0 && i<static_cast<int>(GraphicsFeature::Count)) settings().available[i].store(v,std::memory_order_relaxed); }
+void (*aa_cycle)() = nullptr;
 bool graphics_hotkey(char k,bool activate) {
     GraphicsFeature f;
     switch(k) {
@@ -76,7 +77,7 @@ bool graphics_hotkey(char k,bool activate) {
     case 'O': set_ao_mode(ao_mode()+1); break;
     case 'M': set_ao_hires(!ao_hires_enabled()); break;
     case 'N': set_aniso(!aniso_enabled()); break;
-    case '8': set_fxaa(!fxaa_enabled()); break;
+    case '8': if (aa_cycle) aa_cycle(); else set_fxaa(!fxaa_enabled()); break;  // (Off, FXAA, SMAA: #1033)
     }
     return true;
 }

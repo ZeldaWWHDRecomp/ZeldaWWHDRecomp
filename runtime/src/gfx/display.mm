@@ -48,6 +48,7 @@
 #include "../mods/fast_forward.h"
 #include "display.h"
 #include "display_modes.h"
+#include "smaa.h"
 #include "auto_pip_options.h"
 #include "headless_compose.h"
 #include "gx2/gx2.h"
@@ -809,6 +810,97 @@ static bool filter_in_place(id<MTLTexture> tex, NSString* fragment, const float*
     [e endEncoding];
     return true;
 }
+// SMAA (#1033, gfx/smaa.h) on `tex`, in place: copied aside, edges, blending weights, blended back into it (alpha
+// kept). Its library is compiled for the picture's size (SMAA_RT_METRICS), again when that changes.
+static bool smaa_in_place(id<MTLTexture> tex) {
+    static int why = 0;  // (the first reasons it could not run, in the log)
+    auto no = [&](const char* reason) {
+        if (why++ < 3) LOG("[gfx] SMAA not applied: %s (%lux%lu format %d)", reason, (unsigned long)tex.width, (unsigned long)tex.height, (int)tex.pixelFormat);
+        return false;
+    };
+    if (!(tex.usage & MTLTextureUsageRenderTarget)) return no("not a render target");
+    const uint32_t w = (uint32_t)tex.width, h = (uint32_t)tex.height;
+    static uint32_t libW = 0, libH = 0;
+    static id<MTLLibrary> lib = nil;
+    static bool failed = false;
+    static id<MTLRenderPipelineState> edgesPipe = nil, weightsPipe = nil, blendPipe = nil;
+    static MTLPixelFormat blendFormat = MTLPixelFormatInvalid;
+    if (!lib || libW != w || libH != h) {
+        if (failed && libW == w && libH == h) return false;
+        libW = w, libH = h;
+        edgesPipe = weightsPipe = blendPipe = nil;
+        NSError* err = nil;
+        const std::string src = smaa::msl_source(w, h);
+        lib = [R.device newLibraryWithSource:[NSString stringWithUTF8String:src.c_str()] options:nil error:&err];
+        failed = !lib;
+        if (!lib) {
+            LOG("[gfx] SMAA: shader library failed: %s", err.localizedDescription.UTF8String);
+            return false;
+        }
+    }
+    auto pipeline = [&](NSString* fragment, MTLPixelFormat fmt) -> id<MTLRenderPipelineState> {
+        MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+        d.vertexFunction = [lib newFunctionWithName:@"smaa_vs"];
+        d.fragmentFunction = [lib newFunctionWithName:fragment];
+        d.colorAttachments[0].pixelFormat = fmt;
+        NSError* err = nil;
+        id<MTLRenderPipelineState> p = [R.device newRenderPipelineStateWithDescriptor:d error:&err];
+        if (!p) LOG("[gfx] SMAA: %s: no pipeline: %s", fragment.UTF8String, err.localizedDescription.UTF8String);
+        return p;
+    };
+    if (!edgesPipe) edgesPipe = pipeline(@"smaa_edges_fs", MTLPixelFormatRG8Unorm);
+    if (!weightsPipe) weightsPipe = pipeline(@"smaa_weights_fs", MTLPixelFormatRGBA8Unorm);
+    if (!blendPipe || blendFormat != tex.pixelFormat) blendPipe = pipeline(@"smaa_blend_fs", tex.pixelFormat), blendFormat = tex.pixelFormat;
+    if (!edgesPipe || !weightsPipe || !blendPipe) return no("no pipeline");
+    auto texture = [](__strong id<MTLTexture>& t, MTLPixelFormat fmt, NSUInteger tw, NSUInteger th, MTLTextureUsage use, MTLStorageMode mode) {
+        if (t && t.width == tw && t.height == th && t.pixelFormat == fmt) return true;
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:tw height:th mipmapped:NO];
+        d.usage = use;
+        d.storageMode = mode;
+        t = [R.device newTextureWithDescriptor:d];
+        return t != nil;
+    };
+    static id<MTLTexture> src = nil, edges = nil, weights = nil, area = nil, search = nil;
+    const MTLTextureUsage target = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    if (!texture(src, tex.pixelFormat, w, h, MTLTextureUsageShaderRead, MTLStorageModePrivate) ||
+        !texture(edges, MTLPixelFormatRG8Unorm, w, h, target, MTLStorageModePrivate) ||
+        !texture(weights, MTLPixelFormatRGBA8Unorm, w, h, target, MTLStorageModePrivate))
+        return no("no working textures");
+    if (!area) {  // (uploaded once, as they are: rows top to bottom)
+        if (!texture(area, MTLPixelFormatRG8Unorm, smaa::kAreaWidth, smaa::kAreaHeight, MTLTextureUsageShaderRead, MTLStorageModeShared) ||
+            !texture(search, MTLPixelFormatR8Unorm, smaa::kSearchWidth, smaa::kSearchHeight, MTLTextureUsageShaderRead, MTLStorageModeShared)) {
+            area = search = nil;
+            return no("no area or search texture");
+        }
+        [area replaceRegion:MTLRegionMake2D(0, 0, smaa::kAreaWidth, smaa::kAreaHeight) mipmapLevel:0
+                  withBytes:smaa::area_texture() bytesPerRow:smaa::kAreaWidth * 2];
+        [search replaceRegion:MTLRegionMake2D(0, 0, smaa::kSearchWidth, smaa::kSearchHeight) mipmapLevel:0
+                    withBytes:smaa::search_texture() bytesPerRow:smaa::kSearchWidth];
+    }
+    end_encoder();
+    id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
+    [b copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+             toTexture:src destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [b endEncoding];
+    auto pass = [&](id<MTLTexture> out, id<MTLRenderPipelineState> pipe, std::initializer_list<id<MTLTexture>> in) {
+        MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture = out;
+        rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;  // (every pixel is written)
+        rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
+        [e setRenderPipelineState:pipe];
+        NSUInteger i = 0;
+        for (id<MTLTexture> t : in) [e setFragmentTexture:t atIndex:i++];
+        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        [e endEncoding];
+    };
+    pass(edges, edgesPipe, {src});
+    pass(weights, weightsPipe, {edges, area, search});
+    pass(tex, blendPipe, {src, weights});
+    return true;
+}
+// FXAA or SMAA (the Anti-aliasing setting, #1033) on `tex`, in place
+static bool smooth_in_place(id<MTLTexture> tex) { return render::smaa() ? smaa_in_place(tex) : filter_in_place(tex, @"fxaa_fs", nullptr, 0); }
 // sharpening and colour saturation on `tex` (render::post_color_active), after FXAA
 static bool color_in_place(id<MTLTexture> tex, const char* what) {
     const float k[2] = {post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f,
@@ -823,13 +915,13 @@ static bool color_in_place(id<MTLTexture> tex, const char* what) {
     return true;
 }
 bool color_scan(id<MTLTexture> tex, bool fxaa) {
-    const bool smoothed = fxaa && filter_in_place(tex, @"fxaa_fs", nullptr, 0);
+    const bool smoothed = fxaa && smooth_in_place(tex);
     if (render::post_color_active()) color_in_place(tex, "whole picture");
     return smoothed;
 }
 void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
     static uint64_t seenFrame = ~0ull;
-    const bool aa = render::fxaa_before_hud(), color = render::post_color_active();
+    const bool aa = render::fxaa_before_hud() || render::smaa_before_hud(), color = render::post_color_active();
     if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
     // the TV picture: the newest colour surface of that guest size at that address
     Surface* s = nullptr;
@@ -841,12 +933,12 @@ void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
     }
     if (!s || s->fmt.depth || s->fmt.kind != FormatInfo::FLOAT || s->fmt.compressed || !(s->tex.usage & MTLTextureUsageRenderTarget)) return;
     seenFrame = R.frame;
-    if (aa && filter_in_place(s->tex, @"fxaa_fs", nullptr, 0)) {
+    if (aa && smooth_in_place(s->tex)) {
         s->smoothedFrame = R.frame;
         static int logged = 0;
         if (logged < 2) {
             logged++;
-            LOG("[gfx] FXAA before the HUD: TV picture %08X %ux%u (%lux%lu) format %d", s->addr, s->width, s->height,
+            LOG("[gfx] %s before the HUD: TV picture %08X %ux%u (%lux%lu) format %d", render::smaa() ? "SMAA" : "FXAA", s->addr, s->width, s->height,
                 (unsigned long)s->tex.width, (unsigned long)s->tex.height, (int)s->tex.pixelFormat);
         }
     }

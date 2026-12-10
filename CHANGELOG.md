@@ -8,6 +8,12 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Anti-aliasing: SMAA** (#1033). **Graphics › Anti-aliasing** is now Off, FXAA or SMAA (the reference SMAA by
+  Jimenez et al., preset High, with colour edge detection), on both renderers. SMAA finds the edges and blends along
+  them: jagged outlines and silhouettes go smooth while the cel-shaded colours and textures stay as sharp as without
+  anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
+  not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
+  stays FXAA.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the

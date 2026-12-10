@@ -605,10 +605,12 @@ void register_graphics() {
     }
     {
         Item it;
-        it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Edge smoothing (FXAA)", it.kind = Kind::Toggle;
-        it.help = "Softens jagged edges, at a small cost in sharpness.";
-        it.get = [backend] { return backend() && render::fxaa() ? 1.0f : 0.0f; };
-        it.set = [](float v) { saved([v] { render::set_fxaa(v >= 0.5f); }); };
+        // (the id stays: the Settings page's saved place) Off, FXAA or SMAA (#1033)
+        it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Anti-aliasing", it.kind = Kind::Choice;
+        it.help = "Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU.";
+        it.choices = {"Off", "FXAA", "SMAA"};
+        it.get = [backend] { return backend() ? float(render::aa_mode()) : 0.0f; };
+        it.set = [](float v) { saved([v] { render::set_aa_mode(int(std::lround(v))); }); };
         it.enabled = [backend] { return backend() && render::feature_available(render::kFeatureFXAA); };
         add(std::move(it));
     }

@@ -97,6 +97,7 @@ const Backend& vulkan_backend() {
         b.set_aniso = gfxvk::set_aniso;
         b.fxaa = gfxvk::fxaa_enabled;
         b.set_fxaa = gfxvk::set_fxaa;
+        gfxvk::aa_cycle = [] { render::set_aa_mode((render::aa_mode() + 1) % 3); };
         b.feature_available = [](int f) {
             switch (f) {
             case kFeatureAO: return gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AO);
