@@ -46,6 +46,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Leaving a submarine after loading a save state no longer stops the game.** A save state keeps the stage, room and
+  Link, not which ship you came in from, so after loading one inside a submarine the ladder out found no ship to put
+  Link beside and the game stopped with its own assertion (`ikada_data != (0)`). Each submarine is one room of its
+  stage and never moves, so the way out now comes from that room: you leave beside the submarine you are in.
 - **The setup and launcher window fits small screens** (#1026). On a Steam Deck (1280x800, more so with desktop
   scaling) the window was larger than the screen and its page had no scrollbar, so Update and Play were out of reach
   unless the window was resized. The page now scrolls (scrollbar, mouse wheel, and a controller moves between the

@@ -55,6 +55,19 @@ void shop_ship_service() {
     // test only: WWHD_SHIP_REPAIR=0 keeps the stored room as it is (the halt on the way out, as before)
     static const bool off = getenv("WWHD_SHIP_REPAIR") && !strcmp(getenv("WWHD_SHIP_REPAIR"), "0");
     if (off) return;
+    // a submarine: its sea room is known from the Abship room (shop_ship.h)
+    if (stage == "Abship") {
+        const unsigned sub_room = ld8(kPlay + kStartStage + 10) & 0x3F;  // dStage_startStage_c room (s8)
+        const shop_ship::Submarine* sub = nullptr;
+        if (shop_ship::submarine_repair(sub_room, ld8(kPlay + kShipRoom), ld8(kPlay + kShipId), sub)) {
+            LOG("[ship] in submarine %u with sea room %d, ship %u stored: sea room %u, ship %u", sub_room, (int)(int8_t)ld8(kPlay + kShipRoom),
+                (unsigned)ld8(kPlay + kShipId), (unsigned)sub->sea_room, (unsigned)sub->ship_id);
+            st8(kPlay + kShipRoom, sub->sea_room);
+            st8(kPlay + kShipId, sub->ship_id);
+            stf32(kPlay + kShipX, sub->x), stf32(kPlay + kShipZ, sub->z);
+        }
+        if (sub) return;
+    }
     uint8_t room = 0;
     const double x = ldf32(kPlay + kShipX), z = ldf32(kPlay + kShipZ);
     if (!shop_ship::repair(ld8(kPlay + kShipRoom), x, z, room)) return;
