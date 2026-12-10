@@ -1046,30 +1046,46 @@ static bool taa_in_place(Surface* color, uint32_t depthBase) {
 }
 // FXAA or SMAA (the Anti-aliasing setting, #1033) on `tex`, in place
 static bool smooth_in_place(id<MTLTexture> tex) { return render::smaa() ? smaa_in_place(tex) : filter_in_place(tex, @"fxaa_fs", nullptr, 0); }
-// sharpening and colour saturation on `tex` (render::post_color_active), after FXAA
+// sharpening and colour saturation on `tex` (render::post_color_active), after FXAA; `what` (a string literal)
+// names the picture in the log
 static bool color_in_place(id<MTLTexture> tex, const char* what) {
     const float k[2] = {post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f,
                         post_color::vibrance_on(render::vibrance()) ? render::vibrance() : 1.0f};
     if (!filter_in_place(tex, @"post_color_fs", k, sizeof k)) return false;
-    static int logged = 0;
-    if (logged < 2) {
-        logged++;
+    // logged the first time at each place and whenever the strengths change (#988)
+    static const char* places[4] = {};
+    bool newPlace = false;
+    for (const char*& p : places) {
+        if (p == what) break;
+        if (!p) { p = what, newPlace = true; break; }
+    }
+    static float last[2] = {-1.0f, -1.0f};
+    if (newPlace || k[0] != last[0] || k[1] != last[1]) {
+        last[0] = k[0], last[1] = k[1];
         LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %lux%lu format %d", k[0] * 100.0f, k[1] * 100.0f, what,
             (unsigned long)tex.width, (unsigned long)tex.height, (int)tex.pixelFormat);
     }
     return true;
 }
-bool color_scan(id<MTLTexture> tex, bool fxaa) {
+bool color_scan(id<MTLTexture> tex, bool fxaa, const char* what) {
     const bool smoothed = fxaa && smooth_in_place(tex);
-    if (render::post_color_active()) color_in_place(tex, "whole picture");
+    if (render::post_color_active()) color_in_place(tex, what);
     return smoothed;
 }
+// Off-TV Play (#988, hud_layout.h): the GamePad scan's source (metal_main.mm copy_to_scan)
+static hud_layout::Picture g_gamepadSource;
+void gamepad_scan_source(uint32_t addr, uint32_t width, uint32_t height) { g_gamepadSource = {addr, width, height}; }
 void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase) {
-    static uint64_t seenFrame = ~0ull;
+    static uint64_t seenFrame = ~0ull, gamepadFrame = ~0ull;
     const bool taa = render::taa();
     const bool aa = render::fxaa_before_hud() || render::smaa_before_hud() || taa, color = render::post_color_active();
-    if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
-    // the TV picture: the newest colour surface of that guest size at that address
+    if (!hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
+    // Off-TV Play (#988, hud_layout.h): the frame's HUD point went to the TV's "playing on the GamePad" screen; the
+    // game picture shown on the GamePad gets sharpening and colour saturation at its own first layout
+    const bool gamepad = seenFrame == R.frame;
+    if (gamepad && (!color || gamepadFrame == R.frame || !hud_layout::on_gamepad_picture(g_gamepadSource, colorBase, width, height)))
+        return;
+    // the picture: the newest colour surface of that guest size at that address
     Surface* s = nullptr;
     auto range = R.surfaces.equal_range(colorBase);
     for (auto it = range.first; it != range.second; ++it) {
@@ -1078,6 +1094,13 @@ void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t de
         if (!s || c->writeSeq > s->writeSeq) s = c;
     }
     if (!s || s->fmt.depth || s->fmt.kind != FormatInfo::FLOAT || s->fmt.compressed || !(s->tex.usage & MTLTextureUsageRenderTarget)) return;
+    if (gamepad) {
+        if (s->postFrame == R.frame) return;
+        gamepadFrame = R.frame;
+        if (color_in_place(s->tex, "the GamePad picture, before the HUD")) s->postFrame = R.frame;
+        mark_gpu_written(s);
+        return;
+    }
     seenFrame = R.frame;
     if (aa && (taa ? taa_in_place(s, depthBase) : smooth_in_place(s->tex))) {
         s->smoothedFrame = R.frame;

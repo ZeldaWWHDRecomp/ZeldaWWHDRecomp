@@ -77,6 +77,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "present.h"
 #include "present_worker.h"
 #include "reproj.h"
+#include "hud_layout.h"
 #include "hidden_tv.h"  // WWHD_VK_SKIP_HIDDEN_TV (gpusave, on by default)
 #include "android_isolated_presenter.h"
 #include "presentation_queue.h"
@@ -3543,7 +3544,10 @@ void hidden_tv_materialize(const char* why) {
 }
 static void copy_to_scan_now(uint32_t cb, uint32_t target) {
   Surface *src = surface_from_color_buffer(cb);
-  if (target == 4 && !stereoEye) gamepad_backdrop_scan(src);
+  if (target == 4 && !stereoEye) {
+    gamepad_backdrop_scan(src);
+    reproj::gamepad_scan_source(src);  // (Off-TV Play's game picture, #988)
+  }
   copy_surface_to_scan(src, target);
 }
 static void copy_surface_to_scan(Surface* src, uint32_t target) {
@@ -3633,6 +3637,12 @@ static void copy_surface_to_scan(Surface* src, uint32_t target) {
       src->postFrame != R.frame &&
       reproj::color_scan(s.buildingScan.get(), (render::fxaa_before_hud() || render::smaa_before_hud()) && !s.buildingScan->smoothed))
     s.buildingScan->smoothed = true;
+  // Off-TV Play (One screen mode, #988; hud_layout.h): the game picture is on the GamePad scan. Without its own HUD
+  // point this frame (reproj.cpp layout) it gets sharpening and colour saturation here, on the whole picture.
+  // (Anti-aliasing stays the window composition's there, as before.)
+  if (target == 4 && render::post_color_active() && src->postFrame != R.frame &&
+      hud_layout::gamepad_game_picture(src->width, src->height))
+    reproj::color_scan(s.buildingScan.get(), false, "the GamePad picture, whole");
   if (target & 1)
     draw_mod_overlay(*s.buildingScan,s.buildingScanDisplayExtent);
   mark_gpu_written(s.buildingScan.get());

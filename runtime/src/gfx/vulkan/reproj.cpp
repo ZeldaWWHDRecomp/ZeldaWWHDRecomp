@@ -694,6 +694,10 @@ struct State {
     uint64_t cameras = 0;
     // the frame whose first layout on the TV picture was seen (layout(): once a frame)
     uint64_t layoutFrame = ~0ull;
+    // Off-TV Play (#988, hud_layout.h): the GamePad scan's source (gamepad_scan_source) and the frame whose game
+    // picture there got sharpening and colour saturation at its HUD point
+    hud_layout::Picture gamepadSource;
+    uint64_t gamepadFrame = ~0ull;
     // FXAA before the HUD, sharpening and colour saturation: the copy of the TV picture they work from
     std::unique_ptr<Surface> fxaaSrc;
     // SMAA (#1033, gfx/smaa.h): its edges and blending weights, and its area and search textures (uploaded once)
@@ -1376,6 +1380,7 @@ bool smooth_scene(Surface* color) {
 
 // Sharpening and colour saturation (#746, render::post_color_active), after FXAA, on the same picture.
 // Marks it (Surface::postFrame): its scan is not filtered again (backend.cpp copy_surface_to_scan).
+// `what` is a string literal (the log tells the places apart).
 void color_scene(Surface* color, const char* what) {
     Push pc{};
     pc.a[0] = post_color::sharpen_on(render::sharpen()) ? render::sharpen() : 0.0f;
@@ -1391,11 +1396,16 @@ void color_scene(Surface* color, const char* what) {
         return;
     }
     color->postFrame = R.frame;
-    // logged the first times and whenever the strengths change (#988: a log shows the step runs with the slider's values)
-    static int logged = 0;
+    // logged the first time at each place and whenever the strengths change (#988: a log shows the step runs with
+    // the slider's values, and on which picture)
+    static const char* places[4] = {};
+    bool newPlace = false;
+    for (const char*& p : places) {
+        if (p == what) break;
+        if (!p) { p = what, newPlace = true; break; }
+    }
     static float last[2] = {-1.0f, -1.0f};
-    if (logged < 2 || pc.a[0] != last[0] || pc.a[1] != last[1]) {
-        logged++;
+    if (newPlace || pc.a[0] != last[0] || pc.a[1] != last[1]) {
         last[0] = pc.a[0], last[1] = pc.a[1];
         LOG("[gfx] sharpening %.0f%%, colour saturation %.0f%% (%s): %08X %ux%u format %d", pc.a[0] * 100.0f, pc.a[1] * 100.0f, what,
             color->addr, color->extent.width, color->extent.height, int(color->fmt.pixel));
@@ -1453,7 +1463,19 @@ void scene_copy(Surface* color, uint32_t width, uint32_t height, uint32_t depthB
 // sharpening and colour saturation follow (post_color_active), and 60 fps (generated) copies it aside and
 // notes its depth buffer.
 void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase) {
-    if (S.layoutFrame == R.frame || stereo::frame.mode != stereo::Off) return;
+    if (stereo::frame.mode != stereo::Off) return;
+    if (S.layoutFrame == R.frame) {
+        // Off-TV Play (#988, hud_layout.h): the frame's HUD point went to the TV's "playing on the GamePad" screen;
+        // the game picture shown on the GamePad gets sharpening and colour saturation at its own first layout
+        if (!render::post_color_active() || S.gamepadFrame == R.frame ||
+            !hud_layout::on_gamepad_picture(S.gamepadSource, colorBase, width, height))
+            return;
+        Surface* pad = find_surface(colorBase, width, height, false);
+        if (!pad || pad->fmt.depth || pad->fmt.kind != FormatInfo::FLOAT || pad->postFrame == R.frame) return;
+        S.gamepadFrame = R.frame;
+        color_scene(pad, "the GamePad picture, before the HUD");
+        return;
+    }
     // the TV picture: 16:9 at the console's size (the GamePad's 854x480 family is not it)
     if (!hud_layout::tv_picture(width, height)) return;
     Surface* color = find_surface(colorBase, width, height, false);
@@ -1470,9 +1492,13 @@ void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthB
     if (framegen::requested()) scene_copy(color, width, height, depthBase);
 }
 
-bool color_scan(Surface* scan, bool fxaa) {
+void gamepad_scan_source(const Surface* source) {
+    if (source) S.gamepadSource = {source->addr, source->width, source->height};
+}
+
+bool color_scan(Surface* scan, bool fxaa, const char* what) {
     const bool smoothed = fxaa && smooth_scene(scan);
-    if (render::post_color_active()) color_scene(scan, "whole picture");
+    if (render::post_color_active()) color_scene(scan, what);
     return smoothed;
 }
 

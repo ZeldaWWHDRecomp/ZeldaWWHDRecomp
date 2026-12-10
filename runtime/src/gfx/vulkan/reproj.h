@@ -41,8 +41,12 @@ void note_camera(const uint32_t* words, uint32_t n);
 void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
 // backend.cpp copy_surface_to_scan: the TV scan of a frame whose picture had no HUD layout (cutscenes, the
 // title, stereo 3D): FXAA (fxaa: FXAA before the HUD is on) then sharpening and colour saturation on the
-// scan in place. True when FXAA ran (the scan is smoothed: not smoothed again when shown).
-bool color_scan(Surface* scan, bool fxaa);
+// scan in place. True when FXAA ran (the scan is smoothed: not smoothed again when shown). `what` (a string
+// literal) names the picture in the log.
+bool color_scan(Surface* scan, bool fxaa, const char* what = "whole picture");
+// backend.cpp copy_to_scan_now: the colour target copied to the GamePad's scan. In Off-TV Play that is the game
+// picture (#988, hud_layout.h): its first layout in the next frames gets sharpening and colour saturation too.
+void gamepad_scan_source(const Surface* source);
 
 // surfaces.cpp clear_depth_stencil, around a depth clear: the main depth buffer cleared again in a frame
 // after being drawn into (a second 3D pass) keeps the first pass's depth for the in-between frame

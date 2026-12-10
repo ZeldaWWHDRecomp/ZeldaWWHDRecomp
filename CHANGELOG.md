@@ -60,6 +60,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Sharpening and colour saturation work in One screen mode (#988).** In Off-TV Play (One screen mode, the default on
+  Android) the two Graphics sliders had no effect: they were applied to the TV's hidden "playing on the GamePad"
+  screen, not to the game picture shown. That picture now gets them too, before its HUD (both renderers). The TV
+  picture is unchanged.
 - **Frame interpolation: the camera stays smooth against walls.** Above 30 fps the camera moved in 30 Hz steps while
   a wall or the room's corners pushed it (most of the time indoors): the frames between two game steps were drawn at
   the nearer of the two distances, or not blended at all. A camera that keeps swinging in or out along walls is now
