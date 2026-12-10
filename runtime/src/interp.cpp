@@ -491,6 +491,8 @@ struct Prev {
     uint64_t used = 0;         // when the slot was last asked for (history_slot; 0 = unused)
     float last_step = 0;       // the camera's movement over its previous step (cam_snap)
     int dist_mode = camera::kDistSnap;  // what the step's 10 % distance rule does (decided with the snap)
+    float prev_len = NAN;      // the eye-centre distance of the exact step before the last one (continuous_distance)
+    uint64_t prev_len_step = 0;  // the logic step it was recorded on
     float trim = 0;            // letterbox height (dCamera_c mTrimHeight) at the exact step
     CamState drawn{};          // the camera as camera_draw drew it on pass drawn_pass (blended or exact)
     uint64_t drawn_pass = ~0ull;
@@ -1426,13 +1428,16 @@ static void camera_draw_body(Cpu* c) {
                 p->snap_step = g_logic_steps;
                 const float la = camera::dist(p->s.eye, p->s.center), lb = camera::dist(cur.eye, cur.center);
                 const camera::StepInfo info = step_info(cam, g_logic_steps);
-                p->dist_mode = camera::distance_mode(info, dist_rule_mode(), wall_blend(), la, lb);
+                p->dist_mode = camera::distance_mode(info, dist_rule_mode(), wall_blend(), la, lb,
+                                                     p->prev_len_step + 1 == g_logic_steps ? p->prev_len : NAN);
+                p->prev_len = la, p->prev_len_step = g_logic_steps;  // (the next step's distance before a)
                 static int dist_trace = getenv("WWHD_INTERP_CAM_DIST_TRACE") ? atoi(getenv("WWHD_INTERP_CAM_DIST_TRACE")) : 0;
                 if (dist_trace > 0 && !p->snap && camera::distance_jump(la, lb)) {
                     dist_trace--;
                     LOG("[interp] camera %08X step %llu: distance %.1f -> %.1f (%s)", cam, (unsigned long long)g_logic_steps, la, lb,
                         p->dist_mode == camera::kDistSnap   ? "drawn exactly: collision pull-in or event camera"
                         : p->dist_mode == camera::kDistNear ? "blended at the nearer distance: along a wall"
+                        : info.pulled                       ? "blended: along a wall, evenly"
                                                             : "blended");
                 }
             }

@@ -132,6 +132,29 @@ int main() {
         assert(distance_mode(StepInfo{true, false, true}, kDistCollision, true, 200, 145) == kDistNear);  // -27.5 %
     }
 
+    // Swinging in and out along walls in a small room (2026-12): a collision step that goes on the previous step's
+    // change blends the distance linearly, also above 10 % and 30 % (the trace of Link's house on Outset)
+    {
+        const StepInfo along{true, false, true};
+        // 237.1 -> 205.6 -> 134.8 -> 90.5: inwards on every step
+        assert(distance_mode(along, kDistCollision, true, 205.6f, 134.8f, 237.1f) == kDistBlend);
+        assert(distance_mode(along, kDistCollision, true, 134.8f, 90.5f, 205.6f) == kDistBlend);
+        assert(std::fabs(radius(blend(at(134.8f), at(90.5f), 0.5f, kDistBlend)) - 112.65f) < 1e-2f);
+        // 62.9 -> 82.1 -> 117.2 -> 202.6: outwards
+        assert(distance_mode(along, kDistCollision, true, 117.2f, 202.6f, 82.1f) == kDistBlend);
+        // not going on: a stop, a turn round, or more than three times the step before
+        assert(distance_mode(along, kDistCollision, true, 200.0f, 135.0f, 200.0f) == kDistSnap);   // still before: -32.5 %
+        assert(distance_mode(along, kDistCollision, true, 200.0f, 175.0f, 190.0f) == kDistNear);   // turned round
+        assert(distance_mode(along, kDistCollision, true, 125.0f, 226.9f, 85.9f) == kDistBlend);   // 2.6 x as far: going on
+        assert(distance_mode(along, kDistCollision, true, 125.0f, 280.0f, 100.0f) == kDistSnap);   // 6 x as far
+        // unknown step before (the first after a cut): the rules as before
+        assert(distance_mode(along, kDistCollision, true, 205.6f, 134.8f) == kDistSnap);
+        // a free camera's first hit keeps its cut even when it goes on a motion (the wall is new)
+        assert(distance_mode(StepInfo{true, false, false}, kDistCollision, true, 459.5f, 404.1f, 470.0f) == kDistSnap);
+        // event cameras keep theirs
+        assert(distance_mode(StepInfo{true, true, true}, kDistCollision, true, 205.6f, 134.8f, 237.1f) == kDistSnap);
+    }
+
     // Event and demo cameras keep the exact snap, also on steps with a hit after a hit
     {
         for (const StepInfo ev : {StepInfo{false, true, false}, StepInfo{true, true, true}}) {

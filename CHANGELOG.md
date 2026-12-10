@@ -46,6 +46,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Frame interpolation: the camera stays smooth against walls.** Above 30 fps the camera moved in 30 Hz steps while
+  a wall or the room's corners pushed it (most of the time indoors): the frames between two game steps were drawn at
+  the nearer of the two distances, or not blended at all. A camera that keeps swinging in or out along walls is now
+  blended like any other; a sudden pull-in (a free camera hitting a wall, a new obstacle) still is not.
 - **Leaving a submarine after loading a save state no longer stops the game.** A save state keeps the stage, room and
   Link, not which ship you came in from, so after loading one inside a submarine the ladder out found no ship to put
   Link beside and the game stopped with its own assertion (`ikada_data != (0)`). Each submarine is one room of its

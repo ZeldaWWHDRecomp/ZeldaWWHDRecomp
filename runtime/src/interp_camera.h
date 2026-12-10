@@ -34,6 +34,12 @@
 // from one hit to the next) is blended, with the in-between eye at min(la, lb) along the blended
 // direction: never further out than both exact frames, so it does not go into the obstacle the
 // exact frames were pulled in front of. Event and demo cameras keep the exact snap.
+//
+// Walls, evenly (camera against walls in interiors, 2026-12). Along walls in a small room the distance changes by more than 10 %
+// (and more than 30 %) on step after step while the camera swings in and out evenly; drawn at the nearer distance or
+// exactly, the camera moved in 30 Hz steps. A collision step whose distance change goes on the previous step's
+// (continuous_distance: the same direction, at most 3 times as far) blends the distance as any step does; the rules
+// above stay for the steps that do not (a free camera's first hit, a new obstacle).
 // debug: WWHD_INTERP_CAM_DIST_RULE=0 turns the rule off, =2 applies it to every step (the old rule);
 // WWHD_INTERP_CAM_WALL=0 cuts every collision step with a > 10 % change again (before #585).
 #pragma once
@@ -81,12 +87,30 @@ enum DistMode {
 };
 // The step's mode, decided with its snap on the logic pass. `rule`: WWHD_INTERP_CAM_DIST_RULE;
 // `wall`: false = WWHD_INTERP_CAM_WALL=0 (every collision step with a jump cuts, as before #585).
-inline int distance_mode(const StepInfo& s, int rule, bool wall, float la, float lb) {
+// prev_la: the distance one step before a (NAN: unknown). A collision step that goes on the previous step's motion
+// (continuous_distance) blends the distance as any step does.
+inline bool continuous_distance(float prev_la, float la, float lb);
+inline int distance_mode(const StepInfo& s, int rule, bool wall, float la, float lb, float prev_la = NAN) {
     if (!distance_rule_applies(s, rule)) return kDistBlend;
     if (rule == kDistAlways || s.event || !wall) return kDistSnap;
-    // a collision step (pulled, no event camera)
+    // a collision step (pulled, no event camera): at the wall already and going on as on the step before
+    if (s.pulled_before && continuous_distance(prev_la, la, lb)) return kDistBlend;
     if (!s.pulled_before || distance_jump(la, lb, kPullInJump)) return kDistSnap;  // sudden pull-in
     return kDistNear;
+}
+// The camera swinging in and out along walls (a small room, a corridor: turning it, or Link walking along the wall)
+// changes its distance by 10 to 70 % per step, but evenly: each step goes on as the one before (the same direction, at
+// most kContinuousRatio times as far, plus a little). The safe distance in front of a wall changes with the view's
+// direction as smoothly, so the blended distance stays in front of it like the exact frames; drawn at the nearer
+// distance (kDistNear) or exactly, those steps made the camera move in 30 Hz steps above 30 fps (Discord report
+// 2026-12: "perfectly smooth until it gets caught on the geometry, then very choppy"). A sudden pull-in (a free camera
+// hitting a wall, a new obstacle) does not go on a previous motion and keeps its cut.
+constexpr float kContinuousRatio = 3.0f, kContinuousSlack = 4.0f;
+inline bool continuous_distance(float prev_la, float la, float lb) {
+    if (!(prev_la == prev_la)) return false;
+    const float before = la - prev_la, now = lb - la;
+    if (before * now <= 0.0f) return false;  // (it stopped or turned round: not going on)
+    return std::fabs(now) <= kContinuousRatio * std::fabs(before) + kContinuousSlack;
 }
 
 // Is the step a = S -> b = S+1 a cut? `last_step` is the camera's movement over the previous step
