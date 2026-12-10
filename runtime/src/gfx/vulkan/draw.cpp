@@ -102,9 +102,6 @@
 #include <unordered_set>
 #include <unordered_map>
 extern "C" uint64_t g_shader_state_gen;
-extern "C" uint64_t g_alu_gen[2];
-extern "C" uint64_t g_ublock_gen[2];
-extern "C" uint64_t g_pack_dyn_gen;
 using namespace Latte;
 namespace gfxvk {
 // diagnostics (the [vulkan pipeline stalls] line of the performance report): pipelines compiled on the
@@ -4052,72 +4049,23 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   const int stageIdx = sh->vertex ? 0 : 1;
   auto& supportUniforms = supportScratch[stageIdx];
   stereo::EyeRows supportRows;
-  // Per-stage support-uniform dirty tracking: when a stage's inputs are unchanged from the
-  // immediately preceding draw in the same submission, reuse its upload slice without repacking.
-  struct SupportStageMemo {
-    bool valid = false;
-    bool allBufGroupsSubmitted = false;
-    VkDevice device = VK_NULL_HANDLE;
-    uint64_t submissionGeneration = ~uint64_t{0};
-    const vk::Shader* sh = nullptr;
-    uint64_t aluGen = 0, ublockGen = 0, submittedId = 0, packDynGen = 0;
-    float sx = 0.0f, sy = 0.0f;
-    int aoMode = 0;
-    size_t size = 0;
-    UploadSlice slice{};
-    std::array<float, LATTE_NUM_MAX_TEX_UNITS> texSx{};
-    std::array<float, LATTE_NUM_MAX_TEX_UNITS> texSy{};
-  };
-  DRAW_THREAD_STATIC(supportMemo, std::array<SupportStageMemo, 2>);
-  auto& smemo = supportMemo[stageIdx];
   const auto& uplan = sh->uniformPlan;
-  static const bool verifyPack = [] {
-    const char* e = std::getenv("WWHD_VK_UNIFORM_VERIFY");
-    return e && std::strcmp(e, "1") == 0;
-  }();
   const BatchDraw* batch = sh->vertex ? batch_draw() : nullptr;
   if (batch && sh != batch->variant) batch = nullptr;
   const uint64_t curSubmittedId = gx2::submitted_uniforms_id();
-  const bool isBloomExtract = !sh->vertex && (r[mmSQ_PGM_START_PS] << 8) == 0x44F91200u;
-  const bool supportMemoEligible =
-      m.uniformVarsBufferBindingPoint >= 0 && uplan.built && eyeOffset == 0 && !replayOut &&
-      !batch && !verifyPack && !sh->gatherUnits && !isBloomExtract && r == gx2::regs() &&
-      (!uplan.texLodBiasMask || R.samplerMipLodBias)
-#ifdef WWHD_NATIVE_DRAW
-      && !g_packetCapture
-#endif
-#ifdef WWHD_DECOMP_FAST
-      && !::cheapib::g_b1_capturing
-#endif
-      ;
-  const int curAoMode = (sh->kind == gfx::ProgramKind::OcclusionVertex && sh->vertex) ? ao_mode() : 0;
-  bool skippedSupportPack = false;
-  bool supportSkipInvalidated = false;
-  if (supportMemoEligible && smemo.valid && smemo.device == R.device &&
-      smemo.submissionGeneration == R.submissionGeneration && smemo.sh == sh &&
-      (!uplan.usesAlu || smemo.aluGen == g_alu_gen[stageIdx]) &&
-      (!uplan.usesBufferGroups || (curSubmittedId != 0 && smemo.allBufGroupsSubmitted &&
-                                   smemo.submittedId == curSubmittedId && smemo.ublockGen == g_ublock_gen[stageIdx])) &&
-      (!uplan.usesDynamicPackRegs || smemo.packDynGen == g_pack_dyn_gen) &&
-      (!uplan.usesScale || (smemo.sx == sx && smemo.sy == sy)) &&
-      (sh->kind != gfx::ProgramKind::OcclusionVertex || smemo.aoMode == curAoMode)) {
-    skippedSupportPack = true;
-  }
-  std::array<float, LATTE_NUM_MAX_TEX_UNITS> boundTexSx;
-  std::array<float, LATTE_NUM_MAX_TEX_UNITS> boundTexSy;
-  if (uplan.texScaleMask) {
-    boundTexSx.fill(1.0f);
-    boundTexSy.fill(1.0f);
-  }
   rprof::sub_end(rprof::kSubUniformSetup, stageEntered);
   const uint64_t packStarted = rprof::sub_begin();
-  auto packSupportNow = [&] {
+  if (m.uniformVarsBufferBindingPoint >= 0) {
     const size_t capacity=preparation_stats_enabled()?supportUniforms.capacity():0;
     vk::pack_uniforms_into(r, *sh, supportUniforms, sx, sy, eyeOffset, stereo::frame.convergence,
                            replayOut ? &supportRows : nullptr);
     // WWHD_VK_UNIFORM_VERIFY=1 (debug): packs again into a separate buffer and compares, byte for
     // byte, with what this draw uploads; any change to how support uniforms are packed or reused
     // must keep "0 mismatches"
+    static const bool verifyPack = [] {
+      const char* e = std::getenv("WWHD_VK_UNIFORM_VERIFY");
+      return e && std::strcmp(e, "1") == 0;
+    }();
     if (verifyPack) {
       static thread_local std::vector<uint8_t> fresh;
       struct Counts { uint64_t checks = 0, mismatches = 0; };
@@ -4154,7 +4102,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
       }
     }
     // Bloom extract cThresholdParam.z: scale once, before blur/downsampling.
-    if (isBloomExtract &&
+    if (!sh->vertex && (r[mmSQ_PGM_START_PS] << 8) == 0x44F91200u &&
         sh->uniforms.offset_remapped >= 0 && size_t(sh->uniforms.offset_remapped) < supportUniforms.size())
       render::scale_bloom_uniforms(supportUniforms.data() + sh->uniforms.offset_remapped,
                                   supportUniforms.size() - sh->uniforms.offset_remapped);
@@ -4167,16 +4115,13 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
       stereo::shadow_uniforms(supportUniforms.data()+remapped,
           supportUniforms.size()-remapped,sh->vertex,eyeOffset,stereo::frame.convergence);
     }
-    if (sh->kind == gfx::ProgramKind::OcclusionVertex && sh->vertex && curAoMode == 2 &&
+    if (sh->kind == gfx::ProgramKind::OcclusionVertex && sh->vertex && ao_mode() == 2 &&
         remapped >= 0 && size_t(remapped) + 16 <= supportUniforms.size()) {
       float noiseScale;
       memcpy(&noiseScale, supportUniforms.data() + remapped + 12, sizeof noiseScale);
       noiseScale *= 1.5f;
       memcpy(supportUniforms.data() + remapped + 12, &noiseScale, sizeof noiseScale);
     }
-  };
-  if (m.uniformVarsBufferBindingPoint >= 0) {
-    if (!skippedSupportPack) packSupportNow();
   } else {
     supportUniforms.clear();
   }
@@ -4254,17 +4199,10 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     }
 #endif
     int scaleOffset = sh->uniforms.offset_texScale[unit];
-    if (scaleOffset >= 0) {
+    if (scaleOffset >= 0 && size_t(scaleOffset) + 8 <= supportUniforms.size()) {
       const float sign = sun_chain_draw(sh, unit) ? -1.0f : 1.0f;
-      const float sxSigned = s->sx * sign, sySigned = s->sy * sign;
-      boundTexSx[unit] = sxSigned;
-      boundTexSy[unit] = sySigned;
-      if (skippedSupportPack) {
-        if (sxSigned != smemo.texSx[unit] || sySigned != smemo.texSy[unit]) supportSkipInvalidated = true;
-      } else if (size_t(scaleOffset) + 8 <= supportUniforms.size()) {
-        const float scale[] = {sxSigned, sySigned};
-        memcpy(supportUniforms.data() + scaleOffset, scale, sizeof scale);
-      }
+      const float scale[] = {s->sx * sign, s->sy * sign};
+      memcpy(supportUniforms.data() + scaleOffset, scale, sizeof scale);
     }
     // hand-drawn mip levels where the shader applies the bias (MoltenVK): the resolution-aware part on top
     const int biasOffset = sh->uniforms.offset_texLodBias[unit];
@@ -4347,71 +4285,22 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   rprof::mark(rprof::kTextures);
   if (m.uniformVarsBufferBindingPoint >= 0) {
     const uint64_t uploadStarted = rprof::sub_begin();
-    if (skippedSupportPack && !supportSkipInvalidated) {
-      uniform(m.uniformVarsBufferBindingPoint, nullptr, smemo.size, 16, 0, &smemo.slice);
-    } else {
-      if (skippedSupportPack && supportSkipInvalidated) {
-        packSupportNow();
-        uint32_t tm = uplan.texScaleMask;
-        while (tm) {
-          const int unit = __builtin_ctz(tm);
-          tm &= tm - 1;
-          const int off = sh->uniforms.offset_texScale[unit];
-          if (off >= 0 && size_t(off) + 8 <= supportUniforms.size()) {
-            const float scale[] = {boundTexSx[unit], boundTexSy[unit]};
-            memcpy(supportUniforms.data() + off, scale, sizeof scale);
-          }
-        }
-      }
 #ifdef WWHD_NATIVE_DRAW
-      if (g_packetCapture) {
-        auto& kept = g_packetCapture->stage[stageIdx].supBytes;
-        kept.assign(supportUniforms.begin(), supportUniforms.end());
+    if (g_packetCapture) {
+      auto& kept = g_packetCapture->stage[stageIdx].supBytes;
+      kept.assign(supportUniforms.begin(), supportUniforms.end());
 #ifdef WWHD_DECOMP_FAST
-        ::cheapib::b1_src_keep(supportUniforms.data(), kept.data());  // (cheapib b1: their sources go with them)
+      ::cheapib::b1_src_keep(supportUniforms.data(), kept.data());  // (cheapib b1: their sources go with them)
 #endif
-      }
+    }
 #endif
-      const size_t supportSize = supportUniforms.size();
-      if (batch && batch->layout->support) [[unlikely]] {
-        DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
-        batch_support(*batch, r, *sh, supportUniforms, pieces);
-        uniform(m.uniformVarsBufferBindingPoint, pieces.data(), pieces.size(), 16);
-      } else {
-        uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
-                supportSize, 16, 0, nullptr, replayable ? nullptr : &supportUniforms);
-      }
-      if (supportMemoEligible && lastUpload.buffer) {
-        bool allSub = !uplan.usesBufferGroups;
-        if (uplan.usesBufferGroups && curSubmittedId != 0) {
-          allSub = true;
-          for (const auto& bg : uplan.bufGroups) {
-            const uint32_t addr = r[block + bg.bankWordOffset];
-            if (!addr) continue;
-            const uint32_t bsz = std::min<uint32_t>(r[block + bg.bankWordOffset + 1] + 1, 0x10000);
-            if (!gx2::submitted_uniform_block(addr, bsz) || bg.maxEntryEnd > bsz) { allSub = false; break; }
-          }
-        }
-        smemo.valid = true;
-        smemo.allBufGroupsSubmitted = allSub;
-        smemo.device = R.device;
-        smemo.submissionGeneration = R.submissionGeneration;
-        smemo.sh = sh;
-        smemo.aluGen = g_alu_gen[stageIdx];
-        smemo.ublockGen = g_ublock_gen[stageIdx];
-        smemo.submittedId = curSubmittedId;
-        smemo.packDynGen = g_pack_dyn_gen;
-        smemo.sx = sx; smemo.sy = sy;
-        smemo.aoMode = curAoMode;
-        smemo.size = supportSize;
-        smemo.slice = lastUpload;
-        if (uplan.texScaleMask) {
-          smemo.texSx = boundTexSx;
-          smemo.texSy = boundTexSy;
-        }
-      } else if (!supportMemoEligible) {
-        smemo.valid = false;
-      }
+    if (batch && batch->layout->support) [[unlikely]] {
+      DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
+      batch_support(*batch, r, *sh, supportUniforms, pieces);
+      uniform(m.uniformVarsBufferBindingPoint, pieces.data(), pieces.size(), 16);
+    } else {
+      uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
+              supportUniforms.size(), 16, 0, nullptr, replayable ? nullptr : &supportUniforms);
     }
     rprof::sub_end(rprof::kSubUniformSupportUpload, uploadStarted);
     eyeUniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(), supportUniforms.size(), supportRows);

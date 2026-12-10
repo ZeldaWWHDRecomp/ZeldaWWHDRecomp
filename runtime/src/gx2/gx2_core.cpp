@@ -109,9 +109,6 @@ extern "C" {
 uint64_t g_shader_state_gen = 1;
 uint64_t g_vk_vs_shader_gen = 1;
 uint64_t g_vk_ps_shader_gen = 1;
-uint64_t g_alu_gen[2] = {1, 1};       // [0] = VS (0xC400..0xC7FF), [1] = PS (0xC000..0xC3FF)
-uint64_t g_ublock_gen[2] = {1, 1};    // [0] = VS uniform blocks, [1] = PS uniform blocks
-uint64_t g_pack_dyn_gen = 1;          // SX_ALPHA_REF, PA_SU_POINT_SIZE, VPORT_X/YSCALE, sampler word 1
 }
 
 static void sync_shadow() {
@@ -125,19 +122,11 @@ static void sync_shadow() {
 static inline void bump_all_vk_stage_gens() {
     ++g_vk_vs_shader_gen;
     ++g_vk_ps_shader_gen;
-    ++g_alu_gen[0];
-    ++g_alu_gen[1];
-    ++g_ublock_gen[0];
-    ++g_ublock_gen[1];
-    ++g_pack_dyn_gen;
 }
 
 enum : uint8_t {
     kStVsShader = 1u << 0,
     kStPsShader = 1u << 1,
-    kStVsUblock = 1u << 2,
-    kStPsUblock = 1u << 3,
-    kStPackDyn  = 1u << 4,
 };
 static uint8_t g_vk_stage_tag[kNumRegs];
 static uint32_t g_vk_stage_mask[kNumRegs];
@@ -150,50 +139,50 @@ static void build_vk_stage_tables() {
         g_vk_stage_mask[r] |= mask;
     };
     mark(uint32(REGADDR::VGT_GS_MODE), kStVsShader | kStPsShader, 3u);
-    for (uint32 i = 0; i < 32; ++i) mark(mmSQ_VTX_SEMANTIC_0 + i, kStVsShader, ~0u);
-    mark(uint32(REGADDR::PA_CL_VTE_CNTL), kStVsShader, ~0u);
-    mark(mmVGT_STRMOUT_EN, kStVsShader, ~0u);
-    for (uint32 i = 0; i < 4; ++i) mark(mmVGT_STRMOUT_VTX_STRIDE_0 + i * 4, kStVsShader, ~0u);
-    mark(uint32(REGADDR::PA_CL_CLIP_CNTL), kStVsShader, (1u << 19) | (1u << 26) | (1u << 27));
+    mark(uint32(REGADDR::VGT_PRIMITIVE_TYPE), kStPsShader, 0x3Fu);
+    mark(uint32(REGADDR::SQ_CONFIG), kStVsShader | kStPsShader, ~0u);
+    for (uint32 i = 0; i < 32; ++i) mark(mmSQ_VTX_SEMANTIC_0 + i, kStVsShader | kStPsShader, ~0u);
+    mark(uint32(REGADDR::PA_CL_VTE_CNTL), kStVsShader | kStPsShader, ~0u);
+    mark(mmVGT_STRMOUT_EN, kStVsShader | kStPsShader, ~0u);
+    for (uint32 i = 0; i < 4; ++i) mark(mmVGT_STRMOUT_VTX_STRIDE_0 + i * 4, kStVsShader | kStPsShader, ~0u);
+    mark(uint32(REGADDR::PA_CL_CLIP_CNTL), kStVsShader | kStPsShader, (1u << 19) | (1u << 26) | (1u << 27));
+    mark(uint32(REGADDR::DB_DEPTH_CONTROL), kStVsShader | kStPsShader, 0x83u);
+    mark(mmSPI_VS_OUT_CONFIG, kStVsShader | kStPsShader, ~0u);
+    mark(mmPA_CL_VS_OUT_CNTL, kStVsShader | kStPsShader, ~0u);
     for (uint32 u = 0; u < LATTE_NUM_MAX_TEX_UNITS; ++u) {
         const uint32 vsBase = uint32(REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS) + u * 7;
         mark(vsBase + 0, kStVsShader, 7u);
+        mark(vsBase + 1, kStVsShader, 0x3F00000u);
         mark(vsBase + 4, kStVsShader, 0x300u);
         const uint32 psBase = uint32(REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS) + u * 7;
         mark(psBase + 0, kStPsShader, 7u);
+        mark(psBase + 1, kStPsShader, 0x3F00000u);
         mark(psBase + 4, kStPsShader, 0x300u);
     }
-    for (uint32 i = 0; i < 8; ++i) mark(mmSPI_VS_OUT_ID_0 + i, kStVsShader | kStPsShader, ~0u);
+    for (uint32 t = 0; t < LATTE_NUM_MAX_TEX_UNITS * 3; ++t) {
+        const uint32 smp = uint32(REGADDR::SQ_TEX_SAMPLER_WORD0_0) + t * 3;
+        mark(smp, t >= LATTE_NUM_MAX_TEX_UNITS ? kStVsShader : kStPsShader, 0xF8000000u);
+    }
+    for (uint32 i = 0; i < 10; ++i) mark(mmSPI_VS_OUT_ID_0 + i, kStVsShader | kStPsShader, ~0u);
     mark(mmSPI_PS_IN_CONTROL_0, kStVsShader | kStPsShader, 0x03FFFD3Fu);
-    for (uint32 i = 0; i < 32; ++i) mark(mmSPI_PS_INPUT_CNTL_0 + i, kStVsShader | kStPsShader, 0x17FFu);
+    for (uint32 i = 0; i < 32; ++i) mark(mmSPI_PS_INPUT_CNTL_0 + i, kStVsShader | kStPsShader, ~0u);
     mark(mmSPI_PS_IN_CONTROL_1, kStPsShader, 0x1FF00u);
     mark(mmCB_SHADER_MASK, kStPsShader, ~0u);
+    mark(mmCB_SHADER_CONTROL, kStPsShader, ~0u);
+    mark(mmDB_SHADER_CONTROL, kStPsShader, ~0u);
+    mark(mmSPI_INPUT_Z, kStPsShader, ~0u);
     mark(mmSPI_INTERP_CONTROL_0, kStPsShader, 1u << 1);
-    for (uint32 i = 0; i < 7 * 16; ++i) {
-        mark(mmSQ_VTX_UNIFORM_BLOCK_START + i, kStVsUblock, ~0u);
-        mark(mmSQ_PS_UNIFORM_BLOCK_START + i, kStPsUblock, ~0u);
-    }
-    mark(uint32(REGADDR::SX_ALPHA_REF), kStPackDyn, ~0u);
-    mark(uint32(REGADDR::PA_SU_POINT_SIZE), kStPackDyn, ~0u);
-    mark(uint32(REGADDR::PA_CL_VPORT_XSCALE), kStPackDyn, ~0u);
-    mark(uint32(REGADDR::PA_CL_VPORT_YSCALE), kStPackDyn, ~0u);
-    for (uint32 k = 0; k < 2 * LATTE_NUM_MAX_TEX_UNITS; ++k)
-        mark(uint32(REGADDR::SQ_TEX_SAMPLER_WORD0_0) + k * 3 + 1, kStPackDyn, ~0u);
+    mark(uint32(REGADDR::CB_COLOR_CONTROL), kStPsShader, ~0u);
+    mark(uint32(REGADDR::CB_TARGET_MASK), kStPsShader, ~0u);
+    for (uint32 i = 0; i < 8; ++i) mark(mmCB_COLOR0_INFO + i, kStPsShader, ~0u);
 }
 
 static inline void note_vk_stage_change(uint32 reg, uint32 old, uint32 value) {
-    if (reg >= mmSQ_ALU_CONSTANT0_0 && reg < mmSQ_ALU_CONSTANT0_0 + 0x800) {
-        ++g_alu_gen[reg >= mmSQ_ALU_CONSTANT0_0 + 0x400 ? 0 : 1];
-        return;
-    }
     const uint8_t tag = g_vk_stage_tag[reg];
     if (!tag) return;
     if (((old ^ value) & g_vk_stage_mask[reg]) == 0) return;
     if (tag & kStVsShader) ++g_vk_vs_shader_gen;
     if (tag & kStPsShader) ++g_vk_ps_shader_gen;
-    if (tag & kStVsUblock) ++g_ublock_gen[0];
-    if (tag & kStPsUblock) ++g_ublock_gen[1];
-    if (tag & kStPackDyn) ++g_pack_dyn_gen;
 }
 
 // shader_irrelevant_reg (register_class.h); WWHD_VK_SHADER_ADDRESS_MEMO=1 (Vulkan) adds the texture
@@ -386,8 +375,6 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
             // (inside the declared instance register ranges of the packet drawn last: its next instance patches them)
             if (!native_draw::instance_regs(first - mmSQ_ALU_CONSTANT0_0, n)) ++native_draw::g_epoch;
 #endif
-            if (first < mmSQ_ALU_CONSTANT0_0 + 0x400) ++g_alu_gen[1];
-            if (first + n > mmSQ_ALU_CONSTANT0_0 + 0x400 && first < mmSQ_ALU_CONSTANT0_0 + 0x800) ++g_alu_gen[0];
             g_dirty_groups |= 1u << kSgAluConst;
             if (g_classify) rprof::g_reg_dirty |= 1;
             copy_words(d, v, n);
@@ -411,8 +398,6 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
 #endif
             g_dirty_groups |= 1u << kSgUniformBlock;
             if (g_classify) rprof::g_reg_dirty |= 1;
-            const bool isVs = first >= mmSQ_VTX_UNIFORM_BLOCK_START && first < mmSQ_VTX_UNIFORM_BLOCK_START + 7 * 16;
-            ++g_ublock_gen[isVs ? 0 : 1];
             for (uint32 i = 0; i < 7; ++i) d[i] = v[i];
         }
         if (g_shadow && !g_shadow_lazy)
