@@ -29,7 +29,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     function = None
     for path in args.gen.glob('code_*.c'):
-        match = re.search(r'^void f_0247D4B0\(.*?^}', path.read_text(), re.M | re.S)
+        match = re.search(r'^void f_0247D4B0\(Cpu\* __restrict c\) \{.*?^}', path.read_text(), re.M | re.S)
         if match:
             function = match.group()
             break

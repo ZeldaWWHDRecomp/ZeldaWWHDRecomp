@@ -38,6 +38,13 @@ what is on `devel` and not released yet (also in the
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
+### Changed
+- **Updates recompile only the game code a release changed.** Each translated code file now declares only the
+  functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
+  own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it
+  recompiles 2 (the hooked function's file and the function table). The compiled game is the same, byte for byte
+  (#1028).
+
 ### Fixed
 - **The setup and launcher window fits small screens** (#1026). On a Steam Deck (1280x800, more so with desktop
   scaling) the window was larger than the screen and its page had no scrollbar, so Update and Play were out of reach
