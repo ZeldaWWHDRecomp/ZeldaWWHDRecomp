@@ -86,7 +86,7 @@ struct Backend {
     // buffer, whose pass is the open one; `seq` names the cloud snapshot. Draws the horizon-haze grade.
     void (*sky_clouds_begin)(const uint32_t* regs, uint32_t seq);
     // optional, render thread, 60 fps (generated) (framegen.h; Vulkan: gfx/vulkan/reproj.cpp): the
-    // frame's camera (OP_FRAMEGEN_CAMERA payload). Only called while framegen::requested().
+    // frame's camera (OP_FRAMEGEN_CAMERA payload). Called while framegen::requested() or render::taa() (gfx/taa.h).
     void (*framegen_camera)(const uint32_t* words, uint32_t n);
     // optional, render thread: a layout root about to be drawn into the colour target at `colorBase`
     // (guest width x height) with the depth buffer at `depthBase` bound (OP_HUD_LAYOUT). The first one
@@ -100,7 +100,7 @@ struct Backend {
     void (*gamepad_backdrop_scope)(const uint32_t* regs, bool begin) = nullptr;
 };
 enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, kFeatureScaleFilter, kFeatureCapture,
-                     kFeatureShaderHeadStart, kFeatureShadowBlur, kFeatureSMAA };
+                     kFeatureShaderHeadStart, kFeatureShadowBlur, kFeatureSMAA, kFeatureTAA };
 
 extern const Backend* g_backend;
 #ifdef WWHD_HAS_METAL
@@ -236,11 +236,19 @@ inline bool fxaa_before_hud() { return g_backend && g_backend->fxaa && g_backend
 // its meaning); SMAA's is kept here, for both renderers; set_aa_mode keeps the two exclusive. SMAA smooths the TV
 // picture's scene where FXAA does (before the HUD, fxaa_over_hud), and a picture without a HUD layout when it is shown.
 // WWHD_SMAA=1 starts with SMAA on.
-enum AaMode : int { kAaOff = 0, kAaFxaa = 1, kAaSmaa = 2 };
+// Temporal (experimental, gfx/taa.h): the scene jittered by a sub-pixel each presented frame and accumulated over
+// frames by the renderer's temporal scaler (Metal: MetalFX; Vulkan: AMD FSR 3), the HUD drawn after it. WWHD_TAA=1
+// starts with it on.
+enum AaMode : int { kAaOff = 0, kAaFxaa = 1, kAaSmaa = 2, kAaTemporal = 3, kAaModes = 4 };
 bool smaa();
+bool taa();
 void set_smaa(bool on);
-inline int aa_mode() { return smaa() ? kAaSmaa : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa : kAaOff; }
+inline int aa_mode() {
+    return taa() ? kAaTemporal : smaa() ? kAaSmaa : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa : kAaOff;
+}
 void set_aa_mode(int mode);
+// key 8 and the menus' cycle: the next mode this renderer has (Off, FXAA, SMAA, Temporal)
+int next_aa_mode();
 inline bool smaa_before_hud() { return smaa() && !fxaa_over_hud(); }
 inline bool feature_available(Feature f) { return g_backend->feature_available(f); }
 inline std::string device() { return g_backend && g_backend->device ? g_backend->device() : std::string(); }

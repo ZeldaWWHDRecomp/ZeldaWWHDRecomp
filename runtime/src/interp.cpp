@@ -4,6 +4,7 @@
 #include "mods/achievements_host.h"
 #include "interp.h"
 #include "aspect.h"
+#include "gfx/taa.h"
 #include "interp_prerun_cams.h"
 #include "dsweep.h"
 #include "mods/story_native_restore_resume.h"
@@ -841,10 +842,11 @@ extern "C" void hook_024FFC40(Cpu* c) {
     const uint32_t cam = c->r[3];
     g_last_camera.store(cam, std::memory_order_relaxed);
     camera_draw(c);
+    taa::camera_drawn(cam);  // (temporal anti-aliasing: this pass's sub-pixel jitter, gfx/taa.h)
     editor::camera_drawn(cam);
     // 60 fps (generated, framegen.h; only while WWHD_FRAMEGEN=1): the camera this frame's scene is drawn
     // with; the renderer makes no in-between frame while another mode already does
-    if (framegen::requested())
+    if (framegen::requested() || render::taa())
         framegen::camera_drawn(cam, (interp::interp_on() ? framegen::kInterp : 0u) |
                                         (mods::fast_forward_active() ? framegen::kFastForward : 0u));
 }

@@ -28,6 +28,8 @@ void set_aniso(bool v);
 bool fxaa_enabled();
 void set_fxaa(bool v);
 void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);  // display.mm (FXAA before the HUD)
+void note_camera(const uint32_t* words, uint32_t n);  // display.mm (temporal anti-aliasing's camera, gfx/taa.h)
+bool taa_available();                                 // display.mm (MetalFX's temporal scaler on this Mac)
 std::string device_name();
 void set_present_interval(uint32_t ns, bool hold);  // display.mm (even frame delivery: 90 fps)
 }  // namespace gfx
@@ -74,7 +76,8 @@ const Backend& metal_backend() {
         b.fxaa = gfx::fxaa_enabled;
         b.set_fxaa = gfx::set_fxaa;
         b.hud_layout = gfx::hud_layout;  // (OP_HUD_LAYOUT: FXAA before the HUD; hud_layout.h)
-        b.feature_available = [](int f) { return f != kFeatureShadowBlur; };  // Shadow blur: Vulkan only
+        b.framegen_camera = gfx::note_camera;
+        b.feature_available = [](int f) { return f != kFeatureShadowBlur && (f != kFeatureTAA || gfx::taa_available()); };  // Shadow blur: Vulkan only
         b.device = gfx::device_name;
         b.set_present_interval = gfx::set_present_interval;
         return b;

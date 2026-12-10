@@ -328,7 +328,7 @@ endif()
 file(GLOB GX2_SOURCES CONFIGURE_DEPENDS runtime/src/gx2/*.cpp)
 # renderer selection / dispatch (runtime/src/gfx/renderer.cpp) and the GamePad screen modes / TV window
 # layout both window hosts share (display_modes.cpp): every configuration
-set(GFX_SOURCES runtime/src/gfx/renderer.cpp runtime/src/gfx/smaa.cpp runtime/src/gfx/display_modes.cpp runtime/src/gfx/mod_wheel.cpp runtime/src/gfx/gamepad_ui_state.cpp)
+set(GFX_SOURCES runtime/src/gfx/renderer.cpp runtime/src/gfx/smaa.cpp runtime/src/gfx/taa.cpp runtime/src/gfx/display_modes.cpp runtime/src/gfx/mod_wheel.cpp runtime/src/gfx/gamepad_ui_state.cpp)
 set(MOD_GFX_SOURCES)
 if(WWHD_HAS_METAL)
   # Metal renderer and the AppKit host (windows, menus, input, controls window, display modes)
@@ -433,6 +433,8 @@ else()
 endif()
 if(WWHD_HAS_METAL)
   target_compile_definitions(wwhd PRIVATE WWHD_HAS_METAL=1)
+  # MetalFX (temporal anti-aliasing, gfx/taa.h): weakly linked, so the program still starts where it is missing
+  target_link_libraries(wwhd PRIVATE "-weak_framework MetalFX")
   target_link_libraries(wwhd PRIVATE "-framework Metal" "-framework QuartzCore" "-framework AppKit" "-framework Foundation" "-framework ImageIO" "-framework UniformTypeIdentifiers" "-framework GameController" "-framework CoreHaptics" "-framework Carbon" "-framework AudioToolbox" "-framework CoreAudio" "-framework AVFoundation" compression)
   # the iPhone GamePad's screen (gfx/remote_video.mm): H.264 from the GamePad picture
   target_link_libraries(wwhd PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo")
@@ -1287,6 +1289,15 @@ if(WWHD_HAS_VULKAN)
       glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
   add_test(NAME cubemap_index_shader COMMAND cubemap_index_shader_test)
   set_tests_properties(cubemap_index_shader PROPERTIES TIMEOUT 30)
+  # the vendored FSR 3 passes (temporal anti-aliasing, #1033) build and bind only what fsr3.cpp knows
+  add_executable(fsr3_shaders_test runtime/tools/fsr3_shaders_test.cpp runtime/src/gfx/vulkan/fsr3_shaders.cpp
+      runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
+  target_include_directories(fsr3_shaders_test PRIVATE runtime/src)
+  target_compile_options(fsr3_shaders_test PRIVATE -UNDEBUG)
+  target_link_libraries(fsr3_shaders_test PRIVATE Threads::Threads
+      glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
+  add_test(NAME fsr3_shaders COMMAND fsr3_shaders_test)
+  set_tests_properties(fsr3_shaders PROPERTIES TIMEOUT 120)
   add_executable(pipeline_state_test runtime/tools/pipeline_state_test.cpp)
   target_include_directories(pipeline_state_test PRIVATE runtime/src ${Vulkan_INCLUDE_DIRS})
   target_compile_definitions(pipeline_state_test PRIVATE VK_NO_PROTOTYPES)

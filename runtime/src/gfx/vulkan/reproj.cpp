@@ -39,9 +39,11 @@
 #include "shaders.h"
 #include "stereo.h"
 #include "framegen.h"
+#include "fsr3.h"
 #include "fxaa_glsl.h"
 #include "gfx/post_color.h"
 #include "gfx/smaa.h"
+#include "gfx/taa.h"
 #include "gfx/renderer.h"
 #include "hud_layout.h"
 #include "runtime.h"
@@ -638,6 +640,31 @@ layout(location=0) out vec4 result;
 // a.y the saturation (1: unchanged); from a copy of the picture, back into it, same size; alpha as it was
 const char* kPostColor = WWHD_POST_COLOR_GLSL;
 
+// temporal anti-aliasing (#1033, gfx/taa.h, fsr3.h): each pixel's movement from the camera alone, previous - current
+// position in pixels. r0, r1, r2, t: the rows of the previous view-projection times this frame's jittered inverse
+// one; z.xy the jitter (the content's move, pixels), z.zw the picture's size. Then the depth as R32F.
+const char* kTaaMotion = R"glsl(#version 450
+layout(set=0,binding=0) uniform sampler2D depthImg;
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 result;
+layout(push_constant) uniform P { vec4 r0; vec4 r1; vec4 r2; vec4 t; vec4 z; vec4 rect; vec4 a; } p;
+void main() {
+ vec2 px = gl_FragCoord.xy, size = p.z.zw;
+ vec4 v = vec4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, texelFetch(depthImg, ivec2(px), 0).r * 2.0 - 1.0, 1.0);
+ vec4 h = vec4(dot(p.r0, v), dot(p.r1, v), dot(p.r2, v), dot(p.t, v));
+ result = vec4(0.0);
+ if (h.w <= 1e-6) return;
+ vec2 prev = vec2(h.x / h.w * 0.5 + 0.5, 0.5 - h.y / h.w * 0.5) * size;
+ result = vec4(prev - (px - p.z.xy), 0.0, 1.0);
+}
+)glsl";
+const char* kTaaDepth = R"glsl(#version 450
+layout(set=0,binding=0) uniform sampler2D depthImg;
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 result;
+void main() { result = vec4(texelFetch(depthImg, ivec2(gl_FragCoord.xy), 0).r, 0.0, 0.0, 1.0); }
+)glsl";
+
 struct Push { float r0[4], r1[4], r2[4], t[4], z[4], rect[4], a[4]; };
 static_assert(sizeof(Push) == 112, "push constants: 7 vec4");
 // every pass's push constants and samplers are visible to both stages (the mesh's vertex shader
@@ -672,6 +699,9 @@ struct State {
     // SMAA (#1033, gfx/smaa.h): its edges and blending weights, and its area and search textures (uploaded once)
     std::unique_ptr<Surface> smaaEdges, smaaWeights, smaaArea, smaaSearch;
     bool smaaTextures = false;
+    // temporal anti-aliasing (#1033, fsr3.h): the picture as drawn, the camera's movement, the depth (R32F)
+    std::unique_ptr<Surface> taaColor, taaMotion, taaDepth;
+    int64_t taaLast = 0;
     // the TV picture before the HUD, and the scene's depth buffer, of this frame
     std::unique_ptr<Surface> scene;
     uint64_t sceneFrame = ~0ull;
@@ -835,6 +865,7 @@ const char* shader_name(const char* src) {
          : src == kWarpCov ? "the warp with the HUD's coverage" : src == kFlow ? "the block movement" : src == kFilter ? "the movement filter"
          : src == kSelect ? "the movement choice" : src == kSpread ? "the movement spread" : src == kDepthMerge ? "the depth merge"
          : src == kQuarter ? "the quarter-size scene" : src == kFxaa ? "FXAA before the HUD"
+         : src == kTaaMotion ? "temporal anti-aliasing's movement" : src == kTaaDepth ? "temporal anti-aliasing's depth"
          : src == kPostColor ? "sharpening and colour saturation" : "?";
 }
 
@@ -1139,6 +1170,7 @@ void depth_cleared(Surface* s) {
 // render thread (OP_FRAMEGEN_CAMERA): the 3D camera of the frame being drawn
 void note_camera(const uint32_t* words, uint32_t n) {
     if (n < framegen::kCameraWords) return;
+    taa::note_camera(words, n, R.frame);  // (temporal anti-aliasing's cameras, gfx/taa.h)
     float v[framegen::kCameraWords - 1];
     memcpy(v, words, sizeof v);
     const float *eye = v, *center = v + 3, *up = v + 6;
@@ -1249,6 +1281,82 @@ bool smaa_in_place(Surface* color) {
     return true;
 }
 
+// Temporal anti-aliasing (#1033, gfx/taa.h) on the TV picture `color`, in place, before the HUD: the picture copied
+// aside, its movement from the camera (kTaaMotion) and depth (kTaaDepth), then AMD FSR 3 (fsr3.h) at its own size,
+// the result copied back. The jitter's direction for FSR: WWHD_TAA_JITTER_SIGN (default 1: FSR's convention, the
+// content's move).
+bool taa_in_place(Surface* color, uint32_t depthBase) {
+    static int why = 0;
+    auto no = [&](const char* reason) {
+        if (why++ < 3) LOG("[gfx] temporal anti-aliasing not applied: %s", reason);
+        return false;
+    };
+    const uint32_t w = color->extent.width, h = color->extent.height;
+    Surface* depth = find_surface(depthBase, 0, 0, true);
+    if (!same_extent(depth, color)) depth = find_surface(R.mainDepthAddr, 0, 0, true);
+    if (!same_extent(depth, color)) return no("no depth buffer of the picture's size");
+    const taa::Camera& cur = taa::current();
+    const taa::Camera& prev = taa::previous().valid ? taa::previous() : cur;
+    if (!cur.valid) return no("no camera");
+    if (!make_layout()) return no("layout");
+    if (!ensure_image(S.taaColor, color->format, color->fmt, w, h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !ensure_target(S.taaMotion, kRGBA16F, w, h) || !ensure_target(S.taaDepth, kR32F, w, h))
+        return no("its images");
+    const VkPipeline motion = pipeline_for(kTaaMotion, S.taaMotion->fmt.pixel), depthCopy = pipeline_for(kTaaDepth, S.taaDepth->fmt.pixel);
+    if (!motion || !depthCopy) return no("its pipelines");
+    // the matrices (column major): the previous view-projection times the inverse of this frame's as drawn (jittered:
+    // NDC x moved by 2 jx, y by -2 jy)
+    const float aspect = float(w) / float(h);
+    float now[16], before[16], inv[16];
+    taa::view_projection(cur, aspect, now);
+    taa::view_projection(prev, aspect, before);
+    for (int col = 0; col < 4; col++) {
+        now[col * 4 + 0] += 2.0f * cur.jx * now[col * 4 + 3];
+        now[col * 4 + 1] -= 2.0f * cur.jy * now[col * 4 + 3];
+    }
+    if (!taa::invert(now, inv)) return no("no inverse of the camera");
+    Push pc{};
+    float* rows[4] = {pc.r0, pc.r1, pc.r2, pc.t};
+    for (int row = 0; row < 4; row++)
+        for (int col = 0; col < 4; col++) {
+            float v = 0;
+            for (int k = 0; k < 4; k++) v += before[k * 4 + row] * inv[col * 4 + k];
+            rows[row][col] = v;
+        }
+    pc.z[0] = cur.jx * float(w), pc.z[1] = cur.jy * float(h), pc.z[2] = float(w), pc.z[3] = float(h);
+    // the picture as drawn, copied aside (FSR reads it while its result goes into the picture)
+    transition_image(color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    transition_image(S.taaColor.get(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkImageCopy r{};
+    r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.extent = {w, h, 1};
+    record::vkCmdCopyImage(command_buffer(), color->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, S.taaColor->image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    mark_gpu_written(S.taaColor.get());
+    const Input d[] = {{depth, S.nearest}};
+    run_pass(*S.taaMotion, motion, d, 1, pc);
+    run_pass(*S.taaDepth, depthCopy, d, 1, pc);
+    end_encoder();
+    static const float sign = getenv("WWHD_TAA_JITTER_SIGN") ? float(atof(getenv("WWHD_TAA_JITTER_SIGN"))) : 1.0f;
+    const int64_t t = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    fsr3::Frame f;
+    f.color = S.taaColor.get(), f.depth = S.taaDepth.get(), f.motion = S.taaMotion.get(), f.target = color;
+    f.jitterX = sign * cur.jx * float(w), f.jitterY = sign * cur.jy * float(h);
+    f.tanHalfY = cur.tanY, f.znear = cur.znear, f.zfar = cur.zfar;
+    f.frameMs = S.taaLast && t > S.taaLast ? float(t - S.taaLast) / 1000.0f : 1000.0f / 60.0f;
+    f.reset = taa::reset(R.frame);
+    S.taaLast = t;
+    if (!fsr3::run(f)) return false;
+    static uint64_t resets = 0, frames = 0;
+    frames++, resets += f.reset;
+    static const bool log = getenv("WWHD_TAA_LOG") != nullptr;
+    if (frames <= 2 || (log && frames % 60 == 0))
+        LOG("[gfx] temporal anti-aliasing (FSR 3): frame %llu, %ux%u, jitter %.3f %.3f px, history %s (%llu resets in %llu frames)",
+            (unsigned long long)R.frame, w, h, f.jitterX, f.jitterY, f.reset ? "reset" : "kept", (unsigned long long)resets,
+            (unsigned long long)frames);
+    return true;
+}
+
 // FXAA before the HUD (#587, render::fxaa_before_hud): the TV picture `color`, its scene complete, smoothed
 // in place (copied aside, FXAA back into it) before the first HUD layout draws; the open pass ends here and
 // the HUD's draws start a new one. Marks the picture (Surface::smoothedFrame): its scan is not smoothed again
@@ -1353,7 +1461,11 @@ void layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthB
     S.layoutFrame = R.frame;
     // (before the copy: the in-between frame's scene is smoothed, sharpened and coloured too, once; the
     // in-between picture is not filtered again)
-    if (render::fxaa_before_hud() || render::smaa_before_hud()) smooth_scene(color);
+    if (render::taa()) {
+        if (taa_in_place(color, depthBase)) color->smoothedFrame = R.frame;  // (not smoothed again when shown)
+    } else if (render::fxaa_before_hud() || render::smaa_before_hud()) {
+        smooth_scene(color);
+    }
     if (render::post_color_active()) color_scene(color, "before the HUD");
     if (framegen::requested()) scene_copy(color, width, height, depthBase);
 }

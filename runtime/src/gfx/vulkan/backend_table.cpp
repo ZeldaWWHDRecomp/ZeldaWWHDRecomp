@@ -5,6 +5,7 @@
 #include "buffer_cache.h"
 #include "settings.h"
 #include "reproj.h"
+#include "fsr3.h"
 #include "gfx/renderer.h"
 
 #include <stdexcept>
@@ -97,7 +98,7 @@ const Backend& vulkan_backend() {
         b.set_aniso = gfxvk::set_aniso;
         b.fxaa = gfxvk::fxaa_enabled;
         b.set_fxaa = gfxvk::set_fxaa;
-        gfxvk::aa_cycle = [] { render::set_aa_mode((render::aa_mode() + 1) % 3); };
+        gfxvk::aa_cycle = [] { render::set_aa_mode(render::next_aa_mode()); };
         b.feature_available = [](int f) {
             switch (f) {
             case kFeatureAO: return gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AO);
@@ -108,6 +109,7 @@ const Backend& vulkan_backend() {
             case kFeatureCapture: return true;
             case kFeatureShaderHeadStart: return false;  // Metal shader cache only
             case kFeatureShadowBlur: return true;
+            case kFeatureTAA: return gfxvk::fsr3::supported();  // (AMD FSR 3, fsr3.h)
             }
             return true;
         };
