@@ -215,6 +215,58 @@ class AbsoluteSpawnTests(unittest.TestCase):
         with self.assertRaisesRegex(FakeSetup.SetupError, "absolute path: ld.lld -r"):
             self.host.run_logged(["ld.lld", "-r", "-o", "u.o"], what="merging")
 
+    def gen_image(self):
+        """gen.py's first step as the app runs it (#1021): Glue.load() makes verify/image.bin with mkimage.py through
+        `python -X utf8 -c <PYTHONPATH boot> mkimage.py rpx image`; a stand-in decompilation's mkimage.py writes the
+        image (and reads its helper from PYTHONPATH, which the boot puts first), its autoglue stops the load there"""
+        src = self.root / "decomp"
+        (src / "tools" / "verify").mkdir(parents=True)
+        (self.root / "pp").mkdir()
+        (self.root / "pp" / "imagehelp.py").write_text("PAYLOAD = b'image'\n")
+        (src / "tools" / "verify" / "mkimage.py").write_text(
+            "import sys, imagehelp\nopen(sys.argv[2], 'wb').write(imagehelp.PAYLOAD + open(sys.argv[1], 'rb').read())\n")
+        (src / "tools" / "verify" / "autoglue.py").write_text("raise RuntimeError('autoglue reached')\n")
+        (self.root / "cking.rpx").write_bytes(b"-rpx")
+        driver = self.root / "gen_step.py"
+        driver.write_text("import sys\nsys.path.insert(0, %r)\nimport gen\n"
+                          "try:\n    gen.Glue(%r, %r, %r).load()\nexcept RuntimeError as e:\n    print('stopped:', e)\n"
+                          % (str(HERE.parent / "decomp_build"), str(src), str(self.root / "out"), str(self.root / "cking.rpx")))
+        env = dict(os.environ, PYTHONPATH=str(self.root / "pp"))
+        r = self.host.subprocess_run([sys.executable, "-X", "utf8", str(driver)], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("stopped: autoglue reached", r.stdout)
+        self.assertEqual((self.root / "out" / "verify" / "image.bin").read_bytes(), b"image-rpx")
+        self.assertEqual(self.spawned, [])  # mkimage.py ran here too, nothing went to the bridge
+
+    def test_gen_makes_the_game_image_in_process(self):
+        self.gen_image()
+
+    def test_gen_makes_the_game_image_in_process_with_the_apps_interpreter(self):
+        sys.executable = ""  # (the embedded Python on the device: before #1021 "[Errno 2] not available on Android: ''")
+        self.gen_image()
+
+    def test_a_missing_program_is_named_with_the_tool_that_asked(self):
+        tool = self.root / "asks.py"
+        tool.write_text("import subprocess\nsubprocess.run(['objdump', '-d', 'x.o'])\n")
+        with self.assertRaises(FileNotFoundError) as e:
+            self.host.subprocess_run([sys.executable, "-X", "utf8", str(tool)], capture_output=True)
+        self.assertTrue(str(e.exception).startswith("[Errno 2] 'objdump' is not available on Android (asked by asks.py)"),
+                        str(e.exception))
+        self.assertEqual(self.host.running, [])
+        with self.assertRaises(FileNotFoundError) as e:
+            self.host.subprocess_run(["", "-c", "pass"], capture_output=True)   # (a nameless program: said so)
+        self.assertIn("a program without a name ('', '-c', 'pass') is not available on Android (asked by the setup)",
+                      str(e.exception))
+
+    def test_python_c_runs_in_process_with_its_arguments(self):
+        sys.executable = ""
+        r = self.host.subprocess_run([sys.executable, "-X", "utf8", "-c", "import sys; print(sys.argv)", "a", "b"],
+                                     capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "['-c', 'a', 'b']"))
+        r = self.host.subprocess_run([sys.executable, "-c", "raise SystemExit(4)"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(self.spawned, [])
+
 
 class MergeTests(unittest.TestCase):
     def s(self):

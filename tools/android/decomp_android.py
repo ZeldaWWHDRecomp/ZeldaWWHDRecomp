@@ -72,6 +72,7 @@ class Host:
         self.DECOMP_OUTPUT = str(output)
         self.log = log
         self.lock = threading.RLock()  # one in-process Python tool at a time (sys.argv, os.environ, the folder)
+        self.running = []  # the in-process Python tools, outermost first (named when one asks for a program we lack)
 
     def __getattr__(self, name):  # LOG, SetupError, game_builds, free_space, human, debug_info_flags, ...
         if name == "translate_cached":  # (its cache copies with cp/clonefile, outside the bridge: translated each time)
@@ -98,14 +99,26 @@ class Host:
     # ---- the Python tools: run here, never spawned
     @staticmethod
     def python_tool(cmd):
-        """[python, (-X utf8,) tool.py, args...] -> [python, tool.py, args...], else None. decomp_setup starts its tools
-        with `python -X utf8` (#837); here they run in this process, whose Python reads and writes UTF-8 already. Spawned
-        instead, the app's process bridge refuses them: the embedded interpreter has no absolute sys.executable (#1001)."""
+        """[python, (-X utf8,) tool.py, args...] -> [python, tool.py, args...], [python, (-X utf8,) -c, code, args...]
+        -> [python, -c, code, args...], else None. decomp_setup starts its tools with `python -X utf8` (#837); here they
+        run in this process, whose Python reads and writes UTF-8 already. Spawned instead, the app's process bridge
+        refuses them: the embedded interpreter has no absolute sys.executable (#1001). The -c form: gen.py starts
+        mkimage.py through a few lines that put PYTHONPATH first (an isolated Python ignores it), #1021."""
         cmd = [os.fspath(c) for c in cmd]
         if len(cmd) < 2 or cmd[0] != sys.executable:
             return None
         rest = cmd[3:] if cmd[1:3] == ["-X", "utf8"] else cmd[1:]
+        if len(rest) >= 2 and rest[0] == "-c":
+            return [cmd[0]] + rest
         return [cmd[0]] + rest if rest and rest[0].endswith(".py") else None
+
+    def missing(self, args):
+        """the error for a program no tool here stands for: it and the tool that asked, first in the text (a report
+        may keep only the start of the setup's message; #1021's lost the name after the colon)"""
+        prog = args[0] if args else ""
+        named = repr(prog) if prog else "a program without a name (%s)" % ", ".join(map(repr, args[:3]))
+        asker = os.path.basename(self.running[-1]) if self.running else "the setup"
+        return FileNotFoundError(2, "%s is not available on Android (asked by %s)" % (named, asker), prog)
 
     # ---- native tools
     def run_native(self, cmd, env=None, cwd=None, separate=False, input=None):
@@ -154,7 +167,7 @@ class Host:
         else:
             base = self.tool_command(args[0]) if not os.path.isabs(args[0]) else [args[0]]
             if base is None:
-                raise FileNotFoundError(2, "not available on Android", args[0])
+                raise self.missing(args)
             data = input.encode() if isinstance(input, str) else input
             code, out, err = self.run_native(base + args[1:], env=env, cwd=cwd, separate=True, input=data)
             if stderr == subprocess.STDOUT:
@@ -171,26 +184,35 @@ class Host:
 
     # ---- Python tools in this process
     def run_python(self, args, cwd=None, env=None, stdout=None, stderr=None):
-        """[sys.executable, script.py, args...] -> exit code"""
-        script = os.path.abspath(args[1])
+        """[sys.executable, script.py, args...] or [sys.executable, -c, code, args...] -> exit code"""
+        code_text = args[2] if args[1] == "-c" else None
+        script = "-c" if code_text is not None else os.path.abspath(args[1])
         with self.lock:
             saved = (list(sys.argv), list(sys.path), dict(os.environ), os.getcwd(), set(sys.modules),
                      subprocess.run, concurrent.futures.ProcessPoolExecutor)
+            self.running.append(script if code_text is None else "python -c")
             try:
                 if env is not None:
                     os.environ.clear()
                     os.environ.update(env)
                 extra = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
-                sys.path[:0] = [os.path.dirname(script)] + extra
-                sys.argv = [script] + list(args[2:])
                 if cwd:
                     os.chdir(cwd)
+                if code_text is None:
+                    sys.path[:0] = [os.path.dirname(script)] + extra
+                    sys.argv = [script] + list(args[2:])
+                else:  # (as `python -c`: the current folder first, then PYTHONPATH; argv[0] is "-c")
+                    sys.path[:0] = [os.getcwd()] + extra
+                    sys.argv = ["-c"] + list(args[3:])
                 subprocess.run = self.subprocess_run
                 concurrent.futures.ProcessPoolExecutor = _ThreadPool
                 code = 0
                 with contextlib.redirect_stdout(stdout or self.log), contextlib.redirect_stderr(stderr or stdout or self.log):
                     try:
-                        runpy.run_path(script, run_name="__main__")
+                        if code_text is None:
+                            runpy.run_path(script, run_name="__main__")
+                        else:
+                            exec(compile(code_text, "<string>", "exec"), {"__name__": "__main__", "__builtins__": __builtins__})
                     except SystemExit as e:
                         if e.code is None or e.code == 0:
                             code = 0
@@ -201,6 +223,7 @@ class Host:
                             code = 1
                 return code
             finally:
+                self.running.pop()
                 argv, path, environ, folder, modules, run, pool = saved
                 sys.argv[:] = argv
                 sys.path[:] = path

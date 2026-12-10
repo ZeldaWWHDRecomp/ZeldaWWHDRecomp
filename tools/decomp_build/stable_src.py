@@ -35,8 +35,12 @@ RECORD = "stable_src.json"
 
 
 def listing(tree):
-    """the files of TREE as git lists them (tracked and untracked, not ignored); every file below TREE otherwise"""
-    r = subprocess.run(["git", "-C", tree, "ls-files", "-co", "--exclude-standard", "-z"], capture_output=True)
+    """the files of TREE as git lists them (tracked and untracked, not ignored); every file below TREE otherwise (no git,
+    or not a repository)"""
+    try:  # (no git, as on Android or in a release's Python: every file below TREE, as gen.decomp_revision falls back)
+        r = subprocess.run(["git", "-C", tree, "ls-files", "-co", "--exclude-standard", "-z"], capture_output=True)
+    except OSError:
+        r = subprocess.CompletedProcess([], 1)
     if r.returncode == 0:
         names = [n for n in r.stdout.decode("utf-8", "surrogateescape").split("\0") if n]
     else:
