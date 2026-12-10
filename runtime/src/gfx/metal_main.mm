@@ -22,13 +22,15 @@
 #include "dynres.h"
 #include "input.h"
 #include "../fixed_seed.h"
+#include "../hud_layout.h"
 
 // gameplay mods (runtime/src/mods): HUD drawn into the TV image
 namespace mods { void draw_overlay(id<MTLCommandBuffer> cmd, id<MTLTexture> tex); }
 
 namespace gfx {
 // display.mm: sharpening and colour saturation (and FXAA first, fxaa) on a TV scan without a HUD layout (#746)
-bool color_scan(id<MTLTexture> tex, bool fxaa);
+bool color_scan(id<MTLTexture> tex, bool fxaa, const char* what = "whole picture");
+void gamepad_scan_source(uint32_t addr, uint32_t width, uint32_t height);  // display.mm (Off-TV Play, #988)
 Renderer R;
 // GPU depth peeks for the game's sun visibility test (fork 73b54e1, Metal adaptation).
 // Peek command buffers committed early, with their answer, for peek_retire (render thread only).
@@ -387,7 +389,15 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
     if ((target & 1) && (render::post_color_active() || (render::smaa_before_hud() && !scr.smoothed)) && s->postFrame != R.frame &&
         color_scan(scr.tex, (render::fxaa_before_hud() || render::smaa_before_hud()) && !scr.smoothed))
         scr.smoothed = true;
-    if (!(target & 1)) gamepad_backdrop_scan(s);
+    // Off-TV Play (One screen mode, #988; hud_layout.h): the game picture is on the GamePad scan. Without its own HUD
+    // point this frame (display.mm hud_layout) it gets sharpening and colour saturation here, on the whole picture.
+    if (!(target & 1) && render::post_color_active() && s->postFrame != R.frame &&
+        hud_layout::gamepad_game_picture(s->width, s->height))
+        color_scan(scr.tex, false, "the GamePad picture, whole");
+    if (!(target & 1)) {
+        gamepad_backdrop_scan(s);
+        gamepad_scan_source(s->addr, s->width, s->height);
+    }
     if (target & 1) ::mods::draw_overlay(command_buffer(), scr.tex);  // HUD of gameplay mods (stamina wheel)
 }
 
