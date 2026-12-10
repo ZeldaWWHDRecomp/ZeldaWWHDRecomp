@@ -138,6 +138,10 @@ void calculate_pane(Cpu* c, PpcFunc calculate);
 void draw_pane(Cpu* c, PpcFunc draw);
 // Scope the displayed command-guide button set while calculating its layout.
 void calculate_parts(Cpu* c, PpcFunc calculate);
+// While set on this thread, pane matrix updates are a replay of matrices a calcLayout already made this frame (true N
+// logic: t60_ui.cpp redoes the frame's recorded layout matrices on its earlier steps): each cluster keeps the guide
+// layout its calcLayout last described (a lone face prompt stays where the game draws it, #1019).
+void set_replaying_layouts(bool on);
 
 // a full save state was loaded: forget which text boxes were rebuilt for by label, and rebuild
 // texts that bind another process's sheets (savestate.cpp)

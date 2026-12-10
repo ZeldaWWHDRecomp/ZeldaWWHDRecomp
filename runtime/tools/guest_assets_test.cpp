@@ -11,7 +11,8 @@ static void file(const fs::path& p,const std::vector<char>& data) {
 }
 int main(int argc,char** argv) {
     fs::path work=argc>1?argv[1]:"build/sdk2-tests/guest-assets-work";
-    fs::remove_all(work);fs::create_directories(work);
+    std::error_code cleanup;  // (never throws: a leftover folder is not a failure)
+    fs::remove_all(work,cleanup);fs::create_directories(work);
     std::vector<char> music(3000);
     for(size_t i=0;i<music.size();i++)music[i]=char(i*7+1);
     file(work/"first"/"assets"/"theme.rmc",music);
@@ -21,6 +22,7 @@ int main(int argc,char** argv) {
     file(work/"second"/"assets"/"other.rmc",{'o','t','h'});
     std::vector<char> big(1024*1024+16,'b');
     file(work/"first"/"assets"/"big.rmc",big);
+    {  // (the Assets, and the files they keep open, end before the folder is removed: Windows refuses open files)
     guestmods::Assets a(work/"first"),b(work/"second");
     std::vector<char> out(1024*1024+16);
 
@@ -73,7 +75,8 @@ int main(int argc,char** argv) {
     for(const char* n:{"a","b","c","d","e"})assert(a.read(std::string("assets/")+n+".rmc",0,out.data(),8)==1);
     assert(a.open_files()==4);
     assert(a.read("assets/theme.rmc",0,out.data(),8)==8);  // (closed as the least recent: opened again)
+    }
 
-    fs::remove_all(work);
+    fs::remove_all(work,cleanup);
     std::cout<<"guest assets: offsets, end, 1 MiB cap, path escapes, other packages, links, open files passed\n";
 }

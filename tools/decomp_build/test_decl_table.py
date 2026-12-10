@@ -62,6 +62,14 @@ def tiny_rpx(path):
         f.write(bytes(hdr) + names + shdrs)
 
 
+def utf8_env():
+    """the environment setup runs decl_table.py in: -X utf8 decides the streams' encoding (PYTHONIOENCODING would
+    override it; setup does not set it)"""
+    env = dict(os.environ)
+    env.pop("PYTHONIOENCODING", None)
+    return env
+
+
 class DeclTableTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -82,10 +90,11 @@ class DeclTableTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def table(self, decomp, gen, out, *extra):
-        r = subprocess.run([sys.executable, os.path.join(HERE, "decl_table.py"), decomp, gen, self.image,
-                            self.rpx, out, "--jobs", "1"] + list(extra), capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(HERE, "decl_table.py"), decomp, gen, self.image,
+                            self.rpx, out, "--jobs", "1"] + list(extra), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=utf8_env())
         log = os.path.join(out, "decl_lint.log")
-        self.assertEqual(r.returncode, 0, r.stderr + (open(log).read() if os.path.isfile(log) else ""))
+        self.assertEqual(r.returncode, 0, r.stderr + (open(log, encoding="utf-8", errors="replace").read() if os.path.isfile(log) else ""))
         with open(os.path.join(out, "handoff.tsv")) as f:
             return r.stdout, f.read()
 
@@ -246,7 +255,8 @@ class BracketsInInstallFolderTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         # Windows refuses * and ? in names: there the reporter's own folder name (a "꞉" for the colon)
-        name = "Wind Waker\ua789 HD" if os.name == "nt" else "Wind Waker*?"
+        # (elsewhere with the "꞉" too: the folder's name is printed, and a cp1252 console must not stop the run)
+        name = "Wind Waker\ua789 HD" if os.name == "nt" else "Wind Waker*?\ua789"
         base = os.path.join(self.tmp.name, "D", "[Recomps]", name)
         self.pkg, self.decomp, self.gen, self.out = (os.path.join(base, d) for d in ("pkg", "decomp", "gen", "out"))
         tools = os.path.dirname(HERE)
@@ -278,9 +288,10 @@ class BracketsInInstallFolderTest(unittest.TestCase):
             f.write(text)
 
     def run_table(self):
-        r = subprocess.run([sys.executable, os.path.join(self.pkg, "tools", "decomp_build", "decl_table.py"),
+        # as setup runs it (decomp_setup.py PY: -X utf8; a Windows console's cp1252 can't print the folder's "꞉")
+        r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(self.pkg, "tools", "decomp_build", "decl_table.py"),
                             self.decomp, self.gen, self.image, self.rpx, self.out, "--jobs", "1", "--no-cache"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=utf8_env())
         table = os.path.join(self.out, "handoff.tsv")
         return r, open(table).read() if os.path.isfile(table) else None
 
