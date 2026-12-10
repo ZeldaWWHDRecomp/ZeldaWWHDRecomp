@@ -334,7 +334,10 @@ extern "C" void site_024FFD60(Cpu* c) { adjust_projection_args(c, 1, 2); }
 // f4 mAspect), the projection the HD renderer draws the scene with (its matrices at camera+0x8B8,
 // +0x8F8). The aspect reaches it through view.mAspect, the fovy only through this hook: without it
 // a taller screen got the 16:9 picture cropped at the sides instead of Vert+.
-extern "C" void site_0250007C(Cpu* c) { adjust_projection_args(c, 3, 4, true); }
+extern "C" void site_0250007C(Cpu* c) {
+    aspect::g_hd_projection.store(c->r[3], std::memory_order_relaxed);  // (temporal AA's jitter, taa.h)
+    adjust_projection_args(c, 3, 4, true);
+}
 // view_setup: mDoLib_clipper::setup(f1 fovy, f2 aspect, f3 near, f4 far)
 static void stereo_clipper(Cpu* c) {
     adjust_projection_args(c, 1, 2);

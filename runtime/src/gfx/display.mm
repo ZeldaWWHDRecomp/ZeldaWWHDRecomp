@@ -32,6 +32,7 @@
 //                                        frame / present dumps still work, the drawables are not presented)
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <MetalFX/MetalFX.h>
 
 #include "../exception_report.h"
 #include "../tv_pointer.h"
@@ -49,6 +50,7 @@
 #include "display.h"
 #include "display_modes.h"
 #include "smaa.h"
+#include "taa.h"
 #include "auto_pip_options.h"
 #include "headless_compose.h"
 #include "gx2/gx2.h"
@@ -899,6 +901,149 @@ static bool smaa_in_place(id<MTLTexture> tex) {
     pass(tex, blendPipe, {src, weights});
     return true;
 }
+// ---- temporal anti-aliasing (experimental, gfx/taa.h): camera-only motion vectors from the scene's depth, then
+// MetalFX's temporal scaler at the picture's own size (native anti-aliasing), its result copied back into the picture
+void note_camera(const uint32_t* words, uint32_t n) { taa::note_camera(words, n, R.frame); }
+bool taa_available() {
+    if (@available(macOS 13.0, *)) return R.device && [MTLFXTemporalScalerDescriptor supportsDevice:R.device];
+    return false;
+}
+// the motion vectors (pixels to where each pixel was in the previous frame, RG16F): k.cur the inverse of this frame's
+// jittered view-projection, k.prev the previous frame's view-projection, k.now this frame's without jitter
+static const char* kTaaMotionShader = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+struct TaaK { float4x4 cur, prev, now; float2 size; float2 pad; };
+struct TaaOut { float4 pos [[position]]; float2 uv; };
+vertex TaaOut taa_vs(uint vid [[vertex_id]]) {
+    float2 p = float2((vid << 1) & 2, vid & 2);
+    TaaOut o; o.uv = p; o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0); return o;
+}
+fragment float2 taa_motion_fs(TaaOut in [[stage_in]], depth2d<float> depth [[texture(0)]], constant TaaK& k [[buffer(0)]]) {
+    const float2 px = in.pos.xy;
+    const float d = depth.read(uint2(px)) * 2.0 - 1.0;  // (the game's clip z: -1..1)
+    const float2 ndc = float2(px.x / k.size.x * 2.0 - 1.0, 1.0 - px.y / k.size.y * 2.0);
+    float4 w = k.cur * float4(ndc, d, 1.0);
+    w /= w.w;
+    const float4 p = k.prev * w, n = k.now * w;
+    if (p.w <= 0.0 || n.w <= 0.0) return float2(0.0);
+    const float2 pp = float2(p.x / p.w * 0.5 + 0.5, 0.5 - p.y / p.w * 0.5) * k.size;
+    const float2 np = float2(n.x / n.w * 0.5 + 0.5, 0.5 - n.y / n.w * 0.5) * k.size;
+    return pp - np;
+}
+)msl";
+static bool taa_in_place(Surface* color, uint32_t depthBase) {
+    if (@available(macOS 13.0, *)) {
+        static int why = 0;
+        auto no = [&](const char* reason) {
+            if (why++ < 3) LOG("[gfx] temporal anti-aliasing not applied: %s", reason);
+            return false;
+        };
+        // the scene's depth: the newest depth surface of the picture's guest size at depthBase
+        Surface* depth = nullptr;
+        auto range = R.surfaces.equal_range(depthBase);
+        for (auto it = range.first; it != range.second; ++it) {
+            Surface* c = it->second.get();
+            if (!c->isDepth || !c->tex || c->width != color->width || c->height != color->height) continue;
+            if (!depth || c->writeSeq > depth->writeSeq) depth = c;
+        }
+        id<MTLTexture> tex = color->tex;
+        if (!depth || depth->tex.width != tex.width || depth->tex.height != tex.height) return no("no depth buffer of the picture's size");
+        const uint32_t w = (uint32_t)tex.width, h = (uint32_t)tex.height;
+        static id<MTLFXTemporalScaler> scaler = nil;
+        static id<MTLTexture> motion = nil, output = nil;
+        static id<MTLRenderPipelineState> motionPipe = nil;
+        static uint32_t sw = 0, sh = 0;
+        static MTLPixelFormat scf = MTLPixelFormatInvalid, sdf = MTLPixelFormatInvalid;
+        bool reset = taa::reset(R.frame);
+        if (!scaler || sw != w || sh != h || scf != tex.pixelFormat || sdf != depth->tex.pixelFormat) {
+            MTLFXTemporalScalerDescriptor* d = [MTLFXTemporalScalerDescriptor new];
+            d.colorTextureFormat = tex.pixelFormat;
+            d.depthTextureFormat = depth->tex.pixelFormat;
+            d.motionTextureFormat = MTLPixelFormatRG16Float;
+            d.outputTextureFormat = tex.pixelFormat;
+            d.inputWidth = d.outputWidth = w;
+            d.inputHeight = d.outputHeight = h;
+            scaler = [d newTemporalScalerWithDevice:R.device];
+            if (!scaler) return no("MetalFX has no temporal scaler for this picture");
+            MTLTextureDescriptor* t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:w height:h mipmapped:NO];
+            t.usage = MTLTextureUsageRenderTarget | scaler.motionTextureUsage;
+            t.storageMode = MTLStorageModePrivate;
+            motion = [R.device newTextureWithDescriptor:t];
+            t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:tex.pixelFormat width:w height:h mipmapped:NO];
+            t.usage = scaler.outputTextureUsage;
+            t.storageMode = MTLStorageModePrivate;
+            output = [R.device newTextureWithDescriptor:t];
+            sw = w, sh = h, scf = tex.pixelFormat, sdf = depth->tex.pixelFormat;
+            reset = true;
+            LOG("[gfx] temporal anti-aliasing (MetalFX): %ux%u, colour format %d, depth format %d", w, h, (int)scf, (int)sdf);
+        }
+        if (!motionPipe) {
+            NSError* err = nil;
+            id<MTLLibrary> lib = [R.device newLibraryWithSource:@(kTaaMotionShader) options:nil error:&err];
+            if (!lib) return no(err.localizedDescription.UTF8String);
+            MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = [lib newFunctionWithName:@"taa_vs"];
+            d.fragmentFunction = [lib newFunctionWithName:@"taa_motion_fs"];
+            d.colorAttachments[0].pixelFormat = MTLPixelFormatRG16Float;
+            motionPipe = [R.device newRenderPipelineStateWithDescriptor:d error:&err];
+            if (!motionPipe) return no(err.localizedDescription.UTF8String);
+        }
+        if (!(tex.usage & MTLTextureUsageShaderRead) || !(depth->tex.usage & MTLTextureUsageShaderRead)) return no("the picture or its depth can't be read");
+        // the matrices (column major): this frame's jittered inverse, the previous frame's, this frame's
+        const taa::Camera& cur = taa::current();
+        const taa::Camera& prev = taa::previous().valid ? taa::previous() : cur;
+        const float aspect = float(w) / float(h);
+        struct { float cur[16], prev[16], now[16], size[2], pad[2]; } k{};
+        float jit[16];
+        taa::view_projection(cur, aspect, k.now);
+        taa::view_projection(prev, aspect, k.prev);
+        // the jitter as drawn: NDC x moved by 2 jx (right), y by -2 jy (the content moved down)
+        std::memcpy(jit, k.now, sizeof jit);
+        for (int col = 0; col < 4; col++) {
+            jit[col * 4 + 0] += 2.0f * cur.jx * jit[col * 4 + 3];
+            jit[col * 4 + 1] -= 2.0f * cur.jy * jit[col * 4 + 3];
+        }
+        if (!taa::invert(jit, k.cur)) return no("no inverse of the camera");
+        k.size[0] = float(w), k.size[1] = float(h);
+        end_encoder();
+        MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture = motion;
+        rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> e = [command_buffer() renderCommandEncoderWithDescriptor:rp];
+        [e setRenderPipelineState:motionPipe];
+        [e setFragmentTexture:depth->tex atIndex:0];
+        [e setFragmentBytes:&k length:sizeof k atIndex:0];
+        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        [e endEncoding];
+        // MetalFX's jitter: where the jittered sample lies seen from the reference frame, the content's move reversed
+        static const float sign = getenv("WWHD_TAA_JITTER_SIGN") ? (float)atof(getenv("WWHD_TAA_JITTER_SIGN")) : -1.0f;
+        scaler.colorTexture = tex;
+        scaler.depthTexture = depth->tex;
+        scaler.motionTexture = motion;
+        scaler.outputTexture = output;
+        scaler.inputContentWidth = w;
+        scaler.inputContentHeight = h;
+        scaler.jitterOffsetX = sign * cur.jx * float(w);
+        scaler.jitterOffsetY = sign * cur.jy * float(h);
+        scaler.motionVectorScaleX = scaler.motionVectorScaleY = 1.0f;
+        scaler.reset = reset;
+        scaler.depthReversed = NO;
+        [scaler encodeToCommandBuffer:command_buffer()];
+        id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
+        [b copyFromTexture:output sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                 toTexture:tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [b endEncoding];
+        static uint64_t resets = 0, frames = 0;
+        frames++, resets += reset;
+        if (frames <= 2 || (getenv("WWHD_TAA_LOG") && frames % 60 == 0))
+            LOG("[gfx] temporal anti-aliasing: frame %llu jitter %.3f %.3f px, history %s (%llu resets in %llu frames)",
+                (unsigned long long)R.frame, cur.jx * w, cur.jy * h, reset ? "reset" : "kept", (unsigned long long)resets, (unsigned long long)frames);
+        return true;
+    }
+    return false;
+}
 // FXAA or SMAA (the Anti-aliasing setting, #1033) on `tex`, in place
 static bool smooth_in_place(id<MTLTexture> tex) { return render::smaa() ? smaa_in_place(tex) : filter_in_place(tex, @"fxaa_fs", nullptr, 0); }
 // sharpening and colour saturation on `tex` (render::post_color_active), after FXAA
@@ -919,9 +1064,10 @@ bool color_scan(id<MTLTexture> tex, bool fxaa) {
     if (render::post_color_active()) color_in_place(tex, "whole picture");
     return smoothed;
 }
-void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
+void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase) {
     static uint64_t seenFrame = ~0ull;
-    const bool aa = render::fxaa_before_hud() || render::smaa_before_hud(), color = render::post_color_active();
+    const bool taa = render::taa();
+    const bool aa = render::fxaa_before_hud() || render::smaa_before_hud() || taa, color = render::post_color_active();
     if (seenFrame == R.frame || !hud_layout::tv_picture(width, height) || !(aa || color) || !g_lib) return;
     // the TV picture: the newest colour surface of that guest size at that address
     Surface* s = nullptr;
@@ -933,7 +1079,7 @@ void hud_layout(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t) {
     }
     if (!s || s->fmt.depth || s->fmt.kind != FormatInfo::FLOAT || s->fmt.compressed || !(s->tex.usage & MTLTextureUsageRenderTarget)) return;
     seenFrame = R.frame;
-    if (aa && smooth_in_place(s->tex)) {
+    if (aa && (taa ? taa_in_place(s, depthBase) : smooth_in_place(s->tex))) {
         s->smoothedFrame = R.frame;
         static int logged = 0;
         if (logged < 2) {

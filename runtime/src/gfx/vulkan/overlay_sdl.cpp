@@ -245,6 +245,7 @@ void graphics_changed() {
     put("cloudStyle", {"WWHD_CLOUD_STYLE"}, std::to_string(render::cloud_style()));
     put("fxaa", {"WWHD_FXAA"}, gfxvk::fxaa_enabled() ? "1" : "0");
     put("smaa", {"WWHD_SMAA"}, render::smaa() ? "1" : "0");
+    put("taa", {"WWHD_TAA"}, render::taa() ? "1" : "0");
     put("sharpen", {"WWHD_SHARPEN"}, std::to_string(render::sharpen()));
     put("vibrance", {"WWHD_VIBRANCE"}, std::to_string(render::vibrance()));
 #ifdef __ANDROID__
@@ -331,6 +332,7 @@ void load_saved_options() {
     if (saved("cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style((int)num("cloudStyle"));
     if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);
     if (saved("smaa", {"WWHD_SMAA"}) && num("smaa") != 0) render::set_aa_mode(render::kAaSmaa);  // (#1033)
+    if (saved("taa", {"WWHD_TAA"}) && num("taa") != 0) render::set_aa_mode(render::kAaTemporal);
     if (saved("sharpen", {"WWHD_SHARPEN"})) render::set_sharpen((float)num("sharpen"));
     if (saved("vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance((float)num("vibrance"));
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));

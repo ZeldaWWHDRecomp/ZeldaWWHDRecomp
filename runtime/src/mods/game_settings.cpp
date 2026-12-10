@@ -607,8 +607,9 @@ void register_graphics() {
         Item it;
         // (the id stays: the Settings page's saved place) Off, FXAA or SMAA (#1033)
         it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Anti-aliasing", it.kind = Kind::Choice;
-        it.help = "Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU.";
-        it.choices = {"Off", "FXAA", "SMAA"};
+        it.help = "Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU. Temporal "
+                  "(experimental): smoothest on still pictures, can leave trails behind moving things.";
+        it.choices = {"Off", "FXAA", "SMAA", "Temporal (experimental)"};
         it.get = [backend] { return backend() ? float(render::aa_mode()) : 0.0f; };
         it.set = [](float v) { saved([v] { render::set_aa_mode(int(std::lround(v))); }); };
         it.enabled = [backend] { return backend() && render::feature_available(render::kFeatureFXAA); };

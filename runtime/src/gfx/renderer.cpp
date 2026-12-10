@@ -157,19 +157,32 @@ void scale_bloom_uniforms(void* remapped, size_t size) {
 const Backend* g_backend = nullptr;
 
 namespace {
-std::atomic<bool> g_smaa{[] {
-    const char* e = std::getenv("WWHD_SMAA");
+bool env_on(const char* name) {
+    const char* e = std::getenv(name);
     return e && *e && std::atoi(e) != 0;
-}()};
-}  // namespace
-bool smaa() { return g_smaa.load(std::memory_order_relaxed); }
-void set_smaa(bool on) {
-    if (g_smaa.exchange(on, std::memory_order_relaxed) != on) LOG("[gfx] edge smoothing (SMAA) %s", on ? "on" : "off");
 }
+// SMAA or Temporal (the renderer-independent choices; FXAA's flag is the backends')
+std::atomic<int> g_aa{env_on("WWHD_TAA") ? kAaTemporal : env_on("WWHD_SMAA") ? kAaSmaa : kAaOff};
+void set_aa(int mode) {
+    const int old = g_aa.exchange(mode, std::memory_order_relaxed);
+    if (old == mode) return;
+    if (old == kAaSmaa || mode == kAaSmaa) LOG("[gfx] edge smoothing (SMAA) %s", mode == kAaSmaa ? "on" : "off");
+    if (old == kAaTemporal || mode == kAaTemporal) LOG("[gfx] temporal anti-aliasing %s", mode == kAaTemporal ? "on" : "off");
+}
+}  // namespace
+bool smaa() { return g_aa.load(std::memory_order_relaxed) == kAaSmaa; }
+bool taa() { return g_aa.load(std::memory_order_relaxed) == kAaTemporal && g_backend && feature_available(kFeatureTAA); }
+void set_smaa(bool on) { set_aa(on ? kAaSmaa : kAaOff); }
 void set_aa_mode(int mode) {
+    if (mode == kAaTemporal && !feature_available(kFeatureTAA)) mode = kAaSmaa;  // (not on this renderer or system)
     if (mode == kAaSmaa && !feature_available(kFeatureSMAA)) mode = kAaFxaa;  // (a renderer without it: FXAA)
-    set_smaa(mode == kAaSmaa);
+    set_aa(mode == kAaSmaa || mode == kAaTemporal ? mode : kAaOff);
     if (g_backend && g_backend->set_fxaa) g_backend->set_fxaa(mode == kAaFxaa);
+}
+
+int next_aa_mode() {
+    const int next = (aa_mode() + 1) % kAaModes;
+    return next == kAaTemporal && !feature_available(kFeatureTAA) ? kAaOff : next;
 }
 
 bool fxaa_over_hud() {

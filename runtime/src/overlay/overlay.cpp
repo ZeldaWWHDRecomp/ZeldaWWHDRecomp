@@ -1433,15 +1433,16 @@ void tab_graphics() {
     if (check("16x anisotropic filtering", render::aniso(), &v, render::feature_available(render::kFeatureAniso)))
         post_changed([v] { render::set_aniso(v); });
     {  // Anti-aliasing (#1033): Off, FXAA or SMAA
-        static const char* const kAa[] = {"Off", "FXAA", "SMAA"};
+        static const char* const kAa[] = {"Off", "FXAA", "SMAA", "Temporal (experimental)"};
         const bool can = render::feature_available(render::kFeatureFXAA);
         const int mode = render::aa_mode();
         flow::next(flow::check("Anti-aliasing"), 30);
         if (!can) ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(160);
         if (ImGui::BeginCombo("Anti-aliasing", kAa[mode])) {
-            for (int i = 0; i < 3; i++)
-                if ((i != render::kAaSmaa || render::feature_available(render::kFeatureSMAA)) && ImGui::Selectable(kAa[i], i == mode))
+            for (int i = 0; i < render::kAaModes; i++)
+                if ((i != render::kAaSmaa || render::feature_available(render::kFeatureSMAA)) &&
+                    (i != render::kAaTemporal || render::feature_available(render::kFeatureTAA)) && ImGui::Selectable(kAa[i], i == mode))
                     post_changed([i] { render::set_aa_mode(i); });
             ImGui::EndCombo();
         }
@@ -4246,7 +4247,7 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kAniso: if (render::feature_available(render::kFeatureAniso)) render::set_aniso(!render::aniso()); break;
         case kInterpolation: interp::toggle_fps(60); break;
         case kFXAA:  // (Anti-aliasing: Off -> FXAA -> SMAA -> Off, #1033)
-            if (render::feature_available(render::kFeatureFXAA)) render::set_aa_mode((render::aa_mode() + 1) % 3);
+            if (render::feature_available(render::kFeatureFXAA)) render::set_aa_mode(render::next_aa_mode());
             break;
         case kPiP:  // as Cmd+G in picture-in-picture and Automatic (there it pins, or peeks at the song list: #694)
             if (hostui::drc_mode() != gfx::kDrcPip && hostui::drc_mode() != gfx::kDrcAuto) { hostui::set_drc_mode(gfx::kDrcPip); hostui::show_drc(true); }

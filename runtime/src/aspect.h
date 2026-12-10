@@ -1,11 +1,16 @@
 // Aspect ratio of the TV picture (Graphics menu, WWHD_ASPECT): see aspect.cpp.
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 namespace ss { struct Writer; struct Reader; }
 struct Cpu;
 
 namespace aspect {
+// the camera's HD (sead) perspective projection camera_draw last set (dCamera_c +0x66C; its mDirty at +0, mOffsetX
+// +0xB0, mOffsetY +0xB4): the projection the HD renderer draws the scene with. 0 before the first.
+inline std::atomic<uint32_t> g_hd_projection{0};
+
 enum Mode : int { kOriginal = 0, kWindow, k16x10, k21x9, k32x9, kCustom, k4x3, kModes };
 // Persisted IDs are stable; display order is independent of their numeric values.
 inline constexpr Mode kPresets[] = {kOriginal, kWindow, k4x3, k16x10, k21x9, k32x9};

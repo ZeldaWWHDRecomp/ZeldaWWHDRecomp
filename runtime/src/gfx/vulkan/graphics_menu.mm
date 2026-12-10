@@ -97,7 +97,7 @@ static constexpr float scales[]={1,1.5f,2,3};
     if(i.action==@selector(ao:)){on=gfxvk::ao_mode()==i.tag;available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AO);}
     if(i.action==@selector(hires:)){on=gfxvk::ao_hires_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AOHires);}
     if(i.action==@selector(aniso:)){on=gfxvk::aniso_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::Anisotropy);}
-    if(i.action==@selector(fxaa:)){on=render::aa_mode()==i.tag;available=i.tag==render::kAaSmaa?render::feature_available(render::kFeatureSMAA):gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::FXAA);}
+    if(i.action==@selector(fxaa:)){on=render::aa_mode()==i.tag;available=i.tag==render::kAaTemporal?render::feature_available(render::kFeatureTAA):i.tag==render::kAaSmaa?render::feature_available(render::kFeatureSMAA):gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::FXAA);}
     if(i.action==@selector(sharpen:))on=std::fabs(render::sharpen()*100.0f-i.tag)<0.5f;
     if(i.action==@selector(vibrance:))on=std::fabs(render::vibrance()*100.0f-i.tag)<0.5f;
     if(i.action==@selector(filter:)){on=gfxvk::scale_filter()==i.tag;available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::ScaleFilter);}
@@ -136,6 +136,7 @@ void install_graphics_menu(SDL_Window* window) {
     add(@"16× anisotropic filtering — N",@selector(aniso:),0);
     add(@"Anti-aliasing: FXAA — 8",@selector(fxaa:),1);
     add(@"Anti-aliasing: SMAA",@selector(fxaa:),2);
+    add(@"Anti-aliasing: Temporal (experimental)",@selector(fxaa:),3);
     add(@"Sharpening: Off",@selector(sharpen:),0);
     add(@"Sharpening: 50%",@selector(sharpen:),50);
     add(@"Sharpening: 100%",@selector(sharpen:),100);

@@ -270,11 +270,17 @@ inline const std::unordered_map<std::string, Line>& table() {
           "Alone intorno alle zone luminose. 100% è l'originale; 0% lo disattiva.",
           "Brillo alrededor de las zonas claras. 100 % es el original; 0 % lo desactiva."}},
         {"Anti-aliasing", {"Anticrénelage", "Kantenglättung", "Antialiasing", "Antialiasing"}},
-        {"Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU.",
-         {"Adoucit les bords crénelés. FXAA : rapide, un peu flou. SMAA : plus net, un peu plus de travail pour le GPU.",
-          "Glättet gezackte Kanten. FXAA: schnell, etwas weich. SMAA: schärfer, etwas mehr Arbeit für die GPU.",
-          "Ammorbidisce i bordi seghettati. FXAA: veloce, un po' morbido. SMAA: più nitido, un po' più di lavoro per la GPU.",
-          "Suaviza los bordes dentados. FXAA: rápido, algo suave. SMAA: más nítido, algo más de trabajo para la GPU."}},
+        {"Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU. Temporal "
+         "(experimental): smoothest on still pictures, can leave trails behind moving things.",
+         {"Adoucit les bords crénelés. FXAA : rapide, un peu flou. SMAA : plus net, un peu plus de travail pour le GPU. "
+          "Temporel (expérimental) : le plus lisse sur les images fixes, peut laisser des traînées derrière ce qui bouge.",
+          "Glättet gezackte Kanten. FXAA: schnell, etwas weich. SMAA: schärfer, etwas mehr Arbeit für die GPU. "
+          "Temporal (experimentell): am glattesten bei ruhigen Bildern, kann Schlieren hinter Bewegtem lassen.",
+          "Ammorbidisce i bordi seghettati. FXAA: veloce, un po' morbido. SMAA: più nitido, un po' più di lavoro per la GPU. "
+          "Temporale (sperimentale): il più liscio sulle immagini ferme, può lasciare scie dietro ciò che si muove.",
+          "Suaviza los bordes dentados. FXAA: rápido, algo suave. SMAA: más nítido, algo más de trabajo para la GPU. "
+          "Temporal (experimental): el más suave en imágenes quietas, puede dejar estelas tras lo que se mueve."}},
+        {"Temporal (experimental)", {"Temporel (expérimental)", "Temporal (experimentell)", "Temporale (sperimentale)", "Temporal (experimental)"}},
         {"FXAA", {"FXAA", "FXAA", "FXAA", "FXAA"}},
         {"SMAA", {"SMAA", "SMAA", "SMAA", "SMAA"}},
         {"Sharpening (CAS)", {"Netteté (CAS)", "Schärfen (CAS)", "Nitidezza (CAS)", "Nitidez (CAS)"}},

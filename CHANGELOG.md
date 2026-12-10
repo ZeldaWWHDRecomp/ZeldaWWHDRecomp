@@ -8,6 +8,14 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Anti-aliasing: Temporal (experimental)** (#1033). **Graphics › Anti-aliasing** has a fourth choice on both
+  renderers: each frame is drawn shifted by a fraction of a pixel and the frames are blended over time, which also smooths
+  what edge-based anti-aliasing can't (thin lines, shimmering detail at a distance). The Metal renderer uses Apple's
+  MetalFX (macOS 13 or newer; the choice is hidden on older systems), the Vulkan renderer AMD FidelityFX Super
+  Resolution 3, both at the game's own resolution, before the HUD. It is experimental: only the camera's movement is fed
+  in, so quick moving things can leave faint trails, and the picture is a little softer than with SMAA. Costs about
+  0.5 ms a frame (MetalFX) and about 2 ms (FSR 3) at 1280x720 on an M3 Max. With 60 fps and more every presented frame
+  gets its own shift and is blended in.
 - **Anti-aliasing: SMAA** (#1033). **Graphics › Anti-aliasing** is now Off, FXAA or SMAA (the reference SMAA by
   Jimenez et al., preset High, with colour edge detection), on both renderers. SMAA finds the edges and blends along
   them: jagged outlines and silhouettes go smooth while the cel-shaded colours and textures stay as sharp as without
