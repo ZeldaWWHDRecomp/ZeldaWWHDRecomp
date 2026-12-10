@@ -39,6 +39,11 @@ what is on `devel` and not released yet (also in the
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Fixed
+- **The setup and launcher window fits small screens** (#1026). On a Steam Deck (1280x800, more so with desktop
+  scaling) the window was larger than the screen and its page had no scrollbar, so Update and Play were out of reach
+  unless the window was resized. The page now scrolls (scrollbar, mouse wheel, and a controller moves between the
+  buttons), the buttons stay at the bottom (Play and Update to this release are there now), and the window opens
+  no larger than the screen.
 - **Android: building the decomp version no longer stops with "not available on Android"** (#1021). Its first step
   makes an image of your game with a small Python tool, started through a few lines of `python -c`; the app runs the
   setup's Python tools inside itself, but not that form, so it tried to start the app's Python as a program and stopped.
