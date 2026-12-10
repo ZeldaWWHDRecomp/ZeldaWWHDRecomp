@@ -14,5 +14,12 @@ int main() {
     assert(settings.sample("display.aspect",Data{21.0/9})->type()==Number);
     assert(settings.sample("display.aspect",Data{21.0/9})->revision==1);
     assert(settings.sample("display.aspect",Data{32.0/9})->revision==2);
+    // a different game is a different permalink: its revision changes (an empty one, then one, then none again)
+    assert(settings.sample("randomizer.permalink",Data{std::string()})->revision==1);
+    assert(settings.sample("randomizer.permalink",Data{std::string("link")})->revision==2);
+    assert(settings.sample("randomizer.permalink",Data{std::string("link")})->revision==2);
+    assert(settings.sample("randomizer.permalink",Data{std::string()})->revision==3);
+    assert(settings.sample("randomizer.active",Data{true})->type()==Boolean);
+    assert(settings.sample("randomizer.active",Data{false})->revision==2);
     assert(!settings.sample("unknown",{}));
 }
