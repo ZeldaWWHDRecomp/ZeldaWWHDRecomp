@@ -87,7 +87,7 @@ def main():
     for path in sorted(glob.glob(os.path.join(a.gen, "code_*.c"))):
         cur, prev = None, ""
         for line in open(path):
-            m = re.match(r"void f_([0-9A-F]{8})\(Cpu", line)
+            m = re.match(r"void f_([0-9A-F]{8})\(Cpu\* __restrict c\) \{", line)  # (a definition: not the file's declarations)
             if m:
                 cur, prev = int(m.group(1), 16), ""
                 continue
