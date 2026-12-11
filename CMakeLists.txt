@@ -1292,7 +1292,7 @@ if(WWHD_HAS_VULKAN)
   # the vendored FSR 3 passes (temporal anti-aliasing, #1033) build and bind only what fsr3.cpp knows
   add_executable(fsr3_shaders_test runtime/tools/fsr3_shaders_test.cpp runtime/src/gfx/vulkan/fsr3_shaders.cpp
       runtime/src/gfx/vulkan/shader_compiler.cpp runtime/src/gfx/vulkan/compile_journal.cpp)
-  target_include_directories(fsr3_shaders_test PRIVATE runtime/src)
+  target_include_directories(fsr3_shaders_test PRIVATE runtime/src runtime/include ${CEMU_DIR} ${CEMU_DIR}/Cafe ${CMAKE_SOURCE_DIR}/runtime/third_party/fmt/include)
   target_compile_options(fsr3_shaders_test PRIVATE -UNDEBUG)
   target_link_libraries(fsr3_shaders_test PRIVATE Threads::Threads
       glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
