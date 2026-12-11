@@ -7,6 +7,7 @@
 
 #include "t60/t60.h"
 #include "t60/t60_draw_hist.h"
+#include "t60/t60_draw_turn.h"
 #include "t60/t60_test_rng_key.h"
 
 void log_msg(const char* fmt, ...) {
@@ -295,10 +296,60 @@ static void test_n3() {
     printf("t60_test: N 3 (90 fps) ok\n");
 }
 
+// #1038: a turned camera's lead on an earlier step's pass is its frame ends' turn continued evenly (yaw and pitch), at
+// the frame end's distance even far from the origin (the sea's coordinates), and no lead across a cut
+static void test_turn_even() {
+    using interp::camera::CamState;
+    struct Step { CamState s; };
+    auto cam = [](float yaw, float pitch) {
+        CamState c{};
+        const float cx = 862.0f, cy = 190.0f, cz = -197300.0f, l = 200.0f;  // (Windfall's pier: z about -1.97e5)
+        c.center[0] = cx, c.center[1] = cy, c.center[2] = cz;
+        c.eye[0] = cx + l * std::cos(pitch) * std::sin(yaw), c.eye[1] = cy + l * std::sin(pitch), c.eye[2] = cz + l * std::cos(pitch) * std::cos(yaw);
+        c.up[1] = 1.0f, c.fovy = 60.0f;
+        return c;
+    };
+    auto yaw_of = [](const CamState& c) { return std::atan2(c.eye[0] - c.center[0], c.eye[2] - c.center[2]); };
+    auto pitch_of = [](const CamState& c) {
+        return std::asin((c.eye[1] - c.center[1]) / interp::camera::dist(c.eye, c.center));
+    };
+    std::deque<std::pair<double, Step>> h;
+    h.push_back({100.0, {cam(1.80f, 0.30f)}});
+    h.push_back({101.0, {cam(1.7451f, 0.32f)}});  // (a steady turn: 0.0549 rad of yaw per 30 Hz frame, the right stick at 0.6)
+    CamState out;
+    assert(t60::draw::turn::turn_even_newest(h, 101.5, out));  // N 2: the step half-way
+    assert(std::fabs(yaw_of(out) - (1.7451f - 0.02745f)) < 2e-4f && std::fabs(pitch_of(out) - 0.33f) < 2e-4f);
+    assert(std::fabs(interp::camera::dist(out.eye, out.center) - 200.0f) < 0.05f);
+    assert(t60::draw::turn::turn_even_newest(h, 101.75, out));  // N 4: the third step
+    assert(std::fabs(yaw_of(out) - (1.7451f - 0.75f * 0.0549f)) < 2e-4f);
+    h.push_back({101.5, {cam(1.0f, 0.0f)}});  // (a picture step kept: not a frame end, not read)
+    assert(t60::draw::turn::turn_even_newest(h, 101.5, out) && std::fabs(yaw_of(out) - (1.7451f - 0.02745f)) < 2e-4f);
+    h.pop_back();
+    // across +-pi
+    std::deque<std::pair<double, Step>> w;
+    w.push_back({7.0, {cam(3.12f, 0.0f)}});
+    w.push_back({8.0, {cam(-3.12f, 0.0f)}});
+    assert(t60::draw::turn::turn_even_newest(w, 8.5, out) && std::fabs(yaw_of(out) - (-3.12f + 0.0216f)) < 2e-3f);
+    // no lead: a gap in the frame ends, a cut, only one frame end
+    std::deque<std::pair<double, Step>> g;
+    g.push_back({99.0, {cam(1.8f, 0.3f)}});
+    g.push_back({101.0, {cam(1.7f, 0.3f)}});
+    assert(!t60::draw::turn::turn_even_newest(g, 101.5, out));
+    CamState far = cam(1.7f, 0.3f);
+    far.center[0] += 2000.0f, far.eye[0] += 2000.0f;
+    g.clear();
+    g.push_back({100.0, {cam(1.8f, 0.3f)}});
+    g.push_back({101.0, {far}});
+    assert(!t60::draw::turn::turn_even_newest(g, 101.5, out));
+    g.pop_front();
+    assert(!t60::draw::turn::turn_even_newest(g, 101.5, out));
+}
+
 int main() {
     test_keyed_frame();
     test_n3();
     test_draw_hist();
+    test_turn_even();
     test_hold();
     test_convert_list();
     test_scene_first();

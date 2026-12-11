@@ -16,6 +16,7 @@
 #include "runtime.h"
 #include "t60/t60.h"
 #include "t60/t60_draw_hist.h"
+#include "t60/t60_draw_turn.h"
 #include "t60/t60_draw_glide.h"
 #include "t60/t60_draw_ratiopic.h"
 #include "t60/t60_draw_carrypic.h"
@@ -334,6 +335,25 @@ const bool g_cam_held_nc = [] {
     const char* e = getenv("WWHD_T60_CAM_HELD_NEGCTRL");
     return e && atoi(e) != 0;
 }();
+// Part 4 (#1038, seen in play: distant scenery shimmers at true N while the camera is turned; interpolated 60 fps does
+// not). The picture steps part 3 kept for a turned camera are not evenly spaced between the frame ends: an earlier
+// step's orbit angle is the camera's own picture (above), and with the right stick held steady it lands at ~47 % of the
+// frame's turn at N 2 (per-pass yaw 0.0257 / 0.0292 / 0.0257 / 0.0292 rad; interpolation 0.0275 every pass), and its
+// distance off the frame ends' (200.11 / 199.99). Drawn as rot_newest's newest step on every earlier step's pass and as
+// the blend's base on the tick30 pass, that is a 30 Hz back-and-forth of the whole picture by ~2 px at 1280x720 (the
+// distant band moved 13.3 / 15.0 / 13.3 / 15.2 px per frame; interpolation 13.8 / 14.0 / 13.9 / 14.3), seen as shimmer
+// on fine distant detail. Now a turned camera keeps part 2's frame-end form too (drawn between its exact frame
+// ends at W), and rot_newest's lead on an earlier step's pass takes the orbit direction extrapolated from the two newest
+// frame ends by the step's share of the frame (the frame's turn continued evenly: k/N of the last frame's turn), not
+// the picture's. A steady turn is then even on every pass, with the same one-step lead; a turn that starts or changes
+// shows on the next tick30 step's pass (at most one pass later than the picture showed its first part). A camera
+// turned without the stick (mouse, swipe: rot_newest's weight stays 0) is drawn between its frame ends, as at N 1.
+// Draw only. NC: WWHD_T60_CAM_TURN_EVEN_NEGCTRL=1 (part 3's form).
+const bool g_cam_turn_even_nc = [] {
+    const char* e = getenv("WWHD_T60_CAM_TURN_EVEN_NEGCTRL");
+    return e && atoi(e) != 0;
+}();
+// (part 4's extrapolation: t60_draw_turn.h turn_even_newest)
 bool same_cam(const interp::camera::CamState& a, const interp::camera::CamState& b) {
     for (int i = 0; i < 3; i++)
         if (a.eye[i] != b.eye[i] || a.center[i] != b.center[i] || a.up[i] != b.up[i]) return false;
@@ -951,8 +971,9 @@ bool camera(uint32_t cam, const interp::camera::CamState& cur, const interp::cam
     const bool earlier = !g_cam_held_nc && std::fabs(time - std::round(time)) > hist::kEps && !h.steps.empty() &&
                          h.steps.back().first < time - hist::kEps;
     const bool turning = earlier && !g_cam_frameend_nc && (rot_manual_now() || mods::camera_turned_by_player());
-    const bool held = earlier && ((!g_cam_frameend_nc && !turning) || (!shake.on && !h.steps.back().second.k.on &&
-                                                                       same_cam(h.steps.back().second.s, cur)));
+    // (part 4: a turned camera keeps the frame-end form too)
+    const bool held = earlier && ((!g_cam_frameend_nc && (!turning || !g_cam_turn_even_nc)) ||
+                                  (!shake.on && !h.steps.back().second.k.on && same_cam(h.steps.back().second.s, cur)));
     if (!held) hist::stamp(h.steps, time, CamStep{cur, shake});
     if (time >= h.newest_time - hist::kEps) h.newest_time = time, h.newest = cur;
     const hist::Pick p = hist::pick(h.steps, w);
@@ -984,8 +1005,10 @@ bool camera(uint32_t cam, const interp::camera::CamState& cur, const interp::cam
         const interp::camera::CamState& sn = own ? h.newest : h.steps.back().second.s;
         if (h.rot_w > 0.0f && (own ? tn > h.steps[p.a].first + hist::kEps || f != 0.0f : &sn != &sa.s)) {
             float last = 1e30f;
+            interp::camera::CamState even;  // (part 4: an earlier step's lead from the frame ends, not its picture)
+            const bool picture = own && !g_cam_turn_even_nc && std::fabs(tn - std::round(tn)) > hist::kEps;
             if (interp::camera::cam_snap(out, sn, last)) out = sn;  // (a cut between W and the newest step: newest whole)
-            else rot_from_newest(out, sn, h.rot_w);
+            else rot_from_newest(out, picture && turn::turn_even_newest(h.steps, tn, even) ? even : sn, h.rot_w);
         }
     }
     log_draw('c', cam, w, h.steps[p.a].first, h.steps[p.b].first, h.steps.back().first, f, out.eye[0], out.eye[1], out.eye[2]);

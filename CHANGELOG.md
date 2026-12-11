@@ -60,6 +60,13 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
+  camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
+  30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
+  47 % of the turn at 60 fps), and the next frame caught up. The whole picture shook back and forth every other frame
+  (about 2 pixels at 1280x720, more at higher resolutions), which showed most on fine detail far away. Those frames
+  now continue the camera's last turn evenly (60 fps: half of it), so a steady turn moves by the same angle every
+  frame, as with interpolated 60 fps, and keeps its one-step head start.
 - **Sharpening and colour saturation work in One screen mode (#988).** In Off-TV Play (One screen mode, the default on
   Android) the two Graphics sliders had no effect: they were applied to the TV's hidden "playing on the GamePad"
   screen, not to the game picture shown. That picture now gets them too, before its HUD (both renderers). The TV
