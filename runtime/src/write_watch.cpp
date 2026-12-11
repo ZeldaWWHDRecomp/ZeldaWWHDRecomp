@@ -22,18 +22,23 @@ namespace {
 // per page: kProt = read-only by us right now; kEver = armed at least once, so a write fault on the page
 // is ours (guest memory is otherwise all read-write; the null-page guard is never armed)
 constexpr uint8_t kProt = 1, kEver = 2;
+constexpr unsigned kCoarseShift = 8;  // 256 host pages per coarse bucket (1 MiB on 4 KiB pages)
 
 uint8_t* g_base = nullptr;
 uint64_t g_size = 0;
 unsigned g_shift = 0;
 uint64_t g_pages = 0;
-std::atomic<uint64_t>* g_stamp = nullptr;  // newest write stamp per page
+uint64_t g_coarse_pages = 0;
+std::atomic<uint64_t>* g_stamp = nullptr;         // newest write stamp per page
+std::atomic<uint64_t>* g_coarse_stamp = nullptr;  // upper bound of g_stamp per 256-page bucket
 std::atomic<uint8_t>* g_flags = nullptr;
 std::atomic<uint64_t> g_clock{1};
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_faults{0}, g_protected{0};
-std::atomic<uint64_t> g_seq{0};                // advanced after each stamp is stored (write_seq)
-std::atomic<uint64_t>* g_hint = nullptr;       // newest hint stamp per page (enable_hints)
+std::atomic<uint64_t> g_seq{0};                   // advanced after each stamp is stored (write_seq)
+std::atomic<uint64_t> g_fault_seq{0};             // advanced after each non-hint stamp (fault_seq)
+std::atomic<uint64_t>* g_hint = nullptr;          // newest hint stamp per page (enable_hints)
+std::atomic<uint64_t>* g_coarse_hint = nullptr;   // upper bound of g_hint per 256-page bucket
 std::atomic<bool> g_hints{false};
 std::atomic<uint64_t> g_hint_calls{0}, g_hint_bytes{0};
 // the two counters above only once a report has asked for them (take_hint_stats): two atomic adds less per hint
@@ -59,10 +64,15 @@ bool set_rw(uint64_t first, uint64_t count, bool writable) {
 #endif
 }
 
+inline void monotonic_max(std::atomic<uint64_t>& slot, uint64_t v) {
+    uint64_t cur = slot.load(std::memory_order_relaxed);
+    while (cur < v && !slot.compare_exchange_weak(cur, v, std::memory_order_release, std::memory_order_relaxed)) {}
+}
+
 void stamp_page(uint64_t page, uint64_t v) {
-    // monotonic: two threads faulting on one page may store out of order
-    uint64_t cur = g_stamp[page].load(std::memory_order_relaxed);
-    while (cur < v && !g_stamp[page].compare_exchange_weak(cur, v, std::memory_order_release, std::memory_order_relaxed)) {}
+    // Raise coarse upper bound BEFORE fine page stamp so coarse >= fine holds at every instant.
+    monotonic_max(g_coarse_stamp[page >> kCoarseShift], v);
+    monotonic_max(g_stamp[page], v);
 }
 
 // a write fault at host address a: ours if the page was ever armed. Unprotect first, then stamp (the
@@ -76,6 +86,7 @@ bool on_write_fault(uintptr_t a) {
     if (!set_rw(page, 1, true)) return false;
     g_flags[page].fetch_and((uint8_t)~kProt, std::memory_order_acq_rel);
     stamp_page(page, g_clock.fetch_add(1, std::memory_order_acq_rel) + 1);
+    g_fault_seq.fetch_add(1, std::memory_order_acq_rel);
     g_seq.fetch_add(1, std::memory_order_acq_rel);
     g_faults.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -139,10 +150,12 @@ bool init(uint8_t* base, uint64_t size) {
         g_size = size;
         g_shift = shift;
         g_pages = size >> shift;
+        g_coarse_pages = (g_pages + ((uint64_t)1 << kCoarseShift) - 1) >> kCoarseShift;
         // zero-filled on demand by the OS (calloc of this size maps fresh pages); 9 bytes per host page
         g_stamp = (std::atomic<uint64_t>*)calloc(g_pages, sizeof(std::atomic<uint64_t>));
+        g_coarse_stamp = (std::atomic<uint64_t>*)calloc(std::max<uint64_t>(g_coarse_pages, 1), sizeof(std::atomic<uint64_t>));
         g_flags = (std::atomic<uint8_t>*)calloc(g_pages, sizeof(std::atomic<uint8_t>));
-        if (!g_stamp || !g_flags || !install_handler()) return;
+        if (!g_stamp || !g_coarse_stamp || !g_flags || !install_handler()) return;
         g_active.store(true, std::memory_order_release);
     });
     return active();
@@ -171,6 +184,7 @@ uint64_t arm(uint32_t addr, uint32_t size) {
                 g_flags[q].fetch_and((uint8_t)~kProt, std::memory_order_acq_rel);
                 stamp_page(q, v);
             }
+            g_fault_seq.fetch_add(1, std::memory_order_acq_rel);
             g_seq.fetch_add(1, std::memory_order_acq_rel);
             g_protect_failures.fetch_add(run, std::memory_order_relaxed);
         }
@@ -190,8 +204,14 @@ uint64_t arm(uint32_t addr, uint32_t size) {
 bool written_since(uint32_t addr, uint32_t size, uint64_t stamp) {
     uint64_t first, last;
     if (!page_range(addr, size, first, last)) return false;
-    for (uint64_t p = first; p <= last; p++)
-        if (g_stamp[p].load(std::memory_order_acquire) > stamp) return true;
+    const uint64_t cFirst = first >> kCoarseShift, cLast = last >> kCoarseShift;
+    for (uint64_t c = cFirst; c <= cLast; ++c) {
+        if (g_coarse_stamp[c].load(std::memory_order_acquire) <= stamp) continue;
+        const uint64_t p0 = std::max(first, c << kCoarseShift);
+        const uint64_t p1 = std::min(last, ((c + 1) << kCoarseShift) - 1);
+        for (uint64_t p = p0; p <= p1; ++p)
+            if (g_stamp[p].load(std::memory_order_acquire) > stamp) return true;
+    }
     return false;
 }
 
@@ -207,6 +227,7 @@ void host_write_begin(uint32_t addr, uint32_t size) {
         }
     uint64_t v = g_clock.fetch_add(1, std::memory_order_acq_rel) + 1;
     for (uint64_t p = first; p <= last; p++) stamp_page(p, v);
+    g_fault_seq.fetch_add(1, std::memory_order_acq_rel);
     g_seq.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -219,28 +240,49 @@ void host_write_end(uint32_t addr, uint32_t size) {
     // stamped again after the data is in: a texture checked during the write is checked once more
     uint64_t v = g_clock.fetch_add(1, std::memory_order_acq_rel) + 1;
     for (uint64_t p = first; p <= last; p++) stamp_page(p, v);
+    g_fault_seq.fetch_add(1, std::memory_order_acq_rel);
     g_seq.fetch_add(1, std::memory_order_acq_rel);
 }
 
 bool changed_since(uint32_t addr, uint32_t size, uint64_t stamp) {
     uint64_t first, last;
     if (!page_range(addr, size, first, last)) return false;
-    std::atomic<uint64_t>* hints = g_hints.load(std::memory_order_acquire) ? g_hint : nullptr;
-    for (uint64_t p = first; p <= last; p++)
-        if (g_stamp[p].load(std::memory_order_acquire) > stamp ||
-            (hints && hints[p].load(std::memory_order_acquire) > stamp))
-            return true;
+    const bool hasHints = g_hints.load(std::memory_order_acquire);
+    std::atomic<uint64_t>* hints = hasHints ? g_hint : nullptr;
+    std::atomic<uint64_t>* coarseHints = hasHints ? g_coarse_hint : nullptr;
+    const uint64_t cFirst = first >> kCoarseShift, cLast = last >> kCoarseShift;
+    for (uint64_t c = cFirst; c <= cLast; ++c) {
+        const bool faultHot = g_coarse_stamp[c].load(std::memory_order_acquire) > stamp;
+        const bool hintHot = coarseHints && coarseHints[c].load(std::memory_order_acquire) > stamp;
+        if (!faultHot && !hintHot) continue;
+        const uint64_t p0 = std::max(first, c << kCoarseShift);
+        const uint64_t p1 = std::min(last, ((c + 1) << kCoarseShift) - 1);
+        if (faultHot && hintHot) {
+            for (uint64_t p = p0; p <= p1; ++p)
+                if (g_stamp[p].load(std::memory_order_acquire) > stamp ||
+                    hints[p].load(std::memory_order_acquire) > stamp)
+                    return true;
+        } else if (faultHot) {
+            for (uint64_t p = p0; p <= p1; ++p)
+                if (g_stamp[p].load(std::memory_order_acquire) > stamp) return true;
+        } else {
+            for (uint64_t p = p0; p <= p1; ++p)
+                if (hints[p].load(std::memory_order_acquire) > stamp) return true;
+        }
+    }
     return false;
 }
 
 uint64_t write_seq() { return g_seq.load(std::memory_order_acquire); }
+uint64_t fault_seq() { return g_fault_seq.load(std::memory_order_acquire); }
 
 void enable_hints() {
     static std::once_flag once;
     std::call_once(once, [] {
         if (!active()) return;
         g_hint = (std::atomic<uint64_t>*)calloc(g_pages, sizeof(std::atomic<uint64_t>));
-        if (g_hint) g_hints.store(true, std::memory_order_release);
+        g_coarse_hint = (std::atomic<uint64_t>*)calloc(std::max<uint64_t>(g_coarse_pages, 1), sizeof(std::atomic<uint64_t>));
+        if (g_hint && g_coarse_hint) g_hints.store(true, std::memory_order_release);
     });
 }
 
@@ -248,12 +290,11 @@ void hint(uint32_t addr, uint32_t size) {
     if (!g_hints.load(std::memory_order_acquire) || size >= 0x10000000u) return;
     uint64_t first, last;
     if (!page_range(addr, size, first, last)) return;
-    // a stamp newer than every arm() so far, the same order as a fault: stamp, then the sequence
+    // a stamp newer than every arm() so far, the same order as a fault: coarse, fine, then sequence
     uint64_t v = g_clock.fetch_add(1, std::memory_order_acq_rel) + 1;
-    for (uint64_t p = first; p <= last; p++) {
-        uint64_t cur = g_hint[p].load(std::memory_order_relaxed);
-        while (cur < v && !g_hint[p].compare_exchange_weak(cur, v, std::memory_order_release, std::memory_order_relaxed)) {}
-    }
+    const uint64_t cFirst = first >> kCoarseShift, cLast = last >> kCoarseShift;
+    for (uint64_t c = cFirst; c <= cLast; ++c) monotonic_max(g_coarse_hint[c], v);
+    for (uint64_t p = first; p <= last; p++) monotonic_max(g_hint[p], v);
     g_seq.fetch_add(1, std::memory_order_acq_rel);
     if (!g_hint_stats.load(std::memory_order_relaxed)) return;
     g_hint_calls.fetch_add(1, std::memory_order_relaxed);

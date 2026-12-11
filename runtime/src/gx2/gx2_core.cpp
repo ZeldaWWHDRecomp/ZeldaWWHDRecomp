@@ -94,6 +94,8 @@ namespace gx2 {
 // ---------------------------------------------------------------- register file and context states
 static uint32 g_regs[kNumRegs];
 static uint32* g_shadow = nullptr;  // register copy of the active GX2ContextState
+static bool g_shadow_lazy = false;  // true after set_context(): g_regs is authoritative until next switch/save
+static uint32 g_shadow_prim = 0;    // last VGT_PRIMITIVE_TYPE written via registers (draw() mutates g_regs directly)
 static std::unordered_map<uint32, std::vector<uint32>> g_contexts;
 static std::recursive_mutex g_exec_mutex;
 static RegisterBlocks<kNumRegs> g_register_blocks;
@@ -103,7 +105,85 @@ uint32* regs() { return g_regs; }
 // Register writes that can change how shaders are translated bump g_shader_state_gen; the
 // renderer reuses its last shader lookup while it is unchanged. Uniforms, uniform/vertex buffer
 // addresses and rewrites of an identical value don't count.
-extern "C" { uint64_t g_shader_state_gen = 1; }
+extern "C" {
+uint64_t g_shader_state_gen = 1;
+uint64_t g_vk_vs_shader_gen = 1;
+uint64_t g_vk_ps_shader_gen = 1;
+}
+
+static void sync_shadow() {
+    if (!g_shadow || !g_shadow_lazy) return;
+    const uint32 savedPrim = g_regs[uint32(REGADDR::VGT_PRIMITIVE_TYPE)];
+    g_regs[uint32(REGADDR::VGT_PRIMITIVE_TYPE)] = g_shadow_prim;
+    g_register_blocks.save(g_shadow, g_regs);
+    g_regs[uint32(REGADDR::VGT_PRIMITIVE_TYPE)] = savedPrim;
+}
+
+static inline void bump_all_vk_stage_gens() {
+    ++g_vk_vs_shader_gen;
+    ++g_vk_ps_shader_gen;
+}
+
+enum : uint8_t {
+    kStVsShader = 1u << 0,
+    kStPsShader = 1u << 1,
+};
+static uint8_t g_vk_stage_tag[kNumRegs];
+static uint32_t g_vk_stage_mask[kNumRegs];
+
+static void build_vk_stage_tables() {
+    memset(g_vk_stage_tag, 0, sizeof(g_vk_stage_tag));
+    memset(g_vk_stage_mask, 0, sizeof(g_vk_stage_mask));
+    auto mark = [](uint32 r, uint8_t tag, uint32 mask) {
+        g_vk_stage_tag[r] |= tag;
+        g_vk_stage_mask[r] |= mask;
+    };
+    mark(uint32(REGADDR::VGT_GS_MODE), kStVsShader | kStPsShader, 3u);
+    mark(uint32(REGADDR::VGT_PRIMITIVE_TYPE), kStPsShader, 0x3Fu);
+    mark(uint32(REGADDR::SQ_CONFIG), kStVsShader | kStPsShader, ~0u);
+    for (uint32 i = 0; i < 32; ++i) mark(mmSQ_VTX_SEMANTIC_0 + i, kStVsShader | kStPsShader, ~0u);
+    mark(uint32(REGADDR::PA_CL_VTE_CNTL), kStVsShader | kStPsShader, ~0u);
+    mark(mmVGT_STRMOUT_EN, kStVsShader | kStPsShader, ~0u);
+    for (uint32 i = 0; i < 4; ++i) mark(mmVGT_STRMOUT_VTX_STRIDE_0 + i * 4, kStVsShader | kStPsShader, ~0u);
+    mark(uint32(REGADDR::PA_CL_CLIP_CNTL), kStVsShader | kStPsShader, (1u << 19) | (1u << 26) | (1u << 27));
+    mark(uint32(REGADDR::DB_DEPTH_CONTROL), kStVsShader | kStPsShader, 0x83u);
+    mark(mmSPI_VS_OUT_CONFIG, kStVsShader | kStPsShader, ~0u);
+    mark(mmPA_CL_VS_OUT_CNTL, kStVsShader | kStPsShader, ~0u);
+    for (uint32 u = 0; u < LATTE_NUM_MAX_TEX_UNITS; ++u) {
+        const uint32 vsBase = uint32(REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS) + u * 7;
+        mark(vsBase + 0, kStVsShader, 7u);
+        mark(vsBase + 1, kStVsShader, 0x3F00000u);
+        mark(vsBase + 4, kStVsShader, 0x300u);
+        const uint32 psBase = uint32(REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS) + u * 7;
+        mark(psBase + 0, kStPsShader, 7u);
+        mark(psBase + 1, kStPsShader, 0x3F00000u);
+        mark(psBase + 4, kStPsShader, 0x300u);
+    }
+    for (uint32 t = 0; t < LATTE_NUM_MAX_TEX_UNITS * 3; ++t) {
+        const uint32 smp = uint32(REGADDR::SQ_TEX_SAMPLER_WORD0_0) + t * 3;
+        mark(smp, t >= LATTE_NUM_MAX_TEX_UNITS ? kStVsShader : kStPsShader, 0xF8000000u);
+    }
+    for (uint32 i = 0; i < 10; ++i) mark(mmSPI_VS_OUT_ID_0 + i, kStVsShader | kStPsShader, ~0u);
+    mark(mmSPI_PS_IN_CONTROL_0, kStVsShader | kStPsShader, 0x03FFFD3Fu);
+    for (uint32 i = 0; i < 32; ++i) mark(mmSPI_PS_INPUT_CNTL_0 + i, kStVsShader | kStPsShader, ~0u);
+    mark(mmSPI_PS_IN_CONTROL_1, kStPsShader, 0x1FF00u);
+    mark(mmCB_SHADER_MASK, kStPsShader, ~0u);
+    mark(mmCB_SHADER_CONTROL, kStPsShader, ~0u);
+    mark(mmDB_SHADER_CONTROL, kStPsShader, ~0u);
+    mark(mmSPI_INPUT_Z, kStPsShader, ~0u);
+    mark(mmSPI_INTERP_CONTROL_0, kStPsShader, 1u << 1);
+    mark(uint32(REGADDR::CB_COLOR_CONTROL), kStPsShader, ~0u);
+    mark(uint32(REGADDR::CB_TARGET_MASK), kStPsShader, ~0u);
+    for (uint32 i = 0; i < 8; ++i) mark(mmCB_COLOR0_INFO + i, kStPsShader, ~0u);
+}
+
+static inline void note_vk_stage_change(uint32 reg, uint32 old, uint32 value) {
+    const uint8_t tag = g_vk_stage_tag[reg];
+    if (!tag) return;
+    if (((old ^ value) & g_vk_stage_mask[reg]) == 0) return;
+    if (tag & kStVsShader) ++g_vk_vs_shader_gen;
+    if (tag & kStPsShader) ++g_vk_ps_shader_gen;
+}
 
 // shader_irrelevant_reg (register_class.h); WWHD_VK_SHADER_ADDRESS_MEMO=1 (Vulkan) adds the texture
 // address words, which bind_stage resolves freshly
@@ -166,6 +246,7 @@ static void build_reg_tables() {
     if (g_key_dirty) g_vk_key_bits.build(vulkan_shader_key_mask);
 #endif
     g_key_bits.build(shader_key_mask());
+    build_vk_stage_tables();
     g_reg_tables_ready = true;
     forward_check_start();
 }
@@ -207,6 +288,7 @@ static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
             native_draw::journal(reg, old);
 #endif
             note_state_change(cls, old, value);
+            note_vk_stage_change(reg, old, value);
             if (classify) classify_reg(cls, reg);
             if ((collectStats || !actualBump) && !(cls & kRcShaderIrrelevant)) {
                 baselineBump = true;
@@ -214,12 +296,12 @@ static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
                     if (collectStats) ++maskedWords;
                 } else actualBump = true;
             }
+            if (reg == uint32(REGADDR::VGT_PRIMITIVE_TYPE)) g_shadow_prim = value;
             g_regs[reg] = value;
         }
     }
-    // Shadow can differ even when registers already match: draw mutates
-    // primitive type directly, and context setup initializes only shadow.
-    if (g_shadow) copy_words(&g_shadow[first], v, n);
+    // Mirror immediately only while shadow is eager (after OP_SETUP_CONTEXT / ss_load until set_context).
+    if (g_shadow && !g_shadow_lazy) copy_words(&g_shadow[first], v, n);
 #ifdef WWHD_NATIVE_DRAW
     // (inside the checked register ranges of the packet drawn last: its next instance compares them; such a write bumps
     // neither the epoch nor the journal's count, so the journal's epoch == journalled bumps rule holds)
@@ -297,7 +379,29 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
             if (g_classify) rprof::g_reg_dirty |= 1;
             copy_words(d, v, n);
         }
-        if (g_shadow) copy_words(&g_shadow[first], v, n);
+        if (g_shadow && !g_shadow_lazy) copy_words(&g_shadow[first], v, n);
+        return;
+    }
+    // Uniform blocks (7 words: addr, size-1, constants...): continued state, shader-irrelevant, prof-fast.
+    if (n == 7 && !g_collect_stats &&
+        ((first >= mmSQ_VTX_UNIFORM_BLOCK_START && first + 7 <= mmSQ_VTX_UNIFORM_BLOCK_START + 7 * 16) ||
+         (first >= mmSQ_PS_UNIFORM_BLOCK_START && first + 7 <= mmSQ_PS_UNIFORM_BLOCK_START + 7 * 16))) {
+        uint32* d = &g_regs[first];
+        if (d[0] != v[0] || d[1] != v[1] || d[2] != v[2] || d[3] != v[3] ||
+            d[4] != v[4] || d[5] != v[5] || d[6] != v[6]) {
+#ifdef WWHD_NATIVE_DRAW
+            for (uint32 i = 0; i < 7; ++i)
+                if (d[i] != v[i]) native_draw::journal(first + i, d[i]);
+            const bool bump = !native_draw::checked_regs(first, 7);
+            native_draw::g_epoch += bump;
+            native_draw::g_journalBumps += bump;
+#endif
+            g_dirty_groups |= 1u << kSgUniformBlock;
+            if (g_classify) rprof::g_reg_dirty |= 1;
+            for (uint32 i = 0; i < 7; ++i) d[i] = v[i];
+        }
+        if (g_shadow && !g_shadow_lazy)
+            for (uint32 i = 0; i < 7; ++i) g_shadow[first + i] = v[i];
         return;
     }
 #ifdef WWHD_HAS_VULKAN
@@ -322,6 +426,8 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
                 native_draw::journal(first + i, g_regs[first + i]);
 #endif
                 note_state_change(cls, g_regs[first + i], v[i]);
+                note_vk_stage_change(first + i, g_regs[first + i], v[i]);
+                if (first + i == uint32(REGADDR::VGT_PRIMITIVE_TYPE)) g_shadow_prim = v[i];
                 if (classify) classify_reg(cls, first + i);
             }
         const bool collectStats = g_collect_stats;
@@ -350,7 +456,7 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
             if (g_regs[first + i] != v[i] && !(g_reg_class[first + i] & kRcShaderIrrelevant)) { g_shader_state_gen++; break; }
         memcpy(&g_regs[first], v, n * 4);
     }
-    if (g_shadow) memcpy(&g_shadow[first], v, n * 4);
+    if (g_shadow && !g_shadow_lazy) memcpy(&g_shadow[first], v, n * 4);
 }
 
 // ---------------------------------------------------------------- display list recording
@@ -451,6 +557,9 @@ void note_uniform_block(uint32 addr, uint32 size) {
 }
 const uint8_t* submitted_uniform_block(uint32 addr, uint32 size) {
     return g_snap_active ? g_snap_active->find(addr, size) : nullptr;
+}
+const uint8_t* submitted_uniform_block_indexed(uint32 addr, uint32 size, uint32* indexOut) {
+    return g_snap_active ? g_snap_active->find_indexed(addr, size, indexOut) : nullptr;
 }
 uint64_t submitted_uniforms_id() { return g_snap_active ? g_snap_active->id() : 0; }
 #ifdef WWHD_DECOMP_FAST
@@ -922,13 +1031,16 @@ static void set_context(uint32 ctx) {
 #ifdef WWHD_DECOMP_FAST
     CHEAPIB_B1_CONTEXT(ctx)  // (cheapib b1: a replay makes the call's last context active again)
 #endif
+    sync_shadow();
     if (!ctx) {
         g_shadow = nullptr;
+        g_shadow_lazy = false;
         return;
     }
     auto it = g_contexts.find(ctx);
     if (it == g_contexts.end()) {
         g_shadow = nullptr;
+        g_shadow_lazy = false;
         return;
     }
     g_shadow = it->second.data();
@@ -946,6 +1058,9 @@ static void set_context(uint32 ctx) {
         CHEAPIB_B1_ALU_WRITTEN(first, count)  // (cheapib b1: and the other registers of the blocks it changed)
 #endif
     })) ++g_shader_state_gen;
+    g_shadow_prim = g_shadow[uint32(REGADDR::VGT_PRIMITIVE_TYPE)];
+    g_shadow_lazy = true;
+    bump_all_vk_stage_gens();
     note_full_state_change();
     rprof::g_reg_dirty |= 2;  // draw classifier: a context load counts as a full state change
 }
@@ -1372,8 +1487,11 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     }
 #endif
     case OP_SETUP_CONTEXT:
+        sync_shadow();
         g_contexts[p[0]].assign(kNumRegs, 0);
         g_shadow = g_contexts[p[0]].data();
+        g_shadow_lazy = false;
+        g_shadow_prim = 0;
         break;
     case OP_FENCE: {
         std::lock_guard<std::mutex> lk(g_q_mutex);
@@ -2381,6 +2499,7 @@ void gx2_ss_drain() {
 
 void gx2_ss_save(ss::Writer& w) {
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
+    sync_shadow();
     w.u32(kNumRegs);
     w.bytes(g_regs, sizeof g_regs);
     uint32 active = 0;
@@ -2432,7 +2551,10 @@ void gx2_ss_load(ss::Reader& r) {
     uint32 active = r.u32();
     auto it = g_contexts.find(active);
     g_shadow = active && it != g_contexts.end() ? it->second.data() : nullptr;
+    g_shadow_lazy = false;
+    g_shadow_prim = g_shadow ? g_shadow[uint32(REGADDR::VGT_PRIMITIVE_TYPE)] : g_regs[uint32(REGADDR::VGT_PRIMITIVE_TYPE)];
     g_shader_state_gen++;
+    bump_all_vk_stage_gens();
     note_full_state_change();
     g_swap_interval = std::max<uint32>(r.u32(), 1);
     stereo::layoutDrawDepth = 0;

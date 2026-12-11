@@ -93,6 +93,7 @@ void note_uniform_block(uint32_t addr, uint32_t size);
 // render thread: the bytes the block at addr held when the display list being executed was submitted
 // (submitted_uniforms.h); nullptr: read guest memory. id: changes with every submission (0: none).
 const uint8_t* submitted_uniform_block(uint32_t addr, uint32_t size);
+const uint8_t* submitted_uniform_block_indexed(uint32_t addr, uint32_t size, uint32_t* indexOut);
 uint64_t submitted_uniforms_id();
 
 // register writes
