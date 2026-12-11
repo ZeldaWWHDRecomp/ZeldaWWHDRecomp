@@ -4300,7 +4300,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
       uniform(m.uniformVarsBufferBindingPoint, pieces.data(), pieces.size(), 16);
     } else {
       uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
-              supportUniforms.size(), 16, 0, nullptr, replayable ? nullptr : &supportUniforms);
+              supportUniforms.size(), 16, 0, nullptr, (eyeOffset == 0 && !replayOut) ? &supportUniforms : nullptr);
     }
     rprof::sub_end(rprof::kSubUniformSupportUpload, uploadStarted);
     eyeUniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(), supportUniforms.size(), supportRows);

@@ -39,10 +39,7 @@ struct UniformPackPlan {
     uint16_t activeUniformBlockMask = 0;
     uint32_t texScaleMask = 0;
     uint32_t texLodBiasMask = 0;
-    bool usesDynamicPackRegs = false;
-    bool usesScale = false;
-    bool usesAlu = false;
-    bool usesBufferGroups = false;
+    uint32_t texSharpMask = 0;
     std::vector<UniformCopySpan> regSpans;
     std::vector<UniformCopySpan> bufSpans;
     std::vector<UniformBufferGroupPlan> bufGroups;
