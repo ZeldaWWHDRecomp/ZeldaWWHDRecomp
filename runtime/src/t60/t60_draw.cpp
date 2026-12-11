@@ -348,10 +348,17 @@ const bool g_cam_held_nc = [] {
 // the picture's. A steady turn is then even on every pass, with the same one-step lead; a turn that starts or changes
 // shows on the next tick30 step's pass (at most one pass later than the picture showed its first part). A camera
 // turned without the stick (mouse, swipe: rot_newest's weight stays 0) is drawn between its frame ends, as at N 1.
-// Draw only. NC: WWHD_T60_CAM_TURN_EVEN_NEGCTRL=1 (part 3's form).
+// Draw only.
+// Part 5 (#1038 follow-up: part 4's extrapolation showed a turn's start or change up to one pass late). The pictures
+// themselves are now even: on an earlier step the follow camera previews its frame end (the decomp's
+// d_camera_follow_whole_t60.h wwhd_t60_cam_follow_preview: the frame run once more from the frame start with the frame's
+// input, everything put back), and the picture's orbit is k/N of the way to it. A turned camera takes part 3's form
+// again (the pictures kept, rot_newest toward the newest picture): even and with no added delay. Part 4 stays for
+// comparison: WWHD_T60_CAM_TURN_EXTRAP=1 (part 4's frame-end form and extrapolated lead). Part 3's form is also
+// part 4's old NC, WWHD_T60_CAM_TURN_EVEN_NEGCTRL=1 (kept as a no-op name).
 const bool g_cam_turn_even_nc = [] {
-    const char* e = getenv("WWHD_T60_CAM_TURN_EVEN_NEGCTRL");
-    return e && atoi(e) != 0;
+    const char* e = getenv("WWHD_T60_CAM_TURN_EXTRAP");
+    return !(e && atoi(e) != 0);
 }();
 // (part 4's extrapolation: t60_draw_turn.h turn_even_newest)
 bool same_cam(const interp::camera::CamState& a, const interp::camera::CamState& b) {
