@@ -129,7 +129,8 @@ struct StageCacheEntry {
     const LatteFetchShader* fetch = nullptr;
     uint32_t address = 0;
     uint32_t size = 0;
-    uint32_t extra = 0;  // VS: primitive; PS: alphaBits
+    uint32_t extra = 0;       // VS: unused; PS: alphaBits
+    uint32_t primitive = 0;   // VGT_PRIMITIVE_TYPE & 0x3F (written directly by draw())
     uint32_t vsOutputMask = 0;  // PS only (0xFFFFFFFF when unlinked)
     uint32_t fullShadow = 0;
     bool clip = false;
@@ -734,10 +735,8 @@ UniformPackPlan make_uniform_pack_plan(const LatteDecompilerShaderResourceMappin
     for (int unit = 0; unit < LATTE_NUM_MAX_TEX_UNITS; ++unit) {
         if (offsets.offset_texScale[unit] >= 0) plan.texScaleMask |= 1u << unit;
         if (offsets.offset_texLodBias[unit] >= 0) plan.texLodBiasMask |= 1u << unit;
+        if (offsets.offset_texSharp[unit] >= 0) plan.texSharpMask |= 1u << unit;
     }
-    plan.usesDynamicPackRegs = offsets.offset_alphaTestRef >= 0 || offsets.offset_pointSize >= 0 ||
-                               offsets.offset_windowSpaceToClipSpaceTransform >= 0 || plan.texLodBiasMask != 0;
-    plan.usesScale = offsets.offset_pointSize >= 0 || offsets.offset_fragCoordScale >= 0;
     if (offsets.offset_remapped >= 0) {
         for (const auto& entry : dec.list_remappedUniformEntries_register) {
             const int dstOff = offsets.offset_remapped + entry.mappedIndexOffset;
@@ -776,8 +775,6 @@ UniformPackPlan make_uniform_pack_plan(const LatteDecompilerShaderResourceMappin
                 plan.bufGroups.push_back({uint32_t(group.kcacheBankIdOffset / 4), maxEnd, spanStart, spanCount});
         }
     }
-    plan.usesAlu = !plan.regSpans.empty() || (offsets.offset_uniformRegister >= 0 && offsets.count_uniformRegister > 0);
-    plan.usesBufferGroups = !plan.bufGroups.empty();
     return plan;
 }
 // Latte program -> GLSL and its binding metadata (no SPIR-V). Also used by the verify mode, which
@@ -1295,7 +1292,7 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     const uint32_t address = regs[start] << 8, size = regs[start + 1] << 3;
     const bool cacheLast = frame != ~uint64_t{0} && stateGeneration != ~uint64_t{0};
     auto& last = lastShaders[vertex ? 0 : 1];
-    const uint32_t primitive = vertex ? (regs[REGADDR::VGT_PRIMITIVE_TYPE] & 0x3F) : 0u;
+    const uint32_t primitive = regs[REGADDR::VGT_PRIMITIVE_TYPE] & 0x3F;
     const bool psLinked = !vertex && linkedVs && linkedVs->dec;
     const uint32_t psVsMask = psLinked ? linkedVs->dec->outputParameterMask : 0xFFFFFFFFu;
     const uint32_t psAlpha = !vertex ? ((regs[REGADDR::SX_ALPHA_TEST_CONTROL] & 8) ? (regs[REGADDR::SX_ALPHA_TEST_CONTROL] & 0xF) : 0u) : 0u;
@@ -1307,14 +1304,15 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
         stageGen = vertex ? g_vk_vs_shader_gen : g_vk_ps_shader_gen;
         const size_t idx = vertex
             ? (((address >> 4) ^ (size >> 2) ^ uint32_t(fsKey) ^ uint32_t(fsKey >> 16) ^ primitive) & 255u)
-            : (((address >> 4) ^ (size >> 2) ^ psAlpha ^ (psVsMask * 0x9E3779B1u) ^
+            : (((address >> 4) ^ (size >> 2) ^ psAlpha ^ (psVsMask * 0x9E3779B1u) ^ primitive ^
                 (shadowTwin ? 1u : 0u) ^ (wantFrac ? 2u : 0u) ^ (fullShadow * 0x101u)) & 255u);
         stageSlot = &stageFront[vertex ? 0 : 1][idx];
         if (stageSlot->shader && stageSlot->frame == frame && stageSlot->stageGen == stageGen &&
             stageSlot->address == address && stageSlot->size == size && stageSlot->salt == salt &&
-            stageSlot->clip == clip && stageSlot->shadowTwin == shadowTwin &&
-            stageSlot->fracGrid == wantFrac && stageSlot->fullShadow == fullShadow &&
-            (vertex ? (stageSlot->fsKey == fsKey && stageSlot->fetch == fetch && stageSlot->extra == primitive)
+            stageSlot->primitive == primitive && stageSlot->clip == clip &&
+            stageSlot->shadowTwin == shadowTwin && stageSlot->fracGrid == wantFrac &&
+            stageSlot->fullShadow == fullShadow &&
+            (vertex ? (stageSlot->fsKey == fsKey && stageSlot->fetch == fetch)
                     : (stageSlot->extra == psAlpha && stageSlot->vsOutputMask == psVsMask &&
                        (stageSlot->fsKey != 0) == psLinked))) {
             lastVariantKey = stageSlot->variantKey;
@@ -1324,9 +1322,9 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     } else {
         if (!cacheLast) { last = {}; stateMemo.reset(); }
         if (cacheLast && last.shader && last.regs == regs && last.frame == frame &&
-            last.generation == stateGeneration && last.clip == clip &&
+            last.generation == stateGeneration && last.primitive == primitive && last.clip == clip &&
             last.shadowTwin == shadowTwin && last.fracGrid == wantFrac && last.fullShadow == fullShadow &&
-            (vertex ? (last.fsKey == fsKey && last.fetch == fetch && last.primitive == primitive)
+            (vertex ? (last.fsKey == fsKey && last.fetch == fetch)
                     : (last.vsOutputMask == psVsMask && (last.fsKey != 0) == psLinked))) {
             lastVariantKey = last.variantKey;
             ++stats.lastHits;
@@ -1336,7 +1334,7 @@ Shader* translate(const uint32_t* regs, bool vertex, LatteFetchShader* fetch, ui
     auto remember = [&](Shader* shader) {
         if (useStageFront && stageSlot) {
             *stageSlot = {frame, stageGen, vertex ? fsKey : uint64_t(psLinked ? 1 : 0), salt, lastVariantKey,
-                          vertex ? fetch : nullptr, address, size, vertex ? primitive : psAlpha,
+                          vertex ? fetch : nullptr, address, size, vertex ? 0u : psAlpha, primitive,
                           vertex ? 0u : psVsMask, fullShadow, clip, shadowTwin, wantFrac, shader};
         } else if (cacheLast) {
             last = {regs, vertex ? fetch : nullptr, frame, stateGeneration,
@@ -1770,6 +1768,30 @@ void pack_uniforms_into(const uint32_t* regs, const Shader& shader,
                     ? ::gfx::sampler_lod_bias::host(regs[Latte::REGADDR::SQ_TEX_SAMPLER_WORD0_0 + ((shader.vertex ? 18 : 0) + samplerId) * 3 + 1])
                     : 0.0f;
                 std::memcpy(dst + off, &v, 4);
+            }
+        }
+        if (!shader.vertex && plan.texSharpMask) [[unlikely]] {
+            static const bool logText = std::getenv("WWHD_SHARP_TEXT_LOG") != nullptr;
+            uint32_t m = plan.texSharpMask;
+            while (m) {
+                const int unit = __builtin_ctz(m);
+                m &= m - 1;
+                const int off = offsets.offset_texSharp[unit];
+                if (size_t(off) + 4 > bufSize) continue;
+                const uint32_t* words = regs + Latte::REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS + unit * 7;
+                const bool sheet = ::gfx::sharp_text::glyph_sheet(words);
+                const float gain = ::gfx::sharp_text::gain(render::sharp_text(), sheet, scaleX, scaleY);
+                std::memcpy(dst + off, &gain, 4);
+                if (logText) {
+                    static std::mutex logMutex;
+                    static std::unordered_set<uint64_t> seen;
+                    const uint32_t key[4] = {regs[mmSQ_PGM_START_PS], words[2], words[4], uint32_t(gain * 64.0f)};
+                    std::lock_guard lock(logMutex);
+                    if (seen.insert(hash_bytes(key, sizeof key)).second)
+                        fprintf(stderr, "[sharp text] PS %08X tex%d %08X fmt %02X dim %u sel %03X: %s, gain %.2f\n",
+                                regs[mmSQ_PGM_START_PS] << 8, unit, words[2] << 8, words[1] >> 26,
+                                words[0] & 7, (words[4] >> 16) & 0xFFF, sheet ? "glyph sheet" : "not a glyph sheet", gain);
+                }
             }
         }
         return;
