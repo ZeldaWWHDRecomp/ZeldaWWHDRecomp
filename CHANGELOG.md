@@ -64,9 +64,11 @@ what is on `devel` and not released yet (also in the
   camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
   30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
   47 % of the turn at 60 fps), and the next frame caught up. The whole picture shook back and forth every other frame
-  (about 2 pixels at 1280x720, more at higher resolutions), which showed most on fine detail far away. Those frames
-  now continue the camera's last turn evenly (60 fps: half of it), so a steady turn moves by the same angle every
-  frame, as with interpolated 60 fps, and keeps its one-step head start.
+  (about 2 pixels at 1280x720, more at higher resolutions), which showed most on fine detail far away. On those
+  frames the camera now works out where its current game frame will end (the same calculation the game makes at the
+  frame's end, with this frame's stick input, then undone; the game itself is unchanged) and is drawn evenly on the way
+  there (60 fps: half way). A turn moves by the same angle every frame, as with interpolated 60 fps, also while it
+  speeds up or slows down, and it starts on the very next frame after you move the stick, with no added delay.
 - **Sharpening and colour saturation work in One screen mode (#988).** In Off-TV Play (One screen mode, the default on
   Android) the two Graphics sliders had no effect: they were applied to the TV's hidden "playing on the GamePad"
   screen, not to the game picture shown. That picture now gets them too, before its HUD (both renderers). The TV
