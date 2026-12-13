@@ -546,7 +546,8 @@ between launches (macOS preferences; `defaults delete wwhd` resets them).
 
 The settings overlay's **Graphics** tab also provides experimental **Stereoscopic 3D**
 (Vulkan-only): Half SBS, Full SBS and top-and-bottom (TAB), with depth, convergence and eye-swap
-controls. Each eye renders its own geometry and camera-dependent effects; this does not use
+controls, and on Windows **LeiaSR** for glasses-free 3D monitors (Acer SpatialLabs, Samsung Odyssey 3D; the
+monitor's own software must be installed, and the game must be full screen on that monitor). Each eye renders its own geometry and camera-dependent effects; this does not use
 depth-map reprojection. The HUD, settings cursor and GamePad touch mapping follow the packed
 output. Stereo starts off. **30 FPS is recommended for stereo for now: frame pacing is
 inconsistent at higher targets**, and performance and effect correctness have not been verified
