@@ -35,6 +35,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "../motion/deck_gyro.h"
 #include "../motion/motion.h"
 #include "../rumble.h"
+#include "../remote_pad/remote_pad.h"
 #include "../runtime.h"
 #include "../savestate.h"
 #include "../game_hooks.h"
@@ -901,6 +902,10 @@ void init(){
  wwhd_trace::sink = [](const char* line) { LOG("[overlay-trace] %s",line); };
  if(!wwhd_trace::handoff()) LOG("[overlay] diagnostic mouse handoff disabled (WWHD_OVERLAY_MOUSE_HANDOFF=0)");
  input_map::load_startup();
+#if !defined(__ANDROID__) && !defined(_WIN32)
+ remote_pad::set_host_supported();
+ remote_pad::start_from_env();
+#endif
  apply_background_hint();  // before the controllers open (SDL also follows a later change)
  // WWHD_NO_GAMEPAD only hides the GamePad screen window; WWHD_NO_CONTROLLERS turns off host controllers
  if(!getenv("WWHD_NO_CONTROLLERS")) {
@@ -1192,6 +1197,19 @@ void handle_event(const SDL_Event& event){
  // that confirmed a name) stays out of the game until pressed again
  if(event.type==SDL_EVENT_KEY_DOWN||event.type==SDL_EVENT_KEY_UP){int code=keycode(event.key.scancode);if(code>=0){std::lock_guard lk(g_mu);g_keys[code]=event.type==SDL_EVENT_KEY_DOWN&&(g_keys[code]||!event.key.repeat);}}
 }
+constexpr SDL_JoystickID kPhonePad=0x57475031;  // "WGP1": SDL's ids count up from 1, so no pad gets it
+static bool phone_gamecube(const remote_pad::Pad& r){return input_map::gamecube_named(r.info.vendor.c_str(),r.info.category.c_str());}
+static PadIdentity phone_identity(const remote_pad::Pad& r){
+ PadIdentity who;who.name=remote_pad::kControllerName;
+ input::ControllerInfo& c=who.info;
+ c.id=remote_pad::kDeviceId;c.name=who.name;
+ c.type=r.controller.empty()?"iPhone":r.controller;c.connection="wireless";c.gyro=c.accel=true;
+ input_map::FaceLabel labels[4]={};
+ const char* faces[4]={r.info.faces[0].c_str(),r.info.faces[1].c_str(),r.info.faces[2].c_str(),r.info.faces[3].c_str()};
+ if(!r.info.name.empty())input_map::named_face_labels(r.info.vendor.c_str(),r.info.category.c_str(),faces,labels);
+ for(int k=0;k<4;k++)c.labels[k]=uint8_t(labels[k]);
+ return who;
+}
 void update(){
  update_overlay_window(SDL_GetKeyboardFocus());
  update_front();  // the game window in front (TV or GamePad), before this poll reads the controllers
@@ -1206,6 +1224,8 @@ void update(){
  }
  mods::update_mouse();
  apply_rumble();
+ // the phone GamePad's motor: played away from this window, so focus does not matter
+ remote_pad::rumble(overlay::is_open()?0.f:std::clamp(rumble::host_level(1000000/60),0.f,1.f));
  update_sensors();
  deck_watch();
 #ifdef __ANDROID__
@@ -1277,10 +1297,24 @@ void update(){
   for(int p=0;p<kPadCount;p++)v[p]=std::max(v[p],d[p]);  // the shortcut below reads them ungated
   devices.emplace_back(id,d);
  }
+ // the phone is played away from this window, so its pad stays live in the background (as on macOS)
+ const remote_pad::Pad phone=remote_pad::pad();
+ if(phone.connected&&phone.input.controller){
+  overlay::PadValues d{};
+  remote_pad::pad_values(phone.input,d.data());
+  if(const auto layout=input_map::apple_face_layout(phone.info.category.c_str(),phone.info.vendor.c_str());layout!=input_map::AppleFaceLayout::kStandard){
+   const overlay::PadValues raw=d;
+   for(int p=kPadA;p<=kPadY;p++)d[input_map::apple_face_input(layout,p)]=raw[p];
+  }
+  for(int p=0;p<kPadCount;p++)v[p]=std::max(v[p],d[p]);
+  devices.emplace_back(kPhonePad,d);
+ }
  // who is who (per-controller bindings, Controller details, the setup offer)
  std::vector<PadIdentity> idents;
  {std::lock_guard lk(g_pads_mu);
-  for(auto& [id,d]:devices){auto i=g_ident.find(id);idents.push_back(i!=g_ident.end()?i->second:PadIdentity{});}}
+  for(auto& [id,d]:devices){
+   if(id==kPhonePad){idents.push_back(phone_identity(phone));continue;}
+   auto i=g_ident.find(id);idents.push_back(i!=g_ident.end()?i->second:PadIdentity{});}}
  // Home / Select open and close the menu here (independent of the frame rate): the press that does is
  // the overlay's, so the gates count this poll as captured when the menu was open before or is after;
  // so does a poll whose input a platform shortcut took (overlay/extensions.h)
@@ -1317,11 +1351,13 @@ void update(){
   const SDL_JoystickID id=devices[i].first;
   bool pressed=false;
   for(int p=1;p<kPadCount;p++)pressed|=devices[i].second[p]>0.6f;
-  if(pressed&&!idents[i].is_virtual&&id!=active){
+  // (the phone's labels may arrive or change while it is in use: unchanged values are no-ops)
+  if((pressed&&!idents[i].is_virtual&&id!=active)||(id==kPhonePad&&id==active)){
    active=id;
    // Automatic prompts follow this pad's labels and GameCube identity (issue #459)
    input_map::FaceLabel labels[4]={};bool gc=false;
    {std::lock_guard lk(g_pads_mu);if(auto it=g_controllers.find(id);it!=g_controllers.end()){pad_labels(it->second,labels);gc=pad_gamecube(it->second);}}
+   if(id==kPhonePad){for(int k=0;k<4;k++)labels[k]=input_map::FaceLabel(idents[i].info.labels[k]);gc=phone_gamecube(phone);}
    input_map::set_active_controller(idents[i].guid,idents[i].name,input_map::pad_family_from_labels(labels),gc);
   }
   if(pressed){
@@ -1657,6 +1693,12 @@ PadState read() {
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
+    // a finger on the phone GamePad's screen, unless the mouse holds the GamePad window's touch
+    if (!s.touch && !no_host) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
+        s.touch = true;
+        s.tx = r.input.tx;
+        s.ty = r.input.ty;
+    }
     test_input::queue().apply_touch(s, render::frame_count());  // the world editor's touch (MCP play-testing)
     s.virt |= g_touch_virt.load(std::memory_order_relaxed);  // the on-screen Jump / Moon jump buttons
     input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly

@@ -122,6 +122,6 @@ controller axes the same way it does the Android device gyro (`motion::device_to
 2. ~~The GamePad picture on the phone~~ (Metal renderer; the Vulkan renderer later)
 3. ~~Rumble~~ (Core Haptics on the controller, else the phone); ~~GamePad sound~~ (48 kHz PCM, 40 ms jitter buffer)
 4. ~~A setting in the game, pairing with a code~~, ~~an app icon~~, ~~the phone's keyboard for the game's text~~
-5. Not planned: the picture from Linux and Windows (the SDL host). They have no system video encoder
-   like VideoToolbox, so it would need a third-party encoder library. Input, rumble and sound could
-   follow there without one.
+5. ~~Linux (the SDL host): input, touch, gyro, rumble, sound and the keyboard~~. No picture there yet:
+   Linux and Windows have no system video encoder like VideoToolbox, so it would need a third-party
+   encoder library. No Bonjour on Linux either: enter the computer's address on the phone. Windows: not yet.

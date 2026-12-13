@@ -12,7 +12,7 @@
 // (remote_pad::kDefaultPort) and advertises itself over Bonjour so the phone finds it. A phone must be
 // paired first: Settings opens with a code to type on the phone (pairing.h).
 //
-// Host: the macOS AppKit host (gfx/input.mm) reads it. Threads: all functions are safe from any thread.
+// Hosts: the macOS AppKit host (gfx/input.mm) and the Linux SDL host (platform/input_sdl.cpp, no picture) read it. Threads: all functions are safe from any thread.
 #pragma once
 #include "protocol.h"
 

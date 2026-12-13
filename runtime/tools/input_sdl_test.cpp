@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -26,6 +28,7 @@
 #include "overlay/settings_shortcut.h"
 #include "overlay/toggle_guard.h"
 #include "platform/keycodes.h"
+#include "remote_pad/remote_pad.h"
 static int audioResets=0;
 namespace audio {void flush(){++audioResets;}}
 static int savedSlot=0, loadedSlot=0, saveRequests=0, loadRequests=0;
@@ -544,6 +547,37 @@ static int deck_gyro(){
 // Issue #757 follow-up: in Steam's Gaming Mode the Home / Guide button is Steam's (Steam on a Steam Deck) and
 // Steam lets it through to the game, where it opened Settings over Steam's menu. Controls > "Home / Guide
 // button" (Automatic) sets it aside there; Gaming Mode is the environment gaming_mode.h reads (simulated).
+// the phone GamePad (remote_pad.h), stubbed: what input_sdl.cpp asks of it
+namespace remote_pad {
+Pad g_stub;bool g_host_stub=false;float g_rumble_stub=-1;
+void set_host_supported(){g_host_stub=true;}
+void start_from_env(){}
+Pad pad(){return g_stub;}
+void pad_values(const Input& in,float* v){std::fill(v,v+input_map::kPadCount,0.f);if(in.buttons&kA)v[input_map::kPadA]=1;}
+void rumble(float level){g_rumble_stub=level;}
+}
+static int phone_test(){
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ assert(remote_pad::g_host_stub);
+ auto pump=[]{input::update();return input::read();};
+ auto phone=[]{for(auto& c:input::controllers())if(c.id==remote_pad::kDeviceId)return std::optional<input::ControllerInfo>(c);return std::optional<input::ControllerInfo>();};
+ auto s=pump();assert(!phone()&&!s.touch&&s.buttons==0);
+ assert(remote_pad::g_rumble_stub==0.f);  // driven every update (still: the game asked for nothing)
+ auto& p=remote_pad::g_stub;
+ p.connected=true;p.input.controller=true;p.input.buttons=remote_pad::kA;
+ p.input.touch=true;p.input.tx=.25f;p.input.ty=.75f;
+ p.info.name="Test Pad";p.info.faces={"Button A","Button B","Button X","Button Y"};
+ s=pump();
+ const auto c=phone();
+ assert(c&&c->name==remote_pad::kControllerName&&c->values.size()==size_t(input_map::kPadCount)&&c->values[input_map::kPadA]==1.f);
+ assert(s.buttons==input::kB);  // the bottom face button, by position (the shared bindings)
+ assert(s.touch&&s.tx==.25f&&s.ty==.75f);
+ p=remote_pad::Pad{};s=pump();
+ assert(!phone()&&!s.touch&&s.buttons==0);
+ puts("phone GamePad: listed, buttons, touch, rumble");
+ return 0;
+}
 static int home_button_test(){
  for(const char* v:{"XDG_CURRENT_DESKTOP","WAYLAND_DISPLAY","GAMESCOPE_WAYLAND_DISPLAY","WINE_HOST_XDG_CURRENT_DESKTOP"})set_env(v,nullptr);
  const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-757-home";
@@ -702,6 +736,7 @@ int main(int argc,char** argv){
  if(argc>1&&std::string(argv[1])=="--deck-gyro")return deck_gyro();
  if(argc>1&&std::string(argv[1])=="--steam-overlay")return steam_overlay_test();
  if(argc>1&&std::string(argv[1])=="--home-button")return home_button_test();
+ if(argc>1&&std::string(argv[1])=="--phone")return phone_test();
  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
  assert(SDL_Init(SDL_INIT_EVENTS|SDL_INIT_VIDEO));
  SDL_Event device{};device.type=SDL_EVENT_AUDIO_DEVICE_REMOVED;device.adevice.recording=false;
