@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 
+#include "gfx/res_limit.h"
 #include "mods/game_settings_graphics.h"
 #include "mods/game_settings_page.h"
 #include "mods/game_settings_entry.h"
@@ -339,6 +340,15 @@ int main() {
         namespace g = game_settings_graphics;
         assert(g::scale_choice(1.0f) == 0 && g::scale_choice(1.5f) == 1 && g::scale_choice(2.0f) == 2 && g::scale_choice(3.0f) == 3);
         assert(g::scale_choice(1.2f) == 0 && g::scale_choice(2.6f) == 3 && g::scale_choice(0.5f) == 0);
+#ifndef __ANDROID__
+        assert(g::scale_choice(5.0f) == 4 && g::scale_choice(6.0f) == 5 && g::scale_choice(4.9f) == 4);
+#endif
+        // the resolution a device's largest image allows (gfx/res_limit.h)
+        assert(gfx::fit_res_scale(6.0f, 1.0f, 1.0f, 16384) == 6.0f && gfx::fit_res_scale(6.0f, 2.0f, 1.0f, 16384) == 6.0f);
+        assert(gfx::fit_res_scale(6.0f, 2.25f, 1.0f, 16384) * 1280.0f * 2.25f <= 16384.5f);
+        assert(gfx::fit_res_scale(6.0f, 2.0f, 1.0f, 8192) == 3.2f && gfx::fit_res_scale(3.0f, 2.0f, 1.0f, 8192) == 3.0f);
+        assert(gfx::fit_res_scale(6.0f, 1.0f, 4.0f, 4096) > 1.4f && gfx::fit_res_scale(2.0f, 8.0f, 1.0f, 4096) == 1.0f);
+        assert(gfx::fit_res_scale(6.0f, 1.0f, 1.0f, 0) == 6.0f);
         assert(g::rate_choice(0, 60) == 0 && g::rate_choice(1, 40) == 1 && g::rate_choice(1, 60) == 2);
         assert(g::rate_choice(1, 90) == 3 && g::rate_choice(1, 120) == 4 && g::rate_choice(1, 240) == 5 && g::kRateCount == 7);
         for (int c = 0; c < g::kRateCount; c++) {  // every choice round-trips

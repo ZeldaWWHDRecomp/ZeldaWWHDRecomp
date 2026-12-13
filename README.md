@@ -533,8 +533,8 @@ in the **Shortcuts** menu.
 
 The **Graphics** menu in the menu bar switches fixes and enhancements while playing (the TV
 window title shows what is active and the current frame rate): 60 fps by frame interpolation
-(**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x (**R**
-cycles; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
+(**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x / 5x / 6x (**R**
+cycles up to 3x; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
 and colour saturation (Vivid), sharper text,
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
 filtering (**N**), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,

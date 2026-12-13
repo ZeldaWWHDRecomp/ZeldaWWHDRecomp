@@ -12,7 +12,7 @@
 #if WWHD_DECOMP
 #include "../../t60/t60.h"
 #endif
-static constexpr float scales[]={1,1.5f,2,3};
+static constexpr float scales[]={1,1.5f,2,3,5,6};
 @interface WWVulkanStateMenu : NSObject <NSMenuDelegate>
 @end
 @implementation WWVulkanStateMenu
@@ -128,6 +128,8 @@ void install_graphics_menu(SDL_Window* window) {
     add(@"1920 × 1080 (1.5×)",@selector(resolution:),1);
     add(@"2560 × 1440 (2×)",@selector(resolution:),2);
     add(@"3840 × 2160 (3×)",@selector(resolution:),3);
+    add(@"6400 × 3600 (5×)",@selector(resolution:),4);
+    add(@"7680 × 4320 (6×)",@selector(resolution:),5);
     [menu addItem:NSMenuItem.separatorItem];
     add(@"AO: Original — O cycles",@selector(ao:),0);
     add(@"AO: Centre fix",@selector(ao:),1);

@@ -1164,13 +1164,20 @@ void tab_graphics() {
          "on, the game logic still keeps 30 steps a second.)");
 
     heading("Internal resolution");
-    static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f};
-    static const char* const names[] = {"1x  (1280x720)", "1.5x  (1920x1080)", "2x  (2560x1440)", "3x  (3840x2160)"};
+    static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
+    static const char* const names[] = {"1x  (1280x720)",  "1.5x  (1920x1080)", "2x  (2560x1440)",
+                                        "3x  (3840x2160)", "5x  (6400x3600)",   "6x  (7680x4320)"};
+#ifdef __ANDROID__
+    constexpr int kScales = 4;  // (5x and 6x: too much for a phone)
+#else
+    constexpr int kScales = 6;
+#endif
     float cur = hostui::res_scale();
-    for (int i = 0; i < 4; i++) {
-        if (i) ImGui::SameLine();
+    for (int i = 0; i < kScales; i++) {
+        if (i) flow::next(flow::check(names[i]));
         float s = scales[i];
         if (radio(names[i], std::fabs(cur - s) < 0.01f)) post_changed([s] { hostui::set_res_scale(s); });
+        if (s > 3.0f) help("For powerful graphics cards: several GB more video memory than 3x, above all at wide aspect ratios. The resolution shortcut goes round 1x to 3x only.");
     }
 
     heading("Dynamic resolution");

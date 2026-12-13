@@ -6,6 +6,7 @@
 #include "../../exception_report.h"
 #include "gfx/render_mips.h"
 #include "gfx/renderer.h"
+#include "gfx/res_limit.h"
 #include "gfx/texture_levels.h"
 #include "gfx/artistic_mips.h"
 #include "texture_budget.h"
@@ -117,11 +118,12 @@ static uint64_t content_hash(const uint8_t* p, size_t n) {
 uint64_t next_write_seq() { static uint64_t seq=0; return ++seq; }
 static float parse_scale(const char* e) {
     float f = e ? (float)atof(e) : 1.0f;
-    return std::clamp(f > 0 ? f : 1.0f, 1.0f, 4.0f);
+    return std::clamp(f > 0 ? f : 1.0f, 1.0f, gfx::kMaxResScale);
 }
 static std::atomic<float> g_res_requested{parse_scale(getenv("WWHD_RES_SCALE"))};
 static float g_res_frame = g_res_requested.load();  // render thread: the factor for this frame
 static void latch_aspect();
+static float g_aspect_kx = 1.0f, g_aspect_ky = 1.0f;  // render thread: the aspect's factors for this frame (latch_aspect)
 // dynamic resolution (dynres.h): render thread, the factor of the internal resolution for this frame.
 // Exactly 1 while off, so every size comes out as before.
 static float g_dyn_frame = 1.0f;
@@ -146,7 +148,7 @@ static void latch_dynamic_resolution() {
 float res_scale() { return g_res_frame; }
 float requested_res_scale() { return g_res_requested.load(std::memory_order_relaxed); }
 void set_res_scale(float f) {
-    g_res_requested = std::clamp(std::isfinite(f) ? f : 1.0f, 1.0f, 4.0f);
+    g_res_requested = std::clamp(std::isfinite(f) ? f : 1.0f, 1.0f, gfx::kMaxResScale);
     LOG("[gfx] internal resolution %gx", g_res_requested.load());
 }
 void latch_res_scale() {
@@ -164,8 +166,12 @@ void latch_res_scale() {
     }();
     for (auto& [f, v] : at)
         if (R.frame == f) set_res_scale(v);
-    g_res_frame = g_res_requested.load(std::memory_order_relaxed);
     latch_aspect();
+    const float wanted = g_res_requested.load(std::memory_order_relaxed);
+    const float fits = gfx::fit_res_scale(wanted, g_aspect_kx, g_aspect_ky, R.properties.limits.maxImageDimension2D);
+    if (fits != wanted && fits != g_res_frame)
+        LOG("[gfx] internal resolution %gx is larger than this device's images: %gx used", wanted, fits);
+    g_res_frame = fits;
     latch_dynamic_resolution();
 }
 
@@ -177,7 +183,6 @@ void latch_res_scale() {
 // the internal resolution, (A / (16/9), 1) for wider screens, (1, (16/9) / A) for narrower ones.
 // Latched at the frame boundary like the resolution.
 static std::atomic<float> g_aspect_requested{16.0f / 9.0f};
-static float g_aspect_kx = 1.0f, g_aspect_ky = 1.0f;  // render thread: factors for this frame
 void set_frame_aspect(float a) { g_aspect_requested.store(a, std::memory_order_relaxed); }
 static void latch_aspect() {
     float a = g_aspect_requested.load(std::memory_order_relaxed), base = 16.0f / 9.0f;
