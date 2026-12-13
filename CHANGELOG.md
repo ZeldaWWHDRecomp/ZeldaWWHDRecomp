@@ -51,6 +51,9 @@ what is on `devel` and not released yet (also in the
   stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
+- **iPhone GamePad on Linux, without the picture** (#1053). Settings > Controls > iPhone GamePad is now offered on
+  Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
+  computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
 
 ### Changed
 - **Updates recompile only the game code a release changed.** Each translated code file now declares only the
@@ -132,6 +135,7 @@ what is on `devel` and not released yet (also in the
   and the spot lies there, and Link is found anywhere in the beam (the fortress's 4.6 m catch capsule from the lamp to
   the spot) rather than only around a spot at its path's height: a wall that stops the beam hides him, and standing
   still in a barrel hides him, as the docs said.
+- **A Metal-only build (`-DWWHD_RENDERER=METAL`) compiles again** (#1053).
 
 ## v0.6.1
 
