@@ -559,7 +559,11 @@ void rumble(float level){g_rumble_stub=level;}
 static int phone_test(){
  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
  input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+#ifdef _WIN32
+ assert(!remote_pad::g_host_stub);  // the Windows server is a stub, so the option stays off there
+#else
  assert(remote_pad::g_host_stub);
+#endif
  auto pump=[]{input::update();return input::read();};
  auto phone=[]{for(auto& c:input::controllers())if(c.id==remote_pad::kDeviceId)return std::optional<input::ControllerInfo>(c);return std::optional<input::ControllerInfo>();};
  auto s=pump();assert(!phone()&&!s.touch&&s.buttons==0);
