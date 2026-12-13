@@ -1360,6 +1360,9 @@ void tab_graphics() {
     flow::next(flow::button("Default##bloom"));
     if (ImGui::Button("Default##bloom")) post_changed([] { render::set_bloom_strength(1.0f); });
     help("Glow around bright areas. 100% matches the original game; 0% turns bloom off. Applies immediately.");
+    if (check("Depth of field", render::depth_of_field(), &v)) post_changed([v] { render::set_depth_of_field(v); });
+    help("The game's blur of distant objects. On matches the original game; off shows far islands and scenery "
+         "sharply. The black-and-white scenes keep their look. Applies immediately.");
     float haze = render::horizon_haze() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Horizon haze", &haze, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
