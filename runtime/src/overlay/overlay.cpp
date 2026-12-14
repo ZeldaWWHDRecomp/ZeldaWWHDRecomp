@@ -2951,8 +2951,11 @@ void remote_pad_section() {
         what += st.audio ? " and sound" : "";
         note("Connected: %s%s%s (%s).", st.device.c_str(), st.controller.empty() ? "" : " with ",
              st.controller.c_str(), what.c_str());
-    } else if (st.listening) {
+    } else if (st.listening && st.advertised) {
         note("Waiting for the phone: open GamePad on the iPhone (UDP port %u).", (unsigned)st.port);
+    } else if (st.listening) {
+        note("Waiting for the phone: open GamePad on the iPhone and enter this computer's address (UDP port %u).",
+             (unsigned)st.port);
     }
     if (const size_t n = remote_pad::paired_phones()) {
         note("%zu paired phone%s.", n, n == 1 ? "" : "s");

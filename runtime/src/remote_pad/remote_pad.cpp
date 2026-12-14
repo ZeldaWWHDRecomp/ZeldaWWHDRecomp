@@ -117,6 +117,12 @@ Status status() {
     const auto srv = server();
     if (!srv) return st;
     st.listening = true;
+#ifdef __APPLE__
+    {
+        std::lock_guard lk(g_mu);
+        st.advertised = g_bonjour != nullptr;
+    }
+#endif
     st.port = srv->port();
     const Server::Snapshot s = srv->snapshot();
     st.connected = s.connected;
