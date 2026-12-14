@@ -60,6 +60,8 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- With **Automatic** picture-in-picture, playing the Ballad of Gales no longer covers the warp chart on the TV with
+  the GamePad's song guide; the chart now stays fully visible, like on the Wii U (#1047).
 - **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
   camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
   30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about

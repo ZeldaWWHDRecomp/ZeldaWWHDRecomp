@@ -55,8 +55,8 @@ int main() {
     // an untranslated table comparison. The map changes shift twice inside the descriptor range.
     for (uint32_t canonical : {
         0x1049EC84u, 0x1049ECB0u, 0x1049ECDCu, 0x1049ED08u, 0x1049ED34u,
-        0x1049ED60u, 0x1049ED8Cu, 0x1049EE10u, 0x1049EE3Cu, 0x1049EEECu,
-        0x1049EF18u, 0x1049EF44u, 0x1049EF70u, 0x1049EF9Cu, 0x1049EFC8u,
+        0x1049ED60u, 0x1049ED8Cu, 0x1049EE10u, 0x1049EE3Cu,
+        0x1049EF44u, 0x1049EF70u, 0x1049EF9Cu, 0x1049EFC8u,
         0x1049EFF4u, 0x1049F020u, 0x1049F04Cu, 0x1049F078u, 0x1049F0A4u,
         0x1049F0D0u, 0x1049F0FCu, 0x1049F1D8u, 0x1049F204u, 0x1049F288u,
         0x1049F2B4u, 0x1049F2E0u, 0x1049F30Cu, 0x1049F338u}) {
@@ -66,6 +66,16 @@ int main() {
         assert(!gamepad_menu_state(canonical, 0, 1)); // raw USA pointers must not match
         set(canonical, 0, 1);
         assert(observed.available && observed.menu && !observed.switching);
+    }
+    // #1047: the Ballad of Gales warp chart (ToWarp / Warp) is on the TV in TV play, the GamePad keeps the song guide:
+    // no menu there; in Off-TV Play the GamePad shows that TV picture, a touch menu
+    for (uint32_t canonical : {0x1049EEECu, 0x1049EF18u}) {
+        assert(gamepad_scene_kind(GD(canonical)) == GamePadSceneKind::TvMenu);
+        assert(gamepad_scene_kind(canonical) == GamePadSceneKind::Unknown);
+        set(canonical, 4, 1);
+        assert(observed.available && !observed.menu && !observed.touch_menu && !observed.switching);
+        set(canonical, 4, 2);
+        assert(observed.available && observed.off_tv && !observed.menu && observed.touch_menu);
     }
     for (uint32_t canonical : {0x1049F498u, 0x1049F4C4u, 0x1049F4F0u}) {
         assert(gamepad_switch_state(GD(canonical)));

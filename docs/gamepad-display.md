@@ -124,8 +124,12 @@ below are canonical USA addresses and are translated through `GD()` for regional
 - `101F5088`: hdInputManager singleton; `+1D0` is controller routing. `1` is GamePad with TV
   gameplay, `2` is alternate GamePad / Off-TV, and `0` is Pro Controller / TV UI.
 - Scene descriptors `1049EC84/1049ECB0/1049ECDC` cover menu entry, menu and subwindow, including
-  items, collection, map and Delivery Bag. Save/options, song lists, warp map, photo lists, Fishman
+  items, collection, map and Delivery Bag. Save/options, song lists, photo lists, Fishman
   hints and password entry have explicit descriptors listed in `runtime/src/gfx/auto_pip.h`.
+- The Ballad of Gales warp chart (`1049EEEC` ToWarp, `1049EF18` Warp) is drawn on the TV in TV play
+  (`drawInputScreens` `02716494`) while the GamePad keeps the song guide (`drawOverlayScreens` `02716DA4`
+  skips the menus in these states), so it opens no PiP (#1047). In Off-TV Play the GamePad shows that TV
+  picture, so it still counts as a touch menu there.
 - Wind Waker: play object `1046F0B0` (`dComIfGp_get`) byte `+5BD1` is the metronome flag that
   `daPy_lk_c::procTactWait_init` (`023E92A0`) sets while Link conducts and the song's end or a
   cancel clears; scene descriptors `1049EDB8/1049EDE4` are the GamePad song list opening and open
