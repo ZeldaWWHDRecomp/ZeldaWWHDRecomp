@@ -40,9 +40,10 @@ def sharedTest = tasks.register('sharedTouchTests', Sync) {
     into layout.buildDirectory.dir('shared/test/org/wwhdrecomp/wwhd')
 }
 tasks.named('preBuild') { dependsOn sharedMain, sharedTest }
-// ManifestTest reads them
+// ManifestTest and ProtocolTest read them
 tasks.withType(Test).configureEach {
-    inputs.files('src/main/AndroidManifest.xml', 'src/main/res/xml/data_extraction_rules.xml')
+    inputs.files('src/main/AndroidManifest.xml', 'src/main/res/xml/data_extraction_rules.xml',
+        '../../runtime/src/remote_pad/protocol.h')
 }
 
 dependencies {

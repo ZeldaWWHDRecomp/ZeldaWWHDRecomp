@@ -3,12 +3,22 @@ package org.wwhdrecomp.gamepad;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.Test;
 
 /** The phone's packets byte for byte as the game's encoder writes them (runtime/src/remote_pad/protocol.cpp).
- *  The hex literals are ios/WWHDGamePadTests/ProtocolTests.swift's, so Android and iOS agree. */
+ *  The hex literals are ios/WWHDGamePadTests/ProtocolTests.swift's, so Android and iOS agree; the constants are read
+ *  from protocol.h itself. */
 public final class ProtocolTest {
     static byte[] hex(String s) {
         byte[] out = new byte[s.length() / 2];
@@ -20,6 +30,53 @@ public final class ProtocolTest {
         byte[] b = new byte[16];
         for (int i = 0; i < 16; i++) b[i] = (byte) (first + i);
         return b;
+    }
+
+    /** Gradle runs unit tests in the module directory */
+    static String protocolH() throws Exception {
+        return new String(Files.readAllBytes(Paths.get("../../runtime/src/remote_pad/protocol.h")), StandardCharsets.UTF_8);
+    }
+
+    static int constant(String h, String name) {
+        Matcher m = Pattern.compile("constexpr \\w+ " + name + " = (\\d+);").matcher(h);
+        assertTrue("no " + name + " in protocol.h", m.find());
+        return Integer.parseInt(m.group(1));
+    }
+
+    /** one enum's values, by their Java names: kBootImageWant is BOOT_IMAGE_WANT, kDUp is D_UP */
+    static Map<String, Integer> enumValues(String h, String name) {
+        int at = h.indexOf("enum " + name + " :");
+        assertTrue("no enum " + name + " in protocol.h", at >= 0);
+        Matcher m = Pattern.compile("k(\\w+) = (1u << )?(\\d+)").matcher(h.substring(h.indexOf('{', at), h.indexOf('}', at)));
+        Map<String, Integer> out = new LinkedHashMap<>();
+        while (m.find()) {
+            String java = m.group(1).replaceAll("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_").toUpperCase(Locale.ROOT);
+            int v = Integer.parseInt(m.group(3));
+            out.put(java, m.group(2) != null ? 1 << v : v);
+        }
+        return out;
+    }
+
+    @Test public void constantsMatchProtocolH() throws Exception {
+        String h = protocolH();
+        assertEquals(constant(h, "kVersion"), Protocol.VERSION);
+        assertEquals(constant(h, "kDefaultPort"), Protocol.DEFAULT_PORT);
+        assertEquals(constant(h, "kHeaderSize"), Protocol.HEADER_SIZE);
+        assertEquals(constant(h, "kMaxName"), Protocol.MAX_NAME);
+        assertEquals(constant(h, "kMaxDatagram"), Protocol.MAX_DATAGRAM);
+        int[] least = {18, 2, 3, 16};  // what each enum holds today: a parse that finds fewer has gone wrong
+        String[] enums = {"Type", "HelloFlag", "PairState", "Button"};
+        for (int e = 0; e < enums.length; e++) {
+            Map<String, Integer> values = enumValues(h, enums[e]);
+            assertTrue(enums[e] + " " + values, values.size() >= least[e]);
+            for (Map.Entry<String, Integer> v : values.entrySet())
+                assertEquals(enums[e] + " " + v.getKey(), (int) v.getValue(), Protocol.class.getDeclaredField(v.getKey()).getInt(null));
+        }
+        Matcher in = Pattern.compile("kInputSize = kHeaderSize((?: \\+ \\d+)+);").matcher(h);
+        assertTrue("no kInputSize in protocol.h", in.find());
+        int size = Protocol.HEADER_SIZE;
+        for (String part : in.group(1).split("\\+")) if (!part.isBlank()) size += Integer.parseInt(part.trim());
+        assertEquals(size, Protocol.INPUT_SIZE);
     }
 
     @Test public void hello() {
