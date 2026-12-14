@@ -154,6 +154,8 @@ static bool read_home_button(input_map::Mapping::HomeButton choice){
  last=read;
  return read;
 }
+// Steam's menu has the input and the background option is off: every controller pauses, the phone's too
+static bool steam_menu_paused(){return g_steam_menu.load(std::memory_order_relaxed)&&!background_controllers();}
 static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed));}
 // controller buttons, sticks and motion samples as SDL delivers them: desktop through controllers_live()
 // (SDL reads them in the background there); Android as before, SDL's own filter only
@@ -1224,8 +1226,10 @@ void update(){
  }
  mods::update_mouse();
  apply_rumble();
- // the phone GamePad's motor: played away from this window, so focus does not matter
- remote_pad::rumble(overlay::is_open()?0.f:std::clamp(rumble::host_level(1000000/60),0.f,1.f));
+ // the phone GamePad's motor and gyro: away from this window, so focus does not matter; Steam's menu pauses them
+ const bool phone_paused=steam_menu_paused();
+ remote_pad::rumble(overlay::is_open()||phone_paused?0.f:std::clamp(rumble::host_level(1000000/60),0.f,1.f));
+ motion::set_remote_paused(phone_paused);  // its samples arrive on the server thread (motion::remote_sample)
  update_sensors();
  deck_watch();
 #ifdef __ANDROID__
@@ -1301,7 +1305,7 @@ void update(){
  const remote_pad::Pad phone=remote_pad::pad();
  if(phone.connected&&phone.input.controller){
   overlay::PadValues d{};
-  remote_pad::pad_values(phone.input,d.data());
+  if(!steam_menu_paused())remote_pad::pad_values(phone.input,d.data());
   if(const auto layout=input_map::apple_face_layout(phone.info.category.c_str(),phone.info.vendor.c_str());layout!=input_map::AppleFaceLayout::kStandard){
    const overlay::PadValues raw=d;
    for(int p=kPadA;p<=kPadY;p++)d[input_map::apple_face_input(layout,p)]=raw[p];
@@ -1330,7 +1334,7 @@ void update(){
  // the first poll after Steam's menu closed (issue #757): what the controller still holds then (B that
  // closed the Quick Access menu) was Steam's, so it stays from the game until released (release_gate.h)
  static bool steam_menu_before=false;
- const bool steam_menu_now=g_steam_menu.load(std::memory_order_relaxed)&&!background_controllers();  // it paused them
+ const bool steam_menu_now=steam_menu_paused();
  const bool steam_menu_closed=steam_menu_before&&!steam_menu_now;
  steam_menu_before=steam_menu_now;
  const bool captured=captured_before||overlay::captures()||overlay::shortcut_took_input()||steam_menu_closed;
@@ -1702,7 +1706,7 @@ PadState read() {
     s.tx = g_tx;
     s.ty = g_ty;
     // a finger on the phone GamePad's screen, unless the mouse holds the GamePad window's touch
-    if (!s.touch && !no_host) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
+    if (!s.touch && !no_host && !steam_menu_paused()) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
         s.touch = true;
         s.tx = r.input.tx;
         s.ty = r.input.ty;
