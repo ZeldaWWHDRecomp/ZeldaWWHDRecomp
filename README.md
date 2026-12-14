@@ -64,8 +64,8 @@ computer (about two minutes); every later start launches the game directly.
 1. Download the zip for your system from the
    [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases) page and unzip it anywhere
    (a games folder, an external drive):
-   - **macOS**: Apple Silicon, macOS 14 or newer (Metal renderer; Vulkan through MoltenVK, included, can
-     be picked in Graphics > Renderer)
+   - **macOS**: Apple Silicon, macOS 14 or newer (Vulkan renderer through MoltenVK, included, by default;
+     Metal can be picked in Graphics > Renderer and is used while the iPhone GamePad is on)
    - **Windows**: x86-64 (`windows-x86_64`, Windows 10 version 1903 or newer, or Windows 11) or arm64 (`windows-arm64`, Windows 11 on
      ARM, e.g. Snapdragon X), a GPU with Vulkan 1.3 drivers (or Vulkan 1.1 / 1.2 drivers with
      `VK_KHR_dynamic_rendering`). The arm64 zip runs natively, and only on ARM64 (its setup says so
