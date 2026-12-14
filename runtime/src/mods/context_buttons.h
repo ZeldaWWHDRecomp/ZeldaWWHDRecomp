@@ -142,8 +142,9 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
     // The game puts "Return" on B while the baton is up (procTactWait: setBStatus(RETURN); the B trigger,
     // checkTactCancelTrigger, then puts it away); B shows exactly while the game offers it (a song
     // lesson that can't be left keeps it off). The sticks conduct and change the time; nothing else
-    // does anything there. A song lesson's text goes by the talk rule below.
-    if (conducting(c) && c.has(kLink) && !talking(c)) {
+    // does anything there. A song lesson's text goes by the talk rule below; the duets' score waits for the
+    // baton as a message (play_context.h tact_input, #1052), so it keeps the baton's rule.
+    if ((conducting(c) && c.has(kLink) && !talking(c)) || tact_input(c)) {
         if (c.b_action && c.b_action != kActHidden) show(kB, Kind::kAction, c.b_action);
         return r;
     }
