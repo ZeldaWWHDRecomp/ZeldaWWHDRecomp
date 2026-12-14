@@ -16,6 +16,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -336,6 +337,29 @@ public final class GamePadLinkTest {
         long most = span / GamePadLink.MIN_INPUT_NS + 3;
         assertTrue(inputs + " inputs in " + span / 1_000_000 + " ms, at most " + most, inputs <= most);
         assertTrue(inputs + " inputs: changes still go out between ticks", inputs >= 10);
+    }
+
+    /** the phone slept through the grace period (Rejoin counts the sleep): the first step after it ends the link */
+    @Test public void awayPastTheGracePeriodEndsTheLinkWithoutAnotherHello() throws Exception {
+        AtomicLong now = new AtomicLong(5_000_000_000L);
+        Rejoin rejoin = new Rejoin(now::get);
+        link.endWhen(rejoin::expired);
+        connect(new byte[16]);
+        assertEquals("CONNECTING test", state());
+        reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
+        assertEquals("CONNECTED Host", state());
+        rejoin.left();
+        now.addAndGet(Rejoin.GRACE_NS - 1);
+        receive(Protocol.INPUT);
+        now.addAndGet(1);
+        assertArrayEquals(Protocol.bye(0x1234), receive(Protocol.BYE));
+        host.setSoTimeout(1000);
+        try {
+            byte[] b = receive();
+            throw new AssertionError("sent type " + Protocol.type(b) + " after the grace period");
+        } catch (SocketTimeoutException expected) {
+        }
+        assertNull(states.poll());
     }
 
     @Test public void helloRepeatsUntilWelcome() throws Exception {

@@ -3,6 +3,7 @@ package org.wwhdrecomp.gamepad;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.hardware.input.InputManager;
 import android.net.wifi.WifiManager;
@@ -11,6 +12,8 @@ import android.os.Bundle;
 import android.os.CombinedVibration;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.VibratorManager;
@@ -31,6 +34,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -39,7 +43,10 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     private final PadState pad = new PadState();
     private final VideoDecoder decoder = new VideoDecoder();
     private final RumblePlayer rumble = new RumblePlayer(this::vibrate, System::nanoTime);
-    private final OnBackInvokedCallback back = this::askDisconnect;
+    private final Rejoin rejoin = new Rejoin(SystemClock::elapsedRealtimeNanos);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable dropIfAway = () -> { if (rejoin.expired()) drop(); };
+    private final OnBackInvokedCallback back = this::menu;
     private Dialog dialog;
     private Handler rumbleThread;
     private VibratorManager vibrating;  // the rumble thread's
@@ -66,8 +73,15 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         HandlerThread t = new HandlerThread("gamepad-rumble");
         t.start();
         rumbleThread = new Handler(t.getLooper());
+        rumble.setOn(prefs.getBoolean("rumble", true));
         link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder, new Speaker(), rumble);
-        link.setAudio(true);
+        link.setAudio(prefs.getBoolean("sound", true));
+        // the CPU may sleep through dropIfAway's delay: on any wake after the grace period the link ends itself
+        link.endWhen(() -> {
+            if (!rejoin.expired()) return false;
+            main.post(dropIfAway);
+            return true;
+        });
         pad.onChange(link::inputChanged);
         wifiLock = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "gamepad-link");
         wifiLock.setReferenceCounted(false);
@@ -110,6 +124,9 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         findViewById(R.id.connect).setOnClickListener(v -> connect());
         findViewById(R.id.new_code).setOnClickListener(v -> link.requestNewCode());
         findViewById(R.id.cancel).setOnClickListener(v -> disconnect(""));
+        findViewById(R.id.settings).setOnClickListener(this::settings);
+        padView.setHaptics(prefs.getBoolean("haptics", true));
+        zoom(prefs.getBoolean("zoom", false));
         findViewById(R.id.root).setOnApplyWindowInsetsListener((v, insets) -> {
             // edge to edge (targetSdk 35+), adjustResize no longer keeps the fields above the keyboard
             android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
@@ -146,12 +163,31 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         super.onDestroy();
     }
 
-    /** off the screen the computer takes the GamePad back, with no input held; Connect again on return */
     @Override protected void onStop() {
         super.onStop();
         if (!active) return;
-        pad.clearPhysical();
-        disconnect("");
+        rejoin.left();
+        away(true);
+        main.postDelayed(dropIfAway, Rejoin.GRACE_NS / 1_000_000);
+        try {
+            startForegroundService(new Intent(this, AwayService.class));
+        } catch (IllegalStateException e) {  // not allowed now: the session lasts until Android cuts the network
+            Log.w("gamepad-link", "no away service: " + e.getMessage());
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        main.removeCallbacks(dropIfAway);
+        stopService(new Intent(this, AwayService.class));
+        switch (rejoin.back()) {
+            case RESUME -> away(false);
+            case RECONNECT -> {
+                away(false);
+                connect();
+            }
+            case NOTHING -> {}
+        }
     }
 
     /** the shade or a dialog took the window: no release reaches it while a finger or key stays down */
@@ -161,6 +197,24 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
             padView.releaseAll();
             pad.releasePhysical();
         }
+    }
+
+    /** off the screen: no picture, sound or rumble here (the computer plays the GamePad speaker), no held input */
+    private void away(boolean hidden) {
+        link.setVideo(!hidden && pictureOn);
+        link.setAudio(!hidden && prefs.getBoolean("sound", true));
+        rumble.setOn(!hidden && prefs.getBoolean("rumble", true));
+        if (hidden) {
+            padView.releaseAll();
+            pad.clearPhysical();
+        }
+    }
+
+    /** the game gives the GamePad back to the computer; the screen stays, to connect again on return */
+    private void drop() {
+        stopService(new Intent(this, AwayService.class));
+        link.disconnect();
+        if (wifiLock.isHeld()) wifiLock.release();
     }
 
     private void connect() {
@@ -183,8 +237,9 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     }
 
     private void disconnect(String why) {
-        link.disconnect();
-        if (wifiLock.isHeld()) wifiLock.release();
+        rejoin.cancel();
+        main.removeCallbacks(dropIfAway);
+        drop();
         active = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         padView.releaseAll();
@@ -192,14 +247,63 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     }
 
     /** Back on the GamePad screen; elsewhere Back leaves the app as usual */
-    private void askDisconnect() {
+    private void menu() {
         padView.releaseAll();
+        dialog = new AlertDialog.Builder(this)
+            .setTitle(linkStatus.getText())
+            .setItems(new CharSequence[] {"Resume", "Settings", "Disconnect"}, (d, which) -> {
+                if (which == 1) settings(findViewById(R.id.settings));
+                if (which == 2) askDisconnect();
+            })
+            .show();
+    }
+
+    private void askDisconnect() {
         dialog = new AlertDialog.Builder(this)
             .setTitle("Disconnect?")
             .setMessage("The computer takes the GamePad back.")
             .setPositiveButton("Disconnect", (d, w) -> disconnect(""))
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    private void settings(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add("Haptic feedback").setCheckable(true).setChecked(prefs.getBoolean("haptics", true))
+            .setOnMenuItemClickListener(item -> {
+                prefs.edit().putBoolean("haptics", !item.isChecked()).apply();
+                padView.setHaptics(!item.isChecked());
+                return true;
+            });
+        menu.getMenu().add("GamePad sound").setCheckable(true).setChecked(prefs.getBoolean("sound", true))
+            .setOnMenuItemClickListener(item -> {
+                prefs.edit().putBoolean("sound", !item.isChecked()).apply();
+                link.setAudio(!item.isChecked());
+                return true;
+            });
+        menu.getMenu().add("Rumble").setCheckable(true).setChecked(prefs.getBoolean("rumble", true))
+            .setOnMenuItemClickListener(item -> {
+                prefs.edit().putBoolean("rumble", !item.isChecked()).apply();
+                rumble.setOn(!item.isChecked());
+                return true;
+            });
+        menu.getMenu().add("Zoom in").setCheckable(true).setChecked(prefs.getBoolean("zoom", false))
+            .setOnMenuItemClickListener(item -> {
+                prefs.edit().putBoolean("zoom", !item.isChecked()).apply();
+                zoom(!item.isChecked());
+                return true;
+            });
+        menu.getMenu().add("On-screen pad").setCheckable(true).setChecked(!padView.controlsHidden())
+            .setOnMenuItemClickListener(item -> {
+                padView.setControlsHidden(item.isChecked());
+                return true;
+            });
+        menu.show();
+    }
+
+    private void zoom(boolean on) {
+        picture.setZoom(on);
+        padView.setZoom(on);
     }
 
     /** the link thread: the vibrator calls go to their own thread */

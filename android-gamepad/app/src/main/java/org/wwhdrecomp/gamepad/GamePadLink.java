@@ -15,6 +15,7 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** As ios/WWHDGamePad/GamePadLink.swift. One thread per connection owns the socket and all link state;
  *  the UI reaches it through post(). */
@@ -78,6 +79,7 @@ final class GamePadLink {
     private volatile boolean video, audio;
     volatile long tickNs = TICK_NS;  // tests lengthen it, before connect
     volatile long pairNs = PAIR_NS;  // tests shorten it, before connect
+    private volatile BooleanSupplier over = () -> false;
     private volatile Connection current;
 
     /** display: null asks the game for no picture; sound (setAudio turns it on) and rumble: may be null */
@@ -125,6 +127,9 @@ final class GamePadLink {
         current = null;
         if (c != null) c.wake();
     }
+
+    /** over: asked on the link thread before each step; true ends the connection as disconnect() does */
+    void endWhen(BooleanSupplier over) { this.over = over; }
 
     /** any thread: the latest input goes to the game now rather than at the next tick */
     void inputChanged() {
@@ -246,6 +251,10 @@ final class GamePadLink {
                 lastStats = now;
                 ByteBuffer buf = ByteBuffer.allocate(2048);
                 while (live()) {
+                    if (over.getAsBoolean()) {
+                        if (live()) current = null;
+                        break;
+                    }
                     for (Runnable r; (r = tasks.poll()) != null; ) r.run();
                     now = System.nanoTime();
                     if (!answered && now - start >= ANSWER_NS) {

@@ -41,6 +41,11 @@
             android:id="@+id/picture_toggle"
             style="@style/BarButton"
             android:text="Picture off" />
+
+        <Button
+            android:id="@+id/settings"
+            style="@style/BarButton"
+            android:text="Settings" />
     </LinearLayout>
 
     <LinearLayout
