@@ -60,6 +60,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Dungeon map: no more crash on the boss's floor (#1055, decomp version).** With the compass, choosing the floor
+  the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
+  game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
+  every picture it draws. It now gets it, as in the original game, and the floor shows with the skull.
 - **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
   camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
   30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
