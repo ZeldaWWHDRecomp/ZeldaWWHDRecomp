@@ -14,7 +14,11 @@ struct GamePadUiState {
 };
 // Descriptors are data pointers in the running regional build, never canonical IDs.
 // Map every entry separately: a regional map may split the descriptor range.
-enum class GamePadSceneKind { Unknown, Other, Menu, Switch, Baton };
+// TvMenu: a menu the game draws on the TV in TV play, with the GamePad showing something else: the warp chart of the
+// Ballad of Gales (ToWarp / Warp: drawInputScreens 02716494 draws the warp buttons on the TV, drawOverlayScreens
+// 02716DA4 leaves the menus off the GamePad, which keeps the song guide). No picture-in-picture there (#1047); in
+// Off-TV Play the GamePad shows that TV picture, so it still counts as a touch menu.
+enum class GamePadSceneKind { Unknown, Other, Menu, Switch, Baton, TvMenu };
 inline GamePadSceneKind gamepad_scene_kind(uint32_t descriptor) {
     struct Entry { uint32_t descriptor; GamePadSceneKind kind; };
     static const std::array<Entry, 54> states = {{
@@ -36,8 +40,8 @@ inline GamePadSceneKind gamepad_scene_kind(uint32_t descriptor) {
         {GD(0x1049EE68), GamePadSceneKind::Other},
         {GD(0x1049EE94), GamePadSceneKind::Other},
         {GD(0x1049EEC0), GamePadSceneKind::Other},
-        {GD(0x1049EEEC), GamePadSceneKind::Menu},
-        {GD(0x1049EF18), GamePadSceneKind::Menu},
+        {GD(0x1049EEEC), GamePadSceneKind::TvMenu}, // ToWarp: Ballad of Gales warp chart opening
+        {GD(0x1049EF18), GamePadSceneKind::TvMenu}, // Warp: the warp chart
         {GD(0x1049EF44), GamePadSceneKind::Menu},
         {GD(0x1049EF70), GamePadSceneKind::Menu},
         {GD(0x1049EF9C), GamePadSceneKind::Menu},
@@ -94,7 +98,8 @@ inline bool gamepad_menu_state(uint32_t descriptor, uint32_t routing, uint32_t c
 // was when the menu is left from inside a bag (only requestOutAll and finishSaveWindow put it back): a stale bag there
 // held the mouse camera as if a menu were open (#958).
 inline bool gamepad_touch_menu_state(uint32_t descriptor, uint32_t routing, uint32_t controller, bool bag_open = false) {
-    return (controller == 1 || controller == 2) && gamepad_menu_state(descriptor, routing, 1, bag_open && controller == 1);
+    return (controller == 1 || controller == 2) && (gamepad_menu_state(descriptor, routing, 1, bag_open && controller == 1) ||
+        (controller == 2 && gamepad_scene_kind(descriptor) == GamePadSceneKind::TvMenu));
 }
 // Wind Waker: the metronome flag is on while Link conducts, the scene's song-list states
 // while the GamePad shows the songs (they open a few frames after the flag and close after it).

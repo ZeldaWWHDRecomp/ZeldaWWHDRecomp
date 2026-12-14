@@ -60,7 +60,8 @@ GameUi read_game_ui() {
         const uint32_t current = ld32(scene + 0x18);
         const uint32_t descriptor = object(current, 12) ? ld32(current + 8) : ld32(scene + 0x14);
         const uint32_t items = ld32(scene + 0x17c);
-        menu = gfx::gamepad_scene_kind(descriptor) == gfx::GamePadSceneKind::Menu ||
+        const gfx::GamePadSceneKind kind = gfx::gamepad_scene_kind(descriptor);
+        menu = kind == gfx::GamePadSceneKind::Menu || kind == gfx::GamePadSceneKind::TvMenu ||
                (object(items, 0x58) && ld32(items + 0x54) < 3);
     }
     ui.menu = menu;

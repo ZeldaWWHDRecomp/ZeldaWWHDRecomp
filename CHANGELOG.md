@@ -67,6 +67,9 @@ what is on `devel` and not released yet (also in the
   the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
   game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
   every picture it draws. It now gets it, as in the original game, and the floor shows with the skull.
+- **Automatic picture-in-picture: the Ballad of Gales warp chart stays uncovered** (#1047). Playing the Ballad of
+  Gales no longer puts the GamePad's song guide over the warp chart on the TV; the chart stays fully visible, like on
+  the Wii U.
 - **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
   camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
   30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
