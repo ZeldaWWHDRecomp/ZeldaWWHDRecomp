@@ -18,7 +18,7 @@ public final class ManifestTest {
 
     static String application() throws Exception { return element("application"); }
 
-    @Test public void backGoesToTheCallbackThatOpensTheMenu() throws Exception {
+    @Test public void backGoesToTheAppsOwnCallback() throws Exception {
         assertTrue(application().contains("android:enableOnBackInvokedCallback=\"true\""));
     }
 
