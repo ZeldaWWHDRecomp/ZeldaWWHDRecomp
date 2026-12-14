@@ -1,5 +1,6 @@
 # This build also compiles the game app's shared touch sources and their tests, so changes there run it, as does a
-# change to the game's protocol.h, whose packets ProtocolTest mirrors byte for byte.
+# change to the game's protocol (ProtocolTest reads protocol.h and holds the reference bytes of protocol.cpp and
+# ProtocolTests.swift).
 name: android-gamepad
 
 on:
@@ -14,6 +15,8 @@ on:
       - "tools/android/TouchPresetsTest.java"
       - "tools/android/TouchStickTest.java"
       - "runtime/src/remote_pad/protocol.h"
+      - "runtime/src/remote_pad/protocol.cpp"
+      - "ios/WWHDGamePadTests/ProtocolTests.swift"
       - ".github/workflows/android-gamepad.yml"
   pull_request:
     paths:
@@ -25,10 +28,16 @@ on:
       - "tools/android/TouchPresetsTest.java"
       - "tools/android/TouchStickTest.java"
       - "runtime/src/remote_pad/protocol.h"
+      - "runtime/src/remote_pad/protocol.cpp"
+      - "ios/WWHDGamePadTests/ProtocolTests.swift"
       - ".github/workflows/android-gamepad.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   apk:
