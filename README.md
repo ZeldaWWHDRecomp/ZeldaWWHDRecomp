@@ -919,8 +919,8 @@ setup in a terminal with `--decomp` (`tools/Setup in Terminal.command`, `tools/s
 time: switching runs setup again with the other choice, and the decomp's downloaded source and compiled parts stay
 cached, so switching back is quicker. It builds the decomp build's fast mode (about 40 to 80 minutes on a busy Mac,
 less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). On macOS it
-starts with Vulkan (MoltenVK), where its native renderer helps, unless you chose a renderer in Graphics ›
-Renderer; the recompiled version keeps Metal.
+starts with Vulkan (MoltenVK), like the recompiled version, where its native renderer helps (Metal while the
+iPhone GamePad is on, or if you chose it in Graphics › Renderer).
 
 What runs decompiled, the current status and how it is compared with the normal build:
 [docs/decomp-build.md](docs/decomp-build.md).
