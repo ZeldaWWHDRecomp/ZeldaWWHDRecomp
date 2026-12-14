@@ -60,6 +60,11 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Touch controls: you can conduct the duets with Makar and Medli** (#1052). With the Flexible layout, the sticks
+  did nothing while you conducted the Wind God's Aria with Makar at the Wind Temple (and the Earth God's Lyric with
+  Medli at the Earth Temple): the game shows the song's notes as a message during the duet, and the touch controls
+  took it for a talk, so a finger went to the talk instead of becoming a stick. Now your fingers conduct there as
+  they do when you play the Wind Waker on your own.
 - **Touch controls: the bait button stays on the boat** (#1051). With the Flexible layout, an item button holding
   All-Purpose Bait or a Hyoi Pear no longer disappears while sailing: the game lets you use both on the boat, and the
   list of items allowed there had left them out.

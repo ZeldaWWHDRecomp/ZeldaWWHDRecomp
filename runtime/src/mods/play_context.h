@@ -212,6 +212,16 @@ inline bool talking(const PlayContext& c) { return c.mesg_status != 0 || c.has(k
 inline bool scope_look(const PlayContext& c) {
     return telescope(c) && c.has(kLink) && !c.has(kEvent) && !c.has(kMenu);
 }
+// Link conducts while a message waits for the baton (fopMsgStts_INPUT_e 21): the duets at the Wind and Earth
+// Temples (#1052). Makar's / Medli's tact event opens the song's score as a message (daNpc_Cb1_c::initTalk:
+// fopMsgM_tactMessageSet) and keeps it at INPUT while Link conducts (procTactWait_init -4 / -5, DEMO_TACT); the
+// partner reads the baton there (execTalk: INPUT, TACT_CORRECT) and the stone (daObjMknjD ACT_LESSON) waits for
+// that status too. HD's message status is the game's (dMesg_tControl::setMesgStatus), so talking() is true: the
+// sticks conduct there, so the touch talk must not take the fingers, nor the talk rule the buttons.
+constexpr uint8_t kMesgInput = 21;
+inline bool tact_input(const PlayContext& c) {
+    return conducting(c) && c.has(kLink) && c.mesg_status == kMesgInput && !c.has(kMenu);
+}
 
 // ---- the layout panes the observer notes (nw::lyt::Pane names, as the game's layouts have them) ----
 enum PaneSignal : int {

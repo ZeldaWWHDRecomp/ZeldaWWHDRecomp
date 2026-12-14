@@ -334,6 +334,16 @@ static void conducting_the_wind_waker() {
     c.flags |= kMessage | kMsgWindow | kKeyIcon;
     c.mesg_status = 6;
     only(context_buttons(c), {kA});
+    // the duets with Makar / Medli (#1052): their score waits for the baton as a message (INPUT, 21): the
+    // baton's rule, not the talk's lone A
+    c.flags = kInGame | kLink | kEvent | kHasWindWaker | kMessage | kMsgWindow;
+    c.mesg_status = kMesgInput;
+    c.b_action = kActNone;
+    only(context_buttons(c), {});
+    c.b_action = kActReturn;
+    only(context_buttons(c), {kB});
+    c.mesg_status = 6;  // their lines: the talk rule
+    only(context_buttons(c), {kA});
     char buf[64];
     c = walking();
     c.flags = kInGame | kLink | kEvent;
