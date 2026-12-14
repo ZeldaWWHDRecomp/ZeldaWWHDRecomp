@@ -167,6 +167,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         main.postDelayed(dropIfAway, Rejoin.GRACE_NS / 1_000_000);
         try {
             startForegroundService(new Intent(this, AwayService.class));
+            AwayService.START.requested();
         } catch (IllegalStateException e) {  // not allowed now: the session lasts until Android cuts the network
             Log.w("gamepad-link", "no away service: " + e.getMessage());
         }
@@ -175,7 +176,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     @Override protected void onStart() {
         super.onStart();
         main.removeCallbacks(dropIfAway);
-        stopService(new Intent(this, AwayService.class));
+        stopAway();
         switch (rejoin.back()) {
             case RESUME -> away(false);
             case RECONNECT -> {
@@ -206,9 +207,13 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         }
     }
 
+    private void stopAway() {
+        if (AwayService.START.stopNow()) stopService(new Intent(this, AwayService.class));
+    }
+
     /** the game gives the GamePad back to the computer; the screen stays, to connect again on return */
     private void drop() {
-        stopService(new Intent(this, AwayService.class));
+        stopAway();
         link.disconnect();
         if (wifiLock.isHeld()) wifiLock.release();
     }

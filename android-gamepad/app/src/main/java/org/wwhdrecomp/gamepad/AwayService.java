@@ -12,6 +12,8 @@ import android.os.IBinder;
 /** Runs only while the app is away with a session (Rejoin): without it Android cuts a background app's network
  *  within seconds, and the game ends the session after 1.5 s of silence. */
 public final class AwayService extends Service {
+    static final AwayStart START = new AwayStart();
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("away", "While away from the GamePad", NotificationManager.IMPORTANCE_LOW));
@@ -23,6 +25,7 @@ public final class AwayService extends Service {
             .setContentIntent(PendingIntent.getActivity(this, 0, back, PendingIntent.FLAG_IMMUTABLE))
             .build();
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        if (START.started()) stopSelf();  // the player came back before this ran
         return START_NOT_STICKY;
     }
 
