@@ -11,7 +11,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.CombinedVibration;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationAttributes;
@@ -48,8 +47,8 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     private final Runnable dropIfAway = () -> { if (rejoin.expired()) drop(); };
     private final OnBackInvokedCallback back = this::menu;
     private Dialog dialog;
-    private Handler rumbleThread;
-    private VibratorManager vibrating;  // the rumble thread's
+    private MotorThread motors;
+    private VibratorManager vibrating;  // the motor thread's
     private boolean pictureOn = true;
     private PictureView picture;
     private Button pictureToggle;
@@ -70,9 +69,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         setContentView(R.layout.main);
         prefs = getSharedPreferences("gamepad", MODE_PRIVATE);
-        HandlerThread t = new HandlerThread("gamepad-rumble");
-        t.start();
-        rumbleThread = new Handler(t.getLooper());
+        motors = new MotorThread(this::motorLevel);
         rumble.setOn(prefs.getBoolean("rumble", true));
         link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder, new Speaker(), rumble);
         link.setAudio(prefs.getBoolean("sound", true));
@@ -158,8 +155,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         link.disconnect();
         decoder.quit();
-        rumbleThread.post(() -> vibrate(0));
-        rumbleThread.getLooper().quitSafely();
+        motors.close();  // the motor stops last, whatever the link still sends
         super.onDestroy();
     }
 
@@ -306,25 +302,26 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         padView.setZoom(on);
     }
 
-    /** the link thread: the vibrator calls go to their own thread */
-    private void vibrate(int level) {
-        rumbleThread.post(() -> {
-            VibratorManager m = level > 0 ? motor() : vibrating;
-            if (vibrating != null && vibrating != m) vibrating.cancel();
-            vibrating = m;
-            if (m == null) return;
-            if (level == 0) {
-                m.cancel();
-                return;
-            }
-            boolean amplitude = true;
-            for (int id : m.getVibratorIds()) amplitude &= m.getVibrator(id).hasAmplitudeControl();
-            // Android cannot change a running vibration's strength: each new level starts one that repeats
-            VibrationEffect e = VibrationEffect.createWaveform(new long[] {1000},
-                    new int[] {amplitude ? level : VibrationEffect.DEFAULT_AMPLITUDE}, 0);
-            m.vibrate(CombinedVibration.createParallel(e),
-                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build());
-        });
+    /** the link thread */
+    private void vibrate(int level) { motors.level(level); }
+
+    /** the motor thread (MotorThread) */
+    private void motorLevel(int level) {
+        VibratorManager m = level > 0 ? motor() : vibrating;
+        if (vibrating != null && vibrating != m) vibrating.cancel();
+        vibrating = m;
+        if (m == null) return;
+        if (level == 0) {
+            m.cancel();
+            return;
+        }
+        boolean amplitude = true;
+        for (int id : m.getVibratorIds()) amplitude &= m.getVibrator(id).hasAmplitudeControl();
+        // Android cannot change a running vibration's strength: each new level starts one that repeats
+        VibrationEffect e = VibrationEffect.createWaveform(new long[] {1000},
+                new int[] {amplitude ? level : VibrationEffect.DEFAULT_AMPLITUDE}, 0);
+        m.vibrate(CombinedVibration.createParallel(e),
+                new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build());
     }
 
     private VibratorManager motor() {
