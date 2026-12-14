@@ -257,7 +257,7 @@ const Backend* backend_for(Api a) {
 }
 
 #if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
-// The iPhone GamePad is on (remote_pad.h): WWHD_REMOTE_PAD, or Settings > Controls > iPhone GamePad (saved as
+// The iPhone GamePad is on (remote_pad.h): WWHD_REMOTE_PAD, or Settings > Controls > Phone GamePad (saved as
 // "remotePad" in the same settings file as the renderer, so it is known before the renderer starts).
 bool remote_pad_on() {
     const char* e = getenv("WWHD_REMOTE_PAD");
@@ -323,7 +323,7 @@ void choose(int argc, char** argv) {
     Api a = preferred();
     const char* why = "default";
 #if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
-    if (a == Api::Metal && remote_pad_on()) why = "default while the iPhone GamePad is on";
+    if (a == Api::Metal && remote_pad_on()) why = "default while the Phone GamePad is on";
 #endif
 #ifdef WWHD_HAS_METAL
     std::string saved;

@@ -39,7 +39,7 @@ void fatal(const char* fmt, ...) {
 namespace audio { void finish_dump() {} }
 namespace screenshot { void finish() {} }
 static std::string g_saved;       // display.plist "renderer"
-static std::string g_remote_pad;  // display.plist "remotePad" (Settings > Controls > iPhone GamePad)
+static std::string g_remote_pad;  // display.plist "remotePad" (Settings > Controls > Phone GamePad)
 namespace gfx {
 bool host_setting(const char* key, std::string& value) {
     const std::string& v = !strcmp(key, "renderer") ? g_saved : !strcmp(key, "remotePad") ? g_remote_pad : std::string();
@@ -217,7 +217,7 @@ void remote_pad_default() {
     g_remote_pad = "1";
     assert(render::preferred() == Api::Metal);
     choose({});
-    assert(render::requested() == Api::Metal && logged("renderer: Metal (default while the iPhone GamePad is on)"));
+    assert(render::requested() == Api::Metal && logged("renderer: Metal (default while the Phone GamePad is on)"));
     g_remote_pad = "0";  // turned off: Vulkan again
     assert(render::preferred() == Api::Vulkan);
     set_env("WWHD_REMOTE_PAD", "1");
@@ -397,6 +397,6 @@ int main() {
     registered();
     rules();
     gx2_hooks();
-    printf("renderer extensions: choice without a registration, iPhone GamePad default, Vulkan fallback, platform backend, registry rules, gx2 hooks passed\n");
+    printf("renderer extensions: choice without a registration, Phone GamePad default, Vulkan fallback, platform backend, registry rules, gx2 hooks passed\n");
     return 0;
 }

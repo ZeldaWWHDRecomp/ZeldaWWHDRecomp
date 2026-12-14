@@ -20,7 +20,7 @@ Graphics > Renderer (then the phone gets no picture, and its settings say so).
 
 ## Use it
 
-1. **The game, on the Mac:** Settings > Controls > iPhone GamePad > **Use an iPhone as the GamePad**
+1. **The game, on the Mac:** Settings > Controls > Phone GamePad > **Use a phone as the GamePad**
    (remembered). The status line below it says *Waiting for the phone*. Allow incoming connections if
    macOS asks. (`WWHD_REMOTE_PAD=1`, or `=<port>` for another UDP port, keeps it on for one launch.)
 2. **Gyro:** Settings > Controls > Gyro... > **Device gyro (phone/tablet)**.

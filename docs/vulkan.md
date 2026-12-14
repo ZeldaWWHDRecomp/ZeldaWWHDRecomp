@@ -17,7 +17,7 @@ forward to the renderer chosen once at start-up:
 3. the saved choice from **Graphics > Renderer** (`renderer` in
    `~/Library/Application Support/wwhd/display.plist`), which takes effect at the next start; the
    menu offers "Restart Now" (the game relaunches itself with the same arguments),
-4. the default: Vulkan (MoltenVK), except while the iPhone GamePad is on (Settings > Controls > iPhone
+4. the default: Vulkan (MoltenVK), except while the Phone GamePad is on (Settings > Controls > Phone
    GamePad, `remotePad` in the same file, or `WWHD_REMOTE_PAD`): then Metal, because the phone's picture is
    encoded only on the Metal path (`gfx/remote_video.mm`). This only changes the default; a choice above wins
    (`render::default_api` in `gfx/renderer.cpp`).

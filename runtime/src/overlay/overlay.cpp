@@ -2899,7 +2899,7 @@ std::atomic<bool> g_pairing_opened_menu{false};  // the dialog opened the menu: 
 // Settings' frame, over any tab: a phone waits for its code. Closes by itself once the phone paired
 // (or the code expired); "Don't pair" (or the X, a tap outside, Esc, B) refuses it.
 void remote_pad_pairing_frame() {
-    constexpr const char* kTitle = "Pair an iPhone##remotepad";
+    constexpr const char* kTitle = "Pair a phone##remotepad";
     const auto code = remote_pad::pairing_code();
     const bool open_now = ImGui::IsPopupOpen(kTitle);
     if (!code && !open_now) {
@@ -2917,7 +2917,7 @@ void remote_pad_pairing_frame() {
     }
     ImGui::PushTextWrapPos(popup::wrap_pos(28));
     ImGui::TextWrapped("%s wants to be the GamePad. Type this code in the GamePad app on the phone:",
-                       code->device.empty() ? "An iPhone" : code->device.c_str());
+                       code->device.c_str());
     ImGui::Spacing();
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 2.4f);  // the code, large enough to read from the couch
     ImGui::Text("%03u %03u", code->code / 1000, code->code % 1000);
@@ -2933,15 +2933,15 @@ void remote_pad_pairing_frame() {
     popup::end();
 }
 
-// Controls > iPhone GamePad
+// Controls > Phone GamePad
 void remote_pad_section() {
-    heading("iPhone GamePad");
+    heading("Phone GamePad");
     bool v;
-    if (check("Use an iPhone as the GamePad", remote_pad::enabled(), &v, !remote_pad::env_forced())) {
+    if (check("Use a phone as the GamePad", remote_pad::enabled(), &v, !remote_pad::env_forced())) {
         remote_pad::set_enabled(v);
         hostui::post([v] { hostui::set("remotePad", v ? "1" : "0"); });
     }
-    help("The GamePad app on an iPhone on this Wi-Fi network shows the GamePad screen and plays its sound; "
+    help("The GamePad app on a phone on this Wi-Fi network shows the GamePad screen and plays its sound; "
          "the controller attached to the phone, its touch screen and its gyro (Gyro: Device gyro) play the "
          "game. The first time, the phone pairs with a code shown here.");
     if (remote_pad::env_forced()) note("WWHD_REMOTE_PAD keeps it on.");
@@ -2958,9 +2958,9 @@ void remote_pad_section() {
         note("Connected: %s%s%s (%s).", st.device.c_str(), st.controller.empty() ? "" : " with ",
              st.controller.c_str(), what.c_str());
     } else if (st.listening && st.advertised) {
-        note("Waiting for the phone: open GamePad on the iPhone (UDP port %u).", (unsigned)st.port);
+        note("Waiting for the phone: open GamePad on the phone (UDP port %u).", (unsigned)st.port);
     } else if (st.listening) {
-        note("Waiting for the phone: open GamePad on the iPhone and enter this computer's address (UDP port %u).",
+        note("Waiting for the phone: open GamePad on the phone and enter this computer's address (UDP port %u).",
              (unsigned)st.port);
     }
     if (const size_t n = remote_pad::paired_phones()) {

@@ -51,16 +51,18 @@ what is on `devel` and not released yet (also in the
   stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
-- **iPhone GamePad on Linux, without the picture** (#1053). Settings > Controls > iPhone GamePad is now offered on
+- **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
   Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
   computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
 
 ### Changed
 - **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
   game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
-  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the iPhone GamePad is on
-  (Settings › Controls › iPhone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
-  only made by the Metal renderer; the iPhone GamePad settings say so when Vulkan is in use.
+  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the Phone GamePad is on
+  (Settings › Controls › Phone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
+  only made by the Metal renderer; the Phone GamePad settings say so when Vulkan is in use.
+- **Settings > Controls > iPhone GamePad is now Phone GamePad.** The settings, the pairing dialog and the log say
+  "phone"; the controller keeps its name, iPhone GamePad, in Controls, so saved bindings keep working.
 - **Updates recompile only the game code a release changed.** Each translated code file now declares only the
   functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
   own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it
