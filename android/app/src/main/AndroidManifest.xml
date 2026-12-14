@@ -146,6 +146,9 @@
             </intent-filter>
         </activity>
 
+        <!-- Sync folder: the copy after playing, in its own process so it can wait for the game's to end -->
+        <service android:name=".SyncFolderJob" android:process=":savesync" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- save export/import (launcher shortcuts); own process, so they can stop the game's -->
         <activity android:name=".ExportSaveActivity"
             android:label="@string/save_export"

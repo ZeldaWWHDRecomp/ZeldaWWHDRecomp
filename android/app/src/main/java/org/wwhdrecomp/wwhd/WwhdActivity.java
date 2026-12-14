@@ -583,6 +583,12 @@ public class WwhdActivity extends SDLActivity {
         if (gamePadDisplay != null) gamePadDisplay.stop();
         super.onPause();
     }
+    @Override protected void onStop() {
+        super.onStop();
+        // Sync folder: the copy after playing, once this game's process has ended (SyncFolderJob waits for it)
+        if (!isRedirectedActivity() && (getClass() == WwhdActivity.class || getClass() == QuestActivity.class))
+            SyncFolderJob.schedule(this, 5000);
+    }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (memoryPressure != null) memoryPressure.onTrimMemory(level);
@@ -717,6 +723,7 @@ public class WwhdActivity extends SDLActivity {
     }
 
     private void endApp() {
+        if (getClass() == WwhdActivity.class || getClass() == QuestActivity.class) SyncFolderJob.schedule(this, 1000);
         finishAndRemoveTask();
         System.exit(0);
     }

@@ -55,7 +55,9 @@ public class SetupActivity extends Activity {
     private volatile boolean checkingFolder;
     private String pickerJob;
     private String shaderWarmJob;
-    private static final int FOLDER = 10, ARCHIVE = 11, IMAGE = 12, DISC = 13, COMMON = 14, RESTORE = 15, SEED = 16;
+    private static final int FOLDER = 10, ARCHIVE = 11, IMAGE = 12, DISC = 13, COMMON = 14, RESTORE = 15, SEED = 16, SYNC = 17;
+    private android.widget.CheckBox syncFolder;
+    private TextView syncFolderDetail;
     static final String EXTRA_SHOW_SETUP = "org.wwhdrecomp.wwhd.SHOW_SETUP";
 
     /** A game is ready: an active phone build that needs no rebuild and no setup in progress, or the
@@ -134,10 +136,10 @@ public class SetupActivity extends Activity {
                 (state == null && Intent.ACTION_MAIN.equals(getIntent().getAction()) &&
                 !getIntent().getBooleanExtra(EXTRA_SHOW_SETUP, false) && readyToPlay())) {
             launchingGame = true;
-            CrashReports.offer(this, () -> {
+            CrashReports.offer(this, () -> syncThenPlay(() -> {
                 startActivity(QuestActivity.gameIntent(this));
                 finish();
-            });
+            }));
             return;
         }
         CrashReports.offer(this);
@@ -171,7 +173,7 @@ public class SetupActivity extends Activity {
         detail.setPadding(0, gap / 2, 0, gap);
         layout.addView(detail);
         // Play first: once a game is ready it is the main action
-        play = button(layout, getString(R.string.setup_play), () -> startActivity(QuestActivity.gameIntent(this)));
+        play = button(layout, getString(R.string.setup_play), () -> syncThenPlay(() -> startActivity(QuestActivity.gameIntent(this))));
         button(layout, "Share log", () -> LogShare.share(this));
         play.setTextSize(20);
         play.setTextColor(0xFFFFFFFF);
@@ -260,6 +262,17 @@ public class SetupActivity extends Activity {
         modelsDetail.setText(R.string.setup_models_detail);
         modelsDetail.setPadding(0, 0, 0, gap);
         layout.addView(modelsDetail);
+        // Sync folder (SyncFolder): an extra copy of the saves and randomizer settings in a folder of the player's
+        syncFolder = new android.widget.CheckBox(this);
+        syncFolder.setText(R.string.sync_folder);
+        syncFolder.setTextSize(16);
+        syncFolder.setChecked(SyncFolder.on(this));
+        syncFolder.setOnClickListener(view -> chooseSyncFolder(syncFolder.isChecked()));
+        layout.addView(syncFolder);
+        syncFolderDetail = new TextView(this);
+        syncFolderDetail.setPadding(0, 0, 0, gap);
+        layout.addView(syncFolderDetail);
+        showSyncFolder();
         details = new Button(this, null, android.R.attr.borderlessButtonStyle);
         details.setText(R.string.setup_details_show);
         layout.addView(details);
@@ -538,8 +551,110 @@ public class SetupActivity extends Activity {
         } catch (Exception failure) { actionMessage = "Cannot choose input: " + failure.getMessage(); }
     }
 
+    // ---- Sync folder (SyncFolder, SaveSync)
+    private void showSyncFolder() {
+        if (syncFolder == null) return;
+        boolean on = SyncFolder.on(this);
+        syncFolder.setChecked(on);
+        String text = getString(R.string.sync_folder_detail);
+        if (on) text += "\n" + getString(R.string.sync_folder_chosen, SyncFolder.folderName(this));
+        String last = SyncFolder.status(this);
+        if (on && !last.isEmpty()) text += "\n" + last;
+        syncFolderDetail.setText(text);
+    }
+
+    private void chooseSyncFolder(boolean on) {
+        if (!on) {
+            SyncFolder.turnOff(this);
+            android.widget.Toast.makeText(this, R.string.sync_folder_off, android.widget.Toast.LENGTH_LONG).show();
+            showSyncFolder();
+            return;
+        }
+        syncFolder.setChecked(false);  // on once a folder is chosen
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.putExtra(SetupPicker.EXTRA_SHOW_ADVANCED, true);
+        intent.putExtra(SetupPicker.EXTRA_SHOW_ADVANCED_LEGACY, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(intent, SYNC); }
+        catch (Exception failure) {
+            android.widget.Toast.makeText(this, "No folder picker: " + failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void syncFolderChosen(Uri uri) {
+        try { SyncFolder.choose(this, uri); }
+        catch (Exception failure) {
+            android.widget.Toast.makeText(this, "Cannot use this folder: " + failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            showSyncFolder();
+            return;
+        }
+        showSyncFolder();
+        // the first sync right away (an empty folder: copied out only; saves there already: the newer per file, conflicts asked)
+        syncThenPlay(null);
+    }
+
+    private volatile boolean syncing;
+
+    /** With the option on: a sync, conflicts asked, then then (null: none). It never keeps the game from starting:
+     *  any failure is a note and the game starts with the phone's saves. */
+    private void syncThenPlay(Runnable then) {
+        if (!SyncFolder.on(this) || syncing) { if (then != null) then.run(); return; }
+        syncing = true;
+        android.content.Context context = getApplicationContext();
+        new Thread(() -> {
+            SaveSync.Report[] report = new SaveSync.Report[1];
+            SyncFolder.Outcome outcome = SyncFolder.runNow(context, true, null, report);
+            runOnUiThread(() -> {
+                if (outcome == SyncFolder.Outcome.DONE && report[0] != null && !report[0].pending.isEmpty() && !isFinishing() && !isDestroyed())
+                    askConflicts(report[0].pending, 0, new java.util.HashMap<>(), then);
+                else finishSync(outcome, report[0], then);
+            });
+        }, "wwhd-sync-folder").start();
+    }
+
+    private void askConflicts(java.util.List<SaveSync.Conflict> conflicts, int i, java.util.Map<String, SaveSync.Decision> chosen, Runnable then) {
+        if (i >= conflicts.size()) {
+            android.content.Context context = getApplicationContext();
+            new Thread(() -> {
+                SaveSync.Report[] report = new SaveSync.Report[1];
+                SyncFolder.Outcome outcome = SyncFolder.runNow(context, false, chosen, report);
+                runOnUiThread(() -> finishSync(outcome, report[0], then));
+            }, "wwhd-sync-folder").start();
+            return;
+        }
+        SaveSync.Conflict c = conflicts.get(i);
+        java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance();
+        String phone = c.phoneModified > 0 ? format.format(new java.util.Date(c.phoneModified)) : "?";
+        String folder = c.folderModified > 0 ? format.format(new java.util.Date(c.folderModified)) : "?";
+        String what = c.path.endsWith("cking.sav") ? (c.pair.equals("save") ? "Your save" : "A randomized game's save") +
+            " (" + c.pair + "/" + c.path + ")" : c.pair + "/" + c.path;
+        Runnable next = () -> askConflicts(conflicts, i + 1, chosen, then);
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.sync_folder_conflict_title)
+            .setMessage(getString(R.string.sync_folder_conflict, what, phone, folder))
+            .setPositiveButton(R.string.sync_folder_keep_phone, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.PHONE)); next.run(); })
+            .setNegativeButton(R.string.sync_folder_keep_folder, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.FOLDER)); next.run(); })
+            .setNeutralButton(R.string.sync_folder_keep_both, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.BOTH)); next.run(); })
+            .setCancelable(false).show();
+    }
+
+    private void finishSync(SyncFolder.Outcome outcome, SaveSync.Report report, Runnable then) {
+        syncing = false;
+        if (report != null && (!report.ok() || !report.keptBoth.isEmpty() || then == null))
+            android.widget.Toast.makeText(this, "Sync folder: " + report.summary(), android.widget.Toast.LENGTH_LONG).show();
+        else if (outcome == SyncFolder.Outcome.BUSY && then == null)
+            android.widget.Toast.makeText(this, "Sync folder: the copy is made once the game is closed.", android.widget.Toast.LENGTH_LONG).show();
+        showSyncFolder();
+        if (then != null) then.run();
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SYNC) {
+            if (result == RESULT_OK && data != null && data.getData() != null) syncFolderChosen(data.getData());
+            else showSyncFolder();
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         try {
             actionMessage = null;
@@ -955,6 +1070,7 @@ public class SetupActivity extends Activity {
         super.onResume();
         if (status == null) return; // launcher is waiting for the crash-share decision
         refresh.run();
+        showSyncFolder();
         new Thread(() -> {
             try {
                 File job = SetupStore.current(this);

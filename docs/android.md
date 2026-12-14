@@ -191,6 +191,36 @@ the first time you see a place (on a Xiaomi 14: about 35 shader waits on a 25-pl
 1000). It takes about 40 minutes on a recent phone, longer on older ones; keep the screen on. Untick it to skip
 the step. **Cancel** stops it at any time and keeps what was prepared; ticking it again continues.
 
+### Sync folder (Syncthing and similar)
+
+Android 11 and newer hide `Android/data` from other apps, so a sync app such as Syncthing can't reach the game's
+saves there. **Keep a copy in a sync folder** in the setup app (open it with the launcher's **Game setup**
+shortcut) keeps an extra copy in a folder you choose, for example one Syncthing shares with your other devices.
+It is off until you turn it on; then choose the folder.
+
+- **What is copied:** your saves (`save/`, and each randomized game's own `save-randomizer-…` folder) and the
+  randomizer's settings for the next game (`randomizer/settings/config.yaml` and `preferences.yaml`) both ways;
+  what each randomized game was made from (`randomizer/seeds.json`, and for each game its `config.yaml`,
+  `preferences.yaml`, `last.json` with the permalink and seed, and its spoiler log) only from the phone to the
+  folder. The randomized game itself (hundreds of MB) is not copied: on another device, make it again with
+  **Randomized game…** and the permalink from `last.json` (an imported seed needs its folder imported there too).
+- **When:** before the game starts and after it has closed (Quit Game, or once Android has ended it in the
+  background), never while you play. The game always plays from the phone's own saves.
+- **Only copies.** Nothing is deleted or moved, on either side: a file you delete on one side is copied back
+  from the other. A phone file that is about to be replaced is copied to `save-sync-backups/<date>` first (the
+  last 10 are kept; you see them in the file manager's **Wind Waker HD** place).
+- **Changed on both sides** since the last sync: the setup app asks which one to keep; the other one goes to the
+  backups. When the game starts from its icon or widget there is no one to ask: the phone's is kept and the
+  folder's stays beside it as `….wwhd-conflict-<date>` (rename it back to use it). The first time, when both
+  sides already have a different save, the newer one is used and the other is kept in the backups (on the
+  phone and in the folder's `wwhd-sync-backups/`).
+- **If the folder is gone, read-only or no longer allowed,** the game starts with the phone's saves as usual and
+  says so; the setup app shows the last result under the option.
+- **Turning it off** stops syncing; both copies stay as they are.
+- **With a computer:** in the game on the computer, choose `<the folder>/save` in **Settings › Saves › Save
+  folder**; randomized saves are then in the folders beside it on both.
+- Uninstalling the app deletes the phone's saves and backups, but not the copy in the sync folder.
+
 ### Or: build it on your PC
 
 1. Install the Android SDK and NDK, JDK 17 or newer, CMake, Ninja and Python 3.
