@@ -29,6 +29,7 @@ constexpr float kMoving = 0.35f;
 std::mutex g_mu;
 Settings g_settings;
 std::atomic<bool> g_wants_device_sensors{false};
+std::atomic<bool> g_remote_paused{false};
 bool g_aiming = false;
 bool g_mouse_look = false;  // the mouse camera turns first person itself (set_mouse_look)
 int g_gyro_controllers = 0;
@@ -307,6 +308,7 @@ void device_sample(uint64_t t_ns, const float gyro[3], const float accel[3]) {
     if (g_settings.source == kDevice || (g_settings.source == kAuto && touch_play())) feed(kPhoneDevice, t_ns, g, a);
 }
 void remote_sample(uint64_t t_ns, const float gyro[3], const float accel[3], int quarter_turns) {
+    if (g_remote_paused.load(std::memory_order_relaxed)) return;
     const Vec3 gs = device_to_sdl({gyro[0], gyro[1], gyro[2]}, quarter_turns);
     const Vec3 as = device_to_sdl({accel[0], accel[1], accel[2]}, quarter_turns);
     const float g3[3] = {gs.x, gs.y, gs.z}, a3[3] = {as.x, as.y, as.z};
@@ -315,6 +317,7 @@ void remote_sample(uint64_t t_ns, const float gyro[3], const float accel[3], int
     std::lock_guard lk(g_mu);
     if (g_settings.source == kDevice || g_settings.source == kAuto) feed(kRemoteDevice, t_ns, g, a);
 }
+void set_remote_paused(bool paused) { g_remote_paused.store(paused, std::memory_order_relaxed); }
 void remote_reset() {
     std::lock_guard lk(g_mu);
     g_devices.erase(kRemoteDevice);

@@ -41,6 +41,13 @@ from the phone. Turn off *GamePad sound* in the app to hear them from the Mac ag
    list must be listed again, a typed address must answer, within 5 seconds. After **Disconnect** the
    app stays on the list.
 
+**On Linux** the same steps work without the picture (not there yet), and without Bonjour the game is
+never listed: enter the computer's address on the phone. `ip -4 addr` shows it (the `inet` line of the
+Wi-Fi or Ethernet interface, such as `inet 192.168.1.20/24`: enter `192.168.1.20`, without the `/24`).
+Allow UDP port 26770 (or your `WWHD_REMOTE_PAD` port) in the firewall: `sudo ufw allow 26770/udp` with
+ufw; with firewalld, `sudo firewall-cmd --add-port=26770/udp` (until the next reload or reboot) and
+`sudo firewall-cmd --permanent --add-port=26770/udp` (kept).
+
 Only one phone can be the GamePad at a time, and only a paired one. Pairing keeps other devices on the
 network from taking the GamePad; it is not encryption: the phone's pairing token and its input travel
 in the clear, so someone capturing your Wi-Fi traffic could copy them. Turn the option off on networks

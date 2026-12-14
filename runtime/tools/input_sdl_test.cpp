@@ -73,7 +73,8 @@ static double shortcutClock=0;
 // press; the overlay keeps the inputs it took from the settings shortcut and reports the poll as taken
 static bool platformShortcut=false,shortcutTook=false;static int platformShortcuts=0;
 namespace screenshot { bool key_down(int); }
-namespace overlay { void test_pad_values(float*){} void offer_controller_setup(const std::string&,const std::string&){} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
+static std::vector<std::string> setupOffers;
+namespace overlay { void test_pad_values(float*){} void offer_controller_setup(const std::string&,const std::string& name){setupOffers.push_back(name);} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
  void poll_controller_shortcuts(const float* v){static SettingsShortcut sc;static bool latched=false;
   using namespace input_map;bool select=v[kPadOptions]>0.5f;
   if(platformShortcut&&v[kPadLB]>0.5f&&v[kPadRB]>0.5f&&select){if(!latched){latched=true;shortcutTook=true;++platformShortcuts;}}
@@ -577,9 +578,37 @@ static int phone_test(){
  assert(c&&c->name==remote_pad::kControllerName&&c->values.size()==size_t(input_map::kPadCount)&&c->values[input_map::kPadA]==1.f);
  assert(s.buttons==input::kB);  // the bottom face button, by position (the shared bindings)
  assert(s.touch&&s.tx==.25f&&s.ty==.75f);
+ // the setup offer: on the first press after it connects, once per connection, while it is due
+ assert((setupOffers==std::vector<std::string>{remote_pad::kControllerName}));
+ p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==1);
+ auto reconnect=[&]{const auto kept=p;p=remote_pad::Pad{};s=pump();assert(!phone()&&!s.touch&&s.buttons==0);p=kept;};
+ reconnect();p.input.buttons=0;pump();assert(setupOffers.size()==1);p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==2);
+ auto m=input_map::Mapping::defaults();m.setup_declined={input_map::controller_key("",remote_pad::kControllerName)};input_map::set_current(m,false);
+ reconnect();s=pump();assert(setupOffers.size()==2&&s.buttons==input::kB);
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ // Steam's menu has the input (Gaming Mode), background option off: the phone's buttons, touch, rumble and
+ // gyro let go (its samples come from the server thread: fed here as remote_pad.cpp does)
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);
+ motion::Settings gyro;gyro.source=motion::kDevice;motion::set_settings(gyro);
+ auto turned=[t=uint64_t(0)]()mutable{motion::vpad(false);
+  for(int i=0;i<10;i++){const float g[3]={0,3,0},a[3]={0,9.81f,0};motion::remote_sample(t+=10000000,g,a,0);}
+  const auto v=motion::vpad(false);return v.gyro.x!=0||v.gyro.y!=0||v.gyro.z!=0;};
+ pump();assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();
+ assert(phone()&&phone()->values[input_map::kPadA]==0.f&&s.buttons==0&&!s.touch);
+ assert(!turned());assert(remote_pad::g_rumble_stub==0.f);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;s=pump();
+ assert(phone()->values[input_map::kPadA]==1.f&&s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();assert(s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});input_map::set_current(input_map::Mapping::defaults(),false);
+ rumble::gamepad_stop(0);pump();rumble::reset();motion::set_settings(motion::Settings{});
  p=remote_pad::Pad{};s=pump();
  assert(!phone()&&!s.touch&&s.buttons==0);
- puts("phone GamePad: listed, buttons, touch, rumble");
+ puts("phone GamePad: listed, buttons, touch, rumble, the setup offer once per connection, paused under Steam's menu (gyro and rumble too)");
  return 0;
 }
 static int home_button_test(){
