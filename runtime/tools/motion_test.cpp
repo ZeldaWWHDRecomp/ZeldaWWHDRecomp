@@ -800,5 +800,5 @@ int main() {
     test_remote_source();
     test_deck_gyro();
     puts("motion_test: aim conventions (player space, yaw, roll; SDL and Cemuhook), game reading, bias, sensitivity/invert, "
-         "mouse, device switching, phone sensor rotation/reset, the iPhone GamePad, timestamps, DSU packets and loopback, settings, Steam Deck gyro under Steam Input passed");
+         "mouse, device switching, phone sensor rotation/reset, the Phone GamePad, timestamps, DSU packets and loopback, settings, Steam Deck gyro under Steam Input passed");
 }

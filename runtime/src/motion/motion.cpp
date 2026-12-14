@@ -71,7 +71,7 @@ Clock::time_point g_stick_since{};
 
 double secs(Clock::duration d) { return std::chrono::duration<double>(d).count(); }
 std::string device_name(uint64_t id) {
-    return id == kPhoneDevice ? "this device" : id == kRemoteDevice ? "the iPhone GamePad" : id == kDsuDevice ? "the Cemuhook server" : "controller " + std::to_string((unsigned long long)id);
+    return id == kPhoneDevice ? "this device" : id == kRemoteDevice ? "the Phone GamePad" : id == kDsuDevice ? "the Cemuhook server" : "controller " + std::to_string((unsigned long long)id);
 }
 
 // a sample from `id` (g_mu held). The device the player moves turns the virtual GamePad: the active one
@@ -528,7 +528,7 @@ std::string status() {
         if (source == kDevice)
             return g_device_sensors_available ? "Device gyro ready; no motion yet (or app is in the background)."
 #ifdef __APPLE__
-                                              : "No device gyro on this host: connect the iPhone GamePad (Controls > iPhone GamePad).";
+                                              : "No device gyro on this host: connect the Phone GamePad (Controls > Phone GamePad).";
 #else
                                               : "No device gyro and accelerometer available on this host.";
 #endif

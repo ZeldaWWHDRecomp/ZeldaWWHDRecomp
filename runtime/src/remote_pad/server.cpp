@@ -233,7 +233,7 @@ void Server::run() {
                     // the saved paired phones are not read yet (pairing.h await_saved): no answer for now
                 } else if (hello && free && pairing_ && !pairing_->trusted(hello->id, hello->token)) {
                     // not paired: the computer shows a code for it, the phone asks the player for it
-                    const auto req = pairing_->request(hello->id, hello->device.empty() ? "iPhone" : hello->device, now_ms());
+                    const auto req = pairing_->request(hello->id, hello->device.empty() ? "Phone" : hello->device, now_ms());
                     if (req.fresh) {
                         log_msg("[remote pad] %s (%s) asks to pair: code shown on this computer", hello->device.c_str(),
                                 address_text(from).c_str());
@@ -248,7 +248,7 @@ void Server::run() {
                         if (state_.connected) end_session(same_peer ? "it reconnected" : "another phone took the GamePad");
                         state_.connected = true;
                         state_.session = new_session();
-                        state_.device = hello->device.empty() ? "iPhone" : hello->device;
+                        state_.device = hello->device.empty() ? "Phone" : hello->device;
                         state_.controller = hello->controller;
                         state_.info = {};
                         state_.video = hello->video;
