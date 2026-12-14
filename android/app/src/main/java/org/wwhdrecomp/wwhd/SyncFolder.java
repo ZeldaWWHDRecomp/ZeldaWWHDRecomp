@@ -107,6 +107,7 @@ final class SyncFolder {
         Context c = context.getApplicationContext();
         SaveSync.Settings settings = settings(c);
         File backupsRoot = new File(root, SaveSync.PHONE_BACKUPS);
+        SyncFolderTree[] made = new SyncFolderTree[1];
         SaveSync.Report report = SaveSync.runIfEnabled(settings, new SaveSync.Session() {
             SyncFolderTree folder;
             SyncFolderTree folder() throws IOException {
@@ -114,6 +115,7 @@ final class SyncFolder {
                     Uri tree = Uri.parse(settings.folder);
                     requireAccess(c, tree);
                     folder = new SyncFolderTree(c, tree);
+                    made[0] = folder;
                 }
                 return folder;
             }
@@ -144,6 +146,12 @@ final class SyncFolder {
         if (!report.backups.isEmpty()) {
             List<String> removed = SaveSync.prune(backupsRoot, SaveSync.KEEP_BACKUPS);
             if (!removed.isEmpty()) Log.i(TAG, "older sync backups removed: " + removed);
+        }
+        if (!report.folderBackupsMade.isEmpty() && made[0] != null) {
+            try {
+                List<String> removed = SaveSync.pruneFolder(made[0], made[0]::removeBackup, SaveSync.KEEP_BACKUPS);
+                if (!removed.isEmpty()) Log.i(TAG, "older sync backups removed in the folder: " + removed);
+            } catch (IOException failure) { Log.w(TAG, "older backups in the folder not removed", failure); }
         }
         String line = SaveFiles.stamp() + ": " + report.summary();
         Log.i(TAG, line + " pulled " + report.pulled + " pushed " + report.pushed + " backups " + report.backups +

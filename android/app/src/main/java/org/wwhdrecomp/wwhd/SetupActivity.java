@@ -627,11 +627,12 @@ public class SetupActivity extends Activity {
         java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance();
         String phone = c.phoneModified > 0 ? format.format(new java.util.Date(c.phoneModified)) : "?";
         String folder = c.folderModified > 0 ? format.format(new java.util.Date(c.folderModified)) : "?";
-        String what = c.path.endsWith("cking.sav") ? (c.pair.equals("save") ? "Your save" : "A randomized game's save") +
+        String what = c.path.endsWith("cking.sav") ? (c.pair.equals("save") ? "Your save" :
+            c.pair.startsWith("save-mod-") ? "A mod's own save" : "A randomized game's save") +
             " (" + c.pair + "/" + c.path + ")" : c.pair + "/" + c.path;
         Runnable next = () -> askConflicts(conflicts, i + 1, chosen, then);
         new android.app.AlertDialog.Builder(this).setTitle(R.string.sync_folder_conflict_title)
-            .setMessage(getString(R.string.sync_folder_conflict, what, phone, folder))
+            .setMessage(getString(c.first ? R.string.sync_folder_first : R.string.sync_folder_conflict, what, phone, folder))
             .setPositiveButton(R.string.sync_folder_keep_phone, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.PHONE)); next.run(); })
             .setNegativeButton(R.string.sync_folder_keep_folder, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.FOLDER)); next.run(); })
             .setNeutralButton(R.string.sync_folder_keep_both, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.BOTH)); next.run(); })

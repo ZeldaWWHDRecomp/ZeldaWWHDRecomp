@@ -20,7 +20,8 @@ import java.util.Map;
 
 /** The chosen sync folder (a tree from Android's folder picker, ACTION_OPEN_DOCUMENT_TREE) as a SaveSync.Tree. Every
  *  provider failure, a revoked permission included, becomes an IOException, so SaveSync leaves things as they are.
- *  Nothing here deletes, moves or renames a document. */
+ *  Nothing here deletes, moves or renames a document, except removeBackup: one of this app's own stamped folders in
+ *  wwhd-sync-backups (the oldest beyond the last 10). */
 final class SyncFolderTree implements SaveSync.Tree {
     private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
         Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED};
@@ -132,6 +133,20 @@ final class SyncFolderTree implements SaveSync.Tree {
         } finally {
             children.remove(parent);  // its size and time changed
         }
+    }
+
+    /** SaveSync.BackupRemover: wwhd-sync-backups/<stamp> only, and only a folder named like a stamp. */
+    void removeBackup(String stamp) throws IOException {
+        if (!SaveSync.isStamp(stamp)) throw new IOException("Not a backup folder: " + stamp);
+        Row backups = find(SaveSync.FOLDER_BACKUPS);
+        Row r = backups == null || !backups.directory ? null : child(backups.id, stamp);
+        if (r == null || !r.directory) return;
+        try {
+            if (!DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, r.id)))
+                throw new IOException("Cannot remove the old backup " + stamp);
+        } catch (RuntimeException | java.io.FileNotFoundException failure) {
+            throw new IOException("Cannot remove the old backup " + stamp + ": " + failure.getMessage(), failure);
+        } finally { children.remove(backups.id); }
     }
 
     private Row create(String parentId, String mime, String name) throws IOException {

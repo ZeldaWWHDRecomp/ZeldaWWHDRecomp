@@ -224,24 +224,99 @@ public final class SaveSyncTest {
             if (choice == SaveSync.Choice.FOLDER) check(somewhere(new File(e.files, SaveSync.PHONE_BACKUPS), "phone side"), "FOLDER: phone's in backups");
         }
 
-        // c) first time (no record), both have a different save: the newer wins, the older is kept on both sides
-        Device n = new Device("newer");
-        File nf = fresh("newer-folder");
+        System.out.println("PASS both changed: asked, or phone's kept with the folder's as a conflict copy");
+    }
+
+    // 4b. First sync with a different save on each side (no record): asked, like the desktop's Save folder; with no one
+    //     to ask nothing is replaced on either side, the phone's goes beside the folder's, and it stays asked
+    static void firstMeeting() throws IOException {
+        Device n = new Device("first");
+        File nf = fresh("first-folder");
         put(n.files, "save/user/cking.sav", "new game on a reinstalled phone", NEW);
         put(nf, "save/user/cking.sav", "60 hours of progress", OLD);
-        SaveSync.Report first = n.sync(nf);
-        check(first.errors.isEmpty(), "first meeting: " + first.summary());
-        check(somewhere(nf, "60 hours of progress"), "the folder's older save is still in the folder (its backups)");
-        check(somewhere(n.files, "60 hours of progress"), "... and in the phone's backups");
-        Device o = new Device("older");
-        File of = fresh("older-folder");
-        put(o.files, "save/user/cking.sav", "old phone save", OLD);
-        put(of, "save/user/cking.sav", "newer folder save", NEW);
-        o.sync(of);
-        check("newer folder save".equals(get(o.files, "save/user/cking.sav")), "first meeting: the folder's newer save comes in");
-        check(somewhere(new File(o.files, SaveSync.PHONE_BACKUPS), "old phone save"), "... the phone's older one in the backups");
-        check(somewhere(of, "old phone save"), "... and in the folder's backups");
-        System.out.println("PASS both changed: asked, or phone's kept with the folder's as a conflict copy; first meeting newer wins, other kept");
+        for (int run = 0; run < 2; run++) {  // the game's start, then the background job: the same, no churn
+            SaveSync.Report quiet = n.sync(nf);
+            check(quiet.waiting.size() == 1 && quiet.pulled.isEmpty() && quiet.pushed.isEmpty(), "first, no one to ask: waiting " + quiet.summary());
+            check("new game on a reinstalled phone".equals(get(n.files, "save/user/cking.sav")), "first: the phone's stays");
+            check("60 hours of progress".equals(get(nf, "save/user/cking.sav")), "first: the folder's save is not replaced");
+            check("new game on a reinstalled phone".equals(get(nf, "save/user/cking.sav" + SaveSync.CONFLICT + "phone")),
+                "first: the phone's is beside it in the folder");
+            check(!new File(n.files, SaveSync.PHONE_BACKUPS).exists(), "first, waiting: no backup churn on the phone");
+        }
+        for (SaveSync.Choice choice : SaveSync.Choice.values()) {
+            Device e = new Device("first-" + choice);
+            File f = fresh("first-folder-" + choice);
+            put(e.files, "save/user/cking.sav", "phone side", NEW);
+            put(f, "save/user/cking.sav", "folder side", OLD);
+            e.interactive = true;
+            SaveSync.Report asked = e.sync(f);
+            check(asked.pending.size() == 1 && asked.pending.get(0).first, "first: asked (" + choice + ")");
+            check("folder side".equals(get(f, "save/user/cking.sav")) && "phone side".equals(get(e.files, "save/user/cking.sav")),
+                "first: nothing changed while asking");
+            e.decisions.put(asked.pending.get(0).key, new SaveSync.Decision(asked.pending.get(0), choice));
+            SaveSync.Report done = e.sync(f);
+            check(done.ok() && done.pending.isEmpty(), "first: " + choice + " applied: " + done.summary());
+            String main = choice == SaveSync.Choice.FOLDER ? "folder side" : "phone side";
+            check(main.equals(get(e.files, "save/user/cking.sav")) && main.equals(get(f, "save/user/cking.sav")), "first " + choice + ": both have " + main);
+            check(somewhere(f, "folder side") && (somewhere(e.files, "phone side") || somewhere(f, "phone side")), "first " + choice + ": neither lost");
+            SaveSync.Report again = e.sync(f);
+            check(again.ok() && again.pending.isEmpty() && again.pushed.isEmpty(), "first " + choice + ": then up to date");
+        }
+        System.out.println("PASS first sync, different on each side: asked; with no one to ask nothing replaced, asked later");
+    }
+
+    // 4c. Mods' own save profiles (save-mod-<provider>-<hash>, the desktop's names) are synced like save/
+    static void profiles() throws IOException {
+        Device d = new Device("profiles");
+        File folder = fresh("profiles-folder");
+        String mine = "save-mod-story-quests-" + hex64("c"), theirs = "save-mod-x-" + hex64("d");
+        put(d.files, mine + "/user/cking.sav", "story quest save", OLD);
+        put(folder, theirs + "/user/cking.sav", "other device's mod save", OLD);
+        put(d.files, "save-mod-Bad-" + hex64("e") + "/user/cking.sav", "not a profile name", OLD);
+        put(d.files, "save-backups-mod-x-" + hex64("d") + "/1/cking.sav", "the game's own profile backups", OLD);
+        SaveSync.Report r = d.sync(folder);
+        check(r.ok(), "profiles: " + r.summary());
+        check("story quest save".equals(get(folder, mine + "/user/cking.sav")), "a profile's save copied out under its own name");
+        check("other device's mod save".equals(get(d.files, theirs + "/user/cking.sav")), "a profile from another device copied in");
+        check(!new File(folder, "save-mod-Bad-" + hex64("e")).exists() && !new File(folder, "save-backups-mod-x-" + hex64("d")).exists(),
+            "only real profile save folders");
+        System.out.println("PASS mod save profiles synced under the desktop's names");
+    }
+
+    // 4d. The desktop's "computer playing" lock: a fresh one leaves that save set alone on both sides
+    static void computerPlaying() throws IOException {
+        long now = System.currentTimeMillis() / 1000;
+        String[][] cases = {  // lock text, whether it holds
+            {"{\"machine\":\"GAMING-PC\",\"time\":" + (now - 60) + "}\n", "yes"},
+            {"{\"machine\":\"GAMING-PC\",\"time\":" + (now - 14 * 60) + "}", "yes"},
+            {"{\"machine\":\"GAMING-PC\",\"time\":" + (now - 16 * 60) + "}", "no"},   // left over from a crash
+            {"{\"machine\":\"GAMING-PC\",\"time\":" + (now + 16 * 60) + "}", "no"},   // a clock far off
+            {"{\"time\":" + now + "}", "no"},                                             // no machine: none (desktop)
+            {"not json", "no"},
+            {"{\"machine\":\"GAMING-PC\",\"time\":1.7e9}", "no"},
+        };
+        int n = 0;
+        for (String[] c : cases) {
+            Device d = new Device("lock" + n);
+            File folder = fresh("lock-folder" + n++);
+            put(d.files, "save/user/cking.sav", "base", OLD);
+            put(d.randomizer, "settings/config.yaml", "seed: 1", OLD);
+            d.sync(folder);
+            put(d.files, "save/user/cking.sav", "phone progress", OLD + 1000);
+            put(folder, "save/" + SaveSync.LOCK, c[0], 0);
+            put(d.randomizer, "settings/config.yaml", "seed: 2", OLD + 1000);
+            Map<String, String> phone = snapshot(d.files);
+            SaveSync.Report r = d.sync(folder);
+            boolean held = c[1].equals("yes");
+            check(r.computerPlaying.contains("save") == held, "lock " + c[0].trim() + " held: " + held + " " + r.summary());
+            if (held) {
+                check(snapshot(d.files).equals(phone), "computer playing: the phone's saves untouched");
+                check("base".equals(get(folder, "save/user/cking.sav")), "computer playing: the folder's save untouched");
+                check(r.summary().contains("A computer is playing from this folder"), "computer playing: said so");
+            } else check("phone progress".equals(get(folder, "save/user/cking.sav")), "no fresh lock: synced");
+            check("seed: 2".equals(get(folder, "randomizer/settings/config.yaml")), "the randomizer's settings still sync");
+        }
+        System.out.println("PASS a computer playing from the folder (fresh lock): that save set left alone");
     }
 
     // 5. The folder missing, unreadable or not writable: the phone's saves stay exactly as they are
@@ -327,6 +402,17 @@ public final class SaveSyncTest {
         List<String> removed = SaveSync.prune(backups, SaveSync.KEEP_BACKUPS);
         check(removed.size() == 4 && removed.get(0).equals("20261214-000000"), "oldest backups pruned: " + removed);
         check(new File(backups, "keep-me/note.txt").isFile() && new File(backups, "20261214-000013").isDirectory(), "others kept");
+        // the folder's wwhd-sync-backups: bounded the same way, only stamped folders
+        File fb = fresh("prune-folder/" + SaveSync.FOLDER_BACKUPS);
+        for (int i = 0; i < 13; i++) put(fb, String.format("20261214-%06d/from-folder/save/user/cking.sav", i), "f" + i, 0);
+        put(fb, "my notes/readme.txt", "the player's own", 0);
+        put(fb, "20261214-000000.txt", "a file, not a folder", 0);
+        File pruneRoot = new File(tmp, "prune-folder");
+        List<String> gone = SaveSync.pruneFolder(new SaveSync.FileTree(pruneRoot, true),
+            stamp -> delete(new File(fb, stamp)), SaveSync.KEEP_BACKUPS);
+        check(gone.size() == 3 && gone.get(0).equals("20261214-000000"), "folder backups pruned: " + gone);
+        check(new File(fb, "my notes/readme.txt").isFile() && new File(fb, "20261214-000000.txt").isFile()
+            && new File(fb, "20261214-000012").isDirectory() && !new File(fb, "20261214-000002").exists(), "folder: others kept");
         SaveSync.State s = SaveSync.State.parse(d.state, "content://test/details-folder");
         check(s.size() > 0, "record read back");
         check(SaveSync.State.parse(d.state, "content://test/another").size() == 0, "another folder: no record");
@@ -384,6 +470,9 @@ public final class SaveSyncTest {
             if (only.isEmpty() || only.contains("deletion")) deletionNeverPassedOn();
             if (only.isEmpty() || only.contains("details")) details();
             if (only.isEmpty() || only.contains("unfinished")) unfinishedWrite();
+            if (only.isEmpty() || only.contains("first")) firstMeeting();
+            if (only.isEmpty() || only.contains("profiles")) profiles();
+            if (only.isEmpty() || only.contains("lock")) computerPlaying();
             System.out.println("Sync folder: all PASS");
         } finally { delete(tmp); }
     }

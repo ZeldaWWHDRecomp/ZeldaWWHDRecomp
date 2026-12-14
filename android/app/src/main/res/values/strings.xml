@@ -139,6 +139,7 @@
     <string name="sync_folder_off">Sync folder off. Both copies stay as they are.</string>
     <string name="sync_folder_conflict_title">Changed on both sides</string>
     <string name="sync_folder_conflict">%1$s changed on this phone and in the sync folder since the last sync.\n\nOn this phone: %2$s\nIn the sync folder: %3$s\n\nWhich one do you want to keep? The other one goes to the backups (save-sync-backups on the phone, wwhd-sync-backups in the folder). Keep both: the phone keeps its own and the folder\'s stays beside it as a .wwhd-conflict copy.</string>
+    <string name="sync_folder_first">%1$s is different on this phone and in the sync folder (the first sync of this file with this folder).\n\nOn this phone: %2$s\nIn the sync folder: %3$s\n\nWhich one do you want to keep? The other one goes to the backups (save-sync-backups on the phone, wwhd-sync-backups in the folder). Keep both: the phone keeps its own and the folder\'s stays beside it as a .wwhd-conflict copy.</string>
     <string name="sync_folder_keep_phone">Keep the phone\'s</string>
     <string name="sync_folder_keep_folder">Keep the folder\'s</string>
     <string name="sync_folder_keep_both">Keep both</string>

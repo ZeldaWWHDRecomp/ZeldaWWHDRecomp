@@ -38,7 +38,9 @@ import java.util.regex.Pattern;
  *   the last synced one is copied to the folder's backups first. A copy that cannot be kept stops that file.
  * - Per file, the hash of the content last synced ({@link State}): only one side changed, that one is copied; both
  *   changed, the player is asked (interactive runs) or the phone's is kept and the folder's stays beside it as a
- *   conflict copy. The first time (no record yet), the newer file wins and the other one is kept in the backups.
+ *   conflict copy. The first time (no record yet) with a different file on each side, the player is asked; with no
+ *   one to ask nothing is replaced (the phone's goes beside the folder's as a conflict copy) until they choose.
+ * - A save set a computer is playing from (the desktop's fresh wwhd-playing.lock) is left alone on both sides.
  * - Any read or write failure leaves that file (or, for an unreadable folder, everything) as it was and is reported.
  */
 public final class SaveSync {
@@ -51,6 +53,9 @@ public final class SaveSync {
     public static final String PHONE_BACKUPS = "save-sync-backups";
     public static final String FOLDER_BACKUPS = "wwhd-sync-backups";
     public static final String CONFLICT = ".wwhd-conflict-";
+    /** The desktop's "computer playing" lock and its age limit (runtime/src/mods/save_folder.h kLockStale). */
+    public static final String LOCK = "wwhd-playing.lock";
+    public static final long LOCK_STALE = 15 * 60;
 
     // ------------------------------------------------------------------------------------------------ trees
 
@@ -158,13 +163,18 @@ public final class SaveSync {
         public final Tree phone, folder;
         public final Filter filter;
         public final boolean exportOnly;
+        /** A save set (the desktop's lock applies). */
+        public final boolean saves;
         public Pair(String id, Tree phone, Tree folder, Filter filter, boolean exportOnly) {
             this.id = id; this.phone = phone; this.folder = folder; this.filter = filter; this.exportOnly = exportOnly;
+            this.saves = filter == SAVES;
         }
     }
 
     private static final Pattern SEED = Pattern.compile("randomizer-[0-9a-f]{64}");
-    private static final Pattern SEED_SAVE = Pattern.compile("save-randomizer-[0-9a-f]{64}");
+    /** A randomized game's saves (randomizer_paths.h sibling) or a mod's own save profile (save_profile.h: "save-" and
+     *  its namespace, mod-<provider>-<64 hex>), beside save/ with the same names on the phone and on a computer. */
+    static final Pattern SAVE_SET = Pattern.compile("save-(randomizer-[0-9a-f]{64}|mod-[a-z][a-z0-9-]{0,23}-[0-9a-f]{64})");
     private static final Pattern SEED_ID = Pattern.compile("[0-9a-f]{16}");
 
     /** Temporary files, locks and other programs' conflict copies: never synced. */
@@ -202,14 +212,15 @@ public final class SaveSync {
         return p.length == 4 && p[2].equals("logs") && !directory && p[3].endsWith(".txt") && !ignored(p[3]);
     };
 
-    /** The pairs: save/ and each randomized game's save-randomizer-<hash>/ (on the phone or already in the folder)
+    /** The pairs: save/, each randomized game's save-randomizer-<hash>/ and each mod's save-mod-<...>/ (on the phone or
+     *  already in the folder)
      *  with the same names in the folder, so a computer can use <folder>/save as its save folder; randomizer null
      *  (no randomizer, or setup is running) leaves the randomizer's files out. */
     public static List<Pair> pairs(Tree phoneFiles, Tree folder, Tree randomizer) throws IOException {
         TreeSet<String> saves = new TreeSet<>();
         saves.add("save");
         for (Tree t : new Tree[] {phoneFiles, folder})
-            for (Item i : t.list("")) if (i.directory && SEED_SAVE.matcher(i.name).matches()) saves.add(i.name);
+            for (Item i : t.list("")) if (i.directory && SAVE_SET.matcher(i.name).matches()) saves.add(i.name);
         List<Pair> out = new ArrayList<>();
         for (String s : saves) out.add(new Pair(s, new SubTree(phoneFiles, s), new SubTree(folder, s), SAVES, false));
         if (randomizer != null) {
@@ -282,9 +293,11 @@ public final class SaveSync {
     public static final class Conflict {
         public final String key, pair, path, phoneHash, folderHash;
         public final long phoneModified, folderModified;
-        Conflict(String key, String pair, String path, String phoneHash, String folderHash, long phoneModified, long folderModified) {
+        /** No sync record yet (the first sync of this file): both sides had their own. */
+        public final boolean first;
+        Conflict(String key, String pair, String path, String phoneHash, String folderHash, long phoneModified, long folderModified, boolean first) {
             this.key = key; this.pair = pair; this.path = path; this.phoneHash = phoneHash; this.folderHash = folderHash;
-            this.phoneModified = phoneModified; this.folderModified = folderModified;
+            this.phoneModified = phoneModified; this.folderModified = folderModified; this.first = first;
         }
     }
 
@@ -314,14 +327,24 @@ public final class SaveSync {
         public final List<String> pulled = new ArrayList<>(), pushed = new ArrayList<>(), backups = new ArrayList<>();
         public final List<String> keptBoth = new ArrayList<>(), errors = new ArrayList<>(), notes = new ArrayList<>();
         public final List<Conflict> pending = new ArrayList<>();
+        /** First sync, different on both sides, no one to ask: nothing replaced, asked in the setup screen. */
+        public final List<String> waiting = new ArrayList<>();
+        /** Save sets a computer is playing from right now (its wwhd-playing.lock): left alone. */
+        public final List<String> computerPlaying = new ArrayList<>();
+        public final List<String> folderBackupsMade = new ArrayList<>();
         public boolean ran, folderUnavailable, stoppedEarly;
-        public boolean ok() { return errors.isEmpty() && !folderUnavailable && !stoppedEarly; }
+        public boolean ok() { return errors.isEmpty() && !folderUnavailable && !stoppedEarly && computerPlaying.isEmpty() && waiting.isEmpty(); }
         /** One short line for the player. */
         public String summary() {
             if (!ran) return "";
             if (folderUnavailable) return "Sync folder unavailable: playing with the phone's saves. " + first(errors);
             StringBuilder b = new StringBuilder();
-            if (pulled.isEmpty() && pushed.isEmpty() && pending.isEmpty() && keptBoth.isEmpty()) b.append("Up to date.");
+            if (!computerPlaying.isEmpty())
+                b.append("A computer is playing from this folder: ").append(String.join(", ", computerPlaying))
+                 .append(" not synced, playing with the phone's saves. ");
+            if (!waiting.isEmpty())
+                b.append(waiting.size()).append(" different on the phone and in the folder: both kept as they are; open Game setup to choose. ");
+            if (pulled.isEmpty() && pushed.isEmpty() && pending.isEmpty() && keptBoth.isEmpty()) { if (b.length() == 0) b.append("Up to date."); }
             else {
                 if (!pulled.isEmpty()) b.append(pulled.size()).append(" copied to the phone. ");
                 if (!pushed.isEmpty()) b.append(pushed.size()).append(" copied to the folder. ");
@@ -387,6 +410,10 @@ public final class SaveSync {
             for (Pair p : pairs) {
                 Map<String, Item> phone, folder;
                 try {
+                    if (p.saves && computerPlaying(p.folder)) {
+                        report.computerPlaying.add(p.id);
+                        continue;  // that computer may write this save set any moment: neither side is touched
+                    }
                     folder = walk(p.folder, p.filter);
                     phone = walk(p.phone, p.filter);
                 } catch (IOException | RuntimeException failure) {
@@ -404,6 +431,22 @@ public final class SaveSync {
                 }
             }
             return report;
+        }
+
+        /** The desktop's lock (mods/save_folder.h held_elsewhere): {"machine": ..., "time": seconds} in the save folder,
+         *  rewritten every 5 minutes while a computer plays; younger than 15 minutes (either way) means it plays now.
+         *  An unreadable or nameless lock counts as none, as on the desktop. (The phone never writes one.) */
+        boolean computerPlaying(Tree folder) throws IOException {
+            byte[] lock = folder.read(LOCK);
+            if (lock == null) return false;
+            String text = new String(lock, StandardCharsets.UTF_8);
+            java.util.regex.Matcher machine = Pattern.compile("\"machine\"\\s*:\\s*\"([^\"]+)\"").matcher(text);
+            java.util.regex.Matcher time = Pattern.compile("\"time\"\\s*:\\s*(-?[0-9.eE+-]+)").matcher(text);
+            if (!machine.find() || !time.find()) return false;
+            double at;
+            try { at = Double.parseDouble(time.group(1)); } catch (NumberFormatException e) { return false; }
+            double now = o.clock.getAsLong() / 1000.0;
+            return now - at < LOCK_STALE && at - now < LOCK_STALE;
         }
 
         Map<String, Item> walk(Tree t, Filter f) throws IOException {
@@ -434,6 +477,7 @@ public final class SaveSync {
                 // something to copy in. It is kept in the folder's backups all the same, then written again.
                 if (phone != null) { keepPhone(p, path, phone, hp, folder, key); return; }
                 o.folderBackups.write("unfinished/" + key, folder);
+                report.folderBackupsMade.add("unfinished/" + key);
                 state.writing.remove(key);
                 report.notes.add("unfinished copy kept in the folder's backups: " + key);
                 return;
@@ -453,18 +497,24 @@ public final class SaveSync {
             }
             if (base != null && hp.equals(base)) { pull(p, path, folder, hf, key); return; }  // only the folder's changed
             if (base != null && hf.equals(base)) { push(p, path, phone, hp, key); return; }   // only the phone's changed
-            long tp = phoneItem.modified, tf = folderItem.modified;
-            if (base == null && tp > 0 && tf > 0 && tp != tf) {
-                // first time this file is synced (no record): the newer one wins, the other is kept in the backups
-                if (tp > tf) keepPhone(p, path, phone, hp, folder, key);
-                else keepFolder(p, path, phone, folder, hf, key);
-                return;
-            }
-            Conflict c = new Conflict(key, p.id, path, hp, hf, tp, tf);
+            // both changed since the last sync, or the first sync with a different file on each side (a save from
+            // another device, like the desktop's Save folder when the chosen folder has one): the player chooses
+            Conflict c = new Conflict(key, p.id, path, hp, hf, phoneItem.modified, folderItem.modified, base == null);
             Decision d = o.decisions.get(key);
             Choice choice = d != null && d.phoneHash.equals(hp) && d.folderHash.equals(hf) ? d.choice : null;
             if (choice == null) {
                 if (o.interactive) { report.pending.add(c); return; }
+                if (c.first) {
+                    // no one to ask: nothing is replaced on either side; the phone's goes beside the folder's as a
+                    // conflict copy (outside the app too), and the setup screen asks next time
+                    String copy = path + CONFLICT + "phone";
+                    if (!hp.equals(hash(p.folder.read(copy)))) {
+                        p.folder.write(copy, phone);
+                        if (!hp.equals(hash(p.folder.read(copy)))) throw new IOException("Conflict copy not written");
+                    }
+                    report.waiting.add(key);
+                    return;
+                }
                 choice = Choice.BOTH;  // no one to ask: the phone's is kept, the folder's stays as a conflict copy
             }
             switch (choice) {
@@ -506,12 +556,13 @@ public final class SaveSync {
         void keepPhone(Pair p, String path, byte[] phone, String hp, byte[] folder, String key) throws IOException {
             // the folder's version is kept in the folder (outside the app) and on the phone before it is replaced
             o.folderBackups.write("from-folder/" + key, folder);
+            report.folderBackupsMade.add("from-folder/" + key);
             backupPhoneSide("from-folder/" + key, folder);
             push(p, path, phone, hp, key);
         }
 
         void keepFolder(Pair p, String path, byte[] phone, byte[] folder, String hf, String key) throws IOException {
-            try { o.folderBackups.write("from-phone/" + key, phone); }  // an extra copy outside the app, when the folder takes it
+            try { o.folderBackups.write("from-phone/" + key, phone); report.folderBackupsMade.add("from-phone/" + key); }  // an extra copy outside the app, when the folder takes it
             catch (IOException ignored) { report.notes.add("no copy of the phone's " + key + " in the folder's backups"); }
             pull(p, path, folder, hf, key);  // (pull keeps the phone's version in the phone's backups)
         }
@@ -547,14 +598,33 @@ public final class SaveSync {
         List<String> removed = new ArrayList<>();
         String[] names = root.list();
         if (names == null) return removed;
-        List<String> stamps = new ArrayList<>();
-        for (String n : names) if (STAMP.matcher(n).matches() && new File(root, n).isDirectory()) stamps.add(n);
-        Collections.sort(stamps);
-        for (int i = 0; i < stamps.size() - keep; i++) {
-            if (deleteTree(new File(root, stamps.get(i)))) removed.add(stamps.get(i));
-        }
+        List<String> dirs = new ArrayList<>();
+        for (String n : names) if (new File(root, n).isDirectory()) dirs.add(n);
+        for (String stamp : beyond(dirs, keep)) if (deleteTree(new File(root, stamp))) removed.add(stamp);
         return removed;
     }
+
+    /** The stamped backup folders to remove beyond keep, oldest first (only names like a stamp). */
+    public static List<String> beyond(List<String> names, int keep) {
+        List<String> stamps = new ArrayList<>();
+        for (String n : names) if (STAMP.matcher(n).matches()) stamps.add(n);
+        Collections.sort(stamps);
+        return new ArrayList<>(stamps.subList(0, Math.max(0, stamps.size() - keep)));
+    }
+
+    /** Removes one of the folder's backup folders (FOLDER_BACKUPS/<stamp>); nothing else can be named. */
+    public interface BackupRemover { void remove(String stamp) throws IOException; }
+
+    /** The folder's wwhd-sync-backups: the last keep stamped folders stay; others there (not stamped) are never touched. */
+    public static List<String> pruneFolder(Tree folder, BackupRemover remover, int keep) throws IOException {
+        List<String> names = new ArrayList<>();
+        for (Item i : folder.list(FOLDER_BACKUPS)) if (i.directory) names.add(i.name);
+        List<String> removed = new ArrayList<>();
+        for (String stamp : beyond(names, keep)) { remover.remove(stamp); removed.add(stamp); }
+        return removed;
+    }
+
+    public static boolean isStamp(String name) { return STAMP.matcher(name).matches(); }
 
     private static boolean deleteTree(File f) {
         if (Files.isSymbolicLink(f.toPath())) return f.delete();
