@@ -160,6 +160,48 @@ public final class GamePadLinkTest {
         }
     }
 
+    /** a stick dragged on the screen changes the input on every touch event (240 Hz and more): at most one
+     *  packet every MIN_INPUT_NS goes out, and the last change still does */
+    @Test public void aDragSendsAtMostOneInputEveryFewMs() throws Exception {
+        AtomicInteger buttons = new AtomicInteger();
+        GamePadLink.Source pad = source;
+        link = new GamePadLink(ID, new GamePadLink.Source() {
+            @Override public void read(Protocol.Input in) { in.buttons = buttons.get(); }
+            @Override public Protocol.ControllerInfo info() { return pad.info(); }
+        }, listener);
+        link.tickNs = 500_000_000L;  // the ticks out of the way: what goes out is the changes'
+        connect(new byte[16]);
+        reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
+        receive(Protocol.INPUT);
+        long t0 = System.nanoTime(), span = 200_000_000L;
+        Thread drag = new Thread(() -> {
+            for (int i = 1; System.nanoTime() - t0 < span; i++) {
+                buttons.set(i);
+                link.inputChanged();
+                java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
+            }
+            buttons.set(-1);
+            link.inputChanged();
+        });
+        drag.start();
+        int inputs = 0;
+        host.setSoTimeout(100);
+        try {
+            while (true) {
+                byte[] b = receive();
+                if (Protocol.type(b) != Protocol.INPUT) continue;
+                inputs++;
+                if (new Protocol.Reader(b, 26).u32() == -1) break;  // the last change arrived
+            }
+        } catch (SocketTimeoutException e) {
+            throw new AssertionError("the last change never went out (" + inputs + " inputs)");
+        }
+        drag.join();
+        long most = span / GamePadLink.MIN_INPUT_NS + 3;
+        assertTrue(inputs + " inputs in " + span / 1_000_000 + " ms, at most " + most, inputs <= most);
+        assertTrue(inputs + " inputs: changes still go out between ticks", inputs >= 10);
+    }
+
     @Test public void helloRepeatsUntilWelcome() throws Exception {
         connect(new byte[16]);
         long t0 = System.nanoTime();

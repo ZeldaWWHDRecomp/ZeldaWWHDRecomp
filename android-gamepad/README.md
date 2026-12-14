@@ -34,8 +34,9 @@ hand (a build records only its own platform's; CI runs on Linux).
 
 ## What works
 
-- Pairing, the Hello / Welcome session with keepalive and reconnect, input at 125 Hz and at once on
-  every change, ping. While connected the phone keeps Wi-Fi in its low-latency mode (a little more battery).
+- Pairing, the Hello / Welcome session with keepalive and reconnect, input at 125 Hz and at once on a
+  change, but never two packets within 4 ms (a dragged stick changes on every touch event), ping. While
+  connected the phone keeps Wi-Fi in its low-latency mode (a little more battery).
 - A controller attached to the phone (buttons by position, sticks, triggers, d-pad and hat), sent to
   the game with face names `Button A`..`Button Y` so its prompts and by-label bindings follow it.
 - An on-screen pad laid out as a Wii U GamePad in the side bars beside the GamePad screen, so the screen

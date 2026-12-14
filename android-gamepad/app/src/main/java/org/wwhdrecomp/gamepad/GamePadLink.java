@@ -40,6 +40,8 @@ final class GamePadLink {
     static final long TICK_NS = 8_000_000L, HELLO_NS = 500_000_000L, PING_NS = 500_000_000L,
             INFO_NS = 2_000_000_000L, LOST_NS = 3_000_000_000L, STATS_NS = 30_000_000_000L, ANSWER_NS = 5_000_000_000L,
             PAIR_NS = 3_000_000_000L;  // as LOST_NS: on a LAN a Pair's answer takes milliseconds
+    /** input packets are this far apart at least: a dragged stick changes the input on every touch event */
+    static final long MIN_INPUT_NS = 4_000_000L;
 
     private final byte[] phoneId;
     private final Source source;
@@ -196,10 +198,14 @@ final class GamePadLink {
                         next = Math.max(next + tickNs, now - tickNs);
                         continue;
                     }
+                    long wake = next;
                     if (changed.get() && session != 0) {
-                        info(now);
-                        input();
-                        continue;
+                        if (inputDue(now)) {
+                            info(now);
+                            input();
+                            continue;
+                        }
+                        wake = Math.min(next, lastInput + MIN_INPUT_NS);
                     }
                     buf.clear();
                     try {
@@ -210,7 +216,7 @@ final class GamePadLink {
                     } catch (PortUnreachableException e) {
                         refused = true;  // nothing listens there yet: keep saying Hello
                     }
-                    sel.select(Math.max(1, (next - now) / 1_000_000));
+                    sel.select(Math.max(1, (wake - now) / 1_000_000));
                     sel.selectedKeys().clear();
                 }
                 if (session != 0) send(Protocol.bye(session));
@@ -286,12 +292,14 @@ final class GamePadLink {
                 lastPing = now;
                 send(Protocol.ping(session, SystemClock.elapsedRealtimeNanos()));
             }
-            input();
+            if (inputDue(now)) input();  // else one went out just now
             if (BuildConfig.DEBUG && now - lastStats >= STATS_NS) {
                 lastStats = now;
                 Log.i("gamepad-link", "input gap " + inputGaps.drain(50, 99));
             }
         }
+
+        boolean inputDue(long now) { return lastInput == 0 || now - lastInput >= MIN_INPUT_NS; }
 
         /** the game hears of a new controller before its input */
         void info(long now) {
