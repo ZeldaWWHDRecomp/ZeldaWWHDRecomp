@@ -688,12 +688,23 @@ static void test_remote_source() {
     const float before=camera.yaw;
     camera.frame(vpad(false));
     assert(close_to(camera.yaw,before,1e-4f));
+    // Steam's menu closing (paused, then not) discards unread motion as a reconnect does; staying unpaused does not
+    for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,1);
+    set_remote_paused(false);
+    camera.frame(vpad(false));
+    assert(!close_to(camera.yaw,before,1e-4f));
+    for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,1);
+    set_remote_paused(true);
+    set_remote_paused(false);
+    const float resumed=camera.yaw;
+    camera.frame(vpad(false));
+    assert(close_to(camera.yaw,resumed,1e-4f));
     // other sources ignore the phone
     s.source=kController;
     set_settings(s);
     for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,0);
     camera.frame(vpad(false));
-    assert(close_to(camera.yaw,before,1e-4f));
+    assert(close_to(camera.yaw,resumed,1e-4f));
     set_settings(Settings{});
 }
 

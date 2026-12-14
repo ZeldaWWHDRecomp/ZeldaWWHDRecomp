@@ -317,7 +317,9 @@ void remote_sample(uint64_t t_ns, const float gyro[3], const float accel[3], int
     std::lock_guard lk(g_mu);
     if (g_settings.source == kDevice || g_settings.source == kAuto) feed(kRemoteDevice, t_ns, g, a);
 }
-void set_remote_paused(bool paused) { g_remote_paused.store(paused, std::memory_order_relaxed); }
+void set_remote_paused(bool paused) {
+    if (g_remote_paused.exchange(paused, std::memory_order_relaxed) && !paused) remote_reset();
+}
 void remote_reset() {
     std::lock_guard lk(g_mu);
     g_devices.erase(kRemoteDevice);
