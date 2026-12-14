@@ -1309,6 +1309,14 @@ void update(){
   for(int p=0;p<kPadCount;p++)v[p]=std::max(v[p],d[p]);
   devices.emplace_back(kPhonePad,d);
  }
+ // the phone has no SDL added event: its setup offer is due from when its controller appears
+ static bool phone_listed=false;
+ if(const bool listed=phone.connected&&phone.input.controller;listed!=phone_listed){
+  phone_listed=listed;
+  std::lock_guard lk(g_pads_mu);
+  if(listed&&input_map::setup_offer_due(current,"",remote_pad::kControllerName,false))g_offer_pending.insert(kPhonePad);
+  else g_offer_pending.erase(kPhonePad);
+ }
  // who is who (per-controller bindings, Controller details, the setup offer)
  std::vector<PadIdentity> idents;
  {std::lock_guard lk(g_pads_mu);
