@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = "org.wwhdrecomp.gamepad"
+    compileSdk 36
+    buildToolsVersion "35.0.0"
+    defaultConfig {
+        applicationId "org.wwhdrecomp.gamepad"
+        minSdk 33
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+    }
+    buildFeatures { buildConfig true }  // BuildConfig.DEBUG: the per-relayout and fps logs
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // SystemClock and friends return 0 in JVM tests instead of throwing
+    testOptions { unitTests.returnDefaultValues = true }
+    lint { abortOnError = false }
+    sourceSets {
+        main.java.srcDir(layout.buildDirectory.dir('shared/main'))
+        test.java.srcDir(layout.buildDirectory.dir('shared/test'))
+    }
+}
+
+// the game app's touch layout model and stick, compiled from its own source (android/app), and their checks
+def sharedMain = tasks.register('sharedTouchSources', Sync) {
+    from('../../android/app/src/main/java') {
+        include 'org/wwhdrecomp/wwhd/TouchLayout.java', 'org/wwhdrecomp/wwhd/TouchPresets.java',
+            'org/wwhdrecomp/wwhd/TouchStick.java'
+    }
+    into layout.buildDirectory.dir('shared/main')
+}
+def sharedTest = tasks.register('sharedTouchTests', Sync) {
+    from('../../tools/android') { include 'TouchLayoutTest.java', 'TouchPresetsTest.java', 'TouchStickTest.java' }
+    into layout.buildDirectory.dir('shared/test/org/wwhdrecomp/wwhd')
+}
+tasks.named('preBuild') { dependsOn sharedMain, sharedTest }
+// ManifestTest reads them
+tasks.withType(Test).configureEach {
+    inputs.files('src/main/AndroidManifest.xml', 'src/main/res/xml/data_extraction_rules.xml')
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
