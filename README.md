@@ -913,12 +913,14 @@ cmake -S . -B build/decomp && cmake --build build/decomp --target wwhd -j 4
 ./build/decomp/wwhd
 ```
 
-**In setup (macOS):** tick "Also build the decomp version" in the setup
-window, or run `tools/Setup in Terminal.command --decomp`. Setup builds the normal game first, then a second
-version in which the decompiled game functions run as compiled source, in the decomp build's fast mode
-(about 40 to 80 minutes more on a busy Mac, less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). It starts with Vulkan (MoltenVK), where its
-native renderer helps; the normal game keeps Metal. Start it with "Start the decomp version instead of the normal game"
-in setup, or once with `Wind Waker HD --decomp`.
+**In setup:** choose **Decomp version** under "Which version of the game to build" in the setup window, or run
+setup in a terminal with `--decomp` (`tools/Setup in Terminal.command`, `tools/setup-in-terminal.sh` or
+`tools\Setup in a console window.bat`); `--recomp` goes back to the recompiled version. Setup keeps one version at a
+time: switching runs setup again with the other choice, and the decomp's downloaded source and compiled parts stay
+cached, so switching back is quicker. It builds the decomp build's fast mode (about 40 to 80 minutes on a busy Mac,
+less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). On macOS it
+starts with Vulkan (MoltenVK), where its native renderer helps, unless you chose a renderer in Graphics ›
+Renderer; the recompiled version keeps Metal.
 
 What runs decompiled, the current status and how it is compared with the normal build:
 [docs/decomp-build.md](docs/decomp-build.md).
