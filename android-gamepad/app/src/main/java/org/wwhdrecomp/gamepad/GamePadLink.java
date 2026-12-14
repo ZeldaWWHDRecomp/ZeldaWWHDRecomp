@@ -43,6 +43,24 @@ final class GamePadLink {
         boolean show(FrameAssembler.Frame f);
     }
 
+    /** The GamePad speaker. Called on the link thread. */
+    interface Sound {
+        void push(Protocol.AudioPiece p);
+        /** every tick: the output stops a while after the pieces do */
+        void tick(long nowNs);
+        /** disconnected, a new session, or sound switched off */
+        void reset();
+    }
+
+    /** The GamePad motor. Called on the link thread. */
+    interface Rumble {
+        void set(int seq, int level);
+        /** every tick: a strength no longer refreshed stops */
+        void tick();
+        /** disconnected or a new session: still, and any sequence number is next */
+        void reset();
+    }
+
     record Address(String host, int port) {}
 
     static final long TICK_NS = 8_000_000L, HELLO_NS = 500_000_000L, PING_NS = 500_000_000L,
@@ -55,17 +73,21 @@ final class GamePadLink {
     private final Source source;
     private final Listener listener;
     private final Display display;
-    private volatile boolean video;
+    private final Sound sound;
+    private final Rumble rumble;
+    private volatile boolean video, audio;
     volatile long tickNs = TICK_NS;  // tests lengthen it, before connect
     volatile long pairNs = PAIR_NS;  // tests shorten it, before connect
     private volatile Connection current;
 
-    /** display: null asks the game for no picture */
-    GamePadLink(byte[] phoneId, Source source, Listener listener, Display display) {
+    /** display: null asks the game for no picture; sound (setAudio turns it on) and rumble: may be null */
+    GamePadLink(byte[] phoneId, Source source, Listener listener, Display display, Sound sound, Rumble rumble) {
         this.phoneId = phoneId;
         this.source = source;
         this.listener = listener;
         this.display = display;
+        this.sound = sound;
+        this.rumble = rumble;
         video = display != null;
     }
 
@@ -137,6 +159,17 @@ final class GamePadLink {
         video = on;
         post(c -> {
             c.assembler = new FrameAssembler();
+            if (c.session != 0) c.hello();
+        });
+    }
+
+    /** the GamePad speaker here or on the computer: a Hello with the same nonce tells the game, which then plays
+     *  only the TV mix itself */
+    void setAudio(boolean on) {
+        if (sound == null) return;
+        audio = on;
+        post(c -> {
+            if (!on) sound.reset();
             if (c.session != 0) c.hello();
         });
     }
@@ -249,6 +282,8 @@ final class GamePadLink {
             } catch (IOException | RuntimeException e) {
                 fail(Messages.problem(e), e.getMessage() != null ? e.getMessage() : e.toString());
             }
+            if (sound != null) sound.reset();
+            if (rumble != null) rumble.reset();
         }
 
         void fail(Messages.Problem p, String detail) {
@@ -270,6 +305,16 @@ final class GamePadLink {
                 if (video && session != 0 && v.session() == session) video(v);
                 return;
             }
+            Protocol.AudioPiece a = Protocol.audio(b);
+            if (a != null) {
+                if (audio && session != 0 && a.session() == session) sound.push(a);
+                return;
+            }
+            Protocol.Rumble m = Protocol.rumble(b);
+            if (m != null) {
+                if (rumble != null && session != 0 && m.session() == session) rumble.set(m.seq(), m.level());
+                return;
+            }
             Protocol.Welcome w;
             Protocol.PairingReply pr;
             Protocol.Paired pd;
@@ -282,6 +327,8 @@ final class GamePadLink {
                     sentInfo = null;
                     assembler = new FrameAssembler();
                     if (display != null) display.reset();
+                    if (sound != null) sound.reset();
+                    if (rumble != null) rumble.reset();
                 }
                 session = w.session();
                 lastWelcome = now;
@@ -313,9 +360,11 @@ final class GamePadLink {
             }
         }
 
-        void hello() { send(Protocol.hello(nonce, device, controller, video, false, phoneId, token)); }
+        void hello() { send(Protocol.hello(nonce, device, controller, video, audio, phoneId, token)); }
 
         void tick(long now) {
+            if (sound != null) sound.tick(now);
+            if (rumble != null) rumble.tick();
             if (session != 0 && now - lastWelcome > LOST_NS) {
                 session = 0;
                 lastInput = 0;

@@ -49,7 +49,7 @@ public final class GamePadLinkTest {
             @Override public void state(GamePadLink.State s, String text, int attempts) { states.add(s + " " + text); }
             @Override public void paired(String label, byte[] token) { pairedToken = token; }
         };
-        link = new GamePadLink(ID, source, listener, null);
+        link = new GamePadLink(ID, source, listener, null, null, null);
     }
 
     @After public void tearDown() {
@@ -157,7 +157,7 @@ public final class GamePadLinkTest {
                 shown.add(f);
                 return !refuse.get();
             }
-        });
+        }, null, null);
         connect(new byte[16]);
         byte[] hello = receive(Protocol.HELLO);
         assertEquals(Protocol.WANTS_VIDEO, hello[7]);
@@ -199,13 +199,89 @@ public final class GamePadLinkTest {
         assertNull(shown.poll(300, TimeUnit.MILLISECONDS));
     }
 
+    static byte[] audio(int session, int seq, int... samples) {
+        Protocol.Writer w = new Protocol.Writer(Protocol.AUDIO, session, 0);
+        w.u32(seq); w.u8(0); w.u8(0); w.u16(samples.length / 2);
+        for (int v : samples) w.u16(v);
+        return w.bytes();
+    }
+
+    @Test public void soundReachesTheSpeakerAndTheSwitchSaysHelloAgain() throws Exception {
+        LinkedBlockingQueue<Object> heard = new LinkedBlockingQueue<>();
+        AtomicInteger ticks = new AtomicInteger();
+        link = new GamePadLink(ID, source, listener, null, new GamePadLink.Sound() {
+            @Override public void push(Protocol.AudioPiece p) { heard.add(p.seq()); }
+            @Override public void tick(long nowNs) { ticks.incrementAndGet(); }
+            @Override public void reset() { heard.add("reset"); }
+        }, null);
+        link.setAudio(true);
+        connect(new byte[16]);
+        byte[] hello = receive(Protocol.HELLO);
+        assertEquals(Protocol.WANTS_AUDIO, hello[7]);
+        int n = nonce(hello);
+        reply(welcome(0x1234, n, "Host"));
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));  // a new session
+        receive(Protocol.INPUT);
+
+        reply(audio(0x9999, 1, 5, 6));  // another session's: ignored
+        reply(audio(0x1234, 7, 5, 6));
+        assertEquals(7, heard.poll(2, TimeUnit.SECONDS));
+        assertTrue(ticks.get() > 0);
+
+        // sound off: the speaker stops, the same Hello without the flag, and pieces are no longer taken
+        link.setAudio(false);
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));
+        hello = receive(Protocol.HELLO);
+        assertEquals(n, nonce(hello));
+        assertEquals(0, hello[7]);
+        reply(audio(0x1234, 8, 5, 6));
+        assertNull(heard.poll(300, TimeUnit.MILLISECONDS));
+
+        link.setAudio(true);
+        hello = receive(Protocol.HELLO);
+        assertEquals(Protocol.WANTS_AUDIO, hello[7]);
+        reply(audio(0x1234, 9, 5, 6));
+        assertEquals(9, heard.poll(2, TimeUnit.SECONDS));
+        link.disconnect();
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));
+    }
+
+    static byte[] rumble(int session, int seq, int level) {
+        Protocol.Writer w = new Protocol.Writer(Protocol.RUMBLE, session, 0);
+        w.u32(seq); w.u8(level);
+        return w.bytes();
+    }
+
+    @Test public void rumbleReachesTheMotorForThisSessionOnly() throws Exception {
+        LinkedBlockingQueue<String> felt = new LinkedBlockingQueue<>();
+        link = new GamePadLink(ID, source, listener, null, null, new GamePadLink.Rumble() {
+            @Override public void set(int seq, int level) { felt.add(seq + ":" + level); }
+            @Override public void tick() {}
+            @Override public void reset() { felt.add("reset"); }
+        });
+        connect(new byte[16]);
+        int n = nonce(receive(Protocol.HELLO));
+        reply(rumble(0x1234, 1, 99));  // before the Welcome: no session yet
+        reply(welcome(0x1234, n, "Host"));
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        receive(Protocol.INPUT);
+        reply(rumble(0x9999, 2, 50));  // another session's
+        reply(rumble(0x1234, 3, 200));
+        assertEquals("3:200", felt.poll(2, TimeUnit.SECONDS));
+        reply(welcome(0x5678, n, "Host"));  // the game restarted: still
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        link.disconnect();
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        assertNull(felt.poll(300, TimeUnit.MILLISECONDS));
+    }
+
     @Test public void aChangeIsSentAtOnceNotAtTheNextTick() throws Exception {
         AtomicInteger buttons = new AtomicInteger();
         GamePadLink.Source pad = source;
         link = new GamePadLink(ID, new GamePadLink.Source() {
             @Override public void read(Protocol.Input in) { in.buttons = buttons.get(); }
             @Override public Protocol.ControllerInfo info() { return pad.info(); }
-        }, listener, null);
+        }, listener, null, null, null);
         link.tickNs = 500_000_000L;  // a change right after a tick is then half a second from the next one
         connect(new byte[16]);
         reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
@@ -228,7 +304,7 @@ public final class GamePadLinkTest {
         link = new GamePadLink(ID, new GamePadLink.Source() {
             @Override public void read(Protocol.Input in) { in.buttons = buttons.get(); }
             @Override public Protocol.ControllerInfo info() { return pad.info(); }
-        }, listener, null);
+        }, listener, null, null, null);
         link.tickNs = 500_000_000L;  // the ticks out of the way: what goes out is the changes'
         connect(new byte[16]);
         reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));

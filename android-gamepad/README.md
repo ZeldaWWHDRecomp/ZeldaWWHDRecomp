@@ -54,21 +54,28 @@ hand (a build records only its own platform's; CI runs on Linux).
   GamePad's shape and as large as the screen allows, with the on-screen pad drawn over it. A lost piece
   drops frames until the next keyframe, which the phone asks for (as the iPhone does; ios/README.md).
   **Picture off** stops the stream.
+- The GamePad speaker plays on the phone, through a 40 ms jitter buffer and a low-latency output, and the
+  game then plays only the TV mix itself, as a Wii U does.
+- Rumble: the GamePad's motor, on the attached controller's vibrator when it has one, else on the phone's,
+  at the game's strength where the vibrator can vary it. A strength the game stops refreshing stops after
+  250 ms, as on the iPhone.
 - A short haptic tick on each button press (the phone's own touch feedback setting applies).
 - The GamePad touch screen: a finger that lands on the picture but on no pad control touches the game's
   screen there; dragged off the picture it stays at the edge.
 
 ## Next
 
-The GamePad speaker and rumble, a menu and settings, and keeping the session for a while after leaving the
-app; then gyro, the game's text prompts, the boot image, finding games over NSD, and a latency readout.
+A menu and settings, and keeping the session for a while after leaving the app; then gyro, the game's text
+prompts, the boot image, finding games over NSD, and a latency readout.
 
 Tests: `ProtocolTest` checks the packets against the same reference bytes as the iPhone's
 `ProtocolTests.swift` and `VideoTests.swift`; `FrameAssemblerTest` is `VideoTests.swift`'s frame cases;
 `H264Test` covers the AVCC to Annex-B step; `FrameQueueTest` the frames handed to the decoder's thread;
-`SamplesTest` the latency log's percentiles; `ManifestTest` the manifest switches the code relies on;
-`MessagesTest` what a failure or pairing says; `GamePadLinkTest` runs the link against a fake game over
-loopback; `PadStateTest` the controller and pad input; `LayoutTest` the top bar's touch targets;
-`PadControlsTest` and `PictureViewTest` the pad's layout, touch areas and the picture's place. The game
-app's `TouchLayout`, `TouchPresets` and `TouchStick` are compiled from `android/` (see `app/build.gradle`)
-and `SharedTouchTest` runs their checks from `tools/android`.
+`SpeakerTest` is `SpeakerTests.swift` (audio packets and the jitter buffer); `RumblePlayerTest` the
+motor's rules from `Haptics.swift`; `SamplesTest` the latency log's percentiles; `ManifestTest`
+the manifest switches the code relies on; `MessagesTest` what a failure or pairing says; `GamePadLinkTest`
+runs the link against a fake game over loopback; `PadStateTest` the controller and pad input;
+`LayoutTest` the top bar's touch targets; `PadControlsTest` and `PictureViewTest` the pad's layout, touch
+areas and the picture's place. The
+game app's `TouchLayout`, `TouchPresets` and `TouchStick` are compiled from `android/` (see
+`app/build.gradle`) and `SharedTouchTest` runs their checks from `tools/android`.

@@ -153,6 +153,13 @@ public final class ProtocolTest {
         assertNull(Protocol.video(Protocol.bye(1)));
     }
 
+    /** VideoTests.swift testRumblePacketMatchesTheGame: encode_rumble(0xA1B2C3D4, 77, 200) */
+    @Test public void rumble() {
+        assertEquals(new Protocol.Rumble(0xA1B2C3D4, 77, 200), Protocol.rumble(hex("5757475001000700d4c3b2a14d000000c8")));
+        assertNull(Protocol.rumble(hex("5757475001000700d4c3b2a14d000000")));  // short
+        assertNull(Protocol.rumble(Protocol.bye(1)));
+    }
+
     @Test public void bye() {
         assertArrayEquals(hex("5757475001000400d4c3b2a1"), Protocol.bye(0xA1B2C3D4));
     }

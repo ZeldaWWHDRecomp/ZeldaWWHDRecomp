@@ -8,6 +8,12 @@ import android.hardware.input.InputManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CombinedVibration;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.VibratorManager;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -32,8 +38,11 @@ import android.window.OnBackInvokedDispatcher;
 public final class MainActivity extends Activity implements GamePadLink.Listener, InputManager.InputDeviceListener {
     private final PadState pad = new PadState();
     private final VideoDecoder decoder = new VideoDecoder();
+    private final RumblePlayer rumble = new RumblePlayer(this::vibrate, System::nanoTime);
     private final OnBackInvokedCallback back = this::askDisconnect;
     private Dialog dialog;
+    private Handler rumbleThread;
+    private VibratorManager vibrating;  // the rumble thread's
     private boolean pictureOn = true;
     private PictureView picture;
     private Button pictureToggle;
@@ -54,7 +63,11 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         setContentView(R.layout.main);
         prefs = getSharedPreferences("gamepad", MODE_PRIVATE);
-        link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder);
+        HandlerThread t = new HandlerThread("gamepad-rumble");
+        t.start();
+        rumbleThread = new Handler(t.getLooper());
+        link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder, new Speaker(), rumble);
+        link.setAudio(true);
         pad.onChange(link::inputChanged);
         wifiLock = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "gamepad-link");
         wifiLock.setReferenceCounted(false);
@@ -128,6 +141,8 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         link.disconnect();
         decoder.quit();
+        rumbleThread.post(() -> vibrate(0));
+        rumbleThread.getLooper().quitSafely();
         super.onDestroy();
     }
 
@@ -185,6 +200,36 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
             .setPositiveButton("Disconnect", (d, w) -> disconnect(""))
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    /** the link thread: the vibrator calls go to their own thread */
+    private void vibrate(int level) {
+        rumbleThread.post(() -> {
+            VibratorManager m = level > 0 ? motor() : vibrating;
+            if (vibrating != null && vibrating != m) vibrating.cancel();
+            vibrating = m;
+            if (m == null) return;
+            if (level == 0) {
+                m.cancel();
+                return;
+            }
+            boolean amplitude = true;
+            for (int id : m.getVibratorIds()) amplitude &= m.getVibrator(id).hasAmplitudeControl();
+            // Android cannot change a running vibration's strength: each new level starts one that repeats
+            VibrationEffect e = VibrationEffect.createWaveform(new long[] {1000},
+                    new int[] {amplitude ? level : VibrationEffect.DEFAULT_AMPLITUDE}, 0);
+            m.vibrate(CombinedVibration.createParallel(e),
+                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build());
+        });
+    }
+
+    private VibratorManager motor() {
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d != null && !d.isVirtual() && fromPad(d.getSources()) && d.getVibratorManager().getVibratorIds().length > 0)
+                return d.getVibratorManager();
+        }
+        return getSystemService(VibratorManager.class);
     }
 
     private void submitCode() {
