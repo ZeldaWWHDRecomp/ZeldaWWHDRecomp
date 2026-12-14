@@ -14,8 +14,12 @@ final class Protocol {
     static final int DEFAULT_PORT = 26770;
     static final int HEADER_SIZE = 12;
     static final int INPUT_SIZE = 78;
+    static final int VIDEO_HEADER_SIZE = HEADER_SIZE + 22;
     static final int MAX_NAME = 63;
     static final int MAX_DATAGRAM = 1400;
+    static final int MAX_VIDEO_PAYLOAD = MAX_DATAGRAM - VIDEO_HEADER_SIZE;
+    /** a frame of more pieces is refused: 2 MiB of AVCC, many times a 1280x720 keyframe */
+    static final int MAX_VIDEO_PIECES = ((2 << 20) + MAX_VIDEO_PAYLOAD - 1) / MAX_VIDEO_PAYLOAD;
 
     static final int HELLO = 1, WELCOME = 2, INPUT = 3, BYE = 4, VIDEO = 5, KEYFRAME = 6, RUMBLE = 7, AUDIO = 8,
             PAIRING = 9, PAIR = 10, PAIRED = 11, PING = 12, PONG = 13, TEXT = 14, TEXT_INPUT = 15,
@@ -63,6 +67,9 @@ final class Protocol {
     record PairingReply(int nonce, int state, int attempts) {}
     record Paired(int nonce, byte[] token) {}
     record Pong(int session, long phoneNs, long computerNs) {}
+    /** One piece of an encoded frame (H.264, AVCC; protocol.h kVideo). frame: +1 per frame, wraps. */
+    record VideoPiece(int session, int frame, int index, int count, boolean key, long timeNs, int width, int height,
+                      byte[] payload) {}
 
     static byte[] hello(int nonce, String device, String controller, boolean video, boolean audio, byte[] id, byte[] token) {
         Writer w = new Writer(HELLO, 0, (video ? WANTS_VIDEO : 0) | (audio ? WANTS_AUDIO : 0));
@@ -92,6 +99,8 @@ final class Protocol {
     }
 
     static byte[] bye(int session) { return new Writer(BYE, session, 0).bytes(); }
+
+    static byte[] keyframeRequest(int session) { return new Writer(KEYFRAME, session, 0).bytes(); }
 
     static byte[] ping(int session, long phoneNs) {
         Writer w = new Writer(PING, session, 0);
@@ -149,6 +158,20 @@ final class Protocol {
         Reader r = new Reader(b, HEADER_SIZE);
         long phone = r.u64(), computer = r.u64();
         return r.ok ? new Pong(session(b), phone, computer) : null;
+    }
+
+    static VideoPiece video(byte[] b) {
+        if (b.length < VIDEO_HEADER_SIZE || type(b) != VIDEO) return null;
+        Reader r = new Reader(b, HEADER_SIZE);
+        int frame = r.u32(), index = r.u16(), count = r.u16();
+        boolean key = (r.u8() & 1) != 0;
+        r.u8();
+        long time = r.u64();
+        int width = r.u16(), height = r.u16();
+        if (!r.ok || count == 0 || index >= count || count > MAX_VIDEO_PIECES
+                || b.length - VIDEO_HEADER_SIZE > MAX_VIDEO_PAYLOAD) return null;
+        return new VideoPiece(session(b), frame, index, count, key, time, width, height,
+                Arrays.copyOfRange(b, VIDEO_HEADER_SIZE, b.length));
     }
 
     /** -1..1 to int16 (NaN: 0), rounded half away from zero as the game's std::lround */

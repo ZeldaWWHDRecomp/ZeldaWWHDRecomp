@@ -33,8 +33,14 @@
             android:id="@+id/link_status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
             android:textColor="#DDFFFFFF"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/picture_toggle"
+            style="@style/BarButton"
+            android:text="Picture off" />
     </LinearLayout>
 
     <LinearLayout

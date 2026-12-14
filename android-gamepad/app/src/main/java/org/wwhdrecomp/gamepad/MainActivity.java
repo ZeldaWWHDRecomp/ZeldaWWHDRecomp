@@ -15,11 +15,14 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -28,9 +31,12 @@ import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity implements GamePadLink.Listener, InputManager.InputDeviceListener {
     private final PadState pad = new PadState();
+    private final VideoDecoder decoder = new VideoDecoder();
     private final OnBackInvokedCallback back = this::askDisconnect;
     private Dialog dialog;
+    private boolean pictureOn = true;
     private PictureView picture;
+    private Button pictureToggle;
     private SharedPreferences prefs;
     private GamePadLink link;
     private WifiManager.WifiLock wifiLock;
@@ -48,13 +54,28 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         setContentView(R.layout.main);
         prefs = getSharedPreferences("gamepad", MODE_PRIVATE);
-        link = new GamePadLink(Pairing.phoneId(prefs), pad, this);
+        link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder);
         pad.onChange(link::inputChanged);
         wifiLock = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "gamepad-link");
         wifiLock.setReferenceCounted(false);
         padView = findViewById(R.id.pad);
         padView.setState(pad);
         picture = findViewById(R.id.picture);
+        picture.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(SurfaceHolder h) {
+                h.getSurface().setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);  // the game's rate
+                decoder.setSurface(h.getSurface());
+            }
+            @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {}
+            @Override public void surfaceDestroyed(SurfaceHolder h) { decoder.setSurface(null); }
+        });
+        pictureToggle = findViewById(R.id.picture_toggle);
+        pictureToggle.setOnClickListener(v -> {
+            pictureOn = !pictureOn;
+            link.setVideo(pictureOn);
+            pictureToggle.setText(pictureOn ? "Picture off" : "Picture on");
+            picture.setVisibility(pictureOn ? View.VISIBLE : View.GONE);
+        });
         connectPanel = findViewById(R.id.connect_panel);
         bar = findViewById(R.id.bar);
         pairPanel = findViewById(R.id.pair_panel);
@@ -106,6 +127,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     @Override protected void onDestroy() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         link.disconnect();
+        decoder.quit();
         super.onDestroy();
     }
 
@@ -196,7 +218,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         if (padShown) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
         else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
         padView.setVisibility(padShown ? View.VISIBLE : View.GONE);
-        picture.setVisibility(padShown ? View.VISIBLE : View.GONE);
+        picture.setVisibility(padShown && pictureOn ? View.VISIBLE : View.GONE);
         bar.setVisibility(padShown ? View.VISIBLE : View.GONE);
         connectPanel.setVisibility(padShown ? View.GONE : View.VISIBLE);
         pairPanel.setVisibility(pairing ? View.VISIBLE : View.GONE);
