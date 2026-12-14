@@ -55,11 +55,12 @@ struct Buttons {
     const ButtonView& operator[](Button i) const { return b[i]; }
 };
 
-// The item numbers the boat allows (dMeter_xyAlpha's ship list): sails, telescope, Wind Waker, the
-// hooks, the boomerang, the bottles' contents, the Picto Boxes, armour, bait, bows, bombs
+// The item numbers the boat allows (dMeter_itemAlphaCheckHD 02592144, the ship case): sails, telescope, Wind Waker,
+// the hooks, the boomerang, the bottles' contents, the Picto Boxes, armour, the Bait Bag, All-Purpose Bait and Hyoi
+// Pear (0x82/0x83, #1051), bows, bombs
 inline bool ship_item(uint8_t item) {
-    static constexpr uint8_t kShip[] = {0x78, 0x77, 0x20, 0x22, 0x25, 0x2D, 0x21, 0x23, 0x26, 0x2A, 0x2C, 0x27, 0x35,
-                                        0x36, 0x31, 0x2F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59};
+    static constexpr uint8_t kShip[] = {0x78, 0x77, 0x20, 0x22, 0x25, 0x2D, 0x21, 0x23, 0x26, 0x2A, 0x2C, 0x82, 0x83,
+                                        0x27, 0x35, 0x36, 0x31, 0x2F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59};
     for (uint8_t i : kShip)
         if (i == item) return true;
     return false;

@@ -397,6 +397,9 @@ static void item_rules() {
     c.player_status0 = 0;
     c.minigame = 1;  // the sailing minigame: sails and the telescope
     assert(item_usable(c, kItemSail) && item_usable(c, kItemTelescope) && !item_usable(c, kItemBow));
+    c.minigame = 0;
+    c.player_status0 = kSt0ShipRide;  // on the boat: bait and Hyoi Pear stay (#1051), the Deku Leaf doesn't
+    assert(item_usable(c, 0x82) && item_usable(c, 0x83) && item_usable(c, 0x2C) && !item_usable(c, kItemDekuLeaf));
 }
 
 // P6: the on-screen Jump and Moon jump buttons
