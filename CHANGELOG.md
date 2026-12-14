@@ -56,6 +56,11 @@ what is on `devel` and not released yet (also in the
   computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
 
 ### Changed
+- **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
+  game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
+  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the iPhone GamePad is on
+  (Settings › Controls › iPhone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
+  only made by the Metal renderer; the iPhone GamePad settings say so when Vulkan is in use.
 - **Updates recompile only the game code a release changed.** Each translated code file now declares only the
   functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
   own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it

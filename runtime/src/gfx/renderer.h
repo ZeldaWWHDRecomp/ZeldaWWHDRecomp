@@ -7,7 +7,8 @@
 //   --renderer=metal|vulkan (or --renderer metal|vulkan)   command line
 //   WWHD_RENDERER_RUNTIME=metal|vulkan                      environment (tests)
 //   Graphics > Renderer                                     saved setting (display.plist, "renderer")
-//   Metal                                                   default
+//   default (default_api in renderer.cpp): with both renderers Vulkan (MoltenVK), but Metal while the
+//   iPhone GamePad is on (WWHD_REMOTE_PAD or "remotePad": its picture needs Metal); else the one built in
 // If Vulkan cannot start (no Vulkan loader / MoltenVK / suitable device), the game starts with Metal
 // and says why (log, window title, a sheet on the TV window).
 // A platform port can add its own renderer as Api::Platform (renderer_ext.h).

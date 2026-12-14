@@ -2945,6 +2945,12 @@ void remote_pad_section() {
          "the controller attached to the phone, its touch screen and its gyro (Gyro: Device gyro) play the "
          "game. The first time, the phone pairs with a code shown here.");
     if (remote_pad::env_forced()) note("WWHD_REMOTE_PAD keeps it on.");
+    // the phone's picture is encoded on the Metal path only (gfx/remote_video.mm); while the option is on, Metal is
+    // the default renderer (render::default_api), but a chosen Vulkan stays
+    if (render::can_choose() && remote_pad::enabled() && render::active() == render::Api::Vulkan)
+        note(render::preferred() == render::Api::Metal
+                 ? "The phone shows the GamePad picture only with Metal: the game uses Metal from the next start."
+                 : "The phone shows the GamePad picture only with Metal (Graphics > Renderer); controls and sound work with Vulkan.");
     const remote_pad::Status st = remote_pad::status();
     if (st.connected) {
         std::string what = st.video ? "the GamePad screen" : "no picture";
