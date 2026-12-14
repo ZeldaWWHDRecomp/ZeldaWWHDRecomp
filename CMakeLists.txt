@@ -3261,6 +3261,7 @@ if(WWHD_SDL_HOST)
   add_test(NAME sdl_deck_gyro COMMAND input_sdl_test --deck-gyro)  # issue #566: Steam Deck gyro under Steam Input
   add_test(NAME sdl_steam_overlay COMMAND input_sdl_test --steam-overlay)  # issue #757: Steam's menus over the game (Gaming Mode)
   add_test(NAME sdl_home_button COMMAND input_sdl_test --home-button)  # issue #757: Steam's Home / Guide button in Gaming Mode
+  add_test(NAME sdl_phone_gamepad COMMAND input_sdl_test --phone)
 endif()
 # Issue #757: the Steam overlay watcher over its X connection, against a stand-in libxcb (no X server needed)
 if(WWHD_SDL_HOST AND UNIX AND NOT ANDROID)
