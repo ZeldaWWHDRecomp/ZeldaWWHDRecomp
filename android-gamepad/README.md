@@ -1,0 +1,69 @@
+# Android GamePad (experimental)
+
+An Android phone as the Wii U GamePad for Wind Waker HD running on another computer. It is a Java port
+of the iPhone client and speaks the same protocol; see [ios/README.md](../ios/README.md) for how the
+game side is switched on and how the protocol works. This is not the game itself (that is `android/`).
+
+## Build and install
+
+Needs the Android SDK (platform 36, build-tools 35.0.0) and JDK 17 or newer (built with 21).
+
+```sh
+cd android-gamepad
+./gradlew test assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Gradle checks every download against `gradle/verification-metadata.xml` (sha256). After a dependency or
+plugin change, run `./gradlew --write-verification-metadata sha256 test assembleDebug assembleRelease
+lintDebug` with an empty Gradle cache, then add the new aapt2 version's `-linux.jar` and `-windows.jar` by
+hand (a build records only its own platform's; CI runs on Linux).
+
+## Connect
+
+1. Turn the GamePad on in the game on the computer (ios/README.md, *Use it*, step 1).
+2. On the phone, on the same network: enter the computer's address (`192.168.1.20`, `pc.local`, or
+   either with `:port`; the default port is 26770) and tap **Connect**. The address is remembered.
+   On a computer with several addresses (Wi-Fi and Ethernet), use the one it answers the phone from.
+   If nothing answers within 5 seconds, or the connection fails, the app says what to check and offers
+   **Retry**.
+3. The first time, type the 6-digit code the computer shows (it goes as soon as the sixth digit is
+   in). The phone keeps the computer's token and connects by itself after that.
+4. Play with a controller attached to the phone or with the on-screen pad. Back asks whether to disconnect,
+   which gives the GamePad back to the computer; so does leaving the app. **Connect** joins again.
+
+## What works
+
+- Pairing, the Hello / Welcome session with keepalive and reconnect, input at 125 Hz and at once on
+  every change, ping. While connected the phone keeps Wi-Fi in its low-latency mode (a little more battery).
+- A controller attached to the phone (buttons by position, sticks, triggers, d-pad and hat), sent to
+  the game with face names `Button A`..`Button Y` so its prompts and by-label bindings follow it.
+- An on-screen pad laid out as a Wii U GamePad in the side bars beside the GamePad screen, so the screen
+  stays clear: L over ZL, the left stick, - and the d-pad down the left; R over ZR, A B X Y (A on the
+  right, B at the bottom), + and the right stick down the right. The shoulders start below the game's
+  button prompts in the screen's top-right corner, and the right stick sits in the bottom-right corner,
+  clear of the item screen's last slot. It looks like the game app's touch controls (`android/`, whose
+  layout model it shares). It keeps off the edges the system always takes (the hidden bars' swipe edges)
+  and the camera cutout, as far in on both sides, and takes the back gesture's edges for its controls.
+  Every control is drawn a little inside the screen's edges, which a curved screen bends.
+  Its touch areas are larger than the drawn controls.
+- A controller attached to the phone hides the on-screen pad, and the top bar says so; the pad comes back
+  when the controller goes or when you touch outside the GamePad screen.
+- A short haptic tick on each button press (the phone's own touch feedback setting applies).
+- The GamePad touch screen: the dark area between the side bars is the GamePad screen, in its shape and as
+  large as the screen allows; a finger that lands there but on no pad control touches the game's screen
+  there, and dragged off it stays at the edge.
+
+## Next
+
+The GamePad picture, sound and rumble, a menu and settings, and keeping the session for a while after leaving
+the app (the next PR); then gyro, the game's text prompts, the boot image, finding games over NSD, and a
+latency readout.
+
+Tests: `ProtocolTest` checks the packets against the same reference bytes as the iPhone's
+`ProtocolTests.swift` and `VideoTests.swift`; `SamplesTest` the latency log's percentiles; `ManifestTest`
+the manifest switches the code relies on; `MessagesTest` what a failure or pairing says; `GamePadLinkTest`
+runs the link against a fake game over loopback; `PadStateTest` the controller and pad input;
+`PadControlsTest` and `PictureViewTest` the pad's layout, touch areas and the GamePad screen's place. The
+game app's `TouchLayout`, `TouchPresets` and `TouchStick` are compiled from `android/` (see
+`app/build.gradle`) and `SharedTouchTest` runs their checks from `tools/android`.
