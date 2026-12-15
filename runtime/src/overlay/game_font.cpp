@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../game_languages.h"
@@ -18,6 +19,9 @@ namespace game_font {
 namespace {
 
 namespace fs = std::filesystem;
+
+std::mutex name_mutex;
+std::shared_ptr<const Glyphs> active_name_font;
 
 struct Reader {  // bounds-checked reads in the file's byte order
     const uint8_t* d;
@@ -217,10 +221,15 @@ Metrics message_metrics(int language) {
     return metrics;
 }
 
+void set_name_font(std::shared_ptr<const Glyphs> glyphs) {
+    std::lock_guard<std::mutex> lk(name_mutex);
+    active_name_font = std::move(glyphs);
+}
+
 std::shared_ptr<const Glyphs> name_glyphs(int language) {
-    static std::mutex mu;
     static std::map<int, std::shared_ptr<const Glyphs>> cache;
-    std::lock_guard<std::mutex> lk(mu);
+    std::lock_guard<std::mutex> lk(name_mutex);
+    if (active_name_font) return active_name_font;
     if (auto it = cache.find(language); it != cache.end()) return it->second;
     return cache[language] = load(language);
 }

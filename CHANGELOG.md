@@ -58,6 +58,11 @@ what is on `devel` and not released yet (also in the
 - **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
   Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
   computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
+- **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
+  installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
+  letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
+  for the overheard pirate password to be given at the door with `content/Common/Pack/auto-pirate-password.txt`
+  ([docs/rtl-text.md](docs/rtl-text.md#pirate-password)); without that file the keyboard works as before.
 
 ### Changed
 - **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
