@@ -291,6 +291,7 @@ final class GamePadLink {
             } catch (IOException | RuntimeException e) {
                 fail(Messages.problem(e), e.getMessage() != null ? e.getMessage() : e.toString());
             }
+            if (current != null && current != this) return;  // a newer connection owns the speaker and motor
             if (sound != null) sound.reset();
             if (rumble != null) rumble.reset();
         }
