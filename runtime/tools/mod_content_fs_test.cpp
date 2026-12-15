@@ -27,7 +27,7 @@
 #define wwhd_test_pid getpid
 #endif
 // hle/fs.cpp reports opened language packs to the right-to-left text support (not under test)
-namespace rtl_text { void language_pack_opened(const std::string&) {} }
+namespace rtl_text { void language_pack_opened(const std::string&, const std::string&) {} }
 namespace game_layouts { void note_open(const std::string&, const std::string&) {} }
 namespace link_poses { void note_open(const std::string&, const std::string&) {} }
 namespace link_masks { void note_open(const std::string&, const std::string&) {} }

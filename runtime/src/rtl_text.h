@@ -99,5 +99,10 @@ std::vector<float> reorder_line(const std::vector<Glyph>& line, int para_level);
 // the game opens; right-to-left text turns on when its message font has Arabic or Hebrew letters
 // (WWHD_RTL=0 keeps it off, WWHD_RTL=1 forces it on).
 namespace rtl_text {
-void language_pack_opened(const std::string& host_path);
+// Only the selected language's replacement pack can opt into Arabic mod behaviour.
+constexpr bool arabic_mod(size_t arabic_letters, bool replacement) {
+    return replacement && arabic_letters >= 20;
+}
+
+void language_pack_opened(const std::string& host_path, const std::string& guest_path);
 }

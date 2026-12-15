@@ -39,6 +39,7 @@
 
 #include "overlay/game_font.h"
 #include "button_glyphs.h"
+#include "mods/content.h"
 #include "rtl_text.h"
 #include "runtime.h"
 
@@ -55,6 +56,7 @@ namespace {
 
 // the message font of the language pack the game opened; set before the first text is drawn
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_auto_password{false};
 std::shared_ptr<const game_font::Glyphs> g_font;
 std::mutex g_mu;
 
@@ -183,7 +185,7 @@ void finish(Print& p) {
 }  // namespace
 
 // the 2D language pack the game opened (hle/fs.cpp): decides whether right-to-left text is on
-void language_pack_opened(const std::string& host_path) {
+void language_pack_opened(const std::string& host_path, const std::string& guest_path) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_on.load()) return;  // decided once (the pack is opened again for each archive it serves)
     const char* env = std::getenv("WWHD_RTL");
@@ -206,6 +208,11 @@ void language_pack_opened(const std::string& host_path) {
     const bool on = force || arabic >= 20 || hebrew >= 20;
     if (!on) return;  // the usual case: nothing to say
     g_font = font;
+    const bool arabic_pack = arabic_mod(arabic, !mods::content::replacement(guest_path).empty());
+    if (arabic_pack && !mods::content::replacement("Common/Pack/auto-pirate-password.txt").empty()) {
+        g_auto_password.store(true);
+        LOG("[rtl] automatic pirate password requested by content mod");
+    }
     size_t forms = 0, lig = 0, marks = 0;
     for (uint32_t c : *font) {
         if (c >= 0xFE80 && c <= 0xFEF4) forms++;
@@ -376,4 +383,18 @@ static void draw_rtl_text_box(Cpu* c) {
 
 extern "C" void hook_028785C8(Cpu* c) {
     button_glyphs::draw_text_box(c, draw_rtl_text_box);
+}
+
+// The guard (USA 021A4808) has finished asking the riddle. At the store to
+// game info + 0x5BDC report input complete (1) instead of requesting it (2).
+extern "C" void site_021A4924(Cpu* c) {
+    if (!g_auto_password.load()) return;
+    if (c->r[9] == 2) c->r[9] = 1;
+}
+
+// 021A45C8 has already rejected a clear event bit 0x2110 at 021A46F8.
+// Take the existing beq to 021A47C4 to return today's index (r31, reg 0xBA0F).
+extern "C" void site_021A4784(Cpu* c) {
+    if (!g_auto_password.load()) return;
+    c->cr[2] = 1;
 }

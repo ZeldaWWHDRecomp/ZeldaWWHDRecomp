@@ -84,3 +84,16 @@ layout on their own.
   and alef as two joined glyphs. A translation that wants the ligature adds those code points to
   its fonts; the port uses them automatically.
 * Hebrew needs no shaping; it is untested with a real translation.
+
+## Pirate password (recompiled USA code)
+
+Some Arabic translations replace the English wordplay and expect the player to repeat the
+overheard password automatically. A content mod can request this by including the marker
+`content/Common/Pack/auto-pirate-password.txt` (contents ignored). It applies only with
+right-to-left support on and at least 20 Arabic letters in the active message font. Leave
+the marker out for normal keyboard entry. Restart after changing the mod. Only the stock
+USA recompilation includes these sites. Randomized, decomp, EU and JP builds omit them.
+
+The guard still asks the riddle. The hook at 0x021A4924 reports input complete. The check
+at 0x021A46F8 still rejects the player before the Bomb Shop conversation. Only after that
+check does the hook at 0x021A4784 select the branch returning the current answer index.

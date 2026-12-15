@@ -27,6 +27,8 @@ def hook_lists(decomp=False):
     if decomp:  # the decomp build's own runtime replacements, as recomp.py --decomp-hooks reads them
         files += sorted(glob.glob(os.path.join(glob.escape(here), "decomp_only_hooks_*.txt")))
         files.append(os.path.join(here, "decomp_hostrt_hooks.txt"))  # the guest runtime's host replacements
+    else:
+        files.append(os.path.join(here, "hooks-stock-usa.txt"))
     for hp in files:
         for line in open(hp):
             line = line.split("#")[0].strip()

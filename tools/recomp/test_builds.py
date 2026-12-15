@@ -231,6 +231,18 @@ class Hooks(unittest.TestCase):
         self.assertIn(("hooks_language.txt", "USA"), skipped)
         self.assertFalse(any(where.startswith("hooks_language.txt") for _, _, _, where in entries))
 
+    def test_pirate_password_sites_only_apply_to_stock_usa(self):
+        usa = builds.canonical_build()
+        files = builds.stock_usa_hooks(usa, False)
+        self.assertFalse(set(files) & set(builds.hook_files()))
+        entries, _ = builds.read_hooks(files, usa)
+        self.assertEqual({addr for site, _, addr, _ in entries if site}, {0x021A4924, 0x021A4784})
+        self.assertEqual(builds.stock_usa_hooks(usa, True), [])
+        for name in ("EU", "JP"):
+            self.assertEqual(builds.stock_usa_hooks(builds.by_name(name), False), [])
+        usa.randomizer = True
+        self.assertEqual(builds.stock_usa_hooks(usa, False), [])
+
     def test_decomp_only_hooks_stay_out_of_the_normal_list(self):
         """decomp_only_hooks_*.txt (the scalable font stand-in) apply to every build, but only the decomp
         build reads them (recomp.py --decomp-hooks): the normal build runs the game's own code."""

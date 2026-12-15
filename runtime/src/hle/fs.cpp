@@ -294,7 +294,7 @@ int32_t open_file(const std::string& gpath, const std::string& mode, uint32_t ou
     if (mode.find_first_of("wa+") == std::string::npos) {
         const size_t slash = gpath.find_last_of('/');
         if (!mods::content::pack_language(slash == std::string::npos ? gpath : gpath.substr(slash + 1)).empty())
-            rtl_text::language_pack_opened(hp);  // right-to-left text for an Arabic or Hebrew pack
+            rtl_text::language_pack_opened(hp, gpath);  // right-to-left text for an Arabic or Hebrew pack
     }
     std::lock_guard<std::mutex> lk(g_fs_mutex);
     uint32_t h = g_next_handle++;

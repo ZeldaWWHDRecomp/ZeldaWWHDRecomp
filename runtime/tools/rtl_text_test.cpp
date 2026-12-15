@@ -192,6 +192,9 @@ void positions() {
 }  // namespace
 
 int main() {
+    static_assert(!rtl_text::arabic_mod(36, false));
+    static_assert(!rtl_text::arabic_mod(19, true));
+    static_assert(rtl_text::arabic_mod(20, true));
     forms();
     shaping();
     bidi();
