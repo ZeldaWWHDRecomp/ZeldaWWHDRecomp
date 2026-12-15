@@ -238,6 +238,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
             if (!wifiLockRefused) Log.w("gamepad-link", "no low-latency Wi-Fi: " + e.getMessage());
             wifiLockRefused = true;
         }
+        away(false);  // a session that ended while away left the picture, sound and rumble switched off
         link.connect(to, to.host(), deviceName(), pad.deviceName(), Pairing.token(prefs, to.host()));
     }
 
