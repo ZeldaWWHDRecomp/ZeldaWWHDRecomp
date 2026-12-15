@@ -231,17 +231,20 @@ class Hooks(unittest.TestCase):
         self.assertIn(("hooks_language.txt", "USA"), skipped)
         self.assertFalse(any(where.startswith("hooks_language.txt") for _, _, _, where in entries))
 
-    def test_pirate_password_sites_only_apply_to_stock_usa(self):
-        usa = builds.canonical_build()
-        files = builds.stock_usa_hooks(usa, False)
-        self.assertFalse(set(files) & set(builds.hook_files()))
-        entries, _ = builds.read_hooks(files, usa)
-        self.assertEqual({addr for site, _, addr, _ in entries if site}, {0x021A4924, 0x021A4784})
-        self.assertEqual(builds.stock_usa_hooks(usa, True), [])
-        for name in ("EU", "JP"):
-            self.assertEqual(builds.stock_usa_hooks(builds.by_name(name), False), [])
-        usa.randomizer = True
-        self.assertEqual(builds.stock_usa_hooks(usa, False), [])
+    def test_pirate_password_sites_apply_to_every_build(self):
+        """The two d_a_knob00 sites (hooks_rtl.txt) are in the normal list, so every build gets them: the
+        door functions (chkPassward 021A45C8, actionPassward2 021A4808) are the same code in EU and JP."""
+        expected = {"USA": (0x021A4924, 0x021A4784), "EU": (0x021A4924, 0x021A4784),
+                    "JP": (0x021A4928, 0x021A4788)}
+        for build in builds.all_builds():
+            entries, _ = builds.read_hooks(builds.hook_files(), build)
+            sites = {canon: addr for site, canon, addr, where in entries
+                     if site and where.startswith("hooks_rtl.txt") and 0x021A45C8 <= canon < 0x021A4A30}
+            self.assertEqual(sites, dict(zip((0x021A4924, 0x021A4784), expected[build.name])), build.name)
+            for func in (0x021A45C8, 0x021A4808):
+                self.assertFalse(build.body_differs(func), build.name)
+                self.assertFalse(build.removed_function(func), build.name)
+                self.assertEqual(build.code(func) - func, build.code(0x021A4924) - 0x021A4924, build.name)
 
     def test_decomp_only_hooks_stay_out_of_the_normal_list(self):
         """decomp_only_hooks_*.txt (the scalable font stand-in) apply to every build, but only the decomp

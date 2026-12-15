@@ -252,14 +252,6 @@ def hook_files(directory=None):
     return [os.path.join(d, "hooks.txt")] + sorted(glob.glob(os.path.join(glob.escape(d), "hooks_*.txt")))
 
 
-def stock_usa_hooks(build, decomp):
-    """Sites verified only on the stock USA RPX. Keep them out of the shared hooks_*.txt
-    lists used to generate and verify randomizer profiles, and out of decompiled bodies."""
-    if decomp or getattr(build, "randomizer", False) or build.sha256 != canonical_build().sha256:
-        return []
-    return [os.path.join(HERE, "hooks-stock-usa.txt")]
-
-
 def decomp_only_hook_files(directory=None):
     """Hooks for the decomp build only (recomp.py --decomp-hooks, tools/decomp_build/gen.py): runtime
     replacements of game modules the decompilation leaves out, e.g. the scalable font

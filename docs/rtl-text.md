@@ -86,18 +86,23 @@ layout on their own.
   its fonts; the port uses them automatically.
 * Hebrew needs no shaping; it is untested with a real translation.
 
-## Pirate password (recompiled USA code)
+## Pirate password
 
 Some Arabic translations replace the English wordplay and expect the player to repeat the
 overheard password automatically. A content mod can request this by including the marker
-`content/Common/Pack/auto-pirate-password.txt` (contents ignored). It applies only with
-right-to-left support on and at least 20 Arabic letters in the active message font. Leave
-the marker out for normal keyboard entry. Restart after changing the mod. Only the stock
-USA recompilation includes these sites. Randomized, decomp, EU and JP builds omit them.
+`content/Common/Pack/auto-pirate-password.txt` (contents ignored). It applies only with an
+enabled content mod replacing the selected language pack and at least 20 Arabic letters in
+its message font. Leave the marker out for normal keyboard entry. Restart after changing
+the mod.
 
-The guard still asks the riddle. The hook at 0x021A4924 reports input complete. The check
-at 0x021A46F8 still rejects the player before the Bomb Shop conversation. Only after that
-check does the hook at 0x021A4784 select the branch returning the current answer index.
+The guard still asks the riddle. The hook at 0x021A4924 (in `daKnob00_c::actionPassward2`)
+reports input complete. The check at 0x021A46F8 still rejects the player before the Bomb Shop
+conversation. Only after that check does the hook at 0x021A4784 (in
+`daKnob00_c::chkPassward`) select the branch returning the current answer index. Both sites
+are in `tools/recomp/hooks_rtl.txt`, so every build has them (the door's code is the same in
+the USA, EU and JP builds; the addresses are the USA ones, mapped as for every hook). The
+decomp build keeps a function with an instruction hook recompiled (see
+`tools/decomp_build/port_sites.py`), so these two door functions stay recompiled there.
 
 ## Entering a name
 

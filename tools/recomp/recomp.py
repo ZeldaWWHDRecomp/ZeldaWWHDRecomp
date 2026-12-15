@@ -199,7 +199,7 @@ class Recompiler:
         # the decomp build adds its own runtime replacements (decomp_only_hooks_*.txt, and the port-owned
         # guest runtime's host replacements in decomp_hostrt_hooks.txt, runtime/src/hostrt); the normal
         # build keeps the game's code there and never reads these lists
-        hook_list = game_builds.hook_files() + game_builds.stock_usa_hooks(self.build, decomp_hooks)
+        hook_list = game_builds.hook_files()
         if decomp_hooks:
             hostrt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")
             if not os.path.isfile(hostrt):  # (read_hooks skips missing files: a release without it linked nothing)

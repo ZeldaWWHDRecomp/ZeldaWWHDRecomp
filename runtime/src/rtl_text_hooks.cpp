@@ -387,14 +387,15 @@ extern "C" void hook_028785C8(Cpu* c) {
     button_glyphs::draw_text_box(c, draw_rtl_text_box);
 }
 
-// The guard (USA 021A4808) has finished asking the riddle. At the store to
-// game info + 0x5BDC report input complete (1) instead of requesting it (2).
+// The pirate password door (hooks_rtl.txt; canonical USA addresses, the same code in EU and JP).
+// The guard (actionPassward2, 021A4808) has finished asking the riddle. At the store to
+// game info + 0x5BDC (USA offset) report input complete (1) instead of requesting it (2).
 extern "C" void site_021A4924(Cpu* c) {
     if (!g_auto_password.load()) return;
     if (c->r[9] == 2) c->r[9] = 1;
 }
 
-// 021A45C8 has already rejected a clear event bit 0x2110 at 021A46F8.
+// chkPassward (021A45C8) has already rejected a clear event bit 0x2110 at 021A46F8.
 // Take the existing beq to 021A47C4 to return today's index (r31, reg 0xBA0F).
 extern "C" void site_021A4784(Cpu* c) {
     if (!g_auto_password.load()) return;

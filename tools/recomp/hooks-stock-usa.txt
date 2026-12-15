@@ -1,4 +1,0 @@
-# Only the unmodified USA recompilation. See builds.py, stock_usa_hooks.
-# Optional automatic pirate password for translations whose riddles cannot be entered.
-@021A4924 # store keyboard state (r9) after the riddle
-@021A4784 # branch on CR0.EQ to return today's answer after the story check
