@@ -153,6 +153,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
 
     @Override protected void onDestroy() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+        if (dialog != null) dialog.dismiss();
         // Android may destroy the activity while it is away: the session's service and Wi-Fi lock end with it
         active = false;
         rejoin.cancel();
