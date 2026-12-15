@@ -455,6 +455,50 @@ static void jump_buttons_shown() {
     assert(jump_buttons(n, true, true) == 0);
 }
 
+// #1075: minigames played on A, where the game puts no word on A
+static void minigames_on_a() {
+    char buf[96];
+    auto shows_a = [&](const PlayContext& c) {
+        const Buttons b = context_buttons(c);
+        return b[kA].shown;
+    };
+    // Sploosh Kaboom: the board's game runs in an event in the Kaisen room, no minigame type, no text
+    PlayContext c;
+    c.flags = kInGame | kLink | kEvent;
+    assert(!shows_a(c));  // an ordinary cutscene: nothing
+    memcpy(c.stage, "Kaisen", 6);
+    format(context_buttons(c), buf, sizeof buf);
+    assert(!strcmp(buf, "A"));
+    c.flags |= kKeyIcon;  // Salvatore talks: A goes on, as in any talk
+    format(context_buttons(c), buf, sizeof buf);
+    assert(!strcmp(buf, "A:19 tap"));
+    // ... and when the game hands Link back between rounds
+    c = walking();
+    memcpy(c.stage, "Kaisen", 6);
+    assert(shows_a(c) && context_buttons(c)[kA].kind == Kind::kPlain);
+    // the Barrel Shoot (the cannon, type 3) and the mail sorting (type 7): in an event, with another actor, in play
+    for (uint8_t type : {3, 7}) {
+        c = PlayContext{};
+        c.minigame = type;
+        c.flags = kInGame | kLink | kEvent;
+        assert(shows_a(c));
+        c.flags = kInGame | kEvent;  // the cannon controlled
+        assert(shows_a(c));
+        c = walking();
+        c.minigame = type;
+        assert(shows_a(c));
+    }
+    // other minigame types keep the game's own A: the sailing course (1) shows none while A has no word
+    c = walking();
+    c.minigame = 1;
+    assert(!shows_a(c));
+    // the game's word wins where it has one
+    c = walking();
+    c.minigame = 7;
+    c.a_action = kActThrow;
+    assert(context_buttons(c)[kA].kind == Kind::kAction && context_buttons(c)[kA].label == kActThrow);
+}
+
 int main() {
     jump_buttons_shown();
     off_and_menus();
@@ -472,6 +516,7 @@ int main() {
     conducting_the_wind_waker();
     ways_back();
     item_rules();
+    minigames_on_a();
     trace_format();
     return 0;
 }
