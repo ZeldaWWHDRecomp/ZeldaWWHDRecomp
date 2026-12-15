@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.hardware.SensorManager;
 import android.hardware.input.InputManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -48,6 +49,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     private final OnBackInvokedCallback back = this::menu;
     private Dialog dialog;
     private MotorThread motors;
+    private MotionReader motion;
     private VibratorManager vibrating;  // the motor thread's
     private boolean pictureOn = true;
     private PictureView picture;
@@ -71,7 +73,15 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         prefs = getSharedPreferences("gamepad", MODE_PRIVATE);
         motors = new MotorThread(this::motorLevel);
         rumble.setOn(prefs.getBoolean("rumble", true));
-        link = new GamePadLink(Pairing.phoneId(prefs), pad, this, decoder, new Speaker(), rumble);
+        motion = new MotionReader(getSystemService(SensorManager.class), getDisplay());
+        GamePadLink.Source source = new GamePadLink.Source() {
+            @Override public void read(Protocol.Input in) {
+                pad.read(in);
+                motion.read(in);
+            }
+            @Override public Protocol.ControllerInfo info() { return pad.info(); }
+        };
+        link = new GamePadLink(Pairing.phoneId(prefs), source, this, decoder, new Speaker(), rumble);
         link.setAudio(prefs.getBoolean("sound", true));
         // the CPU may sleep through dropIfAway's delay: on any wake after the grace period the link ends itself
         link.endWhen(() -> {
@@ -206,6 +216,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
         link.setVideo(!hidden && pictureOn);
         link.setAudio(!hidden && prefs.getBoolean("sound", true));
         rumble.setOn(!hidden && prefs.getBoolean("rumble", true));
+        motion.setOn(!hidden && prefs.getBoolean("gyro", true));
         if (hidden) {
             padView.releaseAll();
             pad.clearPhysical();
@@ -219,6 +230,7 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
     /** the game gives the GamePad back to the computer; the screen stays, to connect again on return */
     private void drop() {
         stopAway();
+        motion.setOn(false);
         link.disconnect();
         if (wifiLock.isHeld()) wifiLock.release();
     }
@@ -280,6 +292,13 @@ public final class MainActivity extends Activity implements GamePadLink.Listener
             .setOnMenuItemClickListener(item -> {
                 prefs.edit().putBoolean("haptics", !item.isChecked()).apply();
                 padView.setHaptics(!item.isChecked());
+                return true;
+            });
+        menu.getMenu().add("Gyro aiming").setCheckable(true).setChecked(prefs.getBoolean("gyro", true))
+            .setEnabled(motion.available())
+            .setOnMenuItemClickListener(item -> {
+                prefs.edit().putBoolean("gyro", !item.isChecked()).apply();
+                motion.setOn(active && !item.isChecked());
                 return true;
             });
         menu.getMenu().add("GamePad sound").setCheckable(true).setChecked(prefs.getBoolean("sound", true))

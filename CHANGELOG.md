@@ -22,10 +22,10 @@ what is on `devel` and not released yet (also in the
   anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
   not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
   stays FXAA.
-- **Android GamePad** (#1067, #1071). `android-gamepad/` is a small Android app that makes a phone the Wii U GamePad,
-  as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad (or a
-  controller attached to the phone), sound and rumble. It connects to the game by address and pairs with the code the
-  game shows; on Linux it plays without the picture.
+- **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
+  GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
+  (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
+  with the code the game shows; on Linux it plays without the picture.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
