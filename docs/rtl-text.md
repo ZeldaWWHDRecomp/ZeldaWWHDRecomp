@@ -51,7 +51,7 @@ right-to-left letters (a name, a number) is printed by the unchanged code.
    (`runtime/src/rtl_text.{h,cpp}`: per code unit the shaped or mirrored code to draw, which
    characters are not drawn, bidi levels). The game's tags (0x0E group type size params...;
    0x0F end tags) stay in place, so colours and sizes still apply to the right characters;
-   with an Arabic content mod, colour changes (group 0, type 3) preserve joining. Button icons
+   a colour change (group 0, type 3) inside a word keeps its letters joined. Button icons
    (tag group 3) count as neutral characters and break joining.
 2. `CharStrmReader::ReadNextCharUTF16` (0x02871328) hands the writer the planned codes, so its
    own measuring (line widths, alignment, wrapping) uses the shaped glyphs.

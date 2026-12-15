@@ -69,7 +69,8 @@ std::vector<size_t> visual_order(std::vector<uint8_t> levels, const std::vector<
 
 // One message (or any text the writer prints): per code unit, what to draw and its level.
 // Control sequences of the game's message format stay as they are: 0x0E group type size params...
-// (tag; group 3 draws a button icon and counts as a neutral character), 0x0F group type (end tag);
+// (tag; group 3 draws a button icon and counts as a neutral character, a colour change (group 0,
+// type 3) and its end tag keep the letters around them joined), 0x0F group type (end tag);
 // other codes below 0x20 are line breaks (0x0A) or ignored.
 struct Plan {
     bool rtl = false;              // the paragraph level is right to left (the text has an RTL letter)
@@ -78,7 +79,7 @@ struct Plan {
     std::vector<uint8_t> level;    // per code unit: resolved bidi level (tags: the level of their icon)
     std::vector<uint8_t> ws;       // per code unit: whitespace for L1
 };
-Plan plan(const uint16_t* text, size_t n, const HasGlyph& has, bool join_across_colour = false);
+Plan plan(const uint16_t* text, size_t n, const HasGlyph& has);
 
 // ---- a line of drawn glyphs ----
 

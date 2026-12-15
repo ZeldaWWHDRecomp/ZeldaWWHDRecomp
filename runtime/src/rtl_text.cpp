@@ -390,7 +390,7 @@ std::vector<size_t> visual_order(std::vector<uint8_t> lv, const std::vector<bool
 
 // ---- a message ----
 
-Plan plan(const uint16_t* s, size_t n, const HasGlyph& has, bool join_across_colour) {
+Plan plan(const uint16_t* s, size_t n, const HasGlyph& has) {
     Plan p;
     p.code.assign(s, s + n);
     p.skip.assign(n, 0);
@@ -404,14 +404,14 @@ Plan plan(const uint16_t* s, size_t n, const HasGlyph& has, bool join_across_col
         const uint16_t c = s[i];
         if (c == 0x0E && i + 3 < n) {  // tag: 0x0E group type size params
             const size_t len = 4 + s[i + 3] / 2;
-            if (join_across_colour && s[i + 1] == 0 && s[i + 2] == 3 && len <= n - i)
+            if (s[i + 1] == 0 && s[i + 2] == 3 && len <= n - i)  // a colour change
                 std::fill_n(units.begin() + i, len, Colour);
             if (s[i + 1] == 3) cls[i] = Bidi::ON;  // a button icon: a neutral character
             i += len;
             continue;
         }
         if (c == 0x0F && i + 2 < n) {  // end tag: 0x0F group type
-            if (join_across_colour && s[i + 1] == 0 && s[i + 2] == 3)
+            if (s[i + 1] == 0 && s[i + 2] == 3)
                 std::fill_n(units.begin() + i, 3, Colour);
             i += 3;
             continue;

@@ -26,7 +26,7 @@ std::vector<uint32_t> V(std::initializer_list<uint32_t> l) { return l; }
 
 // the drawn codes of a message in visual order, line by line ('\n' kept), as the hooks lay them out
 std::u16string visual(const std::u16string& s, const rtl::HasGlyph& has = full_font) {
-    const rtl::Plan p = rtl::plan((const uint16_t*)s.data(), s.size(), has, true);
+    const rtl::Plan p = rtl::plan((const uint16_t*)s.data(), s.size(), has);
     std::u16string out;
     std::vector<size_t> line;
     auto flush = [&] {
@@ -147,25 +147,27 @@ void bidi() {
     end_tag += u'\0';
     end_tag += u"\x03";
     assert(visual(A + colour + B + end_tag + u" " + G) == G + u" " + B + A);
-    // The original writer handles these strings in either mode, including embedded zeros.
+    // The original writer handles these strings unchanged, including embedded zeros.
     for (const auto& s : {u"Press " + icon + colour + u" now!" + end_tag,
                           u"Coût " + colour + u"12" + end_tag + u" rubis " + icon,
                           u"海 " + icon + colour + u" 風" + end_tag}) {
         const std::vector<uint16_t> input(s.begin(), s.end());
-        for (bool join : {false, true}) {
-            const auto p = rtl::plan(input.data(), input.size(), full_font, join);
-            assert(!p.rtl);
-            assert(p.code == std::vector<uint32_t>(input.begin(), input.end()));
-            assert(p.skip == std::vector<uint8_t>(s.size(), 0));
-            assert(p.level == std::vector<uint8_t>(s.size(), 0));
-            assert(p.ws == std::vector<uint8_t>(s.size(), 0));
-        }
+        const auto p = rtl::plan(input.data(), input.size(), full_font);
+        assert(!p.rtl);
+        assert(p.code == std::vector<uint32_t>(input.begin(), input.end()));
+        assert(p.skip == std::vector<uint8_t>(s.size(), 0));
+        assert(p.level == std::vector<uint8_t>(s.size(), 0));
+        assert(p.ws == std::vector<uint8_t>(s.size(), 0));
     }
-    // Without an Arabic mod even a forced RTL session keeps the original tag boundary.
-    const auto word = u"ب" + colour + u"ت";
-    const std::vector<uint16_t> input(word.begin(), word.end());
-    const auto original = rtl::plan(input.data(), input.size(), small_font);
-    assert(original.code.front() == 0xFE8F && original.code.back() == 0xFE95);
+    // Hebrew letters do not join: a colour change inside a word changes no code.
+    {
+        const std::u16string s = u"\u05D0" + colour + u"\u05D1" + end_tag + u" \u05D2";
+        const auto p = rtl::plan((const uint16_t*)s.data(), s.size(), full_font);
+        assert(p.rtl);
+        assert(p.code == std::vector<uint32_t>(s.begin(), s.end()));
+        assert(p.skip == std::vector<uint8_t>(s.size(), 0));
+        assert(visual(s) == u"\u05D2 \u05D1\u05D0");
+    }
     // Colour changes do not disconnect a prefix from its word. An icon does.
     assert(visual(u"\u0628" + colour + u"\u062A", small_font) == u"\uFE96\uFE91");
     assert(visual(u"\u0628" + end_tag + u"\u062A", small_font) == u"\uFE96\uFE91");
