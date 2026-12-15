@@ -79,6 +79,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Touch controls: A is back in Sploosh Kaboom, the Barrel Shoot and the mail sorting** (#1075). With the Flexible
+  layout, A was hidden in these minigames, so you couldn't fire or throw a letter: the layout shows A when the game
+  puts an action on it, and these games read A without one. Now A stays on while you play them.
 - **Touch controls: the Hookshot pulls you over again with "Items by tap"** (#1066). With **Items by tap** on, the
   Hookshot's chain came back after a short distance and never pulled Link to the target: right after the shot the
   touch controls held the button again (as they do for the bow, to draw the next arrow), and for the Hookshot a new
