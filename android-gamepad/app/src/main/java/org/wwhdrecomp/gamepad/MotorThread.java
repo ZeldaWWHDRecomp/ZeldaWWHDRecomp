@@ -16,8 +16,8 @@ final class MotorThread {
 
     MotorThread(Motor motor) { this.motor = motor; }
 
-    /** any thread */
-    void level(int level) {
+    /** any thread; synchronized with close(), so no level lands between its stop and the shutdown */
+    synchronized void level(int level) {
         try {
             thread.execute(() -> motor.level(level));
         } catch (RejectedExecutionException closed) {
@@ -25,7 +25,7 @@ final class MotorThread {
         }
     }
 
-    void close() {
+    synchronized void close() {
         level(0);
         thread.shutdown();
     }
