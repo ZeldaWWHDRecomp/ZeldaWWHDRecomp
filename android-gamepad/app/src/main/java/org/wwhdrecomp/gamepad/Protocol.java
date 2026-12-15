@@ -1,6 +1,8 @@
 package org.wwhdrecomp.gamepad;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -14,13 +16,20 @@ final class Protocol {
     static final int DEFAULT_PORT = 26770;
     static final int HEADER_SIZE = 12;
     static final int INPUT_SIZE = 78;
+    static final int VIDEO_HEADER_SIZE = HEADER_SIZE + 22;
+    static final int AUDIO_HEADER_SIZE = HEADER_SIZE + 8;
     static final int MAX_NAME = 63;
     static final int MAX_DATAGRAM = 1400;
+    static final int MAX_VIDEO_PAYLOAD = MAX_DATAGRAM - VIDEO_HEADER_SIZE;
+    static final int MAX_AUDIO_FRAMES = (MAX_DATAGRAM - AUDIO_HEADER_SIZE) / 4;
+    /** a frame of more pieces is refused: 2 MiB of AVCC, many times a 1280x720 keyframe */
+    static final int MAX_VIDEO_PIECES = ((2 << 20) + MAX_VIDEO_PAYLOAD - 1) / MAX_VIDEO_PAYLOAD;
 
     static final int HELLO = 1, WELCOME = 2, INPUT = 3, BYE = 4, VIDEO = 5, KEYFRAME = 6, RUMBLE = 7, AUDIO = 8,
             PAIRING = 9, PAIR = 10, PAIRED = 11, PING = 12, PONG = 13, TEXT = 14, TEXT_INPUT = 15,
             BOOT_IMAGE = 16, BOOT_IMAGE_WANT = 17, CONTROLLER_INFO = 18;
     static final int WANTS_VIDEO = 1, WANTS_AUDIO = 2;  // a Hello's header flags
+    static final long RUMBLE_STALE_NS = 250_000_000L;  // kRumbleStaleMs
     static final int ENTER_CODE = 1, WRONG_CODE = 2, NO_CODE = 3;  // protocol.h PairState
 
     // buttons by position (Xbox names: A is the bottom face button)
@@ -63,6 +72,14 @@ final class Protocol {
     record PairingReply(int nonce, int state, int attempts) {}
     record Paired(int nonce, byte[] token) {}
     record Pong(int session, long phoneNs, long computerNs) {}
+    /** One piece of an encoded frame (H.264, AVCC; protocol.h kVideo). frame: +1 per frame, wraps. */
+    record VideoPiece(int session, int frame, int index, int count, boolean key, long timeNs, int width, int height,
+                      byte[] payload) {}
+    /** One game audio frame of the GamePad speaker (protocol.h kAudio), 48 kHz stereo. samples: interleaved left,
+     *  right; null: silence. */
+    record AudioPiece(int session, int seq, int frames, short[] samples) {}
+    /** The GamePad motor's strength (protocol.h kRumble): level 0 (still) to 255 (full). */
+    record Rumble(int session, int seq, int level) {}
 
     static byte[] hello(int nonce, String device, String controller, boolean video, boolean audio, byte[] id, byte[] token) {
         Writer w = new Writer(HELLO, 0, (video ? WANTS_VIDEO : 0) | (audio ? WANTS_AUDIO : 0));
@@ -92,6 +109,8 @@ final class Protocol {
     }
 
     static byte[] bye(int session) { return new Writer(BYE, session, 0).bytes(); }
+
+    static byte[] keyframeRequest(int session) { return new Writer(KEYFRAME, session, 0).bytes(); }
 
     static byte[] ping(int session, long phoneNs) {
         Writer w = new Writer(PING, session, 0);
@@ -149,6 +168,42 @@ final class Protocol {
         Reader r = new Reader(b, HEADER_SIZE);
         long phone = r.u64(), computer = r.u64();
         return r.ok ? new Pong(session(b), phone, computer) : null;
+    }
+
+    static VideoPiece video(byte[] b) {
+        if (b.length < VIDEO_HEADER_SIZE || type(b) != VIDEO) return null;
+        Reader r = new Reader(b, HEADER_SIZE);
+        int frame = r.u32(), index = r.u16(), count = r.u16();
+        boolean key = (r.u8() & 1) != 0;
+        r.u8();
+        long time = r.u64();
+        int width = r.u16(), height = r.u16();
+        if (!r.ok || count == 0 || index >= count || count > MAX_VIDEO_PIECES
+                || b.length - VIDEO_HEADER_SIZE > MAX_VIDEO_PAYLOAD) return null;
+        return new VideoPiece(session(b), frame, index, count, key, time, width, height,
+                Arrays.copyOfRange(b, VIDEO_HEADER_SIZE, b.length));
+    }
+
+    static AudioPiece audio(byte[] b) {
+        if (b.length < AUDIO_HEADER_SIZE || type(b) != AUDIO) return null;
+        Reader r = new Reader(b, HEADER_SIZE);
+        int seq = r.u32();
+        boolean silent = (r.u8() & 1) != 0;
+        r.u8();
+        int frames = r.u16();
+        if (frames > MAX_AUDIO_FRAMES) return null;
+        if (silent) return new AudioPiece(session(b), seq, frames, null);
+        if (b.length - AUDIO_HEADER_SIZE < frames * 4) return null;
+        short[] samples = new short[frames * 2];
+        ByteBuffer.wrap(b, AUDIO_HEADER_SIZE, frames * 4).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples);
+        return new AudioPiece(session(b), seq, frames, samples);
+    }
+
+    static Rumble rumble(byte[] b) {
+        if (type(b) != RUMBLE) return null;
+        Reader r = new Reader(b, HEADER_SIZE);
+        int seq = r.u32(), level = r.u8();
+        return r.ok ? new Rumble(session(b), seq, level) : null;
     }
 
     /** -1..1 to int16 (NaN: 0), rounded half away from zero as the game's std::lround */

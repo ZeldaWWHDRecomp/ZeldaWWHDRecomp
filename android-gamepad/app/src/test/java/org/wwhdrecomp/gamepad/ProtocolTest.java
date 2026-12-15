@@ -117,6 +117,49 @@ public final class ProtocolTest {
         assertNull(Protocol.pairing(hex("575747500100090000000000040302010402")));  // no such state
     }
 
+    /** VideoTests.swift testPacketsMatchTheGame (its Hello is in hello()) */
+    @Test public void videoPacketsMatchTheGame() {
+        assertArrayEquals(hex("5757475001000600d4c3b2a1"), Protocol.keyframeRequest(0xA1B2C3D4));
+        byte[] packet = hex("5757475001000500d4c3b2a14433221100000100010008070605040302015603e001000000026588");
+        Protocol.VideoPiece v = Protocol.video(packet);
+        assertEquals(0xA1B2C3D4, v.session());
+        assertEquals(0x11223344, v.frame());
+        assertEquals(0, v.index());
+        assertEquals(1, v.count());
+        assertTrue(v.key());
+        assertEquals(0x0102030405060708L, v.timeNs());
+        assertEquals(854, v.width());
+        assertEquals(480, v.height());
+        assertArrayEquals(new byte[] {0, 0, 0, 2, 0x65, (byte) 0x88}, v.payload());
+        packet[16] = 1;  // index 1 of 1
+        assertNull(Protocol.video(packet));
+        packet[16] = 0;
+        packet[18] = 0;  // 0 pieces
+        assertNull(Protocol.video(packet));
+        packet[18] = 1;
+        assertNull(Protocol.video(Arrays.copyOf(packet, Protocol.VIDEO_HEADER_SIZE - 1)));
+        // a frame that would take more than ~2 MiB to assemble: 65535 pieces, or pieces above the game's size
+        assertEquals(1536, Protocol.MAX_VIDEO_PIECES);
+        packet[18] = (byte) 0xFF; packet[19] = (byte) 0xFF;
+        assertNull(Protocol.video(packet));
+        packet[18] = 0x00; packet[19] = 0x06;  // 1536
+        assertEquals(1536, Protocol.video(packet).count());
+        packet[18] = 0x01; packet[19] = 0x06;
+        assertNull(Protocol.video(packet));
+        packet[18] = 1; packet[19] = 0;
+        assertEquals(Protocol.MAX_VIDEO_PAYLOAD,
+                Protocol.video(Arrays.copyOf(packet, Protocol.MAX_DATAGRAM)).payload().length);
+        assertNull(Protocol.video(Arrays.copyOf(packet, Protocol.MAX_DATAGRAM + 1)));
+        assertNull(Protocol.video(Protocol.bye(1)));
+    }
+
+    /** VideoTests.swift testRumblePacketMatchesTheGame: encode_rumble(0xA1B2C3D4, 77, 200) */
+    @Test public void rumble() {
+        assertEquals(new Protocol.Rumble(0xA1B2C3D4, 77, 200), Protocol.rumble(hex("5757475001000700d4c3b2a14d000000c8")));
+        assertNull(Protocol.rumble(hex("5757475001000700d4c3b2a14d000000")));  // short
+        assertNull(Protocol.rumble(Protocol.bye(1)));
+    }
+
     @Test public void bye() {
         assertArrayEquals(hex("5757475001000400d4c3b2a1"), Protocol.bye(0xA1B2C3D4));
     }

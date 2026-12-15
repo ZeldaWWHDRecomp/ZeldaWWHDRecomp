@@ -123,9 +123,9 @@ public final class PadControlsTest {
     }
 
     /** whether a control's drawn shape (its bounding box) covers any of the area {left, top, right, bottom}, given
-     *  as fractions of the 854 x 480 picture letterboxed in the screen's w x h */
-    static boolean covers(PadControls p, int c, float w, float h, float[] area) {
-        float[] f = PictureView.fit(w, h);
+     *  as fractions of the 854 x 480 picture laid out in the screen's w x h, letterboxed or zoomed in */
+    static boolean covers(PadControls p, int c, float w, float h, boolean zoom, float[] area) {
+        float[] f = PictureView.fit(w, h, zoom);
         float px = f[0], py = f[1], pw = f[2], ph = f[3];
         return p.x(c) + halfW(p, c) > px + area[0] * pw && p.x(c) - halfW(p, c) < px + area[2] * pw
             && p.y(c) + halfH(p, c) > py + area[1] * ph && p.y(c) - halfH(p, c) < py + area[3] * ph;
@@ -142,8 +142,9 @@ public final class PadControlsTest {
             PadControls p = on(d);
             for (int c = 0; c < PadControls.COUNT; c++) {
                 String at = "screen " + i + ": " + PadControls.LABELS[c];
-                assertTrue(at + " on the prompts", !covers(p, c, d[0], d[1], PROMPT_CORNER));
-                for (float[] slot : ITEM_SLOT) assertTrue(at + " on the item slot", !covers(p, c, d[0], d[1], slot));
+                assertTrue(at + " on the prompts", !covers(p, c, d[0], d[1], false, PROMPT_CORNER));
+                assertTrue(at + " on the prompts zoomed", !covers(p, c, d[0], d[1], true, PROMPT_CORNER));
+                for (float[] slot : ITEM_SLOT) assertTrue(at + " on the item slot", !covers(p, c, d[0], d[1], false, slot));
             }
         }
     }

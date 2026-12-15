@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.PortUnreachableException;
+import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.SelectionKey;
@@ -14,6 +15,7 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** As ios/WWHDGamePad/GamePadLink.swift. One thread per connection owns the socket and all link state;
  *  the UI reaches it through post(). */
@@ -35,6 +37,31 @@ final class GamePadLink {
         Protocol.ControllerInfo info();
     }
 
+    /** Called on the link thread. */
+    interface Display {
+        void reset();
+        /** one whole frame; false: it was not shown, so ask the game for a keyframe */
+        boolean show(FrameAssembler.Frame f);
+    }
+
+    /** The GamePad speaker. Called on the link thread. */
+    interface Sound {
+        void push(Protocol.AudioPiece p);
+        /** every tick: the output stops a while after the pieces do */
+        void tick(long nowNs);
+        /** disconnected, a new session, or sound switched off */
+        void reset();
+    }
+
+    /** The GamePad motor. Called on the link thread. */
+    interface Rumble {
+        void set(int seq, int level);
+        /** every tick: a strength no longer refreshed stops */
+        void tick();
+        /** disconnected or a new session: still, and any sequence number is next */
+        void reset();
+    }
+
     record Address(String host, int port) {}
 
     static final long TICK_NS = 8_000_000L, HELLO_NS = 500_000_000L, PING_NS = 500_000_000L,
@@ -46,14 +73,24 @@ final class GamePadLink {
     private final byte[] phoneId;
     private final Source source;
     private final Listener listener;
+    private final Display display;
+    private final Sound sound;
+    private final Rumble rumble;
+    private volatile boolean video, audio;
     volatile long tickNs = TICK_NS;  // tests lengthen it, before connect
     volatile long pairNs = PAIR_NS;  // tests shorten it, before connect
+    private volatile BooleanSupplier over = () -> false;
     private volatile Connection current;
 
-    GamePadLink(byte[] phoneId, Source source, Listener listener) {
+    /** display: null asks the game for no picture; sound (setAudio turns it on) and rumble: may be null */
+    GamePadLink(byte[] phoneId, Source source, Listener listener, Display display, Sound sound, Rumble rumble) {
         this.phoneId = phoneId;
         this.source = source;
         this.listener = listener;
+        this.display = display;
+        this.sound = sound;
+        this.rumble = rumble;
+        video = display != null;
     }
 
     /** "192.168.1.20", "pc.local" or either with ":port"; "[IPv6]:port"; a bare IPv6 address keeps its colons */
@@ -91,6 +128,9 @@ final class GamePadLink {
         if (c != null) c.wake();
     }
 
+    /** over: asked on the link thread before each step; true ends the connection as disconnect() does */
+    void endWhen(BooleanSupplier over) { this.over = over; }
+
     /** any thread: the latest input goes to the game now rather than at the next tick */
     void inputChanged() {
         Connection c = current;
@@ -115,6 +155,27 @@ final class GamePadLink {
             c.pairingWait = false;
             c.lastHello = System.nanoTime() - HELLO_NS;
             c.state(State.CONNECTING, c.label, 0);
+        });
+    }
+
+    /** the picture on or off: a Hello with the same nonce tells the game (protocol.h) */
+    void setVideo(boolean on) {
+        if (display == null) return;
+        video = on;
+        post(c -> {
+            c.assembler = new FrameAssembler();
+            if (c.session != 0) c.hello();
+        });
+    }
+
+    /** the GamePad speaker here or on the computer: a Hello with the same nonce tells the game, which then plays
+     *  only the TV mix itself */
+    void setAudio(boolean on) {
+        if (sound == null) return;
+        audio = on;
+        post(c -> {
+            if (!on) sound.reset();
+            if (c.session != 0) c.hello();
         });
     }
 
@@ -147,7 +208,9 @@ final class GamePadLink {
         boolean pairingWait, checking, paired, answered, refused;
         long lastPair, lastWelcome, lastHello, lastPing, lastInfo, lastInput, lastStats;
         final Samples inputGaps = new Samples();
+        int keyRequests;
         Protocol.ControllerInfo sentInfo;
+        FrameAssembler assembler = new FrameAssembler();
 
         Connection(Address to, String label, String device, String controller, byte[] token) {
             this.to = to; this.label = label; this.device = device; this.controller = controller; this.token = token;
@@ -176,6 +239,7 @@ final class GamePadLink {
         @Override public void run() {
             state(State.CONNECTING, label, 0);
             try (DatagramChannel ch = DatagramChannel.open(); Selector sel = Selector.open()) {
+                ch.setOption(StandardSocketOptions.SO_RCVBUF, 2 << 20);  // a keyframe arrives as one burst of pieces
                 InetAddress host = InetAddress.getByName(to.host());
                 ch.connect(new InetSocketAddress(host, to.port()));
                 ch.configureBlocking(false);
@@ -187,6 +251,10 @@ final class GamePadLink {
                 lastStats = now;
                 ByteBuffer buf = ByteBuffer.allocate(2048);
                 while (live()) {
+                    if (over.getAsBoolean()) {
+                        if (live()) current = null;
+                        break;
+                    }
                     for (Runnable r; (r = tasks.poll()) != null; ) r.run();
                     now = System.nanoTime();
                     if (!answered && now - start >= ANSWER_NS) {
@@ -223,6 +291,9 @@ final class GamePadLink {
             } catch (IOException | RuntimeException e) {
                 fail(Messages.problem(e), e.getMessage() != null ? e.getMessage() : e.toString());
             }
+            if (current != null && current != this) return;  // a newer connection owns the speaker and motor
+            if (sound != null) sound.reset();
+            if (rumble != null) rumble.reset();
         }
 
         void fail(Messages.Problem p, String detail) {
@@ -239,6 +310,21 @@ final class GamePadLink {
                         String.valueOf(version));
                 return;
             }
+            Protocol.VideoPiece v = Protocol.video(b);
+            if (v != null) {
+                if (video && session != 0 && v.session() == session) video(v);
+                return;
+            }
+            Protocol.AudioPiece a = Protocol.audio(b);
+            if (a != null) {
+                if (audio && session != 0 && a.session() == session) sound.push(a);
+                return;
+            }
+            Protocol.Rumble m = Protocol.rumble(b);
+            if (m != null) {
+                if (rumble != null && session != 0 && m.session() == session) rumble.set(m.seq(), m.level());
+                return;
+            }
             Protocol.Welcome w;
             Protocol.PairingReply pr;
             Protocol.Paired pd;
@@ -247,7 +333,13 @@ final class GamePadLink {
                 paired = false;  // a later "no code" is the game's
                 long now = System.nanoTime();
                 boolean wasConnected = session != 0 && now - lastWelcome < LOST_NS;
-                if (w.session() != session) sentInfo = null;  // a new session knows no controller yet
+                if (w.session() != session) {  // a new session knows no controller yet; its picture starts at a keyframe
+                    sentInfo = null;
+                    assembler = new FrameAssembler();
+                    if (display != null) display.reset();
+                    if (sound != null) sound.reset();
+                    if (rumble != null) rumble.reset();
+                }
                 session = w.session();
                 lastWelcome = now;
                 if (!wasConnected) state(State.CONNECTED, w.host().isEmpty() ? label : w.host(), 0);
@@ -268,9 +360,21 @@ final class GamePadLink {
             }
         }
 
-        void hello() { send(Protocol.hello(nonce, device, controller, false, false, phoneId, token)); }
+        void video(Protocol.VideoPiece v) {
+            FrameAssembler.Result r = assembler.add(v);
+            boolean needKey = r.needKey();
+            if (r.frame() != null && !display.show(r.frame())) needKey = true;
+            if (needKey && assembler.keyRequestDue(System.nanoTime())) {
+                keyRequests++;
+                send(Protocol.keyframeRequest(session));
+            }
+        }
+
+        void hello() { send(Protocol.hello(nonce, device, controller, video, audio, phoneId, token)); }
 
         void tick(long now) {
+            if (sound != null) sound.tick(now);
+            if (rumble != null) rumble.tick();
             if (session != 0 && now - lastWelcome > LOST_NS) {
                 session = 0;
                 lastInput = 0;
@@ -295,7 +399,8 @@ final class GamePadLink {
             if (inputDue(now)) input();  // else one went out just now
             if (BuildConfig.DEBUG && now - lastStats >= STATS_NS) {
                 lastStats = now;
-                Log.i("gamepad-link", "input gap " + inputGaps.drain(50, 99));
+                Log.i("gamepad-video", "input gap " + inputGaps.drain(50, 99) + ", keyframe requests " + keyRequests);
+                keyRequests = 0;
             }
         }
 

@@ -34,8 +34,10 @@ public final class PadView extends View {
     private final RectF rect = new RectF();
     private float[] picture = {0, 0, 0, 0};
     private int[] edges = {0, 0, 0, 0};
+    private boolean zoom;
     private float screenX, screenY;  // the touch, 0..1 on the picture
     private PadState state;
+    private boolean haptics = true;
     private Runnable hiddenChanged = () -> {};
 
     public PadView(Context context, AttributeSet attrs) {
@@ -52,6 +54,8 @@ public final class PadView extends View {
     }
 
     void setState(PadState s) { state = s; }
+
+    void setHaptics(boolean on) { haptics = on; }
 
     void setControlsHidden(boolean on) {
         controls.setHidden(on);
@@ -72,10 +76,15 @@ public final class PadView extends View {
         relayout();
     }
 
+    void setZoom(boolean on) {
+        zoom = on;
+        relayout();
+    }
+
     private void relayout() {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        picture = PictureView.fit(w, h);
+        picture = PictureView.fit(w, h, zoom);
         controls.layout(w, h, getResources().getDisplayMetrics().density, edges[0], edges[1], edges[2], edges[3]);
         float stroke = Math.max(2, Math.min(w, h) * PadControls.STROKE);
         edge.setStrokeWidth(stroke);
@@ -123,7 +132,7 @@ public final class PadView extends View {
 
     private void press(int id, float x, float y) {
         int c = controls.press(id, x, y);
-        if (c >= PadControls.A) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (c >= PadControls.A && haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         if (c >= 0) return;
         boolean onPicture = x >= picture[0] && x < picture[0] + picture[2] && y >= picture[1] && y < picture[1] + picture[3];
         if (!onPicture && controls.hidden()) setControlsHidden(false);

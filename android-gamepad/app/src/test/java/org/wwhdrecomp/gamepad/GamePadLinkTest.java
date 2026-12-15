@@ -14,7 +14,9 @@ import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -48,7 +50,7 @@ public final class GamePadLinkTest {
             @Override public void state(GamePadLink.State s, String text, int attempts) { states.add(s + " " + text); }
             @Override public void paired(String label, byte[] token) { pairedToken = token; }
         };
-        link = new GamePadLink(ID, source, listener);
+        link = new GamePadLink(ID, source, listener, null, null, null);
     }
 
     @After public void tearDown() {
@@ -139,13 +141,148 @@ public final class GamePadLinkTest {
         assertNull("state after disconnect", states.poll());
     }
 
+    static byte[] video(int session, int frame, int index, int count, boolean key, int... payload) {
+        Protocol.Writer w = new Protocol.Writer(Protocol.VIDEO, session, 0);
+        w.u32(frame); w.u16(index); w.u16(count); w.u8(key ? 1 : 0); w.u8(0);
+        w.u64(77); w.u16(854); w.u16(480);
+        for (int b : payload) w.u8(b);
+        return w.bytes();
+    }
+
+    @Test public void videoReachesTheDisplayAndLossAsksForAKeyframe() throws Exception {
+        LinkedBlockingQueue<Object> shown = new LinkedBlockingQueue<>();
+        AtomicBoolean refuse = new AtomicBoolean();
+        link = new GamePadLink(ID, source, listener, new GamePadLink.Display() {
+            @Override public void reset() { shown.add("reset"); }
+            @Override public boolean show(FrameAssembler.Frame f) {
+                shown.add(f);
+                return !refuse.get();
+            }
+        }, null, null);
+        connect(new byte[16]);
+        byte[] hello = receive(Protocol.HELLO);
+        assertEquals(Protocol.WANTS_VIDEO, hello[7]);
+        int n = nonce(hello);
+        reply(welcome(0x1234, n, "Host"));
+        assertEquals("reset", shown.poll(2, TimeUnit.SECONDS));
+        receive(Protocol.INPUT);  // the Welcome has been taken
+
+        reply(video(0x9999, 1, 0, 1, true, 7));  // another session's: ignored
+        reply(video(0x1234, 1, 1, 2, true, 3, 4));
+        reply(video(0x1234, 1, 0, 2, true, 1, 2));
+        FrameAssembler.Frame f = (FrameAssembler.Frame) shown.poll(2, TimeUnit.SECONDS);
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, f.data());
+        assertEquals(1, f.id());
+        assertEquals(77, f.timeNs());
+
+        // the decoder could not take a frame: a keyframe request
+        refuse.set(true);
+        reply(video(0x1234, 2, 0, 1, false, 5));
+        assertEquals(2, ((FrameAssembler.Frame) shown.poll(2, TimeUnit.SECONDS)).id());
+        assertArrayEquals(Protocol.keyframeRequest(0x1234), receive(Protocol.KEYFRAME));
+        refuse.set(false);
+
+        // frame 3 loses a piece: frame 4 gives it up and asks again (after the 250 ms gap)
+        Thread.sleep(300);
+        reply(video(0x1234, 3, 0, 2, false, 6));
+        reply(video(0x1234, 4, 0, 1, false, 7));
+        assertArrayEquals(Protocol.keyframeRequest(0x1234), receive(Protocol.KEYFRAME));
+        reply(video(0x1234, 5, 0, 1, true, 8));
+        assertEquals(5, ((FrameAssembler.Frame) shown.poll(2, TimeUnit.SECONDS)).id());
+        assertNull(shown.poll());  // frames 3 and 4 never shown
+
+        // the picture off: the same Hello without the flag, and pieces are no longer taken
+        link.setVideo(false);
+        hello = receive(Protocol.HELLO);
+        assertEquals(n, nonce(hello));
+        assertEquals(0, hello[7]);
+        reply(video(0x1234, 6, 0, 1, true, 9));
+        assertNull(shown.poll(300, TimeUnit.MILLISECONDS));
+    }
+
+    static byte[] audio(int session, int seq, int... samples) {
+        Protocol.Writer w = new Protocol.Writer(Protocol.AUDIO, session, 0);
+        w.u32(seq); w.u8(0); w.u8(0); w.u16(samples.length / 2);
+        for (int v : samples) w.u16(v);
+        return w.bytes();
+    }
+
+    @Test public void soundReachesTheSpeakerAndTheSwitchSaysHelloAgain() throws Exception {
+        LinkedBlockingQueue<Object> heard = new LinkedBlockingQueue<>();
+        AtomicInteger ticks = new AtomicInteger();
+        link = new GamePadLink(ID, source, listener, null, new GamePadLink.Sound() {
+            @Override public void push(Protocol.AudioPiece p) { heard.add(p.seq()); }
+            @Override public void tick(long nowNs) { ticks.incrementAndGet(); }
+            @Override public void reset() { heard.add("reset"); }
+        }, null);
+        link.setAudio(true);
+        connect(new byte[16]);
+        byte[] hello = receive(Protocol.HELLO);
+        assertEquals(Protocol.WANTS_AUDIO, hello[7]);
+        int n = nonce(hello);
+        reply(welcome(0x1234, n, "Host"));
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));  // a new session
+        receive(Protocol.INPUT);
+
+        reply(audio(0x9999, 1, 5, 6));  // another session's: ignored
+        reply(audio(0x1234, 7, 5, 6));
+        assertEquals(7, heard.poll(2, TimeUnit.SECONDS));
+        assertTrue(ticks.get() > 0);
+
+        // sound off: the speaker stops, the same Hello without the flag, and pieces are no longer taken
+        link.setAudio(false);
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));
+        hello = receive(Protocol.HELLO);
+        assertEquals(n, nonce(hello));
+        assertEquals(0, hello[7]);
+        reply(audio(0x1234, 8, 5, 6));
+        assertNull(heard.poll(300, TimeUnit.MILLISECONDS));
+
+        link.setAudio(true);
+        hello = receive(Protocol.HELLO);
+        assertEquals(Protocol.WANTS_AUDIO, hello[7]);
+        reply(audio(0x1234, 9, 5, 6));
+        assertEquals(9, heard.poll(2, TimeUnit.SECONDS));
+        link.disconnect();
+        assertEquals("reset", heard.poll(2, TimeUnit.SECONDS));
+    }
+
+    static byte[] rumble(int session, int seq, int level) {
+        Protocol.Writer w = new Protocol.Writer(Protocol.RUMBLE, session, 0);
+        w.u32(seq); w.u8(level);
+        return w.bytes();
+    }
+
+    @Test public void rumbleReachesTheMotorForThisSessionOnly() throws Exception {
+        LinkedBlockingQueue<String> felt = new LinkedBlockingQueue<>();
+        link = new GamePadLink(ID, source, listener, null, null, new GamePadLink.Rumble() {
+            @Override public void set(int seq, int level) { felt.add(seq + ":" + level); }
+            @Override public void tick() {}
+            @Override public void reset() { felt.add("reset"); }
+        });
+        connect(new byte[16]);
+        int n = nonce(receive(Protocol.HELLO));
+        reply(rumble(0x1234, 1, 99));  // before the Welcome: no session yet
+        reply(welcome(0x1234, n, "Host"));
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        receive(Protocol.INPUT);
+        reply(rumble(0x9999, 2, 50));  // another session's
+        reply(rumble(0x1234, 3, 200));
+        assertEquals("3:200", felt.poll(2, TimeUnit.SECONDS));
+        reply(welcome(0x5678, n, "Host"));  // the game restarted: still
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        link.disconnect();
+        assertEquals("reset", felt.poll(2, TimeUnit.SECONDS));
+        assertNull(felt.poll(300, TimeUnit.MILLISECONDS));
+    }
+
     @Test public void aChangeIsSentAtOnceNotAtTheNextTick() throws Exception {
         AtomicInteger buttons = new AtomicInteger();
         GamePadLink.Source pad = source;
         link = new GamePadLink(ID, new GamePadLink.Source() {
             @Override public void read(Protocol.Input in) { in.buttons = buttons.get(); }
             @Override public Protocol.ControllerInfo info() { return pad.info(); }
-        }, listener);
+        }, listener, null, null, null);
         link.tickNs = 500_000_000L;  // a change right after a tick is then half a second from the next one
         connect(new byte[16]);
         reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
@@ -168,7 +305,7 @@ public final class GamePadLinkTest {
         link = new GamePadLink(ID, new GamePadLink.Source() {
             @Override public void read(Protocol.Input in) { in.buttons = buttons.get(); }
             @Override public Protocol.ControllerInfo info() { return pad.info(); }
-        }, listener);
+        }, listener, null, null, null);
         link.tickNs = 500_000_000L;  // the ticks out of the way: what goes out is the changes'
         connect(new byte[16]);
         reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
@@ -200,6 +337,29 @@ public final class GamePadLinkTest {
         long most = span / GamePadLink.MIN_INPUT_NS + 3;
         assertTrue(inputs + " inputs in " + span / 1_000_000 + " ms, at most " + most, inputs <= most);
         assertTrue(inputs + " inputs: changes still go out between ticks", inputs >= 10);
+    }
+
+    /** the phone slept through the grace period (Rejoin counts the sleep): the first step after it ends the link */
+    @Test public void awayPastTheGracePeriodEndsTheLinkWithoutAnotherHello() throws Exception {
+        AtomicLong now = new AtomicLong(5_000_000_000L);
+        Rejoin rejoin = new Rejoin(now::get);
+        link.endWhen(rejoin::expired);
+        connect(new byte[16]);
+        assertEquals("CONNECTING test", state());
+        reply(welcome(0x1234, nonce(receive(Protocol.HELLO)), "Host"));
+        assertEquals("CONNECTED Host", state());
+        rejoin.left();
+        now.addAndGet(Rejoin.GRACE_NS - 1);
+        receive(Protocol.INPUT);
+        now.addAndGet(1);
+        assertArrayEquals(Protocol.bye(0x1234), receive(Protocol.BYE));
+        host.setSoTimeout(1000);
+        try {
+            byte[] b = receive();
+            throw new AssertionError("sent type " + Protocol.type(b) + " after the grace period");
+        } catch (SocketTimeoutException expected) {
+        }
+        assertNull(states.poll());
     }
 
     @Test public void helloRepeatsUntilWelcome() throws Exception {
