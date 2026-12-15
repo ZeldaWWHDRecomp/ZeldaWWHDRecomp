@@ -97,3 +97,9 @@ USA recompilation includes these sites. Randomized, decomp, EU and JP builds omi
 The guard still asks the riddle. The hook at 0x021A4924 reports input complete. The check
 at 0x021A46F8 still rejects the player before the Bomb Shop conversation. Only after that
 check does the hook at 0x021A4784 select the branch returning the current answer index.
+
+## Entering a name
+
+With an enabled content mod replacing the selected language pack and at least 20 Arabic
+letters in its message font, the prompt uses that font. Use the computer's Arabic input
+language to type the name in reading order. The on-screen keyboard layout is unchanged.

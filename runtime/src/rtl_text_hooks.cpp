@@ -209,6 +209,7 @@ void language_pack_opened(const std::string& host_path, const std::string& guest
     if (!on) return;  // the usual case: nothing to say
     g_font = font;
     const bool arabic_pack = arabic_mod(arabic, !mods::content::replacement(guest_path).empty());
+    if (arabic_pack) game_font::set_name_font(font);
     if (arabic_pack && !mods::content::replacement("Common/Pack/auto-pirate-password.txt").empty()) {
         g_auto_password.store(true);
         LOG("[rtl] automatic pirate password requested by content mod");
