@@ -44,6 +44,12 @@ tasks.named('preBuild') { dependsOn sharedMain, sharedTest }
 tasks.withType(Test).configureEach {
     inputs.files('src/main/AndroidManifest.xml', 'src/main/res/values/styles.xml', 'src/main/res/xml/data_extraction_rules.xml',
         '../../runtime/src/remote_pad/protocol.h')
+    // a failing test is named in the log, in CI and under -q alike
+    testLogging {
+        events 'failed'
+        exceptionFormat 'short'
+        quiet { events 'failed'; exceptionFormat 'short' }
+    }
 }
 
 dependencies {
