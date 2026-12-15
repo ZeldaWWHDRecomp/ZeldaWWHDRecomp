@@ -41,7 +41,7 @@ final class Speaker implements GamePadLink.Sound {
 
     private void play() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-        AudioTrack track;
+        AudioTrack track = null;
         try {
             int min = AudioTrack.getMinBufferSize(JitterBuffer.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
             track = new AudioTrack.Builder()
@@ -56,6 +56,7 @@ final class Speaker implements GamePadLink.Sound {
             track.play();
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot start: " + e);
+            if (track != null) track.release();
             retryAfter = System.nanoTime() + IDLE_NS;
             synchronized (this) { if (output == Thread.currentThread()) output = null; }
             return;
