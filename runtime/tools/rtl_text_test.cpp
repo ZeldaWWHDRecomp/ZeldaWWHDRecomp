@@ -26,7 +26,7 @@ std::vector<uint32_t> V(std::initializer_list<uint32_t> l) { return l; }
 
 // the drawn codes of a message in visual order, line by line ('\n' kept), as the hooks lay them out
 std::u16string visual(const std::u16string& s, const rtl::HasGlyph& has = full_font) {
-    const rtl::Plan p = rtl::plan((const uint16_t*)s.data(), s.size(), has);
+    const rtl::Plan p = rtl::plan((const uint16_t*)s.data(), s.size(), has, true);
     std::u16string out;
     std::vector<size_t> line;
     auto flush = [&] {
@@ -147,6 +147,29 @@ void bidi() {
     end_tag += u'\0';
     end_tag += u"\x03";
     assert(visual(A + colour + B + end_tag + u" " + G) == G + u" " + B + A);
+    // The original writer handles these strings in either mode, including embedded zeros.
+    for (const auto& s : {u"Press " + icon + colour + u" now!" + end_tag,
+                          u"Coût " + colour + u"12" + end_tag + u" rubis " + icon,
+                          u"海 " + icon + colour + u" 風" + end_tag}) {
+        const std::vector<uint16_t> input(s.begin(), s.end());
+        for (bool join : {false, true}) {
+            const auto p = rtl::plan(input.data(), input.size(), full_font, join);
+            assert(!p.rtl);
+            assert(p.code == std::vector<uint32_t>(input.begin(), input.end()));
+            assert(p.skip == std::vector<uint8_t>(s.size(), 0));
+            assert(p.level == std::vector<uint8_t>(s.size(), 0));
+            assert(p.ws == std::vector<uint8_t>(s.size(), 0));
+        }
+    }
+    // Without an Arabic mod even a forced RTL session keeps the original tag boundary.
+    const auto word = u"ب" + colour + u"ت";
+    const std::vector<uint16_t> input(word.begin(), word.end());
+    const auto original = rtl::plan(input.data(), input.size(), small_font);
+    assert(original.code.front() == 0xFE8F && original.code.back() == 0xFE95);
+    // Colour changes do not disconnect a prefix from its word. An icon does.
+    assert(visual(u"\u0628" + colour + u"\u062A", small_font) == u"\uFE96\uFE91");
+    assert(visual(u"\u0628" + end_tag + u"\u062A", small_font) == u"\uFE96\uFE91");
+    assert(visual(u"\u0628" + icon + u"\u062A", small_font) == u"\uFE95[5]\uFE8F");
     // Arabic: shaped, then reversed; Arabic numbers after Arabic letters stay left to right
     assert(visual(u"بت 12", small_font) == u"12 ﺖﺑ");
     // trailing spaces go to the end of the line (L1): to the left in right to left lines

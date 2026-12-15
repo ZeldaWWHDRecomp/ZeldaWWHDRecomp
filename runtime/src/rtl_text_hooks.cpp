@@ -56,6 +56,7 @@ namespace {
 
 // the message font of the language pack the game opened; set before the first text is drawn
 std::atomic<bool> g_on{false};
+bool g_arabic_pack = false;  // published by g_on alongside g_font
 std::atomic<bool> g_auto_password{false};
 std::shared_ptr<const game_font::Glyphs> g_font;
 std::mutex g_mu;
@@ -208,9 +209,9 @@ void language_pack_opened(const std::string& host_path, const std::string& guest
     const bool on = force || arabic >= 20 || hebrew >= 20;
     if (!on) return;  // the usual case: nothing to say
     g_font = font;
-    const bool arabic_pack = arabic_mod(arabic, !mods::content::replacement(guest_path).empty());
-    if (arabic_pack) game_font::set_name_font(font);
-    if (arabic_pack && !mods::content::replacement("Common/Pack/auto-pirate-password.txt").empty()) {
+    g_arabic_pack = arabic_mod(arabic, !mods::content::replacement(guest_path).empty());
+    if (g_arabic_pack) game_font::set_name_font(font);
+    if (g_arabic_pack && !mods::content::replacement("Common/Pack/auto-pirate-password.txt").empty()) {
         g_auto_password.store(true);
         LOG("[rtl] automatic pirate password requested by content mod");
     }
@@ -271,7 +272,7 @@ extern "C" void hook_028709E0(Cpu* c) {
     std::vector<uint16_t> units(len);
     for (int32_t i = 0; i < len; i++) units[i] = ld16(text + 2 * i);
     auto p = std::make_unique<Print>();
-    p->plan = rtl::plan(units.data(), units.size(), has_glyph);
+    p->plan = rtl::plan(units.data(), units.size(), has_glyph, g_arabic_pack);
     if (!p->plan.rtl) return f_028709E0_orig(c);
     p->writer = writer;
     p->text = text;

@@ -78,7 +78,7 @@ struct Plan {
     std::vector<uint8_t> level;    // per code unit: resolved bidi level (tags: the level of their icon)
     std::vector<uint8_t> ws;       // per code unit: whitespace for L1
 };
-Plan plan(const uint16_t* text, size_t n, const HasGlyph& has);
+Plan plan(const uint16_t* text, size_t n, const HasGlyph& has, bool join_across_colour = false);
 
 // ---- a line of drawn glyphs ----
 

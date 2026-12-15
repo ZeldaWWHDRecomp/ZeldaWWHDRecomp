@@ -390,7 +390,7 @@ std::vector<size_t> visual_order(std::vector<uint8_t> lv, const std::vector<bool
 
 // ---- a message ----
 
-Plan plan(const uint16_t* s, size_t n, const HasGlyph& has) {
+Plan plan(const uint16_t* s, size_t n, const HasGlyph& has, bool join_across_colour) {
     Plan p;
     p.code.assign(s, s + n);
     p.skip.assign(n, 0);
@@ -398,29 +398,39 @@ Plan plan(const uint16_t* s, size_t n, const HasGlyph& has) {
     p.ws.assign(n, 0);
     // units: characters and control sequences
     std::vector<Bidi> cls(n, Bidi::BN);
-    std::vector<uint8_t> is_char(n, 0);
+    enum Unit : uint8_t { Tag, Character, Colour };
+    std::vector<Unit> units(n, Tag);
     for (size_t i = 0; i < n;) {
         const uint16_t c = s[i];
         if (c == 0x0E && i + 3 < n) {  // tag: 0x0E group type size params
             const size_t len = 4 + s[i + 3] / 2;
+            if (join_across_colour && s[i + 1] == 0 && s[i + 2] == 3 && len <= n - i)
+                std::fill_n(units.begin() + i, len, Colour);
             if (s[i + 1] == 3) cls[i] = Bidi::ON;  // a button icon: a neutral character
             i += len;
             continue;
         }
         if (c == 0x0F && i + 2 < n) {  // end tag: 0x0F group type
+            if (join_across_colour && s[i + 1] == 0 && s[i + 2] == 3)
+                std::fill_n(units.begin() + i, 3, Colour);
             i += 3;
             continue;
         }
         cls[i] = bidi_class(c);
-        is_char[i] = 1;
+        units[i] = Character;
         if (cls[i] == Bidi::R || cls[i] == Bidi::AL) p.rtl = true;
         i++;
     }
     if (!p.rtl) return p;
-    // shaping, with tags and control codes breaking the joining (a tag's parameters are never letters)
-    auto at = [&](size_t k) -> uint32_t { return is_char[k] ? s[k] : 0x0Bu; };
+    // A colour change inside an Arabic word has no width. For neighbour lookup only,
+    // treat its units as transparent marks. Keep the original tag and its parameters
+    // in the plan. Other tags (including button icons) still break joining.
+    auto at = [&](size_t k) -> uint32_t {
+        if (units[k] == Colour) return 0x064E;  // transparent
+        return units[k] == Character ? s[k] : 0x0Bu;
+    };
     for (size_t i = 0; i < n; i++) {
-        if (!is_char[i]) continue;
+        if (units[i] != Character) continue;
         const Shaped r = shape_at(at, i, n, has);
         p.code[i] = r.code;
         if (r.skip) p.skip[i] = 1;
@@ -429,7 +439,7 @@ Plan plan(const uint16_t* s, size_t n, const HasGlyph& has) {
     // levels per paragraph (between line breaks)
     for (size_t a = 0; a < n;) {
         size_t b = a;
-        while (b < n && !(is_char[b] && cls[b] == Bidi::B)) b++;
+        while (b < n && !(units[b] == Character && cls[b] == Bidi::B)) b++;
         std::vector<Bidi> pc(cls.begin() + (long)a, cls.begin() + (long)b);
         const std::vector<uint8_t> lv = resolve_levels(pc, 1);
         for (size_t k = a; k < b; k++) p.level[k] = lv[k - a];
@@ -439,7 +449,7 @@ Plan plan(const uint16_t* s, size_t n, const HasGlyph& has) {
     // L4: mirrored brackets at odd levels (the pairs are in the same fonts; `has` describes the
     // message font only, and the game's decorative brackets are in the menu font)
     for (size_t i = 0; i < n; i++)
-        if (is_char[i] && (p.level[i] & 1) && mirror(s[i]) != s[i]) p.code[i] = mirror(s[i]);
+        if (units[i] == Character && (p.level[i] & 1) && mirror(s[i]) != s[i]) p.code[i] = mirror(s[i]);
     return p;
 }
 
