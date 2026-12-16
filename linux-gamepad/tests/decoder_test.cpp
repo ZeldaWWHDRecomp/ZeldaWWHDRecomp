@@ -1,11 +1,15 @@
 // The picture's decoder (decoder.h) on a real H.264 stream, and on what no game sends. Skipped (exit 77) only in
 // a build without FFmpeg's headers; with them, a libavcodec that does not load is a failure.
 #include "decoder.h"
+#include "picture.h"
 #include "tiny_h264.h"
 #include "video.h"
 
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 using namespace gamepad;
 
@@ -54,6 +58,29 @@ int main() {
     // and the stream decodes again from its keyframe
     d.flush();
     assert(d.decode(*annex_b(kTinyH264[0]), &pic, &got) && got && pic.width == 64);
+
+    // the feed's stop: a refused frame's callback still running when stop() is called has finished when it
+    // returns, and none comes after it (main stops the feed before the link the callback calls goes away)
+    {
+        std::atomic<int> entered{0}, finished{0};
+        PictureFeed feed([&] {
+            entered++;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            finished++;
+        });
+        assert(feed.start(&why));
+        Frame bad;
+        bad.data = {0, 0, 0, 9, 1, 2, 3};  // a NAL longer than the frame: annex_b refuses it
+        assert(feed.show(bad));
+        for (int i = 0; i < 200 && !entered; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        assert(entered == 1);
+        feed.stop();
+        assert(finished == 1);
+        feed.show(bad);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        assert(entered == 1);
+        feed.stop();  // twice, and the destructor after it: harmless
+    }
     puts("gamepad_decoder_test: ok");
     return 0;
 }

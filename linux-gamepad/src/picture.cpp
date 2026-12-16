@@ -2,7 +2,7 @@
 
 namespace gamepad {
 
-PictureFeed::~PictureFeed() {
+void PictureFeed::stop() {
     {
         std::lock_guard lk(mu_);
         stop_ = true;

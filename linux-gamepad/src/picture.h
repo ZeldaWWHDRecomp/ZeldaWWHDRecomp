@@ -17,8 +17,10 @@ class PictureFeed : public Link::Display {
 public:
     // refused: on the decoder's thread, a frame it could not decode (ask the game for a keyframe)
     explicit PictureFeed(std::function<void()> refused) : refused_(std::move(refused)) {}
-    ~PictureFeed() override;
+    ~PictureFeed() override { stop(); }
     bool start(std::string* why);  // false: no picture here (why says what is missing)
+    // ends the decoder's thread: once it returns, refused is not running and is not called again
+    void stop();
 
     void reset() override;
     bool show(Frame f) override;

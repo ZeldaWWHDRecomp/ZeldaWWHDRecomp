@@ -440,6 +440,7 @@ int main(int argc, char** argv) {
     }
     deck.close();  // (before the link: its thread calls the link)
     link.disconnect();
+    picture.stop();  // (before the link is destroyed: a frame it refuses asks the link for a keyframe)
     if (g) SDL_CloseGamepad(g);
     if (texture) SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
