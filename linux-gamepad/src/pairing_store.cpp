@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <random>
 #include <sstream>
 
@@ -135,11 +136,15 @@ bool PairingStore::set_token(const std::string& label, const Bytes16& token, std
 }
 
 bool PairingStore::save(std::string* error) {
-    // the folder it is in (~/.config) need only exist: it may be a link or group-writable (umask 002)
+    // the folders it is in (~/.config) need only exist, made when missing: they may be links or group-writable
     const size_t slash = dir_.rfind('/');
-    if (slash != std::string::npos && slash > 0 && mkdir(dir_.substr(0, slash).c_str(), 0700) != 0 && errno != EEXIST) {
-        *error = err(dir_.substr(0, slash), errno);
-        return false;
+    if (slash != std::string::npos && slash > 0) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir_.substr(0, slash), ec);
+        if (ec) {
+            *error = dir_.substr(0, slash) + ": " + ec.message();
+            return false;
+        }
     }
     if (!own_dir(dir_, true, error)) return false;
     std::string text;

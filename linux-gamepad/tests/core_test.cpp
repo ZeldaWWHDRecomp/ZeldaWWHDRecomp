@@ -145,8 +145,11 @@ static void test_pairing_store() {
         assert(symlink(real.c_str(), link.c_str()) == 0);
         PairingStore g(real + "/wwhd-gamepad"), l(link + "/wwhd-gamepad-2");
         assert(g.set_token("pc.local", tok, &error) && l.set_token("pc.local", tok, &error));
-        PairingStore missing(base + "/not-yet/wwhd-gamepad");  // and is made when missing
+        PairingStore missing(base + "/not-yet/deeper/wwhd-gamepad");  // and they are made when missing
         assert(missing.set_token("pc.local", tok, &error));
+        write_file(base + "/a-file", "", 0600);  // one that is not a folder: refused, with the reason
+        PairingStore blocked(base + "/a-file/wwhd-gamepad");
+        assert(!blocked.set_token("pc.local", tok, &error) && error.find(base + "/a-file") != std::string::npos);
     }
     // at most kMaxTokens, the oldest forgotten
     {
