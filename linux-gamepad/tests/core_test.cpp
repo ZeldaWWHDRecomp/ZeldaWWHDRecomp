@@ -1,5 +1,6 @@
 // The pieces of wwhd-gamepad that need no network: addresses, text from the network, the pairing file.
 #include "deck_hid.h"
+#include "layout.h"
 #include "link.h"
 #include "pad_state.h"
 #include "pairing_store.h"
@@ -279,12 +280,47 @@ static void test_pad_state() {
     assert(in.buttons == remote_pad::kA && in.motion && in.motion_ns == 4000);
 }
 
+static void test_layout() {
+    // a 16:10 handheld (1920 x 1200) with a 40 px bar: as wide as the screen, GamePad-shaped, centred below the bar
+    Rect a = fit_gamepad(1920, 1200, 40);
+    assert(near(a.w, 1920) && near(a.h, 1920 / kGamePadAspect) && a.y >= 40 && near(a.x, 0));
+    assert(near(a.y + a.h / 2, 40 + (1200 - 40) / 2.0f));
+    // a wide window: as high as the room below the bar
+    a = fit_gamepad(3000, 840, 40);
+    assert(near(a.h, 800) && near(a.w, 800 * kGamePadAspect) && near(a.y, 40) && near(a.x + a.w / 2, 1500));
+    // touches as the GamePad's, held at the edges
+    float tx, ty;
+    to_gamepad({100, 50, 854, 480}, 100 + 427, 50 + 120, &tx, &ty);
+    assert(near(tx, 0.5f) && near(ty, 0.25f));
+    to_gamepad({100, 50, 854, 480}, 0, 9999, &tx, &ty);
+    assert(tx == 0 && ty == 1);
+    // a click is a touch off a handheld, and on one only under gamescope (Game Mode turns fingers into clicks)
+    assert(mouse_touches(false, false) && mouse_touches(false, true) && mouse_touches(true, true));
+    assert(!mouse_touches(true, false));
+    // the keypad: 1-9, Delete, 0, New code in four rows of three
+    Keypad k{{0, 0, 300, 400}};
+    assert(k.hit(50, 50) == 0 && k.hit(250, 50) == 2 && k.hit(150, 350) == Keypad::kZero && k.hit(250, 350) == Keypad::kNewCode);
+    assert(k.hit(-1, 50) == -1 && k.hit(150, 401) == -1);
+    assert(std::string(Keypad::label(Keypad::kZero)) == "0" && std::string(Keypad::label(4)) == "5");
+    // the code goes out with its sixth digit; Delete takes one back until then; nothing more after it
+    CodeEntry c;
+    for (int key : {0, 1, 2, 3, 4}) assert(!c.press(key));
+    assert(c.digits == "12345");
+    assert(!c.press(Keypad::kDelete) && c.digits == "1234");
+    assert(!c.press(Keypad::kNewCode) && c.digits == "1234");
+    assert(!c.press(Keypad::kZero) && c.press(8) && c.digits == "123409");
+    assert(!c.press(0) && !c.press(Keypad::kDelete) && c.digits == "123409");  // sent: held until the answer
+    c.clear();
+    assert(c.digits.empty());
+}
+
 int main() {
     test_address();
     test_printable();
     test_pairing_store();
     test_deck_report();
     test_pad_state();
+    test_layout();
     puts("gamepad_core_test: ok");
     return 0;
 }

@@ -69,7 +69,7 @@ std::string pairing_text(Link::State s, const std::string& host, int attempts) {
         return "That code expired or was used up (or another device is pairing). Ask for a new code; it can take up "
                "to 30 seconds.";
     case Link::State::kChecking: return "Checking the code";
-    case Link::State::kUnanswered: return "No answer to the code yet. Send it again.";
+    case Link::State::kUnanswered: return "No answer to the code yet. Type it again.";
     default: return "Type the 6-digit code " + host + " shows.";
     }
 }
