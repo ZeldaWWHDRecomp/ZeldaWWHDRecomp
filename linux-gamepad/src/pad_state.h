@@ -18,8 +18,8 @@ public:
     bool deck(const DeckReport& r, uint64_t time_ns);
     // DeckHid's thread: the device went away, so its controls are let go
     void deck_lost();
-    // flip: the device's accelerometer y is the other way round (deck_hid.h); name: what the game shows
-    void set_deck_device(const std::string& name, bool flip_accel_y);
+    // flip_y: the device's y axis is the other way round (deck_hid.h); name: what the game shows
+    void set_deck_device(const std::string& name, bool flip_y);
     // an attached gamepad's controls (buttons, sticks, triggers), nullopt when there is none
     void sdl(const std::optional<remote_pad::Input>& controls, const std::string& name);
     // the finger on the GamePad screen, x and y 0..1 from its top left

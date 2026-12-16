@@ -21,10 +21,10 @@ void PadState::deck_lost() {
     sent_packet_.reset();
 }
 
-void PadState::set_deck_device(const std::string& name, bool flip_accel_y) {
+void PadState::set_deck_device(const std::string& name, bool flip_y) {
     std::lock_guard lk(mu_);
     deck_name_ = name;
-    flip_ = flip_accel_y;
+    flip_ = flip_y;
 }
 
 void PadState::sdl(const std::optional<Input>& controls, const std::string& name) {

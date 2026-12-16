@@ -71,14 +71,17 @@ void deck_controls(const DeckReport& r, Input& in) {
     in.rt = r.rt / 32767.0f;
 }
 
-void deck_motion(const DeckReport& r, bool flip_accel_y, float gyro[3], float accel[3]) {
+void deck_motion(const DeckReport& r, bool flip_y, float gyro[3], float accel[3]) {
     // SDL's scales: gyro 2000 deg/s at 32768, accel 2 g at 32768
     constexpr float kGyro = 2000.0f / 32768.0f * 3.14159265358979f / 180.0f, kAccel = 2.0f * 9.80665f / 32768.0f;
     for (int k = 0; k < 3; k++) {
         gyro[k] = r.gyro[k] * kGyro;
         accel[k] = r.accel[k] * kAccel;
     }
-    if (flip_accel_y) accel[1] = -accel[1];
+    if (flip_y) {
+        gyro[1] = -gyro[1];
+        accel[1] = -accel[1];
+    }
 }
 
 #ifdef __linux__

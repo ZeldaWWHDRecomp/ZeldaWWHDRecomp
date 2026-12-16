@@ -213,14 +213,16 @@ static void test_deck_report() {
     assert(in.ly >= -1.0f && in.ly <= -0.999f);  // never past -1
     deck_controls(Report().i16(44, -20000).parse(), in);
     assert(in.lt <= 1.0f && in.lt > 0.999f);
-    // motion: 16384 = 1 g, 16.384 = 1 deg/s; the Ally's accelerometer y turned
+    // motion: 16384 = 1 g, 16.384 = 1 deg/s; the Ally's y axis turned, for both sensors
     float g[3], a[3];
-    const DeckReport m = Report().i16(24, 0).i16(26, -16384).i16(28, 16384).i16(30, 1638).i16(32, 0).i16(34, -1638).parse();
+    const float deg = 3.14159265f / 180;
+    const DeckReport m = Report().i16(24, 0).i16(26, -16384).i16(28, 16384).i16(30, 1638).i16(32, 819).i16(34, -1638).parse();
     deck_motion(m, false, g, a);
     assert(near(a[0], 0) && near(a[1], -9.80665f, 1e-2f) && near(a[2], 9.80665f, 1e-2f));
-    assert(near(g[0], 100.0f * 3.14159265f / 180, 1e-3f) && near(g[2], -100.0f * 3.14159265f / 180, 1e-3f));
+    assert(near(g[0], 100 * deg) && near(g[1], 50 * deg) && near(g[2], -100 * deg));
     deck_motion(m, true, g, a);
-    assert(near(a[1], 9.80665f, 1e-2f) && near(a[2], 9.80665f, 1e-2f));
+    assert(near(a[0], 0) && near(a[1], 9.80665f, 1e-2f) && near(a[2], 9.80665f, 1e-2f));
+    assert(near(g[0], 100 * deg) && near(g[1], -50 * deg) && near(g[2], -100 * deg));
 }
 
 static void test_pad_state() {

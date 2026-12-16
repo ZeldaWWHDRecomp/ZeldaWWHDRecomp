@@ -3,9 +3,10 @@
 //
 // InputPlumber (ROG Ally and other handhelds on SteamOS-like systems) presents the controls as a virtual
 // Valve HID device, 28DE:12FD, that sends this report; SDL opens no gamepad for it (only the Deck's 28DE:1205
-// is a Deck to SDL), so it is read here. On the Ally X with InputPlumber 0.86 its accelerometer y has the
-// opposite sign of the Deck's (stood on its bottom edge it reads -1 g where a Deck reads +1 g), so it is
-// turned for 12FD. Button bits as SDL's STEAMDECK_*BUTTON_*, each checked on an Ally X.
+// is a Deck to SDL), so it is read here. On the Ally X with InputPlumber 0.86 its y axis has the opposite
+// sign of the Deck's for both sensors (stood on its bottom edge the accelerometer reads -1 g where a Deck
+// reads +1 g; held upright and turned right the gyro's y reads positive where a Deck's reads negative), so
+// both are turned for 12FD. Button bits as SDL's STEAMDECK_*BUTTON_*, each checked on an Ally X.
 #pragma once
 #include "remote_pad/protocol.h"
 
@@ -36,7 +37,7 @@ std::optional<DeckReport> parse_deck_report(const uint8_t* data, size_t size);
 void deck_controls(const DeckReport& r, remote_pad::Input& in);
 // its motion in the protocol's units (rad/s, m/s^2 with +9.81 on z face up) and axes for quarter_turns 0:
 // a landscape handheld's screen axes are what device_to_sdl (motion/fusion.cpp) takes at 0 turns
-void deck_motion(const DeckReport& r, bool flip_accel_y, float gyro[3], float accel[3]);
+void deck_motion(const DeckReport& r, bool flip_y, float gyro[3], float accel[3]);
 
 // Reads InputPlumber's 28DE:12FD device on a thread of its own (Linux; elsewhere open() finds nothing).
 class DeckHid {
