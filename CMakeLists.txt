@@ -1355,6 +1355,12 @@ if(NOT WIN32)
   add_test(NAME remote_pad COMMAND remote_pad_test)
   set_tests_properties(remote_pad PROPERTIES TIMEOUT 30)
 endif()
+# wwhd-gamepad (linux-gamepad/): a Linux handheld as the GamePad of the game on another computer (issue #1082);
+# a project of its own, included here so its tests run with the game's
+option(WWHD_GAMEPAD_CLIENT "build linux-gamepad's wwhd-gamepad and its tests" ${UNIX})
+if(WWHD_GAMEPAD_CLIENT AND NOT WIN32 AND NOT ANDROID)
+  add_subdirectory(linux-gamepad)
+endif()
 if(WWHD_HAS_METAL)
   # the iPhone GamePad's screen end to end: Metal frames -> H.264 -> loopback UDP -> decoded colours
   add_executable(remote_video_test runtime/tools/remote_video_test.mm runtime/src/gfx/remote_video.mm
