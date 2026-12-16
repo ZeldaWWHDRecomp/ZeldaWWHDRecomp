@@ -6,10 +6,11 @@
 //
 // - Items by tap: a tap on X, Y or R with an aimed item (bow, boomerang, hookshot, grappling hook) takes
 //   it out and keeps it aimed (the button stays held for the game); each further tap shoots (the button
-//   lets go for a moment, the game fires, then it is held again); the hookshot instead shoots when its
-//   button lets go and reels the chain back in on a new press (d_a_player_hook.inc
-//   checkNextActionHookshotReady), so after its shot the button stays up and each further tap is a short
-//   press, as on a controller (#1066); B, or A when the game offers "Back" /
+//   lets go for a moment, the game fires, then it is held again); the hookshot and the grappling hook
+//   instead shoot when their button lets go and call the chain or rope back on a new press (hookshot:
+//   d_a_player_hook.inc checkNextActionHookshotReady; grappling hook: d_a_himo2.cpp, a press of X, Y or R
+//   while the rope flies turns it back), so after their shot the button stays up and each further tap is a
+//   short press, as on a controller (#1066, #1080); B, or A when the game offers "Back" /
 //   "Put away" on it (the grappling hook), puts it away. The latch lets go by
 //   itself when the item never got aimed, the aim ended, the item on the button changed or Link no
 //   longer plays (a menu, an event, a fade).
@@ -68,6 +69,8 @@ inline bool aim_item(uint8_t item) {
            item == 0x2D || item == 0x2F || item == 0x25;    // the boomerang, the hookshot, the grappling hook
 }
 constexpr uint8_t kItemHookshot = 0x2F;
+// items that shoot on release and take a new press back while their shot is out
+inline bool release_shot(uint8_t item) { return item == kItemHookshot || item == kItemGrapplingHook; }
 inline bool aiming_now(const PlayContext& c) { return aiming(c) || (c.proc >= 0 && camera_mouse::aiming_item(uint32_t(c.proc))); }
 inline bool plays(const PlayContext& c) { return c.has(kInPlay) && c.has(kLink); }
 inline uint8_t item_on(const PlayContext& c, int i) { return i == 0 ? c.x_item : i == 1 ? c.y_item : c.r_item; }
@@ -108,11 +111,12 @@ public:
             if (end) {
                 // put away by A / B: the item's button stays held until the aim ended (letting go of it while
                 // aimed would shoot: the grappling hook throws on release)
-                // (a hookshot after its shot: its button is already up, holding it would reel the chain back in)
+                // (a hookshot or grappling hook after its shot: its button is already up, holding it would call
+                // the chain or rope back)
                 if ((put_away_a || (down & kBtnB)) && !hook_free_) putting_ = latched_, putting_until_ = now + kPutAwayHoldSteps;
                 unlatch(raw);
             } else {
-                const bool hook = item_ == kItemHookshot;
+                const bool hook = release_shot(item_);
                 if ((down & bit) && aimed_) {
                     if (hook && hook_free_) shoot_until_ = now + kTapSteps;  // a press: reels back in / readies a shot
                     else if (hook) hook_free_ = true, shoot_until_ = 0;    // the shot: the button lets go and stays up
@@ -192,7 +196,7 @@ private:
     uint64_t putting_until_ = 0;
     uint8_t item_ = kItemNone;
     bool aimed_ = false;
-    bool hook_free_ = false;  // the latched hookshot has shot: its button follows the taps (short presses)
+    bool hook_free_ = false;  // the latched hookshot / grappling hook has shot: its button follows the taps (short presses)
     uint64_t latch_step_ = 0, aim_step_ = 0, shoot_until_ = 0;
     uint64_t sword_active_ = 0, still_ = 0, put_until_ = 0, put_cooldown_ = 0;
     uint32_t puts_ = 0;

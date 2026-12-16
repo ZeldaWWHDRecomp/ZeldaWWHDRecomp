@@ -87,6 +87,10 @@ what is on `devel` and not released yet (also in the
   touch controls held the button again (as they do for the bow, to draw the next arrow), and for the Hookshot a new
   press means "reel the chain back in". Now the button stays up after a Hookshot shot, like a real controller, and
   each further tap is a short press: tap while the chain is out to reel it back in, tap again to shoot.
+- **Touch controls: the grappling hook reaches its target with "Items by tap"** (#1080). With **Items by tap** on,
+  the grappling hook's rope turned back halfway: right after the throw the touch controls pressed the button again,
+  and a new press while the rope flies calls it back. The button now stays up after the throw, as it does for the
+  Hookshot (#1066): tap again while the rope flies to call it back.
 - **Touch controls: you can conduct the duets with Makar and Medli** (#1052). With the Flexible layout, the sticks
   did nothing while you conducted the Wind God's Aria with Makar at the Wind Temple (and the Earth God's Lyric with
   Medli at the Earth Temple): the game shows the song's notes as a message during the duet, and the touch controls

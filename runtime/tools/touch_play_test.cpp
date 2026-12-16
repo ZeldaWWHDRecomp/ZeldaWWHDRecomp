@@ -172,6 +172,30 @@ void hookshot_tap() {
     puts("touch_play: hookshot by tap (shot stays let go, later taps short presses, put away, aim end) PASS");
 }
 
+// the grappling hook (#1080): it throws when its button lets go, and a new press of X, Y or R while the rope
+// flies turns it back (d_a_himo2.cpp), so as with the hookshot its button stays up after the throw
+void grappling_hook_tap() {
+    Run r;
+    PlayContext c = play();
+    c.y_item = kItemGrapplingHook;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == kBtnY && r.m.latched() == 1);  // a tap takes it out and holds it
+    c.player_status0 = kSt0RopeAim;
+    for (int i = 0; i < 15; i++) assert(r.read(0, c) == kBtnY);
+    // a tap throws: Y lets go and stays up while the rope flies (no new press to turn it back)
+    for (int i = 0; i < 40; i++) assert(r.read(kBtnY, c) == 0);
+    for (int i = 0; i < 60; i++) assert(r.read(0, c) == 0);
+    assert(r.m.aim_latched());
+    // a further tap is a short press, as on a controller
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(kBtnY, c) == kBtnY);
+    for (int i = 0; i < 20; i++) assert(r.read(kBtnY, c) == 0);
+    // Link swings (the aim ends): the latch lets go, the button stays up
+    c.player_status0 = 0;
+    for (uint64_t i = 0; i <= kAimLostSteps; i++) assert(r.read(0, c) == 0);
+    assert(!r.m.aim_latched());
+    puts("touch_play: grappling hook by tap (throw stays let go, later taps short presses, aim end) PASS");
+}
+
 void aim_only_buttons() {
     PlayContext c = play();
     c.a_action = kActSpeak;
@@ -330,6 +354,7 @@ void rings() {
 int main() {
     item_tap();
     hookshot_tap();
+    grappling_hook_tap();
     aim_only_buttons();
     put_away();
     zl_latch();
