@@ -5,13 +5,13 @@ GamePad for Wind Waker HD running on another computer (issue #1082). It speaks t
 Android apps and builds `runtime/src/remote_pad/protocol.cpp` as it is; see [ios/README.md](../ios/README.md)
 for how the game side is switched on.
 
-This version sends the controls, the GamePad touch screen and the gyro. The GamePad picture, its speaker,
-rumble and the keyboard come later; until then the computer shows the GamePad screen (Display > GamePad
-screen) and plays its sound.
+This version sends the controls, the GamePad touch screen and the gyro, and shows the GamePad picture. The
+GamePad speaker, rumble and the keyboard come later; until then the computer plays the GamePad's sound.
 
 ## Build
 
-Needs CMake, a C++20 compiler and SDL3 (with its headers). On its own:
+Needs CMake, a C++20 compiler and SDL3 (with its headers); for the picture, FFmpeg's headers (libavcodec,
+libavutil) at build time. On its own:
 
 ```sh
 cmake -S linux-gamepad -B build/gp && cmake --build build/gp && ctest --test-dir build/gp
@@ -32,6 +32,13 @@ game's.
 In Steam's Game Mode, add `wwhd-gamepad` as a non-Steam game with the computer's address as its launch
 option, and close it with Steam's Exit game: no key quits, as Steam's desktop layout types Escape for B.
 
+## The picture
+
+The game sends the GamePad screen as H.264. The app decodes it with the system's FFmpeg, loaded when it starts
+(libavcodec of the major version it was built against, by its versioned name): without it the app works,
+only without the picture, and says so. Software decoding, one frame at a time; on a ROG Ally X against the Mac
+game over Wi-Fi it shows all 60 frames a second.
+
 ## Controls
 
 - **A handheld with InputPlumber** (the ROG Ally X on CachyOS with InputPlumber 0.86, as tested): InputPlumber shows its controls as a
@@ -49,6 +56,8 @@ The link is not encrypted (runtime/src/remote_pad/pairing.h, issue #500): use it
 ## Tests
 
 `gamepad_core` (addresses, text from the network, the pairing file and its refusals, the Steam Deck report,
-the controls merged, the screen layout) and `gamepad_link` (the link against the game's own server over
-loopback: connecting, input, pairing with a wrong code first, losing the game, and a fake game sending what
-a real one never would).
+the controls merged, the screen layout), `gamepad_link` (the link against the game's own server over
+loopback: connecting, input, pairing with a wrong code first, losing the game, the picture's frames and
+keyframe requests, and a fake game sending what a real one never would),
+`gamepad_video` (pieces into frames, iOS's VideoTests.swift cases among them, AVCC into Annex B, the queue)
+and `gamepad_decoder` (a real H.264 stream; skipped in a build without FFmpeg's headers).

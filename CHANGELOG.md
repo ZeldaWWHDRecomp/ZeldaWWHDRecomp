@@ -27,8 +27,9 @@ what is on `devel` and not released yet (also in the
   (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
   with the code the game shows; on Linux it plays without the picture.
 - **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
-  GamePad for the game on another computer: its controls, touch on the GamePad screen area and, with InputPlumber
-  (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows. The picture comes next.
+  GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
+  its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
+  Sound and rumble come later.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
