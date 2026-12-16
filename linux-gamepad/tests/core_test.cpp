@@ -105,9 +105,9 @@ static void test_pairing_store() {
         PairingStore s(dir);
         assert(!s.load(&error) && error.find("too large") != std::string::npos);
     }
-    // a write that fails keeps the old file as it was
+    // a write that fails keeps the old file as it was (made to fail by the folder's mode, which root writes through)
     write_file(dir + "/pairing", "token pc.local 00112233445566778899aabbccddeeff\n", 0600);
-    {
+    if (geteuid() != 0) {
         PairingStore s(dir);
         assert(s.load(&error));
         chmod(dir.c_str(), 0500);  // no new file can be made in it
