@@ -10,7 +10,7 @@ find_package(Threads REQUIRED)
 
 set(WWHD_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # the protocol and the hex helpers come from the game's own code, compiled as they are
-add_library(gamepad_core STATIC src/link.cpp src/text.cpp src/pairing_store.cpp src/deck_hid.cpp src/pad_state.cpp src/layout.cpp
+add_library(gamepad_core STATIC src/link.cpp src/text.cpp src/pairing_store.cpp src/deck_hid.cpp src/pad_state.cpp src/layout.cpp src/video.cpp
             ${WWHD_ROOT}/runtime/src/remote_pad/protocol.cpp ${WWHD_ROOT}/runtime/src/remote_pad/pairing.cpp)
 target_include_directories(gamepad_core PUBLIC src ${WWHD_ROOT}/runtime/src)
 target_link_libraries(gamepad_core PUBLIC Threads::Threads)
@@ -26,7 +26,11 @@ add_executable(gamepad_link_test tests/link_test.cpp ${WWHD_ROOT}/runtime/src/re
 target_link_libraries(gamepad_link_test PRIVATE gamepad_core)
 target_compile_options(gamepad_link_test PRIVATE -UNDEBUG)
 add_test(NAME gamepad_link COMMAND gamepad_link_test)
-set_tests_properties(gamepad_core gamepad_link PROPERTIES TIMEOUT 60)
+add_executable(gamepad_video_test tests/video_test.cpp)
+target_link_libraries(gamepad_video_test PRIVATE gamepad_core)
+target_compile_options(gamepad_video_test PRIVATE -UNDEBUG)
+add_test(NAME gamepad_video COMMAND gamepad_video_test)
+set_tests_properties(gamepad_core gamepad_link gamepad_video PROPERTIES TIMEOUT 60)
 
 if(NOT TARGET SDL3::SDL3)
   find_package(SDL3 CONFIG QUIET)
