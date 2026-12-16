@@ -1,10 +1,11 @@
 // wwhd-gamepad HOST[:PORT]: this device as the Wii U GamePad of the game on HOST (issue #1082).
-// A window: the GamePad screen area (touch), the pairing code on a number pad; the handheld's own controls and
-// gyro (deck_hid.h) or an SDL gamepad.
+// A window: the GamePad picture (touch on it is the GamePad's), the pairing code on a number pad; the handheld's
+// own controls and gyro (deck_hid.h) or an SDL gamepad.
 #include "deck_hid.h"
 #include "layout.h"
 #include "link.h"
 #include "pad_state.h"
+#include "picture.h"
 #include "pairing_store.h"
 #include "text.h"
 
@@ -185,6 +186,15 @@ int main(int argc, char** argv) {
     const bool mouse = mouse_touches(handheld, getenv("GAMESCOPE_WAYLAND_DISPLAY") != nullptr);
     if (!mouse) SDL_HideCursor();  // Steam's desktop layout would move it with a stick
 
+    // the picture: frames to the decoder's thread; one it cannot decode asks the game for a keyframe
+    std::atomic<Link*> picture_link{nullptr};
+    PictureFeed picture([&] {
+        if (Link* l = picture_link.load()) l->request_keyframe();
+    });
+    std::string no_picture;
+    const bool with_picture = picture.start(&no_picture);
+    printf("%s%s\n", with_picture ? "picture: FFmpeg's H.264 decoder" : "no picture: ", no_picture.c_str());
+
     Status status;
     Link link({[&](Link::State s, const std::string& text, int attempts) {
                    std::lock_guard lk(status.mu);
@@ -199,7 +209,8 @@ int main(int argc, char** argv) {
                    std::string e;
                    if (!store.set_token(label, token, &e)) fprintf(stderr, "the pairing is not kept: %s\n", e.c_str());
                }},
-              &pad);
+              &pad, with_picture ? &picture : nullptr);
+    picture_link = &link;
     live = &link;
     link_ready = true;
     link.connect(o);
@@ -212,6 +223,11 @@ int main(int argc, char** argv) {
     int attempts = 0;
     SDL_Gamepad* g = nullptr;
     std::optional<SDL_FingerID> finger;
+    SDL_Texture* texture = nullptr;
+    int tex_w = 0, tex_h = 0;
+    uint64_t picture_serial = 0;
+    Picture pic;
+    bool have_picture = false;
     bool mouse_down = false;
     float dot_x = -1, dot_y = -1;
     while (!g_quit) {
@@ -232,7 +248,7 @@ int main(int argc, char** argv) {
         scr.w = float(ow);
         scr.h = float(oh);
         const float ui = std::max(1.0f, scr.h / 400);  // text scale: 2 at 800 pixels high
-        const float bar = 20 * ui;
+        const float bar = have_picture ? 0 : 20 * ui;  // the picture gets the whole screen; the status line is for the rest
         const Rect area = fit_gamepad(scr.w, scr.h, bar);
         const bool pairing = pairing_state(state);
         Keypad keypad;
@@ -342,6 +358,20 @@ int main(int argc, char** argv) {
             link.input_changed();
         }
 
+        if (with_picture && picture.latest(&picture_serial, &pic)) {
+            if (!texture || tex_w != pic.width || tex_h != pic.height) {
+                if (texture) SDL_DestroyTexture(texture);
+                texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, pic.width, pic.height);
+                tex_w = pic.width;
+                tex_h = pic.height;
+            }
+            if (texture)
+                SDL_UpdateYUVTexture(texture, nullptr, pic.plane[0].data(), pic.pitch[0], pic.plane[1].data(), pic.pitch[1],
+                                     pic.plane[2].data(), pic.pitch[2]);
+            have_picture = texture != nullptr;
+        }
+        if (state != Link::State::kConnected) have_picture = false;  // a picture from before is not the game's now
+
         scr.color(0, 0, 0);
         SDL_RenderClear(renderer);
         const std::string top = state == Link::State::kConnected ? "Connected: " + state_text
@@ -349,7 +379,7 @@ int main(int argc, char** argv) {
                               : state == Link::State::kConnecting ? "Connecting to " + state_text
                               : pairing ? "Pairing with " + o.label : "Not connected";
         scr.color(200, 200, 200);
-        scr.text(4 * ui, 4 * ui, top, ui, scr.w - 8 * ui);
+        if (bar > 0) scr.text(4 * ui, 4 * ui, top, ui, scr.w - 8 * ui);
         if (pairing) {
             scr.color(235, 235, 235);
             const float used = scr.text(area.x, area.y + 4 * ui, pairing_text(state, state_text, attempts), ui * 1.5f, area.w);
@@ -369,13 +399,19 @@ int main(int argc, char** argv) {
             scr.color(200, 200, 200);
             scr.text(area.x, area.y + area.h / 3 + used + 12 * ui, "Tap, or press a button, to try again.", ui, area.w);
         } else {
-            scr.color(24, 28, 34);
-            scr.fill(area);
-            scr.color(80, 90, 100);
-            scr.frame(area);
-            scr.color(140, 150, 160);
-            scr.centred({area.x, area.y + area.h / 2 - 20 * ui, area.w, 16 * ui}, "GamePad screen: touch here", ui * 1.5f);
-            scr.centred({area.x, area.y + area.h / 2 + 4 * ui, area.w, 16 * ui}, "(the picture comes in a later version)", ui);
+            if (have_picture) {
+                const SDL_FRect dst{area.x, area.y, area.w, area.h};
+                SDL_RenderTexture(renderer, texture, nullptr, &dst);
+            } else {
+                scr.color(24, 28, 34);
+                scr.fill(area);
+                scr.color(80, 90, 100);
+                scr.frame(area);
+                scr.color(140, 150, 160);
+                scr.centred({area.x, area.y + area.h / 2 - 20 * ui, area.w, 16 * ui}, "GamePad screen: touch here", ui * 1.5f);
+                scr.centred({area.x, area.y + area.h / 2 + 4 * ui, area.w, 16 * ui},
+                            with_picture ? "(waiting for the picture)" : "No picture: " + no_picture, ui);
+            }
             if (dot_x >= 0) {
                 scr.color(120, 200, 255);
                 scr.fill({dot_x - 6 * ui, dot_y - 6 * ui, 12 * ui, 12 * ui});
@@ -386,6 +422,7 @@ int main(int argc, char** argv) {
     deck.close();  // (before the link: its thread calls the link)
     link.disconnect();
     if (g) SDL_CloseGamepad(g);
+    if (texture) SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

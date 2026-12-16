@@ -181,6 +181,54 @@ static void test_change_at_once() {
     server.stop();
 }
 
+// what the link hands on of the picture
+struct Screen : Link::Display {
+    std::mutex mu;
+    std::vector<Frame> frames;
+    std::atomic<int> resets{0};
+    std::atomic<bool> refuse{false};
+    void reset() override { resets++; }
+    bool show(Frame f) override {
+        std::lock_guard lk(mu);
+        frames.push_back(std::move(f));
+        return !refuse;
+    }
+    size_t count() {
+        std::lock_guard lk(mu);
+        return frames.size();
+    }
+};
+
+// the picture from the game's server: asked for in the Hello, a frame of several pieces arrives whole, and a
+// frame the screen could not show asks for a keyframe
+static void test_picture_from_server() {
+    std::atomic<int> keyframes{0};
+    Server server({nullptr, nullptr, nullptr, [&] { keyframes++; }}, "Test-Mac");
+    assert(server.start(0));
+    Pad pad;
+    Seen seen;
+    Screen screen;
+    Link link(seen.callbacks(), &pad, &screen);
+    link.connect(to(server.port()));
+    assert(seen.wait(State::kConnected));
+    assert(until([&] { return server.snapshot().video; }) && screen.resets == 1);
+    std::vector<uint8_t> avcc(3000);  // three pieces
+    for (size_t i = 0; i < avcc.size(); i++) avcc[i] = uint8_t(i * 7);
+    assert(server.send_video(avcc.data(), avcc.size(), true, 1234, 854, 480));
+    assert(until([&] { return screen.count() == 1; }));
+    {
+        std::lock_guard lk(screen.mu);
+        const Frame& f = screen.frames[0];
+        assert(f.data == avcc && f.key && f.time_ns == 1234 && f.width == 854 && f.height == 480);
+    }
+    assert(keyframes == 0);
+    screen.refuse = true;  // the decoder could not take it
+    assert(server.send_video(avcc.data(), 100, false, 1235, 854, 480));
+    assert(until([&] { return keyframes == 1; }));
+    link.disconnect();
+    server.stop();
+}
+
 // pairing: the code the computer shows, a wrong one first; the token comes back and the next Hello is welcomed
 static void test_pairing() {
     Pairing pr;
@@ -326,6 +374,47 @@ static void test_hostile() {
     assert(game.next(kBye));
 }
 
+// the picture from a fake game: a lost piece asks for a keyframe (not more than every 250 ms); a piece of another
+// session, or past the bounds, is not taken
+static void test_picture_hostile() {
+    FakeGame game;
+    Pad pad;
+    Seen seen;
+    Screen screen;
+    Link link(seen.callbacks(), &pad, &screen);
+    link.connect(to(game.port()));
+    const auto hello = game.next(kHello);
+    assert(hello && parse_header(hello->data(), hello->size())->flags & kWantsVideo);
+    const uint32_t nonce = parse_hello(hello->data(), hello->size())->nonce;
+    game.send(encode_welcome(5, {nonce, "Mac"}));
+    assert(seen.wait(State::kConnected));
+    const std::vector<uint8_t> one(100, 1);
+    // a whole keyframe, then frame 2 loses its second piece: frame 3 asks for a keyframe
+    game.send(encode_video(5, 1, true, 1, 854, 480, one.data(), one.size())[0]);
+    assert(until([&] { return screen.count() == 1; }));
+    const auto two = encode_video(5, 2, false, 2, 854, 480, std::vector<uint8_t>(2000, 2).data(), 2000);
+    assert(two.size() == 2);
+    game.send(two[0]);
+    game.send(encode_video(5, 3, false, 3, 854, 480, one.data(), one.size())[0]);
+    assert(game.next(kKeyframe));
+    // within 250 ms another loss asks no more
+    game.send(encode_video(5, 5, false, 5, 854, 480, one.data(), one.size())[0]);
+    assert(!game.next(kKeyframe, 1));
+    // another session's frame, a frame with 65535 pieces, a zero-sized picture: none reaches the screen
+    game.send(encode_video(6, 10, true, 10, 854, 480, one.data(), one.size())[0]);
+    auto many = encode_video(5, 11, true, 11, 854, 480, one.data(), one.size())[0];
+    many[kHeaderSize + 6] = 0xFF;  // count u16
+    many[kHeaderSize + 7] = 0xFF;
+    game.send(many);
+    game.send(encode_video(5, 12, true, 12, 0, 0, one.data(), one.size())[0]);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    assert(screen.count() == 1);
+    // the next keyframe shows again
+    game.send(encode_video(5, 13, true, 13, 854, 480, one.data(), one.size())[0]);
+    assert(until([&] { return screen.count() == 2; }));
+    link.disconnect();
+}
+
 // a game that speaks another protocol version: FAILED at once, saying which side to update
 static void test_version() {
     for (const uint8_t v : {uint8_t(2), uint8_t(0)}) {
@@ -351,6 +440,8 @@ int main() {
     test_pairing();
     test_lost_and_no_answer();
     test_hostile();
+    test_picture_from_server();
+    test_picture_hostile();
     test_version();
     puts("gamepad_link_test: ok");
     return 0;

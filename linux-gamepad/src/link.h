@@ -6,6 +6,7 @@
 // session.
 #pragma once
 #include "remote_pad/protocol.h"
+#include "video.h"
 
 #include <atomic>
 #include <cstdint>
@@ -46,6 +47,12 @@ public:
         // the computer trusts this device now: keep the token for `label` (pairing_store.h)
         std::function<void(const std::string& label, const remote_pad::Bytes16& token)> paired;
     };
+    // The GamePad picture, called on the link thread (as android-gamepad's GamePadLink.Display)
+    struct Display {
+        virtual ~Display() = default;
+        virtual void reset() = 0;           // a new session: its picture starts at a keyframe
+        virtual bool show(Frame f) = 0;     // one whole frame; false: not shown, so ask for a keyframe
+    };
     // Read on the link thread; must be thread-safe against the caller's own updates.
     struct Source {
         virtual ~Source() = default;
@@ -62,7 +69,8 @@ public:
         uint64_t tick_ns = kTickNs, lost_ns = kLostNs, answer_ns = kAnswerNs, pair_ns = kPairNs;
     };
 
-    Link(Callbacks cb, Source* source);
+    // display: nullptr asks the game for no picture
+    Link(Callbacks cb, Source* source, Display* display = nullptr);
     ~Link();
     Link(const Link&) = delete;
     Link& operator=(const Link&) = delete;
@@ -72,6 +80,7 @@ public:
     void input_changed();            // any thread: send the latest input now rather than at the next tick
     void submit_code(uint32_t code); // the 6-digit code the computer shows
     void request_new_code();         // after an expired or refused code: Hello again
+    void request_keyframe();         // any thread: the decoder refused a frame
     uint16_t local_port() const;     // the connection's own UDP port (tests); 0 before it has one
 
 private:
@@ -79,6 +88,7 @@ private:
     void post(std::function<void(Conn&)> task);
     Callbacks cb_;
     Source* source_;
+    Display* display_;
     mutable std::mutex mu_;
     std::shared_ptr<Conn> conn_;
     std::thread thread_;

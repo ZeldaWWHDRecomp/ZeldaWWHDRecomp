@@ -112,6 +112,8 @@ struct Link::Conn {
     Options o;
     Callbacks cb;
     Source* source = nullptr;
+    Display* display = nullptr;
+    FrameAssembler assembler;
     std::atomic<bool> live{true};
     std::atomic<bool> changed{false};
     std::atomic<uint16_t> local_port{0};
@@ -140,6 +142,9 @@ struct Link::Conn {
         state(State::kFailed, failed(p, o.label, o.to.port, detail), 0);
         live = false;
     }
+    void keyframe(int64_t now) {
+        if (session != 0 && assembler.key_request_due(uint64_t(now))) send(encode_keyframe_request(session));
+    }
     void hello() {
         Hello h;
         h.nonce = nonce;
@@ -147,6 +152,7 @@ struct Link::Conn {
         h.controller = o.controller;
         h.id = o.id;
         h.token = o.token;
+        h.video = display != nullptr;
         send(encode_hello(h));
     }
     bool input_due(int64_t now) const { return last_input == 0 || now - last_input >= int64_t(kMinInputNs); }
@@ -203,6 +209,16 @@ struct Link::Conn {
         const auto h = parse_header(b, n);
         if (!h) return;
         const int64_t now = now_ns();
+        if (h->type == kVideo) {
+            const auto raw = parse_video(b, n);
+            const auto p = raw ? bounded(*raw) : std::nullopt;
+            if (!p || !display || session == 0 || h->session != session) return;
+            auto r = assembler.add(*p);
+            bool need_key = r.need_key;
+            if (r.frame && !display->show(std::move(*r.frame))) need_key = true;
+            if (need_key) keyframe(now);
+            return;
+        }
         if (h->type == kWelcome) {
             const auto w = parse_welcome(b, n);
             if (!w || w->nonce != nonce || h->session == 0) return;
@@ -211,7 +227,11 @@ struct Link::Conn {
             answered = true;
             paired = false;  // a later "no code" is the game's
             const bool was_connected = session != 0 && now - last_welcome < int64_t(o.lost_ns);
-            if (h->session != session) sent_info.reset();  // a new session knows no controller yet
+            if (h->session != session) {  // a new session knows no controller yet; its picture starts at a keyframe
+                sent_info.reset();
+                assembler = FrameAssembler();
+                if (display) display->reset();
+            }
             session = h->session;
             last_welcome = now;
             pairing_wait = false;
@@ -235,7 +255,7 @@ struct Link::Conn {
             last_hello = now - int64_t(kHelloNs);
             state(State::kConnecting, o.label, 0);
         }
-        // video, audio, rumble and the rest come with the picture and the speaker
+        // audio, rumble and the rest come with the speaker
     }
     bool open_socket() {
         addrinfo hints{};
@@ -328,7 +348,7 @@ struct Link::Conn {
     }
 };
 
-Link::Link(Callbacks cb, Source* source) : cb_(std::move(cb)), source_(source) {}
+Link::Link(Callbacks cb, Source* source, Display* display) : cb_(std::move(cb)), source_(source), display_(display) {}
 Link::~Link() { disconnect(); }
 
 void Link::connect(const Options& o) {
@@ -337,6 +357,7 @@ void Link::connect(const Options& o) {
     c->o = o;
     c->cb = cb_;
     c->source = source_;
+    c->display = display_;
     int p[2];
     if (pipe(p) == 0) {
         for (int fd : p) {
@@ -403,6 +424,10 @@ void Link::request_new_code() {
         c.last_hello = now_ns() - int64_t(kHelloNs);
         c.state(State::kConnecting, c.o.label, 0);
     });
+}
+
+void Link::request_keyframe() {
+    post([](Conn& c) { c.keyframe(now_ns()); });
 }
 
 uint16_t Link::local_port() const {
