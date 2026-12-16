@@ -17,8 +17,8 @@ libavutil) at build time. On its own:
 cmake -S linux-gamepad -B build/gp && cmake --build build/gp && ctest --test-dir build/gp
 ```
 
-The game's own build includes it (`WWHD_GAMEPAD_CLIENT`, on by default off Windows), so its tests run with the
-game's.
+The game's own build includes it on Linux (`WWHD_GAMEPAD_CLIENT`, on by default only there), so its tests run with
+the game's.
 
 ## Use
 

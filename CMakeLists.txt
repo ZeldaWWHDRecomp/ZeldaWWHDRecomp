@@ -1356,8 +1356,13 @@ if(NOT WIN32)
   set_tests_properties(remote_pad PROPERTIES TIMEOUT 30)
 endif()
 # wwhd-gamepad (linux-gamepad/): a Linux handheld as the GamePad of the game on another computer (issue #1082);
-# a project of its own, included here so its tests run with the game's
-option(WWHD_GAMEPAD_CLIENT "build linux-gamepad's wwhd-gamepad and its tests" ${UNIX})
+# a project of its own, included here so its tests run with the game's. Default ON only on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(WWHD_GAMEPAD_CLIENT_DEFAULT ON)
+else()
+  set(WWHD_GAMEPAD_CLIENT_DEFAULT OFF)
+endif()
+option(WWHD_GAMEPAD_CLIENT "build linux-gamepad's wwhd-gamepad and its tests" ${WWHD_GAMEPAD_CLIENT_DEFAULT})
 if(WWHD_GAMEPAD_CLIENT AND NOT WIN32 AND NOT ANDROID)
   add_subdirectory(linux-gamepad)
 endif()
