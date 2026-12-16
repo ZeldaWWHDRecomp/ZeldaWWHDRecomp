@@ -57,6 +57,8 @@ bool PairingStore::valid_label(const std::string& l) {
 bool PairingStore::load(std::string* error) {
     id_.reset();
     tokens_.clear();
+    struct stat dir_st{};
+    if (lstat(dir_.c_str(), &dir_st) == 0 && !own_dir(dir_, false, error)) return false;  // as save() checks it
     const int fd = open(path().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         if (errno == ENOENT) return true;

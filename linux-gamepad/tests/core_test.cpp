@@ -131,11 +131,14 @@ static void test_pairing_store() {
     }
     rmdir((dir + "/pairing").c_str());
     write_file(dir + "/pairing", "token pc.local 00112233445566778899aabbccddeeff\n", 0600);
-    // a directory others can write: refused for saving
+    // a directory others can write: refused for saving and for reading
     chmod(dir.c_str(), 0777);
     {
         PairingStore s(dir);
         assert(!s.set_token("pc.local", tok, &error) && error.find("alone") != std::string::npos);
+        PairingStore r(dir);
+        error.clear();
+        assert(!r.load(&error) && error.find("alone") != std::string::npos && !r.token("pc.local"));
     }
     chmod(dir.c_str(), 0700);
     // the folder it is in may be group-writable or a link (umask 002, a dotfile manager's ~/.config)
