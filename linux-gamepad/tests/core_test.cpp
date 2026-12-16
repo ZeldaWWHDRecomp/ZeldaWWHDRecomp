@@ -4,6 +4,7 @@
 #include "link.h"
 #include "pad_state.h"
 #include "pairing_store.h"
+#include "samples.h"
 #include "text.h"
 
 #include <sys/stat.h>
@@ -316,6 +317,16 @@ static void test_layout() {
     assert(c.digits.empty());
 }
 
+static void test_samples() {
+    Samples s;
+    assert(s.drain({50}) == "none");
+    for (int i = 1; i <= 100; i++) s.add(int64_t(i) * 1'000'000);  // 1..100 ms
+    assert(s.drain({50, 95}) == "p50 50.00 p95 95.00 max 100.00 ms (n 100)");
+    assert(s.drain({50}) == "none");  // drained
+    s.add(1'500'000);
+    assert(s.drain({50, 99}) == "p50 1.50 p99 1.50 max 1.50 ms (n 1)");
+}
+
 int main() {
     test_address();
     test_printable();
@@ -323,6 +334,7 @@ int main() {
     test_deck_report();
     test_pad_state();
     test_layout();
+    test_samples();
     puts("gamepad_core_test: ok");
     return 0;
 }

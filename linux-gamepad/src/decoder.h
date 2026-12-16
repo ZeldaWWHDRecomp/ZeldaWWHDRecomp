@@ -16,6 +16,7 @@ struct Picture {
     int width = 0, height = 0;
     std::vector<uint8_t> plane[3];
     int pitch[3] = {};
+    uint64_t time_ns = 0, arrived_ns = 0, decoded_ns = 0;  // its frame's (video.h), and when it was decoded here
 };
 
 class Decoder {

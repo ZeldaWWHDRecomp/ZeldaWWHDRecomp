@@ -222,6 +222,14 @@ static void test_picture_from_server() {
         assert(f.data == avcc && f.key && f.time_ns == 1234 && f.width == 854 && f.height == 480);
     }
     assert(keyframes == 0);
+    {
+        std::lock_guard lk(screen.mu);
+        const uint64_t now = clock_ns();
+        assert(screen.frames[0].arrived_ns > 0 && screen.frames[0].arrived_ns <= now);
+    }
+    // the computer's clock from the pings: the same machine here, so within a few milliseconds of none
+    assert(until([&] { return link.computer_clock_offset().has_value(); }, 2000));
+    assert(std::llabs(*link.computer_clock_offset()) < 5'000'000);
     screen.refuse = true;  // the decoder could not take it
     assert(server.send_video(avcc.data(), 100, false, 1235, 854, 480));
     assert(until([&] { return keyframes == 1; }));
@@ -412,6 +420,18 @@ static void test_picture_hostile() {
     // the next keyframe shows again
     game.send(encode_video(5, 13, true, 13, 854, 480, one.data(), one.size())[0]);
     assert(until([&] { return screen.count() == 2; }));
+    // a computer whose clock is 1 s ahead: answered pings say so; another session's answer is not taken
+    assert(!link.computer_clock_offset());
+    const auto ping = game.next(kPing);
+    assert(ping);
+    const uint64_t phone = *parse_ping(ping->data(), ping->size());
+    game.send(encode_pong(6, {phone, phone + 9'000'000'000ULL}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(!link.computer_clock_offset());
+    // (its answer half way through the round trip, as on a network with the same delay each way)
+    game.send(encode_pong(5, {phone, phone + (clock_ns() - phone) / 2 + 1'000'000'000ULL}));
+    assert(until([&] { return link.computer_clock_offset().has_value(); }, 1000));
+    assert(std::llabs(*link.computer_clock_offset() - 1'000'000'000LL) < 20'000'000);
     link.disconnect();
 }
 

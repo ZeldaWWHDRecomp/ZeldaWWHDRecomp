@@ -64,6 +64,9 @@ void PictureFeed::run() {
             continue;
         }
         if (got) {
+            pic.time_ns = f->time_ns;
+            pic.arrived_ns = f->arrived_ns;
+            pic.decoded_ns = remote_pad::clock_ns();
             std::lock_guard lk(mu_);
             std::swap(picture_, pic);
             serial_++;

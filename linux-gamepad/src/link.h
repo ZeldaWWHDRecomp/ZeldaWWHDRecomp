@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -82,6 +83,8 @@ public:
     void request_new_code();         // after an expired or refused code: Hello again
     void request_keyframe();         // any thread: the decoder refused a frame
     uint16_t local_port() const;     // the connection's own UDP port (tests); 0 before it has one
+    // the computer's clock minus this device's (remote_pad::clock_ns), from the pings' answers; nullopt before one
+    std::optional<int64_t> computer_clock_offset() const;
 
 private:
     struct Conn;

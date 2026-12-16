@@ -16,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <optional>
+#include <climits>
 #include <random>
 
 namespace gamepad {
@@ -126,6 +127,9 @@ struct Link::Conn {
     bool pairing_wait = false, checking = false, paired = false, answered = false, refused = false;
     int64_t last_pair = 0, last_welcome = 0, last_hello = 0, last_ping = 0, last_info = 0, last_input = 0;
     std::optional<ControllerInfo> sent_info;
+    std::atomic<int64_t> offset{0};
+    std::atomic<bool> offset_known{false};
+    int64_t best_rtt = INT64_MAX;
 
     void state(State s, const std::string& text, int attempts) {
         if (live && cb.state) cb.state(s, text, attempts);
@@ -215,8 +219,19 @@ struct Link::Conn {
             if (!p || !display || session == 0 || h->session != session) return;
             auto r = assembler.add(*p);
             bool need_key = r.need_key;
+            if (r.frame) r.frame->arrived_ns = uint64_t(now);
             if (r.frame && !display->show(std::move(*r.frame))) need_key = true;
             if (need_key) keyframe(now);
+            return;
+        }
+        if (h->type == kPong) {
+            const auto p = parse_pong(b, n);
+            if (!p || session == 0 || h->session != session) return;
+            const int64_t rtt = now - int64_t(p->phone_ns);
+            if (rtt < 0 || rtt > 1'000'000'000 || rtt > best_rtt) return;  // the shortest round trip says the most
+            best_rtt = rtt;
+            offset = int64_t(p->computer_ns) + rtt / 2 - now;
+            offset_known = true;
             return;
         }
         if (h->type == kWelcome) {
@@ -230,6 +245,8 @@ struct Link::Conn {
             if (h->session != session) {  // a new session knows no controller yet; its picture starts at a keyframe
                 sent_info.reset();
                 assembler = FrameAssembler();
+                best_rtt = INT64_MAX;  // the computer may be another, or restarted
+                offset_known = false;
                 if (display) display->reset();
             }
             session = h->session;
@@ -428,6 +445,12 @@ void Link::request_new_code() {
 
 void Link::request_keyframe() {
     post([](Conn& c) { c.keyframe(now_ns()); });
+}
+
+std::optional<int64_t> Link::computer_clock_offset() const {
+    std::lock_guard lk(mu_);
+    if (!conn_ || !conn_->offset_known) return std::nullopt;
+    return conn_->offset.load();
 }
 
 uint16_t Link::local_port() const {

@@ -36,8 +36,10 @@ option, and close it with Steam's Exit game: no key quits, as Steam's desktop la
 
 The game sends the GamePad screen as H.264. The app decodes it with the system's FFmpeg, loaded when it starts
 (libavcodec of the major version it was built against, by its versioned name): without it the app works,
-only without the picture, and says so. Software decoding, one frame at a time; on a ROG Ally X against the Mac
-game over Wi-Fi it shows all 60 frames a second.
+only without the picture, and says so. Software decoding, one frame at a time. Every 5 s it prints the frame
+rate, how long a frame took to decode after its last piece, and how old a picture is when the window takes
+it (the computer's clock from the pings' answers). On a ROG Ally X against the Mac game over Wi-Fi: 60 fps,
+4 ms to decode (p50; p95 5 ms), 15 ms old (p50; p95 20 ms).
 
 ## Controls
 
@@ -58,6 +60,6 @@ The link is not encrypted (runtime/src/remote_pad/pairing.h, issue #500): use it
 `gamepad_core` (addresses, text from the network, the pairing file and its refusals, the Steam Deck report,
 the controls merged, the screen layout), `gamepad_link` (the link against the game's own server over
 loopback: connecting, input, pairing with a wrong code first, losing the game, the picture's frames and
-keyframe requests, and a fake game sending what a real one never would),
+keyframe requests, the computer's clock, and a fake game sending what a real one never would),
 `gamepad_video` (pieces into frames, iOS's VideoTests.swift cases among them, AVCC into Annex B, the queue)
 and `gamepad_decoder` (a real H.264 stream; skipped in a build without FFmpeg's headers).

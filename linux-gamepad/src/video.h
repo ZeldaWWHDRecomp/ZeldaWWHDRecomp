@@ -23,6 +23,7 @@ struct Frame {
     uint64_t time_ns = 0;  // the computer's clock when it was drawn
     uint16_t width = 0, height = 0;
     std::vector<uint8_t> data;  // AVCC
+    uint64_t arrived_ns = 0;  // this device's clock (remote_pad::clock_ns) when its last piece came
 };
 
 // A piece the protocol's parser took, checked against the bounds above: nullopt for one a real game never sends

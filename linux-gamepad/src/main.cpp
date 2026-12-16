@@ -6,6 +6,7 @@
 #include "link.h"
 #include "pad_state.h"
 #include "picture.h"
+#include "samples.h"
 #include "pairing_store.h"
 #include "text.h"
 
@@ -228,6 +229,11 @@ int main(int argc, char** argv) {
     uint64_t picture_serial = 0;
     Picture pic;
     bool have_picture = false;
+    // every 5 s while pictures come: how many, how long decoding took after a frame's last piece, and how old a
+    // picture is (the computer's clock when it drew it, to this device's when the window takes it)
+    Samples ready, age;
+    int shown = 0;
+    uint64_t stats_at = remote_pad::clock_ns();
     bool mouse_down = false;
     float dot_x = -1, dot_y = -1;
     while (!g_quit) {
@@ -369,6 +375,19 @@ int main(int argc, char** argv) {
                 SDL_UpdateYUVTexture(texture, nullptr, pic.plane[0].data(), pic.pitch[0], pic.plane[1].data(), pic.pitch[1],
                                      pic.plane[2].data(), pic.pitch[2]);
             have_picture = texture != nullptr;
+            shown++;
+            ready.add(int64_t(pic.decoded_ns - pic.arrived_ns));
+            if (const auto off = link.computer_clock_offset())
+                age.add(int64_t(remote_pad::clock_ns()) + *off - int64_t(pic.time_ns));
+        }
+        if (const uint64_t t = remote_pad::clock_ns(); t - stats_at >= 5'000'000'000ULL) {
+            if (shown > 0) {
+                printf("picture: %.1f fps; decoded %s after the last piece; age %s\n", shown * 1e9 / double(t - stats_at),
+                       ready.drain({50, 95}).c_str(), age.drain({50, 95}).c_str());
+                fflush(stdout);
+            }
+            shown = 0;
+            stats_at = t;
         }
         if (state != Link::State::kConnected) have_picture = false;  // a picture from before is not the game's now
 
