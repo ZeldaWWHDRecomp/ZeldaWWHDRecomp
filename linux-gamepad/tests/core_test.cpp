@@ -1,5 +1,7 @@
 // The pieces of wwhd-gamepad that need no network: addresses, text from the network, the pairing file.
+#include "deck_hid.h"
 #include "link.h"
+#include "pad_state.h"
 #include "pairing_store.h"
 #include "text.h"
 
@@ -7,6 +9,8 @@
 #include <unistd.h>
 
 #include <cassert>
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -163,10 +167,124 @@ static void test_pairing_store() {
     assert(system(cmd.c_str()) == 0);
 }
 
+// a Steam Deck state report (deck_hid.h), as recorded on an Ally X
+struct Report {
+    uint8_t b[64] = {1, 0, 9, 64};
+    Report& packet(uint32_t p) { memcpy(b + 4, &p, 4); return *this; }
+    Report& button(int bit) { b[8 + bit / 8] |= uint8_t(1 << (bit % 8)); return *this; }
+    Report& i16(int off, int16_t v) { memcpy(b + off, &v, 2); return *this; }
+    DeckReport parse() const { return *parse_deck_report(b, sizeof b); }
+};
+
+static bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
+
+static void test_deck_report() {
+    Report r;
+    assert(parse_deck_report(r.b, 64));
+    uint8_t longer[65] = {};
+    memcpy(longer, r.b, 64);
+    assert(!parse_deck_report(r.b, 63) && !parse_deck_report(longer, 65));
+    uint8_t bad[64];
+    memcpy(bad, r.b, 64);
+    bad[2] = 1;  // another report type
+    assert(!parse_deck_report(bad, 64));
+    memcpy(bad, r.b, 64);
+    bad[0] = 2;  // another report version
+    assert(!parse_deck_report(bad, 64));
+    // the buttons by the bits recorded on the Ally (STEAMDECK_*)
+    const std::pair<int, uint32_t> map[] = {{7, remote_pad::kA}, {5, remote_pad::kB}, {6, remote_pad::kX}, {4, remote_pad::kY},
+        {3, remote_pad::kLB}, {2, remote_pad::kRB}, {22, remote_pad::kL3}, {26, remote_pad::kR3}, {14, remote_pad::kMenu},
+        {12, remote_pad::kOptions}, {13, remote_pad::kHome}, {8, remote_pad::kDUp}, {11, remote_pad::kDDown},
+        {10, remote_pad::kDLeft}, {9, remote_pad::kDRight}};
+    for (const auto& [bit, b] : map) {
+        remote_pad::Input in;
+        deck_controls(Report().button(bit).parse(), in);
+        assert(in.controller && in.buttons == b);
+    }
+    // Steam's own (Quick Access 50), the back buttons (41, 42), the digital triggers (0, 1): not sent
+    remote_pad::Input in;
+    deck_controls(Report().button(50).button(41).button(42).button(0).button(1).parse(), in);
+    assert(in.buttons == 0);
+    // sticks +y up as the protocol, -32768 within -1; triggers 0..32767
+    deck_controls(Report().i16(48, 32767).i16(50, -32768).i16(52, -16384).i16(54, 16384).i16(44, 32767).i16(46, -1).parse(), in);
+    assert(near(in.lx, 1) && near(in.ly, -1) && near(in.rx, -0.5f) && near(in.ry, 0.5f));
+    assert(near(in.lt, 1) && near(in.rt, 1));  // (an out-of-range raw value is held at full)
+    assert(in.ly >= -1.0f && in.ly <= -0.999f);  // never past -1
+    deck_controls(Report().i16(44, -20000).parse(), in);
+    assert(in.lt <= 1.0f && in.lt > 0.999f);
+    // motion: 16384 = 1 g, 16.384 = 1 deg/s; the Ally's accelerometer y turned
+    float g[3], a[3];
+    const DeckReport m = Report().i16(24, 0).i16(26, -16384).i16(28, 16384).i16(30, 1638).i16(32, 0).i16(34, -1638).parse();
+    deck_motion(m, false, g, a);
+    assert(near(a[0], 0) && near(a[1], -9.80665f, 1e-2f) && near(a[2], 9.80665f, 1e-2f));
+    assert(near(g[0], 100.0f * 3.14159265f / 180, 1e-3f) && near(g[2], -100.0f * 3.14159265f / 180, 1e-3f));
+    deck_motion(m, true, g, a);
+    assert(near(a[1], 9.80665f, 1e-2f) && near(a[2], 9.80665f, 1e-2f));
+}
+
+static void test_pad_state() {
+    PadState pad;
+    pad.set_deck_device("ROG Ally X Controller", true);
+    remote_pad::Input in;
+    pad.read(in);
+    assert(!in.controller && !in.motion && pad.info().name.empty());
+    assert(pad.deck(Report().packet(7).button(7).i16(48, 16384).i16(26, 16384).parse(), 1000));  // first: changed
+    pad.read(in);
+    assert(in.controller && in.buttons == remote_pad::kA && near(in.lx, 0.5f));
+    assert(in.motion && in.motion_ns == 1000 && in.quarter_turns == 0 && near(in.accel[1], -9.80665f, 1e-2f));  // flipped
+    assert(pad.info().name == "ROG Ally X Controller" && pad.info().faces[0] == "Button A");
+    // the same report again: its motion went out already
+    pad.read(in);
+    assert(!in.motion && in.buttons == remote_pad::kA);
+    assert(!pad.deck(Report().packet(8).button(7).i16(48, 16384).i16(24, 999).parse(), 1500));  // motion only: no change
+    pad.read(in);
+    assert(in.motion && in.motion_ns == 1500);
+    assert(pad.deck(Report().packet(9).parse(), 2000));  // A let go, stick back: changed
+    // any one control moving is a change
+    for (const int off : {48, 50, 52, 54, 44, 46}) {
+        PadState p;
+        p.deck(Report().packet(1).parse(), 1);
+        assert(p.deck(Report().packet(2).i16(off, 1000).parse(), 2));
+    }
+    pad.read(in);
+    assert(in.motion && in.motion_ns == 2000);
+    // an attached gamepad too: buttons together, each stick from the one pushed further; its name shown
+    remote_pad::Input ext;
+    ext.controller = true;
+    ext.buttons = remote_pad::kB;
+    ext.lx = -0.2f;
+    ext.rx = 0.9f;
+    pad.deck(Report().packet(10).button(7).i16(48, 16384).parse(), 3000);
+    pad.sdl(ext, "Xbox pad");
+    pad.read(in);
+    assert(in.buttons == (remote_pad::kA | remote_pad::kB) && near(in.lx, 0.5f) && near(in.rx, 0.9f));
+    assert(pad.info().name == "Xbox pad");
+    pad.sdl(std::nullopt, "");
+    assert(pad.info().name == "ROG Ally X Controller");
+    // the finger on the screen, held within 0..1
+    pad.touch(true, 1.4f, -0.1f);
+    pad.read(in);
+    assert(in.touch && in.tx == 1.0f && in.ty == 0.0f);
+    pad.touch(false, 0.5f, 0.5f);
+    pad.read(in);
+    assert(!in.touch && in.tx == 0 && in.ty == 0);
+    // the handheld's device goes away with A held: A is let go, and a report after it is taken again
+    pad.read(in);
+    assert(in.buttons == remote_pad::kA && in.controller);
+    pad.deck_lost();
+    pad.read(in);
+    assert(in.buttons == 0 && !in.controller && in.lx == 0 && !in.motion);
+    assert(pad.deck(Report().packet(10).button(7).parse(), 4000));  // the same packet number: changed, sent
+    pad.read(in);
+    assert(in.buttons == remote_pad::kA && in.motion && in.motion_ns == 4000);
+}
+
 int main() {
     test_address();
     test_printable();
     test_pairing_store();
+    test_deck_report();
+    test_pad_state();
     puts("gamepad_core_test: ok");
     return 0;
 }

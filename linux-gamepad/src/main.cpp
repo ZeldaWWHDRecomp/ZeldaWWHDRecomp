@@ -1,6 +1,8 @@
 // wwhd-gamepad HOST[:PORT]: this device as the Wii U GamePad of the game on HOST (issue #1082).
-// For now the controls of an SDL gamepad, and the pairing code typed in the terminal.
+// For now: the handheld's own controls and gyro (deck_hid.h) or an SDL gamepad, the code typed in the terminal.
+#include "deck_hid.h"
 #include "link.h"
+#include "pad_state.h"
 #include "pairing_store.h"
 #include "text.h"
 
@@ -8,7 +10,9 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <optional>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -19,52 +23,32 @@ using remote_pad::Input;
 
 namespace {
 
-// the latest controls, written by the main thread, read by the link's
-struct SdlPad : Link::Source {
-    std::mutex mu;
-    Input now;
-    std::string name;
-    void read(Input& in) override {
-        std::lock_guard lk(mu);
-        const auto seq = in.seq;
-        const auto t = in.time_ns;
-        in = now;
-        in.seq = seq;
-        in.time_ns = t;
-    }
-    remote_pad::ControllerInfo info() override {
-        std::lock_guard lk(mu);
-        if (name.empty()) return {};
-        // no vendor: a Nintendo one would make the game swap the faces (android-gamepad PadState.java)
-        return {name, "", "", {"Button A", "Button B", "Button X", "Button Y"}};
-    }
-    void update(SDL_Gamepad* g) {
-        static constexpr std::pair<SDL_GamepadButton, uint32_t> kMap[] = {
-            {SDL_GAMEPAD_BUTTON_SOUTH, remote_pad::kA}, {SDL_GAMEPAD_BUTTON_EAST, remote_pad::kB},
-            {SDL_GAMEPAD_BUTTON_WEST, remote_pad::kX}, {SDL_GAMEPAD_BUTTON_NORTH, remote_pad::kY},
-            {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, remote_pad::kLB}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, remote_pad::kRB},
-            {SDL_GAMEPAD_BUTTON_LEFT_STICK, remote_pad::kL3}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, remote_pad::kR3},
-            {SDL_GAMEPAD_BUTTON_START, remote_pad::kMenu}, {SDL_GAMEPAD_BUTTON_BACK, remote_pad::kOptions},
-            {SDL_GAMEPAD_BUTTON_GUIDE, remote_pad::kHome}, {SDL_GAMEPAD_BUTTON_DPAD_UP, remote_pad::kDUp},
-            {SDL_GAMEPAD_BUTTON_DPAD_DOWN, remote_pad::kDDown}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, remote_pad::kDLeft},
-            {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, remote_pad::kDRight}, {SDL_GAMEPAD_BUTTON_MISC1, remote_pad::kCapture},
-        };
-        auto axis = [&](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(g, a) / 32767.0f; };
-        std::lock_guard lk(mu);
-        now = {};
-        if (!g) { name.clear(); return; }
-        name = printable(SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "Controller", remote_pad::kMaxName);
-        now.controller = true;
-        for (const auto& [b, bit] : kMap)
-            if (SDL_GetGamepadButton(g, b)) now.buttons |= bit;
-        now.lx = axis(SDL_GAMEPAD_AXIS_LEFTX);
-        now.ly = -axis(SDL_GAMEPAD_AXIS_LEFTY);  // the protocol's +y is up
-        now.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX);
-        now.ry = -axis(SDL_GAMEPAD_AXIS_RIGHTY);
-        now.lt = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
-        now.rt = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
-    }
-};
+// an SDL gamepad's controls in the protocol's terms; nullopt without one
+std::optional<Input> sdl_controls(SDL_Gamepad* g) {
+    static constexpr std::pair<SDL_GamepadButton, uint32_t> kMap[] = {
+        {SDL_GAMEPAD_BUTTON_SOUTH, remote_pad::kA}, {SDL_GAMEPAD_BUTTON_EAST, remote_pad::kB},
+        {SDL_GAMEPAD_BUTTON_WEST, remote_pad::kX}, {SDL_GAMEPAD_BUTTON_NORTH, remote_pad::kY},
+        {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, remote_pad::kLB}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, remote_pad::kRB},
+        {SDL_GAMEPAD_BUTTON_LEFT_STICK, remote_pad::kL3}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, remote_pad::kR3},
+        {SDL_GAMEPAD_BUTTON_START, remote_pad::kMenu}, {SDL_GAMEPAD_BUTTON_BACK, remote_pad::kOptions},
+        {SDL_GAMEPAD_BUTTON_GUIDE, remote_pad::kHome}, {SDL_GAMEPAD_BUTTON_DPAD_UP, remote_pad::kDUp},
+        {SDL_GAMEPAD_BUTTON_DPAD_DOWN, remote_pad::kDDown}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, remote_pad::kDLeft},
+        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, remote_pad::kDRight}, {SDL_GAMEPAD_BUTTON_MISC1, remote_pad::kCapture},
+    };
+    if (!g) return std::nullopt;
+    auto axis = [&](SDL_GamepadAxis a) { return std::max(-1.0f, SDL_GetGamepadAxis(g, a) / 32767.0f); };
+    Input in;
+    in.controller = true;
+    for (const auto& [b, bit] : kMap)
+        if (SDL_GetGamepadButton(g, b)) in.buttons |= bit;
+    in.lx = axis(SDL_GAMEPAD_AXIS_LEFTX);
+    in.ly = -axis(SDL_GAMEPAD_AXIS_LEFTY);  // the protocol's +y is up
+    in.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX);
+    in.ry = -axis(SDL_GAMEPAD_AXIS_RIGHTY);
+    in.lt = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+    in.rt = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+    return in;
+}
 
 std::atomic<bool> g_quit{false};
 
@@ -100,14 +84,31 @@ int main(int argc, char** argv) {
     gethostname(host, sizeof host - 1);
     o.device = printable(host, remote_pad::kMaxName);
 
-    // Steam's virtual pad is the handheld's controls under Steam Input
-    SDL_SetHint("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1");  // (no SDL_HINT_ name for it)
+    PadState pad;
+    Link* live = nullptr;  // set once the link exists; the deck's thread starts before it
+    std::atomic<bool> link_ready{false};
+    DeckHid deck;
+    std::string why;
+    if (deck.open([&](const DeckReport& r, uint64_t t) {
+            if (pad.deck(r, t) && link_ready) live->input_changed();
+        }, [&] {
+            pad.deck_lost();
+            if (link_ready) live->input_changed();
+            printf("handheld controls lost: looking for them again\n");
+            fflush(stdout);
+        }, &why)) {
+        pad.set_deck_device(deck.name(), true);  // InputPlumber's 12FD (deck_hid.h)
+        printf("controls and gyro: %s\n", deck.name().c_str());
+    } else {
+        // without InputPlumber, Steam's virtual pad is the handheld's controls under Steam Input (no gyro)
+        SDL_SetHint("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1");  // (no SDL_HINT_ name for it)
+        printf("no handheld controls (%s): an SDL gamepad, no gyro\n", why.c_str());
+    }
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
-    SdlPad pad;
     std::mutex state_mu;
     Link::State state = Link::State::kConnecting;
     Link link({[&](Link::State s, const std::string& text, int attempts) {
@@ -128,6 +129,8 @@ int main(int argc, char** argv) {
                    if (!store.set_token(label, token, &e)) fprintf(stderr, "the pairing is not kept: %s\n", e.c_str());
                }},
               &pad);
+    live = &link;
+    link_ready = true;
     link.connect(o);
 
     SDL_Gamepad* g = nullptr;
@@ -145,7 +148,8 @@ int main(int argc, char** argv) {
             changed = changed || (e.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && e.type <= SDL_EVENT_GAMEPAD_REMOVED);
         }
         if (changed) {
-            pad.update(g);
+            const char* n = g ? SDL_GetGamepadName(g) : nullptr;
+            pad.sdl(sdl_controls(g), printable(n ? n : "Controller", remote_pad::kMaxName));
             link.input_changed();
         }
         pollfd in{STDIN_FILENO, POLLIN, 0};
@@ -163,6 +167,7 @@ int main(int argc, char** argv) {
             line.clear();
         }
     }
+    deck.close();  // (before the link: its thread calls the link)
     link.disconnect();
     if (g) SDL_CloseGamepad(g);
     SDL_Quit();

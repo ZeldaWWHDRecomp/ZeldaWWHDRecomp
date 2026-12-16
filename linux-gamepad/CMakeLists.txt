@@ -10,7 +10,7 @@ find_package(Threads REQUIRED)
 
 set(WWHD_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # the protocol and the hex helpers come from the game's own code, compiled as they are
-add_library(gamepad_core STATIC src/link.cpp src/text.cpp src/pairing_store.cpp
+add_library(gamepad_core STATIC src/link.cpp src/text.cpp src/pairing_store.cpp src/deck_hid.cpp src/pad_state.cpp
             ${WWHD_ROOT}/runtime/src/remote_pad/protocol.cpp ${WWHD_ROOT}/runtime/src/remote_pad/pairing.cpp)
 target_include_directories(gamepad_core PUBLIC src ${WWHD_ROOT}/runtime/src)
 target_link_libraries(gamepad_core PUBLIC Threads::Threads)
