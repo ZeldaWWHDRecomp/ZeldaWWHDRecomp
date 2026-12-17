@@ -46,7 +46,7 @@ void camera_drawn(uint32_t) {
         return;
     }
     // a sub-pixel of the picture as drawn (1280x720 x the internal resolution, x its width at another aspect)
-    const float scale = render::res_scale() > 0 ? render::res_scale() : 1.0f;
+    const float drawn = render::drawn_res_scale(), scale = drawn > 0 ? drawn : 1.0f;
     const float h = 720.0f * scale, w = h * aspect::game();
     const uint32_t i = (g_phase++ % 8) + 1;
     const float px = halton(i, 2) - 0.5f, py = halton(i, 3) - 0.5f;

@@ -73,6 +73,7 @@ static void latch_dynamic_resolution() {
     }
 }
 float res_scale() { return g_res_frame; }
+float requested_res_scale() { return g_res_requested.load(std::memory_order_relaxed); }
 void set_res_scale(float f) {
     g_res_requested = std::clamp(f, 1.0f, gfx::kMaxResScale);
     LOG("[gfx] internal resolution %gx", g_res_requested.load());

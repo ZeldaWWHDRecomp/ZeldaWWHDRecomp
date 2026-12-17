@@ -50,10 +50,11 @@ what is on `devel` and not released yet (also in the
   the room he is set on its new floor, or the swap waits until he has left it; the other rooms' actors and the camera
   stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
-- **Internal resolution: 5x (6400x3600) and 6x (7680x4320).** Two more choices in **Graphics › Internal resolution**, for
+- **Internal resolution: 5x (6400x3600) and 6x (7680x4320)** (#1049). Two more choices in **Graphics › Internal resolution**, for
   powerful graphics cards (not on Android). They need several GB more video memory than 3x, above all at 21:9 and 32:9.
   **R** still goes round 1x to 3x. A picture larger than the graphics card's largest image is drawn at the largest
-  resolution that fits.
+  resolution that fits, and the Settings window says so (this also helps 3x at wide aspect ratios on phones and tablets
+  whose graphics allow smaller images).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
 
 ### Changed

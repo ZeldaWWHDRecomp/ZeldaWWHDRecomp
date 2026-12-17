@@ -6419,13 +6419,15 @@ void run_main_loop() {
       if ((exitFrame && frame_count() >= exitFrame) || dsweep::exit_requested()) {
         SDL_Event quit{};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);
       }
-      char title[160];
+      char title[192], limited[40] = "";
       int mode = interp::mode();
+      if (res_scale() < requested_res_scale() - 0.01f)
+        std::snprintf(limited, sizeof limited, " (limited to %.3gx)", double(res_scale()));
       std::snprintf(title, sizeof title,
-          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s",
+          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s%s",
           double(frames - titleFrames) / elapsed,
           mode ? " · " : "", mode ? interp::mode_name() : "",
-          double(requested_res_scale()), fxaa_enabled() ? " · FXAA" : "");
+          double(requested_res_scale()), limited, fxaa_enabled() ? " · FXAA" : "");
       if (gx2::uncapped()) std::strncat(title, " · UNCAPPED (debug)", sizeof title - std::strlen(title) - 1);
       SDL_SetWindowTitle(R.tv.window, title);
       titleFrames = frames;

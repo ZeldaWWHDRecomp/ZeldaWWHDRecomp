@@ -56,6 +56,7 @@ struct Backend {
     // graphics options (Graphics menu, hotkeys)
     float (*res_scale)();          // requested internal resolution factor
     void (*set_res_scale)(float);
+    float (*drawn_res_scale)();    // the factor drawn this frame: res_scale, or less where the device's images are smaller
     int (*ao_mode)();
     void (*set_ao_mode)(int);
     bool (*ao_hires)();
@@ -169,6 +170,8 @@ inline void request_capture() { g_backend->request_capture(); }
 void shutdown();         // once, on the way out (Quit, window closed, WWHD_EXIT_AT_FRAME)
 
 inline float res_scale() { return g_backend->res_scale(); }
+// the factor the picture is drawn at this frame (gfx/res_limit.h: less than res_scale where it does not fit)
+inline float drawn_res_scale() { return g_backend->drawn_res_scale ? g_backend->drawn_res_scale() : g_backend->res_scale(); }
 inline void set_res_scale(float f) { g_backend->set_res_scale(f); }
 inline int ao_mode() { return g_backend->ao_mode(); }
 inline void set_ao_mode(int m) { g_backend->set_ao_mode(m); }

@@ -1179,6 +1179,12 @@ void tab_graphics() {
         if (radio(names[i], std::fabs(cur - s) < 0.01f)) post_changed([s] { hostui::set_res_scale(s); });
         if (s > 3.0f) help("For powerful graphics cards: several GB more video memory than 3x, above all at wide aspect ratios. The resolution shortcut goes round 1x to 3x only.");
     }
+    // the factor drawn, where the chosen one is larger than this graphics card's images (gfx/res_limit.h)
+    if (render::g_backend && render::g_backend->drawn_res_scale) {
+        const float drawn = render::g_backend->drawn_res_scale();
+        if (drawn > 0 && drawn < cur - 0.01f)
+            note("Limited to %.3gx: %gx is larger than this graphics card's largest image.", drawn, cur);
+    }
 
     heading("Dynamic resolution");
     {
