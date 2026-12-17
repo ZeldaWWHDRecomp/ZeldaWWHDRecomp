@@ -114,6 +114,7 @@ struct Link::Conn {
     Callbacks cb;
     Source* source = nullptr;
     Display* display = nullptr;
+    Sound* sound = nullptr;
     FrameAssembler assembler;
     std::atomic<bool> live{true};
     std::atomic<bool> changed{false};
@@ -157,6 +158,7 @@ struct Link::Conn {
         h.id = o.id;
         h.token = o.token;
         h.video = display != nullptr;
+        h.audio = sound != nullptr;
         send(encode_hello(h));
     }
     bool input_due(int64_t now) const { return last_input == 0 || now - last_input >= int64_t(kMinInputNs); }
@@ -224,6 +226,12 @@ struct Link::Conn {
             if (need_key) keyframe(now);
             return;
         }
+        if (h->type == kAudio) {
+            const auto p = parse_audio(b, n);
+            if (!p || !sound || session == 0 || h->session != session) return;
+            sound->push(*p);
+            return;
+        }
         if (h->type == kPong) {
             const auto p = parse_pong(b, n);
             if (!p || session == 0 || h->session != session) return;
@@ -248,6 +256,7 @@ struct Link::Conn {
                 best_rtt = INT64_MAX;  // the computer may be another, or restarted
                 offset_known = false;
                 if (display) display->reset();
+                if (sound) sound->reset();
             }
             session = h->session;
             last_welcome = now;
@@ -365,7 +374,8 @@ struct Link::Conn {
     }
 };
 
-Link::Link(Callbacks cb, Source* source, Display* display) : cb_(std::move(cb)), source_(source), display_(display) {}
+Link::Link(Callbacks cb, Source* source, Display* display, Sound* sound)
+    : cb_(std::move(cb)), source_(source), display_(display), sound_(sound) {}
 Link::~Link() { disconnect(); }
 
 void Link::connect(const Options& o) {
@@ -375,6 +385,7 @@ void Link::connect(const Options& o) {
     c->cb = cb_;
     c->source = source_;
     c->display = display_;
+    c->sound = sound_;
     int p[2];
     if (pipe(p) == 0) {
         for (int fd : p) {
