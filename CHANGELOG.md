@@ -92,6 +92,12 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Touch controls: the Flexible layout no longer turns into the Classic one after using a bag** (#1051). After
+  equipping All-Purpose Bait or a Hyoi Pear (or anything else from the Spoils, Bait or Delivery Bag) and leaving the
+  item screen from inside the bag, the touch controls showed every button with plain letters, as the Classic layout
+  does, until the item screen was next left from outside a bag. It was most visible on the boat, where the Flexible
+  layout hides the items you can't use there. The game leaves its bag selector open in that case, and the port took it
+  for an open menu; outside TV play it now counts only while the game's menu is actually up.
 - **Touch controls: A is back in Sploosh Kaboom, the Barrel Shoot and the mail sorting** (#1075). With the Flexible
   layout, A was hidden in these minigames, so you couldn't fire or throw a letter: the layout shows A when the game
   puts an action on it, and these games read A without one. Now A stays on while you play them.

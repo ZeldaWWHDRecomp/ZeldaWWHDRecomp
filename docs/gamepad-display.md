@@ -118,7 +118,9 @@ below are canonical USA addresses and are translated through `GD()` for regional
   where the GamePad shows the item screen through play. In Off-TV Play (and One screen) the game shows its
   item screen only in its menu state, and leaving the menu from inside a bag leaves the selector where it
   was, so there an open bag counts only with the menu state (#958): back in play, the mouse camera
-  captures again.
+  captures again. The host HUDs' and touch controls' menu signal (`hud_gate.cpp`, `hud_visibility.h`
+  `bag_counts_as_menu`) follows the same rule: a stale bag outside TV play no longer holds the Flexible touch
+  layout on the full pad (#1051).
 - `101F8348`: the UI manager’s screen routing status. `2` denotes the DRC menu overlay; `4` also
   occurs in cutscenes and must not, by itself, trigger PiP.
 - `101F5088`: hdInputManager singleton; `+1D0` is controller routing. `1` is GamePad with TV
