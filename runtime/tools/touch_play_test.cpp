@@ -2,6 +2,7 @@
 // touch_play.h: items by tap (latch, shoot, put away, letting go), aim-only buttons, auto put-away,
 // the ZL latch (let go, next target, plain tap) and the golden rings.
 #include "mods/touch_play.h"
+#include "mods/hud_visibility.h"
 
 #include <cassert>
 #include <cstdint>
@@ -349,6 +350,40 @@ void rings() {
     assert(at(kActOpen) == 3);
     puts("touch_play: golden rings (new, flicker, another, put away, again later, talks, minigames) PASS");
 }
+
+// #1051: on the boat with two items the boat doesn't allow and All-Purpose Bait (or a Hyoi Pear) on the third button,
+// the Flexible layout fell back to the full, Classic-looking pad and stayed so off the boat. Equipping the bait means
+// opening the Bait Bag, and leaving the item screen from inside it leaves the bag selector at that bag in play
+// (Off-TV Play / One screen, screen mode 2); the menu signal counted it as an open menu, so the context rules were off
+// until the item screen was left from outside a bag. A stale bag is a menu only in TV play (mode 1).
+void boat_bait_stale_bag() {
+    auto read = [](PlayContext c, bool bag_open, unsigned screen_mode) {  // as play_context.h folds hud_gate.cpp's menu in
+        GameUi ui;
+        ui.menu = bag_counts_as_menu(bag_open, screen_mode);
+        if (ui.menu) c.flags = (c.flags | kMenu) & ~kInPlay;
+        return c;
+    };
+    PlayContext c = play();
+    c.player_status0 = kSt0ShipRide;
+    c.x_item = kItemDekuLeaf, c.y_item = 0x33, c.r_item = 0x82;  // Deku Leaf, Skull Hammer, All-Purpose Bait
+    for (uint8_t bait : {uint8_t(0x82), uint8_t(0x83)}) {        // ... or a Hyoi Pear
+        c.r_item = bait;
+        const ctxbtn::Buttons b = ctxbtn::context_buttons(read(c, true, 2));
+        assert(b.active);  // the Flexible rules, not the full pad
+        assert(!b[ctxbtn::kX].shown && !b[ctxbtn::kY].shown);
+        assert(b[ctxbtn::kR].shown && b[ctxbtn::kR].kind == ctxbtn::Kind::kItem && b[ctxbtn::kR].label == bait);
+    }
+    // off the boat, the bag selector still stale: every item button again
+    PlayContext land = c;
+    land.player_status0 = 0;
+    const ctxbtn::Buttons l = ctxbtn::context_buttons(read(land, true, 2));
+    assert(l.active && l[ctxbtn::kX].shown && l[ctxbtn::kY].shown && l[ctxbtn::kR].shown);
+    // the Pro Controller (mode 0) likewise; in TV play the GamePad shows the bag through play: still a menu there
+    assert(ctxbtn::context_buttons(read(c, true, 0)).active);
+    assert(!ctxbtn::context_buttons(read(c, true, 1)).active);
+    assert(!bag_counts_as_menu(false, 1) && !bag_counts_as_menu(false, 2));
+    puts("touch_play: boat with bait and a stale bag selector keeps the Flexible rules (#1051) PASS");
+}
 }  // namespace
 
 int main() {
@@ -359,4 +394,5 @@ int main() {
     put_away();
     zl_latch();
     rings();
+    boat_bait_stale_bag();
 }
