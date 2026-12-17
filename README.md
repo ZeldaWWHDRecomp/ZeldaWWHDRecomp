@@ -534,7 +534,7 @@ in the **Shortcuts** menu.
 The **Graphics** menu in the menu bar switches fixes and enhancements while playing (the TV
 window title shows what is active and the current frame rate): 60 fps by frame interpolation
 (**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x / 5x / 6x (**R**
-cycles up to 3x; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
+cycles up to 3x; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Original: the game's own FXAA, Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
 and colour saturation (Vivid), sharper text,
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
 filtering (**N**), depth of field (the game's blur of distant objects), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
@@ -756,7 +756,7 @@ The SDK reference is [docs/mod-sdk-v2.md](docs/mod-sdk-v2.md), the mod manager i
   `WWHD_HUD_ASPECT=match|16:9|21:9|32:9` (Graphics › Constrain HUD to aspect ratio at start: the shape
   the HUD is laid out in when narrower than the picture, `match` being the picture's own; overrides the saved choice),
   `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_SHARP_TEXT=0|1`, `WWHD_SHADOW_EDGES=0|1`, `WWHD_SHADOW_RIMS=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3|5|6`,
-  `WWHD_FXAA=0|1`, `WWHD_SMAA=0|1` (SMAA anti-aliasing), `WWHD_TAA=0|1` (temporal anti-aliasing, experimental; `WWHD_TAA_LOG=1` logs its GPU time on Vulkan), `WWHD_SHARPEN=0..1` (sharpening, 0 off), `WWHD_VIBRANCE=0..2` (colour saturation, 1 original, 1.3 Vivid), `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=40|60|90|120|240` (frame interpolation at that rate),
+  `WWHD_FXAA=0|1`, `WWHD_SMAA=0|1` (SMAA anti-aliasing), `WWHD_AA_OFF=1` (Anti-aliasing Off: no smoothing at all, the game's own FXAA neither), `WWHD_TAA=0|1` (temporal anti-aliasing, experimental; `WWHD_TAA_LOG=1` logs its GPU time on Vulkan), `WWHD_SHARPEN=0..1` (sharpening, 0 off), `WWHD_VIBRANCE=0..2` (colour saturation, 1 original, 1.3 Vivid), `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=40|60|90|120|240` (frame interpolation at that rate),
   `WWHD_INTERP_PACED=0|1` (start values for the Graphics menu; they
   override the remembered choices); `WWHD_DISPLAY_HZ=n` replaces the detected display refresh rate
   that 120/240 fps are capped to (0: no cap); `WWHD_DISPLAY_VRR=0|1` says whether the display has variable refresh

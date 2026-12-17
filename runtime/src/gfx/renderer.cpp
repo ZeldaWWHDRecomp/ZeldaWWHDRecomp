@@ -167,28 +167,31 @@ bool env_on(const char* name) {
     const char* e = std::getenv(name);
     return e && *e && std::atoi(e) != 0;
 }
-// SMAA or Temporal (the renderer-independent choices; FXAA's flag is the backends')
-std::atomic<int> g_aa{env_on("WWHD_TAA") ? kAaTemporal : env_on("WWHD_SMAA") ? kAaSmaa : kAaOff};
+// Original, Off, SMAA or Temporal (the renderer-independent choices; FXAA's flag is the backends'; with it on this
+// stays Original)
+std::atomic<int> g_aa{env_on("WWHD_TAA") ? kAaTemporal : env_on("WWHD_SMAA") ? kAaSmaa : env_on("WWHD_AA_OFF") ? kAaOff : kAaOriginal};
 void set_aa(int mode) {
     const int old = g_aa.exchange(mode, std::memory_order_relaxed);
     if (old == mode) return;
     if (old == kAaSmaa || mode == kAaSmaa) LOG("[gfx] edge smoothing (SMAA) %s", mode == kAaSmaa ? "on" : "off");
     if (old == kAaTemporal || mode == kAaTemporal) LOG("[gfx] temporal anti-aliasing %s", mode == kAaTemporal ? "on" : "off");
+    if (old == kAaOff || mode == kAaOff) LOG("[gfx] anti-aliasing off (the game's FXAA too): %s", mode == kAaOff ? "yes" : "no");
 }
 }  // namespace
 bool smaa() { return g_aa.load(std::memory_order_relaxed) == kAaSmaa; }
 bool taa() { return g_aa.load(std::memory_order_relaxed) == kAaTemporal && g_backend && feature_available(kFeatureTAA); }
-void set_smaa(bool on) { set_aa(on ? kAaSmaa : kAaOff); }
+bool aa_off() { return g_aa.load(std::memory_order_relaxed) == kAaOff; }
+void set_smaa(bool on) { set_aa(on ? kAaSmaa : kAaOriginal); }
 void set_aa_mode(int mode) {
+    if (mode < 0 || mode >= kAaModes) mode = kAaOriginal;
     if (mode == kAaTemporal && !feature_available(kFeatureTAA)) mode = kAaSmaa;  // (not on this renderer or system)
     if (mode == kAaSmaa && !feature_available(kFeatureSMAA)) mode = kAaFxaa;  // (a renderer without it: FXAA)
-    set_aa(mode == kAaSmaa || mode == kAaTemporal ? mode : kAaOff);
+    set_aa(mode == kAaFxaa ? kAaOriginal : mode);
     if (g_backend && g_backend->set_fxaa) g_backend->set_fxaa(mode == kAaFxaa);
 }
 
 int next_aa_mode() {
-    const int next = (aa_mode() + 1) % kAaModes;
-    return next == kAaTemporal && !feature_available(kFeatureTAA) ? kAaOff : next;
+    return aa::next(aa_mode(), feature_available(kFeatureFXAA), feature_available(kFeatureSMAA), feature_available(kFeatureTAA));
 }
 
 bool fxaa_over_hud() {
