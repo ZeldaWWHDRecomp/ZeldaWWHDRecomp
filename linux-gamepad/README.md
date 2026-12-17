@@ -5,8 +5,8 @@ GamePad for Wind Waker HD running on another computer (issue #1082). It speaks t
 Android apps and builds `runtime/src/remote_pad/protocol.cpp` as it is; see [ios/README.md](../ios/README.md)
 for how the game side is switched on.
 
-This version sends the controls, the GamePad touch screen and the gyro, and shows the GamePad picture. The
-GamePad speaker, rumble and the keyboard come later; until then the computer plays the GamePad's sound.
+This version sends the controls, the GamePad touch screen and the gyro, shows the GamePad picture and plays
+the GamePad speaker. Rumble and the keyboard come later.
 
 ## Build
 
@@ -24,7 +24,7 @@ the game's.
 
 1. Turn the GamePad on in the game on the computer (ios/README.md, *Use it*, step 1; step 2 for gyro aiming).
 2. `build/gp/wwhd-gamepad HOST` (or `HOST:PORT`; the default port is 26770). It opens full screen;
-   `--windowed` opens a window.
+   `--windowed` opens a window, and `--no-sound` leaves the GamePad speaker on the computer.
 3. The first time, type the 6-digit code the computer shows on the number pad (or the keyboard). The
    device keeps the computer's token in `$XDG_CONFIG_HOME/wwhd-gamepad/pairing` (`~/.config` when that is
    unset), readable by you alone, and connects by itself after that.
@@ -40,6 +40,16 @@ only without the picture, and says so. Software decoding, one frame at a time. E
 rate, how long a frame took to decode after its last piece, and how old a picture is when the window takes
 it (the computer's clock from the pings' answers). On a ROG Ally X against the Mac game over Wi-Fi: 60 fps,
 4 ms to decode (p50; p95 5 ms), 15 ms old (p50; p95 20 ms).
+
+## Sound
+
+The GamePad speaker plays on the device, through its default sound output (SDL), and the computer plays the TV
+sound alone, as a Wii U does: the GamePad's own sounds, and all of it in Off-TV Play. As the phone apps, it
+waits for 40 ms of sound before playing, plays silence and fills up again when the sound runs out, and drops
+the oldest down to 40 ms when more than 120 ms piles up. Without a sound output the app asks for none, so the
+computer keeps the GamePad speaker, and says why. Every 5 s it prints what was played, how often the sound ran
+out or was cut back, and how much was waiting. On a ROG Ally X over Wi-Fi: no gaps or cuts in 90 s, 41 to 47 ms
+waiting.
 
 ## Controls
 
@@ -60,6 +70,8 @@ The link is not encrypted (runtime/src/remote_pad/pairing.h, issue #500): use it
 `gamepad_core` (addresses, text from the network, the pairing file and its refusals, the Steam Deck report,
 the controls merged, the screen layout), `gamepad_link` (the link against the game's own server over
 loopback: connecting, input, pairing with a wrong code first, losing the game, the picture's frames and
-keyframe requests, the computer's clock, and a fake game sending what a real one never would),
-`gamepad_video` (pieces into frames, iOS's VideoTests.swift cases among them, AVCC into Annex B, the queue)
-and `gamepad_decoder` (a real H.264 stream; skipped in a build without FFmpeg's headers).
+keyframe requests, the computer's clock, the speaker's sound, and a fake game sending what a real one never would),
+`gamepad_video` (pieces into frames, iOS's VideoTests.swift cases among them, AVCC into Annex B, the queue),
+`gamepad_decoder` (a real H.264 stream; skipped in a build without FFmpeg's headers), `gamepad_sound` (the
+jitter buffer, Android's SpeakerTest.java cases among them) and `gamepad_speaker` (through SDL's disk output:
+every played frame reaches it as sent; built with SDL3).
