@@ -6,9 +6,15 @@
 
 namespace game_settings_graphics {
 
-// Internal resolution: the Settings window's four scales
+// Internal resolution: the Settings window's scales (5x and 6x: not on phones)
+#ifdef __ANDROID__
 inline constexpr float kScales[] = {1.0f, 1.5f, 2.0f, 3.0f};
 inline constexpr const char* kScaleNames[] = {"1x (1280x720)", "1.5x (1920x1080)", "2x (2560x1440)", "3x (3840x2160)"};
+#else
+inline constexpr float kScales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
+inline constexpr const char* kScaleNames[] = {"1x (1280x720)",  "1.5x (1920x1080)", "2x (2560x1440)",
+                                              "3x (3840x2160)", "5x (6400x3600)",   "6x (7680x4320)"};
+#endif
 inline constexpr size_t kScaleCount = sizeof kScales / sizeof kScales[0];
 // the choice for a scale: the nearest one (a scale set some other way shows as its neighbour)
 inline int scale_choice(float scale) {

@@ -42,7 +42,7 @@ void set_host_setting(const char* key, const std::string& value);  // display.mm
 }  // namespace gfx
 
 // internal resolution steps (Graphics menu; R cycles)
-static const float kResScales[] = {1.0f, 1.5f, 2.0f, 3.0f};
+static const float kResScales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
 static float g_res_shown = 0;  // last value set from the UI (res_scale() lags a frame)
 static float current_res_scale() { return g_res_shown ? g_res_shown : render::res_scale(); }
 static void set_res(float f) { g_res_shown = f; render::set_res_scale(f); }
@@ -547,6 +547,8 @@ void install_menu(NSWindow* tv) {
     add(g, @"    1.5x (1920x1080)", @selector(setRes:), @"R", 1);
     add(g, @"    2x (2560x1440)", @selector(setRes:), @"R", 2);
     add(g, @"    3x (3840x2160)", @selector(setRes:), @"R", 3);
+    add(g, @"    5x (6400x3600)", @selector(setRes:), @"", 4);
+    add(g, @"    6x (7680x4320)", @selector(setRes:), @"", 5);
     [g addItem:[NSMenuItem separatorItem]];
     [g addItemWithTitle:@"Aspect ratio" action:nil keyEquivalent:@""].enabled = NO;
     add(g, @"    16:9 (original)", @selector(setAspect:), @"", aspect::kOriginal);
