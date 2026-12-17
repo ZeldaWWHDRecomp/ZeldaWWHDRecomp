@@ -132,6 +132,70 @@ void item_tap() {
     puts("touch_play: items by tap (latch, shoot, put away, never aimed, aim lost, menu, item change, controller, option, unusable) PASS");
 }
 
+// the hookshot (#1066): it shoots when its button lets go and a new press reels the chain back in, so after the
+// shot the button must stay up (the bow's re-hold reeled it back in after kShootSteps: a short chain, no pull)
+void hookshot_tap() {
+    Run r;
+    PlayContext c = play();
+    c.y_item = kItemHookshot;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == kBtnY && r.m.latched() == 1);  // a tap takes it out and holds it (readies the shot)
+    c.player_status0 = kSt0HookshotAim;
+    for (int i = 0; i < 15; i++) assert(r.read(0, c) == kBtnY);
+    // a tap shoots: Y lets go and stays up while the chain flies, the finger short or long
+    for (int i = 0; i < 40; i++) assert(r.read(kBtnY, c) == 0);
+    for (int i = 0; i < 20; i++) assert(r.read(0, c) == 0);
+    assert(r.m.aim_latched());
+    // a further tap is a short press (kTapSteps), however long the finger stays: the game readies the next shot
+    // (or, with the chain out, reels it back in, as a controller's press would), and letting go shoots
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(kBtnY, c) == kBtnY);
+    for (int i = 0; i < 20; i++) assert(r.read(kBtnY, c) == 0);
+    assert(r.read(0, c) == 0);
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(i == 0 ? kBtnY : 0, c) == kBtnY);
+    assert(r.read(0, c) == 0);
+    // B puts it away: the button is already up, nothing is held (holding it would reel the chain back in)
+    assert(r.read(kBtnB, c) == kBtnB && !r.m.aim_latched());
+    for (int i = 0; i < 5; i++) assert(r.read(0, c) == 0);
+    // Link pulled along (the aim ends): the latch lets go, the button stays up
+    c.player_status0 = 0;
+    r.read(kBtnY, c);
+    c.player_status0 = kSt0HookshotAim;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == 0);  // shot
+    c.player_status0 = 0;
+    for (uint64_t i = 0; i <= kAimLostSteps; i++) assert(r.read(0, c) == 0);
+    assert(!r.m.aim_latched());
+    // a new latch holds again until its shot
+    assert(r.read(kBtnY, c) == kBtnY && r.m.aim_latched());
+    c.player_status0 = kSt0HookshotAim;
+    assert(r.read(0, c) == kBtnY);
+    puts("touch_play: hookshot by tap (shot stays let go, later taps short presses, put away, aim end) PASS");
+}
+
+// the grappling hook (#1080): it throws when its button lets go, and a new press of X, Y or R while the rope
+// flies turns it back (d_a_himo2.cpp), so as with the hookshot its button stays up after the throw
+void grappling_hook_tap() {
+    Run r;
+    PlayContext c = play();
+    c.y_item = kItemGrapplingHook;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == kBtnY && r.m.latched() == 1);  // a tap takes it out and holds it
+    c.player_status0 = kSt0RopeAim;
+    for (int i = 0; i < 15; i++) assert(r.read(0, c) == kBtnY);
+    // a tap throws: Y lets go and stays up while the rope flies (no new press to turn it back)
+    for (int i = 0; i < 40; i++) assert(r.read(kBtnY, c) == 0);
+    for (int i = 0; i < 60; i++) assert(r.read(0, c) == 0);
+    assert(r.m.aim_latched());
+    // a further tap is a short press, as on a controller
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(kBtnY, c) == kBtnY);
+    for (int i = 0; i < 20; i++) assert(r.read(kBtnY, c) == 0);
+    // Link swings (the aim ends): the latch lets go, the button stays up
+    c.player_status0 = 0;
+    for (uint64_t i = 0; i <= kAimLostSteps; i++) assert(r.read(0, c) == 0);
+    assert(!r.m.aim_latched());
+    puts("touch_play: grappling hook by tap (throw stays let go, later taps short presses, aim end) PASS");
+}
+
 void aim_only_buttons() {
     PlayContext c = play();
     c.a_action = kActSpeak;
@@ -289,6 +353,8 @@ void rings() {
 
 int main() {
     item_tap();
+    hookshot_tap();
+    grappling_hook_tap();
     aim_only_buttons();
     put_away();
     zl_latch();

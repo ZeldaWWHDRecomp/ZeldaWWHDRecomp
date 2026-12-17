@@ -606,6 +606,29 @@ bool sampled_texture_whole_grid(const uint32_t* w) {
 
 Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLevels) {
   draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
+    const bool canMemo = !isDepthSampler && stereo::frame.mode == stereo::Off;
+    struct TexMemoSlot {
+        uint64_t epoch = 0;
+        VkDevice device = VK_NULL_HANDLE;
+        uint32_t w[6] = {};
+        Surface* surface = nullptr;
+    };
+    DRAW_THREAD_STATIC(texMemo, std::array<TexMemoSlot, 512>);
+    TexMemoSlot* memoSlot = nullptr;
+    if (canMemo) {
+        const uint32_t h = (w[2] * 2654435761u) ^ (w[0] * 40503u) ^ w[1] ^ w[4] ^ (w[3] >> 4);
+        memoSlot = &texMemo[h & 511u];
+        if (memoSlot->surface && memoSlot->epoch == g_surface_epoch && memoSlot->device == R.device &&
+            memoSlot->w[2] == w[2] && memoSlot->w[0] == w[0] && memoSlot->w[1] == w[1] &&
+            memoSlot->w[3] == w[3] && memoSlot->w[4] == w[4] && memoSlot->w[5] == w[5]) {
+            Surface* s = memoSlot->surface;
+            if (!s->gpuWritten && !s->evicted) {
+                s->lastUsedFrame = R.frame;
+                if (s->lastCheckedFrame != R.frame) upload_surface(s);
+                return s;
+            }
+        }
+    }
     SurfaceDesc d;
     if (!decode_sampled_desc(w, isDepthSampler, d)) return nullptr;
     // A shadow descriptor can spell the shared memory as RGBA8 although the GPU wrote depth.
@@ -624,6 +647,12 @@ Surface* sampled_texture(const uint32_t* w, bool isDepthSampler, uint32_t maxLev
     if (Surface* shared = stereo_eye0_texture(d)) return shared;  // already uploaded this frame
     Surface* s = find_or_create_surface(d, false);
     upload_surface(s);
+    if (memoSlot && s && !s->gpuWritten && !s->evicted) {
+        memoSlot->epoch = g_surface_epoch;
+        memoSlot->device = R.device;
+        std::memcpy(memoSlot->w, w, sizeof(memoSlot->w));
+        memoSlot->surface = s;
+    }
     return s && s->gpuWritten && d.mips > 1 && !d.isDepth ? with_mip_chain(s, d, maxLevels) : s;
 }
 
@@ -916,7 +945,12 @@ VkImageView sampled_texture_view(Surface* s,const uint32_t* texWords) {
     static const VkComponentSwizzle mapping[8]={VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_G,VK_COMPONENT_SWIZZLE_B,VK_COMPONENT_SWIZZLE_A,VK_COMPONENT_SWIZZLE_ZERO,VK_COMPONENT_SWIZZLE_ONE,VK_COMPONENT_SWIZZLE_ZERO,VK_COMPONENT_SWIZZLE_ZERO};
     (void)mapping;
     uint32_t key=uint32_t(type)<<12;for(unsigned i=0;i<4;++i)key|=(s->fmt.depth?i:selectors[i])<<(i*3);
-    auto found=s->sampledViews.find(key);if(found!=s->sampledViews.end())return found->second;
+    if (s->sampledViews.size() == 1) {
+        auto it = s->sampledViews.begin();
+        if (it->first == key) return it->second;
+    } else {
+        auto found=s->sampledViews.find(key);if(found!=s->sampledViews.end())return found->second;
+    }
     return make_sampled_view(s,key);
 }
 // the sampled view a key stands for (view type << 12 | four 3-bit component selectors); also used to give an

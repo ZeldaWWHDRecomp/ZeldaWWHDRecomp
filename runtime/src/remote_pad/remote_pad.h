@@ -7,12 +7,12 @@
 //   - it shows the GamePad screen: the renderer encodes the picture it draws for the GamePad window
 //     (gfx/remote_video.mm, Metal) and sends it here.
 //
-// Off by default: Settings > Controls > iPhone GamePad (saved as "remotePad"), or WWHD_REMOTE_PAD=1
+// Off by default: Settings > Controls > Phone GamePad (saved as "remotePad"), or WWHD_REMOTE_PAD=1
 // (or =<port>), which keeps it on whatever the setting says. While on, the game listens on UDP port 26770
-// (remote_pad::kDefaultPort) and advertises itself over Bonjour so the phone finds it. A phone must be
+// (remote_pad::kDefaultPort) and advertises itself over Bonjour (macOS) so the phone finds it. A phone must be
 // paired first: Settings opens with a code to type on the phone (pairing.h).
 //
-// Host: the macOS AppKit host (gfx/input.mm) reads it. Threads: all functions are safe from any thread.
+// Hosts: the macOS AppKit host (gfx/input.mm) and the Linux SDL host (platform/input_sdl.cpp, no picture) read it. Threads: all functions are safe from any thread.
 #pragma once
 #include "protocol.h"
 
@@ -26,7 +26,7 @@ namespace remote_pad {
 void start_from_env();  // once at startup (input::init); does nothing unless WWHD_REMOTE_PAD is set
 void stop();
 
-// ---- Settings > Controls > iPhone GamePad ----
+// ---- Settings > Controls > Phone GamePad ----
 void set_enabled(bool on);   // the setting: listen or stop (WWHD_REMOTE_PAD keeps it listening)
 bool enabled();              // the setting, or WWHD_REMOTE_PAD
 bool env_forced();
@@ -34,6 +34,9 @@ void set_host_supported();   // the host reads the phone (gfx/input.mm): Setting
 bool host_supported();
 struct Status {
     bool listening = false;
+    // macOS: mDNSResponder accepted the Bonjour registration (DNSServiceRegister returned no error, not
+    // proof the phone sees it); false: the phone needs this computer's address
+    bool advertised = false;
     uint16_t port = 0;
     bool connected = false, video = false, audio = false;
     std::string device, controller;

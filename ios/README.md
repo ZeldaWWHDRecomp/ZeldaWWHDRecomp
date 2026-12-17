@@ -15,11 +15,12 @@ The GamePad screen on the Mac can stay in any mode (even *off*); the phone gets 
 Rumble works too: the game's GamePad motor runs on the controller when it has one (the Backbone One
 PlayStation Edition does), else on the phone. The GamePad speaker plays on the phone too: the Mac then
 plays the TV sound alone, as a Wii U does, so GamePad-only sounds (and everything in Off-TV Play) come
-from the phone. Turn off *GamePad sound* in the app to hear them from the Mac again. The picture needs the Metal renderer (the default on macOS).
+from the phone. Turn off *GamePad sound* in the app to hear them from the Mac again. The picture needs the Metal renderer: while this option is on, the game starts with Metal unless you chose Vulkan in
+Graphics > Renderer (then the phone gets no picture, and its settings say so).
 
 ## Use it
 
-1. **The game, on the Mac:** Settings > Controls > iPhone GamePad > **Use an iPhone as the GamePad**
+1. **The game, on the Mac:** Settings > Controls > Phone GamePad > **Use a phone as the GamePad**
    (remembered). The status line below it says *Waiting for the phone*. Allow incoming connections if
    macOS asks. (`WWHD_REMOTE_PAD=1`, or `=<port>` for another UDP port, keeps it on for one launch.)
 2. **Gyro:** Settings > Controls > Gyro... > **Device gyro (phone/tablet)**.
@@ -40,6 +41,13 @@ from the phone. Turn off *GamePad sound* in the app to hear them from the Mac ag
 7. Leaving the app and coming back rejoins the game by itself if it is still there: a game from the
    list must be listed again, a typed address must answer, within 5 seconds. After **Disconnect** the
    app stays on the list.
+
+**On Linux** the same steps work without the picture (not there yet), and without Bonjour the game is
+never listed: enter the computer's address on the phone. `ip -4 addr` shows it (the `inet` line of the
+Wi-Fi or Ethernet interface, such as `inet 192.168.1.20/24`: enter `192.168.1.20`, without the `/24`).
+Allow UDP port 26770 (or your `WWHD_REMOTE_PAD` port) in the firewall: `sudo ufw allow 26770/udp` with
+ufw; with firewalld, `sudo firewall-cmd --add-port=26770/udp` (until the next reload or reboot) and
+`sudo firewall-cmd --permanent --add-port=26770/udp` (kept).
 
 Only one phone can be the GamePad at a time, and only a paired one. Pairing keeps other devices on the
 network from taking the GamePad; it is not encryption: the phone's pairing token and its input travel
@@ -122,6 +130,6 @@ controller axes the same way it does the Android device gyro (`motion::device_to
 2. ~~The GamePad picture on the phone~~ (Metal renderer; the Vulkan renderer later)
 3. ~~Rumble~~ (Core Haptics on the controller, else the phone); ~~GamePad sound~~ (48 kHz PCM, 40 ms jitter buffer)
 4. ~~A setting in the game, pairing with a code~~, ~~an app icon~~, ~~the phone's keyboard for the game's text~~
-5. Not planned: the picture from Linux and Windows (the SDL host). They have no system video encoder
-   like VideoToolbox, so it would need a third-party encoder library. Input, rumble and sound could
-   follow there without one.
+5. ~~Linux (the SDL host): input, touch, gyro, rumble, sound and the keyboard~~. No picture there yet:
+   Linux and Windows have no system video encoder like VideoToolbox, so it would need a third-party
+   encoder library. No Bonjour on Linux either: enter the computer's address on the phone. Windows: not yet.

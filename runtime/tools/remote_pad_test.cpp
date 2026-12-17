@@ -11,15 +11,20 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <dns_sd.h>
+#endif
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -654,7 +659,7 @@ static void test_pairing_waits_for_saved() {
     Server second(cb, "Test-Mac", &fresh);
     assert(second.start(0));
     Phone other(second.port());
-    Hello n{22, "New iPhone", ""};
+    Hello n{22, "", ""};  // no name: the computer shows "Phone"
     n.id[0] = 0x33;
     other.send(encode_hello(n));
     assert(other.silent(300));
@@ -663,6 +668,8 @@ static void test_pairing_waits_for_saved() {
     uint8_t buf[256];
     const ssize_t got = recv(other.s, buf, sizeof buf, 0);
     assert(got > 0 && parse_pairing(buf, size_t(got)) && shown == 1);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    assert(fresh.pending(uint64_t(ms.count())) && fresh.pending(uint64_t(ms.count()))->name == "Phone");
     second.stop();
 }
 
@@ -724,6 +731,34 @@ static void test_server_pairing() {
     server.stop();
 }
 
+// Settings' waiting line: Bonjour advertises the game on macOS; elsewhere the phone needs the address
+static void test_status_advertised() {
+    assert(!status().listening && !status().advertised);
+    uint16_t port;  // WWHD_REMOTE_PAD cannot ask for port 0: a free one, picked as the other tests do
+    {
+        Server probe({[](const Server::Snapshot&) {}, [](const Input&) {}, [](const std::string&) {}}, "Test-Mac");
+        assert(probe.start(0));
+        port = probe.port();
+        probe.stop();
+    }
+    setenv("WWHD_REMOTE_PAD", std::to_string(port).c_str(), 1);
+    start_from_env();
+    const Status st = status();
+    assert(st.listening && st.port == port);
+#ifdef __APPLE__
+    // registration needs mDNSResponder: where it cannot be reached (a sandbox) the status must say so
+    DNSServiceRef daemon = nullptr;
+    const bool reachable = DNSServiceCreateConnection(&daemon) == kDNSServiceErr_NoError;
+    if (daemon) DNSServiceRefDeallocate(daemon);
+    if (!reachable) puts("remote_pad_test: mDNSResponder unreachable here: checked not advertised");
+    assert(st.advertised == reachable);
+#else
+    assert(!st.advertised);
+#endif
+    stop();
+    assert(!status().listening && !status().advertised);
+}
+
 int main() {
     test_packets();
     test_video_packets();
@@ -742,5 +777,6 @@ int main() {
     test_server_controller_info();
     test_server_pairing();
     test_pairing_waits_for_saved();
-    puts("remote_pad_test: packets, controller mapping, loopback server (sessions, order, one phone, reconnect, bye, silence, video, keyframe requests, sound switched on), rumble, audio packets, text prompts, the boot image and the controller's names (packets; over loopback), pairing (codes, tries, expiry, refusal, saved list; over loopback) passed");
+    test_status_advertised();
+    puts("remote_pad_test: packets, controller mapping, loopback server (sessions, order, one phone, reconnect, bye, silence, video, keyframe requests, sound switched on), rumble, audio packets, text prompts, the boot image and the controller's names (packets; over loopback), pairing (codes, tries, expiry, refusal, saved list; over loopback), Bonjour in the status (macOS only) passed");
 }

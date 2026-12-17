@@ -117,6 +117,12 @@ Status status() {
     const auto srv = server();
     if (!srv) return st;
     st.listening = true;
+#ifdef __APPLE__
+    {
+        std::lock_guard lk(g_mu);
+        st.advertised = g_bonjour != nullptr;
+    }
+#endif
     st.port = srv->port();
     const Server::Snapshot s = srv->snapshot();
     st.connected = s.connected;
@@ -169,8 +175,8 @@ void start_locked(uint16_t port) {
     if (!g_server->start(port)) { g_server.reset(); return; }
     g_server->set_text(g_text);
     g_server->set_boot_image(g_boot_image);
-    log_msg("[remote pad] waiting for the iPhone GamePad on UDP port %u (%s)", (unsigned)g_server->port(),
-            g_env ? "WWHD_REMOTE_PAD" : "Settings > Controls > iPhone GamePad");
+    log_msg("[remote pad] waiting for the Phone GamePad on UDP port %u (%s)", (unsigned)g_server->port(),
+            g_env ? "WWHD_REMOTE_PAD" : "Settings > Controls > Phone GamePad");
 #ifdef __APPLE__
     // Registration needs no reply processing: mDNSResponder keeps the record while the ref is open.
     const DNSServiceErrorType err = DNSServiceRegister(&g_bonjour, 0, 0, name.c_str(), kBonjourType, nullptr, nullptr,
@@ -192,7 +198,7 @@ void stopped(std::shared_ptr<Server> s) {
     if (!s) return;
     s->stop();
     g_connected = g_video = g_audio = false;
-    log_msg("[remote pad] stopped listening for the iPhone GamePad");
+    log_msg("[remote pad] stopped listening for the Phone GamePad");
 }
 }  // namespace
 

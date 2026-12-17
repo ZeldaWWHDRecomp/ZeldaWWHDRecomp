@@ -262,13 +262,26 @@ const Backend* backend_for(Api a) {
     return nullptr;
 }
 
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+// The iPhone GamePad is on (remote_pad.h): WWHD_REMOTE_PAD, or Settings > Controls > Phone GamePad (saved as
+// "remotePad" in the same settings file as the renderer, so it is known before the renderer starts).
+bool remote_pad_on() {
+    const char* e = getenv("WWHD_REMOTE_PAD");
+    if (e && *e && strcmp(e, "0")) return true;
+    std::string v;
+    return gfx::host_setting("remotePad", v) && v == "1";
+}
+#endif
+
+// The renderer of a player who never chose one (a saved Graphics > Renderer choice, --renderer and
+// WWHD_RENDERER_RUNTIME win over it).
 Api default_api() {
     if (const ext::PlatformBackend* p = ext::registered(); p && p->make_default) return Api::Platform;
-#if defined(WWHD_HAS_METAL) && defined(WWHD_DECOMP) && defined(WWHD_HAS_VULKAN)
-    // the decomp version on the Mac (docs/decomp-build.md, user decision 2026-11-16): Vulkan (MoltenVK) by default, so
-    // fast mode's native draw packets (Vulkan only) are used; the normal build keeps Metal. A saved Graphics > Renderer
-    // choice, --renderer and WWHD_RENDERER_RUNTIME still win, and a Vulkan start-up failure falls back to Metal
-    return Api::Vulkan;
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+    // The Mac with both renderers (user decision 2026-12-14; the decomp version since 2026-11-16): Vulkan (MoltenVK),
+    // whose native draw packets fast mode uses; a Vulkan start-up failure falls back to Metal (init()). Metal while
+    // the iPhone GamePad is on: the phone's picture is encoded only on the Metal path (gfx/remote_video.mm).
+    return remote_pad_on() ? Api::Metal : Api::Vulkan;
 #elif defined(WWHD_HAS_METAL)
     return Api::Metal;
 #else
@@ -315,6 +328,9 @@ void choose(int argc, char** argv) {
     ext::seal();
     Api a = preferred();
     const char* why = "default";
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+    if (a == Api::Metal && remote_pad_on()) why = "default while the Phone GamePad is on";
+#endif
 #ifdef WWHD_HAS_METAL
     std::string saved;
     if (gfx::host_setting("renderer", saved)) why = "saved setting";

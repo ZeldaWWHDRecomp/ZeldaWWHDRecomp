@@ -26,6 +26,14 @@ what is on `devel` and not released yet (also in the
   anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
   not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
   stays FXAA.
+- **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
+  GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
+  (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
+  with the code the game shows; on Linux it plays without the picture.
+- **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
+  GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
+  its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
+  Sound and rumble come later.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
@@ -55,8 +63,23 @@ what is on `devel` and not released yet (also in the
   stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
+- **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
+  Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
+  computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
+- **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
+  installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
+  letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
+  for the overheard pirate password to be given at the door with `content/Common/Pack/auto-pirate-password.txt`
+  ([docs/rtl-text.md](docs/rtl-text.md#pirate-password)); without that file the keyboard works as before.
 
 ### Changed
+- **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
+  game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
+  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the Phone GamePad is on
+  (Settings › Controls › Phone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
+  only made by the Metal renderer; the Phone GamePad settings say so when Vulkan is in use.
+- **Settings > Controls > iPhone GamePad is now Phone GamePad.** The settings, the pairing dialog and the log say
+  "phone"; the controller keeps its name, iPhone GamePad, in Controls, so saved bindings keep working.
 - **Updates recompile only the game code a release changed.** Each translated code file now declares only the
   functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
   own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it
@@ -64,6 +87,33 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Touch controls: A is back in Sploosh Kaboom, the Barrel Shoot and the mail sorting** (#1075). With the Flexible
+  layout, A was hidden in these minigames, so you couldn't fire or throw a letter: the layout shows A when the game
+  puts an action on it, and these games read A without one. Now A stays on while you play them.
+- **Touch controls: the Hookshot pulls you over again with "Items by tap"** (#1066). With **Items by tap** on, the
+  Hookshot's chain came back after a short distance and never pulled Link to the target: right after the shot the
+  touch controls held the button again (as they do for the bow, to draw the next arrow), and for the Hookshot a new
+  press means "reel the chain back in". Now the button stays up after a Hookshot shot, like a real controller, and
+  each further tap is a short press: tap while the chain is out to reel it back in, tap again to shoot.
+- **Touch controls: the grappling hook reaches its target with "Items by tap"** (#1080). With **Items by tap** on,
+  the grappling hook's rope turned back halfway: right after the throw the touch controls pressed the button again,
+  and a new press while the rope flies calls it back. The button now stays up after the throw, as it does for the
+  Hookshot (#1066): tap again while the rope flies to call it back.
+- **Touch controls: you can conduct the duets with Makar and Medli** (#1052). With the Flexible layout, the sticks
+  did nothing while you conducted the Wind God's Aria with Makar at the Wind Temple (and the Earth God's Lyric with
+  Medli at the Earth Temple): the game shows the song's notes as a message during the duet, and the touch controls
+  took it for a talk, so a finger went to the talk instead of becoming a stick. Now your fingers conduct there as
+  they do when you play the Wind Waker on your own.
+- **Touch controls: the bait button stays on the boat** (#1051). With the Flexible layout, an item button holding
+  All-Purpose Bait or a Hyoi Pear no longer disappears while sailing: the game lets you use both on the boat, and the
+  list of items allowed there had left them out.
+- **Dungeon map: no more crash on the boss's floor (#1055, decomp version).** With the compass, choosing the floor
+  the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
+  game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
+  every picture it draws. It now gets it, as in the original game, and the floor shows with the skull.
+- **Automatic picture-in-picture: the Ballad of Gales warp chart stays uncovered** (#1047). Playing the Ballad of
+  Gales no longer puts the GamePad's song guide over the warp chart on the TV; the chart stays fully visible, like on
+  the Wii U.
 - **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
   camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
   30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
@@ -136,6 +186,7 @@ what is on `devel` and not released yet (also in the
   and the spot lies there, and Link is found anywhere in the beam (the fortress's 4.6 m catch capsule from the lamp to
   the spot) rather than only around a spot at its path's height: a wall that stops the beam hides him, and standing
   still in a barrel hides him, as the docs said.
+- **A Metal-only build (`-DWWHD_RENDERER=METAL`) compiles again** (#1053).
 
 ## v0.6.1
 

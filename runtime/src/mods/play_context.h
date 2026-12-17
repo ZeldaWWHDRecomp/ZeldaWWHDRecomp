@@ -150,6 +150,7 @@ struct PlayContext {
     uint8_t a_forced = 0, b_forced = 0, zr_forced = 0;
     uint8_t x_item = kItemNone, y_item = kItemNone, r_item = kItemNone;  // play mSelectItem
     uint8_t minigame = 0;            // mMiniGameType
+    char stage[8] = {};              // the current stage's name (+0x5134; not terminated when 8 long)
     uint8_t ready_item_button = 0xFF;  // mReadyItemBtn: the button whose item is out (0 X, 1 Y, 2 R)
     uint8_t lock_state = 0;          // dAttention_c lock state: 0 none, 1 lock, 2 release
     uint8_t lock_reach = 0;          // targets in reach while none is locked (mLockonCount)
@@ -211,6 +212,16 @@ inline bool talking(const PlayContext& c) { return c.mesg_status != 0 || c.has(k
 // touch talk must not take the fingers, nor the talk rule the buttons.
 inline bool scope_look(const PlayContext& c) {
     return telescope(c) && c.has(kLink) && !c.has(kEvent) && !c.has(kMenu);
+}
+// Link conducts while a message waits for the baton (fopMsgStts_INPUT_e 21): the duets at the Wind and Earth
+// Temples (#1052). Makar's / Medli's tact event opens the song's score as a message (daNpc_Cb1_c::initTalk:
+// fopMsgM_tactMessageSet) and keeps it at INPUT while Link conducts (procTactWait_init -4 / -5, DEMO_TACT); the
+// partner reads the baton there (execTalk: INPUT, TACT_CORRECT) and the stone (daObjMknjD ACT_LESSON) waits for
+// that status too. HD's message status is the game's (dMesg_tControl::setMesgStatus), so talking() is true: the
+// sticks conduct there, so the touch talk must not take the fingers, nor the talk rule the buttons.
+constexpr uint8_t kMesgInput = 21;
+inline bool tact_input(const PlayContext& c) {
+    return conducting(c) && c.has(kLink) && c.mesg_status == kMesgInput && !c.has(kMenu);
 }
 
 // ---- the layout panes the observer notes (nw::lyt::Pane names, as the game's layouts have them) ----
@@ -470,6 +481,7 @@ PlayContext read(const Mem& m, const Addresses& a, const GameUiSignals& ui, cons
     c.player_status0 = m.u32(game_info_at(a, kPlayerStatus0));
     c.player_status1 = m.u32(game_info_at(a, kPlayerStatus1));
     c.minigame = m.u8(game_info_at(a, kMiniGameType));
+    for (int i = 0; i < 8; i++) c.stage[i] = char(m.u8(game_info_at(a, kStage + i)));
     // the inventory (the Wind Waker, the Swift Sail), from the save data when it looks loaded
     const uint32_t info = m.u32(a.save_info_ptr);
     if (m.object(info, 0x20 + kSaveInventory + 21)) {
@@ -532,6 +544,7 @@ inline bool same_for_log(const PlayContext& x, const PlayContext& y) {
     return x.flags == y.flags && x.a_action == y.a_action && x.b_action == y.b_action && x.zr_action == y.zr_action &&
            x.a_forced == y.a_forced && x.b_forced == y.b_forced && x.zr_forced == y.zr_forced && x.x_item == y.x_item &&
            x.y_item == y.y_item && x.r_item == y.r_item && x.minigame == y.minigame &&
+           !memcmp(x.stage, y.stage, sizeof x.stage) &&
            x.ready_item_button == y.ready_item_button && x.lock_state == y.lock_state && x.lock_reach == y.lock_reach &&
            x.attention_type == y.attention_type && x.mesg_status == y.mesg_status &&
            x.scope_mesg_status == y.scope_mesg_status && x.choice_count == y.choice_count && x.zoom_kind == y.zoom_kind &&

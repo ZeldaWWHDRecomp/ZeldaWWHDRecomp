@@ -246,8 +246,8 @@ HLE(gx2, GX2InitFetchShaderEx) {
 
 HLE(gx2, GX2SetFetchShader) {
     uint32 fs = arg(c, 0);
-    set_reg(mmSQ_PGM_START_FS, ld32(fs + 0x0C) >> 8);
-    set_reg(mmSQ_PGM_START_FS + 1, ld32(fs + 0x08) >> 3);
+    uint32 w[2] = {ld32(fs + 0x0C) >> 8, ld32(fs + 0x08) >> 3};
+    set_regs(mmSQ_PGM_START_FS, w, 2);
 }
 
 // ---------------------------------------------------------------- uniforms and attribute buffers

@@ -1355,6 +1355,17 @@ if(NOT WIN32)
   add_test(NAME remote_pad COMMAND remote_pad_test)
   set_tests_properties(remote_pad PROPERTIES TIMEOUT 30)
 endif()
+# wwhd-gamepad (linux-gamepad/): a Linux handheld as the GamePad of the game on another computer (issue #1082);
+# a project of its own, included here so its tests run with the game's. Default ON only on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(WWHD_GAMEPAD_CLIENT_DEFAULT ON)
+else()
+  set(WWHD_GAMEPAD_CLIENT_DEFAULT OFF)
+endif()
+option(WWHD_GAMEPAD_CLIENT "build linux-gamepad's wwhd-gamepad and its tests" ${WWHD_GAMEPAD_CLIENT_DEFAULT})
+if(WWHD_GAMEPAD_CLIENT AND NOT WIN32 AND NOT ANDROID)
+  add_subdirectory(linux-gamepad)
+endif()
 if(WWHD_HAS_METAL)
   # the iPhone GamePad's screen end to end: Metal frames -> H.264 -> loopback UDP -> decoded colours
   add_executable(remote_video_test runtime/tools/remote_video_test.mm runtime/src/gfx/remote_video.mm
@@ -3261,6 +3272,7 @@ if(WWHD_SDL_HOST)
   add_test(NAME sdl_deck_gyro COMMAND input_sdl_test --deck-gyro)  # issue #566: Steam Deck gyro under Steam Input
   add_test(NAME sdl_steam_overlay COMMAND input_sdl_test --steam-overlay)  # issue #757: Steam's menus over the game (Gaming Mode)
   add_test(NAME sdl_home_button COMMAND input_sdl_test --home-button)  # issue #757: Steam's Home / Guide button in Gaming Mode
+  add_test(NAME sdl_phone_gamepad COMMAND input_sdl_test --phone)
 endif()
 # Issue #757: the Steam overlay watcher over its X connection, against a stand-in libxcb (no X server needed)
 if(WWHD_SDL_HOST AND UNIX AND NOT ANDROID)

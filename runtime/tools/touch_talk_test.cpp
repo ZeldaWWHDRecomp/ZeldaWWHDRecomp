@@ -560,6 +560,29 @@ int main() {
         picto.scope_mesg_status = 11;
         assert(!talking(picto) && !claims(picto, o, false));
     }
+    // ---- the duets with Makar / Medli at the Wind and Earth Temples (#1052): Link conducts in their tact event
+    // while the song's score is a message waiting for the baton (fopMsgStts_INPUT_e 21). A finger there conducts
+    // (the touch controls' floating sticks in Flexible), never the talk's
+    {
+        Options o;
+        PlayContext duet;
+        duet.flags = kInGame | kLink | kEvent | kMessage | kMsgWindow;
+        duet.player_status1 = kSt1Conduct;
+        duet.mesg_status = kMesgInput;
+        assert(talking(duet) && tact_input(duet));
+        assert(mode_of(duet, false) == kModeNone && !claims(duet, o, false));
+        // their lines before and after (typing, waiting for A): the talk's
+        PlayContext line = duet;
+        line.mesg_status = 6;
+        assert(!tact_input(line) && claims(line, o, false) && mode_of(line, false) == kModeTalk);
+        line.flags |= kKeyIcon;
+        line.mesg_status = 15;
+        assert(claims(line, o, false));
+        // a score waiting for input without the baton up is no conducting
+        PlayContext idle = duet;
+        idle.player_status1 = 0;
+        assert(!tact_input(idle) && claims(idle, o, false));
+    }
     printf("touch_talk_test: ok\n");
     return 0;
 }
