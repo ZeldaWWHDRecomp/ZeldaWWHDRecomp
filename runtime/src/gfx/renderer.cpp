@@ -89,6 +89,12 @@ void set_vibrance(float v) {
 bool post_color_active() { return post_color::sharpen_on(sharpen()) || post_color::vibrance_on(vibrance()); }
 int grass_distance() { return g_grass.load(std::memory_order_relaxed); }
 void set_grass_distance(int d) { g_grass.store(std::clamp(d, 0, 100000), std::memory_order_relaxed); }
+std::atomic<bool> g_depth_of_field{[] {
+    const char* e = std::getenv("WWHD_DOF");
+    return !e || std::strcmp(e, "0") != 0;
+}()};
+bool depth_of_field() { return g_depth_of_field.load(std::memory_order_relaxed); }
+void set_depth_of_field(bool on) { g_depth_of_field.store(on, std::memory_order_relaxed); }
 std::atomic<bool> g_cloud_shadows{[] {
     const char* e = std::getenv("WWHD_CLOUD_SHADOWS");
     return e && *e && std::strcmp(e, "0") != 0;

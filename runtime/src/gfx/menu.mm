@@ -124,6 +124,7 @@ static void load_prefs() {
     if (saved(@"aoHires", {"WWHD_AO_HIRES"})) render::set_ao_hires([pref(@"aoHires") boolValue]);
     if (saved(@"aniso", {"WWHD_ANISO"})) render::set_aniso([pref(@"aniso") boolValue]);
     if (saved(@"bloomStrength", {"WWHD_BLOOM_STRENGTH"})) render::set_bloom_strength([pref(@"bloomStrength") floatValue]);
+    if (saved(@"depthOfField", {"WWHD_DOF"})) render::set_depth_of_field([pref(@"depthOfField") boolValue]);
     if (saved(@"horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) render::set_horizon_haze([pref(@"horizonHaze") floatValue]);
     if (saved(@"cloudShadows", {"WWHD_CLOUD_SHADOWS"})) render::set_cloud_shadows([pref(@"cloudShadows") boolValue]);
     if (saved(@"fullLight", {"WWHD_FULL_LIGHT"})) render::set_full_light([pref(@"fullLight") boolValue]);
@@ -160,6 +161,7 @@ static void save_prefs() {
     if (!env_set({"WWHD_AO_HIRES"})) set_pref(@"aoHires", @(render::ao_hires()));
     if (!env_set({"WWHD_ANISO"})) set_pref(@"aniso", @(render::aniso()));
     if (!env_set({"WWHD_BLOOM_STRENGTH"})) set_pref(@"bloomStrength", @(render::bloom_strength()));
+    if (!env_set({"WWHD_DOF"})) set_pref(@"depthOfField", @(render::depth_of_field()));
     if (!env_set({"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) set_pref(@"horizonHaze", @(render::horizon_haze()));
     if (!env_set({"WWHD_CLOUD_SHADOWS"})) set_pref(@"cloudShadows", @(render::cloud_shadows()));
     if (!env_set({"WWHD_FULL_LIGHT"})) set_pref(@"fullLight", @(render::full_light()));
@@ -334,6 +336,7 @@ static WWStateMenu* g_state_menu;
 - (void)setSharpen:(NSMenuItem*)item { render::set_sharpen(item.tag / 100.0f); update_title(); }
 - (void)setVibrance:(NSMenuItem*)item { render::set_vibrance(item.tag / 100.0f); update_title(); }
 - (void)setCloudStyle:(NSMenuItem*)item { render::set_cloud_style((int)item.tag); update_title(); }
+- (void)toggleDepthOfField:(NSMenuItem*)item { render::set_depth_of_field(!render::depth_of_field()); update_title(); }
 - (void)toggleCloudShadows:(NSMenuItem*)item { render::set_cloud_shadows(!render::cloud_shadows()); update_title(); }
 - (void)toggleFullLight:(NSMenuItem*)item { render::set_full_light(!render::full_light()); update_title(); }
 - (void)toggleSharpText:(NSMenuItem*)item { render::set_sharp_text(!render::sharp_text()); update_title(); }
@@ -435,6 +438,8 @@ static WWStateMenu* g_state_menu;
         item.state = fabsf(render::bloom_strength() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(setCloudStyle:))
         item.state = render::cloud_style() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(toggleDepthOfField:))
+        item.state = render::depth_of_field() ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleCloudShadows:))
         item.state = render::cloud_shadows() ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFullLight:))
@@ -593,6 +598,8 @@ void install_menu(NSWindow* tv) {
     add(bloomMenu, @"100% (default)", @selector(setBloom:), @"", 100);
     add(bloomMenu, @"150%", @selector(setBloom:), @"", 150);
     add(bloomMenu, @"200%", @selector(setBloom:), @"", 200);
+    add(g, @"Depth of field", @selector(toggleDepthOfField:), @"").toolTip =
+        @"The game's blur of distant objects; off shows far islands and scenery sharply";
     NSMenuItem* hazeItem = [g addItemWithTitle:@"Horizon haze" action:nil keyEquivalent:@""];
     hazeItem.toolTip = @"The pale band low in the sky. Less haze gives a clearer, deeper blue sky.";
     NSMenu* hazeMenu = [[NSMenu alloc] initWithTitle:@"Horizon haze"];

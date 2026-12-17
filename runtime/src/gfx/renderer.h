@@ -183,6 +183,10 @@ inline void set_aniso(bool v) { g_backend->set_aniso(v); }
 // Bloom intensity multiplier: 0 off, 1 original, 2 double. Shared by both renderers.
 float bloom_strength();
 void set_bloom_strength(float strength);
+// Depth of field: the game's blur of distant objects, on by default (the original game); WWHD_DOF=0 turns it
+// off. Both renderers (depth_of_field.cpp).
+bool depth_of_field();
+void set_depth_of_field(bool on);
 // Sharpening (#746): contrast-adaptive sharpening of the TV picture's scene before the HUD, 0 off (default)
 // .. 1 full; WWHD_SHARPEN=0..1. Colour saturation: 1 the original (default), 0 grey, 1.3 "Vivid", 2 at most;
 // WWHD_VIBRANCE=0..2. Both renderers, after FXAA (gfx/post_color.h). post_color_active: either is on.

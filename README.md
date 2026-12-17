@@ -537,7 +537,7 @@ window title shows what is active and the current frame rate): 60 fps by frame i
 cycles up to 3x; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
 and colour saturation (Vivid), sharper text,
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
-filtering (**N**), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
+filtering (**N**), depth of field (the game's blur of distant objects), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
 rebindable in Controls: the TV picture as a PNG at the internal resolution, without the settings
 overlay, in `~/Library/Application Support/wwhd/screenshots`; also *Open Screenshots Folder* and an
 option to save the GamePad screen too), and a frame capture for debugging (**P** or fn+F12, written to `captures/`;
