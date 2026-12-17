@@ -23,6 +23,7 @@ struct {
     Surface pair, woven;
     VkSemaphore fence = VK_NULL_HANDLE;  // timeline: the shared D3D11 fence
     uint64_t value = 0;                  // its last value used
+    bool wovenOwned = false;             // the woven picture was taken over from Direct3D and not given back yet
     // A semaphore wait orders only the commands of its own batch. This batch is one full barrier, which orders
     // everything submitted later behind it.
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -155,6 +156,7 @@ void release() {
     g.woven = {};
     g.fence = VK_NULL_HANDLE;
     g.value = 0;
+    g.wovenOwned = false;
     g.pool = VK_NULL_HANDLE;
     g.barrier = VK_NULL_HANDLE;
 }
@@ -217,7 +219,10 @@ Surface* leiasr_begin(Screen& tv) {
         VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         properties.pNext = &id;
         vkGetPhysicalDeviceProperties2(R.physicalDevice, &properties);
-        if (!id.deviceLUIDValid) deviceSupported = false;
+        if (!id.deviceLUIDValid) {
+            LOG("[leiasr] not available: the Vulkan device has no LUID to find it in Direct3D");
+            deviceSupported = false;
+        }
         return id;
     }();
     if (!deviceSupported) return nullptr;
@@ -235,12 +240,18 @@ Surface* leiasr_begin(Screen& tv) {
 }
 
 Surface* leiasr_weave() {
-    auto b = image_barrier(g.pair);  // handed to Direct3D
-    b.srcQueueFamilyIndex = R.queueFamily;
-    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-    b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    record::vkCmdPipelineBarrier(command_buffer(), VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                 VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkImageMemoryBarrier b[2] = {image_barrier(g.pair), image_barrier(g.woven)};
+    b[0].srcQueueFamilyIndex = R.queueFamily;  // the pair, handed to Direct3D
+    b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    b[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // the last woven picture, given back before Direct3D draws the next one into it (after the frame that showed it)
+    b[1].oldLayout = g.woven.layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_GENERAL : g.woven.layout;
+    b[1].srcQueueFamilyIndex = R.queueFamily;
+    b[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    b[1].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    record::vkCmdPipelineBarrier(command_buffer(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                                 nullptr, 0, nullptr, g.wovenOwned ? 2 : 1, b);
+    g.wovenOwned = false;
     submit_before_external_work();
     const uint64_t composed = ++g.value, woven = ++g.value;
     if (!queue(nullptr, 0, composed, "handing the picture over") || !leiasr::weave(composed, woven) ||
@@ -248,6 +259,7 @@ Surface* leiasr_weave() {
         give_up();
         return nullptr;
     }
+    g.wovenOwned = true;
     g.woven.layout = VK_IMAGE_LAYOUT_GENERAL;
     g.woven.use = {};
     g.woven.smoothed = true;  // no FXAA: every pixel belongs to one eye

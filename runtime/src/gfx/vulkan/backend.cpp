@@ -5247,7 +5247,14 @@ static void init_device(std::vector<const char *> extensions,
     de.push_back("VK_KHR_external_semaphore_win32");
     enabled12.timelineSemaphore = VK_TRUE;
     leiasr_device_supported(true);
-  } else leiasr_device_supported(false);
+  } else {
+    // (a line for each missing piece: the LeiaSR status says "the log says why")
+    if (!vulkan12) LOG("[leiasr] not available: the device has no Vulkan 1.2");
+    else if (!available12.timelineSemaphore) LOG("[leiasr] not available: the device has no timeline semaphores");
+    if (!has_extension(des, "VK_KHR_external_memory_win32")) LOG("[leiasr] not available: the device has no VK_KHR_external_memory_win32");
+    if (!has_extension(des, "VK_KHR_external_semaphore_win32")) LOG("[leiasr] not available: the device has no VK_KHR_external_semaphore_win32");
+    leiasr_device_supported(false);
+  }
 #endif
 #ifdef WWHD_NATIVE_DRAW
   // shadow-slice instancing of described J3D depth draws (native_draw/j3d_desc_depth.h; off by default): gl_Layer

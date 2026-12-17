@@ -22,7 +22,7 @@ what is on `devel` and not released yet (also in the
   anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
   not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
   stays FXAA.
-- **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (Windows, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
+- **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (#1050; Windows x64, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
   has a fifth choice for Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with
   the monitor's own software. Both eyes are drawn at full resolution and woven for the panel, following your eyes. Use full
   screen on the 3D monitor; on another monitor, or without the runtime, the picture is 2D and the settings window says why.

@@ -30,12 +30,14 @@ template <class T> void release(T*& p) {
 }
 
 // The runtime throws C++ exceptions of the Microsoft ABI (no service, display unplugged), which this
-// compiler's catch does not see. They are structured exceptions underneath.
+// compiler's catch does not see. They are structured exceptions underneath; only those are caught here, so
+// a real crash inside the runtime still reaches the crash report.
+constexpr DWORD kMsvcException = 0xE06D7363;  // ('msc')
 DWORD guarded(void (*call)(void*), void* arg) {
     __try {
         call(arg);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return GetExceptionCode();
+    } __except (GetExceptionCode() == kMsvcException ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return kMsvcException;
     }
     return 0;
 }
@@ -75,7 +77,10 @@ bool has_runtime(const std::wstring& dir) {
 std::wstring registry_string(const wchar_t* key, const wchar_t* value) {
     wchar_t text[1024];
     DWORD size = sizeof text;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_SZ | 0x00010000 /* RRF_SUBKEY_WOW6464KEY */, nullptr, text, &size)) return {};
+    // (a service's ImagePath is usually REG_EXPAND_SZ: RegGetValue expands it)
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | 0x00010000 /* RRF_SUBKEY_WOW6464KEY */,
+                     nullptr, text, &size))
+        return {};
     return text;
 }
 // The folder of the runtime: what its installer registered, then the usual places (all only an administrator can
@@ -159,13 +164,22 @@ struct Session {
     void* sr = nullptr;
     void* lens = nullptr;  // owned by the context; null: the panel is always 3D
     bool lensOn = true;    // the context asks for it when it is made
-    // SR::PredictingDX11Weaver: one pointer to its implementation; room for more in other versions
-    alignas(16) unsigned char weaver[1024]{};
+    // SR::PredictingDX11Weaver: one pointer to its implementation; room for more in other versions, and a
+    // canary at the end that tells if a version needs even more
+    alignas(16) unsigned char weaver[4096]{};
     bool weaverMade = false;
     Shared shared;
     bool open = false;
 } g;
 uint64_t g_retry = 0;  // GetTickCount64 before which a failed session is not tried again
+constexpr size_t kCanary = 256;  // the last bytes of Session::weaver
+constexpr unsigned char kCanaryByte = 0xA5;
+void set_canary() { std::memset(g.weaver + sizeof g.weaver - kCanary, kCanaryByte, kCanary); }
+bool canary_intact() {
+    for (size_t i = sizeof g.weaver - kCanary; i < sizeof g.weaver; ++i)
+        if (g.weaver[i] != kCanaryByte) return false;
+    return true;
+}
 
 bool failed(HRESULT hr, const char* what) {
     if (SUCCEEDED(hr)) return false;
@@ -232,6 +246,7 @@ bool make_weaver(HWND hwnd, uint32_t width, uint32_t height) {
         set_status(Status::NoService);
         return false;
     }
+    set_canary();
     error = guarded([&] {
         r.construct(g.weaver, g.sr, g.device, g.context, width * 2, height, hwnd);
         g.weaverMade = true;
@@ -249,6 +264,11 @@ bool make_weaver(HWND hwnd, uint32_t width, uint32_t height) {
         LOG("[leiasr] the weaver cannot be made (0x%08lx)", error);
         set_status(Status::Failed);
         return false;
+    }
+    if (!canary_intact()) {  // still inside the buffer, but this runtime's weaver needs more room than planned: not used
+        LOG("[leiasr] the runtime's weaver is larger than %zu bytes: not used", sizeof g.weaver - kCanary);
+        set_status(Status::Failed);
+        return false;  // (release_all destroys it)
     }
     if (r.createLens && guarded([&] { g.lens = r.createLens(g.sr); })) g.lens = nullptr;
     return true;

@@ -1251,7 +1251,7 @@ void tab_graphics() {
 #ifdef WWHD_HAS_VULKAN
     if (render::g_backend->api == render::Api::Vulkan) {
         heading("Stereoscopic 3D (experimental)");
-#ifdef _WIN32
+#if WWHD_LEIASR
         const char* modes[] = {"Off", "Half SBS", "Full SBS", "Top and bottom (TAB)", "LeiaSR (glasses-free 3D monitor)"};
 #else
         const char* modes[] = {"Off", "Half SBS", "Full SBS", "Top and bottom (TAB)"};
@@ -1259,7 +1259,7 @@ void tab_graphics() {
         int mode = stereo::requestedMode.load();
         if (ImGui::Combo("3D output", &mode, modes, int(std::size(modes))))
             post_changed([mode] { stereo::set_mode(mode); hostui::set("stereoMode", std::to_string(mode)); });
-#ifdef _WIN32
+#if WWHD_LEIASR
         if (mode == stereo::LeiaSR) {
             if (const char* text = leiasr::status_text(); *text) note("%s", text);
             help("For Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with the "

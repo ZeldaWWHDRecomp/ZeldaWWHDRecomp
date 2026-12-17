@@ -12,8 +12,12 @@ namespace stereo {
 // LeiaSR: a glasses-free 3D monitor (vulkan/leiasr.h); both eyes at full size, woven for the panel. Where it
 // cannot be woven the left eye is shown alone.
 enum Mode { Off, HalfSBS, FullSBS, TAB, LeiaSR, Count };
+// the runtime is x64 only: Windows on ARM does not offer the mode
+#if defined(_WIN32) && !defined(_M_ARM64) && !defined(__aarch64__)
+#define WWHD_LEIASR 1
+#endif
 inline constexpr bool available(int mode) {
-#if defined(_WIN32)
+#if WWHD_LEIASR
     return mode >= Off && mode < Count;
 #else
     return mode >= Off && mode < LeiaSR;
