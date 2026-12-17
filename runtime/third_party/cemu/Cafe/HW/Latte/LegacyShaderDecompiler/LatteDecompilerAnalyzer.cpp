@@ -323,6 +323,13 @@ void LatteDecompiler_analyzeTEXClause(LatteDecompilerShaderContext* shaderContex
 			}
 			shaderContext->output->textureUnitMask[texInstruction.textureFetch.textureIndex] = true;
 			shader->textureUnitSamplerAssignment[texInstruction.textureFetch.textureIndex] = texInstruction.textureFetch.samplerIndex;
+			{  // WWHD: (texUnitReadsElsewhere)
+				const sint32 unit = texInstruction.textureFetch.textureIndex;
+				if (shaderContext->analyzer.texUnitFetchedOnce.test(unit) || texInstruction.textureFetch.offsetX != 0 ||
+					texInstruction.textureFetch.offsetY != 0 || texInstruction.textureFetch.offsetZ != 0)
+					shaderContext->analyzer.texUnitReadsElsewhere.set(unit);
+				shaderContext->analyzer.texUnitFetchedOnce.set(unit);
+			}
 			if( texInstruction.opcode == GPU7_TEX_INST_SAMPLE_C || texInstruction.opcode == GPU7_TEX_INST_SAMPLE_C_L || texInstruction.opcode == GPU7_TEX_INST_SAMPLE_C_LZ)
 				shader->textureUsesDepthCompare[texInstruction.textureFetch.textureIndex] = true;
 
@@ -965,6 +972,12 @@ void LatteDecompiler_analyze(LatteDecompilerShaderContext* shaderContext, LatteD
                 continue;
 
             Latte::E_GX2SURFFMT format = LatteTexture_ReconstructGX2Format(texRegister.word1, texRegister.word4);
+
+            // WWHD: framebuffer fetch reads the pixel being drawn only. A unit read more than once (or with an offset,
+            // or in a loop) reads others too (FXAA over the scene, #1056): it is bound as a texture, which the
+            // renderer copies first (metal_draw.mm feedback_copies), as the Vulkan renderer does
+            if (shaderContext->analyzer.texUnitReadsElsewhere.test(textureIndex) || shaderContext->analyzer.hasLoops)
+                continue;
 
             // Check if the texture is used as render target
             for (sint32 j = 0; j < colorBufferCount; j++)

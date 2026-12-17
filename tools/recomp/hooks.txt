@@ -248,6 +248,7 @@
 0251AE90  # dChain_packet_c::draw: balance-lift chains between the steps (interp_fx.cpp)
 02732D3C  # HD 3D layer overlay pass: the frame blur's per-frame share of a logic step (interp_fx.cpp)
 027824A8  # agl::pfx::DepthOfField draw: no near / far blur with Graphics > Depth of field off (depth_of_field.cpp)
+0277C578  # agl FilterAA draw (the game's FXAA step): no smoothing with Graphics > Anti-aliasing other than Original (game_fxaa.cpp)
 025A4204  # dPa_modelEmitterDraw: model particles placed from the blended particles, not blended again (interp.cpp)
 025E535C  # mDoExt_McaMorf::play: from a draw on a pass without logic, held (interp_fx.cpp)
 025E65FC  # mDoExt_McaMorf2::play: from a draw on a pass without logic, held (interp_fx.cpp)

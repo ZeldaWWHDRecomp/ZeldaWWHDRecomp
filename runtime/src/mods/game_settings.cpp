@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <cstdio>
 #include <map>
 #include <atomic>
@@ -613,14 +614,16 @@ void register_graphics() {
     }
     {
         Item it;
-        // (the id stays: the Settings page's saved place) Off, FXAA or SMAA (#1033)
+        // (the id stays: the Settings page's saved place) Original, Off, FXAA, SMAA or Temporal (#1033, #1056; shown in
+        // render::aa::kShown's order)
         it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Anti-aliasing", it.kind = Kind::Choice;
-        it.help = "Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU. Temporal "
-                  "(experimental): smoothest on still pictures, can leave trails behind moving things.";
-        it.choices = {"Off", "FXAA", "SMAA", "Temporal (experimental)"};
-        it.get = [backend] { return backend() ? float(render::aa_mode()) : 0.0f; };
-        it.set = [](float v) { saved([v] { render::set_aa_mode(int(std::lround(v))); }); };
-        it.enabled = [backend] { return backend() && render::feature_available(render::kFeatureFXAA); };
+        it.help = "Smooths jagged edges. Original: the game's own, as on the Wii U. Off: none. FXAA: fast, a little soft. "
+                  "SMAA: sharper, a little more work for the GPU. Temporal (experimental): smoothest on still pictures, can "
+                  "leave trails behind moving things.";
+        it.choices.assign(std::begin(render::aa::kShownNames), std::end(render::aa::kShownNames));
+        it.get = [backend] { return backend() ? float(render::aa::shown_index(render::aa_mode())) : 0.0f; };
+        it.set = [](float v) { saved([v] { render::set_aa_mode(render::aa::mode_of_shown(int(std::lround(v)))); }); };
+        it.enabled = [backend] { return backend(); };
         add(std::move(it));
     }
     {

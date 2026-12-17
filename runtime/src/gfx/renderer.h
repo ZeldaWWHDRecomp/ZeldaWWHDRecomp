@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <string>
 
+#include "aa_choice.h"
+
 namespace render {
 
 enum class Api : int { Metal = 0, Vulkan = 1, Platform = 2 };
@@ -240,22 +242,28 @@ inline void set_fxaa(bool v) { g_backend->set_fxaa(v); }
 // when it is shown.
 bool fxaa_over_hud();
 inline bool fxaa_before_hud() { return g_backend && g_backend->fxaa && g_backend->fxaa() && !fxaa_over_hud(); }
-// Anti-aliasing (#1033): Off, FXAA or SMAA (gfx/smaa.h). FXAA's own on/off stays the backends' (its saved setting keeps
-// its meaning); SMAA's is kept here, for both renderers; set_aa_mode keeps the two exclusive. SMAA smooths the TV
-// picture's scene where FXAA does (before the HUD, fxaa_over_hud), and a picture without a HUD layout when it is shown.
-// WWHD_SMAA=1 starts with SMAA on.
+// Anti-aliasing (#1033, #1056; the choices and their saved form: aa_choice.h): Original (the game's own FXAA, the
+// default), Off, FXAA, SMAA or Temporal. FXAA's own on/off stays the backends' (its saved setting keeps its meaning);
+// the others are kept here, for both renderers; set_aa_mode keeps them exclusive. Every choice but Original
+// neutralises the game's FXAA pass (game_fxaa.cpp). SMAA smooths the TV picture's scene where FXAA does (before the
+// HUD, fxaa_over_hud), and a picture without a HUD layout when it is shown.
+// WWHD_SMAA=1 starts with SMAA on; WWHD_AA_OFF=1 with Off.
 // Temporal (experimental, gfx/taa.h): the scene jittered by a sub-pixel each presented frame and accumulated over
 // frames by the renderer's temporal scaler (Metal: MetalFX; Vulkan: AMD FSR 3), the HUD drawn after it. WWHD_TAA=1
 // starts with it on.
-enum AaMode : int { kAaOff = 0, kAaFxaa = 1, kAaSmaa = 2, kAaTemporal = 3, kAaModes = 4 };
 bool smaa();
 bool taa();
+bool aa_off();  // Off chosen (with FXAA on, FXAA is: aa_mode)
 void set_smaa(bool on);
 inline int aa_mode() {
-    return taa() ? kAaTemporal : smaa() ? kAaSmaa : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa : kAaOff;
+    return taa()                                                     ? kAaTemporal
+           : smaa()                                                  ? kAaSmaa
+           : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa
+           : aa_off()                                                ? kAaOff
+                                                                     : kAaOriginal;
 }
 void set_aa_mode(int mode);
-// key 8 and the menus' cycle: the next mode this renderer has (Off, FXAA, SMAA, Temporal)
+// key 8 and the menus' cycle: the next mode this renderer has (Original, Off, FXAA, SMAA, Temporal)
 int next_aa_mode();
 inline bool smaa_before_hud() { return smaa() && !fxaa_over_hud(); }
 inline bool feature_available(Feature f) { return g_backend->feature_available(f); }

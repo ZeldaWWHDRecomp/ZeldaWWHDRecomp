@@ -8,6 +8,12 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Anti-aliasing: Original, and Off is really off** (#1056). The game has an FXAA pass of its own, and it ran whatever
+  **Graphics › Anti-aliasing** said: Off still showed it, and the port's FXAA, SMAA and Temporal ran on top of it. The
+  setting now has a fifth choice, **Original**: only the game's own FXAA, as on the Wii U, and the default. **Off** is no
+  anti-aliasing at all, the game's pass neither (hard edges), and FXAA, SMAA and Temporal replace the game's pass
+  instead of adding to it. A saved Off from before loads as Original, the picture it showed; a saved FXAA, SMAA or
+  Temporal stays. **8** goes round Original, Off, FXAA, SMAA and Temporal. `WWHD_AA_OFF=1` starts with Off.
 - **Depth of field can be switched off** (#1048). **Graphics › Depth of field**, on both renderers: off removes the game's
   blur of distant objects (and of near ones where a scene has it), so far islands and scenery are sharp. On by default, as
   the original game. The Telescope's dark ring stays, and the black-and-white scenes and scenes that blur the edges of the
@@ -92,6 +98,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Metal: the game's own anti-aliasing works** (#1056). On the Metal renderer the game's FXAA pass left the picture as
+  it was, so edges (Link, the King of Red Lions, arrows) were harder than on the Vulkan renderer and on the Wii U. The
+  pass reads other pixels of the picture it draws into, and Metal read only the pixel being drawn; such a draw now reads
+  a copy of the picture made just before it, as on Vulkan.
 - **Touch controls: the Flexible layout no longer turns into the Classic one after using a bag** (#1051). After
   equipping All-Purpose Bait or a Hyoi Pear (or anything else from the Spoils, Bait or Delivery Bag) and leaving the
   item screen from inside the bag, the touch controls showed every button with plain letters, as the Classic layout

@@ -2,7 +2,9 @@
 // touch and closing, without the game.
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
+#include "gfx/aa_choice.h"
 #include "gfx/res_limit.h"
 #include "mods/game_settings_graphics.h"
 #include "mods/game_settings_page.h"
@@ -379,6 +381,49 @@ int main() {
             assert(g::rate_list(list, false, true) == 9 && list[5] == 5 && list[6] == g::kTrue60 && list[7] == g::kTrue90 && list[8] == g::kTrue120);
             assert(g::rate_index(list, 9, g::kTrue120) == 8 && g::rate_index(list, 9, g::kTrue90) == 7 && g::rate_index(list, 9, g::kGenerated) == 0);
             assert(g::rate_list(list, true, true) == 10 && list[6] == g::kGenerated && g::rate_index(list, 10, g::kTrue60) == 7);
+        }
+        {  // #1056: Anti-aliasing's choices (Original first, the default), their saved form and the old saved settings
+            namespace aa = render::aa;
+            assert(aa::kShown[0] == render::kAaOriginal && aa::mode_of_shown(0) == render::kAaOriginal);
+            for (int i = 0; i < render::kAaModes; i++) assert(aa::shown_index(aa::mode_of_shown(i)) == i);
+            assert(aa::mode_of_shown(99) == render::kAaOriginal && aa::mode_of_shown(-1) == render::kAaOriginal);
+            assert(!strcmp(aa::name(render::kAaOff), "Off") && !strcmp(aa::name(render::kAaOriginal), "Original"));
+            for (int m = 0; m < render::kAaModes; m++) assert(aa::game_fxaa(m) == (m == render::kAaOriginal));
+            // round: Original, Off, FXAA, SMAA, Temporal, without what the renderer lacks
+            assert(aa::next(render::kAaOriginal, true, true, true) == render::kAaOff);
+            assert(aa::next(render::kAaOff, true, true, true) == render::kAaFxaa);
+            assert(aa::next(render::kAaFxaa, true, true, true) == render::kAaSmaa);
+            assert(aa::next(render::kAaSmaa, true, true, true) == render::kAaTemporal);
+            assert(aa::next(render::kAaTemporal, true, true, true) == render::kAaOriginal);
+            assert(aa::next(render::kAaSmaa, true, true, false) == render::kAaOriginal && aa::next(render::kAaOff, true, false, false) == render::kAaFxaa);
+            assert(aa::next(render::kAaOff, false, false, false) == render::kAaOriginal);
+            // each mode loads back as it was saved
+            for (int m = 0; m < render::kAaModes; m++) {
+                const auto k = aa::saved(m);
+                assert(aa::loaded(render::kAaOriginal, k.aaOff, k.fxaa, k.smaa, k.taa) == m);
+                assert(aa::loaded(render::kAaOff, k.aaOff, k.fxaa, k.smaa, k.taa) == m);
+            }
+            // before #1056 (no aaOff): Off showed the game's FXAA and loads as Original; FXAA, SMAA, Temporal stay
+            assert(aa::loaded(render::kAaOriginal, -1, 0, 0, 0) == render::kAaOriginal);
+            assert(aa::loaded(render::kAaOriginal, -1, 1, 0, 0) == render::kAaFxaa);
+            assert(aa::loaded(render::kAaOriginal, -1, 0, 1, 0) == render::kAaSmaa);
+            assert(aa::loaded(render::kAaOriginal, -1, 0, 0, 1) == render::kAaTemporal);
+            // nothing saved (new install): the start-up choice, Original unless an environment variable says otherwise
+            assert(aa::loaded(render::kAaOriginal, -1, -1, -1, -1) == render::kAaOriginal);
+            assert(aa::loaded(render::kAaOff, -1, -1, -1, -1) == render::kAaOff);  // (WWHD_AA_OFF=1)
+            // an environment variable keeps its part: WWHD_FXAA=1 (fxaa not read) with a saved Off
+            assert(aa::loaded(render::kAaFxaa, 1, -1, 0, 0) == render::kAaFxaa);
+            // what an older version reads from a newer file: Off saves fxaa, smaa and taa 0 (its Off, the game's FXAA)
+            const auto off = aa::saved(render::kAaOff);
+            assert(off.aaOff && !off.fxaa && !off.smaa && !off.taa);
+            const auto original = aa::saved(render::kAaOriginal);
+            assert(!original.aaOff && !original.fxaa && !original.smaa && !original.taa);
+            const char* help = "Smooths jagged edges. Original: the game's own, as on the Wii U. Off: none. FXAA: fast, a little soft. "
+                               "SMAA: sharper, a little more work for the GPU. Temporal (experimental): smoothest on still pictures, can "
+                               "leave trails behind moving things.";
+            for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(help) && !game_settings_text::tr(help, lang).empty());
+            for (const char* w : aa::kShownNames)
+                for (uint32_t lang = 2; lang <= 5; lang++) assert(game_settings_text::table().count(w) && !game_settings_text::tr(w, lang).empty());
         }
         assert(g::dyn_choice(0) == 0 && g::dyn_choice(0.75f) == 1 && g::dyn_choice(0.5f) == 2 && g::dyn_choice(0.55f) == 2);
         // its words are translated (French, German, Italian, Spanish), as the other tabs'

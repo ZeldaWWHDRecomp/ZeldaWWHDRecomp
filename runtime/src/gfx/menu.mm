@@ -132,9 +132,11 @@ static void load_prefs() {
     if (saved(@"shadowEdges", {"WWHD_SHADOW_EDGES"})) render::set_shadow_edges([pref(@"shadowEdges") boolValue]);
     if (saved(@"shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims([pref(@"shadowRims") boolValue]);
     if (saved(@"cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style([pref(@"cloudStyle") intValue]);
-    if (saved(@"fxaa", {"WWHD_FXAA"})) render::set_fxaa([pref(@"fxaa") boolValue]);
-    if (saved(@"smaa", {"WWHD_SMAA"}) && [pref(@"smaa") boolValue]) render::set_aa_mode(render::kAaSmaa);  // (#1033)
-    if (saved(@"taa", {"WWHD_TAA"}) && [pref(@"taa") boolValue]) render::set_aa_mode(render::kAaTemporal);
+    {  // Anti-aliasing (#1033, #1056; gfx/aa_choice.h: without aaOff a saved "Off" loads as Original, its old picture)
+        auto flag = [&](NSString* key, std::initializer_list<const char*> env) { return saved(key, env) ? (int)[pref(key) boolValue] : -1; };
+        render::set_aa_mode(render::aa::loaded(render::aa_mode(), flag(@"aaOff", {"WWHD_AA_OFF"}), flag(@"fxaa", {"WWHD_FXAA"}),
+                                               flag(@"smaa", {"WWHD_SMAA"}), flag(@"taa", {"WWHD_TAA"})));
+    }
     if (saved(@"sharpen", {"WWHD_SHARPEN"})) render::set_sharpen([pref(@"sharpen") floatValue]);
     if (saved(@"vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance([pref(@"vibrance") floatValue]);
     // frame rate: fps60 is the mode (0 30 fps, 1 frame interpolation; a saved 2, the retired True 60,
@@ -169,9 +171,11 @@ static void save_prefs() {
     if (!env_set({"WWHD_SHADOW_EDGES"})) set_pref(@"shadowEdges", @(render::shadow_edges()));
     if (!env_set({"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) set_pref(@"shadowRims", @(render::shadow_rims()));
     if (!env_set({"WWHD_CLOUD_STYLE"})) set_pref(@"cloudStyle", @(render::cloud_style()));
-    if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(render::fxaa()));
-    if (!env_set({"WWHD_SMAA"})) set_pref(@"smaa", @(render::smaa()));
-    if (!env_set({"WWHD_TAA"})) set_pref(@"taa", @(render::taa()));
+    const auto aa = render::aa::saved(render::aa_mode());  // (#1033, #1056)
+    if (!env_set({"WWHD_AA_OFF"})) set_pref(@"aaOff", @(aa.aaOff));
+    if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(aa.fxaa));
+    if (!env_set({"WWHD_SMAA"})) set_pref(@"smaa", @(aa.smaa));
+    if (!env_set({"WWHD_TAA"})) set_pref(@"taa", @(aa.taa));
     if (!env_set({"WWHD_SHARPEN"})) set_pref(@"sharpen", @(render::sharpen()));
     if (!env_set({"WWHD_VIBRANCE"})) set_pref(@"vibrance", @(render::vibrance()));
     if (!env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) set_pref(@"fps60", @(interp::mode()));
@@ -382,9 +386,10 @@ static WWStateMenu* g_state_menu;
 }
 #endif
 - (void)toggleDrcWindow:(NSMenuItem*)item { gfx::show_drc_window(!gfx::drc_window_shown()); }
-// Anti-aliasing (#1033): the menu's items choose one (tag: render::AaMode); 8 goes round Off, FXAA, SMAA
+// Anti-aliasing (#1033, #1056): the menu's items choose one (tag: render::AaMode); choosing the checked one again goes
+// back to Original (the game's own FXAA, the default)
 - (void)toggleFxaa:(NSMenuItem*)item {
-    render::set_aa_mode(item.tag ? (render::aa_mode() == item.tag ? render::kAaOff : (int)item.tag) : render::next_aa_mode());
+    render::set_aa_mode(render::aa_mode() == item.tag ? render::kAaOriginal : (int)item.tag);
     update_title();
 }
 - (void)toggleHires:(NSMenuItem*)item { render::set_ao_hires(!render::ao_hires()); update_title(); }
@@ -453,7 +458,8 @@ static WWStateMenu* g_state_menu;
     if (item.action == @selector(setHaze:))
         item.state = fabsf(render::horizon_haze() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFxaa:)) {
-        item.state = item.tag && render::aa_mode() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = render::aa_mode() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+        if (item.tag == render::kAaOriginal || item.tag == render::kAaOff) return YES;
         return render::feature_available(item.tag == render::kAaTemporal ? render::kFeatureTAA
                                          : item.tag == render::kAaSmaa  ? render::kFeatureSMAA
                                                                          : render::kFeatureFXAA);
@@ -617,6 +623,8 @@ void install_menu(NSWindow* tv) {
     add(g, @"Cloud shadows", @selector(toggleCloudShadows:), @"").toolTip =
         @"Soft shadows of the drifting sky clouds on the sea, islands and characters";
     add(g, @"16x anisotropic filtering (N)", @selector(toggleAniso:), @"N");
+    add(g, @"Anti-aliasing: Original (the game's own)", @selector(toggleFxaa:), @"").tag = render::kAaOriginal;
+    add(g, @"Anti-aliasing: Off", @selector(toggleFxaa:), @"").tag = render::kAaOff;
     add(g, @"Anti-aliasing: FXAA", @selector(toggleFxaa:), @"8").tag = render::kAaFxaa;
     add(g, @"Anti-aliasing: SMAA", @selector(toggleFxaa:), @"").tag = render::kAaSmaa;
     add(g, @"Anti-aliasing: Temporal (experimental)", @selector(toggleFxaa:), @"").tag = render::kAaTemporal;
