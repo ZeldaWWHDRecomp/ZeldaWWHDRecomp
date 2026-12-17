@@ -8,9 +8,10 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
-- **Depth of field can be switched off.** **Graphics › Depth of field**, on both renderers: off removes the game's blur of
-  distant objects, so far islands and scenery are sharp. On by default, as the original game. The black-and-white scenes
-  and the Telescope's dark ring keep their look. `WWHD_DOF=0` turns it off for one run.
+- **Depth of field can be switched off** (#1048). **Graphics › Depth of field**, on both renderers: off removes the game's
+  blur of distant objects (and of near ones where a scene has it), so far islands and scenery are sharp. On by default, as
+  the original game. The Telescope's dark ring stays, and the black-and-white scenes and scenes that blur the edges of the
+  picture are drawn as before. `WWHD_DOF=0` turns it off for one run.
 - **Anti-aliasing: Temporal (experimental)** (#1033). **Graphics › Anti-aliasing** has a fourth choice on both
   renderers: each frame is drawn shifted by a fraction of a pixel and the frames are blended over time, which also smooths
   what edge-based anti-aliasing can't (thin lines, shimmering detail at a distance). The Metal renderer uses Apple's
