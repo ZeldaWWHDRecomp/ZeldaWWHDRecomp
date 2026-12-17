@@ -7,6 +7,7 @@
 #include "pad_state.h"
 #include "picture.h"
 #include "samples.h"
+#include "speaker.h"
 #include "pairing_store.h"
 #include "text.h"
 
@@ -111,16 +112,18 @@ struct Screen {
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool windowed = false;
+    bool windowed = false, sound = true;
     const char* target = nullptr;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--windowed")) windowed = true;
+        else if (!strcmp(argv[i], "--no-sound")) sound = false;
         else if (!target && argv[i][0] != '-') target = argv[i];
         else target = nullptr, i = argc;
     }
     if (!target) {
-        fprintf(stderr, "usage: wwhd-gamepad [--windowed] HOST[:PORT]\n"
-                        "  this device as the Wii U GamePad of the game on HOST, with Settings > Controls > Phone GamePad on\n");
+        fprintf(stderr, "usage: wwhd-gamepad [--windowed] [--no-sound] HOST[:PORT]\n"
+                        "  this device as the Wii U GamePad of the game on HOST, with Settings > Controls > Phone GamePad on\n"
+                        "  --no-sound: the GamePad speaker stays on the computer\n");
         return 2;
     }
     Address to;
@@ -196,6 +199,15 @@ int main(int argc, char** argv) {
     const bool with_picture = picture.start(&no_picture);
     printf("%s%s\n", with_picture ? "picture: FFmpeg's H.264 decoder" : "no picture: ", no_picture.c_str());
 
+    // the GamePad speaker: asked for only when this device can play it, else the computer keeps it
+    Speaker speaker;
+    std::string no_sound = "--no-sound";
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");  // the jitter buffer holds the slack, not the device
+    bool with_sound = false;
+    if (sound && !SDL_InitSubSystem(SDL_INIT_AUDIO)) no_sound = SDL_GetError();
+    else if (sound) with_sound = speaker.open(&no_sound);
+    printf("%s%s\n", with_sound ? "sound: the GamePad speaker plays here" : "sound on the computer: ", with_sound ? "" : no_sound.c_str());
+
     Status status;
     Link link({[&](Link::State s, const std::string& text, int attempts) {
                    std::lock_guard lk(status.mu);
@@ -210,7 +222,7 @@ int main(int argc, char** argv) {
                    std::string e;
                    if (!store.set_token(label, token, &e)) fprintf(stderr, "the pairing is not kept: %s\n", e.c_str());
                }},
-              &pad, with_picture ? &picture : nullptr);
+              &pad, with_picture ? &picture : nullptr, with_sound ? &speaker : nullptr);
     picture_link = &link;
     live = &link;
     link_ready = true;
@@ -234,6 +246,7 @@ int main(int argc, char** argv) {
     Samples ready, age;
     int shown = 0;
     uint64_t stats_at = remote_pad::clock_ns();
+    Speaker::Stats heard;
     bool mouse_down = false;
     float dot_x = -1, dot_y = -1;
     while (!g_quit) {
@@ -386,6 +399,12 @@ int main(int argc, char** argv) {
                        ready.drain({50, 95}).c_str(), age.drain({50, 95}).c_str());
                 fflush(stdout);
             }
+            if (const auto now = speaker.stats(); with_sound && now.played != heard.played) {
+                printf("sound: %.1f s played, %d underruns, %d trims, %.0f ms waiting\n", double(now.played - heard.played) / JitterBuffer::kRate,
+                       now.underruns - heard.underruns, now.trims - heard.trims, now.buffered * 1000.0 / JitterBuffer::kRate);
+                fflush(stdout);
+                heard = now;
+            }
             shown = 0;
             stats_at = t;
         }
@@ -441,6 +460,7 @@ int main(int argc, char** argv) {
     deck.close();  // (before the link: its thread calls the link)
     link.disconnect();
     picture.stop();  // (before the link is destroyed: a frame it refuses asks the link for a keyframe)
+    speaker.close();  // (before SDL_Quit)
     if (g) SDL_CloseGamepad(g);
     if (texture) SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
