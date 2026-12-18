@@ -11,6 +11,8 @@ namespace gamepad {
 class JitterBuffer {
 public:
     static constexpr int kRate = 48'000;  // frames per second (protocol.h kAudio)
+    // a piece fewer than this many behind the last one taken (0: the same) is late or repeated; further is a jump
+    static constexpr uint32_t kReorderPieces = 1000;  // 3 s
 
     JitterBuffer() : JitterBuffer(kRate * 40 / 1000, kRate * 120 / 1000) {}
     JitterBuffer(int target, int limit);
@@ -18,7 +20,7 @@ public:
     int buffered() const { return count_; }
     bool playing() const { return playing_; }
 
-    // one piece (its data only for the call): out-of-order and repeated pieces are dropped, lost ones not filled in
+    // one piece (its data only for the call): late and repeated pieces are dropped, lost ones not filled in
     void push(const remote_pad::AudioPiece& p);
     // drops the oldest frames down to target (also once the output has started: what came while it opened)
     void trim();

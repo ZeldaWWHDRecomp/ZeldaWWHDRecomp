@@ -6,7 +6,8 @@ JitterBuffer::JitterBuffer(int target, int limit)
     : target(target), limit(limit), ring_(size_t(limit + kRate / 10) * 2) {}
 
 void JitterBuffer::push(const remote_pad::AudioPiece& p) {
-    if (started_ && int32_t(p.seq - last_seq_) <= 0) return;
+    // a jump far either way is taken: one forged number then cannot silence the rest of the session
+    if (started_ && last_seq_ - p.seq < kReorderPieces) return;
     started_ = true;
     last_seq_ = p.seq;
     const int capacity = int(ring_.size() / 2);

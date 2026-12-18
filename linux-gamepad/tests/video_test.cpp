@@ -56,6 +56,18 @@ static void first_frame_must_be_a_keyframe() {
     assert(a.add(piece(7, 0, 1)).frame);
 }
 
+static void a_forged_frame_id_does_not_freeze_the_picture() {
+    // a whole frame numbered far ahead, then a lone piece far ahead: the real frames still come, from a keyframe
+    FrameAssembler a;
+    assert(a.add(piece(1, 0, 1, true)).frame);
+    assert(a.add(piece(1 + 0x7FFFFFFFu, 0, 1, true)).frame);
+    assert(a.add(piece(2, 0, 1, true)).frame);
+    assert(!a.add(piece(2 + 0x7FFFFFFFu, 0, 2, true)).frame);
+    assert(a.add(piece(3, 0, 1, true)).frame);
+    // a late frame within the window is still dropped
+    assert(!a.add(piece(3 - kReorderFrames, 0, 1, true)).frame);
+}
+
 static void loss_drops_frames_until_the_next_keyframe() {
     FrameAssembler a;
     assert(a.add(piece(1, 0, 1, true)).frame);
@@ -163,6 +175,7 @@ static void queue() {
 }
 
 int main() {
+    a_forged_frame_id_does_not_freeze_the_picture();
     frames_in_order();
     duplicate_piece_within_a_frame_is_ignored();
     first_frame_must_be_a_keyframe();

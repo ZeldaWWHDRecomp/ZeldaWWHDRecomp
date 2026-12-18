@@ -16,6 +16,7 @@ namespace gamepad {
 constexpr size_t kMaxFrameBytes = 2u << 20;
 constexpr size_t kMaxVideoPieces = (kMaxFrameBytes + remote_pad::kMaxVideoPayload - 1) / remote_pad::kMaxVideoPayload;
 constexpr uint16_t kMaxPictureSide = 4096;
+constexpr uint32_t kReorderFrames = 300;  // 5 s: a frame further away than this is a jump, not a late one
 
 struct Frame {
     uint32_t id = 0;

@@ -116,6 +116,19 @@ static void test_sequence_numbers_wrap() {
     assert(b.buffered() == 288);
 }
 
+static void test_a_forged_jump_does_not_silence_the_rest() {
+    // one piece numbered far ahead (as a forged one could be): taken, and the real ones after it still are
+    std::vector<uint8_t> k;
+    JitterBuffer b(144, 1440);
+    b.push(piece(10, 1000, &k));
+    b.push(piece(10 + 0x7FFFFFFFu, 1000, &k));
+    b.push(piece(11, 1000, &k));
+    b.push(piece(12, 1000, &k));
+    assert(b.buffered() == 4 * 144);
+    b.push(piece(12 - JitterBuffer::kReorderPieces + 1, 1000, &k));  // late, within the window: dropped
+    assert(b.buffered() == 4 * 144);
+}
+
 static void test_big_pieces_stay_bounded() {
     // the biggest pieces a game can send, one after another: what is kept stays at the target, the newest frames
     std::vector<uint8_t> k;
@@ -134,6 +147,7 @@ int main() {
     test_silence_keeps_time_and_order_is_kept();
     test_sequence_numbers_wrap();
     test_big_pieces_stay_bounded();
+    test_a_forged_jump_does_not_silence_the_rest();
     puts("gamepad_sound_test: ok");
     return 0;
 }
