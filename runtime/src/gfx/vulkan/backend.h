@@ -316,7 +316,10 @@ struct PendingPresentHold {
   PendingPresentHold(const PendingPresentHold&) = delete;
   PendingPresentHold& operator=(const PendingPresentHold&) = delete;
 };
-inline bool pending_present_held() { return thread_state::presentHolds() != 0; }
+// test switch WWHD_TEST_1091_NO_HOLD: 1 the hold is ignored (draw() then leaves out a draw whose sets crossed a slot),
+// 2 also without draw()'s check (the behaviour before the fix)
+int pending_present_hold_test();
+inline bool pending_present_held() { return thread_state::presentHolds() != 0 && !pending_present_hold_test(); }
 void begin_pipeline_pending_frame();
 // Only guest GX2Flush uses this asynchronous path. flush() remains a drain for
 // readbacks and renderer tools; final presentation also waits synchronously.

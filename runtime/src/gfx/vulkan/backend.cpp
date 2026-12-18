@@ -3918,9 +3918,23 @@ void begin_pipeline_pending_frame() {
     nextPipelineRepeatNs = std::max(nextPipelineRepeatNs, stutter::now() + uint64_t(16666667));
   }
 }
+int pending_present_hold_test() {
+  static const int value = [] {
+    const char* e = std::getenv("WWHD_TEST_1091_NO_HOLD");
+    const int v = e && *e ? std::atoi(e) : 0;
+    if (v) LOG("[vulkan] test: WWHD_TEST_1091_NO_HOLD=%d (a draw's descriptor binding does not hold back pending presentation%s)",
+               v, v >= 2 ? ", and crossed sets are bound" : "");
+    return v;
+  }();
+  return value;
+}
 void present_completed_frame_while_pipeline_pending() {
   // a draw between its descriptor sets and their bind: no submission boundary now (PendingPresentHold, #1091)
-  if (pending_present_held()) return;
+  if (pending_present_held()) {
+    static bool logged = false;
+    if (!logged) { logged = true; LOG("[vulkan] a pending pipeline inside a draw's descriptor binding: no repeated frame until the draw is bound (#1091)"); }
+    return;
+  }
   if(active_deferred_commands)active_deferred_commands->finish_exact();
   const auto started = stutter::now();
   if (!completedPresentPlanValid || started < nextPipelineRepeatNs) return;

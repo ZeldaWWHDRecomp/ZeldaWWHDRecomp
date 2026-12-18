@@ -6007,7 +6007,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dp.pipeline);
     state.pipeline = dp.pipeline;
   }
-  if (slotSets && R.submissions[R.activeSubmission].activation != slotActivation) {
+  if (slotSets && R.submissions[R.activeSubmission].activation != slotActivation && pending_present_hold_test() < 2) {
     // the sets (and uniform slices) of the slot before would be bound in this one (#1091): never expected
     static bool logged = false;
     if (!logged) { logged = true; LOG("[vulkan] a draw's descriptor sets crossed a submission boundary: draw left out (#1091)"); }
