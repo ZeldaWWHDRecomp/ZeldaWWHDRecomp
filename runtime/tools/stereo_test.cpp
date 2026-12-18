@@ -55,10 +55,10 @@ int main() {
         stereo::set_mode(mode);
         assert(stereo::requestedMode==(stereo::available(mode)?mode:stereo::Off));
     }
-#ifdef _WIN32
+#if WWHD_LEIASR
     assert(stereo::available(stereo::LeiaSR));
 #else
-    assert(!stereo::available(stereo::LeiaSR)); // a settings file from Windows: off
+    assert(!stereo::available(stereo::LeiaSR)); // a settings file from Windows x64: off (also on Windows on ARM)
 #endif
     stereo::set_mode(stereo::Off);
     assert(stereo::clip_shift(600,8,600)==0);
