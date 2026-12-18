@@ -93,8 +93,8 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #ifdef WWHD_VK_SMOOTH
 #include "gfx/vulkan/frame_breakdown.h"
 #include "gfx/vulkan/smooth_defaults.h"
-#include "fade_hold.h"
 #endif
+#include "fade_hold.h"
 
 
 extern "C" {

@@ -18,6 +18,7 @@ void gamepad_backdrop_scope(const uint32_t*,bool);
 void gamepad_backdrop_reset();
 void request_capture();
 float res_scale();
+float requested_res_scale();
 void set_res_scale(float f);
 int ao_mode();
 void set_ao_mode(int m);
@@ -65,7 +66,8 @@ const Backend& metal_backend() {
         b.request_tv_dump = gfx::request_tv_dump;
         b.request_capture = gfx::request_capture;
         b.shutdown = [] { gfx::gamepad_backdrop_reset(); gfx::reset_gamepad_bar_pipelines(); };  // the shader cache is written as it grows
-        b.res_scale = gfx::res_scale;
+        b.res_scale = gfx::requested_res_scale;
+        b.drawn_res_scale = gfx::res_scale;
         b.set_res_scale = gfx::set_res_scale;
         b.ao_mode = gfx::ao_mode;
         b.set_ao_mode = gfx::set_ao_mode;

@@ -77,7 +77,7 @@ int main() {
     assert(!gamepad_baton_state(songs, true, 2)); // Off-TV
     assert(!gamepad_menu_state(songs, 0, 1)); // not a menu: the HUD gate keeps mod HUDs
     for (uint32_t state : {GD(0x1049EC84), GD(0x1049ECB0), GD(0x1049ECDC), GD(0x1049ED34),
-                            GD(0x1049EE3C), GD(0x1049EF18), GD(0x1049F204), GD(0x1049F338)}) {
+                            GD(0x1049EE3C), GD(0x1049EF44), GD(0x1049F204), GD(0x1049F338)}) {
         assert(gamepad_menu_state(state, 0, 1));
         assert(!gamepad_menu_state(state, 0, 0)); // menu is on TV in Pro mode
         assert(!gamepad_menu_state(state, 0, 2)); // Off-TV
@@ -93,6 +93,14 @@ int main() {
     assert(!gamepad_touch_menu_state(GD(0x1049EC00), 0, 2) && !gamepad_touch_menu_state(GD(0x1049EC00), 0, 0, true));
     assert(gamepad_touch_menu_state(GD(0x1049EC84), 0, 2) && !gamepad_touch_menu_state(GD(0x1049EC84), 0, 0));
     assert(!gamepad_touch_menu_state(GD(0x1049ED08), 4, 2));  // Game Over's save window: on the TV
+    // #1047: the Ballad of Gales warp chart (ToWarp, Warp) is on the TV; the GamePad keeps the song guide
+    for (uint32_t state : {GD(0x1049EEEC), GD(0x1049EF18)}) {
+        for (uint32_t routing : {0u, 4u}) {
+            assert(!gamepad_menu_state(state, routing, 1) && !gamepad_touch_menu_state(state, routing, 1));
+            assert(!gamepad_menu_state(state, routing, 0) && !gamepad_touch_menu_state(state, routing, 0));
+            assert(!gamepad_menu_state(state, routing, 2) && gamepad_touch_menu_state(state, routing, 2)); // Off-TV
+        }
+    }
     assert(!gamepad_menu_state(GD(0x1049EC00), 0, 0, true));
     for (uint32_t state : {GD(0x1049EC00), GD(0x1049EC2C), GD(0x1049EC58), GD(0x1049F364), GD(0x1049F3BC)})
         assert(!gamepad_menu_state(state, 4, 1)); // ordinary gameplay/cutscenes

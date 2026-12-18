@@ -42,7 +42,7 @@ def make():
             eye=(28<x<46 or 82<x<100) and 28<y<43
             stripe=76<y<85
             rgba.extend((20,34,52,255) if eye else ((245,194,74,255) if stripe else (53+(x//16)%2*15,163,158+(y//16)%2*12,255)))
-    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',128,128,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(b'\0'+rgba[y*512:(y+1)*512] for y in range(128))))+chunk(b'IEND',b'')
+    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',128,128,8,6,0,0,0))+chunk(b'IDAT',stored_zlib(b''.join(b'\0'+rgba[y*512:(y+1)*512] for y in range(128))))+chunk(b'IEND',b'')
     binary=bytearray();views=[];accessors=[]
     def add(values,width,shape,ctype=5126):
         code={5126:'f',5123:'H',5121:'B'}[ctype];flat=[v for row in values for v in row] if width>1 else values

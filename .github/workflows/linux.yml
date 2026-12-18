@@ -40,7 +40,8 @@ jobs:
             libcurl4-openssl-dev libvulkan-dev glslang-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers xvfb weston \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libdecor-0-dev xcursor-themes \
-            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev ccache
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev ccache \
+            libavcodec-dev  # linux-gamepad's picture decoder: its test then decodes, not skips
 
       - name: Cache SDL3
         id: sdl3

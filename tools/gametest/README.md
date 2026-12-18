@@ -46,3 +46,11 @@ Never set these outside test runs. The client reads the token from the same envi
 ```sh
 WWHD_TEST_EDITOR_MCP_TOKEN=$TOKEN python3 tools/gametest/editor_mcp_smoke.py --port 47615 --out runs/mcp
 ```
+
+## True logic: side hop and back jump
+
+`t60_hop_check.py EXE OUT` (decomp build) plays ZL + stick + A from a portable state where Link stands on flat
+ground: the side hop and the back jump at 30 Hz logic and at `WWHD_T60_STEPS=2`, with the A press on the 30 Hz
+frame's first step and on its tick30 step (issue #1072). PASS: the first 8 frame ends (procedure, pos.y, speed.y)
+equal the 30 Hz run's. `HOP_STATE` names the state folder (slot `HOP_SLOT`, loaded at script frame `HOP_LOAD`);
+the script's docstring lists the rest.

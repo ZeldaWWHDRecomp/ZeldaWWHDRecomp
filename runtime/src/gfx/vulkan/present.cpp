@@ -74,8 +74,14 @@ void main() {
  }
  vec3 c;
  if(params.aa!=0)c=fxaa(at);
+ else if(params.foot>4.0) {  // 5x / 6x in a small window: 4x4 bilinear taps, up to 8 texels wide
+  vec2 d=0.25*min(params.foot,8.0)/size;
+  c=vec3(0.0);
+  for(int y=0;y<4;++y)for(int x=0;x<4;++x)c+=texture(image,at+(vec2(x,y)-1.5)*d).rgb;
+  c*=1.0/16.0;
+ }
  else if(params.foot>1.25) {
-  vec2 d=0.25*min(params.foot,4.0)/size;
+  vec2 d=0.25*params.foot/size;
   c=0.25*(texture(image,at+vec2(-d.x,-d.y)).rgb+texture(image,at+vec2(d.x,-d.y)).rgb+
           texture(image,at+vec2(-d.x,d.y)).rgb+texture(image,at+vec2(d.x,d.y)).rgb);
  }else c=texture(image,at).rgb;

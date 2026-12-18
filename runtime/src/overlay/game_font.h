@@ -18,9 +18,13 @@ Metrics message_metrics(int language);
 
 using Glyphs = std::unordered_set<uint32_t>;  // code points (the font maps UTF-16 units)
 
+// A right-to-left content mod can supply a different font from the installed language.
+// Use the glyphs already read from the active pack for this session's name prompts.
+void set_name_font(std::shared_ptr<const Glyphs> glyphs);
+
 // The font's characters for the swkbd language (0 Japanese, 1 English, 2 French, ...): null when the
 // font can't be read (the prompt then offers its full set; the reason is logged once). Any thread;
-// read once per language and kept.
+// the active name font takes priority over the per-language cache.
 std::shared_ptr<const Glyphs> name_glyphs(int language);
 
 // The characters of the message font (CKingMsg.bffnt) in a 2D language pack file

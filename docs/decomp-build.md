@@ -147,10 +147,11 @@ What it means for players:
 - **Code mods:** calls between decompiled functions are bound when the game is linked, so the functions installed
   code mods hook are kept enterable at build time (below, "In setup"); built-in mods, content mods and graphics packs
   work as in the normal game.
-- **Renderer:** the decomp version on the Mac starts with Vulkan (MoltenVK) unless you chose a renderer in Graphics >
-  Renderer (that choice is shared with the normal game and wins), or start it with `--renderer=metal`. If Vulkan cannot
-  start, it falls back to Metal. The normal game is unchanged: it still starts with Metal. Both keep their shader
-  caches apart (Metal's and Vulkan's are separate files), so switching never discards the other's.
+- **Renderer:** on the Mac the decomp version, like the normal game, starts with Vulkan (MoltenVK), whose native draw
+  packets fast mode uses, unless you chose a renderer in Graphics > Renderer (that choice is shared with the normal game
+  and wins), or start it with `--renderer=metal`. If Vulkan cannot start, it falls back to Metal; while the Phone
+  GamePad is on it starts with Metal (the phone's picture needs it; [vulkan.md](vulkan.md) "One app, two renderers").
+  Both keep their shader caches apart (Metal's and Vulkan's are separate files), so switching never discards the other's.
 
 ## In setup (macOS, Linux, Windows)
 

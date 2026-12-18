@@ -89,6 +89,12 @@ void set_vibrance(float v) {
 bool post_color_active() { return post_color::sharpen_on(sharpen()) || post_color::vibrance_on(vibrance()); }
 int grass_distance() { return g_grass.load(std::memory_order_relaxed); }
 void set_grass_distance(int d) { g_grass.store(std::clamp(d, 0, 100000), std::memory_order_relaxed); }
+std::atomic<bool> g_depth_of_field{[] {
+    const char* e = std::getenv("WWHD_DOF");
+    return !e || std::strcmp(e, "0") != 0;
+}()};
+bool depth_of_field() { return g_depth_of_field.load(std::memory_order_relaxed); }
+void set_depth_of_field(bool on) { g_depth_of_field.store(on, std::memory_order_relaxed); }
 std::atomic<bool> g_cloud_shadows{[] {
     const char* e = std::getenv("WWHD_CLOUD_SHADOWS");
     return e && *e && std::strcmp(e, "0") != 0;
@@ -161,28 +167,31 @@ bool env_on(const char* name) {
     const char* e = std::getenv(name);
     return e && *e && std::atoi(e) != 0;
 }
-// SMAA or Temporal (the renderer-independent choices; FXAA's flag is the backends')
-std::atomic<int> g_aa{env_on("WWHD_TAA") ? kAaTemporal : env_on("WWHD_SMAA") ? kAaSmaa : kAaOff};
+// Original, Off, SMAA or Temporal (the renderer-independent choices; FXAA's flag is the backends'; with it on this
+// stays Original)
+std::atomic<int> g_aa{env_on("WWHD_TAA") ? kAaTemporal : env_on("WWHD_SMAA") ? kAaSmaa : env_on("WWHD_AA_OFF") ? kAaOff : kAaOriginal};
 void set_aa(int mode) {
     const int old = g_aa.exchange(mode, std::memory_order_relaxed);
     if (old == mode) return;
     if (old == kAaSmaa || mode == kAaSmaa) LOG("[gfx] edge smoothing (SMAA) %s", mode == kAaSmaa ? "on" : "off");
     if (old == kAaTemporal || mode == kAaTemporal) LOG("[gfx] temporal anti-aliasing %s", mode == kAaTemporal ? "on" : "off");
+    if (old == kAaOff || mode == kAaOff) LOG("[gfx] anti-aliasing off (the game's FXAA too): %s", mode == kAaOff ? "yes" : "no");
 }
 }  // namespace
 bool smaa() { return g_aa.load(std::memory_order_relaxed) == kAaSmaa; }
 bool taa() { return g_aa.load(std::memory_order_relaxed) == kAaTemporal && g_backend && feature_available(kFeatureTAA); }
-void set_smaa(bool on) { set_aa(on ? kAaSmaa : kAaOff); }
+bool aa_off() { return g_aa.load(std::memory_order_relaxed) == kAaOff; }
+void set_smaa(bool on) { set_aa(on ? kAaSmaa : kAaOriginal); }
 void set_aa_mode(int mode) {
+    if (mode < 0 || mode >= kAaModes) mode = kAaOriginal;
     if (mode == kAaTemporal && !feature_available(kFeatureTAA)) mode = kAaSmaa;  // (not on this renderer or system)
     if (mode == kAaSmaa && !feature_available(kFeatureSMAA)) mode = kAaFxaa;  // (a renderer without it: FXAA)
-    set_aa(mode == kAaSmaa || mode == kAaTemporal ? mode : kAaOff);
+    set_aa(mode == kAaFxaa ? kAaOriginal : mode);
     if (g_backend && g_backend->set_fxaa) g_backend->set_fxaa(mode == kAaFxaa);
 }
 
 int next_aa_mode() {
-    const int next = (aa_mode() + 1) % kAaModes;
-    return next == kAaTemporal && !feature_available(kFeatureTAA) ? kAaOff : next;
+    return aa::next(aa_mode(), feature_available(kFeatureFXAA), feature_available(kFeatureSMAA), feature_available(kFeatureTAA));
 }
 
 bool fxaa_over_hud() {
@@ -256,13 +265,26 @@ const Backend* backend_for(Api a) {
     return nullptr;
 }
 
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+// The iPhone GamePad is on (remote_pad.h): WWHD_REMOTE_PAD, or Settings > Controls > Phone GamePad (saved as
+// "remotePad" in the same settings file as the renderer, so it is known before the renderer starts).
+bool remote_pad_on() {
+    const char* e = getenv("WWHD_REMOTE_PAD");
+    if (e && *e && strcmp(e, "0")) return true;
+    std::string v;
+    return gfx::host_setting("remotePad", v) && v == "1";
+}
+#endif
+
+// The renderer of a player who never chose one (a saved Graphics > Renderer choice, --renderer and
+// WWHD_RENDERER_RUNTIME win over it).
 Api default_api() {
     if (const ext::PlatformBackend* p = ext::registered(); p && p->make_default) return Api::Platform;
-#if defined(WWHD_HAS_METAL) && defined(WWHD_DECOMP) && defined(WWHD_HAS_VULKAN)
-    // the decomp version on the Mac (docs/decomp-build.md, user decision 2026-11-16): Vulkan (MoltenVK) by default, so
-    // fast mode's native draw packets (Vulkan only) are used; the normal build keeps Metal. A saved Graphics > Renderer
-    // choice, --renderer and WWHD_RENDERER_RUNTIME still win, and a Vulkan start-up failure falls back to Metal
-    return Api::Vulkan;
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+    // The Mac with both renderers (user decision 2026-12-14; the decomp version since 2026-11-16): Vulkan (MoltenVK),
+    // whose native draw packets fast mode uses; a Vulkan start-up failure falls back to Metal (init()). Metal while
+    // the iPhone GamePad is on: the phone's picture is encoded only on the Metal path (gfx/remote_video.mm).
+    return remote_pad_on() ? Api::Metal : Api::Vulkan;
 #elif defined(WWHD_HAS_METAL)
     return Api::Metal;
 #else
@@ -309,6 +331,9 @@ void choose(int argc, char** argv) {
     ext::seal();
     Api a = preferred();
     const char* why = "default";
+#if defined(WWHD_HAS_METAL) && defined(WWHD_HAS_VULKAN)
+    if (a == Api::Metal && remote_pad_on()) why = "default while the Phone GamePad is on";
+#endif
 #ifdef WWHD_HAS_METAL
     std::string saved;
     if (gfx::host_setting("renderer", saved)) why = "saved setting";

@@ -154,6 +154,42 @@ bool PodCommands::append(uint32_t opcode,
     return reject(PodFailureReason::AllocationFailure);
   }
 }
+#ifdef WWHD_VK_SMOOTH
+bool PodCommands::extension_parts(uint32_t code, std::span<const std::byte> payload) {
+#ifdef WWHD_DECOMP_FAST
+  if (cheapib::g_b2_guard) cheapib::b2_guard(this, 31);
+#endif
+  if (commands_ >= limits_.maxCommands)
+    return reject(PodFailureReason::CommandLimit);
+  if (payload.size() > UINT32_MAX - sizeof(code))
+    return reject(PodFailureReason::ByteBudgetOrOverflow);
+  const size_t totalPayload = sizeof(code) + payload.size();
+  if (bytes_.size() > limits_.maxPayloadBytes ||
+      sizeof(Header) > limits_.maxPayloadBytes - bytes_.size() ||
+      totalPayload > limits_.maxPayloadBytes - bytes_.size() - sizeof(Header))
+    return reject(PodFailureReason::ByteBudgetOrOverflow);
+  const Header h{31, uint32_t(totalPayload)};
+  try {
+    const size_t oldSize = bytes_.size();
+    const size_t needed = oldSize + sizeof(h) + totalPayload;
+    if (needed > bytes_.capacity())
+      bytes_.reserve(std::max(needed, bytes_.capacity() * 2));
+    bytes_.resize(needed);
+    std::byte* dst = bytes_.data() + oldSize;
+    std::memcpy(dst, &h, sizeof(h));
+    std::memcpy(dst + sizeof(h), &code, sizeof(code));
+    if (!payload.empty()) std::memcpy(dst + sizeof(h) + sizeof(code), payload.data(), payload.size());
+    ++commands_;
+#ifdef WWHD_DECOMP_FAST
+    if (cheapib::g_b1_capturing) cheapib::b1_capture(this, 31, dst + sizeof(h), totalPayload);
+    if (cheapib::g_b2_shadow) cheapib::b2_shadow(this, 31, dst + sizeof(h), totalPayload);
+#endif
+    return true;
+  } catch (const std::bad_alloc &) {
+    return reject(PodFailureReason::AllocationFailure);
+  }
+}
+#endif
 // Fixed scalar packets only: no padded aggregate, borrowed array or pointer dereference.
 template<class... T>
 bool PodCommands::append_scalars(uint32_t opcode, const T&... values) {

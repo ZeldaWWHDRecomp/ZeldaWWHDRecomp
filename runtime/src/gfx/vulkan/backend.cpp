@@ -860,7 +860,9 @@ static UploadSlice upload_slice(VkDeviceSize& size, VkDeviceSize& alignment, boo
   size = std::max<VkDeviceSize>(size,16);
   alignment = std::max<VkDeviceSize>(alignment,4);
   auto slice = [&](Renderer::UploadBlock& block) {
-    VkDeviceSize offset = ((block.used + alignment - 1) / alignment) * alignment;
+    VkDeviceSize offset = (alignment & (alignment - 1)) == 0
+        ? ((block.used + alignment - 1) & ~(alignment - 1))
+        : (((block.used + alignment - 1) / alignment) * alignment);
     if (offset > block.buffer.size || size > block.buffer.size - offset)
       return UploadSlice{};
     block.used = offset + size;
@@ -1301,6 +1303,9 @@ bool transition_image(Surface *s, VkImageLayout layout,
 #ifdef WWHD_DECOMP_FAST
   if (cheapib::g_b1_capturing) cheapib::b1_note_image(s);  // (cheapib b1: layouts before and after a captured call)
 #endif
+  if (!narrow_barriers() && s->layout == layout &&
+      layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && access == VK_ACCESS_SHADER_READ_BIT)
+    return false;
   const bool conservativePassBreak = s->layout != layout ||
       layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || access != VK_ACCESS_SHADER_READ_BIT;
   if (conservativePassBreak) stereo_release_texture(s);  // a texture both eyes sample
@@ -6447,13 +6452,15 @@ void run_main_loop() {
       if ((exitFrame && frame_count() >= exitFrame) || dsweep::exit_requested()) {
         SDL_Event quit{};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);
       }
-      char title[160];
+      char title[192], limited[40] = "";
       int mode = interp::mode();
+      if (res_scale() < requested_res_scale() - 0.01f)
+        std::snprintf(limited, sizeof limited, " (limited to %.3gx)", double(res_scale()));
       std::snprintf(title, sizeof title,
-          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s",
+          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s%s",
           double(frames - titleFrames) / elapsed,
           mode ? " · " : "", mode ? interp::mode_name() : "",
-          double(requested_res_scale()), fxaa_enabled() ? " · FXAA" : "");
+          double(requested_res_scale()), limited, fxaa_enabled() ? " · FXAA" : "");
       if (gx2::uncapped()) std::strncat(title, " · UNCAPPED (debug)", sizeof title - std::strlen(title) - 1);
       SDL_SetWindowTitle(R.tv.window, title);
       titleFrames = frames;

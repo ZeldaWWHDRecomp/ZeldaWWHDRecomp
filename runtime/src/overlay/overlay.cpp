@@ -1165,13 +1165,26 @@ void tab_graphics() {
          "on, the game logic still keeps 30 steps a second.)");
 
     heading("Internal resolution");
-    static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f};
-    static const char* const names[] = {"1x  (1280x720)", "1.5x  (1920x1080)", "2x  (2560x1440)", "3x  (3840x2160)"};
+    static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
+    static const char* const names[] = {"1x  (1280x720)",  "1.5x  (1920x1080)", "2x  (2560x1440)",
+                                        "3x  (3840x2160)", "5x  (6400x3600)",   "6x  (7680x4320)"};
+#ifdef __ANDROID__
+    constexpr int kScales = 4;  // (5x and 6x: too much for a phone)
+#else
+    constexpr int kScales = 6;
+#endif
     float cur = hostui::res_scale();
-    for (int i = 0; i < 4; i++) {
-        if (i) ImGui::SameLine();
+    for (int i = 0; i < kScales; i++) {
+        if (i) flow::next(flow::check(names[i]));
         float s = scales[i];
         if (radio(names[i], std::fabs(cur - s) < 0.01f)) post_changed([s] { hostui::set_res_scale(s); });
+        if (s > 3.0f) help("For powerful graphics cards: several GB more video memory than 3x, above all at wide aspect ratios. The resolution shortcut goes round 1x to 3x only.");
+    }
+    // the factor drawn, where the chosen one is larger than this graphics card's images (gfx/res_limit.h)
+    if (render::g_backend && render::g_backend->drawn_res_scale) {
+        const float drawn = render::g_backend->drawn_res_scale();
+        if (drawn > 0 && drawn < cur - 0.01f)
+            note("Limited to %.3gx: %gx is larger than this graphics card's largest image.", drawn, cur);
     }
 
     heading("Dynamic resolution");
@@ -1373,6 +1386,9 @@ void tab_graphics() {
     flow::next(flow::button("Default##bloom"));
     if (ImGui::Button("Default##bloom")) post_changed([] { render::set_bloom_strength(1.0f); });
     help("Glow around bright areas. 100% matches the original game; 0% turns bloom off. Applies immediately.");
+    if (check("Depth of field", render::depth_of_field(), &v)) post_changed([v] { render::set_depth_of_field(v); });
+    help("The game's blur of distant objects. On matches the original game; off shows far islands and scenery "
+         "sharply. The black-and-white scenes keep their look. Applies immediately.");
     float haze = render::horizon_haze() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Horizon haze", &haze, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -1445,23 +1461,24 @@ void tab_graphics() {
     flow::next(flow::check("16x anisotropic filtering"), 30);
     if (check("16x anisotropic filtering", render::aniso(), &v, render::feature_available(render::kFeatureAniso)))
         post_changed([v] { render::set_aniso(v); });
-    {  // Anti-aliasing (#1033): Off, FXAA or SMAA
-        static const char* const kAa[] = {"Off", "FXAA", "SMAA", "Temporal (experimental)"};
-        const bool can = render::feature_available(render::kFeatureFXAA);
+    {  // Anti-aliasing (#1033, #1056; gfx/aa_choice.h): Original, Off, FXAA, SMAA or Temporal
         const int mode = render::aa_mode();
         flow::next(flow::check("Anti-aliasing"), 30);
-        if (!can) ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(160);
-        if (ImGui::BeginCombo("Anti-aliasing", kAa[mode])) {
-            for (int i = 0; i < render::kAaModes; i++)
-                if ((i != render::kAaSmaa || render::feature_available(render::kFeatureSMAA)) &&
-                    (i != render::kAaTemporal || render::feature_available(render::kFeatureTAA)) && ImGui::Selectable(kAa[i], i == mode))
-                    post_changed([i] { render::set_aa_mode(i); });
+        if (ImGui::BeginCombo("Anti-aliasing", render::aa::name(mode))) {
+            for (int i = 0; i < render::kAaModes; i++) {
+                const int m = render::aa::kShown[i];
+                if ((m != render::kAaFxaa || render::feature_available(render::kFeatureFXAA)) &&
+                    (m != render::kAaSmaa || render::feature_available(render::kFeatureSMAA)) &&
+                    (m != render::kAaTemporal || render::feature_available(render::kFeatureTAA)) &&
+                    ImGui::Selectable(render::aa::kShownNames[i], m == mode))
+                    post_changed([m] { render::set_aa_mode(m); });
+            }
             ImGui::EndCombo();
         }
-        if (!can) ImGui::EndDisabled();
-        help("Smooths jagged edges of the 3D picture (the HUD and text are not touched). FXAA: fast, a little soft. "
-             "SMAA: finds the edges and blends along them, sharper; a little more work for the GPU.");
+        help("Smooths jagged edges of the 3D picture (the HUD and text are not touched). Original: the game's own FXAA, "
+             "as on the Wii U. Off: none at all. FXAA: fast, a little soft. SMAA: finds the edges and blends along them, "
+             "sharper; a little more work for the GPU. FXAA, SMAA and Temporal replace the game's own.");
     }
     // sharpening and colour saturation (#746, gfx/post_color.h): the 3D picture before the HUD, after FXAA
     float sharpen = render::sharpen() * 100.0f;
@@ -2912,7 +2929,7 @@ std::atomic<bool> g_pairing_opened_menu{false};  // the dialog opened the menu: 
 // Settings' frame, over any tab: a phone waits for its code. Closes by itself once the phone paired
 // (or the code expired); "Don't pair" (or the X, a tap outside, Esc, B) refuses it.
 void remote_pad_pairing_frame() {
-    constexpr const char* kTitle = "Pair an iPhone##remotepad";
+    constexpr const char* kTitle = "Pair a phone##remotepad";
     const auto code = remote_pad::pairing_code();
     const bool open_now = ImGui::IsPopupOpen(kTitle);
     if (!code && !open_now) {
@@ -2930,7 +2947,7 @@ void remote_pad_pairing_frame() {
     }
     ImGui::PushTextWrapPos(popup::wrap_pos(28));
     ImGui::TextWrapped("%s wants to be the GamePad. Type this code in the GamePad app on the phone:",
-                       code->device.empty() ? "An iPhone" : code->device.c_str());
+                       code->device.c_str());
     ImGui::Spacing();
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 2.4f);  // the code, large enough to read from the couch
     ImGui::Text("%03u %03u", code->code / 1000, code->code % 1000);
@@ -2946,26 +2963,35 @@ void remote_pad_pairing_frame() {
     popup::end();
 }
 
-// Controls > iPhone GamePad
+// Controls > Phone GamePad
 void remote_pad_section() {
-    heading("iPhone GamePad");
+    heading("Phone GamePad");
     bool v;
-    if (check("Use an iPhone as the GamePad", remote_pad::enabled(), &v, !remote_pad::env_forced())) {
+    if (check("Use a phone as the GamePad", remote_pad::enabled(), &v, !remote_pad::env_forced())) {
         remote_pad::set_enabled(v);
         hostui::post([v] { hostui::set("remotePad", v ? "1" : "0"); });
     }
-    help("The GamePad app on an iPhone on this Wi-Fi network shows the GamePad screen and plays its sound; "
+    help("The GamePad app on a phone on this Wi-Fi network shows the GamePad screen and plays its sound; "
          "the controller attached to the phone, its touch screen and its gyro (Gyro: Device gyro) play the "
          "game. The first time, the phone pairs with a code shown here.");
     if (remote_pad::env_forced()) note("WWHD_REMOTE_PAD keeps it on.");
+    // the phone's picture is encoded on the Metal path only (gfx/remote_video.mm); while the option is on, Metal is
+    // the default renderer (render::default_api), but a chosen Vulkan stays
+    if (render::can_choose() && remote_pad::enabled() && render::active() == render::Api::Vulkan)
+        note(render::preferred() == render::Api::Metal
+                 ? "The phone shows the GamePad picture only with Metal: the game uses Metal from the next start."
+                 : "The phone shows the GamePad picture only with Metal (Graphics > Renderer); controls and sound work with Vulkan.");
     const remote_pad::Status st = remote_pad::status();
     if (st.connected) {
         std::string what = st.video ? "the GamePad screen" : "no picture";
         what += st.audio ? " and sound" : "";
         note("Connected: %s%s%s (%s).", st.device.c_str(), st.controller.empty() ? "" : " with ",
              st.controller.c_str(), what.c_str());
+    } else if (st.listening && st.advertised) {
+        note("Waiting for the phone: open GamePad on the phone (UDP port %u).", (unsigned)st.port);
     } else if (st.listening) {
-        note("Waiting for the phone: open GamePad on the iPhone (UDP port %u).", (unsigned)st.port);
+        note("Waiting for the phone: open GamePad on the phone and enter this computer's address (UDP port %u).",
+             (unsigned)st.port);
     }
     if (const size_t n = remote_pad::paired_phones()) {
         note("%zu paired phone%s.", n, n == 1 ? "" : "s");
@@ -4259,8 +4285,8 @@ void activate_shortcut(int action, KeyOrigin origin) {
         case kAOHires: if (render::feature_available(render::kFeatureAOHires)) render::set_ao_hires(!render::ao_hires()); break;
         case kAniso: if (render::feature_available(render::kFeatureAniso)) render::set_aniso(!render::aniso()); break;
         case kInterpolation: interp::toggle_fps(60); break;
-        case kFXAA:  // (Anti-aliasing: Off -> FXAA -> SMAA -> Off, #1033)
-            if (render::feature_available(render::kFeatureFXAA)) render::set_aa_mode(render::next_aa_mode());
+        case kFXAA:  // (Anti-aliasing: Original -> Off -> FXAA -> SMAA -> Temporal -> Original, #1033, #1056)
+            render::set_aa_mode(render::next_aa_mode());
             break;
         case kPiP:  // as Cmd+G in picture-in-picture and Automatic (there it pins, or peeks at the song list: #694)
             if (hostui::drc_mode() != gfx::kDrcPip && hostui::drc_mode() != gfx::kDrcAuto) { hostui::set_drc_mode(gfx::kDrcPip); hostui::show_drc(true); }

@@ -17,7 +17,10 @@ forward to the renderer chosen once at start-up:
 3. the saved choice from **Graphics > Renderer** (`renderer` in
    `~/Library/Application Support/wwhd/display.plist`), which takes effect at the next start; the
    menu offers "Restart Now" (the game relaunches itself with the same arguments),
-4. Metal.
+4. the default: Vulkan (MoltenVK), except while the Phone GamePad is on (Settings > Controls > Phone
+   GamePad, `remotePad` in the same file, or `WWHD_REMOTE_PAD`): then Metal, because the phone's picture is
+   encoded only on the Metal path (`gfx/remote_video.mm`). This only changes the default; a choice above wins
+   (`render::default_api` in `gfx/renderer.cpp`).
 
 If Vulkan cannot start, the game falls back to Metal and shows why (log, a sheet on the TV window,
 the window title says "Metal (Vulkan unavailable)"): no Vulkan loader or glslang installed (both are
@@ -723,7 +726,7 @@ controls remain disabled until the renderer reports support.
 | `O` | Cycle AO mode: 0 original Wii U behavior, 1 centre-depth filtering fix, 2 centre fix plus corrected noise tiling. |
 | `M` | Toggle full-size AO depth. A private 1.5× replay of the game's depth-downsample pass supplies the AO pass without changing guest surface metadata. |
 | `N` | Toggle anisotropic filtering up to 16×, bounded by device support, for eligible mipmapped asset textures. |
-| `8` | Anti-aliasing: Off, FXAA, SMAA, Temporal (experimental) in turn (#1033). Post-process antialiasing of the TV picture's scene before the HUD; it does not enable multisampled guest surfaces. Temporal is AMD FSR 3 at the picture's own size (`fsr3.cpp`, shaders vendored in `runtime/third_party/fsr3`), offered when the device has the storage formats it needs. |
+| `8` | Anti-aliasing: Original (the game's own FXAA pass), Off, FXAA, SMAA, Temporal (experimental) in turn (#1033, #1056; every choice but Original neutralises the game's pass, `runtime/src/game_fxaa.cpp`). Post-process antialiasing of the TV picture's scene before the HUD; it does not enable multisampled guest surfaces. Temporal is AMD FSR 3 at the picture's own size (`fsr3.cpp`, shaders vendored in `runtime/third_party/fsr3`), offered when the device has the storage formats it needs. |
 | `6` | Toggle 60 FPS interpolation mode. Selecting it does not guarantee its target frame rate. |
 | Graphics menu: Scaling | Select smooth, sharp, or integer scaling for presentation. |
 

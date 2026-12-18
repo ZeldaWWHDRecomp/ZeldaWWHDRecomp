@@ -264,22 +264,32 @@ inline const std::unordered_map<std::string, Line>& table() {
         {"Down to 75%", {"Jusqu'à 75 %", "Bis 75 %", "Fino al 75%", "Hasta el 75 %"}},
         {"Down to 50%", {"Jusqu'à 50 %", "Bis 50 %", "Fino al 50%", "Hasta el 50 %"}},
         {"Bloom", {"Halo lumineux", "Bloom", "Bloom", "Resplandor"}},
+        {"Depth of field", {"Profondeur de champ", "Tiefenunschärfe", "Profondità di campo", "Profundidad de campo"}},
+        {"The game's blur of distant objects. Off shows them sharply.",
+         {"Le flou des objets lointains. Désactivé, ils sont nets.", "Die Unschärfe ferner Objekte. Aus zeigt sie scharf.",
+          "La sfocatura degli oggetti lontani. Se disattivata, sono nitidi.",
+          "El desenfoque de los objetos lejanos. Desactivado, se ven nítidos."}},
         {"Glow around bright areas. 100% is the original; 0% turns it off.",
          {"Halo autour des zones claires. 100 % est l'original ; 0 % le désactive.",
           "Leuchten um helle Bereiche. 100 % ist das Original; 0 % schaltet es ab.",
           "Alone intorno alle zone luminose. 100% è l'originale; 0% lo disattiva.",
           "Brillo alrededor de las zonas claras. 100 % es el original; 0 % lo desactiva."}},
         {"Anti-aliasing", {"Anticrénelage", "Kantenglättung", "Antialiasing", "Antialiasing"}},
-        {"Smooths jagged edges. FXAA: fast, a little soft. SMAA: sharper, a little more work for the GPU. Temporal "
-         "(experimental): smoothest on still pictures, can leave trails behind moving things.",
-         {"Adoucit les bords crénelés. FXAA : rapide, un peu flou. SMAA : plus net, un peu plus de travail pour le GPU. "
-          "Temporel (expérimental) : le plus lisse sur les images fixes, peut laisser des traînées derrière ce qui bouge.",
-          "Glättet gezackte Kanten. FXAA: schnell, etwas weich. SMAA: schärfer, etwas mehr Arbeit für die GPU. "
-          "Temporal (experimentell): am glattesten bei ruhigen Bildern, kann Schlieren hinter Bewegtem lassen.",
-          "Ammorbidisce i bordi seghettati. FXAA: veloce, un po' morbido. SMAA: più nitido, un po' più di lavoro per la GPU. "
-          "Temporale (sperimentale): il più liscio sulle immagini ferme, può lasciare scie dietro ciò che si muove.",
-          "Suaviza los bordes dentados. FXAA: rápido, algo suave. SMAA: más nítido, algo más de trabajo para la GPU. "
-          "Temporal (experimental): el más suave en imágenes quietas, puede dejar estelas tras lo que se mueve."}},
+        {"Smooths jagged edges. Original: the game's own, as on the Wii U. Off: none. FXAA: fast, a little soft. "
+         "SMAA: sharper, a little more work for the GPU. Temporal (experimental): smoothest on still pictures, can "
+         "leave trails behind moving things.",
+         {"Adoucit les bords crénelés. Original : celui du jeu, comme sur Wii U. Non : aucun. FXAA : rapide, un peu flou. "
+          "SMAA : plus net, un peu plus de travail pour le GPU. Temporel (expérimental) : le plus lisse sur les images "
+          "fixes, peut laisser des traînées derrière ce qui bouge.",
+          "Glättet gezackte Kanten. Original: die des Spiels, wie auf der Wii U. Aus: keine. FXAA: schnell, etwas weich. "
+          "SMAA: schärfer, etwas mehr Arbeit für die GPU. Temporal (experimentell): am glattesten bei ruhigen Bildern, "
+          "kann Schlieren hinter Bewegtem lassen.",
+          "Ammorbidisce i bordi seghettati. Originale: quello del gioco, come su Wii U. No: nessuno. FXAA: veloce, un po' "
+          "morbido. SMAA: più nitido, un po' più di lavoro per la GPU. Temporale (sperimentale): il più liscio sulle "
+          "immagini ferme, può lasciare scie dietro ciò che si muove.",
+          "Suaviza los bordes dentados. Original: el del juego, como en Wii U. No: ninguno. FXAA: rápido, algo suave. "
+          "SMAA: más nítido, algo más de trabajo para la GPU. Temporal (experimental): el más suave en imágenes "
+          "quietas, puede dejar estelas tras lo que se mueve."}},
         {"Temporal (experimental)", {"Temporel (expérimental)", "Temporal (experimentell)", "Temporale (sperimentale)", "Temporal (experimental)"}},
         {"FXAA", {"FXAA", "FXAA", "FXAA", "FXAA"}},
         {"SMAA", {"SMAA", "SMAA", "SMAA", "SMAA"}},

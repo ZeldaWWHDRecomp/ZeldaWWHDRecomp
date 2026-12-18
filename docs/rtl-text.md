@@ -51,7 +51,8 @@ right-to-left letters (a name, a number) is printed by the unchanged code.
    (`runtime/src/rtl_text.{h,cpp}`: per code unit the shaped or mirrored code to draw, which
    characters are not drawn, bidi levels). The game's tags (0x0E group type size params...;
    0x0F end tags) stay in place, so colours and sizes still apply to the right characters;
-   button icons (tag group 3) count as neutral characters.
+   a colour change (group 0, type 3) inside a word keeps its letters joined. Button icons
+   (tag group 3) count as neutral characters and break joining.
 2. `CharStrmReader::ReadNextCharUTF16` (0x02871328) hands the writer the planned codes, so its
    own measuring (line widths, alignment, wrapping) uses the shaped glyphs.
 3. The writer lays the line out left to right as usual. `CharWriter::PrintGlyph` (0x0286E8B4)
@@ -84,3 +85,27 @@ layout on their own.
   and alef as two joined glyphs. A translation that wants the ligature adds those code points to
   its fonts; the port uses them automatically.
 * Hebrew needs no shaping; it is untested with a real translation.
+
+## Pirate password
+
+Some Arabic translations replace the English wordplay and expect the player to repeat the
+overheard password automatically. A content mod can request this by including the marker
+`content/Common/Pack/auto-pirate-password.txt` (contents ignored). It applies only with an
+enabled content mod replacing the selected language pack and at least 20 Arabic letters in
+its message font. Leave the marker out for normal keyboard entry. Restart after changing
+the mod.
+
+The guard still asks the riddle. The hook at 0x021A4924 (in `daKnob00_c::actionPassward2`)
+reports input complete. The check at 0x021A46F8 still rejects the player before the Bomb Shop
+conversation. Only after that check does the hook at 0x021A4784 (in
+`daKnob00_c::chkPassward`) select the branch returning the current answer index. Both sites
+are in `tools/recomp/hooks_rtl.txt`, so every build has them (the door's code is the same in
+the USA, EU and JP builds; the addresses are the USA ones, mapped as for every hook). The
+decomp build keeps a function with an instruction hook recompiled (see
+`tools/decomp_build/port_sites.py`), so these two door functions stay recompiled there.
+
+## Entering a name
+
+With an enabled content mod replacing the selected language pack and at least 20 Arabic
+letters in its message font, the prompt uses that font. Use the computer's Arabic input
+language to type the name in reading order. The on-screen keyboard layout is unchanged.

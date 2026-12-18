@@ -2,7 +2,7 @@
   "format": 3,
   "id": "twwhd-randomizer-eu-v0-2",
   "base_sha256": "f9f461738949a09481dc1a31c01ad27db813c4c6058fdd7d015624a4146bbf0b",
-  "hooks_sha256": "81f5e94cf29466ee41039b55392d9890f5db46e4935a0fd256df4fbd3ade8dac",
+  "hooks_sha256": "cb27ed5b3efa5ffb34c0f0ea54f352f7b5f7f8aff565e8b39b8f50c4f74452d5",
   "entry_point": 42904032,
   "imports_sha256": "a56776e8fbb6f29271fb2b5755e80eeb30e2b96555f45dfa30dd7bbb1679011e",
   "sections": [
@@ -245,6 +245,8 @@
     35085364,
     35088560,
     35095540,
+    35276676,
+    35277092,
     35359160,
     35372088,
     35389564,
@@ -629,6 +631,8 @@
     41240104,
     41249324,
     41287880,
+    41406008,
+    41430376,
     41446880,
     41486204,
     41521276,
@@ -1125,6 +1129,20 @@
       "end": 35097012,
       "sha256": [
         "81b7f797b42890695c008686a335ab7352356311de3adbbd4cee2e6f84855fe2"
+      ]
+    },
+    {
+      "start": 35276232,
+      "end": 35276808,
+      "sha256": [
+        "730be2caf4c188cf2f79eeea8f8c51220adbf489538e1ed1ab07097932f26d04"
+      ]
+    },
+    {
+      "start": 35276808,
+      "end": 35277360,
+      "sha256": [
+        "d5873ce307d519d9f845f1633878a76645508cc53a1d0b75aadce5c77b96f43d"
       ]
     },
     {
@@ -2752,6 +2770,20 @@
       ]
     },
     {
+      "start": 41406008,
+      "end": 41406316,
+      "sha256": [
+        "d7d56445eb2c724b6c4fac6eda6cfa57b20a5a5306f6cc50be0cdaed9d57093a"
+      ]
+    },
+    {
+      "start": 41430376,
+      "end": 41430816,
+      "sha256": [
+        "5457eae6aff6583997242bcd32a02514d22d7dac45802b96e3ef28e79a710c5d"
+      ]
+    },
+    {
       "start": 41446880,
       "end": 41468368,
       "sha256": [
@@ -3013,7 +3045,7 @@
   ],
   "minimum_function_hash_bytes": 64,
   "guard_sha256": [
-    "35ac5a92bece32b00e041e57325999b4d4bd7450e97b1684d3a46e69af4087aa",
-    "8d8fd188a9db2cf9f3758a5cc772aaa256c85a7fce821112c89ae02e130645ef"
+    "6d8a0f2e78ea7fa0994bba219a3dc866f1282544680f1bc051aa6e4a0ec1a2ac",
+    "41be4de4b64f685a63c8ce2f41133c22c4cc8f500f168f329e1afb7ed588903a"
   ]
 }

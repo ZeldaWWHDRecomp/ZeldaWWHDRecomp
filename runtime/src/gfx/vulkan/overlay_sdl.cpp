@@ -235,6 +235,7 @@ void graphics_changed() {
     put("aoHires", {"WWHD_AO_HIRES"}, gfxvk::ao_hires_enabled() ? "1" : "0");
     put("aniso", {"WWHD_ANISO"}, gfxvk::aniso_enabled() ? "1" : "0");
     put("bloomStrength", {"WWHD_BLOOM_STRENGTH"}, std::to_string(render::bloom_strength()));
+    put("depthOfField", {"WWHD_DOF"}, render::depth_of_field() ? "1" : "0");
     put("grassDistance", {"WWHD_GRASS_DISTANCE"}, std::to_string(render::grass_distance()));
     put("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"}, std::to_string(render::horizon_haze()));
     put("cloudShadows", {"WWHD_CLOUD_SHADOWS"}, render::cloud_shadows() ? "1" : "0");
@@ -243,9 +244,11 @@ void graphics_changed() {
     put("shadowEdges", {"WWHD_SHADOW_EDGES"}, render::shadow_edges() ? "1" : "0");
     put("shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"}, render::shadow_rims() ? "1" : "0");
     put("cloudStyle", {"WWHD_CLOUD_STYLE"}, std::to_string(render::cloud_style()));
-    put("fxaa", {"WWHD_FXAA"}, gfxvk::fxaa_enabled() ? "1" : "0");
-    put("smaa", {"WWHD_SMAA"}, render::smaa() ? "1" : "0");
-    put("taa", {"WWHD_TAA"}, render::taa() ? "1" : "0");
+    const auto aa = render::aa::saved(render::aa_mode());  // (#1033, #1056)
+    put("aaOff", {"WWHD_AA_OFF"}, aa.aaOff ? "1" : "0");
+    put("fxaa", {"WWHD_FXAA"}, aa.fxaa ? "1" : "0");
+    put("smaa", {"WWHD_SMAA"}, aa.smaa ? "1" : "0");
+    put("taa", {"WWHD_TAA"}, aa.taa ? "1" : "0");
     put("sharpen", {"WWHD_SHARPEN"}, std::to_string(render::sharpen()));
     put("vibrance", {"WWHD_VIBRANCE"}, std::to_string(render::vibrance()));
 #ifdef __ANDROID__
@@ -322,6 +325,7 @@ void load_saved_options() {
     if (saved("aoHires", {"WWHD_AO_HIRES"})) gfxvk::set_ao_hires(num("aoHires") != 0);
     if (saved("aniso", {"WWHD_ANISO"})) gfxvk::set_aniso(num("aniso") != 0);
     if (saved("bloomStrength", {"WWHD_BLOOM_STRENGTH"})) render::set_bloom_strength((float)num("bloomStrength"));
+    if (saved("depthOfField", {"WWHD_DOF"})) render::set_depth_of_field(num("depthOfField") != 0);
     if (saved("grassDistance", {"WWHD_GRASS_DISTANCE"})) render::set_grass_distance((int)num("grassDistance"));
     if (saved("horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) render::set_horizon_haze((float)num("horizonHaze"));
     if (saved("cloudShadows", {"WWHD_CLOUD_SHADOWS"})) render::set_cloud_shadows(num("cloudShadows") != 0);
@@ -330,9 +334,11 @@ void load_saved_options() {
     if (saved("shadowEdges", {"WWHD_SHADOW_EDGES"})) render::set_shadow_edges(num("shadowEdges") != 0);
     if (saved("shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims(num("shadowRims") != 0);
     if (saved("cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style((int)num("cloudStyle"));
-    if (saved("fxaa", {"WWHD_FXAA"})) gfxvk::set_fxaa(num("fxaa") != 0);
-    if (saved("smaa", {"WWHD_SMAA"}) && num("smaa") != 0) render::set_aa_mode(render::kAaSmaa);  // (#1033)
-    if (saved("taa", {"WWHD_TAA"}) && num("taa") != 0) render::set_aa_mode(render::kAaTemporal);
+    {  // Anti-aliasing (#1033, #1056; gfx/aa_choice.h: without aaOff a saved "Off" loads as Original, its old picture)
+        auto flag = [&](const char* key, std::initializer_list<const char*> env) { return saved(key, env) ? int(num(key) != 0) : -1; };
+        render::set_aa_mode(render::aa::loaded(render::aa_mode(), flag("aaOff", {"WWHD_AA_OFF"}), flag("fxaa", {"WWHD_FXAA"}),
+                                               flag("smaa", {"WWHD_SMAA"}), flag("taa", {"WWHD_TAA"})));
+    }
     if (saved("sharpen", {"WWHD_SHARPEN"})) render::set_sharpen((float)num("sharpen"));
     if (saved("vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance((float)num("vibrance"));
     if (saved("interpFps", {"WWHD_INTERP_FPS"})) interp::set_fps((int)num("interpFps"));

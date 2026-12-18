@@ -1145,6 +1145,48 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
       }
     }
   }
+  struct PipelineFrontEntry {
+    PipelineKey key{};
+    VkDevice device = VK_NULL_HANDLE;
+    Pipeline* value = nullptr;
+  };
+  DRAW_THREAD_STATIC(pipelineFront, std::array<PipelineFrontEntry, 512>);
+  if (last_pipeline_lookup().device != R.device || pipelines.empty()) {
+    last_pipeline_lookup() = {};
+    pipeline_lookaside() = {};
+    pipelineFront = {};
+  }
+  if (last_pipeline_lookup().value && last_pipeline_lookup().key == key) {
+    if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLastHits;
+    return *last_pipeline_lookup().value;
+  }
+  const size_t frontIdx = (size_t(key.vs ^ (key.ps * 0x9E3779B97F4A7C15ull) ^ (key.fetch * 31ull) ^
+                                  (uint64_t(key.topology) << 8) ^ (uint64_t(clearMask) << 16) ^
+                                  (uint64_t(covSlot) << 24) ^ key.depthControl)) & 511u;
+  auto& fslot = pipelineFront[frontIdx];
+  if (fslot.value && fslot.device == R.device && fslot.key == key) {
+    if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLookasideHits;
+    last_pipeline_lookup() = {key, R.device, fslot.value};
+    return *fslot.value;
+  }
+  const bool useLookaside = pipeline_lookaside_enabled();
+  if (useLookaside)
+    if (auto* value = pipeline_lookaside().find(key, R.device)) {
+      if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLookasideHits;
+      last_pipeline_lookup() = {key, R.device, value};
+      fslot = {key, R.device, value};
+      return *value;
+    }
+  auto remember = [&](Pipeline& value, bool inserted = true) -> Pipeline& {
+    if (inserted) render_objects::set_pipelines(pipelines.size());  // crash logs, performance report
+    last_pipeline_lookup() = {key, R.device, &value};
+    fslot = {key, R.device, &value};
+    if (useLookaside) pipeline_lookaside().remember(last_pipeline_lookup());
+    return value;
+  };
+  if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineMapLookups;
+  if (auto it = pipelines.find(key); it != pipelines.end())
+    return remember(it->second, false);
   std::array<VkFormat, 8> formats{};
   uint32_t ncolor = 0;
   for (int i = 0; i < 8; i++) {
@@ -1153,30 +1195,6 @@ Pipeline &pipeline(const uint32_t *r, vk::Shader *vs, vk::Shader *ps,
       ncolor = i + 1;
   }
   VkFormat df = depth ? depth->fmt.pixel : VK_FORMAT_UNDEFINED;
-  if (last_pipeline_lookup().device != R.device || pipelines.empty()) {
-    last_pipeline_lookup() = {};
-    pipeline_lookaside() = {};
-  }
-  if (last_pipeline_lookup().value && last_pipeline_lookup().key == key) {
-    if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLastHits;
-    return *last_pipeline_lookup().value;
-  }
-  const bool useLookaside = pipeline_lookaside_enabled();
-  if (useLookaside)
-    if (auto* value = pipeline_lookaside().find(key, R.device)) {
-      if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineLookasideHits;
-      last_pipeline_lookup() = {key, R.device, value};
-      return *value;
-    }
-  auto remember = [&](Pipeline& value) -> Pipeline& {
-    render_objects::set_pipelines(pipelines.size());  // crash logs, performance report
-    last_pipeline_lookup() = {key, R.device, &value};
-    if (useLookaside) pipeline_lookaside().remember(last_pipeline_lookup());
-    return value;
-  };
-  if(preparation_stats_enabled())++draw_counters().cpuPreparation.pipelineMapLookups;
-  if (auto it = pipelines.find(key); it != pipelines.end())
-    return remember(it->second);
   static const bool recordOnly = [] { const char* e = getenv("WWHD_DSWEEP_RECORD_ONLY"); return e && *e == '1'; }();
   if (variant.background) {
     ++g_backgroundRequests;
@@ -1828,15 +1846,35 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
     if (memo && extraBias == 0) sampler_memo().remember(R.device, words, compare, integer, forceAniso, nearestOnly, value);
     return value;
   };
-  std::string key(reinterpret_cast<const char *>(words), 12);
-  key.push_back(compare);
-  key.push_back(integer);
-  key.push_back(forceAniso);
-  key.push_back(nearestOnly);
-  if (extraBias != 0) key.append(reinterpret_cast<const char*>(&extraBias), sizeof extraBias);
-  static std::unordered_map<std::string, VkSampler> cache;
-  if (auto it = cache.find(key); it != cache.end())
+  struct SamplerKey {
+    uint32_t w0, w1, w2, flags, biasBits;
+    bool operator==(const SamplerKey&) const = default;
+  };
+  struct SamplerKeyHash {
+    size_t operator()(const SamplerKey& k) const {
+      uint64_t h = (uint64_t(k.w0) << 32) | k.w1;
+      h = (h ^ ((uint64_t(k.w2) << 32) | k.flags)) * 0xFF51AFD7ED558CCDull;
+      h = (h ^ k.biasBits) * 0xC4CEB9FE1A85EC53ull;
+      return size_t(h ^ (h >> 32));
+    }
+  };
+  uint32_t biasBits = 0;
+  if (extraBias != 0.0f) std::memcpy(&biasBits, &extraBias, sizeof biasBits);
+  const SamplerKey key{
+      words[0], words[1], words[2],
+      uint32_t(compare) | (uint32_t(integer) << 1) | (uint32_t(forceAniso) << 2) | (uint32_t(nearestOnly) << 3),
+      biasBits};
+  struct SamplerFrontEntry { SamplerKey key{}; VkDevice device = VK_NULL_HANDLE; VkSampler value = VK_NULL_HANDLE; };
+  DRAW_THREAD_STATIC(samplerFront, std::array<SamplerFrontEntry, 128>);
+  const size_t frontIdx = SamplerKeyHash{}(key) & 127u;
+  auto& front = samplerFront[frontIdx];
+  if (front.value && front.device == R.device && front.key == key)
+    return remember(front.value);
+  static std::unordered_map<SamplerKey, VkSampler, SamplerKeyHash> cache;
+  if (auto it = cache.find(key); it != cache.end()) {
+    front = {key, R.device, it->second};
     return remember(it->second);
+  }
   LATTE_SQ_TEX_SAMPLER_WORD0_0 w;
   LATTE_SQ_TEX_SAMPLER_WORD1_0 w1;
   std::memcpy(&w, words, 4);
@@ -1915,7 +1953,8 @@ VkSampler sampler(const uint32_t *words, bool compare, bool integer, bool allowA
   restrict_sampler_filtering(ci, nearestOnly);
   VkSampler s;
   vk_check(vkCreateSampler(R.device, &ci, nullptr, &s), "sampler");
-  cache.emplace(std::move(key), s);
+  cache.emplace(key, s);
+  front = {key, R.device, s};
   return remember(s);
 }
 struct StageResources {
@@ -1999,12 +2038,6 @@ struct DescriptorIdentity {
   VkDescriptorImageInfo image{};
   bool isBuffer = false;
 };
-struct LastDescriptorSet {
-  VkDescriptorSetLayout layout = VK_NULL_HANDLE;
-  VkDescriptorSet set = VK_NULL_HANDLE;
-  uint32_t count = 0;
-  std::array<DescriptorIdentity, 17 + LATTE_NUM_MAX_TEX_UNITS> identities{};
-};
 bool identities_match(const DescriptorIdentity *identities, const VkWriteDescriptorSet *writes,
                       uint32_t count) {
   for (uint32_t i = 0; i < count; ++i) {
@@ -2036,20 +2069,6 @@ void store_identities(DescriptorIdentity *identities, const VkWriteDescriptorSet
     if (identity.isBuffer) identity.buffer = *write.pBufferInfo;
     else identity.image = *write.pImageInfo;
   }
-}
-bool descriptor_matches(const LastDescriptorSet &last,
-                        VkDescriptorSetLayout layout,
-                        const VkWriteDescriptorSet *writes, uint32_t count) {
-  return last.set && last.layout == layout && last.count == count &&
-         identities_match(last.identities.data(), writes, count);
-}
-void remember_descriptors(LastDescriptorSet &last, VkDescriptorSetLayout layout,
-                          VkDescriptorSet set, const VkWriteDescriptorSet *writes,
-                          uint32_t count) {
-  last.layout = layout;
-  last.set = set;
-  last.count = count;
-  store_identities(last.identities.data(), writes, count);
 }
 // Descriptor sets written in this submission, found by a 64-bit hash of the layout and the
 // descriptors and confirmed by comparing the stored descriptors. Valid until the submission's
@@ -2084,33 +2103,83 @@ struct SubmissionDescriptorCache {
     VkDescriptorSet set = VK_NULL_HANDLE;
     uint32_t count = 0, first = 0, next = UINT32_MAX;
   };
-  std::unordered_map<uint64_t, uint32_t> heads;
+  struct Bucket {
+    uint64_t hash = 0;
+    uint32_t epoch = 0;
+    uint32_t head = UINT32_MAX;
+  };
+  std::vector<Bucket> buckets;
+  uint32_t epoch = 1;
+  uint32_t usedBuckets = 0;
   std::vector<Entry> entries;
   std::vector<DescriptorIdentity> identities;
-  void clear() { heads.clear(); entries.clear(); identities.clear(); }
-  VkDescriptorSet find(uint64_t hash, VkDescriptorSetLayout layout,
-                       const VkWriteDescriptorSet *writes, uint32_t count) const {
-    auto head = heads.find(hash);
-    if (head == heads.end()) return VK_NULL_HANDLE;
-    for (uint32_t i = head->second; i != UINT32_MAX; i = entries[i].next) {
-      const auto &entry = entries[i];
-      if (entry.layout == layout && entry.count == count &&
-          identities_match(identities.data() + entry.first, writes, count))
-        return entry.set;
+  void clear() {
+    entries.clear();
+    identities.clear();
+    usedBuckets = 0;
+    if (++epoch == 0) {
+      for (auto& b : buckets) b.epoch = 0;
+      epoch = 1;
     }
-    return VK_NULL_HANDLE;
   }
-  void insert(uint64_t hash, VkDescriptorSetLayout layout, VkDescriptorSet set,
-              const VkWriteDescriptorSet *writes, uint32_t count) {
+  void rehash(size_t newSize) {
+    std::vector<Bucket> next(newSize);
+    const size_t mask = newSize - 1;
+    for (const auto& b : buckets) {
+      if (b.epoch != epoch) continue;
+      size_t slot = size_t(b.hash) & mask;
+      while (next[slot].epoch == epoch) slot = (slot + 1) & mask;
+      next[slot] = b;
+    }
+    buckets.swap(next);
+  }
+  bool entry_matches(uint32_t idx, VkDescriptorSetLayout layout,
+                     const VkWriteDescriptorSet *writes, uint32_t count) const {
+    if (idx >= entries.size()) return false;
+    const auto &entry = entries[idx];
+    return entry.layout == layout && entry.count == count &&
+           identities_match(identities.data() + entry.first, writes, count);
+  }
+  uint32_t find_index(uint64_t hash, VkDescriptorSetLayout layout,
+                      const VkWriteDescriptorSet *writes, uint32_t count) const {
+    if (buckets.empty()) return UINT32_MAX;
+    const size_t mask = buckets.size() - 1;
+    size_t slot = size_t(hash) & mask;
+    while (buckets[slot].epoch == epoch) {
+      if (buckets[slot].hash == hash) {
+        for (uint32_t i = buckets[slot].head; i != UINT32_MAX; i = entries[i].next) {
+          const auto &entry = entries[i];
+          if (entry.layout == layout && entry.count == count &&
+              identities_match(identities.data() + entry.first, writes, count))
+            return i;
+        }
+        return UINT32_MAX;
+      }
+      slot = (slot + 1) & mask;
+    }
+    return UINT32_MAX;
+  }
+  uint32_t insert(uint64_t hash, VkDescriptorSetLayout layout, VkDescriptorSet set,
+                  const VkWriteDescriptorSet *writes, uint32_t count) {
+    if (buckets.empty() || (usedBuckets + 1) * 10 >= buckets.size() * 7)
+      rehash(buckets.empty() ? 512 : buckets.size() * 2);
+    const uint32_t idx = uint32_t(entries.size());
     Entry entry{layout, set, count, uint32_t(identities.size()), UINT32_MAX};
     identities.resize(identities.size() + count);
     store_identities(identities.data() + entry.first, writes, count);
-    auto [head, inserted] = heads.emplace(hash, uint32_t(entries.size()));
-    if (!inserted) {
-      entry.next = head->second;
-      head->second = uint32_t(entries.size());
+    const size_t mask = buckets.size() - 1;
+    size_t slot = size_t(hash) & mask;
+    while (buckets[slot].epoch == epoch && buckets[slot].hash != hash)
+      slot = (slot + 1) & mask;
+    if (buckets[slot].epoch == epoch) {
+      entry.next = buckets[slot].head;
+      buckets[slot].head = idx;
+    } else {
+      buckets[slot] = {hash, epoch, idx};
+      ++usedBuckets;
     }
     entries.push_back(entry);
+    return idx;
   }
 };
 // A descriptor cannot sample the same subresource being written as an
@@ -3497,7 +3566,8 @@ Surface* resolve_texture(const uint32_t* r, vk::Shader* sh, uint32_t unit, bool*
     g_maskDepth[stereoEye & 1] = s;
     g_maskDepthFrame[stereoEye & 1] = R.frame;
   }
-  upload_surface(s);
+  if (!s->gpuWritten && s->lastCheckedFrame != R.frame)
+    upload_surface(s);
   // a lit material's variant reads the full-resolution stand-in of the light buffer (full_shadow_image)
   if (!sh->vertex && sh->fullShadow && unit + 1 == (sh->fullShadow & 0xFF) && !shadowTwinReplay && !aoPrivateReplay)
     if (Surface* full = full_shadow_image(s)) {
@@ -3866,7 +3936,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   std::array<VkDescriptorImageInfo, LATTE_NUM_MAX_TEX_UNITS> imageInfos;
   std::array<VkWriteDescriptorSet, 17 + LATTE_NUM_MAX_TEX_UNITS> writes;
   uint32_t bufferCount = 0, imageCount = 0, writeCount = 0;
-  std::array<std::pair<uint32_t, uint32_t>, 17> dynamicBindings{};
+  std::array<std::pair<uint32_t, uint32_t>, 17> dynamicBindings;
   uint32_t dynamicCount = 0;
   static const bool ranksEnabled = [] {
     const char* value = std::getenv("WWHD_VK_DESCRIPTOR_RANKS");
@@ -3874,17 +3944,16 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   }();
   const auto& rankPlan = sh->descriptorRanks;
   const bool useRanks = ranksEnabled && rankPlan.valid;
-  std::array<bool, 17 + LATTE_NUM_MAX_TEX_UNITS> occupied;
+  uint64_t occupiedMask = 0;
   std::array<uint32_t, 17 + LATTE_NUM_MAX_TEX_UNITS> rankedOffsets;
-  if (useRanks) occupied.fill(false);
   auto appendWrite = [&](uint8_t rank) -> VkWriteDescriptorSet & {
     if (writeCount >= writes.size())
       exception_report::raise("stage descriptor write capacity exceeded");
     const size_t slot = useRanks ? size_t(rank) : size_t(writeCount);
-    if (useRanks && (slot >= rankPlan.count || occupied[slot]))
+    if (useRanks && (slot >= rankPlan.count || (occupiedMask & (uint64_t{1} << slot))))
       exception_report::raise("stage descriptor rank metadata mismatch");
     ++writeCount;
-    if (useRanks) occupied[slot] = true;
+    if (useRanks) occupiedMask |= uint64_t{1} << slot;
     auto &write = writes[slot];
     write = {}; // Initialize every active field; unused capacity is never read.
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -3894,8 +3963,10 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   };
   // guestAddr: a guest uniform block (bytes == mem::ptr(guestAddr)), served by the buffer cache if on
   // known: an upload slice already holding these bytes (a submitted block uploaded by an earlier draw)
+  // ownedVec: non-null for caller-owned support scratch when safe to swap into UniformSnapshotCache
   auto uniform = [&](int binding, const void *bytes, size_t size, size_t logicalSlot,
-                     uint32_t guestAddr = 0, const UploadSlice* known = nullptr) {
+                     uint32_t guestAddr = 0, const UploadSlice* known = nullptr,
+                     std::vector<uint8_t>* ownedVec = nullptr) {
     if (binding < 0)
       return;
     if (size > R.properties.limits.maxUniformBufferRange)
@@ -3921,9 +3992,13 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     if (known) cachedSlice = *known;
     const auto b = cached ? cachedSlice
         : reuseUniforms
-        ? uniformCache.get(R.device, R.submissionGeneration,
-                           (sh->vertex ? 0 : 17) + logicalSlot, bytes, size,
-                           R.uploadReadsDirect, fresh)
+        ? (ownedVec
+            ? uniformCache.get_owned(R.device, R.submissionGeneration,
+                                     (sh->vertex ? 0 : 17) + logicalSlot, *ownedVec,
+                                     R.uploadReadsDirect, fresh)
+            : uniformCache.get(R.device, R.submissionGeneration,
+                               (sh->vertex ? 0 : 17) + logicalSlot, bytes, size,
+                               R.uploadReadsDirect, fresh))
         : fresh(bytes, size);
     if (reuseUniforms && preparation_stats_enabled()) {
       const auto& counts = uniformCache.counters;
@@ -3970,9 +4045,14 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   };
   // CPU-only scratch supplies an immutable upload slice below.
   // Separate stages retain capacity without retaining guest payload contents.
-  static thread_local std::array<std::vector<uint8_t>, 2> supportScratch;
-  auto& supportUniforms = supportScratch[sh->vertex ? 0 : 1];
+  DRAW_THREAD_STATIC(supportScratch, std::array<std::vector<uint8_t>, 2>);
+  const int stageIdx = sh->vertex ? 0 : 1;
+  auto& supportUniforms = supportScratch[stageIdx];
   stereo::EyeRows supportRows;
+  const auto& uplan = sh->uniformPlan;
+  const BatchDraw* batch = sh->vertex ? batch_draw() : nullptr;
+  if (batch && sh != batch->variant) batch = nullptr;
+  const uint64_t curSubmittedId = gx2::submitted_uniforms_id();
   rprof::sub_end(rprof::kSubUniformSetup, stageEntered);
   const uint64_t packStarted = rprof::sub_begin();
   if (m.uniformVarsBufferBindingPoint >= 0) {
@@ -4021,40 +4101,39 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
         draw_counters().cpuPreparation.packCapacityGrowthBytes+=supportUniforms.capacity()-capacity;
       }
     }
-  }
-  else
+    // Bloom extract cThresholdParam.z: scale once, before blur/downsampling.
+    if (!sh->vertex && (r[mmSQ_PGM_START_PS] << 8) == 0x44F91200u &&
+        sh->uniforms.offset_remapped >= 0 && size_t(sh->uniforms.offset_remapped) < supportUniforms.size())
+      render::scale_bloom_uniforms(supportUniforms.data() + sh->uniforms.offset_remapped,
+                                  supportUniforms.size() - sh->uniforms.offset_remapped);
+    // Metal AO mode 2 tiles noise per 960x540 output pixel rather than 640x360.
+    const int remapped = sh->uniforms.offset_remapped;
+    if (sunShadow && eyeOffset != 0 && remapped >= 0 &&
+        size_t(remapped) <= supportUniforms.size()) {
+      // Unknown layouts keep their original uniforms. The helper validates
+      // the complete block before writing any stereo adjustments.
+      stereo::shadow_uniforms(supportUniforms.data()+remapped,
+          supportUniforms.size()-remapped,sh->vertex,eyeOffset,stereo::frame.convergence);
+    }
+    if (sh->kind == gfx::ProgramKind::OcclusionVertex && sh->vertex && ao_mode() == 2 &&
+        remapped >= 0 && size_t(remapped) + 16 <= supportUniforms.size()) {
+      float noiseScale;
+      memcpy(&noiseScale, supportUniforms.data() + remapped + 12, sizeof noiseScale);
+      noiseScale *= 1.5f;
+      memcpy(supportUniforms.data() + remapped + 12, &noiseScale, sizeof noiseScale);
+    }
+  } else {
     supportUniforms.clear();
-  // Bloom extract cThresholdParam.z: scale once, before blur/downsampling.
-  if (!sh->vertex && (r[mmSQ_PGM_START_PS] << 8) == 0x44F91200 &&
-      sh->uniforms.offset_remapped >= 0 && size_t(sh->uniforms.offset_remapped) < supportUniforms.size())
-    render::scale_bloom_uniforms(supportUniforms.data() + sh->uniforms.offset_remapped,
-                                supportUniforms.size() - sh->uniforms.offset_remapped);
-  // Metal AO mode 2 tiles noise per 960x540 output pixel rather than 640x360.
-  const int remapped = sh->uniforms.offset_remapped;
-  if (sunShadow && eyeOffset != 0 && remapped >= 0 &&
-      size_t(remapped) <= supportUniforms.size()) {
-    // Unknown layouts keep their original uniforms. The helper validates
-    // the complete block before writing any stereo adjustments.
-    stereo::shadow_uniforms(supportUniforms.data()+remapped,
-        supportUniforms.size()-remapped,sh->vertex,eyeOffset,stereo::frame.convergence);
-  }
-  if (sh->vertex && ao_mode() == 2 &&
-      sh->kind == gfx::ProgramKind::OcclusionVertex && remapped >= 0 &&
-      size_t(remapped) + 16 <= supportUniforms.size()) {
-    float noiseScale;
-    memcpy(&noiseScale, supportUniforms.data() + remapped + 12, sizeof noiseScale);
-    noiseScale *= 1.5f;
-    memcpy(supportUniforms.data() + remapped + 12, &noiseScale, sizeof noiseScale);
   }
 
   rprof::sub_end(rprof::kSubUniformPack, packStarted);
   const uint64_t blocksStarted = rprof::sub_begin();
   uint32_t block =
       sh->vertex ? mmSQ_VTX_UNIFORM_BLOCK_START : mmSQ_PS_UNIFORM_BLOCK_START;
-  // a held run's instanced draw (batch_draw.h): its batched blocks and support block hold every piece's
-  const BatchDraw* batch = sh->vertex ? batch_draw() : nullptr;
-  if (batch && sh != batch->variant) batch = nullptr;
-  for (int i = 0; i < 16; i++)
+  uint32_t activeBlockMask = uplan.built ? uint32_t(uplan.activeUniformBlockMask) : 0xFFFFu;
+  while (activeBlockMask) {
+    const int i = __builtin_ctz(activeBlockMask);
+    activeBlockMask &= activeBlockMask - 1;
     if (m.uniformBuffersBindingPoint[i] >= 0) {
       if (batch && (batch->layout->blocks >> i & 1)) [[unlikely]] {
         DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
@@ -4066,7 +4145,8 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
       uint32_t size = std::min<uint32_t>(r[block + i * 7 + 1] + 1, 0x10000);
       // a block of a display list: its bytes as submitted (gx2/submitted_uniforms.h), uploaded once
       // per submission and upload generation, not through the buffer cache (which holds guest memory)
-      const uint8_t* submitted = addr ? gx2::submitted_uniform_block(addr, size) : nullptr;
+      uint32_t subIndex = UINT32_MAX;
+      const uint8_t* submitted = addr ? gx2::submitted_uniform_block_indexed(addr, size, &subIndex) : nullptr;
       const unsigned char* source = submitted ? submitted : static_cast<const unsigned char*>(addr ? mem::ptr(addr) : nullptr);
       // Only a block holding a camera projection gets an eye copy; the others keep their
       // buffer-cache upload by address.
@@ -4080,29 +4160,32 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
         uniform(m.uniformBuffersBindingPoint[i],eyeBlock.data(),size,size_t(i));
         eyeUniform(m.uniformBuffersBindingPoint[i],eyeBlock.data(),size,blockRows);
       } else if (submitted) {
-        struct Uploaded { uint32_t size; UploadSlice slice; };
-        struct Memo { std::unordered_map<uint32_t, Uploaded> uploaded; uint64_t uploadedFor = 0, uploadedGeneration = 0; VkDevice uploadedDevice = VK_NULL_HANDLE; };
+        struct Uploaded { uint64_t epoch = 0; uint32_t size = 0; UploadSlice slice{}; };
+        struct Memo { std::vector<Uploaded> uploaded; uint64_t epoch = 1, uploadedFor = 0, uploadedGeneration = 0; VkDevice uploadedDevice = VK_NULL_HANDLE; };
         DRAW_THREAD_STATIC(memo, Memo);
-        auto& uploaded = memo.uploaded; auto& uploadedFor = memo.uploadedFor;
-        auto& uploadedGeneration = memo.uploadedGeneration; auto& uploadedDevice = memo.uploadedDevice;
-        if (uploadedFor != gx2::submitted_uniforms_id() || uploadedGeneration != R.submissionGeneration ||
-            uploadedDevice != R.device) {
-          uploaded.clear();
-          uploadedFor = gx2::submitted_uniforms_id();
-          uploadedGeneration = R.submissionGeneration;
-          uploadedDevice = R.device;
+        if (memo.uploadedFor != curSubmittedId || memo.uploadedGeneration != R.submissionGeneration ||
+            memo.uploadedDevice != R.device) {
+          if (++memo.epoch == 0) {
+            for (auto& u : memo.uploaded) u.epoch = 0;
+            memo.epoch = 1;
+          }
+          memo.uploadedFor = curSubmittedId;
+          memo.uploadedGeneration = R.submissionGeneration;
+          memo.uploadedDevice = R.device;
         }
-        auto it = uploaded.find(addr);
-        if (it != uploaded.end() && it->second.size == size)
-          uniform(m.uniformBuffersBindingPoint[i], submitted, size, size_t(i), 0, &it->second.slice);
+        if (subIndex >= memo.uploaded.size()) memo.uploaded.resize(size_t(subIndex) + 1);
+        auto& entry = memo.uploaded[subIndex];
+        if (entry.epoch == memo.epoch && entry.size == size)
+          uniform(m.uniformBuffersBindingPoint[i], submitted, size, size_t(i), 0, &entry.slice);
         else {
           uniform(m.uniformBuffersBindingPoint[i], submitted, size, size_t(i));
-          if (lastUpload.buffer) uploaded[addr] = {size, lastUpload};
+          if (lastUpload.buffer) entry = {memo.epoch, size, lastUpload};
         }
       } else uniform(m.uniformBuffersBindingPoint[i], addr ? mem::ptr(addr) : nullptr,
               size, size_t(i), addr);
       if (addr) rprof::guest_read(rprof::kUpUbo, addr, size);
     }
+  }
   rprof::sub_end(rprof::kSubUniformBlocks, blocksStarted);
   rprof::mark(rprof::kUniforms);
   uint32_t texbase = sh->vertex ? REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS
@@ -4181,12 +4264,6 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     if (sh->kind == gfx::ProgramKind::PointLight && unit == 0 && s && s->gpuWritten && !substituted)
       s->sizeClaim.request(gfx::size_request(sh->kind), R.frame);
     bool aliases = aliases_target(s, colors, depth);
-    int scaleOffset = sh->uniforms.offset_texScale[unit];
-    if (scaleOffset >= 0 && size_t(scaleOffset) + 8 <= supportUniforms.size()) {
-      const float sign = sun_chain_draw(sh, unit) ? -1.0f : 1.0f;
-      const float scale[] = {s->sx * sign, s->sy * sign};
-      memcpy(supportUniforms.data() + scaleOffset, scale, sizeof scale);
-    }
     VkImageView sampledView =
         aliases ? feedback_view(s, r + texbase + unit * 7, sh->vertex, unit, feedbackProbe)
                 : sampled_texture_view(s, r + texbase + unit * 7);
@@ -4210,7 +4287,7 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
     const uint64_t uploadStarted = rprof::sub_begin();
 #ifdef WWHD_NATIVE_DRAW
     if (g_packetCapture) {
-      auto& kept = g_packetCapture->stage[sh->vertex ? 0 : 1].supBytes;
+      auto& kept = g_packetCapture->stage[stageIdx].supBytes;
       kept.assign(supportUniforms.begin(), supportUniforms.end());
 #ifdef WWHD_DECOMP_FAST
       ::cheapib::b1_src_keep(supportUniforms.data(), kept.data());  // (cheapib b1: their sources go with them)
@@ -4221,9 +4298,10 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
       DRAW_THREAD_STATIC(pieces, std::vector<uint8_t>);  // (draw threads T1: per thread)
       batch_support(*batch, r, *sh, supportUniforms, pieces);
       uniform(m.uniformVarsBufferBindingPoint, pieces.data(), pieces.size(), 16);
-    } else
-    uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
-            supportUniforms.size(), 16);
+    } else {
+      uniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(),
+              supportUniforms.size(), 16, 0, nullptr, (eyeOffset == 0 && !replayOut) ? &supportUniforms : nullptr);
+    }
     rprof::sub_end(rprof::kSubUniformSupportUpload, uploadStarted);
     eyeUniform(m.uniformVarsBufferBindingPoint, supportUniforms.data(), supportUniforms.size(), supportRows);
   }
@@ -4231,12 +4309,15 @@ StageResources bind_stage(const uint32_t *r, vk::Shader *sh,
   struct DescriptorMark { ~DescriptorMark() { rprof::mark(rprof::kDescriptors); } } descriptorMark;
   if (useRanks) {
     uint32_t dense = 0;
-    for (uint32_t rank = 0; rank < rankPlan.count; ++rank) {
-      if (!occupied[rank]) continue;
+    uint64_t mBits = occupiedMask;
+    while (mBits) {
+      const uint32_t rank = uint32_t(__builtin_ctzll(mBits));
+      mBits &= mBits - 1;
       const auto type = writes[rank].descriptorType;
-      writes[dense++] = writes[rank];
+      if (dense != rank) writes[dense] = writes[rank];
       if (type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
-        dynamicBindings[dynamicCount++] = {writes[dense-1].dstBinding, rankedOffsets[rank]};
+        dynamicBindings[dynamicCount++] = {writes[dense].dstBinding, rankedOffsets[rank]};
+      ++dense;
     }
   } else {
     std::sort(writes.begin(), writes.begin() + writeCount,
@@ -4367,35 +4448,34 @@ VkDescriptorSet stage_descriptor_set(bool vertex, VkDescriptorSetLayout layout,
   VkDescriptorSet set{};
   // Resource preparation above must always run, even when the descriptor set
   // itself is reusable. Pool reset/slot activation invalidates every old set.
-  struct Memo { uint64_t cacheGeneration = ~uint64_t{0}; SubmissionDescriptorCache descriptorCache; LastDescriptorSet lastDescriptors[2]; };
+  struct Memo { uint64_t cacheGeneration = ~uint64_t{0}; SubmissionDescriptorCache descriptorCache; uint32_t lastIdx[2] = {UINT32_MAX, UINT32_MAX}; };
   DRAW_THREAD_STATIC(memo, Memo);
   auto& cacheGeneration = memo.cacheGeneration; auto& descriptorCache = memo.descriptorCache;
-  auto& lastDescriptors = memo.lastDescriptors;
+  auto& lastIdx = memo.lastIdx;
   if (cacheGeneration != R.submissionGeneration) {
     descriptorCache.clear();
-    lastDescriptors[0] = {}; lastDescriptors[1] = {};
+    lastIdx[0] = UINT32_MAX; lastIdx[1] = UINT32_MAX;
     cacheGeneration = R.submissionGeneration;
   }
   ++draw_counters().descriptorLookups;
-  auto &last = lastDescriptors[vertex ? 0 : 1];
-  if (descriptor_matches(last, layout, writes, writeCount)) {
+  auto &last = lastIdx[vertex ? 0 : 1];
+  if (descriptorCache.entry_matches(last, layout, writes, writeCount)) {
     ++draw_counters().descriptorCacheHits;
     ++draw_counters().descriptorFastHits;
-    return last.set;
+    return descriptorCache.entries[last].set;
   }
   const uint64_t hash = descriptor_hash(layout, writes, writeCount);
-  if (auto found = descriptorCache.find(hash, layout, writes, writeCount)) {
+  if (const uint32_t found = descriptorCache.find_index(hash, layout, writes, writeCount); found != UINT32_MAX) {
     ++draw_counters().descriptorCacheHits;
-    remember_descriptors(last, layout, found, writes, writeCount);
-    return found;
+    last = found;
+    return descriptorCache.entries[found].set;
   }
 #ifdef WWHD_VK_SMOOTH
   // (record_tokens.h: allocated and written on the record worker)
   if (record_tokens::active())
     if (const VkDescriptorSet token = record_tokens::define(layout, writes, writeCount)) {
       ++draw_counters().descriptorAllocations;
-      descriptorCache.insert(hash, layout, token, writes, writeCount);
-      remember_descriptors(last, layout, token, writes, writeCount);
+      last = descriptorCache.insert(hash, layout, token, writes, writeCount);
       return token;
     }
 #endif
@@ -4408,8 +4488,7 @@ VkDescriptorSet stage_descriptor_set(bool vertex, VkDescriptorSetLayout layout,
   for (uint32_t i = 0; i < writeCount; ++i) writes[i].dstSet = set;
   if (writeCount)
     vkUpdateDescriptorSets(R.device, writeCount, writes, 0, nullptr);
-  descriptorCache.insert(hash, layout, set, writes, writeCount);
-  remember_descriptors(last, layout, set, writes, writeCount);
+  last = descriptorCache.insert(hash, layout, set, writes, writeCount);
   return set;
 }
 // Eye 1's stage from eye 0's (StageReplay); false: eye 1 binds the stage itself.
@@ -5621,7 +5700,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   const bool sunShadow = ps->kind == gfx::ProgramKind::SunShadowMask;
   const bool recordState = fastPathDraw && !fast;
   if (recordState && !partial)
-    for (auto& stage : continued.stages) stage = {};
+    for (auto& stage : continued.stages) { stage.count = 0; stage.continuable = true; }
   // partial: a stage keeps the state's texture/sampler bindings while the targets are the same and no
   // texture or sampler register changed. As on a continued draw, its textures' guest writes upload
   // first; an upload (of these or of the vertex stage's resolution before) ends the surface epoch
@@ -5636,13 +5715,13 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       for (uint32_t i = 0; i < stage.count; ++i) upload_surface(stage.textures[i].surface);
       partialStage[s] = g_surface_epoch == continued.surfaceEpoch;
     }
-    if (!partialStage[s]) stage = {};
+    if (!partialStage[s]) { stage.count = 0; stage.continuable = true; }
   };
   partial_stage(0);
   // eye 1 replays a stage of eye 0's draw at the same scale through the same pipeline
   const bool replayStages = replay && &p == replay->pipeline && replay->sx == sx && replay->sy == sy;
   StageResources vres, pres;
-  artistic_bias() = ::gfx::artistic_mips::resolution_bias(sx, sy);
+  artistic_bias() = (sx == 1.0f && sy == 1.0f) ? 0.0f : ::gfx::artistic_mips::resolution_bias(sx, sy);
   if(backdropReplay) {
     // Identical shaders and dynamic-uniform mode give identically defined
     // descriptor-set layouts, even though the private alpha pipeline differs.
@@ -6169,6 +6248,16 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   const bool cachedTrims = dp.trimFetch == fs && dp.trimVertex == vs &&
                            dp.bindingTrims.size() == fs->bufferGroups.size();
   size_t trimGroup = 0;
+  std::array<VkBuffer, 16> pendingVtxBuffers;
+  std::array<VkDeviceSize, 16> pendingVtxOffsets;
+  uint32_t pendingVtxFirst = 0, pendingVtxCount = 0;
+  auto flushVtxBinds = [&] {
+    if (!pendingVtxCount) return;
+    record::vkCmdBindVertexBuffers(cmd, pendingVtxFirst, pendingVtxCount,
+                                   pendingVtxBuffers.data(), pendingVtxOffsets.data());
+    pendingVtxCount = 0;
+  };
+  BindingTrimMetadata uncachedTrim{};
   for (auto &g : fs->bufferGroups) {
     uint32_t addr =
         r[mmSQ_VTX_ATTRIBUTE_BLOCK_START + g.attributeBufferIndex * 7];
@@ -6176,8 +6265,8 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
         r[mmSQ_VTX_ATTRIBUTE_BLOCK_START + g.attributeBufferIndex * 7 + 1] + 1;
     if (!addr || !size)
       exception_report::raise("missing vertex buffer");
-    const BindingTrimMetadata trim = cachedTrims
-        ? dp.bindingTrims[trimGroup] : binding_trim_metadata(r, vs, g);
+    const BindingTrimMetadata& trim = cachedTrims
+        ? dp.bindingTrims[trimGroup] : (uncachedTrim = binding_trim_metadata(r, vs, g));
     ++trimGroup;
     const auto attributeEnd = trim.attributeEnd;
     const auto stride = trim.stride;
@@ -6222,6 +6311,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     }
 #endif
     if (cpuCount) {
+      flushVtxBinds();
       const auto converted = cpu_vertex_stream(g, addr, size, stride,
           supported && attributeEnd && extent.valid && vertexExtent.valid ? uint64_t(extent.maximum) + 1 : 0);
       const uint32_t binding = vk::cpu_vertex_binding(*fs, g, R.vertexDiagnostics.cpuClasses,
@@ -6280,9 +6370,17 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
       } else cap->refuse("vertex bindings");
     }
 #endif
-    if(!skip)
-      record::vkCmdBindVertexBuffers(cmd,g.attributeBufferIndex,1,&b.buffer,&offset);
+    if (!skip) {
+      const uint32_t bindIdx = g.attributeBufferIndex;
+      if (pendingVtxCount > 0 && (bindIdx != pendingVtxFirst + pendingVtxCount || pendingVtxCount == pendingVtxBuffers.size()))
+        flushVtxBinds();
+      if (pendingVtxCount == 0) pendingVtxFirst = bindIdx;
+      pendingVtxBuffers[pendingVtxCount] = b.buffer;
+      pendingVtxOffsets[pendingVtxCount] = offset;
+      ++pendingVtxCount;
+    }
   }
+  flushVtxBinds();
 #ifdef __ANDROID__
   DRAW_THREAD_STATIC(seenIndexPaths, std::set<std::tuple<uint32_t, uint32_t, bool, bool, bool, bool>>);
   const auto indexDiagnostic = std::make_tuple(prim, indexType, nativeIndices, bool(indexAddr), baseVertex != 0, stripRestart);
