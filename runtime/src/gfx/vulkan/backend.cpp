@@ -3919,6 +3919,8 @@ void begin_pipeline_pending_frame() {
   }
 }
 void present_completed_frame_while_pipeline_pending() {
+  // a draw between its descriptor sets and their bind: no submission boundary now (PendingPresentHold, #1091)
+  if (pending_present_held()) return;
   if(active_deferred_commands)active_deferred_commands->finish_exact();
   const auto started = stutter::now();
   if (!completedPresentPlanValid || started < nextPipelineRepeatNs) return;

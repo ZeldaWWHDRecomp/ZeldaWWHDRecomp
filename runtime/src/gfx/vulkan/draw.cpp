@@ -5720,6 +5720,13 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   partial_stage(0);
   // eye 1 replays a stage of eye 0's draw at the same scale through the same pipeline
   const bool replayStages = replay && &p == replay->pipeline && replay->sx == sx && replay->sy == sy;
+  // From the first descriptor set to the bind, the draw stays in one submission slot (backend.h PendingPresentHold,
+  // #1091): the pixel stage's resolution can compile a pipeline (full_shadow_image's helper passes)
+  std::optional<PendingPresentHold> presentHold;
+  presentHold.emplace();
+  // (the active slot's pool: not a draw thread with its own)
+  const bool slotSets = !thread_state::descriptorPool();
+  const uint64_t slotActivation = slotSets ? R.submissions[R.activeSubmission].activation : 0;
   StageResources vres, pres;
   artistic_bias() = (sx == 1.0f && sy == 1.0f) ? 0.0f : ::gfx::artistic_mips::resolution_bias(sx, sy);
   if(backdropReplay) {
@@ -6000,6 +6007,14 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dp.pipeline);
     state.pipeline = dp.pipeline;
   }
+  if (slotSets && R.submissions[R.activeSubmission].activation != slotActivation) {
+    // the sets (and uniform slices) of the slot before would be bound in this one (#1091): never expected
+    static bool logged = false;
+    if (!logged) { logged = true; LOG("[vulkan] a draw's descriptor sets crossed a submission boundary: draw left out (#1091)"); }
+    continued.valid = false;
+    continued.invalidReason = kNotContinuable;
+    return;
+  }
   VkDescriptorSet sets[] = {vres.set, pres.set};
   std::array<uint32_t, 34> dynamicOffsets{};
   std::copy_n(vres.dynamicOffsets.begin(), vres.dynamicOffsetCount, dynamicOffsets.begin());
@@ -6027,6 +6042,7 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     record::vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,dp.layout,
         bind.first,bind.count,sets+bind.first,bind.offsetCount,
         dynamicOffsets.data()+bind.offsetBegin);
+  presentHold.reset();  // bound: a later wait may present again
 #ifdef WWHD_NATIVE_DRAW
   if (cap) {
     cap->pipeline = &dp;
