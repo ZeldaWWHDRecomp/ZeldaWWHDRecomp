@@ -133,6 +133,16 @@
     <string name="setup_decomp_detail">Rebuilt from the public decompilation\'s source (ZeldaWWHDDecomp/wwhd): the decompiled game functions run as compiled source instead of translated code, in its fast mode. It follows your Code mods choice. Setup takes much longer (an hour or more on a phone), downloads the decompilation\'s source (about 17 MB) from GitHub and needs about 4 GB of free space while it builds. Randomized games play in the recompiled version only. Only the chosen version is built; if the build fails, the game built before stays.</string>
     <string name="setup_decomp_start">Start the decomp version instead</string>
     <string name="setup_decomp_building">Building the decomp version…</string>
+    <string name="sync_folder">Keep a copy in a sync folder</string>
+    <string name="sync_folder_detail">An extra copy of your saves and randomizer settings in a folder you choose, for example one that Syncthing keeps in step with your other devices. The game still plays from the phone\'s own saves: the copy is updated before the game starts and after it closes, never while you play. Because the copy is outside the app, uninstalling the app does not lose it. Nothing is deleted on either side; a phone file that is about to be replaced goes to save-sync-backups first. Off: syncing stops and both copies stay.</string>
+    <string name="sync_folder_chosen">Folder: %1$s</string>
+    <string name="sync_folder_off">Sync folder off. Both copies stay as they are.</string>
+    <string name="sync_folder_conflict_title">Changed on both sides</string>
+    <string name="sync_folder_conflict">%1$s changed on this phone and in the sync folder since the last sync.\n\nOn this phone: %2$s\nIn the sync folder: %3$s\n\nWhich one do you want to keep? The other one goes to the backups (save-sync-backups on the phone, wwhd-sync-backups in the folder). Keep both: the phone keeps its own and the folder\'s stays beside it as a .wwhd-conflict copy.</string>
+    <string name="sync_folder_first">%1$s is different on this phone and in the sync folder (the first sync of this file with this folder).\n\nOn this phone: %2$s\nIn the sync folder: %3$s\n\nWhich one do you want to keep? The other one goes to the backups (save-sync-backups on the phone, wwhd-sync-backups in the folder). Keep both: the phone keeps its own and the folder\'s stays beside it as a .wwhd-conflict copy.</string>
+    <string name="sync_folder_keep_phone">Keep the phone\'s</string>
+    <string name="sync_folder_keep_folder">Keep the folder\'s</string>
+    <string name="sync_folder_keep_both">Keep both</string>
     <string name="setup_models">Prepare model shaders (recommended)</string>
     <string name="setup_models_detail">Far fewer stutters the first time you see a place. Takes about 40 minutes after setup on a recent phone, behind a progress screen; keep the screen on. Untick to skip it; Cancel keeps what was prepared (tick again to continue).</string>
     <string name="setup_models_running">Preparing shaders: models</string>

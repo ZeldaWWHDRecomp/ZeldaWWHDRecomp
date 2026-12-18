@@ -18,6 +18,15 @@ what is on `devel` and not released yet (also in the
   blur of distant objects (and of near ones where a scene has it), so far islands and scenery are sharp. On by default, as
   the original game. The Telescope's dark ring stays, and the black-and-white scenes and scenes that blur the edges of the
   picture are drawn as before. `WWHD_DOF=0` turns it off for one run.
+- **Android: Sync folder for your saves** (#1064). **Keep a copy in a sync folder** in the setup app keeps an extra copy of
+  your saves and the randomizer's settings in a folder you choose, for example one Syncthing shares with your
+  other devices (Android 11 and newer hide the game's own folder from such apps). The copy is updated before the
+  game starts and after it closes, never while you play, and the game still plays from the phone's own saves.
+  Nothing is deleted on either side; a phone file about to be replaced is kept in `save-sync-backups` first, and
+  when a save changed on both sides, or the folder already has a different save the first time, you choose which
+  one to keep. Mods' own save profiles are included, and a save a computer is playing from right now is left
+  alone. Because the copy is outside the app, uninstalling the app does not lose it. Off by default: with it off
+  nothing changes (docs/android.md "Sync folder").
 - **Anti-aliasing: Temporal (experimental)** (#1033). **Graphics › Anti-aliasing** has a fourth choice on both
   renderers: each frame is drawn shifted by a fraction of a pixel and the frames are blended over time, which also smooths
   what edge-based anti-aliasing can't (thin lines, shimmering detail at a distance). The Metal renderer uses Apple's
