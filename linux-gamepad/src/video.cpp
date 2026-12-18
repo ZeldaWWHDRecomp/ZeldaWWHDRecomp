@@ -12,7 +12,8 @@ std::optional<VideoPiece> bounded(const VideoPiece& p) {
 
 FrameAssembler::Result FrameAssembler::add(const VideoPiece& p) {
     Result r;
-    auto older = [](uint32_t a, uint32_t b) { return int32_t(a - b) < 0; };
+    // a within kReorderFrames before b; further either way is a jump, so one forged frame id cannot freeze the picture
+    auto older = [](uint32_t a, uint32_t b) { return b - a - 1 < kReorderFrames; };
     if (has_current_ && p.frame != current_) {
         if (older(p.frame, current_)) return r;  // an older frame's late piece
         broken_ = true;                           // the current one stays incomplete
@@ -20,7 +21,7 @@ FrameAssembler::Result FrameAssembler::add(const VideoPiece& p) {
         has_current_ = false;
     }
     if (!has_current_) {
-        if (has_done_ && !older(last_done_, p.frame)) return r;  // already shown
+        if (has_done_ && (p.frame == last_done_ || older(p.frame, last_done_))) return r;  // already shown
         if (has_done_ && p.frame != last_done_ + 1) {            // whole frames missed
             broken_ = true;
             r.need_key = true;

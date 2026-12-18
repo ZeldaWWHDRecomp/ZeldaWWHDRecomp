@@ -393,9 +393,11 @@ static void test_picture_hostile() {
     link.connect(to(game.port()));
     const auto hello = game.next(kHello);
     assert(hello && parse_header(hello->data(), hello->size())->flags & kWantsVideo);
+    assert(!(parse_header(hello->data(), hello->size())->flags & kWantsAudio));  // no speaker: the computer keeps it
     const uint32_t nonce = parse_hello(hello->data(), hello->size())->nonce;
     game.send(encode_welcome(5, {nonce, "Mac"}));
     assert(seen.wait(State::kConnected));
+    game.send(encode_audio(5, 1, nullptr, 144));  // sound it did not ask for, with no sink to take it: no crash
     const std::vector<uint8_t> one(100, 1);
     // a whole keyframe, then frame 2 loses its second piece: frame 3 asks for a keyframe
     game.send(encode_video(5, 1, true, 1, 854, 480, one.data(), one.size())[0]);
@@ -435,6 +437,103 @@ static void test_picture_hostile() {
     link.disconnect();
 }
 
+// what the link hands on of the GamePad speaker: each piece's sequence number and samples (none: silent)
+struct Ears : Link::Sound {
+    std::mutex mu;
+    std::vector<std::pair<uint32_t, std::vector<int16_t>>> pieces;
+    std::atomic<int> resets{0};
+    void reset() override { resets++; }
+    void push(const AudioPiece& p) override {
+        std::vector<int16_t> lr;
+        for (int i = 0; !p.silent && i < 2 * p.frames; i++) lr.push_back(int16_t(uint16_t(p.data[2 * i] | (p.data[2 * i + 1] << 8))));
+        std::lock_guard lk(mu);
+        pieces.emplace_back(p.seq, std::move(lr));
+    }
+    size_t count() {
+        std::lock_guard lk(mu);
+        return pieces.size();
+    }
+};
+
+// the GamePad speaker from the game's server: asked for in the Hello only with a speaker, its samples as sent;
+// without one the computer keeps it
+static void test_sound_from_server() {
+    std::vector<int16_t> lr(288);
+    for (size_t i = 0; i < lr.size(); i++) lr[i] = int16_t(int(i) * 100 - 14000);
+    {
+        Server server({nullptr}, "Test-Mac");
+        assert(server.start(0));
+        Pad pad;
+        Seen seen;
+        Ears ears;
+        Link link(seen.callbacks(), &pad, nullptr, &ears);
+        link.connect(to(server.port()));
+        assert(seen.wait(State::kConnected));
+        assert(until([&] { return server.snapshot().audio; }) && !server.snapshot().video && ears.resets == 1);
+        assert(server.send_audio(lr.data(), 144));
+        assert(until([&] { return ears.count() == 1; }));
+        {
+            std::lock_guard lk(ears.mu);
+            assert(ears.pieces[0].second == lr);
+        }
+        link.disconnect();
+        server.stop();
+    }
+    Server server({nullptr}, "Test-Mac");
+    assert(server.start(0));
+    Pad pad;
+    Seen seen;
+    Link link(seen.callbacks(), &pad);
+    link.connect(to(server.port()));
+    assert(seen.wait(State::kConnected));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    assert(!server.snapshot().audio && !server.send_audio(lr.data(), 144));
+    link.disconnect();
+    server.stop();
+}
+
+// what a game, or something else on the network, could send as sound: only the session's own whole pieces
+static void test_sound_hostile() {
+    FakeGame game;
+    Pad pad;
+    Seen seen;
+    Ears ears;
+    Link link(seen.callbacks(), &pad, nullptr, &ears);
+    link.connect(to(game.port()));
+    const auto hello = game.next(kHello);
+    assert(hello);
+    const uint8_t flags = parse_header(hello->data(), hello->size())->flags;
+    assert((flags & kWantsAudio) && !(flags & kWantsVideo));
+    const uint32_t nonce = parse_hello(hello->data(), hello->size())->nonce;
+    const std::vector<int16_t> lr(288, 7);
+    game.send(encode_audio(5, 1, lr.data(), 144));  // before any session
+    game.send(encode_audio(0, 1, lr.data(), 144));  // ... even one naming no session
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    assert(ears.count() == 0);
+    game.send(encode_welcome(5, {nonce, "Mac"}));
+    assert(seen.wait(State::kConnected) && until([&] { return ears.resets == 1; }));
+    game.send(encode_audio(6, 2, lr.data(), 144));  // another session's
+    auto cut = encode_audio(5, 3, lr.data(), 144);
+    cut.pop_back();  // a sample short
+    game.send(cut);
+    auto many = encode_audio(5, 4, nullptr, 1);
+    many[kAudioHeaderSize - 2] = uint8_t((kMaxAudioFrames + 1) & 0xFF);  // frames u16: one more than fits
+    many[kAudioHeaderSize - 1] = uint8_t((kMaxAudioFrames + 1) >> 8);
+    game.send(many);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    assert(ears.count() == 0);
+    // the session's own pieces, with samples and silent
+    game.send(encode_audio(5, 5, lr.data(), 144));
+    game.send(encode_audio(5, 6, nullptr, 144));
+    assert(until([&] { return ears.count() == 2; }));
+    {
+        std::lock_guard lk(ears.mu);
+        assert(ears.pieces[0].first == 5 && ears.pieces[0].second == lr);
+        assert(ears.pieces[1].first == 6 && ears.pieces[1].second.empty());
+    }
+    link.disconnect();
+}
+
 // a game that speaks another protocol version: FAILED at once, saying which side to update
 static void test_version() {
     for (const uint8_t v : {uint8_t(2), uint8_t(0)}) {
@@ -462,6 +561,8 @@ int main() {
     test_hostile();
     test_picture_from_server();
     test_picture_hostile();
+    test_sound_from_server();
+    test_sound_hostile();
     test_version();
     puts("gamepad_link_test: ok");
     return 0;

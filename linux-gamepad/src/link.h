@@ -54,6 +54,12 @@ public:
         virtual void reset() = 0;           // a new session: its picture starts at a keyframe
         virtual bool show(Frame f) = 0;     // one whole frame; false: not shown, so ask for a keyframe
     };
+    // The GamePad speaker, called on the link thread (as android-gamepad's GamePadLink.Sound)
+    struct Sound {
+        virtual ~Sound() = default;
+        virtual void reset() = 0;                                // a new session
+        virtual void push(const remote_pad::AudioPiece& p) = 0;  // its samples live only for the call
+    };
     // Read on the link thread; must be thread-safe against the caller's own updates.
     struct Source {
         virtual ~Source() = default;
@@ -70,8 +76,8 @@ public:
         uint64_t tick_ns = kTickNs, lost_ns = kLostNs, answer_ns = kAnswerNs, pair_ns = kPairNs;
     };
 
-    // display: nullptr asks the game for no picture
-    Link(Callbacks cb, Source* source, Display* display = nullptr);
+    // display, sound: nullptr asks the game for no picture, or leaves the GamePad speaker on the computer
+    Link(Callbacks cb, Source* source, Display* display = nullptr, Sound* sound = nullptr);
     ~Link();
     Link(const Link&) = delete;
     Link& operator=(const Link&) = delete;
@@ -92,6 +98,7 @@ private:
     Callbacks cb_;
     Source* source_;
     Display* display_;
+    Sound* sound_;
     mutable std::mutex mu_;
     std::shared_ptr<Conn> conn_;
     std::thread thread_;

@@ -39,7 +39,8 @@ what is on `devel` and not released yet (also in the
 - **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
   GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
   its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
-  Sound and rumble come later.
+  It now plays the GamePad speaker too, as the phone apps do, while the computer plays the TV sound (`--no-sound`
+  keeps it all on the computer). Rumble comes later.
 - **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (#1050; Windows x64, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
   has a fifth choice for Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with
   the monitor's own software. Both eyes are drawn at full resolution and woven for the panel, following your eyes. Use full
