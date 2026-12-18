@@ -40,6 +40,10 @@ what is on `devel` and not released yet (also in the
   GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
   its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
   Sound and rumble come later.
+- **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (#1050; Windows x64, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
+  has a fifth choice for Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with
+  the monitor's own software. Both eyes are drawn at full resolution and woven for the panel, following your eyes. Use full
+  screen on the 3D monitor; on another monitor, or without the runtime, the picture is 2D and the settings window says why.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the

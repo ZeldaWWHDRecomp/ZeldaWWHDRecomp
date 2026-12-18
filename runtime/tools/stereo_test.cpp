@@ -51,6 +51,16 @@ int main() {
             else assert(l.x+l.w==r.x && r.x+r.w==w);
         }
     }
+    for (int mode=-2;mode<=stereo::Count+1;++mode) {
+        stereo::set_mode(mode);
+        assert(stereo::requestedMode==(stereo::available(mode)?mode:stereo::Off));
+    }
+#ifdef _WIN32
+    assert(stereo::available(stereo::LeiaSR));
+#else
+    assert(!stereo::available(stereo::LeiaSR)); // a settings file from Windows: off
+#endif
+    stereo::set_mode(stereo::Off);
     assert(stereo::clip_shift(600,8,600)==0);
     assert(stereo::clip_shift(300,8,600)<0);
     assert(stereo::clip_shift(1200,8,600)>0);
