@@ -397,7 +397,7 @@ static void test_picture_hostile() {
     const uint32_t nonce = parse_hello(hello->data(), hello->size())->nonce;
     game.send(encode_welcome(5, {nonce, "Mac"}));
     assert(seen.wait(State::kConnected));
-    game.send(encode_audio(5, 1, nullptr, 144));  // sound it did not ask for: ignored
+    game.send(encode_audio(5, 1, nullptr, 144));  // sound it did not ask for, with no sink to take it: no crash
     const std::vector<uint8_t> one(100, 1);
     // a whole keyframe, then frame 2 loses its second piece: frame 3 asks for a keyframe
     game.send(encode_video(5, 1, true, 1, 854, 480, one.data(), one.size())[0]);
@@ -437,7 +437,6 @@ static void test_picture_hostile() {
     link.disconnect();
 }
 
-// a game that speaks another protocol version: FAILED at once, saying which side to update
 // what the link hands on of the GamePad speaker: each piece's sequence number and samples (none: silent)
 struct Ears : Link::Sound {
     std::mutex mu;
@@ -535,6 +534,7 @@ static void test_sound_hostile() {
     link.disconnect();
 }
 
+// a game that speaks another protocol version: FAILED at once, saying which side to update
 static void test_version() {
     for (const uint8_t v : {uint8_t(2), uint8_t(0)}) {
         FakeGame game;

@@ -281,7 +281,7 @@ struct Link::Conn {
             last_hello = now - int64_t(kHelloNs);
             state(State::kConnecting, o.label, 0);
         }
-        // audio, rumble and the rest come with the speaker
+        // rumble and the rest come later
     }
     bool open_socket() {
         addrinfo hints{};

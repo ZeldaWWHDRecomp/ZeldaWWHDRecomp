@@ -5,6 +5,7 @@ namespace gamepad {
 bool Speaker::open(std::string* why) {
     close();
     const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 2, JitterBuffer::kRate};
+    chunk_.reserve(size_t(8192) * 2);  // the audio thread then allocates nothing for a usual request
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &Speaker::feed, this);
     if (!stream_ || !SDL_ResumeAudioStreamDevice(stream_)) {
         *why = SDL_GetError();
