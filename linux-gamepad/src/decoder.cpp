@@ -47,8 +47,9 @@ namespace {
 // by the versioned name only: the system's library directories (and on macOS Homebrew's, for development)
 void* load(const char* base, int major) {
 #ifdef __APPLE__
+    // absolute paths only: dyld looks for a bare name in the current folder too
     const std::string names[] = {"/opt/homebrew/opt/ffmpeg/lib/" + std::string(base) + "." + std::to_string(major) + ".dylib",
-                                 std::string(base) + "." + std::to_string(major) + ".dylib"};
+                                 "/usr/local/opt/ffmpeg/lib/" + std::string(base) + "." + std::to_string(major) + ".dylib"};
 #else
     const std::string names[] = {std::string(base) + ".so." + std::to_string(major)};
 #endif
