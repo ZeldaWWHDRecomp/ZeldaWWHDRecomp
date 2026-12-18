@@ -77,7 +77,7 @@ bool graphics_hotkey(char k,bool activate) {
     case 'O': set_ao_mode(ao_mode()+1); break;
     case 'M': set_ao_hires(!ao_hires_enabled()); break;
     case 'N': set_aniso(!aniso_enabled()); break;
-    case '8': if (aa_cycle) aa_cycle(); else set_fxaa(!fxaa_enabled()); break;  // (Off, FXAA, SMAA: #1033)
+    case '8': if (aa_cycle) aa_cycle(); else set_fxaa(!fxaa_enabled()); break;  // (Original, Off, FXAA, SMAA, Temporal: #1033, #1056)
     }
     return true;
 }

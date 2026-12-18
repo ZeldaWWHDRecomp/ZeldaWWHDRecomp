@@ -8,7 +8,17 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
-- **Android: Sync folder for your saves.** **Keep a copy in a sync folder** in the setup app keeps an extra copy of
+- **Anti-aliasing: Original, and Off is really off** (#1056). The game has an FXAA pass of its own, and it ran whatever
+  **Graphics › Anti-aliasing** said: Off still showed it, and the port's FXAA, SMAA and Temporal ran on top of it. The
+  setting now has a fifth choice, **Original**: only the game's own FXAA, as on the Wii U, and the default. **Off** is no
+  anti-aliasing at all, the game's pass neither (hard edges), and FXAA, SMAA and Temporal replace the game's pass
+  instead of adding to it. A saved Off from before loads as Original, the picture it showed; a saved FXAA, SMAA or
+  Temporal stays. **8** goes round Original, Off, FXAA, SMAA and Temporal. `WWHD_AA_OFF=1` starts with Off.
+- **Depth of field can be switched off** (#1048). **Graphics › Depth of field**, on both renderers: off removes the game's
+  blur of distant objects (and of near ones where a scene has it), so far islands and scenery are sharp. On by default, as
+  the original game. The Telescope's dark ring stays, and the black-and-white scenes and scenes that blur the edges of the
+  picture are drawn as before. `WWHD_DOF=0` turns it off for one run.
+- **Android: Sync folder for your saves** (#1064). **Keep a copy in a sync folder** in the setup app keeps an extra copy of
   your saves and the randomizer's settings in a folder you choose, for example one Syncthing shares with your
   other devices (Android 11 and newer hide the game's own folder from such apps). The copy is updated before the
   game starts and after it closes, never while you play, and the game still plays from the phone's own saves.
@@ -31,6 +41,19 @@ what is on `devel` and not released yet (also in the
   anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
   not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
   stays FXAA.
+- **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
+  GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
+  (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
+  with the code the game shows; on Linux it plays without the picture.
+- **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
+  GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
+  its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
+  It now plays the GamePad speaker too, as the phone apps do, while the computer plays the TV sound (`--no-sound`
+  keeps it all on the computer). Rumble comes later.
+- **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (#1050; Windows x64, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
+  has a fifth choice for Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with
+  the monitor's own software. Both eyes are drawn at full resolution and woven for the panel, following your eyes. Use full
+  screen on the 3D monitor; on another monitor, or without the runtime, the picture is 2D and the settings window says why.
 - **Mods: item modes.** A mod can give the Boomerang a mode of its own, switched like the Hero's Bow's arrows: while
   aiming, ZR says "Switch" and switches, and the icon on the buttons and in the item menu shows the mode (the game's
   icon tinted, the mod's picture over it). The mode is an item with `"mode_of"`: owning it unlocks it, it never fills the
@@ -59,12 +82,29 @@ what is on `devel` and not released yet (also in the
   the room he is set on its new floor, or the swap waits until he has left it; the other rooms' actors and the camera
   stay. `reload_room` with a room does the same on request, and `rebuild_stage` now swaps the changed rooms in
   instead of loading the stage again ([Live rooms](docs/mod-stages.md#live-rooms)).
+- **Internal resolution: 5x (6400x3600) and 6x (7680x4320)** (#1049). Two more choices in **Graphics › Internal resolution**, for
+  powerful graphics cards (not on Android). They need several GB more video memory than 3x, above all at 21:9 and 32:9.
+  **R** still goes round 1x to 3x. A picture larger than the graphics card's largest image is drawn at the largest
+  resolution that fits, and the Settings window says so (this also helps 3x at wide aspect ratios on phones and tablets
+  whose graphics allow smaller images).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
-- **iPhone GamePad on Linux, without the picture** (#1053). Settings > Controls > iPhone GamePad is now offered on
+- **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
   Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
   computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
+- **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
+  installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
+  letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
+  for the overheard pirate password to be given at the door with `content/Common/Pack/auto-pirate-password.txt`
+  ([docs/rtl-text.md](docs/rtl-text.md#pirate-password)); without that file the keyboard works as before.
 
 ### Changed
+- **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
+  game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
+  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the Phone GamePad is on
+  (Settings › Controls › Phone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
+  only made by the Metal renderer; the Phone GamePad settings say so when Vulkan is in use.
+- **Settings > Controls > iPhone GamePad is now Phone GamePad.** The settings, the pairing dialog and the log say
+  "phone"; the controller keeps its name, iPhone GamePad, in Controls, so saved bindings keep working.
 - **Updates recompile only the game code a release changed.** Each translated code file now declares only the
   functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
   own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it
@@ -72,6 +112,28 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Metal: the game's own anti-aliasing works** (#1056). On the Metal renderer the game's FXAA pass left the picture as
+  it was, so edges (Link, the King of Red Lions, arrows) were harder than on the Vulkan renderer and on the Wii U. The
+  pass reads other pixels of the picture it draws into, and Metal read only the pixel being drawn; such a draw now reads
+  a copy of the picture made just before it, as on Vulkan.
+- **Touch controls: the Flexible layout no longer turns into the Classic one after using a bag** (#1051). After
+  equipping All-Purpose Bait or a Hyoi Pear (or anything else from the Spoils, Bait or Delivery Bag) and leaving the
+  item screen from inside the bag, the touch controls showed every button with plain letters, as the Classic layout
+  does, until the item screen was next left from outside a bag. It was most visible on the boat, where the Flexible
+  layout hides the items you can't use there. The game leaves its bag selector open in that case, and the port took it
+  for an open menu; outside TV play it now counts only while the game's menu is actually up.
+- **Touch controls: A is back in Sploosh Kaboom, the Barrel Shoot and the mail sorting** (#1075). With the Flexible
+  layout, A was hidden in these minigames, so you couldn't fire or throw a letter: the layout shows A when the game
+  puts an action on it, and these games read A without one. Now A stays on while you play them.
+- **Touch controls: the Hookshot pulls you over again with "Items by tap"** (#1066). With **Items by tap** on, the
+  Hookshot's chain came back after a short distance and never pulled Link to the target: right after the shot the
+  touch controls held the button again (as they do for the bow, to draw the next arrow), and for the Hookshot a new
+  press means "reel the chain back in". Now the button stays up after a Hookshot shot, like a real controller, and
+  each further tap is a short press: tap while the chain is out to reel it back in, tap again to shoot.
+- **Touch controls: the grappling hook reaches its target with "Items by tap"** (#1080). With **Items by tap** on,
+  the grappling hook's rope turned back halfway: right after the throw the touch controls pressed the button again,
+  and a new press while the rope flies calls it back. The button now stays up after the throw, as it does for the
+  Hookshot (#1066): tap again while the rope flies to call it back.
 - **Touch controls: you can conduct the duets with Makar and Medli** (#1052). With the Flexible layout, the sticks
   did nothing while you conducted the Wind God's Aria with Makar at the Wind Temple (and the Earth God's Lyric with
   Medli at the Earth Temple): the game shows the song's notes as a message during the duet, and the touch controls

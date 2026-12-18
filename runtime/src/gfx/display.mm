@@ -689,7 +689,7 @@ struct Params {
     int aa;          // FXAA
     int conv;        // 1: source is display-encoded, target expects linear; 2: the other way round
     float sharp;     // > 1: sharp bilinear (the blend band between texels shrinks by this factor)
-    float foot;      // source texels per target pixel (> 1: 4-tap box filter when shrinking)
+    float foot;      // source texels per target pixel (> 1: 4-tap box filter when shrinking, 16 taps past 4)
 };
 static float3 to_linear(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
 static float3 to_srgb(float3 c) { return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308); }
@@ -705,8 +705,14 @@ fragment float4 present_fs(VOut in [[stage_in]], texture2d<float> tex [[texture(
     float3 c;
     if (p.aa) {
         c = fxaa(tex, s, uv);
+    } else if (p.foot > 4.0) {  // 5x / 6x in a small window: 4x4 bilinear taps, up to 8 texels wide
+        float2 d = 0.25 * min(p.foot, 8.0) / size;
+        c = 0.0;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) c += tex.sample(s, uv + (float2(x, y) - 1.5) * d).rgb;
+        c *= 1.0 / 16.0;
     } else if (p.foot > 1.25) {
-        float2 d = 0.25 * min(p.foot, 4.0) / size;
+        float2 d = 0.25 * p.foot / size;
         c = 0.25 * (tex.sample(s, uv + float2(-d.x, -d.y)).rgb + tex.sample(s, uv + float2(d.x, -d.y)).rgb +
                     tex.sample(s, uv + float2(-d.x, d.y)).rgb + tex.sample(s, uv + float2(d.x, d.y)).rgb);
     } else {

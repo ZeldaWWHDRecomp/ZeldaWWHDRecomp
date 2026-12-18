@@ -1616,6 +1616,59 @@ static inline void bind_bytes(id<MTLRenderCommandEncoder> encoder, bool vertex, 
     else [encoder setFragmentBytes:bytes length:length atIndex:index];
     if (record) record->bytes(vertex,bytes,length,index);
 }
+// A texture a draw samples that is also one of its colour targets, not read through framebuffer fetch (which reads the
+// pixel being drawn only, LatteDecompilerAnalyzer.cpp): a shader reading other pixels of its own target, as the game's
+// FXAA pass does over the scene (#1056). Metal can't sample an attachment of the pass drawing into it, so the draw
+// samples a copy made before its pass, as the Vulkan renderer does (vulkan/draw.cpp, feedback snapshots).
+// [stage: 0 vertex, 1 pixel][unit]: the copy this draw samples (nil: none), and the kept copy textures
+static id<MTLTexture> g_feedback[2][18];
+static id<MTLTexture> g_feedback_keep[2][18];
+static void feedback_copies(const uint32_t* regs, Shader* vs, Shader* ps, Surface* const* colors) {
+    for (auto& stage : g_feedback)
+        for (auto& t : stage) t = nil;
+    id<MTLBlitCommandEncoder> blit = nil;
+    for (int st = 0; st < 2; st++) {
+        LatteDecompilerShader* dec = (st ? ps : vs)->dec;
+        const uint32_t texBase = st ? REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS : REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS;
+        for (int u = 0; u < dec->textureUnitListCount; u++) {
+            const uint8_t unit = dec->textureUnitList[u];
+            if (unit >= 18 || (st && dec->textureRenderTargetIndex[unit] != 255)) continue;
+            Surface* s = sampled_texture(&regs[texBase + unit * 7], dec->textureUsesDepthCompare[unit]);
+            if (!s || !s->tex) continue;
+            bool attached = false;
+            for (int i = 0; i < 8 && !attached; i++) attached = colors[i] && colors[i]->tex == s->tex;
+            if (!attached) continue;
+            id<MTLTexture> src = s->tex;
+            __strong id<MTLTexture>& dst = g_feedback_keep[st][unit];
+            if (!dst || dst.width != src.width || dst.height != src.height || dst.depth != src.depth ||
+                dst.pixelFormat != src.pixelFormat || dst.textureType != src.textureType || dst.arrayLength != src.arrayLength ||
+                dst.mipmapLevelCount != src.mipmapLevelCount || dst.sampleCount != src.sampleCount) {
+                MTLTextureDescriptor* d = [MTLTextureDescriptor new];
+                d.textureType = src.textureType;
+                d.pixelFormat = src.pixelFormat;
+                d.width = src.width, d.height = src.height, d.depth = src.depth;
+                d.arrayLength = src.arrayLength, d.mipmapLevelCount = src.mipmapLevelCount, d.sampleCount = src.sampleCount;
+                d.storageMode = MTLStorageModePrivate;
+                d.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+                dst = [R.device newTextureWithDescriptor:d];
+                static int logged = 0;
+                if (logged++ < 8)
+                    LOG("[gfx] %s shader %08X reads its own target %08X (%lux%lu) elsewhere than its pixel: drawn from a copy",
+                        st ? "pixel" : "vertex", regs[st ? mmSQ_PGM_START_PS : mmSQ_PGM_START_VS] << 8, s->addr,
+                        (unsigned long)src.width, (unsigned long)src.height);
+            }
+            if (!dst) continue;
+            if (!blit) {
+                end_encoder();  // (the pass is opened again by ensure_pass)
+                blit = [command_buffer() blitCommandEncoder];
+            }
+            [blit copyFromTexture:src toTexture:dst];
+            g_feedback[st][unit] = dst;
+        }
+    }
+    if (blit) [blit endEncoding];
+}
+
 static void bind_stage(id<MTLRenderCommandEncoder> enc, const uint32_t* regs, Shader* sh, bool vertex, Surface* const* colors, MetalDrawBindings* record = nullptr) {
     LatteDecompilerShader* dec = sh->dec;
     float texScale[18][2];
@@ -1648,6 +1701,12 @@ static void bind_stage(id<MTLRenderCommandEncoder> enc, const uint32_t* regs, Sh
             sh->kind == gfx::ProgramKind::OcclusionPixel)
             s = &g_hires_color;
         id<MTLTexture> tex = s && s->tex ? texture_view(s, type, tw[4]) : nil;
+        if (tex && unit < 18 && g_feedback[vertex ? 0 : 1][unit]) {  // (feedback_copies: its target's copy)
+            id<MTLTexture> target = s->tex;
+            s->tex = g_feedback[vertex ? 0 : 1][unit];
+            tex = texture_view(s, type, tw[4]);
+            s->tex = target;
+        }
         if (s && unit < 18) {
             texScale[unit][0] = s->sx; texScale[unit][1] = s->sy;
             texGuest[unit][0] = s->width; texGuest[unit][1] = s->height;
@@ -2800,6 +2859,8 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
     // post effects, which would lose the islands and characters)
     if (!readsPicture && !colors[0] && depth && clouds_shadow_depth(depth)) readsPicture = true;
     if (readsPicture) clouds_shadows_now();
+    if (!backdropReplay) feedback_copies(regs, vs, ps, colors);
+    else for (auto& stage : g_feedback) for (auto& t : stage) t = nil;
     if (!ensure_pass(colors, colorSlices, depth, depthSlice)) { g_skip[SK_PASS]++; return; }
     rprof::mark(rprof::kPass);
     if (cloud_proto::g_active_seq) clouds_mark_start(colors, colorSlices, depth, depthSlice, ensure_pass);

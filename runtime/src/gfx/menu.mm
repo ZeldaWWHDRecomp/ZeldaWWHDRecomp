@@ -42,7 +42,7 @@ void set_host_setting(const char* key, const std::string& value);  // display.mm
 }  // namespace gfx
 
 // internal resolution steps (Graphics menu; R cycles)
-static const float kResScales[] = {1.0f, 1.5f, 2.0f, 3.0f};
+static const float kResScales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
 static float g_res_shown = 0;  // last value set from the UI (res_scale() lags a frame)
 static float current_res_scale() { return g_res_shown ? g_res_shown : render::res_scale(); }
 static void set_res(float f) { g_res_shown = f; render::set_res_scale(f); }
@@ -124,6 +124,7 @@ static void load_prefs() {
     if (saved(@"aoHires", {"WWHD_AO_HIRES"})) render::set_ao_hires([pref(@"aoHires") boolValue]);
     if (saved(@"aniso", {"WWHD_ANISO"})) render::set_aniso([pref(@"aniso") boolValue]);
     if (saved(@"bloomStrength", {"WWHD_BLOOM_STRENGTH"})) render::set_bloom_strength([pref(@"bloomStrength") floatValue]);
+    if (saved(@"depthOfField", {"WWHD_DOF"})) render::set_depth_of_field([pref(@"depthOfField") boolValue]);
     if (saved(@"horizonHaze", {"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) render::set_horizon_haze([pref(@"horizonHaze") floatValue]);
     if (saved(@"cloudShadows", {"WWHD_CLOUD_SHADOWS"})) render::set_cloud_shadows([pref(@"cloudShadows") boolValue]);
     if (saved(@"fullLight", {"WWHD_FULL_LIGHT"})) render::set_full_light([pref(@"fullLight") boolValue]);
@@ -131,9 +132,11 @@ static void load_prefs() {
     if (saved(@"shadowEdges", {"WWHD_SHADOW_EDGES"})) render::set_shadow_edges([pref(@"shadowEdges") boolValue]);
     if (saved(@"shadowRims", {"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) render::set_shadow_rims([pref(@"shadowRims") boolValue]);
     if (saved(@"cloudStyle", {"WWHD_CLOUD_STYLE"})) render::set_cloud_style([pref(@"cloudStyle") intValue]);
-    if (saved(@"fxaa", {"WWHD_FXAA"})) render::set_fxaa([pref(@"fxaa") boolValue]);
-    if (saved(@"smaa", {"WWHD_SMAA"}) && [pref(@"smaa") boolValue]) render::set_aa_mode(render::kAaSmaa);  // (#1033)
-    if (saved(@"taa", {"WWHD_TAA"}) && [pref(@"taa") boolValue]) render::set_aa_mode(render::kAaTemporal);
+    {  // Anti-aliasing (#1033, #1056; gfx/aa_choice.h: without aaOff a saved "Off" loads as Original, its old picture)
+        auto flag = [&](NSString* key, std::initializer_list<const char*> env) { return saved(key, env) ? (int)[pref(key) boolValue] : -1; };
+        render::set_aa_mode(render::aa::loaded(render::aa_mode(), flag(@"aaOff", {"WWHD_AA_OFF"}), flag(@"fxaa", {"WWHD_FXAA"}),
+                                               flag(@"smaa", {"WWHD_SMAA"}), flag(@"taa", {"WWHD_TAA"})));
+    }
     if (saved(@"sharpen", {"WWHD_SHARPEN"})) render::set_sharpen([pref(@"sharpen") floatValue]);
     if (saved(@"vibrance", {"WWHD_VIBRANCE"})) render::set_vibrance([pref(@"vibrance") floatValue]);
     // frame rate: fps60 is the mode (0 30 fps, 1 frame interpolation; a saved 2, the retired True 60,
@@ -160,6 +163,7 @@ static void save_prefs() {
     if (!env_set({"WWHD_AO_HIRES"})) set_pref(@"aoHires", @(render::ao_hires()));
     if (!env_set({"WWHD_ANISO"})) set_pref(@"aniso", @(render::aniso()));
     if (!env_set({"WWHD_BLOOM_STRENGTH"})) set_pref(@"bloomStrength", @(render::bloom_strength()));
+    if (!env_set({"WWHD_DOF"})) set_pref(@"depthOfField", @(render::depth_of_field()));
     if (!env_set({"WWHD_HORIZON_HAZE", "WWHD_SKY_HAZE"})) set_pref(@"horizonHaze", @(render::horizon_haze()));
     if (!env_set({"WWHD_CLOUD_SHADOWS"})) set_pref(@"cloudShadows", @(render::cloud_shadows()));
     if (!env_set({"WWHD_FULL_LIGHT"})) set_pref(@"fullLight", @(render::full_light()));
@@ -167,9 +171,11 @@ static void save_prefs() {
     if (!env_set({"WWHD_SHADOW_EDGES"})) set_pref(@"shadowEdges", @(render::shadow_edges()));
     if (!env_set({"WWHD_SHADOW_RIMS", "WWHD_SHADOW_EDGES"})) set_pref(@"shadowRims", @(render::shadow_rims()));
     if (!env_set({"WWHD_CLOUD_STYLE"})) set_pref(@"cloudStyle", @(render::cloud_style()));
-    if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(render::fxaa()));
-    if (!env_set({"WWHD_SMAA"})) set_pref(@"smaa", @(render::smaa()));
-    if (!env_set({"WWHD_TAA"})) set_pref(@"taa", @(render::taa()));
+    const auto aa = render::aa::saved(render::aa_mode());  // (#1033, #1056)
+    if (!env_set({"WWHD_AA_OFF"})) set_pref(@"aaOff", @(aa.aaOff));
+    if (!env_set({"WWHD_FXAA"})) set_pref(@"fxaa", @(aa.fxaa));
+    if (!env_set({"WWHD_SMAA"})) set_pref(@"smaa", @(aa.smaa));
+    if (!env_set({"WWHD_TAA"})) set_pref(@"taa", @(aa.taa));
     if (!env_set({"WWHD_SHARPEN"})) set_pref(@"sharpen", @(render::sharpen()));
     if (!env_set({"WWHD_VIBRANCE"})) set_pref(@"vibrance", @(render::vibrance()));
     if (!env_set({"WWHD_INTERP", "WWHD_TRUE60", "WWHD_INTERP_FPS"})) set_pref(@"fps60", @(interp::mode()));
@@ -334,6 +340,7 @@ static WWStateMenu* g_state_menu;
 - (void)setSharpen:(NSMenuItem*)item { render::set_sharpen(item.tag / 100.0f); update_title(); }
 - (void)setVibrance:(NSMenuItem*)item { render::set_vibrance(item.tag / 100.0f); update_title(); }
 - (void)setCloudStyle:(NSMenuItem*)item { render::set_cloud_style((int)item.tag); update_title(); }
+- (void)toggleDepthOfField:(NSMenuItem*)item { render::set_depth_of_field(!render::depth_of_field()); update_title(); }
 - (void)toggleCloudShadows:(NSMenuItem*)item { render::set_cloud_shadows(!render::cloud_shadows()); update_title(); }
 - (void)toggleFullLight:(NSMenuItem*)item { render::set_full_light(!render::full_light()); update_title(); }
 - (void)toggleSharpText:(NSMenuItem*)item { render::set_sharp_text(!render::sharp_text()); update_title(); }
@@ -379,9 +386,10 @@ static WWStateMenu* g_state_menu;
 }
 #endif
 - (void)toggleDrcWindow:(NSMenuItem*)item { gfx::show_drc_window(!gfx::drc_window_shown()); }
-// Anti-aliasing (#1033): the menu's items choose one (tag: render::AaMode); 8 goes round Off, FXAA, SMAA
+// Anti-aliasing (#1033, #1056): the menu's items choose one (tag: render::AaMode); choosing the checked one again goes
+// back to Original (the game's own FXAA, the default)
 - (void)toggleFxaa:(NSMenuItem*)item {
-    render::set_aa_mode(item.tag ? (render::aa_mode() == item.tag ? render::kAaOff : (int)item.tag) : render::next_aa_mode());
+    render::set_aa_mode(render::aa_mode() == item.tag ? render::kAaOriginal : (int)item.tag);
     update_title();
 }
 - (void)toggleHires:(NSMenuItem*)item { render::set_ao_hires(!render::ao_hires()); update_title(); }
@@ -435,6 +443,8 @@ static WWStateMenu* g_state_menu;
         item.state = fabsf(render::bloom_strength() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(setCloudStyle:))
         item.state = render::cloud_style() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+    if (item.action == @selector(toggleDepthOfField:))
+        item.state = render::depth_of_field() ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleCloudShadows:))
         item.state = render::cloud_shadows() ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFullLight:))
@@ -448,7 +458,8 @@ static WWStateMenu* g_state_menu;
     if (item.action == @selector(setHaze:))
         item.state = fabsf(render::horizon_haze() * 100.0f - item.tag) < 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     if (item.action == @selector(toggleFxaa:)) {
-        item.state = item.tag && render::aa_mode() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = render::aa_mode() == item.tag ? NSControlStateValueOn : NSControlStateValueOff;
+        if (item.tag == render::kAaOriginal || item.tag == render::kAaOff) return YES;
         return render::feature_available(item.tag == render::kAaTemporal ? render::kFeatureTAA
                                          : item.tag == render::kAaSmaa  ? render::kFeatureSMAA
                                                                          : render::kFeatureFXAA);
@@ -547,6 +558,8 @@ void install_menu(NSWindow* tv) {
     add(g, @"    1.5x (1920x1080)", @selector(setRes:), @"R", 1);
     add(g, @"    2x (2560x1440)", @selector(setRes:), @"R", 2);
     add(g, @"    3x (3840x2160)", @selector(setRes:), @"R", 3);
+    add(g, @"    5x (6400x3600)", @selector(setRes:), @"", 4);
+    add(g, @"    6x (7680x4320)", @selector(setRes:), @"", 5);
     [g addItem:[NSMenuItem separatorItem]];
     [g addItemWithTitle:@"Aspect ratio" action:nil keyEquivalent:@""].enabled = NO;
     add(g, @"    16:9 (original)", @selector(setAspect:), @"", aspect::kOriginal);
@@ -591,6 +604,8 @@ void install_menu(NSWindow* tv) {
     add(bloomMenu, @"100% (default)", @selector(setBloom:), @"", 100);
     add(bloomMenu, @"150%", @selector(setBloom:), @"", 150);
     add(bloomMenu, @"200%", @selector(setBloom:), @"", 200);
+    add(g, @"Depth of field", @selector(toggleDepthOfField:), @"").toolTip =
+        @"The game's blur of distant objects; off shows far islands and scenery sharply";
     NSMenuItem* hazeItem = [g addItemWithTitle:@"Horizon haze" action:nil keyEquivalent:@""];
     hazeItem.toolTip = @"The pale band low in the sky. Less haze gives a clearer, deeper blue sky.";
     NSMenu* hazeMenu = [[NSMenu alloc] initWithTitle:@"Horizon haze"];
@@ -608,6 +623,8 @@ void install_menu(NSWindow* tv) {
     add(g, @"Cloud shadows", @selector(toggleCloudShadows:), @"").toolTip =
         @"Soft shadows of the drifting sky clouds on the sea, islands and characters";
     add(g, @"16x anisotropic filtering (N)", @selector(toggleAniso:), @"N");
+    add(g, @"Anti-aliasing: Original (the game's own)", @selector(toggleFxaa:), @"").tag = render::kAaOriginal;
+    add(g, @"Anti-aliasing: Off", @selector(toggleFxaa:), @"").tag = render::kAaOff;
     add(g, @"Anti-aliasing: FXAA", @selector(toggleFxaa:), @"8").tag = render::kAaFxaa;
     add(g, @"Anti-aliasing: SMAA", @selector(toggleFxaa:), @"").tag = render::kAaSmaa;
     add(g, @"Anti-aliasing: Temporal (experimental)", @selector(toggleFxaa:), @"").tag = render::kAaTemporal;

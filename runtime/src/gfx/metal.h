@@ -145,7 +145,8 @@ bool texture_staging(const void* data, size_t size, id<MTLBuffer>* buf, NSUInteg
 
 // internal resolution (Graphics menu / R / WWHD_RES_SCALE): render targets are allocated at this
 // multiple of their guest size; a change takes effect at the next frame (targets are resized on next use)
-float res_scale();          // the factor in effect this frame
+float res_scale();          // the factor in effect this frame (less than requested where it does not fit: res_limit.h)
+float requested_res_scale(); // the factor asked for (menu, settings)
 void set_res_scale(float f);
 void latch_res_scale();     // frame boundary: apply a requested change (resolution and aspect ratio)
 // aspect ratio of the TV picture the game is drawing from the next frame on (aspect.cpp via the swap

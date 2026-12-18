@@ -12,7 +12,7 @@
 #if WWHD_DECOMP
 #include "../../t60/t60.h"
 #endif
-static constexpr float scales[]={1,1.5f,2,3};
+static constexpr float scales[]={1,1.5f,2,3,5,6};
 @interface WWVulkanStateMenu : NSObject <NSMenuDelegate>
 @end
 @implementation WWVulkanStateMenu
@@ -78,7 +78,8 @@ static constexpr float scales[]={1,1.5f,2,3};
 - (void)ao:(NSMenuItem*)i { gfxvk::set_ao_mode((int)i.tag); }
 - (void)hires:(NSMenuItem*)i { gfxvk::set_ao_hires(!gfxvk::ao_hires_enabled()); }
 - (void)aniso:(NSMenuItem*)i { gfxvk::set_aniso(!gfxvk::aniso_enabled()); }
-- (void)fxaa:(NSMenuItem*)i { render::set_aa_mode(render::aa_mode()==i.tag?render::kAaOff:(int)i.tag); }  // (tag: render::AaMode, #1033)
+// (tag: render::AaMode, #1033; choosing the checked one again goes back to Original, the game's own FXAA: #1056)
+- (void)fxaa:(NSMenuItem*)i { render::set_aa_mode(render::aa_mode()==i.tag?render::kAaOriginal:(int)i.tag); }
 - (void)sharpen:(NSMenuItem*)i { render::set_sharpen(i.tag/100.0f); }
 - (void)vibrance:(NSMenuItem*)i { render::set_vibrance(i.tag/100.0f); }
 - (void)filter:(NSMenuItem*)i { gfxvk::set_scale_filter((int)i.tag); }
@@ -97,7 +98,7 @@ static constexpr float scales[]={1,1.5f,2,3};
     if(i.action==@selector(ao:)){on=gfxvk::ao_mode()==i.tag;available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AO);}
     if(i.action==@selector(hires:)){on=gfxvk::ao_hires_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AOHires);}
     if(i.action==@selector(aniso:)){on=gfxvk::aniso_enabled();available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::Anisotropy);}
-    if(i.action==@selector(fxaa:)){on=render::aa_mode()==i.tag;available=i.tag==render::kAaTemporal?render::feature_available(render::kFeatureTAA):i.tag==render::kAaSmaa?render::feature_available(render::kFeatureSMAA):gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::FXAA);}
+    if(i.action==@selector(fxaa:)){on=render::aa_mode()==i.tag;available=i.tag==render::kAaTemporal?render::feature_available(render::kFeatureTAA):i.tag==render::kAaSmaa?render::feature_available(render::kFeatureSMAA):i.tag==render::kAaFxaa?gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::FXAA):true;}
     if(i.action==@selector(sharpen:))on=std::fabs(render::sharpen()*100.0f-i.tag)<0.5f;
     if(i.action==@selector(vibrance:))on=std::fabs(render::vibrance()*100.0f-i.tag)<0.5f;
     if(i.action==@selector(filter:)){on=gfxvk::scale_filter()==i.tag;available=gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::ScaleFilter);}
@@ -128,13 +129,17 @@ void install_graphics_menu(SDL_Window* window) {
     add(@"1920 × 1080 (1.5×)",@selector(resolution:),1);
     add(@"2560 × 1440 (2×)",@selector(resolution:),2);
     add(@"3840 × 2160 (3×)",@selector(resolution:),3);
+    add(@"6400 × 3600 (5×)",@selector(resolution:),4);
+    add(@"7680 × 4320 (6×)",@selector(resolution:),5);
     [menu addItem:NSMenuItem.separatorItem];
     add(@"AO: Original — O cycles",@selector(ao:),0);
     add(@"AO: Centre fix",@selector(ao:),1);
     add(@"AO: Centre + noise fix",@selector(ao:),2);
     add(@"AO full-size depth — M",@selector(hires:),0);
     add(@"16× anisotropic filtering — N",@selector(aniso:),0);
-    add(@"Anti-aliasing: FXAA — 8",@selector(fxaa:),1);
+    add(@"Anti-aliasing: Original (the game's own) — 8 cycles",@selector(fxaa:),render::kAaOriginal);
+    add(@"Anti-aliasing: Off",@selector(fxaa:),render::kAaOff);
+    add(@"Anti-aliasing: FXAA",@selector(fxaa:),1);
     add(@"Anti-aliasing: SMAA",@selector(fxaa:),2);
     add(@"Anti-aliasing: Temporal (experimental)",@selector(fxaa:),3);
     add(@"Sharpening: Off",@selector(sharpen:),0);

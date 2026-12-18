@@ -15,11 +15,12 @@ The GamePad screen on the Mac can stay in any mode (even *off*); the phone gets 
 Rumble works too: the game's GamePad motor runs on the controller when it has one (the Backbone One
 PlayStation Edition does), else on the phone. The GamePad speaker plays on the phone too: the Mac then
 plays the TV sound alone, as a Wii U does, so GamePad-only sounds (and everything in Off-TV Play) come
-from the phone. Turn off *GamePad sound* in the app to hear them from the Mac again. The picture needs the Metal renderer (the default on macOS).
+from the phone. Turn off *GamePad sound* in the app to hear them from the Mac again. The picture needs the Metal renderer: while this option is on, the game starts with Metal unless you chose Vulkan in
+Graphics > Renderer (then the phone gets no picture, and its settings say so).
 
 ## Use it
 
-1. **The game, on the Mac:** Settings > Controls > iPhone GamePad > **Use an iPhone as the GamePad**
+1. **The game, on the Mac:** Settings > Controls > Phone GamePad > **Use a phone as the GamePad**
    (remembered). The status line below it says *Waiting for the phone*. Allow incoming connections if
    macOS asks. (`WWHD_REMOTE_PAD=1`, or `=<port>` for another UDP port, keeps it on for one launch.)
 2. **Gyro:** Settings > Controls > Gyro... > **Device gyro (phone/tablet)**.

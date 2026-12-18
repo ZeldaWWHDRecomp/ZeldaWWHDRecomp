@@ -36,5 +36,14 @@ int main() {
     game_font::Glyphs none;
     assert(!game_font::parse_bffnt(f.data(), f.size(), none));
     assert(!game_font::name_glyphs(1));  // no game files: the full set
+    // The keyboard can have the English language ID even with an Arabic font.
+    // A loaded translation takes precedence over the cached installed font.
+    auto arabic = std::make_shared<game_font::Glyphs>();
+    arabic->insert(0x0628);
+    game_font::set_name_font(arabic);
+    assert(game_font::name_glyphs(1)->count(0x0628));
+    assert(!game_font::name_glyphs(1)->count(0x064E));
+    game_font::set_name_font(nullptr);
+    assert(!game_font::name_glyphs(1));
     puts("game_font_test: CMAP direct / table / scan, bad data, missing game passed");
 }

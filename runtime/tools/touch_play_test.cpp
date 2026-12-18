@@ -2,6 +2,7 @@
 // touch_play.h: items by tap (latch, shoot, put away, letting go), aim-only buttons, auto put-away,
 // the ZL latch (let go, next target, plain tap) and the golden rings.
 #include "mods/touch_play.h"
+#include "mods/hud_visibility.h"
 
 #include <cassert>
 #include <cstdint>
@@ -130,6 +131,70 @@ void item_tap() {
     r.read(0, c);
     c.player_status0 = 0;
     puts("touch_play: items by tap (latch, shoot, put away, never aimed, aim lost, menu, item change, controller, option, unusable) PASS");
+}
+
+// the hookshot (#1066): it shoots when its button lets go and a new press reels the chain back in, so after the
+// shot the button must stay up (the bow's re-hold reeled it back in after kShootSteps: a short chain, no pull)
+void hookshot_tap() {
+    Run r;
+    PlayContext c = play();
+    c.y_item = kItemHookshot;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == kBtnY && r.m.latched() == 1);  // a tap takes it out and holds it (readies the shot)
+    c.player_status0 = kSt0HookshotAim;
+    for (int i = 0; i < 15; i++) assert(r.read(0, c) == kBtnY);
+    // a tap shoots: Y lets go and stays up while the chain flies, the finger short or long
+    for (int i = 0; i < 40; i++) assert(r.read(kBtnY, c) == 0);
+    for (int i = 0; i < 20; i++) assert(r.read(0, c) == 0);
+    assert(r.m.aim_latched());
+    // a further tap is a short press (kTapSteps), however long the finger stays: the game readies the next shot
+    // (or, with the chain out, reels it back in, as a controller's press would), and letting go shoots
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(kBtnY, c) == kBtnY);
+    for (int i = 0; i < 20; i++) assert(r.read(kBtnY, c) == 0);
+    assert(r.read(0, c) == 0);
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(i == 0 ? kBtnY : 0, c) == kBtnY);
+    assert(r.read(0, c) == 0);
+    // B puts it away: the button is already up, nothing is held (holding it would reel the chain back in)
+    assert(r.read(kBtnB, c) == kBtnB && !r.m.aim_latched());
+    for (int i = 0; i < 5; i++) assert(r.read(0, c) == 0);
+    // Link pulled along (the aim ends): the latch lets go, the button stays up
+    c.player_status0 = 0;
+    r.read(kBtnY, c);
+    c.player_status0 = kSt0HookshotAim;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == 0);  // shot
+    c.player_status0 = 0;
+    for (uint64_t i = 0; i <= kAimLostSteps; i++) assert(r.read(0, c) == 0);
+    assert(!r.m.aim_latched());
+    // a new latch holds again until its shot
+    assert(r.read(kBtnY, c) == kBtnY && r.m.aim_latched());
+    c.player_status0 = kSt0HookshotAim;
+    assert(r.read(0, c) == kBtnY);
+    puts("touch_play: hookshot by tap (shot stays let go, later taps short presses, put away, aim end) PASS");
+}
+
+// the grappling hook (#1080): it throws when its button lets go, and a new press of X, Y or R while the rope
+// flies turns it back (d_a_himo2.cpp), so as with the hookshot its button stays up after the throw
+void grappling_hook_tap() {
+    Run r;
+    PlayContext c = play();
+    c.y_item = kItemGrapplingHook;
+    r.read(0, c);
+    assert(r.read(kBtnY, c) == kBtnY && r.m.latched() == 1);  // a tap takes it out and holds it
+    c.player_status0 = kSt0RopeAim;
+    for (int i = 0; i < 15; i++) assert(r.read(0, c) == kBtnY);
+    // a tap throws: Y lets go and stays up while the rope flies (no new press to turn it back)
+    for (int i = 0; i < 40; i++) assert(r.read(kBtnY, c) == 0);
+    for (int i = 0; i < 60; i++) assert(r.read(0, c) == 0);
+    assert(r.m.aim_latched());
+    // a further tap is a short press, as on a controller
+    for (uint64_t i = 0; i < kTapSteps; i++) assert(r.read(kBtnY, c) == kBtnY);
+    for (int i = 0; i < 20; i++) assert(r.read(kBtnY, c) == 0);
+    // Link swings (the aim ends): the latch lets go, the button stays up
+    c.player_status0 = 0;
+    for (uint64_t i = 0; i <= kAimLostSteps; i++) assert(r.read(0, c) == 0);
+    assert(!r.m.aim_latched());
+    puts("touch_play: grappling hook by tap (throw stays let go, later taps short presses, aim end) PASS");
 }
 
 void aim_only_buttons() {
@@ -285,12 +350,49 @@ void rings() {
     assert(at(kActOpen) == 3);
     puts("touch_play: golden rings (new, flicker, another, put away, again later, talks, minigames) PASS");
 }
+
+// #1051: on the boat with two items the boat doesn't allow and All-Purpose Bait (or a Hyoi Pear) on the third button,
+// the Flexible layout fell back to the full, Classic-looking pad and stayed so off the boat. Equipping the bait means
+// opening the Bait Bag, and leaving the item screen from inside it leaves the bag selector at that bag in play
+// (Off-TV Play / One screen, screen mode 2); the menu signal counted it as an open menu, so the context rules were off
+// until the item screen was left from outside a bag. A stale bag is a menu only in TV play (mode 1).
+void boat_bait_stale_bag() {
+    auto read = [](PlayContext c, bool bag_open, unsigned screen_mode) {  // as play_context.h folds hud_gate.cpp's menu in
+        GameUi ui;
+        ui.menu = bag_counts_as_menu(bag_open, screen_mode);
+        if (ui.menu) c.flags = (c.flags | kMenu) & ~kInPlay;
+        return c;
+    };
+    PlayContext c = play();
+    c.player_status0 = kSt0ShipRide;
+    c.x_item = kItemDekuLeaf, c.y_item = 0x33, c.r_item = 0x82;  // Deku Leaf, Skull Hammer, All-Purpose Bait
+    for (uint8_t bait : {uint8_t(0x82), uint8_t(0x83)}) {        // ... or a Hyoi Pear
+        c.r_item = bait;
+        const ctxbtn::Buttons b = ctxbtn::context_buttons(read(c, true, 2));
+        assert(b.active);  // the Flexible rules, not the full pad
+        assert(!b[ctxbtn::kX].shown && !b[ctxbtn::kY].shown);
+        assert(b[ctxbtn::kR].shown && b[ctxbtn::kR].kind == ctxbtn::Kind::kItem && b[ctxbtn::kR].label == bait);
+    }
+    // off the boat, the bag selector still stale: every item button again
+    PlayContext land = c;
+    land.player_status0 = 0;
+    const ctxbtn::Buttons l = ctxbtn::context_buttons(read(land, true, 2));
+    assert(l.active && l[ctxbtn::kX].shown && l[ctxbtn::kY].shown && l[ctxbtn::kR].shown);
+    // the Pro Controller (mode 0) likewise; in TV play the GamePad shows the bag through play: still a menu there
+    assert(ctxbtn::context_buttons(read(c, true, 0)).active);
+    assert(!ctxbtn::context_buttons(read(c, true, 1)).active);
+    assert(!bag_counts_as_menu(false, 1) && !bag_counts_as_menu(false, 2));
+    puts("touch_play: boat with bait and a stale bag selector keeps the Flexible rules (#1051) PASS");
+}
 }  // namespace
 
 int main() {
     item_tap();
+    hookshot_tap();
+    grappling_hook_tap();
     aim_only_buttons();
     put_away();
     zl_latch();
     rings();
+    boat_bait_stale_bag();
 }

@@ -2,7 +2,7 @@
   "format": 3,
   "id": "twwhd-randomizer-jp-v0-1",
   "base_sha256": "91183a3dffade4931490ed143620ad4fe97cef5e1d24239ab4be215d1959de8f",
-  "hooks_sha256": "3dce785f5121a8efdefc8bb4612b98a9c1460c3b8c21102b15ca904784baa5fb",
+  "hooks_sha256": "4724d2af5c6905acf1f54882c6c50f30eae844a153a4a0f7bc535736f4750559",
   "entry_point": 42904576,
   "imports_sha256": "a56776e8fbb6f29271fb2b5755e80eeb30e2b96555f45dfa30dd7bbb1679011e",
   "sections": [
@@ -245,6 +245,8 @@
     35085368,
     35088564,
     35095544,
+    35276680,
+    35277096,
     35359164,
     35372092,
     35389568,
@@ -624,6 +626,8 @@
     41240664,
     41249884,
     41288424,
+    41406552,
+    41430920,
     41447424,
     41486748,
     41521820,
@@ -1120,6 +1124,20 @@
       "end": 35097016,
       "sha256": [
         "65b3a327151083c8f0d66e7f51efdea7a78aad18a44a2d7761176b214616f321"
+      ]
+    },
+    {
+      "start": 35276236,
+      "end": 35276812,
+      "sha256": [
+        "34f11147ce59411a83bcbd804ee505a49f1791212057f3968b23009ad6039a11"
+      ]
+    },
+    {
+      "start": 35276812,
+      "end": 35277364,
+      "sha256": [
+        "8caadfbe1846fa621083b2da344da472f65603b4c7cb037623a50f5d8a88dd11"
       ]
     },
     {
@@ -2712,6 +2730,20 @@
       ]
     },
     {
+      "start": 41406552,
+      "end": 41406860,
+      "sha256": [
+        "ab3adcf8f36ed6b713cc9b81cf71e16706d1ba2fab2007f663f0bb1eb55751a1"
+      ]
+    },
+    {
+      "start": 41430920,
+      "end": 41431360,
+      "sha256": [
+        "5457eae6aff6583997242bcd32a02514d22d7dac45802b96e3ef28e79a710c5d"
+      ]
+    },
+    {
       "start": 41447424,
       "end": 41468912,
       "sha256": [
@@ -2973,7 +3005,7 @@
   ],
   "minimum_function_hash_bytes": 64,
   "guard_sha256": [
-    "eb5a1867cb1b751784bb3cf69fb30d09fc7f9f4643693928dc547b5628a4dfac",
-    "a5fb5c445fe37fe4e1615bec5e1b50386d681d00a35a4803619139a5b9d657c8"
+    "6ac9f9cad34e8140d4c91dfa47bafea685a0db314514928df44fe7630cd5ff7d",
+    "addf30a21cdd32c1eb636ad4bd4f5ed13914f224b6a722d065dd4690ddd948a6"
   ]
 }

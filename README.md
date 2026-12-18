@@ -64,8 +64,8 @@ computer (about two minutes); every later start launches the game directly.
 1. Download the zip for your system from the
    [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases) page and unzip it anywhere
    (a games folder, an external drive):
-   - **macOS**: Apple Silicon, macOS 14 or newer (Metal renderer; Vulkan through MoltenVK, included, can
-     be picked in Graphics > Renderer)
+   - **macOS**: Apple Silicon, macOS 14 or newer (Vulkan renderer through MoltenVK, included, by default;
+     Metal can be picked in Graphics > Renderer and is used while the Phone GamePad is on)
    - **Windows**: x86-64 (`windows-x86_64`, Windows 10 version 1903 or newer, or Windows 11) or arm64 (`windows-arm64`, Windows 11 on
      ARM, e.g. Snapdragon X), a GPU with Vulkan 1.3 drivers (or Vulkan 1.1 / 1.2 drivers with
      `VK_KHR_dynamic_rendering`). The arm64 zip runs natively, and only on ARM64 (its setup says so
@@ -533,11 +533,11 @@ in the **Shortcuts** menu.
 
 The **Graphics** menu in the menu bar switches fixes and enhancements while playing (the TV
 window title shows what is active and the current frame rate): 60 fps by frame interpolation
-(**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x (**R**
-cycles; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
+(**6**; 40, 90, 120 and 240 fps in the menu and the settings overlay), internal resolution 1x / 1.5x / 2x / 3x / 5x / 6x (**R**
+cycles up to 3x; the game renders at 1280x720, 2x renders at 2560x1440), anti-aliasing (Original: the game's own FXAA, Off, FXAA, SMAA or Temporal (experimental); **8** goes round them), sharpening (CAS)
 and colour saturation (Vivid), sharper text,
 ambient-occlusion mode (**O** cycles), full-size occlusion depth (**M**), full-size torchlight, 16x anisotropic
-filtering (**N**), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
+filtering (**N**), depth of field (the game's blur of distant objects), the aspect ratio, the renderer (Metal or Vulkan), **Take Screenshot** (**F10**,
 rebindable in Controls: the TV picture as a PNG at the internal resolution, without the settings
 overlay, in `~/Library/Application Support/wwhd/screenshots`; also *Open Screenshots Folder* and an
 option to save the GamePad screen too), and a frame capture for debugging (**P** or fn+F12, written to `captures/`;
@@ -546,7 +546,8 @@ between launches (macOS preferences; `defaults delete wwhd` resets them).
 
 The settings overlay's **Graphics** tab also provides experimental **Stereoscopic 3D**
 (Vulkan-only): Half SBS, Full SBS and top-and-bottom (TAB), with depth, convergence and eye-swap
-controls. Each eye renders its own geometry and camera-dependent effects; this does not use
+controls, and on Windows **LeiaSR** for glasses-free 3D monitors (Acer SpatialLabs, Samsung Odyssey 3D; the
+monitor's own software must be installed, and the game must be full screen on that monitor). Each eye renders its own geometry and camera-dependent effects; this does not use
 depth-map reprojection. The HUD, settings cursor and GamePad touch mapping follow the packed
 output. Stereo starts off. **30 FPS is recommended for stereo for now: frame pacing is
 inconsistent at higher targets**, and performance and effect correctness have not been verified
@@ -755,8 +756,8 @@ The SDK reference is [docs/mod-sdk-v2.md](docs/mod-sdk-v2.md), the mod manager i
   full screen this time instead of as it was left; that session's full screen is not remembered), `WWHD_ASPECT=16:9|window|16:10|21:9|32:9|<w:h>`,
   `WWHD_HUD_ASPECT=match|16:9|21:9|32:9` (Graphics › Constrain HUD to aspect ratio at start: the shape
   the HUD is laid out in when narrower than the picture, `match` being the picture's own; overrides the saved choice),
-  `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_SHARP_TEXT=0|1`, `WWHD_SHADOW_EDGES=0|1`, `WWHD_SHADOW_RIMS=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3`,
-  `WWHD_FXAA=0|1`, `WWHD_SMAA=0|1` (SMAA anti-aliasing), `WWHD_TAA=0|1` (temporal anti-aliasing, experimental; `WWHD_TAA_LOG=1` logs its GPU time on Vulkan), `WWHD_SHARPEN=0..1` (sharpening, 0 off), `WWHD_VIBRANCE=0..2` (colour saturation, 1 original, 1.3 Vivid), `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=40|60|90|120|240` (frame interpolation at that rate),
+  `WWHD_AUDIO_VOLUME=0..1` (the master volume the session starts at, whatever the Audio slider saved), `WWHD_AUDIO_OUTPUT=auto|tv|gamepad` (the host plays the TV's sound, plus the GamePad's in Off-TV Play: auto; or only one of them), `WWHD_SHADER_CACHE=<file>|0`, `WWHD_AO_MODE=0..2`, `WWHD_AO_HIRES=0|1`, `WWHD_FULL_LIGHT=0|1`, `WWHD_SHARP_TEXT=0|1`, `WWHD_SHADOW_EDGES=0|1`, `WWHD_SHADOW_RIMS=0|1`, `WWHD_ANISO=0|1`, `WWHD_RES_SCALE=1|1.5|2|3|5|6`,
+  `WWHD_FXAA=0|1`, `WWHD_SMAA=0|1` (SMAA anti-aliasing), `WWHD_AA_OFF=1` (Anti-aliasing Off: no smoothing at all, the game's own FXAA neither), `WWHD_TAA=0|1` (temporal anti-aliasing, experimental; `WWHD_TAA_LOG=1` logs its GPU time on Vulkan), `WWHD_SHARPEN=0..1` (sharpening, 0 off), `WWHD_VIBRANCE=0..2` (colour saturation, 1 original, 1.3 Vivid), `WWHD_QUIT_PROMPT=0` (macOS: quit without asking, also during a game), `WWHD_INTERP=1`, `WWHD_INTERP_FPS=40|60|90|120|240` (frame interpolation at that rate),
   `WWHD_INTERP_PACED=0|1` (start values for the Graphics menu; they
   override the remembered choices); `WWHD_DISPLAY_HZ=n` replaces the detected display refresh rate
   that 120/240 fps are capped to (0: no cap); `WWHD_DISPLAY_VRR=0|1` says whether the display has variable refresh
@@ -913,12 +914,14 @@ cmake -S . -B build/decomp && cmake --build build/decomp --target wwhd -j 4
 ./build/decomp/wwhd
 ```
 
-**In setup (macOS):** tick "Also build the decomp version" in the setup
-window, or run `tools/Setup in Terminal.command --decomp`. Setup builds the normal game first, then a second
-version in which the decompiled game functions run as compiled source, in the decomp build's fast mode
-(about 40 to 80 minutes more on a busy Mac, less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). It starts with Vulkan (MoltenVK), where its
-native renderer helps; the normal game keeps Metal. Start it with "Start the decomp version instead of the normal game"
-in setup, or once with `Wind Waker HD --decomp`.
+**In setup:** choose **Decomp version** under "Which version of the game to build" in the setup window, or run
+setup in a terminal with `--decomp` (`tools/Setup in Terminal.command`, `tools/setup-in-terminal.sh` or
+`tools\Setup in a console window.bat`); `--recomp` goes back to the recompiled version. Setup keeps one version at a
+time: switching runs setup again with the other choice, and the decomp's downloaded source and compiled parts stay
+cached, so switching back is quicker. It builds the decomp build's fast mode (about 40 to 80 minutes on a busy Mac,
+less on a quiet one; about 1 GB while it builds; `--decomp-plain`: the plain decomp build, for testing). On macOS it
+starts with Vulkan (MoltenVK), like the recompiled version, where its native renderer helps (Metal while the
+Phone GamePad is on, or if you chose it in Graphics › Renderer).
 
 What runs decompiled, the current status and how it is compared with the normal build:
 [docs/decomp-build.md](docs/decomp-build.md).

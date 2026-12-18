@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <cstdarg>
@@ -658,7 +659,7 @@ static void test_pairing_waits_for_saved() {
     Server second(cb, "Test-Mac", &fresh);
     assert(second.start(0));
     Phone other(second.port());
-    Hello n{22, "New iPhone", ""};
+    Hello n{22, "", ""};  // no name: the computer shows "Phone"
     n.id[0] = 0x33;
     other.send(encode_hello(n));
     assert(other.silent(300));
@@ -667,6 +668,8 @@ static void test_pairing_waits_for_saved() {
     uint8_t buf[256];
     const ssize_t got = recv(other.s, buf, sizeof buf, 0);
     assert(got > 0 && parse_pairing(buf, size_t(got)) && shown == 1);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    assert(fresh.pending(uint64_t(ms.count())) && fresh.pending(uint64_t(ms.count()))->name == "Phone");
     second.stop();
 }
 

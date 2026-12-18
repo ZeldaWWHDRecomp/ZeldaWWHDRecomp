@@ -89,6 +89,7 @@ const Backend& vulkan_backend() {
         b.request_capture = gfxvk::request_capture;
         b.shutdown = gx2::shutdown_vulkan_caches;
         b.res_scale = gfxvk::requested_res_scale;
+        b.drawn_res_scale = gfxvk::res_scale;
         b.set_res_scale = gfxvk::set_res_scale;
         b.ao_mode = gfxvk::ao_mode;
         b.set_ao_mode = gfxvk::set_ao_mode;

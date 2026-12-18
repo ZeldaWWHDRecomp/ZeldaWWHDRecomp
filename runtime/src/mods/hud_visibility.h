@@ -14,6 +14,15 @@ struct GameUi {
     bool menu = false;     // a game menu: pause/start menu, item and collection screens, map, options
 };
 
+// The item screen's bag selector (SCENE-ingame_ui +0x17c, its +0x54: 0..2 one of the Spoils, Bait or Delivery Bag
+// windows, 3 none) counts as a menu only in TV play (the game's screen mode 1, hdInputManager +0x1D0), where the
+// GamePad shows the item screen through play. Elsewhere (Off-TV Play, One screen, the Pro Controller) the game shows
+// its item screen only in its menu state, and leaving the menu from inside a bag leaves the selector where it was
+// (only requestOutAll and finishSaveWindow put it back to 3): a stale bag there held the touch controls on the full,
+// Classic-looking pad until the item screen was left from outside a bag (#1051), as it held the mouse camera (#958,
+// gfx/auto_pip.h gamepad_touch_menu_state).
+inline bool bag_counts_as_menu(bool bag_open, unsigned screen_mode) { return bag_open && screen_mode == 1; }
+
 // The HUDs sit in the middle of the picture, so anything the game puts over gameplay hides them.
 inline bool game_ui_hides_hud(const GameUi& ui) { return ui.event || ui.message || ui.menu; }
 
