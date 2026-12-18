@@ -1,3 +1,4 @@
+#include "leiasr_present.h"
 #include "gamepad_backdrop_demand.h"
 #include "gamepad_backdrop.h"
 #include "gamepad_backdrop_present.h"
@@ -479,6 +480,11 @@ std::vector<char> hidden_quads(const std::vector<ComposeQuad>& quads,VkExtent2D 
  }
  return hidden;
 }
+// LeiaSR: the two eyes are side by side in the picture given to the weaver (and in screenshots); everything else
+// composed while the mode is on shows the left eye alone.
+bool leiaPair=false;
+struct LeiaPair { LeiaPair(){leiaPair=true;} ~LeiaPair(){leiaPair=false;} };
+bool eyes_packed() { return stereo::frame.mode!=stereo::Off&&(stereo::frame.mode!=stereo::LeiaSR||leiaPair); }
 // draw the quads into `view` (cleared to black first); `layout` is the target image's current layout
 void compose(VkImage image,VkImageView view,VkImageLayout& layout,VkExtent2D extent,VkFormat format,
              const std::vector<ComposeQuad>& quads,VkImageLayout finalLayout,int filter,bool fxaa,ImDrawData* overlay=nullptr,ResourceUse* use=nullptr,bool hdrOutput=false,
@@ -589,7 +595,7 @@ void compose(VkImage image,VkImageView view,VkImageLayout& layout,VkExtent2D ext
  record::vkCmdSetScissor(cmd,0,1,&scissor);
  if(gamepadOverlay)overlay_draw(gamepadOverlay,cmd,format,extent,targetLinear,-1,whiteScale);
  if(overlay) {
-  if (overlay == overlayDraw && overlayFrame.stereo_packed(stereo::frame.mode != stereo::Off, bool(stereoRight.scan))) {
+  if (overlay == overlayDraw && overlayFrame.stereo_packed(eyes_packed(), bool(stereoRight.scan))) {
    overlay_draw(overlay,cmd,format,extent,targetLinear,0,whiteScale);
    overlay_draw(overlay,cmd,format,extent,targetLinear,1,whiteScale);
   } else overlay_draw(overlay,cmd,format,extent,targetLinear,-1,whiteScale);
@@ -918,24 +924,25 @@ static void add_gamepad_backdrop(std::vector<ComposeQuad>& quads,VkExtent2D targ
  insert_backdrop_bars(quads,index,bars);
 }
 std::vector<ComposeQuad> screen_quads(Screen& screen,VkExtent2D target,int& filter) {
- if (&screen != &R.tv || stereo::frame.mode == stereo::Off) {
+ if (&screen != &R.tv || !eyes_packed()) {
   auto quads=screen_quads_mono(screen,target,filter);add_gamepad_backdrop(quads,target);return quads;
  }
  // A selected stereo mode must never silently present a mono frame.
  // Wait for both eye scan buffers to be available.
  if (!stereoRight.scan) return {};
  auto logical = target;
- if (stereo::frame.mode == stereo::FullSBS) logical.width = std::max(1u,target.width/2);
+ const bool fullWidth=stereo::frame.mode==stereo::FullSBS||stereo::frame.mode==stereo::LeiaSR;
+ if (fullWidth) logical.width = std::max(1u,target.width/2);
  auto mono = screen_quads_mono(screen,logical,filter);
  add_gamepad_backdrop(mono,logical);
  std::vector<ComposeQuad> result;
  for (int eye=0;eye<2;++eye) for (auto q:mono) {
   if (q.image == screen.scan.get() && (eye != int(stereo::frame.swap))) q.image = stereoRight.scan.get();
   if (q.clipped) {
-   if(stereo::frame.mode==stereo::FullSBS)q.clip.x+=eye*logical.width;
+   if(fullWidth)q.clip.x+=eye*logical.width;
    else { auto r=stereo::pack({q.clip.x,q.clip.y,q.clip.w,q.clip.h},float(target.width),float(target.height),stereo::frame.mode,eye);q.clip={r.x,r.y,r.w,r.h}; }
   }
-  if (stereo::frame.mode == stereo::FullSBS) q.box.x += eye * logical.width;
+  if (fullWidth) q.box.x += eye * logical.width;
   else {
    auto r=stereo::pack({q.box.x,q.box.y,q.box.w,q.box.h},float(target.width),float(target.height),stereo::frame.mode,eye);
    q.box={r.x,r.y,r.w,r.h};
@@ -973,14 +980,32 @@ bool draw_present_screen(Screen& screen,uint32_t imageIndex) {
   set_graphics_feature_available(GraphicsFeature::ScaleFilter,linear);
  }
  if(fxaa_enabled()&&!linear)exception_report::raise("FXAA requires linear scan-buffer filtering");
- int filter=0;auto quads=screen_quads(screen,screen.swapExtent,filter);
+ int filter=0;Surface* woven=nullptr;
+#ifdef _WIN32
+ // A glasses-free 3D monitor: both eyes side by side, woven for the panel, and the result 1:1 into the window.
+ // Not possible now (no runtime, the window on another monitor): the left eye alone, below.
+ if(&screen==&R.tv&&stereo::frame.mode==stereo::LeiaSR&&stereoRight.scan)if(Surface* pair=leiasr_begin(screen)) {
+  {
+   LeiaPair both;
+   const VkExtent2D extent{pair->width,pair->height};
+   auto eyes=screen_quads(screen,extent,filter);
+   compose(pair->image,pair->view,pair->layout,extent,pair->fmt.pixel,eyes,VK_IMAGE_LAYOUT_GENERAL,filter,fxaa_enabled(),
+           screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height),&pair->use);
+  }
+  woven=leiasr_weave();filter=0;
+ }
+#endif
+ std::vector<ComposeQuad> quads;
+ if(woven) {
+  ComposeQuad q;q.image=woven;q.box={0,0,float(woven->width),float(woven->height)};quads.push_back(q);
+ } else quads=screen_quads(screen,screen.swapExtent,filter);
  // Inspect actual guest quads, including GamePad PiP and the second stereo eye, not
  // the FP16 intermediate used for PQ encoding. Unknown/float formats need Peak metadata.
  screen.hdrScanBounded=std::all_of(quads.begin(),quads.end(),[](const ComposeQuad& q) {
   return q.solid || !q.image || q.box.w<=0 || q.box.h<=0 || bounded_color_format(q.image->fmt.pixel);
  });
  screen.hdrCompositionReady=true;
- auto* overlay=screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height);
+ auto* overlay=woven?nullptr:screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height);  // (in the pair already)
  if(screen.hdrPq) {
   // HDR10: compose and blend in linear FP16 scRGB exactly as for scRGB output, then
   // encode the whole picture to PQ (blending PQ-encoded values would not be linear).
@@ -1173,7 +1198,9 @@ bool record_screenshot(Screen& screen,Buffer& buffer,uint32_t& width,uint32_t& h
  if(!screen.scan||!screen.scan->image||!sampleable(*screen.scan))return false;
  const auto display=scan_display_extent(screen);
  width=display.width;height=display.height;
- if(&screen==&R.tv&&stereo::frame.mode==stereo::FullSBS)width*=2;
+ // (LeiaSR: the pair itself; the woven picture is only right on the panel, at its size)
+ LeiaPair both;
+ if(&screen==&R.tv&&(stereo::frame.mode==stereo::FullSBS||stereo::frame.mode==stereo::LeiaSR))width*=2;
  if(!width||!height)return false;
  const bool srgb=screen.scanSrgb;
  Surface target;target.width=width;target.height=height;target.format=srgb?0x41a:0x1a;target.fmt=format_info(target.format,false);

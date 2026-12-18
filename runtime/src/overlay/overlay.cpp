@@ -75,6 +75,7 @@
 #include "text_entry.h"
 #include "../aspect.h"
 #include "gfx/stereo.h"
+#include "gfx/vulkan/leiasr.h"
 #include "gfx/hdr.h"
 #include "../crashrec.h"
 #include "../game_languages.h"
@@ -1263,10 +1264,22 @@ void tab_graphics() {
 #ifdef WWHD_HAS_VULKAN
     if (render::g_backend->api == render::Api::Vulkan) {
         heading("Stereoscopic 3D (experimental)");
+#if WWHD_LEIASR
+        const char* modes[] = {"Off", "Half SBS", "Full SBS", "Top and bottom (TAB)", "LeiaSR (glasses-free 3D monitor)"};
+#else
         const char* modes[] = {"Off", "Half SBS", "Full SBS", "Top and bottom (TAB)"};
+#endif
         int mode = stereo::requestedMode.load();
-        if (ImGui::Combo("3D output", &mode, modes, stereo::Count))
+        if (ImGui::Combo("3D output", &mode, modes, int(std::size(modes))))
             post_changed([mode] { stereo::set_mode(mode); hostui::set("stereoMode", std::to_string(mode)); });
+#if WWHD_LEIASR
+        if (mode == stereo::LeiaSR) {
+            if (const char* text = leiasr::status_text(); *text) note("%s", text);
+            help("For Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with the "
+                 "monitor's software. Each eye is drawn at the full resolution and follows your eye position. Use full screen "
+                 "on the 3D monitor at its native resolution; on other monitors the picture stays 2D.");
+        }
+#endif
         float depth = stereo::requestedDepth.load(), convergence = stereo::requestedConvergence.load();
         if (ImGui::SliderFloat("3D depth", &depth, 0.0f, 5.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp))
             post_changed([depth] { stereo::set_depth(depth); hostui::set("stereoDepth", std::to_string(depth)); });
