@@ -332,6 +332,15 @@ PipelineBuildResult build_pipeline_async(const GraphicsPipelineState& state,
         if (presentationError) std::rethrow_exception(presentationError);
         if (presentWhilePending) presentWhilePending();
       });
+      // test switch WWHD_TEST_SLOW_UTILITY_PIPELINE_MS=n: a utility pipeline (shadow upsample, depth copy, ...) takes
+      // at least n ms, as a cold compile on a slow GPU does (issue #1091: the waits that present in between)
+      static const int slowMs = [] { const char* e = std::getenv("WWHD_TEST_SLOW_UTILITY_PIPELINE_MS"); return e ? std::atoi(e) : 0; }();
+      if (slowMs > 0 && presentWhilePending)
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(slowMs);
+             std::chrono::steady_clock::now() < until && !presentationError;) {
+          try { presentWhilePending(); } catch (...) { presentationError = std::current_exception(); }
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
       if (presentationError) {
         if (result.pipeline) vkDestroyPipeline(compiler().device, result.pipeline, nullptr);
         std::rethrow_exception(presentationError);

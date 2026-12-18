@@ -103,6 +103,12 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
+  Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
+  (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
+  first, and when the small pass behind it needed its pipeline compiled, the renderer showed the last finished frame
+  while it waited, which ended the draw's command buffer in the middle; the draw then used resources of the finished
+  one. A draw now waits for such a pipeline without showing a frame in between.
 - **Metal: the game's own anti-aliasing works** (#1056). On the Metal renderer the game's FXAA pass left the picture as
   it was, so edges (Link, the King of Red Lions, arrows) were harder than on the Vulkan renderer and on the Wii U. The
   pass reads other pixels of the picture it draws into, and Metal read only the pixel being drawn; such a draw now reads

@@ -191,9 +191,22 @@ void completed_scan_retention_check() {
  R.tv.buildingScan = std::make_unique<Surface>(std::move(next.s));
  next.s = {};
  R.tv.buildingScanDirty = true; R.tv.buildingScanSrgb = false;
+ // issue #1091: while a draw holds its descriptor sets (PendingPresentHold, draw.cpp) a pending pipeline must not
+ // present: that submits and activates the next slot, and the draw would bind the old slot's sets in the new one
+ const auto activation = R.submissions[R.activeSubmission].activation;
+ {
+  PendingPresentHold hold;
+  begin_pipeline_pending_frame();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  present_completed_frame_while_pipeline_pending();
+ }
+ require(R.submissions[R.activeSubmission].activation == activation,
+         "a pending presentation inside a draw's descriptor binding changed the submission slot (#1091)");
  begin_pipeline_pending_frame();
  std::this_thread::sleep_for(std::chrono::milliseconds(20));
  present_completed_frame_while_pipeline_pending();
+ require(R.submissions[R.activeSubmission].activation != activation,
+         "pending presentation without a hold did not submit (the #1091 check above proves nothing)");
  require(R.frame == frame, "repeated presentation advanced guest frame state");
  require(read_image(*R.tv.scan, VK_IMAGE_ASPECT_COLOR_BIT, 4) == original,
          "pending presentation exposed or modified the next scan image");
@@ -212,7 +225,7 @@ void completed_scan_retention_check() {
   write_rgba_png(std::string(path) + "/repeated.png", 64, 64, repeated);
   write_rgba_png(std::string(path) + "/resumed.png", 64, 64, compose_offscreen(R.tv, 64, 64, false));
  }
- fprintf(stderr, "[renderer smoke] pending presentation retained completed pixels; next scan published only at swap\n");
+ fprintf(stderr, "[renderer smoke] pending presentation retained completed pixels, held back inside a draw's descriptor binding (#1091); next scan published only at swap\n");
 }
 void upload_arena_check() {
  const uint64_t before=draw_counters().uploadAllocations;
