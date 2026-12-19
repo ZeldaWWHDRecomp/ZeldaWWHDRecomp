@@ -3077,9 +3077,39 @@ void clear_depth_stencil(const uint32_t*,uint32_t db,float depth,uint32_t stenci
     // 60 fps (generated, reproj.cpp): a second 3D pass of the frame keeps the first one's depth (only while on)
     const bool framegen=reproj::enabled()&&(flags&1);
     if(framegen)reproj::depth_clearing(s);
-    end_encoder();transition_image(s,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkClearDepthStencilValue value{depth,stencil};VkImageSubresourceRange range{aspects,0,1,first,num};
-    record::vkCmdClearDepthStencilImage(command_buffer(),s->image,s->layout,&value,1,&range);mark_gpu_written(s);
+    VkClearDepthStencilValue value{depth,stencil};
+    end_encoder();
+    if(!R.renderPasses&&s->imageType==VK_IMAGE_TYPE_2D) {
+        // Issue #836: cleared as an attachment, each layer in a pass of its own. After vkCmdClearDepthStencilImage on a
+        // layer of the sun's shadow map, an RX 9070 XT (RDNA 4, Windows) hangs in the depth-only pass that draws into
+        // it (device lost). The render-pass path (drivers without dynamic rendering) keeps the transfer clear: its
+        // cache has no depth CLEAR variant (pass.cpp).
+        transition_image(s,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        for(uint32_t layer=first;layer<first+num;++layer) {
+            VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            d.imageView=layer_view(s,layer);d.imageLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            d.storeOp=VK_ATTACHMENT_STORE_OP_STORE;d.clearValue.depthStencil=value;
+            VkRenderingAttachmentInfo st=d;  // an aspect the game does not clear keeps its contents
+            d.loadOp=aspects&VK_IMAGE_ASPECT_DEPTH_BIT?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_LOAD;
+            st.loadOp=aspects&VK_IMAGE_ASPECT_STENCIL_BIT?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_LOAD;
+            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ri.renderArea.extent={s->extent.width,s->extent.height};ri.layerCount=1;
+            ri.pDepthAttachment=&d;ri.pStencilAttachment=s->fmt.stencil?&st:nullptr;
+            auto cmd=command_buffer();
+            begin_pass(cmd,ri,[&] {
+                PassBegin pass;pass.formats.depth=s->fmt.pixel;pass.formats.stencil=s->fmt.stencil;pass.layouts[8]=s->layout;
+                return pass;
+            });
+            end_pass(cmd);
+        }
+    } else {
+        transition_image(s,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkImageSubresourceRange range{aspects,0,1,first,num};
+        record::vkCmdClearDepthStencilImage(command_buffer(),s->image,s->layout,&value,1,&range);
+    }
+    mark_gpu_written(s);
     if(framegen)reproj::depth_cleared(s);
 }
 // ---------------------------------------------------------------- write-back to guest memory

@@ -112,6 +112,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Vulkan: no more "device lost" at sea on an RX 9070 XT** (#836). The game could freeze for a few seconds and close, most
+  often on the Great Sea and at any frame rate. The renderer cleared the sun's shadow map with a transfer command, and
+  that card hangs in the pass that draws into it afterwards. Depth buffers are now cleared as a rendering pass begins;
+  the picture does not change. Drivers without dynamic rendering keep the old clear.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
