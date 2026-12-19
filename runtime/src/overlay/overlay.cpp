@@ -733,6 +733,9 @@ void tab_saves() {
         note("%s", paths.c_str());
     }
     note("States folder: %s", ss::states_dir().c_str());
+    if (const std::string synced = ss::synced_states_dir(); !synced.empty())
+        note("Synced save states: %s (%s)", synced.c_str(),
+             ss::state_sync_mode() == 1 ? "manual slots 1-5" : "manual slots, Last session and auto saves");
     if (features.full_states) {
         bool fs;
         if (check("Full save states (large, contain game data, don't share) - for debugging", full, &fs, !ss::full_states_forced()))
@@ -769,9 +772,32 @@ void tab_saves_folder() {
     if (ImGui::Button("Back to default")) save_folder::choose("");
     ImGui::EndDisabled();
     help("Keeps your save in a folder you choose, for example in OneDrive, Dropbox, iCloud Drive or Google Drive, so the "
-         "cloud app keeps it the same on your computers. Only the save goes there: save states and settings stay on this "
-         "computer. The change takes effect the next time you start the game. Close the game on one computer before "
-         "playing on another.");
+         "cloud app keeps it the same on your computers. The change takes effect the next time you start the game. Close "
+         "the game on one computer before playing on another.");
+    const bool canSyncStates = !v.chosen.empty();
+    ImGui::BeginDisabled(!canSyncStates);
+    int stateSync = v.state_sync;
+    if (combo("Save states sync", &stateSync, "No sync\0Manual save slots only\0Manual and autosaved states\0"))
+        save_folder::set_state_sync(stateSync);
+    ImGui::EndDisabled();
+    help("Also keeps portable save states in the save folder, under states/: Manual save slots only (slots 1-5), or with "
+         "Last session and Auto save 1-3 too. Full save states, screenshots and settings stay on this computer. Takes effect "
+         "the next time you start the game and needs a save folder chosen above. If the chosen folder has no save states yet, "
+         "your local states are copied there (the local files stay). Turning sync off copies synced states back to your "
+         "local states folder when they are newer (the copies they replace stay in state-backups).");
+    if (v.state_sync > 0 && canSyncStates && (v.pending || ss::state_sync_mode() != v.state_sync)) {
+        std::string states_path = v.chosen;
+        while (!states_path.empty() && (states_path.back() == '/' || states_path.back() == '\\')) states_path.pop_back();
+        states_path += "/states";
+        note("From the next start: save states sync is %s in %s. Close the game and open it again to apply it and "
+             "copy your local save states there (local copies stay; a folder that already has save states is left alone; "
+             "switching to manual and autosaved states also copies the newly synced kinds).",
+             v.state_sync == 1 ? "manual save slots only" : "manual and autosaved states", states_path.c_str());
+    } else if (v.state_sync == 0 && ss::state_sync_mode() != 0) {
+        note("From the next start: save states sync is off. Close the game and open it again to apply it; synced save "
+             "states are copied back to your local states folder when they are newer (the copies they replace stay in "
+             "state-backups).");
+    }
 }
 
 void tab_saves_screenshots() {

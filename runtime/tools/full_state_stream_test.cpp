@@ -64,6 +64,52 @@ int main() {
     assert(setenv("WWHD_STATE_DIR",directory.string().c_str(),1)==0);
 #endif
     struct Cleanup {std::filesystem::path path;~Cleanup(){std::filesystem::remove_all(path);}} cleanup{directory};
+    // Portable state sync moves only the synced kinds; full states, screenshots and temporary files stay local.
+    {
+        const auto cloud = directory / "cloud-states";
+        const auto text = [](const std::filesystem::path& p) { return p.string(); };
+        ss::set_cloud_states(std::string(), 0);
+        assert(ss::synced_states_dir().empty() && ss::state_sync_mode() == 0);
+        assert(ss::slot_path(1, pstate::kExtension) == text(directory / "slot1.wwstate"));
+        assert(ss::slot_path(ss::convenience::kLastSessionSlot, pstate::kExtension) ==
+               text(directory / "last_session.wwstate"));
+        assert(ss::slot_path(ss::convenience::kAutoSaveBase + 1, pstate::kExtension) ==
+               text(directory / "autosave" / "autosave1.wwstate"));
+        ss::set_cloud_states(cloud.string(), 1);
+        assert(ss::synced_states_dir() == cloud.string() && ss::state_sync_mode() == 1);
+        for (int i = 1; i <= 5; ++i) {
+            const auto name = "slot" + std::to_string(i);
+            const auto portable = ss::slot_path(i, pstate::kExtension);
+            assert(portable == text(cloud / (name + ".wwstate")));
+            assert(ss::mod_progress_path(portable) == text(cloud / (name + ".wwstate.records")));
+            assert(ss::slot_path(i) == text(directory / (name + ".bin")));
+            assert(ss::slot_path(i, "png") == text(directory / (name + ".png")));
+            assert(ss::slot_path(i, "tmp") == text(directory / (name + ".tmp")));
+        }
+        assert(ss::slot_path(ss::convenience::kLastSessionSlot, pstate::kExtension) ==
+               text(directory / "last_session.wwstate"));
+        assert(ss::slot_path(ss::convenience::kAutoSaveBase + 1, pstate::kExtension) ==
+               text(directory / "autosave" / "autosave1.wwstate"));
+        ss::set_cloud_states(cloud.string(), 2);
+        assert(ss::synced_states_dir() == cloud.string() && ss::state_sync_mode() == 2);
+        const auto last = ss::slot_path(ss::convenience::kLastSessionSlot, pstate::kExtension);
+        assert(last == text(cloud / "last_session.wwstate"));
+        assert(ss::mod_progress_path(last) == text(cloud / "last_session.wwstate.records"));
+        for (int n = 1; n <= 3; ++n) {
+            const auto name = "autosave" + std::to_string(n);
+            const auto portable = ss::slot_path(ss::convenience::kAutoSaveBase + n, pstate::kExtension);
+            assert(portable == text(cloud / "autosave" / (name + ".wwstate")));
+            assert(ss::mod_progress_path(portable) == text(cloud / "autosave" / (name + ".wwstate.records")));
+        }
+        assert(ss::slot_path(1) == text(directory / "slot1.bin"));
+        assert(ss::slot_path(1, "png") == text(directory / "slot1.png"));
+        assert(ss::slot_path(1, "tmp") == text(directory / "slot1.tmp"));
+        assert(ss::slot_path(ss::convenience::kLastSessionSlot, "bin") == text(directory / "last_session.bin"));
+        assert(ss::slot_path(ss::convenience::kLastSessionSlot, "png") == text(directory / "last_session.png"));
+        ss::set_cloud_states(std::string(), 0);
+        assert(ss::synced_states_dir().empty() && ss::state_sync_mode() == 0);
+        assert(ss::slot_path(1, pstate::kExtension) == text(directory / "slot1.wwstate"));
+    }
     constexpr uint32_t base=0x10000000;
     std::vector<uint8_t> memory(4*ss::kMemoryChunk), restored(memory.size(),0xcc);
     for(size_t i=0;i<ss::kMemoryChunk;++i)memory[i]=uint8_t(1+i%31);

@@ -102,6 +102,7 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "crashrec.h"
 #include "portable_state.h"
 #include "portable_restart.h"
+#include "state_files.h"
 #include "fixed_seed.h"
 #include "hle/os_time.h"
 #include "state_memory.h"
@@ -154,6 +155,9 @@ mods::save_profile::Selection g_save_profile;
 mods::save_profile::Paths g_save_profile_paths;
 bool g_save_profile_configured=false,g_profile_state_dir_used=false;
 std::string g_profile_state_directory;
+// Chosen save folder's states/ (set by main after save_folder::startup) and the sync mode.
+std::string g_cloud_states_directory;
+int g_cloud_state_sync = 0;
 mods::save_profile::StateIdentity current_profile_identity() {
     return {g_save_profile.namespace_key(),g_save_profile.owner,g_save_profile.fingerprint};
 }
@@ -327,6 +331,24 @@ std::string state_dir() {
 }
 bool is_auto(int slot) { return slot > crashrec::kAutoBase && slot <= crashrec::kAutoBase + crashrec::kAutoSlots; }
 namespace conv = convenience;
+static_assert(state_files::kManualSlots == kSlots, "portable state slots must match state_files.h");
+static_assert(state_files::kAutoSaves == conv::kAutoSaves, "auto save slots must match state_files.h");
+// Synced portable slots live in the chosen save folder's states/; everything else stays local.
+bool slot_synced(int slot) {
+    if (g_cloud_states_directory.empty() || g_cloud_state_sync <= 0) return false;
+    if (slot >= 1 && slot <= kSlots) return state_files::sync_manual(slot, g_cloud_state_sync);
+    if (slot == conv::kLastSessionSlot) return state_files::sync_last_session(g_cloud_state_sync);
+    if (conv::is_auto_save(slot)) return state_files::sync_auto(slot - conv::kAutoSaveBase, g_cloud_state_sync);
+    return false;
+}
+std::string portable_state_dir(int slot) {
+    if (slot_synced(slot)) {
+        std::error_code ec;
+        std::filesystem::create_directories(g_cloud_states_directory, ec);
+        return g_cloud_states_directory;
+    }
+    return state_dir();
+}
 std::string slot_label(int slot) {
     if(slot==-1)return "Editor state";
     if (slot == conv::kLastSessionSlot) return "Last session";
@@ -334,15 +356,19 @@ std::string slot_label(int slot) {
     return is_auto(slot) ? "Automatic state " + std::to_string(slot - crashrec::kAutoBase) : "Slot " + std::to_string(slot);
 }
 std::string slot_path(int slot, const char* ext = "bin") {
+    const std::string extension = ext ? ext : "bin";
+    // Only the portable state file follows the cloud folder; full states, screenshots and temporary
+    // files of full states stay in the local states folder.
+    const std::string dir = extension == state_files::kExtension ? portable_state_dir(slot) : state_dir();
     // the convenience slots (save_convenience.h) hold portable states only
-    if (slot == conv::kLastSessionSlot) return state_dir() + "/last_session." + ext;
+    if (slot == conv::kLastSessionSlot) return dir + "/" + state_files::kLastSessionBase + "." + extension;
     if (conv::is_auto_save(slot)) {
         std::error_code ec;
-        std::filesystem::create_directories(state_dir() + "/autosave", ec);
-        return state_dir() + "/autosave/autosave" + std::to_string(slot - conv::kAutoSaveBase) + "." + ext;
+        std::filesystem::create_directories(dir + "/" + state_files::kAutoSubdir, ec);
+        return dir + "/" + state_files::kAutoSubdir + "/" + state_files::auto_base(slot - conv::kAutoSaveBase) + "." + extension;
     }
-    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + ext;  // crashrec.cpp
-    return state_dir() + "/slot" + std::to_string(slot) + "." + ext;
+    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + extension;  // crashrec.cpp
+    return dir + "/" + state_files::manual_base(slot) + "." + extension;
 }
 
 void build_uuid(uint8_t out[16]) {
@@ -1558,6 +1584,15 @@ bool write_text(const std::string& path, const std::string& text) {
 // right after capture_portable, so the mod progress is that same moment's. Both are written to temporary files
 // first: when either fails, the slot keeps its previous pair. Without story mods a file left beside the slot is
 // removed (it would belong to another state anyway).
+// A cloud app can hold a file open right when the rename lands (Windows): retry for about a second.
+bool replace_retry(const std::string& from, const std::string& to, int tries = 10, int wait_ms = 100) {
+    for (int i = 0; i < tries; i++) {
+        if (host::replace_file(from, to)) return true;
+        if (i + 1 < tries) std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+    }
+    return false;
+}
+
 bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
     std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
     if (text.empty()) return false;
@@ -1570,14 +1605,14 @@ bool write_portable(const std::string& path, const pstate::State& s, std::string
         why = "cannot write " + tmp;
         return false;
     }
-    if (!host::replace_file(tmp, path)) {
+    if (!replace_retry(tmp, path)) {
         remove(tmp.c_str());
         if (with_mods) remove(records_tmp.c_str());
         why = "write failed";
         return false;
     }
     if (with_mods) {
-        if (!host::replace_file(records_tmp, records)) {
+        if (!replace_retry(records_tmp, records)) {
             remove(records_tmp.c_str());
             why = "the mod progress could not be written";
             LOG("[savestate] %s: %s", records.c_str(), why.c_str());
@@ -2259,6 +2294,18 @@ void set_save_profile(const mods::save_profile::Selection& selected,const mods::
 }
 
 std::string states_dir() { return state_dir(); }
+void set_cloud_states(const std::string& dir, int mode) {
+    mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
+    if (dir.empty() || mode == 0) {
+        g_cloud_states_directory.clear();
+        g_cloud_state_sync = 0;
+        return;
+    }
+    g_cloud_states_directory = dir;
+    g_cloud_state_sync = mode;
+}
+std::string synced_states_dir() { return g_cloud_states_directory; }
+int state_sync_mode() { return g_cloud_states_directory.empty() ? 0 : g_cloud_state_sync; }
 
 // ---- conveniences (save_convenience.h) ----
 namespace {
@@ -2373,7 +2420,7 @@ bool last_session_from_auto_save(const std::string& why) {
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         if (!in || bytes.empty() || !out) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
     }
-    if (!host::replace_file(tmp, target)) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    if (!replace_retry(tmp, target)) { remove(tmp.c_str()); LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
     LOG("[savestate] Last session written from %s (Link's place couldn't be saved at the quit: %s)", slot_label(slot).c_str(), why.c_str());
     return true;
 }
