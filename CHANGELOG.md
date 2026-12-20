@@ -154,6 +154,13 @@ what is on `devel` and not released yet (also in the
 - **Touch controls: the bait button stays on the boat** (#1051). With the Flexible layout, an item button holding
   All-Purpose Bait or a Hyoi Pear no longer disappears while sailing: the game lets you use both on the boat, and the
   list of items allowed there had left them out.
+- **Android touch controls: the layout editor no longer closes the app, and its bar can move out of the way** (#1104).
+  Exporting or importing layouts, or pulling down the notification shade, while the editor was open closed the app
+  (an export left an empty file): the editor closed itself whenever the game lost the focus, and removed its bar
+  while Android was still telling the views about it. The editor now stays open while the file picker, a dialog or
+  the shade has the focus, so an export or import comes back into it. The editor's bar has **Bar to bottom** /
+  **Bar to top** and **Hide bar** (a small **Show the editor bar** button brings it back); controls stay clear of only
+  the part of the screen the bar covers, so they can go right up to the top edge.
 - **Dungeon map: no more crash on the boss's floor (#1055, decomp version).** With the compass, choosing the floor
   the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
   game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
