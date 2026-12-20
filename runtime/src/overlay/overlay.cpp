@@ -4051,7 +4051,7 @@ void tab_audio() {
         const char* label;
         const char* help;
     } kSounds[] = {
-#define WWHD_SOUND_HELP " Applies immediately (a sound already playing once keeps its volume) and is remembered. Master volume also applies."
+#define WWHD_SOUND_HELP " A sound that is already playing keeps its volume; loops and music change right away. Remembered; Master volume also applies."
         {audio::Sound::kMusic, "Music", "The game's music: the islands, dungeons, battles and cutscenes." WWHD_SOUND_HELP},
         {audio::Sound::kEffects, "Sound effects", "Everything that is not music, a voice or ambience: Link's actions, enemies, objects, items and menus." WWHD_SOUND_HELP},
         {audio::Sound::kVoices, "Voices", "Link's, the characters' and the creatures' voices (enemies and animals too)." WWHD_SOUND_HELP},

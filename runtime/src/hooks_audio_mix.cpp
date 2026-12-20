@@ -50,10 +50,10 @@ float scaled(uint32_t bits, float factor) { return u32_as_f32(bits) * factor; }
 
 // ---- JAudio: effects
 
-constexpr uint32_t kSeCategoryVolume = 0x104B501C;  // be<f32>* seCategoryVolume, 8 categories
-constexpr uint32_t kSeSequenceHandle = 0x104B5018;  // JAISound* audioSeSequenceHandle
-constexpr uint32_t kBridgeArchive = 0x0202C54C;     // hdBridgeArchive()
-constexpr uint32_t kBridgeLookupName = 0x0202B87C;  // hdBridgeLookupName(archive, id) -> name
+// Game addresses are written in place, inside GC() / GD(), so each build maps them (test_coverage):
+// 0x104B501C be<f32>* seCategoryVolume (8 categories), 0x104B5018 JAISound* audioSeSequenceHandle,
+// 0x0202C54C hdBridgeArchive(), 0x0202B87C hdBridgeLookupName(archive, id) -> name,
+// 0x104B5094 SeqUpdateData* seqTrackInfo.
 constexpr uint32_t kSoundId = 8;                    // JAISound::mSoundID
 constexpr int kSeCategories = 8;
 
@@ -64,10 +64,10 @@ uint8_t g_effect_kind[0x10000];  // Sound + 1; 0: not looked up yet (game thread
 Sound effect_kind(Cpu* c, uint32_t id) {
     if (id > 0xFFFF) return Sound::kEffects;
     if (uint8_t known = g_effect_kind[id]) return Sound(known - 1);
-    const uint32_t archive = guest_call(c, GC(kBridgeArchive));
+    const uint32_t archive = guest_call(c, GC(0x0202C54C));
     if (!archive) return (id >> 12) == 4 ? Sound::kVoices : Sound::kEffects;  // sound table not loaded yet
     char name[48] = {};
-    if (const uint32_t text = guest_call(c, GC(kBridgeLookupName), {archive, id}))
+    if (const uint32_t text = guest_call(c, GC(0x0202B87C), {archive, id}))
         for (size_t i = 0; i + 1 < sizeof name && (name[i] = char(ld8(text + uint32_t(i)))); i++) {}
     Sound kind = Sound::kEffects;
     if (starts(name, "JA_SE_CV_") || starts(name, "JA_SE_LK_V_")) kind = Sound::kVoices;
@@ -82,15 +82,14 @@ Sound effect_kind(Cpu* c, uint32_t id) {
 
 // ---- JAudio: sequences
 
-constexpr uint32_t kSeqTrackInfo = 0x104B5094;  // SeqUpdateData* seqTrackInfo
 constexpr uint32_t kSeqUpdateSize = 0x50, kActiveTrackFlag = 0x08, kSequence = 0x48;
 constexpr uint32_t kVolumeFlag = 0x40000;     // the sequence volume's bit in mActiveTrackFlag
 constexpr uint32_t kMusicSlot = 8;            // an inter-volume slot the game never sets
 constexpr uint32_t kMoveParaSetSize = 16, kCurrentValue = 4;
 constexpr uint32_t kSeqSlots = 64;
 
-uint32_t seq_update(uint32_t index) { return ld32(GD(kSeqTrackInfo)) + index * kSeqUpdateSize; }
-bool is_music(uint32_t sequence) { return sequence && sequence != ld32(GD(kSeSequenceHandle)); }
+uint32_t seq_update(uint32_t index) { return ld32(GD(0x104B5094)) + index * kSeqUpdateSize; }
+bool is_music(uint32_t sequence) { return sequence && sequence != ld32(GD(0x104B5018)); }
 
 struct Applied {
     uint32_t sequence = 0, changes = ~0u;
@@ -136,7 +135,7 @@ extern "C" void hook_02806824(Cpu* c) {
         factor = audio::volume(audio::effect_kind(c, ld32(sound + audio::kSoundId)));
         c->r[3] = sound;
     }
-    const uint32_t table = ld32(GD(audio::kSeCategoryVolume));
+    const uint32_t table = ld32(GD(0x104B501C));
     if (factor == 1.0f || !table) {
         f_02806824_orig(c);
         return;
