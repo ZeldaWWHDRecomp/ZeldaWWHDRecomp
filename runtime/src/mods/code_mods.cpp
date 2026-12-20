@@ -153,6 +153,15 @@ void startup(int argc,char** argv,bool fixed_build,bool has_mod_hooks){
         // and microphone description)
         if(in_app&&same_contents(current,exe))return;
 #endif
+        // a hidden job of setup or a tool (WWHD_KEEP_BUILD=1: setup's shader warm and models step, the editor's
+        // background game) plays the executable it started: the selected build would run outside its launcher, which
+        // can neither follow nor end it (#1101)
+        if(const char* keep=std::getenv("WWHD_KEEP_BUILD");keep&&!std::strcmp(keep,"1")){
+            fprintf(stderr,"[code mods] WWHD_KEEP_BUILD=1: this executable plays, not the selected build %s\n",exe.string().c_str());
+            return;
+        }
+        // (setup's models step recognises this line: model_sweep.SWITCH_LINE)
+        fprintf(stderr,"[code mods] starting the selected build %s\n",exe.string().c_str());fflush(stderr);
         std::string error;if(!replace(exe.string(),error))fprintf(stderr,"[code mods] %s; retaining previous build\n",error.c_str());
     }catch(const std::exception& e){fprintf(stderr,"[code mods] %s; retaining previous build\n",e.what());}
 }

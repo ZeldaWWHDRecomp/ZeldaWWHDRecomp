@@ -438,7 +438,7 @@ GamePad window to use the touch screen. Saves go to `save/`.
 **Settings overlay:** press **F1** in the game window, or **Cmd+,** on macOS (also *Settings…* in the app
 menu; most Mac keyboards send F1 only with **Fn+F1** unless "Use F1, F2, etc. keys as standard
 function keys" is on), or hold Select / Minus for half a second, or press Home, on a controller, for an in-game menu over the picture: save states, graphics, display (full screen, remembered for
-the next start; picture scaling; the GamePad screen), audio (a master volume slider and the speaker setup),
+the next start; picture scaling; the GamePad screen), audio (master, music, sound effects, voices and ambience volumes and the speaker setup),
 gameplay mods and cheats (Graphics also has the Vulkan presentation mode), controls (the same controller drawing as Input > Controls…: select a
 button or chip and press the key or controller input to use; also on Windows and Linux) and the
 console language (only the languages your game contains can be chosen; the USA game has English,

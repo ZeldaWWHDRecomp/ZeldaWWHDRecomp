@@ -8,6 +8,13 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
+  volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
+  engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
+  islands', dungeons' and battles' music and the cutscene and boss streams; Voices are Link's, the characters' and the
+  creatures' voices; Ambience is the sea, wind, rain, rivers, waterfalls and lava; Sound effects are everything else.
+  A sound that is already playing keeps its volume; loops and music change right away. Each is remembered; Master volume still applies
+  on top. `WWHD_AUDIO_MIX_TRACE=1` logs which kind each sound is the first time it plays.
 - **Anti-aliasing: Original, and Off is really off** (#1056). The game has an FXAA pass of its own, and it ran whatever
   **Graphics › Anti-aliasing** said: Off still showed it, and the port's FXAA, SMAA and Temporal ran on top of it. The
   setting now has a fifth choice, **Original**: only the game's own FXAA, as on the Wii U, and the default. **Off** is no
@@ -112,6 +119,17 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Setup: "Preparing shaders: models" no longer leaves hidden games running** (#1101). With code mods on, the game
+  setup started for this step switched to the code-mod build and ended, so setup tried three times, gave up, and three
+  hidden copies of the game kept running (each with a lot of memory and CPU) and held the install's files, which could
+  make a later setup fail with "Access is denied". The games setup starts for its shader steps (and the editor's
+  background game) now keep the build they were started as, setup says so plainly should a game still switch, and
+  every process such a game started ends with it.
+- **Android: controller sticks and D-pad work again after closing the keyboard without Enter** (#1096). When the
+  on-screen keyboard (for example at **Change Name**) was closed with the back button or by swiping it away, the
+  buttons still worked but the sticks and the D-pad did nothing. The hidden text field the keyboard types into kept
+  the input focus, and stick and D-pad movement goes only to the focused view. The game view now takes the focus back
+  as soon as the keyboard closes; the overlay's text fields use the same path.
 - **Android: the Anbernic RG DDS's D-pad and sticks work** (#1098). On the RG DDS's built-in controller
   ("retrogame_joypad", USB 484B:1101) only the buttons worked with the controller layout SDL makes for it. The game
   now gives SDL that controller's full layout itself before using it, the same one that worked as a
@@ -152,6 +170,13 @@ what is on `devel` and not released yet (also in the
 - **Touch controls: the bait button stays on the boat** (#1051). With the Flexible layout, an item button holding
   All-Purpose Bait or a Hyoi Pear no longer disappears while sailing: the game lets you use both on the boat, and the
   list of items allowed there had left them out.
+- **Android touch controls: the layout editor no longer closes the app, and its bar can move out of the way** (#1104).
+  Exporting or importing layouts, or pulling down the notification shade, while the editor was open closed the app
+  (an export left an empty file): the editor closed itself whenever the game lost the focus, and removed its bar
+  while Android was still telling the views about it. The editor now stays open while the file picker, a dialog or
+  the shade has the focus, so an export or import comes back into it. The editor's bar has **Bar to bottom** /
+  **Bar to top** and **Hide bar** (a small **Show the editor bar** button brings it back); controls stay clear of only
+  the part of the screen the bar covers, so they can go right up to the top edge.
 - **Dungeon map: no more crash on the boss's floor (#1055, decomp version).** With the compass, choosing the floor
   the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
   game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
