@@ -527,7 +527,7 @@ TestSwitch parse_test() {
     t.perf = what == "perf";
     t.perf_minimal = what == "perf-minimal";
     if (!tab.empty()) {
-        ext::set_pages(settings2_on());  // (a page id with WWHD_SETTINGS2=1; an old id finds its page)
+        ext::set_pages(settings2_on());  // (a page id unless WWHD_SETTINGS2=0; an old id finds its page)
         t.tab = ext::tab_index(tab);  // built-in or added (extensions.h)
     }
     return t;
@@ -4460,7 +4460,7 @@ void tab_audio() {
 }
 
 // ---------------------------------------------------------------- Settings 2.0 (settings_registry.h)
-// The goal pages instead of the tabs, behind "Try the new Settings" (saved as settings2) / WWHD_SETTINGS2=1. Each
+// The goal pages instead of the tabs: the default; "New Settings layout" off (saved settings2=0) / WWHD_SETTINGS2=0 shows the old tabs. Each
 // page is the registry's rows of that page, by section (collapsing headers, the first open), drawn by the same row
 // functions the tabs use (r_<id> above: no option is drawn twice in the code). A row the registry groups under
 // another (.group) is drawn by that one; Mods is today's Mods tab without the built-in features (they are rows of
@@ -4904,7 +4904,7 @@ bool settings2_on() {
     if (v < 0) {
         std::string s;
         if (const char* e = getenv("WWHD_SETTINGS2"); e && *e) v = atoi(e) != 0;
-        else v = hostui::get("settings2", s) && s == "1";
+        else v = !(hostui::get("settings2", s) && s == "0");  // on unless switched off (the old tabs, one more release)
         g_settings2.store(v, std::memory_order_relaxed);
     }
     return v != 0;
@@ -4947,7 +4947,7 @@ void apply_settings2() {
 }
 void r_system_settings2() {
     bool v;
-    if (check("Try the new Settings", settings2_on(), &v, !getenv("WWHD_SETTINGS2"))) {
+    if (check("New Settings layout", settings2_on(), &v, !getenv("WWHD_SETTINGS2"))) {
         g_settings2.store(v, std::memory_order_relaxed);
         hostui::post([v] { hostui::set("settings2", v ? "1" : "0"); });
     }
@@ -5295,7 +5295,7 @@ void settings_window() {
         U.just_opened = false;
     }
     if (ImGui::Begin("Wind Waker HD  -  Settings", &open, fl)) {
-        apply_settings2();  // the pages or the tabs (Try the new Settings)
+        apply_settings2();  // the pages or the old tabs (New Settings layout)
         const std::vector<ext::ShownTab>& tabs = ext::tabs();  // built-in and added (extensions.h)
         // L / R on a controller switch tabs
         if (U.cap_action < 0 && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {

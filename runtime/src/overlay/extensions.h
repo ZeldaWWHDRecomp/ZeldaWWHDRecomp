@@ -36,7 +36,7 @@ inline constexpr BuiltinTab kBuiltinTabs[] = {
     {"mods", "Mods"},   {"controls", "Controls"}, {"shortcuts", "Shortcuts"}, {"about", "Language / About"},
 };
 inline constexpr int kBuiltinCount = int(sizeof kBuiltinTabs / sizeof kBuiltinTabs[0]);
-// Settings 2.0 (settings_registry.h, on with "Try the new Settings" / WWHD_SETTINGS2=1): the goal pages instead of
+// Settings 2.0 (settings_registry.h, the default; off with "New Settings layout" / WWHD_SETTINGS2=0): the goal pages instead of
 // the tabs above, in this order (the order of settings_registry::Page). add_tab, hide_tab and open:<id> take the old
 // ids too: a tab added before an old tab goes before that tab's page (about: Help, graphics / display: Picture, saves:
 // Game, audio: Sound, shortcuts: Controls); hiding saves, graphics, display, audio or shortcuts leaves their options

@@ -3,7 +3,7 @@
 // goal pages put it (Quick setup, Game, Controls, Picture, Performance, Sound, System, Mods, Help).
 //
 // Data only (no ImGui, no game headers), so a test can check it. Settings 2.0's pages (overlay.cpp settings2_page,
-// behind "Try the new Settings" / WWHD_SETTINGS2=1) are drawn from it: each row by its function in overlay.cpp's
+// the default; WWHD_SETTINGS2=0 or "New Settings layout" off shows the old tabs) are drawn from it: each row by its function in overlay.cpp's
 // kRowDrawers (the same functions the old tabs call), with search, the "changed from default" dot (where .def is
 // known) and each page's "Show advanced". Labels are the labels the Settings window shows today, exactly; a radio group without a
 // label of its own is named by its heading, or by its first choice where it has no heading either.
@@ -441,7 +441,7 @@ inline constexpr Option kOptions[] = {
 
     // ============================================================ System
     {.id = "system.language", .key = "language", .env = "WWHD_LANGUAGE", .page = Page::System, .section = "Language", .label = "Console language (applies on the next start)", .kind = Kind::Choice, .flags = kRestart, .synonyms = "english french spanish german text", .old_tab = "about", .old_heading = "Console language (applies on the next start)", .more_keys = "language_region", .def = "1"},
-    {.id = "system.settings2", .key = "settings2", .env = "WWHD_SETTINGS2", .page = Page::System, .section = "Menu", .label = "Try the new Settings", .synonyms = "settings 2.0 pages tabs", .old_tab = "about", .old_heading = "About", .def = "0", .help = "The options grouped by what they are for (Quick setup, Game, Controls, Picture, Performance, Sound, System, " "Mods, Help), with search. Every option stays where it is saved: switching back shows the tabs as before."},
+    {.id = "system.settings2", .key = "settings2", .env = "WWHD_SETTINGS2", .page = Page::System, .section = "Menu", .label = "New Settings layout", .synonyms = "settings 2.0 pages tabs", .old_tab = "about", .old_heading = "About", .def = "1", .help = "The options grouped by what they are for (Quick setup, Game, Controls, Picture, Performance, Sound, System, " "Mods, Help), with search. Off shows the old tabs, for one more release. Every option keeps its saved value either way."},
     {.id = "system.ui_size", .key = "uiSize", .page = Page::System, .section = "Menu", .label = "UI size", .kind = Kind::Choice, .platform = kAndroid, .synonyms = "scale font interface", .old_tab = "display", .old_heading = "Interface", .help = "Automatic sizes Settings for your screen: more compact on a phone, larger on a tablet or handheld, " "and smaller on a small screen so the page fits. Extra small, Small, Medium and Large set the size yourself."},
     {.id = "system.menu_brightness", .key = "hdrMenuWhite", .page = Page::System, .section = "Menu", .label = "Settings menu brightness", .kind = Kind::Number, .needs = kVulkan | kHdr, .synonyms = "hdr nits", .old_tab = "graphics", .old_heading = "HDR output", .def = "160", .help = "Brightness of this settings menu only. It does not change the game's picture."},
     {.id = "system.screenshot_gamepad", .key = "screenshotGamePad", .page = Page::System, .section = "Screenshots", .label = "Also save the GamePad screen (while it is shown)", .needs = kScreenshots, .synonyms = "screenshot png", .old_tab = "saves", .old_heading = "Screenshots", .def = "0", .help = "A second file, ..._GamePad.png, while the GamePad picture is on screen (its window or the overlay in the TV picture)."},
