@@ -119,6 +119,12 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Android: Settings fit on small high-DPI screens; new UI size Extra small** (#1099). On a small screen with a high
+  DPI, such as the Anbernic RG DDS (1200x720), Settings drew so large that a page didn't fit, even on **Small**.
+  **Automatic** now also makes sure the page has room and draws smaller when it doesn't, down to 5.5 mm per control (the
+  RG DDS gets about a fifth more room each way than on Small). The new **Settings › Display › UI size › Extra small**
+  sets 5.5 mm yourself. The Retroid Pocket Mini and, a little, the Retroid Pocket 5 also get smaller Settings on
+  Automatic; phones, tablets and 6" or larger handhelds keep their size.
 - **Setup: a linker crash is retried on one thread** (#1115). On a Retroid Pocket 5, setup failed at its last step,
   linking the game, every time: the linker crashed and Android's pointer-tag check stopped it ("Pointer tag ... was
   truncated"). When the linker crashes like this, setup now links once more on a single thread, which takes longer.
