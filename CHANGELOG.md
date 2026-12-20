@@ -105,9 +105,8 @@ what is on `devel` and not released yet (also in the
   ([docs/rtl-text.md](docs/rtl-text.md#pirate-password)); without that file the keyboard works as before.
 
 ### Changed
-- **Vulkan / CPU hot paths:** ARM64 NEON index conversion, stack-buffered POD command replay without per-command heap
-  allocations on the record worker, a direct-mapped L1 cache in front of the guest buffer cache, and branch hints on
-  indirect guest dispatch (#1113).
+- **Vulkan: a little less CPU work per frame** (#1113, thanks @Senooy). On ARM64, index buffers are converted with
+  NEON, drawing commands are replayed without memory allocations, and buffer and code lookups go faster.
 - **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
   game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
   chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the Phone GamePad is on
