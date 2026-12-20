@@ -112,6 +112,11 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Settings › Display: the Picture-in-Picture diagram no longer traps the D-pad** (#1095). Once the placement
+  diagram had the focus, the D-pad and arrow keys only moved the picture, so a controller could not get past it to
+  the rest of the page. The diagram now works like a slider: press A (Enter) on it to move the picture with the
+  D-pad (arrow keys), a light border shows that, and A again or B (Esc, Android's Back) finishes without closing
+  the menu. Dragging and tapping with the mouse or a finger work as before.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture

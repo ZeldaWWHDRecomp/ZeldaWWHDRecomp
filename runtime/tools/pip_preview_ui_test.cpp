@@ -8,6 +8,9 @@ void log_msg(const char *, ...) {}
 namespace input {
 void set_touch(bool, float, float) {}
 } // namespace input
+namespace input_map {
+int menu_input(int p) { return p; }  // (B finishes moving the diagram, #1095)
+} // namespace input_map
 namespace aspect {
 void set_window_aspect(float) {}
 } // namespace aspect
@@ -38,6 +41,7 @@ int main() {
             ImGui::GetCurrentContext()->NavCursorVisible = true;
         }
         overlay::pip_diagram();
+        ImGui::Button("After");  // the next control on the page (the D-pad goes there unless moving)
         ImGui::End();
         overlay::pip_live_drag();
         ImGui::Render();
@@ -63,20 +67,53 @@ int main() {
     tap(ImVec2(50 + 320 * 0.4f, 50 + 180 * 0.4f));
     assert(gfx::g_pip_anchor == gfx::kPipCustom);
     assert(near(gfx::g_pip_x, 0.4f) && near(gfx::g_pip_y, 0.4f));
+    // Focused but not moving (#1095): the D-pad is the page's, it neither moves the picture nor stays trapped.
+    auto press = [&](ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        frame();
+    };
     frame(true);
-    for (int i = 0; i < 3; ++i) {
-        io.AddKeyEvent(ImGuiKey_GamepadDpadRight, true);
-        frame();
-        io.AddKeyEvent(ImGuiKey_GamepadDpadRight, false);
-        frame();
-    }
+    frame();
+    const ImGuiID diagram_id = ImGui::GetCurrentContext()->NavId;
+    press(ImGuiKey_GamepadDpadRight);
+    assert(near(gfx::g_pip_x, 0.4f) && !overlay::g_pip_editing_frame);
+    press(ImGuiKey_GamepadDpadDown);
+    assert(near(gfx::g_pip_y, 0.4f) && ImGui::GetCurrentContext()->NavId != diagram_id);  // on to "After"
+    // A on the diagram starts moving: then the D-pad moves the picture (and focus stays)
+    frame(true);
+    frame();
+    press(ImGuiKey_GamepadFaceDown);
+    assert(overlay::g_pip_editing_frame);
+    assert(gfx::g_pip_anchor == gfx::kPipCustom && near(gfx::g_pip_x, 0.4f) && near(gfx::g_pip_y, 0.4f));
+    for (int i = 0; i < 3; ++i)
+        press(ImGuiKey_GamepadDpadRight);
     assert(near(gfx::g_pip_x, 0.43f));
-    // Activating the focused diagram with A (no pointer) neither snaps nor moves it.
-    io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true);
-    frame();
-    io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
-    frame();
-    assert(gfx::g_pip_anchor == gfx::kPipCustom && near(gfx::g_pip_x, 0.43f) && near(gfx::g_pip_y, 0.4f));
+    press(ImGuiKey_GamepadDpadDown);
+    assert(near(gfx::g_pip_y, 0.41f) && ImGui::GetCurrentContext()->NavId == diagram_id);
+    // A again finishes: the D-pad is the page's again
+    press(ImGuiKey_GamepadFaceDown);
+    assert(!overlay::g_pip_editing_frame);
+    press(ImGuiKey_GamepadDpadRight);
+    assert(near(gfx::g_pip_x, 0.43f));
+    // B finishes too, and is used up (it does not also close the menu); Esc likewise
+    for (ImGuiKey back : {ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}) {
+        frame(true);
+        frame();
+        press(ImGuiKey_GamepadFaceDown);
+        assert(overlay::g_pip_editing_frame);
+        overlay::g_pad_b_used = false;
+        press(back);
+        assert(!overlay::g_pip_editing_frame && overlay::g_pad_b_used);
+        assert(ImGui::GetCurrentContext()->NavId == diagram_id);
+        press(ImGuiKey_GamepadDpadLeft);
+        assert(near(gfx::g_pip_x, 0.43f));
+    }
+    overlay::g_pad_b_used = false;
+    // a mouse press never starts moving
+    tap(ImVec2(50 + 320 * 0.43f, 50 + 180 * 0.41f));
+    assert(!overlay::g_pip_editing_frame);
 
     // A tap on a preset target snaps to that preset, every one of the nine.
     for (int a = 0; a < gfx::kPipCustom; ++a) {
