@@ -1067,25 +1067,36 @@ void r_performance_renderer() {
         }
     }
 }
+// the frame rate choices (the Frame rate row and Quick setup's presets): 30 fps (original), r fps interpolation
+#if WWHD_DECOMP
+// the decomp build's true logic (t60/t60.h): its own choices; every other choice returns to 30 logic steps
+static void logic30() { interp::set_true_logic(1); }
+#else
+static void logic30() {}
+#endif
+void choose_frame_rate_30() { post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(false); }); }
+void choose_frame_rate(int r) { post_changed([r] { logic30(); framegen::set_chosen(false); interp::set_fps(r); interp::set_mode(1); }); }
+void choose_res_scale(float s) { post_changed([s] { hostui::set_res_scale(s); }); }
+void choose_dynres_min(float m) { post_changed([m] { dynres::set_min(m); hostui::set("dynResMin", m > 0 ? std::to_string(m) : "0"); }); }
+void choose_shader_compile(bgshaders::Level l) {
+    bgshaders::set_level(l);  // applies to the next draw
+    hostui::post([l] { hostui::set(bgshaders::kSettingKey, bgshaders::level_value(l)); });
+}
 void r_performance_frame_rate() {
     int m = interp::mode(), f = interp::fps();
 #if WWHD_DECOMP
-    // the decomp build's true logic (t60/t60.h): its own choices below; every other choice returns to 30 logic steps
     const int tn = t60::requested_n();
-    static constexpr auto logic30 = [] { interp::set_true_logic(1); };
 #else
     constexpr int tn = 1;
-    static constexpr auto logic30 = [] {};
 #endif
     // 60 fps (generated, framegen.h): Vulkan only; one choice with the others (picking another clears it)
     const bool genShown = framegen::available(), gen = genShown && m == 0 && framegen::chosen(), genFixed = framegen::env_override();
-    if (radio("30 fps (original)", m == 0 && !gen && tn <= 1)) post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(false); });
+    if (radio("30 fps (original)", m == 0 && !gen && tn <= 1)) choose_frame_rate_30();
     for (int r : {40, 60, 90, 120, 240}) {
         ImGui::SameLine();
         char label[16];
         snprintf(label, sizeof label, "%d fps", r);
-        if (radio(label, m == 1 && f == r && tn <= 1))
-            post_changed([r] { logic30(); framegen::set_chosen(false); interp::set_fps(r); interp::set_mode(1); });
+        if (radio(label, m == 1 && f == r && tn <= 1)) choose_frame_rate(r);
     }
     help(s2::help_of("performance.frame_rate"));
     if (genShown) {
@@ -1229,7 +1240,7 @@ void r_performance_internal_resolution() {
     for (int i = 0; i < kScales; i++) {
         if (i) flow::next(flow::check(names[i]));
         float s = scales[i];
-        if (radio(names[i], std::fabs(cur - s) < 0.01f)) post_changed([s] { hostui::set_res_scale(s); });
+        if (radio(names[i], std::fabs(cur - s) < 0.01f)) choose_res_scale(s);
         if (s > 3.0f) help(s2::help_of("performance.internal_resolution"));
     }
     // the factor drawn, where the chosen one is larger than this graphics card's images (gfx/res_limit.h)
@@ -1248,7 +1259,7 @@ void r_performance_dynamic_resolution() {
             if (i) ImGui::SameLine();
             const float m = mins[i];
             if (radio(dnames[i], std::fabs(dm - m) < 0.01f, !dynres::min_from_env()))
-                post_changed([m] { dynres::set_min(m); hostui::set("dynResMin", m > 0 ? std::to_string(m) : "0"); });
+                choose_dynres_min(m);
         }
         help(s2::help_of("performance.dynamic_resolution"));
         if (dynres::on()) note("%s", dynres::status().c_str());
@@ -1612,11 +1623,7 @@ void r_performance_shader_compile() {
         const bgshaders::Level shown = env ? bgshaders::level() : bgshaders::requested();
         for (int i = 0; i < bgshaders::kLevels; i++) {
             if (i) flow::next(flow::check(names[i]));
-            if (radio(names[i], shown == i, !env)) {
-                const auto l = bgshaders::Level(i);
-                bgshaders::set_level(l);  // applies to the next draw
-                hostui::post([l] { hostui::set(bgshaders::kSettingKey, bgshaders::level_value(l)); });
-            }
+            if (radio(names[i], shown == i, !env)) choose_shader_compile(bgshaders::Level(i));
             help(tips[i]);
         }
         if (env) note("WWHD_BG_SHADERS=%s is set for this start and takes precedence.", bgshaders::env_override());
@@ -4636,21 +4643,259 @@ bool row_applies(const s2::Option& o) {
     return true;
 }
 
-// the "changed from default" dot: only where the registry knows the default and the value is saved in settings.ini
+// ---- each row's value as text, and its setter (the same functions and save paths its row uses): the "changed"
+// dot, Reset section and Quick setup's presets. Text as the registry's .def / preset values (settings_registry.h).
+std::string num_text(double v) {
+    char b[32];
+    snprintf(b, sizeof b, "%g", std::round(v * 10000.0) / 10000.0);
+    return b;
+}
+bool text_on(std::string_view v) { return v == "1"; }
+int text_int(std::string_view v) { return atoi(std::string(v).c_str()); }
+float text_float(std::string_view v) { return strtof(std::string(v).c_str(), nullptr); }
+struct RowValue {
+    const char* id;
+    std::string (*get)();
+    void (*set)(std::string_view value);  // render thread; posts to the main thread as its row does
+};
+#define WWHD_S2_BOOL(id, getter, setter) \
+    {id, [] { return std::string((getter) ? "1" : "0"); }, [](std::string_view v) { const bool on = text_on(v); hostui::post([on] { setter; }); }}
+#define WWHD_S2_INT(id, getter, setter) \
+    {id, [] { return std::to_string(int(getter)); }, [](std::string_view v) { const int n = text_int(v); hostui::post([n] { setter; }); }}
+#define WWHD_S2_RENDER_BOOL(id, getter, setter) \
+    {id, [] { return std::string((getter) ? "1" : "0"); }, [](std::string_view v) { const bool on = text_on(v); post_changed([on] { setter; }); }}
+#define WWHD_S2_RENDER_FLOAT(id, getter, setter) \
+    {id, [] { return num_text(getter); }, [](std::string_view v) { const float f = text_float(v); post_changed([f] { setter; }); }}
+const RowValue kRowValues[] = {
+    // Game
+    WWHD_S2_BOOL("game.hud_hearts", mods::hud_fade_on(0), mods::set_hud_fade_on(0, on)),
+    WWHD_S2_BOOL("game.hud_rupees", mods::hud_fade_on(1), mods::set_hud_fade_on(1, on)),
+    WWHD_S2_BOOL("game.hud_magic", mods::hud_fade_on(2), mods::set_hud_fade_on(2, on)),
+    WWHD_S2_BOOL("game.hud_buttons", mods::hud_fade_on(3), mods::set_hud_fade_on(3, on)),
+    WWHD_S2_BOOL("game.large_picto", mods::large_picto_on(), mods::set_large_picto_on(on)),
+    // Controls
+    WWHD_S2_INT("controls.steer_mode", mods::steer_mode(), mods::set_steer_mode(n)),
+    WWHD_S2_BOOL("controls.camera_swing", mods::camera_swing(), mods::set_camera_swing(on)),
+    WWHD_S2_BOOL("controls.direct_boat_speed", mods::direct_boat_speed(), mods::set_direct_boat_speed(on)),
+    WWHD_S2_BOOL("controls.stick_pitch", mods::camera_stick_pitch(), mods::set_camera_stick_pitch(on)),
+    WWHD_S2_INT("controls.zoom_hold", mods::camera_zoom_hold(), mods::set_camera_zoom_hold(n)),
+    WWHD_S2_BOOL("controls.aim_left_stick", mods::aim_left_stick(), mods::set_aim_left_stick(on)),
+    WWHD_S2_INT("controls.mouse_wheel", mods::mouse_wheel_mode(), mods::manager::set_mouse_wheel(n)),
+    WWHD_S2_INT("controls.wheel_zoom_style", mods::wheel_zoom_style(), mods::set_wheel_zoom_style(n)),
+    WWHD_S2_INT("controls.wheel_zoom_smoothing", mods::wheel_zoom_smoothing(), mods::set_wheel_zoom_smoothing(n)),
+    WWHD_S2_INT("controls.item_ring", mods::item_ring_mode(), mods::set_item_ring_mode(n)),
+    WWHD_S2_INT("controls.item_ring_pace", mods::item_ring_pace(), mods::set_item_ring_pace(n)),
+    WWHD_S2_INT("controls.item_button_names", mods::item_button_names(), mods::set_item_button_names(n)),
+    WWHD_S2_BOOL("controls.touch_talk", mods::touch_talk_on(), mods::set_touch_talk_on(on)),
+    WWHD_S2_BOOL("controls.mouse_talk", mods::touch_talk_on(), mods::set_touch_talk_on(on)),
+    WWHD_S2_BOOL("controls.pad_hold_a", mods::pad_hold_a_on(), mods::set_pad_hold_a_on(on)),
+    WWHD_S2_BOOL("controls.talk_hold_ff", mods::talk_hold_ff_on(), mods::set_talk_hold_ff_on(on)),
+#ifdef __ANDROID__
+    WWHD_S2_BOOL("controls.pinch_fov", mods::pinch_fov_on(), mods::set_pinch_fov_on(on)),
+    WWHD_S2_BOOL("controls.context_buttons", mods::context_buttons_on(), mods::set_context_buttons_on(on)),
+    WWHD_S2_BOOL("controls.link_poses", link_poses::enabled(), link_poses::set_enabled(on)),
+    WWHD_S2_BOOL("controls.item_tap", mods::item_tap_on(), mods::set_item_tap_on(on)),
+    WWHD_S2_BOOL("controls.aim_only", mods::aim_only_on(), mods::set_aim_only_on(on)),
+    WWHD_S2_BOOL("controls.auto_put_away", mods::auto_put_away_on(), mods::set_auto_put_away_on(on)),
+    WWHD_S2_INT("controls.zl_latch", mods::zl_latch_mode(), mods::set_zl_latch_mode(n)),
+    // the touch style's options: one set, changed one field at a time (as their rows do)
+    WWHD_S2_INT("controls.touch_style", touch_options::get().style, { auto o = touch_options::get(); o.style = n; touch_options::set(o); }),
+    WWHD_S2_INT("controls.touch_right", touch_options::get().right, { auto o = touch_options::get(); o.right = n; touch_options::set(o); }),
+    WWHD_S2_BOOL("controls.touch_show_sticks", touch_options::get().show_sticks, { auto o = touch_options::get(); o.show_sticks = on; touch_options::set(o); }),
+    WWHD_S2_BOOL("controls.touch_follow", touch_options::get().follow, { auto o = touch_options::get(); o.follow = on; touch_options::set(o); }),
+    {"controls.touch_swipe_speed", [] { return num_text(touch_options::get().swipe_speed); },
+     [](std::string_view v) { const float f = text_float(v); hostui::post([f] { auto o = touch_options::get(); o.swipe_speed = f; touch_options::set(o); }); }},
+    {"controls.touch_swipe_boat", [] { return num_text(touch_options::get().swipe_boat); },
+     [](std::string_view v) { const float f = text_float(v); hostui::post([f] { auto o = touch_options::get(); o.swipe_boat = f; touch_options::set(o); }); }},
+#endif
+    // Picture
+    WWHD_S2_BOOL("picture.gamepad_bars", gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed), gfx::gamepad_backdrop::set_option(on)),
+    WWHD_S2_BOOL("picture.song_list", gfx::g_auto_song_list, gfx::auto_pip_options::set_option(on)),
+    {"picture.fov", [] { return num_text(aspect::fov_scale()); },
+     [](std::string_view v) { const float f = text_float(v); hostui::post([f] { game_settings::set_fov_scale(f); }); }},
+    WWHD_S2_INT("picture.scale_filter", hostui::scale_filter(), hostui::set_scale_filter(n)),
+    WWHD_S2_RENDER_FLOAT("picture.bloom", render::bloom_strength(), render::set_bloom_strength(f)),
+    WWHD_S2_RENDER_BOOL("picture.depth_of_field", render::depth_of_field(), render::set_depth_of_field(on)),
+    WWHD_S2_RENDER_FLOAT("picture.horizon_haze", render::horizon_haze(), render::set_horizon_haze(f)),
+    {"picture.cloud_style", [] { return std::to_string(render::cloud_style()); },
+     [](std::string_view v) { const int n = text_int(v); post_changed([n] { render::set_cloud_style(n); }); }},
+    WWHD_S2_RENDER_BOOL("picture.cloud_shadows", render::cloud_shadows(), render::set_cloud_shadows(on)),
+    // (an effect this renderer has not got is left as it is, as its row shows it greyed)
+    {"picture.ao", [] { return std::to_string(render::ao_mode()); },
+     [](std::string_view v) {
+         const int n = text_int(v);
+         if (render::feature_available(render::kFeatureAO)) post_changed([n] { render::set_ao_mode(n); });
+     }},
+    {"picture.ao_hires", [] { return std::string(render::ao_hires() ? "1" : "0"); },
+     [](std::string_view v) {
+         const bool on = text_on(v);
+         if (render::feature_available(render::kFeatureAOHires)) post_changed([on] { render::set_ao_hires(on); });
+     }},
+    WWHD_S2_RENDER_BOOL("picture.full_light", render::full_light(), render::set_full_light(on)),
+    // Shadow blur: back to Original only (its other choices are not a single switch)
+    {"picture.shadow_blur", [] { return std::string(render::shadow_edges() ? "1" : "0"); },
+     [](std::string_view v) { if (!text_on(v)) post_changed([] { render::set_shadow_edges(false); }); }},
+    {"picture.aniso", [] { return std::string(render::aniso() ? "1" : "0"); },
+     [](std::string_view v) {
+         const bool on = text_on(v);
+         if (render::feature_available(render::kFeatureAniso)) post_changed([on] { render::set_aniso(on); });
+     }},
+    WWHD_S2_RENDER_FLOAT("picture.sharpen", render::sharpen(), render::set_sharpen(f)),
+    WWHD_S2_RENDER_FLOAT("picture.vibrance", render::vibrance(), render::set_vibrance(f)),
+    WWHD_S2_RENDER_BOOL("picture.sharp_text", render::sharp_text(), render::set_sharp_text(on)),
+#ifdef WWHD_HAS_VULKAN
+    {"picture.stereo_mode", [] { return std::to_string(stereo::requestedMode.load()); },
+     [](std::string_view v) { const int m = text_int(v); post_changed([m] { stereo::set_mode(m); hostui::set("stereoMode", std::to_string(m)); }); }},
+    {"picture.stereo_depth", [] { return num_text(stereo::requestedDepth.load()); },
+     [](std::string_view v) { const float d = text_float(v); post_changed([d] { stereo::set_depth(d); hostui::set("stereoDepth", std::to_string(d)); }); }},
+    {"picture.stereo_convergence", [] { return num_text(stereo::requestedConvergence.load()); },
+     [](std::string_view v) {
+         const float c = text_float(v);
+         post_changed([c] { stereo::set_convergence(c); hostui::set("stereoConvergence", std::to_string(c)); });
+     }},
+    {"picture.stereo_swap", [] { return std::string(stereo::requestedSwap.load() ? "1" : "0"); },
+     [](std::string_view v) { const bool s = text_on(v); post_changed([s] { stereo::requestedSwap = s; hostui::set("stereoSwap", s ? "1" : "0"); }); }},
+#endif
+#if defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT)
+    {"picture.hdr_sdr_curve", [] { return std::to_string(hdr::sdrCurve.load()); },
+     [](std::string_view v) { const int c = text_int(v); post_changed([c] { hdr::sdrCurve = c; hostui::set("hdrSdrCurve", std::to_string(c)); }); }},
+    {"picture.hdr_format", [] { return std::to_string(hdr::format.load()); },
+     [](std::string_view v) { const int f = text_int(v); post_changed([f] { hdr::format = f; hostui::set("hdrFormat", std::to_string(f)); }); }},
+    {"picture.hdr_peak_auto", [] { return std::string(hdr::peakAuto.load() ? "1" : "0"); },
+     [](std::string_view v) { const bool a = text_on(v); post_changed([a] { hdr::peakAuto = a; hostui::set("hdrPeakAuto", a ? "1" : "0"); }); }},
+    // the sliders (hdr_slider's save: hdr::set within its range, then the key)
+    {"picture.hdr_paper_white", [] { return num_text(hdr::paperWhite.load()); },
+     [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::paperWhite, f, 80, 500); hostui::set("hdrPaperWhite", std::to_string(f)); }); }},
+    {"picture.hdr_peak", [] { return num_text(hdr::peak.load()); },
+     [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::peak, f, 200, 4000); hostui::set("hdrPeak", std::to_string(f)); }); }},
+    {"picture.hdr_exposure", [] { return num_text(hdr::exposure.load()); },
+     [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::exposure, f, -3, 3); hostui::set("hdrExposure", std::to_string(f)); }); }},
+    {"picture.hdr_highlights", [] { return num_text(hdr::highlights.load()); },
+     [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::highlights, f, 0, 1); hostui::set("hdrHighlights", std::to_string(f)); }); }},
+    {"system.menu_brightness", [] { return num_text(hdr::menuWhite.load()); },
+     [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::menuWhite, f, 80, 500); hostui::set("hdrMenuWhite", std::to_string(f)); }); }},
+#endif
+    // Performance
+    {"performance.frame_rate",
+     [] {
+#if WWHD_DECOMP
+         if (t60::requested_n() > 1) return "t" + std::to_string(t60::requested_n());
+#endif
+         if (interp::mode() == 0) return std::string(framegen::available() && framegen::chosen() ? "gen" : "30");
+         return std::to_string(interp::fps());
+     },
+     [](std::string_view v) {
+         const int r = text_int(v);
+         if (r == 30) choose_frame_rate_30();
+         else if (r == 40 || r == 60 || r == 90 || r == 120 || r == 240) choose_frame_rate(r);
+     }},
+    {"performance.internal_resolution", [] { return num_text(hostui::res_scale()); },
+     [](std::string_view v) { if (const float s = text_float(v); s >= 1.0f && s <= 6.0f) choose_res_scale(s); }},
+    {"performance.dynamic_resolution", [] { return num_text(dynres::min_factor()); },
+     [](std::string_view v) { if (!dynres::min_from_env()) choose_dynres_min(text_float(v)); }},
+    {"performance.shader_compile", [] { return std::string(bgshaders::level_value(bgshaders::requested())); },
+     [](std::string_view v) { if (!bgshaders::env_override()) choose_shader_compile(v == "fast" ? bgshaders::kLevelFast : bgshaders::kLevelOff); }},
+    {"performance.grass_distance", [] { return std::to_string(render::grass_distance()); },
+     [](std::string_view v) { const int d = text_int(v); post_changed([d] { render::set_grass_distance(d); }); }},
+#ifdef WWHD_HAS_VULKAN
+    {"performance.present_mode", [] { return std::to_string(gfxvk::present_mode()); },
+     [](std::string_view v) {
+         const int m = text_int(v);
+         if (render::vulkan() && !gfxvk::present_mode_from_env()) post_changed([m] { gfxvk::set_present_mode(m); });
+     }},
+#endif
+    {"performance.profiling", [] { return std::string(rprof::requested() ? "1" : "0"); },
+     [](std::string_view v) {
+         const bool on = text_on(v);
+         if (rprof::env_override()) return;
+         rprof::set_requested(on);
+         hostui::post([on] { hostui::set(rprof::kSettingKey, on ? "1" : "0"); });
+     }},
+    // Sound (each saves itself)
+    {"sound.master", [] { return std::to_string(int(std::lround(audio::master_volume() * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_master_volume(g); }); }},
+    {"sound.music", [] { return std::to_string(int(std::lround(audio::sound_volume(audio::Sound::kMusic) * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_sound_volume(audio::Sound::kMusic, g); }); }},
+    {"sound.effects", [] { return std::to_string(int(std::lround(audio::sound_volume(audio::Sound::kEffects) * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_sound_volume(audio::Sound::kEffects, g); }); }},
+    {"sound.voices", [] { return std::to_string(int(std::lround(audio::sound_volume(audio::Sound::kVoices) * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_sound_volume(audio::Sound::kVoices, g); }); }},
+    {"sound.ambience", [] { return std::to_string(int(std::lround(audio::sound_volume(audio::Sound::kAmbience) * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_sound_volume(audio::Sound::kAmbience, g); }); }},
+    WWHD_S2_BOOL("sound.gamepad_sounds", audio::gamepad_sounds(), audio::set_gamepad_sounds(on)),
+    {"sound.gamepad_volume", [] { return std::to_string(int(std::lround(audio::gamepad_sounds_volume() * 100.0f))); },
+     [](std::string_view v) { const float g = text_float(v) / 100.0f; hostui::post([g] { audio::set_gamepad_sounds_volume(g); }); }},
+    WWHD_S2_BOOL("sound.menu_sounds", menu_sounds::option(), menu_sounds::set_option(on)),
+    {"sound.speakers", [] { return std::string(audio::requested_surround() ? "surround" : "stereo"); },
+     [](std::string_view v) { const bool s = v == "surround"; hostui::post([s] { audio::set_requested_surround(s); }); }},
+    // System
+    WWHD_S2_BOOL("system.screenshot_gamepad", screenshot::gamepad_too(), screenshot::set_gamepad_too(on)),
+};
+#undef WWHD_S2_BOOL
+#undef WWHD_S2_INT
+#undef WWHD_S2_RENDER_BOOL
+#undef WWHD_S2_RENDER_FLOAT
+
+// a built-in mod's switch (key mod.<id>.enabled): mods::manager, as its row and its page in Mods
+std::string builtin_id(const s2::Option& o) {
+    if (!o.key) return {};
+    const std::string_view k = o.key;
+    if (k.size() < 13 || k.substr(0, 4) != "mod." || k.substr(k.size() - 8) != ".enabled") return {};
+    return std::string(k.substr(4, k.size() - 12));
+}
+// the value of a row as text, and set it; false when this build has no getter / setter for it
+bool row_value(const s2::Option& o, std::string& out) {
+    if (const std::string b = builtin_id(o); !b.empty()) {
+        const auto* e = mods::manager::find(b);
+        if (!e) return false;
+        out = e->enabled() ? "1" : "0";
+        return true;
+    }
+    for (const RowValue& r : kRowValues)
+        if (!strcmp(r.id, o.id)) { out = r.get(); return true; }
+    return false;
+}
+bool set_row_value(const s2::Option& o, std::string_view value) {
+    if (o.env && getenv(o.env)) return false;  // a WWHD_* variable decides for this start
+    if (const std::string b = builtin_id(o); !b.empty()) {
+        if (!mods::manager::find(b)) return false;
+        const bool on = value == "1";
+        hostui::post([b, on] { mods::manager::set_enabled(b, on); });
+        return true;
+    }
+    for (const RowValue& r : kRowValues)
+        if (!strcmp(r.id, o.id)) { r.set(value); return true; }
+    return false;
+}
+bool has_setter(const s2::Option& o) {
+    if (!builtin_id(o).empty()) return mods::manager::find(builtin_id(o)) != nullptr;
+    for (const RowValue& r : kRowValues)
+        if (!strcmp(r.id, o.id)) return true;
+    return false;
+}
+// "1" == "1.000000", "0.75" == "0.750000"
+bool same_value(std::string_view a, std::string_view b) {
+    if (a == b) return true;
+    const std::string sa(a), sb(b);
+    char *ea = nullptr, *eb = nullptr;
+    const double x = strtod(sa.c_str(), &ea), y = strtod(sb.c_str(), &eb);
+    if (ea == sa.c_str() || *ea || eb == sb.c_str() || *eb) return false;
+    return std::fabs(x - y) <= 1e-3 * std::max(1.0, std::fabs(y));
+}
+
+// the "changed from default" dot: where the registry knows the default. The live value where the row has a getter
+// (kRowValues, a built-in mod's switch), else the value saved in settings.ini.
 bool changed_from_default(const s2::Option& o) {
-    if (!o.def || !o.key) return false;
+    if (!o.def) return false;
+    if (o.env && getenv(o.env)) return false;  // set for this start, not the player's choice
+    std::string v;
+    if (row_value(o, v)) return !same_value(v, o.def);
+    if (!o.key) return false;
     if (o.store != s2::Store::Settings && o.store != s2::Store::ModSettings && o.store != s2::Store::Graphics &&
         o.store != s2::Store::Display)
         return false;
-    if (o.env && getenv(o.env)) return false;  // set for this start, not the saved choice
-    std::string v;
     if (!hostui::get(o.key, v) || v.empty()) return false;
-    if (v == o.def) return false;
-    char* end = nullptr;
-    const double a = strtod(v.c_str(), &end);
-    if (end == v.c_str() || *end) return true;
-    const double b = strtod(o.def, &end);
-    return std::fabs(a - b) > 1e-4;
+    return !same_value(v, o.def);
 }
 
 std::atomic<int> g_settings2{-1};  // -1: not read yet
@@ -4795,6 +5040,73 @@ void search_results(const std::string& query) {
     if (!count) note("Nothing found for \"%s\".", query.c_str());
 }
 
+// Reset section: the rows of a section (and the options inside them) that have a known default and a setter
+bool resettable(const s2::Option& o, int page) {
+    if (!o.def || !row_applies(o) || (o.env && getenv(o.env)) || !has_setter(o)) return false;
+    const s2::Option* row = row_of(o);
+    return row_applies(*row) && row_visible(*row, page);
+}
+void section_reset(int page, const char* section, bool& any, bool& changed) {
+    any = changed = false;
+    for (const s2::Option& o : s2::kOptions)
+        if (int(o.page) == page && !strcmp(o.section, section) && resettable(o, page)) {
+            any = true;
+            std::string v;
+            changed |= row_value(o, v) && !same_value(v, o.def);
+        }
+}
+void reset_section(int page, const char* section) {
+    for (const s2::Option& o : s2::kOptions)
+        if (int(o.page) == page && !strcmp(o.section, section) && resettable(o, page)) {
+            std::string v;
+            if (row_value(o, v) && !same_value(v, o.def)) set_row_value(o, o.def);
+        }
+}
+
+// Quick setup's presets (settings_registry.h kPresets): a value this device cannot take is left out
+bool preset_value_applies(const s2::Option& o) {
+    if (!row_applies(o) || (o.env && getenv(o.env))) return false;
+    const std::string_view id = o.id;
+    if (id == "picture.ao") return render::feature_available(render::kFeatureAO);
+    if (id == "picture.ao_hires") return render::feature_available(render::kFeatureAOHires);
+    if (id == "picture.aniso") return render::feature_available(render::kFeatureAniso);
+    if (id == "performance.dynamic_resolution") return !dynres::min_from_env();
+    if (id == "performance.shader_compile") return !bgshaders::env_override();
+    return true;
+}
+bool preset_matches(const s2::Preset& p) {
+    for (size_t i = 0; i < p.count; i++) {
+        const s2::Option* o = s2::find(p.values[i].id);
+        if (!o || !preset_value_applies(*o)) continue;
+        std::string v;
+        if (row_value(*o, v) && !same_value(v, p.values[i].value)) return false;
+    }
+    return true;
+}
+void apply_preset(const s2::Preset& p) {
+    for (size_t i = 0; i < p.count; i++)
+        if (const s2::Option* o = s2::find(p.values[i].id); o && preset_value_applies(*o)) set_row_value(*o, p.values[i].value);
+}
+void presets_row() {
+    const s2::Preset* now = nullptr;
+    for (const s2::Preset& p : s2::kPresets)
+        if (!now && preset_matches(p)) now = &p;
+    // four in a row, or two where the window is narrow (a phone)
+    const float avail = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    const int per_row = avail >= ImGui::GetFontSize() * 7 * 4 + gap * 3 ? 4 : 2;
+    const float w = std::max(ImGui::GetFontSize() * 4, (avail - gap * (per_row - 1)) / per_row);
+    int i = 0;
+    for (const s2::Preset& p : s2::kPresets) {
+        if (i++ % per_row) ImGui::SameLine();
+        const bool on = now == &p;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(p.name, ImVec2(w, ImGui::GetFrameHeight() * 1.6f))) apply_preset(p);
+        if (on) ImGui::PopStyleColor();
+        if (overlay::tooltip_hovered()) ImGui::SetTooltip("%s", p.summary);
+    }
+    note("Now: %s. A preset changes its options at once; each stays where it is to change on its own.", now ? now->name : "Custom");
+}
+
 void draw_section_rows(int page, const char* section) {
     for (const s2::Option& o : s2::kOptions)
         if (int(o.page) == page && !strcmp(o.section, section) && row_visible(o, page)) draw_row(o);
@@ -4817,6 +5129,9 @@ void settings2_page(int page) {
     const float dot = ImGui::GetFontSize() * 0.8f;  // room for the changed dot
     switch (page) {
     case int(s2::Page::QuickSetup): {
+        heading("Presets");
+        presets_row();
+        heading("Most changed");
         note("The settings most people change first. Every other option is on its page, or type its name above.");
         ImGui::Indent(dot);
         for (const char* id : s2::kQuickSetup)
@@ -4842,7 +5157,23 @@ void settings2_page(int page) {
             any |= int(o.page) == page && !strcmp(o.section, s.name) && row_visible(o, page);
         if (!any) continue;
         // the first section starts open; ImGui keeps each one's state after that
-        if (ImGui::CollapsingHeader(s.name, first ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+        const bool open = ImGui::CollapsingHeader(s.name, (first ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_AllowOverlap);
+        bool resets = false, changed = false;
+        section_reset(page, s.name, resets, changed);
+        if (resets) {  // Reset section, at the right end of the header
+            const char* label = "Reset section";
+            const float bw = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+            ImGui::SameLine(std::max(0.0f, ImGui::GetWindowContentRegionMax().x - bw));
+            ImGui::PushID(s.name);
+            ImGui::BeginDisabled(!changed);
+            if (ImGui::SmallButton(label)) reset_section(page, s.name);
+            ImGui::EndDisabled();
+            if (overlay::tooltip_hovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", changed ? "Sets this section's options back to their defaults (where known)"
+                                                : "Every option here with a known default has it");
+            ImGui::PopID();
+        }
+        if (open) {
             ImGui::Indent(dot);
             draw_section_rows(page, s.name);
             ImGui::Unindent(dot);

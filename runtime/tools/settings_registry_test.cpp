@@ -5,6 +5,8 @@
 
 #include <cassert>
 #include <cctype>
+#include <cstdlib>
+#include <cstring>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -145,6 +147,64 @@ void check_help(const std::string& rows) {
     if (from_registry < 100) fail("too few help() calls read the registry: did the source layout change?");
 }
 
+bool numeric(const char* v) {
+    if (!v || !*v) return false;
+    char* end = nullptr;
+    std::strtod(v, &end);
+    return end != v && !*end;
+}
+// a value as its row's kind takes it
+bool fits(const Option& o, const char* v) {
+    switch (o.kind) {
+    case Kind::Toggle: return v && (!strcmp(v, "0") || !strcmp(v, "1"));
+    case Kind::Number: return numeric(v);
+    case Kind::Choice: return v && *v;
+    default: return false;  // an action or a binding table has no single value
+    }
+}
+// .def and the presets: values of their rows' kinds; each preset value and each default has a setter in overlay.cpp
+// (kRowValues: {"<id>", ...}; a built-in mod's switch, key mod.<id>.enabled, goes through mods::manager)
+void check_values(const std::string& rows) {
+    const size_t table = rows.find("const RowValue kRowValues[] = {");
+    const size_t table_end = rows.find("\n};", table);
+    if (table == std::string::npos || table_end == std::string::npos) { fail("overlay.cpp: kRowValues not found"); return; }
+    const std::string values = rows.substr(table, table_end - table);
+    auto has_setter = [&values](const Option& o) {
+        const std::string k = o.key ? o.key : "";
+        if (k.rfind("mod.", 0) == 0 && k.size() > 12 && k.compare(k.size() - 8, 8, ".enabled") == 0) return true;
+        return values.find(std::string("(\"") + o.id + "\",") != std::string::npos ||
+               values.find(std::string("{\"") + o.id + "\",") != std::string::npos;
+    };
+    size_t defs = 0, resettable = 0;
+    std::vector<std::string> without;
+    for (const Option& o : kOptions) {
+        if (o.def) {
+            defs++;
+            if (!fits(o, o.def)) fail(std::string(o.id) + ": .def \"" + o.def + "\" does not fit its kind");
+            resettable += has_setter(o);
+        } else if (o.key && (o.kind == Kind::Toggle || o.kind == Kind::Number || o.kind == Kind::Choice) && o.store != Store::Session) {
+            without.push_back(o.id);
+        }
+    }
+    for (const Preset& p : kPresets) {
+        if (!p.count) fail(std::string("preset ") + p.name + " is empty");
+        std::set<std::string> ids;
+        for (size_t i = 0; i < p.count; i++) {
+            const PresetValue& v = p.values[i];
+            const Option* o = find(v.id);
+            if (!o) { fail(std::string("preset ") + p.name + ": unknown id " + v.id); continue; }
+            if (!ids.insert(v.id).second) fail(std::string("preset ") + p.name + ": " + v.id + " twice");
+            if (!fits(*o, v.value)) fail(std::string("preset ") + p.name + ": " + v.id + " = \"" + v.value + "\" does not fit its kind");
+            if (o->flags & kOwnPage) fail(std::string("preset ") + p.name + ": " + v.id + " is drawn by its page (no setter)");
+            if (!has_setter(*o)) fail(std::string("preset ") + p.name + ": " + v.id + " has no setter in kRowValues");
+        }
+    }
+    std::printf("settings registry: %zu defaults (%zu with a setter for Reset section), %zu saved options without one:\n ",
+                defs, resettable, without.size());
+    for (const std::string& id : without) std::printf(" %s", id.c_str());
+    std::printf("\n");
+}
+
 void check_coverage(const std::string& dir) {
     std::set<std::string> labels;
     for (const Option& o : kOptions) labels.insert(o.label);
@@ -164,6 +224,7 @@ void check_coverage(const std::string& dir) {
     if (from == std::string::npos || to == std::string::npos || to < from) fail("overlay.cpp: tab range not found");
     else overlay = overlay.substr(from, to - from);
     check_help(overlay);
+    check_values(overlay);
     size_t found = 0, missing = 0;
     for (const auto& [name, text] : std::vector<std::pair<std::string, std::string>>{
              {"overlay.cpp", overlay},
