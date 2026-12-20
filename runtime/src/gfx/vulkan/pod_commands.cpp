@@ -1044,7 +1044,7 @@ void PodCommands::replay(const std::vector<std::byte> &bytes) {
         auto count = r.get<uint32_t>();
         auto sets = r.array<VkDescriptorSet>(count);
         auto offsetCount = r.get<uint32_t>();
-        auto offsets = r.array<uint32_t>(offsetCount);
+        auto offsets = r.array<uint32_t, 34>(offsetCount);
         if (r.remaining)
           throw std::runtime_error("trailing POD payload");
         if (execute)
@@ -1059,7 +1059,7 @@ void PodCommands::replay(const std::vector<std::byte> &bytes) {
         auto stages = r.get<VkShaderStageFlags>();
         auto offset = r.get<uint32_t>();
         auto size = r.get<uint32_t>();
-        auto values = r.array<std::byte>(size);
+        auto values = r.array<std::byte, 256>(size);
         if (r.remaining)
           throw std::runtime_error("trailing POD payload");
         if (execute)

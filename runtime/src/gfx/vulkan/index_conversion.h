@@ -4,7 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <vector>
-#if defined(__ARM_NEON) || defined(__aarch64__)
+#if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
 
@@ -67,7 +67,7 @@ void convert_index_words(const void* data, uint32_t prim, uint32_t count,
     if constexpr (Restart) if (value == marker) return UINT32_MAX;
     return value;
   };
-#if defined(__ARM_NEON) || defined(__aarch64__)
+#if defined(__aarch64__)
   // NEON fast paths for direct index streams (points/lines/triangles/strips/line-loop) and quads.
   if (prim == 1 || prim == 2 || prim == 3 || prim == 4 || prim == 6 || prim == 0x12) {
     const size_t n = (prim == 0x12) ? size_t(count) + 1 : size_t(count);
