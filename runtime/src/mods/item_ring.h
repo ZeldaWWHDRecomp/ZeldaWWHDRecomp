@@ -282,14 +282,20 @@ public:
         }
         if (open_ >= 0) {
             float vx = 0, vy = 0, dead = kStickDead;
+            // Touch: the finger's lift reaches us at once, the button's release only with SDL's next
+            // joystick update. Between the two the pick stays as the finger left it, so letting go
+            // takes what was under the finger (#1112), and no bag opens on its own meanwhile.
+            const bool lifted = by_touch_ && !(in.finger.down && in.finger.button == open_);
             if (by_touch_) {
-                if (in.finger.down && in.finger.button == open_) vx = in.finger.dx, vy = -in.finger.dy, dead = kFingerDead;
+                if (!lifted) vx = in.finger.dx, vy = -in.finger.dy, dead = kFingerDead;
             } else {
                 vx = in.lx, vy = in.ly;
                 in.lx = in.ly = 0;  // the stick picks; Link doesn't walk meanwhile
             }
-            set_sel(pick(vx, vy, dead, list_.n), in.now);
-            dwell(env, in.now);
+            if (!lifted) {
+                set_sel(pick(vx, vy, dead, list_.n), in.now);
+                dwell(env, in.now);
+            }
         }
         if (press_left_ > 0) {
             out |= press_bit_;
