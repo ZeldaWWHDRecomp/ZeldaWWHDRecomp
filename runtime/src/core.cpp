@@ -434,17 +434,18 @@ extern "C" void ppc_dispatch(Cpu* c) {
         }
         fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", c->pc, c->lr, c->ctr);
     }
-    if (pc - dispatch::kTextBase < dispatch::kTextSize) [[likely]] {
-        MUSTTAIL return f(c);
-    }
-    if (pc - dispatch::kSlotBase < dispatch::kSlotSize ||
-        pc - mem::kHleFuncBase < dispatch::kHostSize) {
-        ppc_host_call(c, f);
-        return;
-    }
-    if (pc - guestmods::kRegionStart < guestmods::kRegionSize) {
-        guestmods::invoke_module_entry(c, f);
-        return;
+    // One musttail site only: Xcode 16.4's clang (1700.0.13.5) fails in its backend ("failed to perform tail
+    // call elimination on a call site marked musttail") with a second one in this function at -O3 on arm64.
+    if (pc - dispatch::kTextBase >= dispatch::kTextSize) [[unlikely]] {
+        if (pc - dispatch::kSlotBase < dispatch::kSlotSize ||
+            pc - mem::kHleFuncBase < dispatch::kHostSize) {
+            ppc_host_call(c, f);
+            return;
+        }
+        if (pc - guestmods::kRegionStart < guestmods::kRegionSize) {
+            guestmods::invoke_module_entry(c, f);
+            return;
+        }
     }
     MUSTTAIL return f(c);
 }

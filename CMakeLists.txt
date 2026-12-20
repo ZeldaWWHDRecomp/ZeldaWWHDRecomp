@@ -973,6 +973,12 @@ target_include_directories(game_languages_test PRIVATE runtime/src runtime/inclu
 target_compile_options(game_languages_test PRIVATE -UNDEBUG)
 target_link_libraries(game_languages_test PRIVATE Threads::Threads)
 # frame interpolation: blend fractions, display cap and paced scheduling (runtime/src/interp_pacing.h)
+# Frame interpolation: blended material animators are settled only within the logic step they were drawn
+# in (runtime/src/interp_anm_blended.h, #1112)
+add_executable(interp_anm_blended_test runtime/tools/interp_anm_blended_test.cpp)
+target_include_directories(interp_anm_blended_test PRIVATE runtime/src)
+target_compile_options(interp_anm_blended_test PRIVATE -UNDEBUG)
+add_test(NAME interp_anm_blended COMMAND interp_anm_blended_test)
 add_executable(interp_pacing_test runtime/tools/interp_pacing_test.cpp)
 target_compile_options(interp_pacing_test PRIVATE -UNDEBUG)
 # true 60 Hz logic (decomp build): the step schedule on interpolation's passes and the pad latch (runtime/src/t60)

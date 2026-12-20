@@ -127,6 +127,11 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Frame interpolation: no crash when 40 fps or more comes back on** (#1112). When interpolation paused (a phone's
+  heat or frame-rate guard, or a switch to 30 fps in Settings) and came back on later, the game could crash at once,
+  for example while sailing. Interpolation remembered animations it had drawn between two game frames and set them
+  back afterwards, but the game had gone on meanwhile and could have removed them. What was drawn before the pause is
+  now forgotten.
 - **Touch controls: letting go on the item ring takes what is under the finger** (#1112). Lifting the finger on an
   item (the Boomerang, say) sometimes closed the ring with nothing set, most often at a low frame rate. The finger's
   lift reached the ring before the button's release, and in between the ring saw no finger and picked nothing. The
