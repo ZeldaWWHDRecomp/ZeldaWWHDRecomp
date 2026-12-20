@@ -9,9 +9,11 @@ what is on `devel` and not released yet (also in the
 
 ### New
 - **Try the new Settings (preview).** Settings 2.0 sorts every option by what you want to do: Quick setup, Game,
-  Controls, Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options, a
-  dot on options changed from their default and a Show advanced switch per page. Turn it on under **Language / About**
-  (or with `WWHD_SETTINGS2=1`); off, Settings look exactly as before. Every option keeps its saved value.
+  Controls, Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and
+  their help texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced
+  switch per page. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, and says
+  which one your settings match (or Custom). Turn it on under **Language / About** (or with `WWHD_SETTINGS2=1`); off,
+  Settings look exactly as before. Every option keeps its saved value.
 - **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
   volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
   engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
