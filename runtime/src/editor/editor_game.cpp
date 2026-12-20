@@ -1440,6 +1440,7 @@ bool bg_start(const std::filesystem::path& bg, std::string& why, std::vector<bg_
     env["WWHD_LOG_FILE"] = (bg / "wwhd.log").string();
     env["WWHD_HIDDEN"] = env["WWHD_HIDDEN_WINDOWS"] = env["WWHD_NO_AUDIO"] = env["WWHD_NO_GAMEPAD"] = env["WWHD_NO_HOST_INPUT"] = "1";
     env["WWHD_LAST_SESSION"] = "0";
+    env["WWHD_KEEP_BUILD"] = "1";  // this build, never the selected code-mod one (code_mods.cpp startup, #1101)
     env["WWHD_SIM_SCREEN"] = "1280x720";
     env["WWHD_DRC_MODE"] = "off";
     if (fs::exists(bg / "shaders.bin", ec) || !windows) env["WWHD_SHADER_CACHE"] = (bg / "shaders.bin").string();

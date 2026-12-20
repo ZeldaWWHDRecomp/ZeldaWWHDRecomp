@@ -5,6 +5,7 @@
 // WWHD_NO_AUDIO=1 skips opening the device (the mix still runs and can be dumped).
 #include "audio_out.h"
 #include "audio_channels.h"
+#include "audio_mix.h"
 #include "overlay/hostui.h"
 #include <algorithm>
 #include "mods/guest_audio.h"
@@ -199,6 +200,7 @@ void init() {
             }
             g_gain = gain;
         }
+        load_sound_volumes();
         {
             std::string saved;
             if (hostui::get("audioGamepadSounds", saved)) g_gamepad_sounds = saved != "0";

@@ -8,6 +8,7 @@ import java.util.Set;
 public final class TouchLayoutTest {
     static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
     static boolean near(float a, float b) { return Math.abs(a - b) < 1e-5f; }
+    static boolean px(float a, float b) { return Math.abs(a - b) < .01f; }
 
     public static void main(String[] args) {
         Set<String> keys = new HashSet<>();
@@ -93,6 +94,40 @@ public final class TouchLayoutTest {
         // fit keeps the look
         TouchLayout.Placement f = TouchLayout.fit(new TouchLayout.Placement(1, 1, .1f, TouchLayout.SHAPE_DIAMOND, 40, false), 2000, 1000);
         check(f.shape == TouchLayout.SHAPE_DIAMOND && f.opacity == 40 && !f.filled && f.x < 1 && f.y < 1, "fit");
-        System.out.println("TouchLayout: v2 round trip, v1 migration, invalid input, size 75-130 %, opacity, mirrored grid PASS");
+        // the editor's bar (#1104): only the box it covers is kept free
+        final int BW = 2340, BH = 1080;
+        TouchLayout.Placement top = new TouchLayout.Placement(.5f, 0, .05f);  // radius 54 px
+        // a full-width bar along the top, 300 px: the control goes just below it (as before)
+        TouchLayout.Placement under = TouchLayout.fit(top, BW, BH, 300);
+        check(px(under.y * BH, 354) && px(under.x, .5f), "full bar: below it " + under.y * BH);
+        check(px(TouchLayout.fit(top, BW, BH, 0, 0, BW, 300).y, under.y), "box form = top inset form");
+        // no bar, or the bar along the bottom: the top edge is the control's
+        check(px(TouchLayout.fit(top, BW, BH, 0, 0, 0, 0).y * BH, 54), "no bar: top edge");
+        TouchLayout.Placement bottomBar = TouchLayout.fit(top, BW, BH, 0, BH - 300, BW, BH);
+        check(px(bottomBar.y * BH, 54), "bar at the bottom: top edge free " + bottomBar.y * BH);
+        TouchLayout.Placement low = TouchLayout.fit(new TouchLayout.Placement(.5f, 1, .05f), BW, BH, 0, BH - 300, BW, BH);
+        check(px(low.y * BH, BH - 300 - 54), "bar at the bottom: a low control goes above it " + low.y * BH);
+        // a collapsed handle (a small box at the top centre): beside it the top edge is free...
+        final int hl = 1070, hr = 1270, hb = 120;
+        TouchLayout.Placement corner = TouchLayout.fit(new TouchLayout.Placement(.1f, 0, .05f), BW, BH, hl, 0, hr, hb);
+        check(px(corner.y * BH, 54) && px(corner.x, .1f), "collapsed: top edge beside the handle");
+        // ... and a control on the handle moves to its nearest free side
+        TouchLayout.Placement onHandle = TouchLayout.fit(new TouchLayout.Placement(1100f / BW, 0, .05f), BW, BH, hl, 0, hr, hb);
+        check(px(onHandle.x * BW, hl - 54) && px(onHandle.y * BH, 54), "off the handle to the left " + onHandle.x * BW);
+        TouchLayout.Placement mid = TouchLayout.fit(new TouchLayout.Placement(1170f / BW, 0, .05f), BW, BH, hl, 0, hr, hb);
+        check(px(mid.y * BH, hb + 54), "off the handle downwards " + mid.x * BW + "," + mid.y * BH);
+        // a bar leaving less room than the control: its preview shrinks to fit; a bar over everything: ignored
+        TouchLayout.Placement big = TouchLayout.fit(new TouchLayout.Placement(.5f, .5f, .2f), BW, BH, 0, 0, BW, 900);
+        check(px(big.radius * BH, 90) && px(big.y * BH, 990), "shrinks below a tall bar " + big.radius * BH);
+        TouchLayout.Placement all = TouchLayout.fit(new TouchLayout.Placement(.5f, .5f, .05f), BW, BH, 0, 0, BW, BH);
+        check(px(all.y, .5f) && px(all.radius, .05f), "a bar over everything is ignored");
+        // inside the screen whatever the box
+        for (int y0 = 0; y0 <= BH; y0 += 60) for (float px = 0; px <= 1; px += .05f) {
+            TouchLayout.Placement q = TouchLayout.fit(new TouchLayout.Placement(px, 0, .08f), BW, BH, hl, 0, hr, y0);
+            float qr = q.radius * BH, qx = q.x * BW, qy = q.y * BH;
+            check(qx >= qr - .5f && qx <= BW - qr + .5f && qy >= qr - .5f && qy <= BH - qr + .5f, "on screen");
+            check(!(qx + qr > hl + .5f && qx - qr < hr - .5f && qy + qr > .5f && qy - qr < y0 - .5f), "off the box " + qx + "," + qy + " " + y0);
+        }
+        System.out.println("TouchLayout: v2 round trip, v1 migration, invalid input, size 75-130 %, opacity, mirrored grid, editor bar box PASS");
     }
 }
