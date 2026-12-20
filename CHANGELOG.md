@@ -119,6 +119,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Touch controls: letting go on the item ring takes what is under the finger** (#1112). Lifting the finger on an
+  item (the Boomerang, say) sometimes closed the ring with nothing set, most often at a low frame rate. The finger's
+  lift reached the ring before the button's release, and in between the ring saw no finger and picked nothing. The
+  ring now keeps the finger's last pick until the button lets go.
 - **Android: Settings fit on small high-DPI screens; new UI size Extra small** (#1099). On a small screen with a high
   DPI, such as the Anbernic RG DDS (1200x720), Settings drew so large that a page didn't fit, even on **Small**.
   **Automatic** now also makes sure the page has room and draws smaller when it doesn't, down to 5.5 mm per control (the
