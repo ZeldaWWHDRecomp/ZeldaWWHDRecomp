@@ -1,8 +1,3 @@
-// first, before any header can include vulkan.h: VK_KHR_portability_subset (MoltenVK) is in vulkan_beta.h, which
-// vulkan.h only pulls in when this is defined at its first inclusion (the Windows build broke with Vulkan headers 1.4.370)
-#ifndef VK_ENABLE_BETA_EXTENSIONS
-#define VK_ENABLE_BETA_EXTENSIONS
-#endif
 #include "../gamepad_backdrop.h"
 #include "latency_test.h"
 #include "gamepad_backdrop.h"
@@ -19,6 +14,9 @@ extern "C" int __llvm_profile_write_file(void);
 #include "../../audio_out.h"
 #include "../../mods/save_folder_writes.h"
 #include "../../interp_pacing.h"
+#ifndef VK_ENABLE_BETA_EXTENSIONS
+#define VK_ENABLE_BETA_EXTENSIONS
+#endif
 #ifndef __ANDROID__
 #define WWHD_CREATE_WINDOW_SURFACE SDL_Vulkan_CreateSurface
 #else
@@ -209,6 +207,38 @@ namespace gx2 { uint64_t flips_presented(); void checkpoint_vulkan_caches(); voi
 #else
 #define DRAWOFF_GPU_TIMING() false
 #define DRAWOFF_GPU_INTERVAL(ns) ((void)0)
+#endif
+// VK_KHR_portability_subset (MoltenVK): Vulkan headers 1.4.370 no longer declare it (it was in vulkan_beta.h). The
+// extension and its structures are unchanged on the drivers that report it, so the 1.4.363 declarations stand in.
+#ifndef VK_KHR_portability_subset
+#define VK_KHR_portability_subset 1
+#define VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"
+static constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR = VkStructureType(1000163000);
+static constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_PROPERTIES_KHR = VkStructureType(1000163001);
+typedef struct VkPhysicalDevicePortabilitySubsetFeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 constantAlphaColorBlendFactors;
+    VkBool32 events;
+    VkBool32 imageViewFormatReinterpretation;
+    VkBool32 imageViewFormatSwizzle;
+    VkBool32 imageView2DOn3DImage;
+    VkBool32 multisampleArrayImage;
+    VkBool32 mutableComparisonSamplers;
+    VkBool32 pointPolygons;
+    VkBool32 samplerMipLodBias;
+    VkBool32 separateStencilMaskRef;
+    VkBool32 shaderSampleRateInterpolationFunctions;
+    VkBool32 tessellationIsolines;
+    VkBool32 tessellationPointMode;
+    VkBool32 triangleFans;
+    VkBool32 vertexAttributeAccessBeyondStride;
+} VkPhysicalDevicePortabilitySubsetFeaturesKHR;
+typedef struct VkPhysicalDevicePortabilitySubsetPropertiesKHR {
+    VkStructureType sType;
+    void* pNext;
+    uint32_t minVertexInputBindingStrideAlignment;
+} VkPhysicalDevicePortabilitySubsetPropertiesKHR;
 #endif
 
 extern uint32_t g_latteCpuVertexClasses;
