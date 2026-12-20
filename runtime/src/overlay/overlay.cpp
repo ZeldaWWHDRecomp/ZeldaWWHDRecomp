@@ -190,6 +190,8 @@ const bool g_no_host_keys = g_no_host && !getenv("WWHD_TEST_POST_KEYS");
 // ... and the mouse events a test posts (WWHD_TEST_POST_MOUSE, gfx/overlay_appkit.mm: only those reach here then)
 const bool g_no_host_mouse = g_no_host && !getenv("WWHD_TEST_POST_MOUSE");
 bool g_pad_b_used = false;  // B answered a dialog this frame: it does not also close the menu
+std::atomic<bool> g_pip_editing{false};  // the PiP placement diagram moves with the D-pad: Esc is its (#1095)
+bool g_pip_editing_frame = false;         // ... this frame (the render thread's)
 // a dialog (or a list) is open in Settings: Esc and Android's Back close it, not the menu (popup.h)
 std::atomic<bool> g_dialog_open{false};
 // A host shortcut requests the render thread's existing confirmation. Keep the source until it is
@@ -1781,8 +1783,17 @@ static void pip_diagram() {
     // picture it moves the picture's centre to that point.
     static ImVec2 offset;
     static bool pointer = false, dragged = false, grabbed = false;
+    // Like a slider (#1095): A / Enter on the focused diagram starts moving the picture with the D-pad / arrow
+    // keys, A again or B / Esc finishes; otherwise the D-pad moves on through the page as everywhere else.
+    static bool editing = false;
+    static int drawn = -1;
+    if (drawn != ImGui::GetFrameCount() - 1)
+        editing = false;  // (the diagram was not drawn last frame: another tab, the menu closed)
+    drawn = ImGui::GetFrameCount();
     if (ImGui::IsItemActivated()) {
         pointer = ImGui::GetCurrentContext()->ActiveIdSource == ImGuiInputSource_Mouse;
+        if (!pointer)
+            editing = !editing;
         dragged = false;
         const ImVec2 m = ImGui::GetIO().MousePos;
         grabbed = m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h;
@@ -1806,10 +1817,25 @@ static void pip_diagram() {
         pointer = dragged = false;
         hostui::post([] { hostui::save_pip_position(); });
     }
-    if (focused) {
+    if (!focused)
+        editing = false;
+    if (editing) {
+        // B / Esc finish moving instead of leaving the page or closing the menu (g_pad_b_used; key() hands Esc
+        // to Dear ImGui while g_pip_editing)
+        const bool finish = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false, ImGui::GetItemID()) ||
+                            ImGui::IsKeyPressed(ImGuiKey_Escape, false, ImGui::GetItemID()) ||
+                            navigation_pressed(input_map::menu_input(input_map::kB));
+        if (finish) {
+            editing = false;
+            g_pad_b_used = true;
+        }
+    }
+    g_pip_editing_frame = editing;
+    if (editing) {
         for (auto key :
              {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown,
-              ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow})
+              ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow,
+              ImGuiKey_GamepadFaceRight, ImGuiKey_Escape})
             ImGui::SetKeyOwner(key, ImGui::GetItemID(), ImGuiInputFlags_LockThisFrame);
         auto pressed = [](ImGuiKey key) {
             return ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, ImGui::GetItemID());
@@ -1831,8 +1857,12 @@ static void pip_diagram() {
     b = gfx::pip_box(tv, gfx::g_drc_aspect, gfx::g_pip_size, gfx::pip_position());
     auto *d = ImGui::GetWindowDrawList();
     d->AddRectFilled(origin, ImVec2(tv.x + tv.w, tv.y + tv.h), IM_COL32(18, 28, 36, 255));
-    d->AddRect(origin, ImVec2(tv.x + tv.w, tv.y + tv.h),
-               focused ? IM_COL32(255, 210, 80, 255) : IM_COL32(180, 190, 200, 255));
+    if (editing)  // moving with the D-pad: a thick light border, unlike the focused one
+        d->AddRect(origin, ImVec2(tv.x + tv.w, tv.y + tv.h), IM_COL32(120, 230, 255, 255), 0.0f,
+                   std::max(3.0f, ImGui::GetFontSize() * 0.2f));
+    else
+        d->AddRect(origin, ImVec2(tv.x + tv.w, tv.y + tv.h),
+                   focused ? IM_COL32(255, 210, 80, 255) : IM_COL32(180, 190, 200, 255));
     d->AddRectFilled(ImVec2(b.x, b.y), ImVec2(b.x + b.w, b.y + b.h),
                      IM_COL32(75, 180, 220, int(255 * gfx::g_pip_opacity)));
     d->AddRect(ImVec2(b.x, b.y), ImVec2(b.x + b.w, b.y + b.h), IM_COL32(235, 245, 255, 255));
@@ -1845,8 +1875,10 @@ static void pip_diagram() {
         d->AddCircle(c, radius, a == anchor ? IM_COL32(255, 240, 200, 255) : IM_COL32(220, 230, 240, 230), 0,
                      std::max(1.5f, radius * 0.22f));
     }
-    note("Drag to place the picture anywhere. Click or tap a circle to snap it to that spot. "
-         "Focus the diagram and use the D-pad to move.");
+    note(editing ? "Moving: use the D-pad or arrow keys. A or B finishes."
+                 : "Drag to place the picture anywhere. Click or tap a circle to snap it to that spot. "
+                   "With a controller or keyboard, press A (Enter) on the diagram to start moving it with the "
+                   "D-pad (arrow keys); A again or B (Esc) finishes.");
 }
 static void pip_live_drag() {
     if (!gfx::g_pip_preview)
@@ -4447,7 +4479,7 @@ bool layer_takes_pointer() {
 }
 bool pointer_layer_active() { return file_select_quit::visible() || layer_mode() != 0; }
 bool captures() { return is_open() || text_entry::active(); }
-bool dialog_open() { return is_open() && g_dialog_open.load(); }
+bool dialog_open() { return is_open() && (g_dialog_open.load() || g_pip_editing.load()); }  // (and Back finishes moving the PiP diagram)
 bool alive() { return now_s() - g_last_frame.load(std::memory_order_relaxed) < 1.0; }
 PerfOverlay perf_mode() { return PerfOverlay(g_perf.load(std::memory_order_relaxed)); }
 bool perf_shown() { return perf_mode() != PerfOverlay::Off; }
@@ -4526,7 +4558,7 @@ bool key(int code, bool down, bool repeat, int mods, KeyOrigin origin) {
         return true;
     }
     // a dialog or a list in Settings: Esc closes that (popup.h), the menu stays
-    if (code == kVK_Escape && g_dialog_open.load()) {
+    if (code == kVK_Escape && (g_dialog_open.load() || g_pip_editing.load())) {
         push({Event::Key, code, down, 0, 0, mods});
         return true;
     }
@@ -4877,8 +4909,10 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
     guesthud::frame();
     if (!open && !text) file_select_quit::frame(io.DisplaySize.x, io.DisplaySize.y);
     gfx::g_pip_preview=false;
+    g_pip_editing_frame = false;
     if (open) settings_window();
     else modsui::background(mods_host());
+    g_pip_editing = g_pip_editing_frame;  // (only while the diagram is drawn and moving)
     g_dialog_open = open && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     {
         // the game's menu sounds for what happened in Settings this frame (menu_sounds.h)
