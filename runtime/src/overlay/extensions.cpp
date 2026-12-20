@@ -18,6 +18,7 @@ std::vector<ShownTab> g_tabs;  // the built-in tabs and the added ones, in order
 std::vector<ShownTab> g_page_tabs;  // Settings 2.0: the pages and the added tabs, in order
 bool g_tabs_made = false;
 std::atomic<bool> g_pages{false};
+std::function<bool(int page)> g_page_filter;  // Settings 2.0: false hides a page that has nothing here
 std::set<std::string> g_hidden;
 Features g_features;
 FontLoader g_font_loader;
@@ -48,6 +49,11 @@ void make_tabs() {
         t.id = kPageTabs[i].id;
         t.name = kPageTabs[i].name;
         t.page = i;
+        t.shown = [i] { return !g_page_filter || g_page_filter(i); };
+        // the Mods page is the Mods tab (L / R step through its areas first, as there)
+        if (!strcmp(kPageTabs[i].id, "mods"))
+            for (int b = 0; b < kBuiltinCount; b++)
+                if (!strcmp(kBuiltinTabs[b].id, "mods")) t.builtin = b;
         g_page_tabs.push_back(std::move(t));
     }
 }
@@ -166,6 +172,7 @@ void seal() {
 bool sealed() { return g_sealed.load(std::memory_order_acquire); }
 
 void set_pages(bool on) { g_pages.store(on, std::memory_order_relaxed); }
+void set_page_filter(std::function<bool(int page)> shown) { g_page_filter = std::move(shown); }
 bool pages() { return g_pages.load(std::memory_order_relaxed); }
 bool tab_hidden(const char* id) {
     seal();
@@ -210,8 +217,8 @@ int shoulder(int index, int direction, const std::function<bool(int builtin, int
     const auto& list = current();
     if (index < 0 || index >= int(list.size())) return -1;
     const ShownTab& t = list[index];
-    // (a Settings 2.0 page has no areas of its own: L / R move between the pages only)
-    const bool inside = t.page >= 0 ? false : t.builtin >= 0 ? builtin_shoulder && builtin_shoulder(t.builtin, direction)
+    // (a Settings 2.0 page has no areas of its own, L / R move between the pages; Mods keeps its areas: builtin)
+    const bool inside = t.page >= 0 && t.builtin < 0 ? false : t.builtin >= 0 ? builtin_shoulder && builtin_shoulder(t.builtin, direction)
                                        : t.shoulder && t.shoulder(direction);
     return inside ? -1 : next_tab(index, direction);
 }
@@ -236,6 +243,7 @@ void reset_for_test() {
     g_tabs.clear();
     g_page_tabs.clear();
     g_pages = false;
+    g_page_filter = nullptr;
     g_tabs_made = false;
     g_hidden.clear();
     g_features = Features{};

@@ -108,6 +108,43 @@ std::vector<std::string> drawn_labels(const std::string& text) {
     return out;
 }
 
+// One copy of each help text: the rows' help() calls read it from the registry (help(s2::help_of("<id>"))), so a
+// literal help("...") left in the rows is an option help missing from the registry. help_of names a row with .help
+// (it also fails to compile otherwise). Calls that choose between texts at run time (help(a ? "..." : "...")) stay.
+void check_help(const std::string& rows) {
+    const std::set<std::string> status_lines = {"not offered by this driver"};  // a status, not an option's help
+    size_t from_registry = 0;
+    for (size_t at = rows.find("help("); at != std::string::npos; at = rows.find("help(", at + 1)) {
+        if (at > 0 && (std::isalnum((unsigned char)rows[at - 1]) || rows[at - 1] == '_' || rows[at - 1] == ':')) continue;
+        size_t p = at + 5;
+        while (p < rows.size() && std::isspace((unsigned char)rows[p])) p++;
+        if (rows.compare(p, 13, "s2::help_of(\"") == 0) {
+            const size_t q = rows.find('"', p) + 1, e = rows.find('"', q);
+            const std::string id = rows.substr(q, e - q);
+            const Option* o = find(id);
+            if (!o || !o->help) fail("help_of(\"" + id + "\"): no row with .help");
+            from_registry++;
+            continue;
+        }
+        if (rows[p] != '"') continue;
+        const size_t e = rows.find('"', p + 1);
+        const std::string text = rows.substr(p + 1, e - p - 1);
+        if (!status_lines.count(text)) fail("a help text not in the registry: \"" + text.substr(0, 60) + "...\"");
+    }
+    // help_of outside help(): kSounds, the talk rows, the vertex diagnostics
+    size_t uses = 0;
+    for (size_t at = rows.find("help_of(\""); at != std::string::npos; at = rows.find("help_of(\"", at + 1)) {
+        uses++;
+        const size_t q = at + 9, e = rows.find('"', q);
+        const Option* o = find(rows.substr(q, e - q));
+        if (!o || !o->help) fail("help_of(\"" + rows.substr(q, e - q) + "\"): no row with .help");
+    }
+    size_t with_help = 0;
+    for (const Option& o : kOptions) with_help += o.help != nullptr;
+    std::printf("settings registry: %zu rows with help, %zu help() calls read it, %zu help_of uses\n", with_help, from_registry, uses);
+    if (from_registry < 100) fail("too few help() calls read the registry: did the source layout change?");
+}
+
 void check_coverage(const std::string& dir) {
     std::set<std::string> labels;
     for (const Option& o : kOptions) labels.insert(o.label);
@@ -126,6 +163,7 @@ void check_coverage(const std::string& dir) {
     const size_t from = overlay.find("// ---- Settings rows:"), to = overlay.find("void quit_row(");
     if (from == std::string::npos || to == std::string::npos || to < from) fail("overlay.cpp: tab range not found");
     else overlay = overlay.substr(from, to - from);
+    check_help(overlay);
     size_t found = 0, missing = 0;
     for (const auto& [name, text] : std::vector<std::pair<std::string, std::string>>{
              {"overlay.cpp", overlay},

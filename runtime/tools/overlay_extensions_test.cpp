@@ -350,6 +350,20 @@ void settings2_pages() {
     assert(ext::shoulder(system, +1, [](int, int) { return true; }) == ext::tab_index("platform"));
     assert(ext::next_tab(ext::tab_index("randomizer"), +1) == 0);
     assert(!strcmp(ext::page_of("about"), "help") && !strcmp(ext::page_of("display"), "picture") && !ext::page_of("warp"));
+    // Mods keeps its areas: L / R ask the Mods tab first (builtin), the other pages never
+    const int mods = ext::tab_index("mods");
+    assert(ext::tabs()[mods].builtin == 4 && ext::page_tab(mods) == 7);
+    int asked = -1;
+    assert(ext::shoulder(mods, +1, [&](int builtin, int) { asked = builtin; return true; }) == -1 && asked == 4);
+    asked = -1;
+    assert(ext::shoulder(system, +1, [&](int builtin, int) { asked = builtin; return true; }) >= 0 && asked == -1);
+    // a page with nothing here (Sound, its tab hidden): out of the bar and L / R
+    const int sound = ext::tab_index("sound");
+    ext::set_page_filter([](int page) { return page != 5; });
+    assert(!ext::tabs()[sound].visible() && ext::tabs()[system].visible());
+    assert(ext::next_tab(sound - 1, +1) == system && ext::next_tab(system, -1) == sound - 1);
+    ext::set_page_filter(nullptr);
+    assert(ext::tabs()[sound].visible());
     ext::set_pages(false);
     assert(ext::tabs().size() == 9 && ext::tab_index("picture") == -1);
 }

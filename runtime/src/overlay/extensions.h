@@ -144,7 +144,7 @@ void set_input_layer(InputLayer layer);
 struct ShownTab {
     std::string id, name;
     int builtin = -1;  // index in kBuiltinTabs; -1: an added tab (draw and shoulder from its Tab) or a page
-    int page = -1;     // Settings 2.0: index in kPageTabs; -1: not a page
+    int page = -1;     // Settings 2.0: index in kPageTabs; -1: not a page (the Mods page also has builtin: the Mods tab)
     std::function<void()> draw;
     std::function<bool(int direction)> shoulder;
     std::function<bool()> shown;  // null: always
@@ -153,6 +153,9 @@ struct ShownTab {
 // Settings 2.0's pages instead of the built-in tabs (any time, render thread; tabs() changes with it)
 void set_pages(bool on);
 bool pages();
+// which pages have something to show here (render thread; any time): a page it says false for is left out of the tab
+// bar and L / R, as a tab whose shown() is false. Null: every page.
+void set_page_filter(std::function<bool(int page)> shown);
 // a built-in tab hidden with hide_tab (Settings 2.0 leaves its options out of the pages)
 bool tab_hidden(const char* id);
 const std::vector<ShownTab>& tabs();  // the tab bar, in order (check visible() for each)

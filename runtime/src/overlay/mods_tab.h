@@ -1722,9 +1722,11 @@ inline void more(Host& h) {
 
 // ---------------------------------------------------------------- the tab
 // Controller L / R: previous / next area; returns false at the ends (the overlay switches tabs then).
-inline bool shoulder(int direction) {
+// skip_builtin: Settings 2.0's Mods page, which has no Built-in area
+inline bool shoulder(int direction, bool skip_builtin = false) {
     auto& s = state();
     int next = s.area + direction;
+    if (skip_builtin && next == kBuiltin) return false;
     if (next < 0 || next >= kAreas) return false;
     go_area(next);
     s.page.clear();
