@@ -2002,14 +2002,14 @@ void tab_display() {
 #endif
 #ifdef __ANDROID__
     heading("Interface");
-    int uiSize = g_ui_size;
-    if (combo("UI size", &uiSize, "Automatic\0Small\0Medium\0Large\0"))
-        hostui::post([uiSize] {
+    int uiItem = mobile_ui::menu_index(g_ui_size);
+    if (combo("UI size", &uiItem, mobile_ui::kMenuItems))
+        hostui::post([uiSize = mobile_ui::kMenuOrder[uiItem]] {
             g_ui_size = uiSize;
             hostui::set("uiSize", std::to_string(uiSize));
         });
     help("Automatic sizes Settings for your screen: more compact on a phone, larger on a tablet or handheld, "
-         "with every button at least 7 mm tall. Small, Medium and Large set the size yourself.");
+         "and smaller on a small screen so the page fits. Extra small, Small, Medium and Large set the size yourself.");
     heading("Touch controls");
     int touchMode = gfx::g_touch_buttons;
     if (combo("Touch buttons", &touchMode, "Automatic\0Always show\0Hide\0"))
@@ -4841,7 +4841,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
 #ifdef __ANDROID__
     static const bool loadedUiSize = [] {
         std::string saved;
-        if (hostui::get("uiSize", saved)) g_ui_size = std::clamp(atoi(saved.c_str()), 0, 3);
+        if (hostui::get("uiSize", saved)) g_ui_size = std::clamp(atoi(saved.c_str()), 0, mobile_ui::kPresetCount - 1);
         return true;
     }();
     (void)loadedUiSize;
