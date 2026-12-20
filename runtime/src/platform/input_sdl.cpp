@@ -804,12 +804,15 @@ static void open_controller(SDL_JoystickID id){
  if(g_controllers.contains(id)||g_sensor_only.contains(id))return;
  if(deck_role(id)==deck_gyro::Role::kSensorOnly){open_sensor_only_locked(id);return;}
 #ifdef __ANDROID__
- if(android_controller::odin(SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id))) {
+ if(android_controller::corrected(SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id))) {
+  const bool odin=android_controller::odin(SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id));
+  const char* device=odin?"Odin":"RG DDS";
   if(char* original=SDL_GetGamepadMappingForID(id)) {
-   LOG("[input] Odin SDL mapping before correction: %s",original);
+   LOG("[input] %s SDL mapping before correction: %s",device,original);
    const auto corrected=android_controller::mapping(SDL_GetGamepadVendorForID(id),SDL_GetGamepadProductForID(id),original);
-   if(SDL_AddGamepadMapping(corrected.c_str())>=0)LOG("[input] applied Odin 2020:0111 Nintendo face-position mapping");
-   else LOG("[input] Odin mapping correction failed: %s",SDL_GetError());
+   if(SDL_AddGamepadMapping(corrected.c_str())>=0)LOG(odin?"[input] applied Odin 2020:0111 Nintendo face-position mapping"
+                                                         :"[input] applied RG DDS 484B:1101 explicit mapping (#1098)");
+   else LOG("[input] %s mapping correction failed: %s",device,SDL_GetError());
    SDL_free(original);
   }
  }

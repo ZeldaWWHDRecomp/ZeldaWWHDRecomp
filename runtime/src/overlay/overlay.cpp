@@ -17,6 +17,7 @@
 #endif
 #include "gfx/shader_prebuild.h"
 #include "gfx/post_color.h"
+#include "../audio_mix.h"
 #include "../audio_out.h"
 #include "guest_hud.h"
 #include "setup_test.h"
@@ -4077,6 +4078,31 @@ void tab_audio() {
     if (audio::master_volume_from_env())
         note("WWHD_AUDIO_VOLUME=%s is set for this start and takes precedence; changes here are not saved.",
              getenv("WWHD_AUDIO_VOLUME"));
+    static constexpr struct {
+        audio::Sound kind;
+        const char* label;
+        const char* help;
+    } kSounds[] = {
+#define WWHD_SOUND_HELP " A sound that is already playing keeps its volume; loops and music change right away. Remembered; Master volume also applies."
+        {audio::Sound::kMusic, "Music", "The game's music: the islands, dungeons, battles and cutscenes." WWHD_SOUND_HELP},
+        {audio::Sound::kEffects, "Sound effects", "Everything that is not music, a voice or ambience: Link's actions, enemies, objects, items and menus." WWHD_SOUND_HELP},
+        {audio::Sound::kVoices, "Voices", "Link's, the characters' and the creatures' voices (enemies and animals too)." WWHD_SOUND_HELP},
+        {audio::Sound::kAmbience, "Ambience", "The sea, wind, rain, rivers, waterfalls and lava." WWHD_SOUND_HELP},
+#undef WWHD_SOUND_HELP
+    };
+    for (const auto& s : kSounds) {
+        float level = audio::sound_volume(s.kind) * 100.0f;
+        ImGui::PushID(s.label);
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::SliderFloat(s.label, &level, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+            hostui::post([k = s.kind, level] { audio::set_sound_volume(k, level / 100.0f, false); });
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            hostui::post([k = s.kind, level] { audio::set_sound_volume(k, level / 100.0f); });
+        ImGui::SameLine();
+        if (ImGui::Button("Default")) hostui::post([k = s.kind] { audio::set_sound_volume(k, 1.0f); });
+        ImGui::PopID();
+        help(s.help);
+    }
     bool pad_sounds = audio::gamepad_sounds();
     if (ImGui::Checkbox("GamePad sounds through main speakers", &pad_sounds))
         hostui::post([pad_sounds] { audio::set_gamepad_sounds(pad_sounds); });

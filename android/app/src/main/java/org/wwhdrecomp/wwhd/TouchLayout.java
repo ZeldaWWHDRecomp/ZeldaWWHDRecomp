@@ -110,16 +110,40 @@ final class TouchLayout {
     static Placement fit(Placement p, int width, int height) {
         return fit(p,width,height,0);
     }
+    /** A full-width bar along the top, `topInset` pixels high. */
     static Placement fit(Placement p, int width, int height, int topInset) {
+        return fit(p,width,height,0,0,width,topInset);
+    }
+    /** Keeps a control on the screen and off the editor's bar: the box left, top, right, bottom in pixels
+     *  (an empty box: no bar). Only the box counts, so a collapsed bar or one along the bottom leaves the
+     *  top edge free (#1104). A control on the box moves to its nearest free side. */
+    static Placement fit(Placement p, int width, int height, int left, int top, int right, int bottom) {
         if (width<=0 || height<=0) return p;
-        int top=Math.max(0,Math.min(height-1,topInset));
+        float l=clamp(left,0,width), t=clamp(top,0,height), r=clamp(right,0,width), b=clamp(bottom,0,height);
         float shortSide=Math.min(width,height);
-        // The editor toolbar may leave less room than a control's saved size.
-        // Fit its preview below the toolbar; persistent radii still use put's bounds.
-        float normalized=Math.min(clamp(p.radius,MIN_RADIUS,MAX_RADIUS),(height-top)/(2f*shortSide));
-        float radius=normalized*shortSide;
-        return p.at(clamp(p.x,radius/width,1-radius/width),
-                clamp(p.y,(top+radius)/height,1-radius/height),normalized);
+        // the room the bar leaves: its largest free band (above, below, left or right of it)
+        float room=shortSide;
+        if (r>l && b>t) {
+            float band=Math.max(Math.max(Math.min(t,width),Math.min(height-b,width)),
+                    Math.max(Math.min(l,height),Math.min(width-r,height)));
+            if (band>0) room=band; else r=l;  // a bar over the whole screen: ignored
+        }
+        // The bar may leave less room than a control's saved size: its preview fits, persistent radii
+        // still use put's bounds.
+        float normalized=Math.min(clamp(p.radius,MIN_RADIUS,MAX_RADIUS),room/(2f*shortSide));
+        float rad=normalized*shortSide;
+        float x=clamp(p.x*width,rad,width-rad), y=clamp(p.y*height,rad,height-rad);
+        if (r>l && b>t && x+rad>l && x-rad<r && y+rad>t && y-rad<b) {
+            float bx=x, by=y, best=Float.MAX_VALUE;
+            float[][] sides={{x,t-rad},{x,b+rad},{l-rad,y},{r+rad,y}};
+            for (float[] s : sides) {
+                if (s[0]<rad || s[0]>width-rad || s[1]<rad || s[1]>height-rad) continue;
+                float d=Math.abs(s[0]-x)+Math.abs(s[1]-y);
+                if (d<best) { best=d; bx=s[0]; by=s[1]; }
+            }
+            x=bx; y=by;
+        }
+        return p.at(x/width,y/height,normalized);
     }
     static float clamp(float value,float low,float high) { return Math.max(low,Math.min(high,value)); }
 

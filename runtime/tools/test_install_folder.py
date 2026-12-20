@@ -131,6 +131,14 @@ class InstallFolder(unittest.TestCase):
         self.select(SEED, '#!/bin/sh\necho "seed|$WWHD_INSTALL_DIR"\n')
         self.assertEqual(self.run_game([exe], self.data), "seed|%s" % self.data)
 
+    def test_a_hidden_job_keeps_its_build(self):
+        # #1101: setup's warm and models step start the game they prepare for (WWHD_KEEP_BUILD=1): it plays itself,
+        # not the selected build (which would run outside setup, hidden, and keep running)
+        exe = self.exe(self.data / "bin")
+        self.select(SEED, '#!/bin/sh\necho "seed|$WWHD_INSTALL_DIR"\n')
+        r = self.check([exe], self.data, WWHD_KEEP_BUILD="1")
+        self.assertEqual(Path(r["exe_dir"]).resolve(), self.data / "bin")
+
 
 if __name__ == "__main__":
     unittest.main()

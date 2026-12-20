@@ -172,10 +172,15 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final TouchLayout.EditSession editor = new TouchLayout.EditSession();
     private LinearLayout editorBar;
     private TextView editorStatus;
+    // the editor's bar (#1104): along the top or the bottom (remembered), collapsible to a small handle; only
+    // the box it covers is kept free of controls
+    private final List<View> editorRows = new ArrayList<>();
+    private Button editorHandle, editorMove;
+    private boolean barBottom, barCollapsed;
     private Control selected;
     private int dragPointer = -1;
     private float dragOffsetX, dragOffsetY;
-    private boolean longPressConsumed, grid, dialogOpen;
+    private boolean longPressConsumed, grid;
     private final Runnable editLongPress;
     private final SparseArray<Control> owner = new SparseArray<>();  // pointer -> control (null: the game's)
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -342,7 +347,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             c.shape=TouchLayout.SHAPE_CIRCLE; c.opacity=TouchLayout.OPACITY_DEFAULT; c.filled=true;
         } else {
             if (p==null) p=new TouchLayout.Placement(c.fx,c.fy,c.fr);
-            p=TouchLayout.fit(p,w,h,editor.editing() && editorBar!=null ? editorBar.getBottom():0);
+            p=fitEditing(p,w,h);
             c.cx=p.x*w; c.cy=p.y*h; c.r=p.radius*s;
             c.shape=p.shape; c.opacity=p.opacity; c.filled=p.filled;
         }
@@ -835,43 +840,84 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (!(getParent() instanceof RelativeLayout) || settingsOpen) return;
         editor.setEditing(true,this::releaseInputs);
         selected=null;dragPointer=-1;
+        barBottom=prefs.getBoolean("touch_editor_bar_bottom",false);barCollapsed=false;
+        editorRows.clear();
         editorBar=new LinearLayout(getContext());
         editorBar.setOrientation(LinearLayout.VERTICAL);
         editorBar.setBackgroundColor(0xEE123340);
         editorBar.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            if (bottom!=oldBottom || right!=oldRight) placeControls();
+            if (left!=oldLeft || top!=oldTop || bottom!=oldBottom || right!=oldRight) placeControls();
         });
+        // collapsed, the bar is only this handle; a tap brings the bar back
+        editorHandle=new Button(getContext());editorHandle.setText(R.string.touch_layout_bar_show);
+        editorHandle.setAllCaps(false);editorHandle.setOnClickListener(v->collapseBar(false));
+        editorHandle.setVisibility(GONE);
+        editorBar.addView(editorHandle);
         TextView hint=new TextView(getContext());hint.setText(R.string.touch_layout_hint);
         hint.setTextColor(0xFFFFFFFF);hint.setGravity(android.view.Gravity.CENTER);
-        editorBar.addView(hint);
+        editorBar.addView(hint);editorRows.add(hint);
         editorStatus=new TextView(getContext());
         editorStatus.setTextColor(0xFFFFE08A);editorStatus.setGravity(android.view.Gravity.CENTER);
-        editorBar.addView(editorStatus);
+        editorBar.addView(editorStatus);editorRows.add(editorStatus);
         LinearLayout look=new LinearLayout(getContext());
         editorButton(look,R.string.touch_layout_smaller,()->resizeSelected(-1));
         editorButton(look,R.string.touch_layout_larger,()->resizeSelected(1));
         editorButton(look,R.string.touch_layout_shape,()->restyleSelected(p->p.look((p.shape+1)%TouchLayout.SHAPES,p.opacity,p.filled)));
         editorButton(look,R.string.touch_layout_opacity,()->restyleSelected(p->p.look(p.shape,TouchLayout.nextOpacity(p.opacity),p.filled)));
         editorButton(look,R.string.touch_layout_fill,()->restyleSelected(p->p.look(p.shape,p.opacity,!p.filled)));
-        editorBar.addView(look);
+        editorBar.addView(look);editorRows.add(look);
         LinearLayout actions=new LinearLayout(getContext());
         editorButton(actions,R.string.touch_layout_grid,()->{ grid=!grid;invalidate(); });
         editorButton(actions,R.string.touch_layout_presets,this::layoutsMenu);
         editorButton(actions,R.string.touch_layout_reset,()->{ layout.reset();selected=null;saveLayout();placeControls();showStatus(); });
+        editorMove=editorButton(actions,barBottom ? R.string.touch_layout_bar_top : R.string.touch_layout_bar_bottom,
+                ()->moveBar(!barBottom));
+        editorButton(actions,R.string.touch_layout_bar_hide,()->collapseBar(true));
         editorButton(actions,R.string.touch_layout_done,this::endEditing);
-        editorBar.addView(actions);
-        RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        ((RelativeLayout)getParent()).addView(editorBar,lp);
+        editorBar.addView(actions);editorRows.add(actions);
+        ((RelativeLayout)getParent()).addView(editorBar,barParams());
         editorBar.post(this::placeControls);
         placeControls();showStatus();
         announceForAccessibility(getContext().getString(R.string.touch_layout_hint));
     }
-    private void editorButton(LinearLayout bar,int label,Runnable action) {
+    private Button editorButton(LinearLayout bar,int label,Runnable action) {
         Button b=new Button(getContext());b.setText(label);b.setOnClickListener(v->action.run());
         b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));
         b.setAllCaps(false);
         bar.addView(b,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        return b;
+    }
+    // the bar along the top or the bottom; the whole width, or (collapsed) only the handle, centred
+    private RelativeLayout.LayoutParams barParams() {
+        RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(
+                barCollapsed ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.addRule(barBottom ? RelativeLayout.ALIGN_PARENT_BOTTOM : RelativeLayout.ALIGN_PARENT_TOP);
+        if (barCollapsed) lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        return lp;
+    }
+    private void collapseBar(boolean collapsed) {
+        if (editorBar==null) return;
+        barCollapsed=collapsed;
+        for (View row:editorRows) row.setVisibility(collapsed ? GONE : VISIBLE);
+        editorHandle.setVisibility(collapsed ? VISIBLE : GONE);
+        editorBar.setLayoutParams(barParams());
+        announceForAccessibility(getContext().getString(collapsed ? R.string.touch_layout_bar_show : R.string.touch_layout_hint));
+    }
+    private void moveBar(boolean bottom) {
+        if (editorBar==null) return;
+        barBottom=bottom;
+        prefs.edit().putBoolean("touch_editor_bar_bottom",bottom).apply();
+        editorMove.setText(bottom ? R.string.touch_layout_bar_top : R.string.touch_layout_bar_bottom);
+        editorBar.setLayoutParams(barParams());
+    }
+    // while editing, a control's preview stays off the box the bar covers (this view's coordinates; the bar is
+    // a sibling in the same RelativeLayout)
+    private TouchLayout.Placement fitEditing(TouchLayout.Placement p,int w,int h) {
+        if (!editor.editing() || editorBar==null || editorBar.getVisibility()!=VISIBLE || editorBar.getWidth()<=0)
+            return TouchLayout.fit(p,w,h);
+        final int dx=editorBar.getLeft()-getLeft(),dy=editorBar.getTop()-getTop();
+        return TouchLayout.fit(p,w,h,dx,dy,dx+editorBar.getWidth(),dy+editorBar.getHeight());
     }
     // the editor's second line: the style's layout, or the selected control's size and look
     private void showStatus() {
@@ -898,16 +944,24 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private void endEditing() {
         if (!editor.editing()) return;
         saveLayout();editor.setEditing(false,this::releaseInputs);selected=null;dragPointer=-1;
-        if (editorBar!=null && editorBar.getParent() instanceof ViewGroup)
-            ((ViewGroup)editorBar.getParent()).removeView(editorBar);
-        editorBar=null;editorStatus=null;placeControls();
+        final View bar=editorBar;
+        editorBar=null;editorStatus=null;editorHandle=null;editorMove=null;editorRows.clear();
+        if (bar!=null) {
+            // Hidden now, removed after the current dispatch: endEditing can run inside the parent's loop over its
+            // children (onDetachedFromWindow), which keeps the old child count, so removing a sibling there makes
+            // it reach a null child (#1104).
+            bar.setVisibility(GONE);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+                if (bar.getParent() instanceof ViewGroup) ((ViewGroup)bar.getParent()).removeView(bar);
+            });
+        }
+        placeControls();
     }
     private void saveLayout() { prefs.edit().putString(layoutKey(style),layout.encode()).apply(); }
     private void savePresets() { prefs.edit().putString("touch_layout_presets",presets.toJson(null)).apply(); }
     private void moveSelected(float x,float y,float radius) {
         int w=getWidth(),h=getHeight();if (selected==null || w<=0 || h<=0) return;
-        TouchLayout.Placement p=TouchLayout.fit(placement(selected).at(x/w,y/h,radius/Math.min(w,h)),
-                w,h,editorBar!=null ? editorBar.getBottom():0);
+        TouchLayout.Placement p=fitEditing(placement(selected).at(x/w,y/h,radius/Math.min(w,h)),w,h);
         if (layout.put(key(selected),p)) placeControls();
     }
     private void resizeSelected(int steps) {
@@ -950,8 +1004,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) return;
-        if (!dialogOpen) endEditing();  // the layouts dialog over the editor keeps it open
-        releaseInputs();editor.pointers(0);
+        // The editor stays open: a dialog, the file picker (export and import return into it) or the
+        // notification shade has the focus for now. Ending it here crashed (#1104): this runs inside the
+        // parent's ViewGroup.dispatchWindowFocusChanged, whose loop keeps the old child count, so removing the
+        // bar (the last child) made it call a null child.
+        releaseInputs();editor.pointers(0);dragPointer=-1;
+        if (editor.editing()) saveLayout();
     }
 
     // ---- saved layouts, the Arc layout, export and import
@@ -959,12 +1017,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (text==null) layout.reset(); else layout.decode(text);
         selected=null;saveLayout();placeControls();showStatus();
     }
-    private void dialog(AlertDialog.Builder b) {
-        dialogOpen=true;
-        AlertDialog d=b.create();
-        d.setOnDismissListener(x->dialogOpen=false);
-        d.show();
-    }
+    private void dialog(AlertDialog.Builder b) { b.create().show(); }
     private void layoutsMenu() {
         final String st=presetStyle(style);
         final List<String> names=presets.names(st);

@@ -1,0 +1,6 @@
+# Audio: Music / Sound effects / Voices / Ambience volumes (runtime/src/hooks_audio_mix.cpp)
+02806824  # JAISeMgr sendSeAllParameter: an effect's volume, scaled by its kind
+028098AC  # JAISequenceMgr checkPlayingSeqTrack: recomputes a sequence's volume when a slider moved
+028094AC  # JAISequenceMgr checkPlayingSeqUpdateMultiplication: a sequence's volume, scaled by Music
+0289419C  # nw::snd player by name (hdPlayerGetNamedPlayer): which NW4F player is music
+0289765C  # nw::snd player channel volume (hdPlayerSetChannelVolume): scaled by Music or Sound effects
